@@ -303,7 +303,7 @@ def _field_shape(a, c):
 
 @torch.library.custom_op("basicmodel::pool_field_grad", mutates_args=())
 def _pool_field_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    da, dc = torch.zeros_like(a), torch.empty_like(c)
+    da, dc = a.new_zeros(a.shape), c.new_empty(c.shape)
     # Batch independent 32-column products, but retain SplitBackward's
     # reduction order and its per-group choice at exact saturation.
     tile = _pool_tile(a)
@@ -338,7 +338,7 @@ def _pool_field_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor) -> tupl
 
 @_pool_field_grad.register_fake
 def _grad_shapes(a, c, dy):
-    return torch.empty_like(a), torch.empty_like(c)
+    return a.new_empty(a.shape), c.new_empty(c.shape)
 
 
 def _save_field(ctx, inputs, output):

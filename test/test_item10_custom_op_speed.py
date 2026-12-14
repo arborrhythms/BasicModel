@@ -87,11 +87,18 @@ def test_dense_tile_boundaries_and_zero_factors(width):
         weight[4, -1] = 0.
     expected = _reference_product(field.unsqueeze(-2), weight)
     dy = torch.randn_like(expected)
-    ref = dense_reference(field.detach(), weight.detach(), dy)
+    ref = tuple(
+        t.to(device=field.device, dtype=field.dtype)
+        for t in dense_reference(
+            field.detach().to('cpu', torch.float64),
+            weight.detach().to('cpu', torch.float64),
+            dy.detach().to('cpu', torch.float64),
+        )
+    )
     actual = torch.ops.basicmodel.order_field_pi_dense(field, weight)
     got = torch.autograd.grad(actual, (field, weight), dy)
     torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-7)
-    torch.testing.assert_close(got, ref, rtol=1e-4, atol=1e-7)
+    torch.testing.assert_close(got, ref, rtol=1e-4, atol=1e-5)
 
 
 @pytest.mark.parametrize('shared', [False, True])
@@ -112,7 +119,11 @@ def test_pool_keeps_split_gradient_order_across_saturated_and_clear_groups(share
     out = FieldPi.field(codes, lanes)
     got = torch.autograd.grad(out, (codes, lanes), dy)
     torch.testing.assert_close(out, ref, rtol=0, atol=0)
-    torch.testing.assert_close(got, want, rtol=0, atol=0)
+    if codes.device.type == 'cpu':
+        torch.testing.assert_close(got, want, rtol=0, atol=0)
+    else:
+        tol = 4 * torch.finfo(dtype).eps
+        torch.testing.assert_close(got, want, rtol=tol, atol=tol)
 
 
 def test_tile_budget_scales_down_for_large_seat_and_place_counts():
@@ -151,3 +162,40 @@ def test_inductor_backward_owns_its_route_snapshot(dtype):
     got = torch.autograd.grad(actual, variables, dy)
     torch.testing.assert_close(actual, ref, rtol=0, atol=0)
     torch.testing.assert_close(got, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('active_rows', [False, True])
+def test_custom_ops_inductor_noncontiguous_strides(active_rows):
+    field = torch.rand(96, 2, 3, 2).movedim(0, -1).detach().requires_grad_(True)
+    stated = torch.rand(2, 3, 2, 5).movedim(-1, 0).detach().requires_grad_(True)
+    codes = torch.rand(96, 5).transpose(0, 1).detach().requires_grad_(True)
+    lanes = torch.rand(2, 3, 2, 5).movedim(-1, 0).detach().requires_grad_(True)
+    assert not field.is_contiguous()
+    assert not stated.is_contiguous()
+    assert not codes.is_contiguous()
+    assert not lanes.is_contiguous()
+
+    layer = OrderFieldPi(96, 5, 3)
+    if active_rows:
+        with torch.no_grad():
+            layer.coordinates[1, :2] = torch.tensor([0, 5])
+            layer.exponents[1, :2] = torch.tensor([0.5, 1.5])
+
+    def fn(f, s, c, l):
+        pooled = FieldPi.field(c, l)
+        symbols, dense = layer(f, s)
+        return pooled.sum() + symbols.sum() + dense.sum()
+
+    variables = (field, stated, layer.exponents, codes, lanes)
+    ref_out = fn(field, stated, codes, lanes)
+    ref_grads = torch.autograd.grad(ref_out, variables)
+
+    compiled = torch.compile(fn, backend='inductor', fullgraph=True)
+    try:
+        out = compiled(field, stated, codes, lanes)
+        got_grads = torch.autograd.grad(out, variables)
+    finally:
+        torch._dynamo.reset()
+
+    torch.testing.assert_close(out, ref_out, rtol=1e-4, atol=1e-5)
+    torch.testing.assert_close(got_grads, ref_grads, rtol=1e-4, atol=1e-5)

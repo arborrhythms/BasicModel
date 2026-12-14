@@ -9755,8 +9755,8 @@ def _order_field_pi_dense_fake(field: torch.Tensor, weight: torch.Tensor) -> tor
 def _order_field_pi_dense_grad(
     field: torch.Tensor, weight: torch.Tensor, dy: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    dfield = torch.zeros_like(field)
-    dweight = torch.zeros_like(weight)
+    dfield = field.new_zeros(field.shape)
+    dweight = weight.new_zeros(weight.shape)
     if weight.shape[0] == 0 or field.shape[-1] == 0:
         return dfield, dweight
     width = field.shape[-1]
@@ -9790,7 +9790,7 @@ def _order_field_pi_dense_grad(
 
 @_order_field_pi_dense_grad.register_fake
 def _order_field_pi_dense_grad_fake(field: torch.Tensor, weight: torch.Tensor, dy: torch.Tensor):
-    return torch.empty_like(field), torch.empty_like(weight)
+    return field.new_empty(field.shape), weight.new_empty(weight.shape)
 
 
 def _save_order_field_pi_dense(ctx, inputs, output):
@@ -9810,10 +9810,10 @@ def _order_field_pi_sparse(
     field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, stated: torch.Tensor
 ) -> torch.Tensor:
     if not indices.numel() or not field.size(-1):
-        return stated.clone()
+        return stated.clone(memory_format=torch.contiguous_format)
     active = indices[:, 0] >= 0
     if field.device.type == 'cpu' and not bool(active.any()):
-        return stated.clone()
+        return stated.clone(memory_format=torch.contiguous_format)
     mask = (indices >= 0) & active[:, None]
     vals = field[..., indices.masked_fill(~mask, 0)]
     power = exponents.to(field).clamp_min(0).masked_fill(~mask, 0)
@@ -9828,7 +9828,7 @@ def _order_field_pi_sparse(
 def _order_field_pi_sparse_fake(
     field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, stated: torch.Tensor
 ) -> torch.Tensor:
-    return torch.empty_like(stated)
+    return stated.new_empty(stated.shape)
 
 
 @torch.library.custom_op("basicmodel::order_field_pi_sparse_grad", mutates_args=())
@@ -9836,10 +9836,18 @@ def _order_field_pi_sparse_grad(
     field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, dy: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     if not indices.numel() or not field.size(-1):
-        return torch.zeros_like(field), torch.zeros_like(exponents), dy.clone()
+        return (
+            field.new_zeros(field.shape),
+            exponents.new_zeros(exponents.shape),
+            dy.clone(memory_format=torch.contiguous_format),
+        )
     active = indices[:, 0] >= 0
     if field.device.type == 'cpu' and not bool(active.any()):
-        return torch.zeros_like(field), torch.zeros_like(exponents), dy.clone()
+        return (
+            field.new_zeros(field.shape),
+            exponents.new_zeros(exponents.shape),
+            dy.clone(memory_format=torch.contiguous_format),
+        )
     mask = (indices >= 0) & active[:, None]
     clamped = indices.masked_fill(~mask, 0)
     power = exponents.to(field).clamp_min(0).masked_fill(~mask, 0)
@@ -9854,26 +9862,33 @@ def _order_field_pi_sparse_grad(
     lead_dims = tuple(range(field.ndim - 1))
     dexponents = (d_factor * df_dp * mask).to(exponents.dtype).sum(dim=lead_dims) * (exponents > 0)
     dstated = dy.masked_fill(active.view(-1, *([1] * (dy.ndim - 1))), 0)
-    return flat_df.reshape_as(field), dexponents, dstated
+    return flat_df.reshape_as(field), dexponents.contiguous(), dstated.contiguous()
 
 
 @_order_field_pi_sparse_grad.register_fake
 def _order_field_pi_sparse_grad_fake(
     field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, dy: torch.Tensor
 ):
-    return torch.empty_like(field), torch.empty_like(exponents), torch.empty_like(dy)
+    return (
+        field.new_empty(field.shape),
+        exponents.new_empty(exponents.shape),
+        dy.new_empty(dy.shape),
+    )
 
 
 @torch.library.custom_op("basicmodel::snapshot_field_pi", mutates_args=())
 def _snapshot_field_pi(indices: torch.Tensor, exponents: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     # AOT may remove ordinary clones in setup_context and save the live
     # inputs instead. Keep the copy boundary visible to the partitioner.
-    return indices.clone(), exponents.clone()
+    return (
+        indices.clone(memory_format=torch.contiguous_format),
+        exponents.clone(memory_format=torch.contiguous_format),
+    )
 
 
 @_snapshot_field_pi.register_fake
 def _snapshot_field_pi_fake(indices, exponents):
-    return torch.empty_like(indices), torch.empty_like(exponents)
+    return indices.new_empty(indices.shape), exponents.new_empty(exponents.shape)
 
 
 def _backward_snapshot_field_pi(ctx, grad_indices, grad_exponents):
