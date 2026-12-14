@@ -201,6 +201,14 @@ def tree_types(state):
     return result
 
 
+@torch.compiler.nested_compile_region
+def _propagate(known, choices, left_at, right_at, right_scale, width, steps):
+    for _ in range(steps):
+        index = known.gather(1, left_at) * width + known.gather(1, right_at) * right_scale
+        known = choices.gather(2, index.unsqueeze(-1)).squeeze(-1)
+    return known
+
+
 def _resolve_tree_types(state):
     """Least fixed point of operator signatures over ordered children.
 
@@ -231,46 +239,33 @@ def _resolve_tree_types(state):
     ids = rules.clamp(0, len(_contracts)-1)
     left_at, right_at = left.clamp(0, N-1), right.clamp(0, N-1)
 
-    def step(current, changed):
-        a = current.gather(1, left_at)
-        b = torch.where(unary, 0, current.gather(1, right_at))
-        ready = valid & (a != 0) & (unary | (b != 0)) & (current == 0)
-        output = table[ids, a, b]
-        # An off-tree bind reads a resolved reference seat. The dummy
-        # option just keeps the mention it was given.
-        binding = (rules == _names['bind']) & unary
-        output = torch.where(binding, torch.where(seated > 0, seated, a), output)
-        output = torch.where((rules == _names['interpret']) & (seated > 0), seated, output)
-        output = torch.where(primitive, seated, output)
-        value = torch.where(ready & projected(output, ends), output, current)
-        return value, (value != current).any()
+    # Precompute each node's finite transfer table. A fixed number of
+    # gathers avoids a device predicate at every level under Inductor.
+    width = table.shape[-1]
+    grid = torch.arange(width, device=rows.device)
+    a, b = grid[:, None], grid[None, :]
+    def column(x):
+        return x[..., None, None]
 
+    choices = table.index_select(0, ids.flatten()).view(*ids.shape, width, width)
+    binding = column((rules == _names['bind']) & unary)
+    seat = column(seated)
+    choices = torch.where(binding, torch.where(seat > 0, seat, a), choices)
+    fixed = column(primitive | ((rules == _names['interpret']) & (seated > 0)))
+    choices = torch.where(fixed, seat, choices)
+    # Column zero is a missing second operand only for unary rules.
+    ready = column(valid) & (a > 0) & ((b > 0) | column(unary))
+    choices = torch.where(ready & projected(choices, ends), choices, column(known))
+    choices = choices.flatten(2)
+    # Acyclic paths contain at most N-1 edges. Cycles cannot start.
+    right_scale = (~unary).long()
+    # Reuse a small compiled region instead of generating a different
+    # kernel for each node. Rounding up is exact at the fixed point.
     if torch.compiler.is_compiling():
-        known, _ = torch.while_loop(lambda current, changed: changed.clone(), step, (known, valid.any()))
+        for _ in range((N + 6) // 8):
+            known = _propagate(known, choices, left_at, right_at, right_scale, width, 8)
     else:
-        # Specialize the small type table once per node. The eager
-        # while_loop interpreter would extract a boolean on every level.
-        width = table.shape[-1]
-        grid = torch.arange(width, device=rows.device)
-        a, b = grid[:, None], grid[None, :]
-        def column(x):
-            return x[..., None, None]
-
-        choices = table.index_select(0, ids.flatten()).view(*ids.shape, width, width)
-        binding = column((rules == _names['bind']) & unary)
-        seat = column(seated)
-        choices = torch.where(binding, torch.where(seat > 0, seat, a), choices)
-        fixed = column(primitive | ((rules == _names['interpret']) & (seated > 0)))
-        choices = torch.where(fixed, seat, choices)
-        # Column zero is a missing second operand only for unary rules.
-        ready = column(valid) & (a > 0) & ((b > 0) | column(unary))
-        choices = torch.where(ready & projected(choices, ends), choices, column(known))
-        choices = choices.flatten(2)
-        # Acyclic paths contain at most N-1 edges. Cycles cannot start.
-        right_scale = (~unary).long()
-        for _ in range(N - 1):
-            index = known.gather(1, left_at) * width + known.gather(1, right_at) * right_scale
-            known = choices.gather(2, index.unsqueeze(-1)).squeeze(-1)
+        known = _propagate(known, choices, left_at, right_at, right_scale, width, N - 1)
     return torch.where(known > 0, (known - 1) % limit, -1), torch.where(
         known > limit, 2, torch.where(known > 0, 1, 0))
 

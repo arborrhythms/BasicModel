@@ -7884,11 +7884,11 @@ class OperationSelectionLayer(nn.Module):
         occupied = torch.where(swaps[None, None], (ready[:, None] & (positions[:, :-1] == 0))[..., None], occupied)
         binary_scores = binary_scores.masked_fill(~occupied, -torch.inf)
         binary_scores = binary_scores.masked_fill(binds[None,None] & deadline[:,None,None],-torch.inf)
-        if closing and rounds_left is not None:
+        if rounds_left is not None and (torch.is_tensor(closing) or closing):
             # A relative field can close at three slots. A reduction to two
             # needs a further round to reach one, even though three fits now.
             slots_eq_3 = (slots.to(x.device) == 3) if torch.is_tensor(slots) else (slots == 3)
-            stranded = (load == 3) & slots_eq_3 & ((rounds_left.to(x.device) if torch.is_tensor(rounds_left) else rounds_left) == 1)
+            stranded = closing & (load == 3) & slots_eq_3 & ((rounds_left.to(x.device) if torch.is_tensor(rounds_left) else rounds_left) == 1)
             binary_scores = binary_scores.masked_fill(stranded[:, None, None] & (~swaps & ~binds)[None, None], -torch.inf)
         # Swap cannot meet a deletion deadline.
         swap_legal = ~deadline[:, None].expand(-1, N - 1)
@@ -7965,8 +7965,8 @@ class OperationSelectionLayer(nn.Module):
         # At the closing a stream may hold trees that no declared rule joins;
         # it ends there unreduced, and the sentence's closing writes it as
         # silence. Before the closing every round has a legal act.
-        if not closing:
-            torch._assert_async((~active | has_choice).all(),
+        if closing is not True:
+            torch._assert_async((~active | has_choice | closing).all(),
                                 "compose has no legal alternative at the selected exploration round")
         active = active & has_choice
         is_binary = active & (action < nb)
@@ -8072,16 +8072,63 @@ class OperationSelectionLayer(nn.Module):
                     traces=traces)
 
 
+    def _witness_batch(self, operations, data, context):
+        """Group the parameter-free sum faces, preserving each span and order.
+
+        The menu layout is static. Each column still sees its own masked
+        operands, even for mixed requests and repeated reference variants.
+        Distinct marker networks and contextual rules cannot share a kernel.
+        """
+        if data is None or context is None:
+            return ()
+        columns = []
+        layers = []
+        for column, local in enumerate(operations):
+            op = self.ops[local]
+            layer = getattr(op, 'gl', None)
+            if (type(layer) in (InternalIdentityLayer, ExternalIdentityLayer, ReferentialIdentityLayer,
+                                OverlapLayer, UnderlapLayer, ComplementLayer, ConnectedLayer)
+                    and layer.meaning_layout is not None and layer.meaning_rule == 'sum'
+                    and layer.meaning_layout[1] == data['left'].shape[-1]):
+                columns.append(column)
+                layers.append(layer)
+        if len(columns) < 2 or any(layer.meaning_layout != layers[0].meaning_layout or
+                                   layer.percept_band != layers[0].percept_band for layer in layers):
+            return ()
+        from FormCentroids import selected, WholeRead
+        indices = torch.tensor(columns, device=data['left'].device, dtype=torch.long)
+        left, right = (layers[0].content_operand(data[key].index_select(2, indices))
+                       for key in ('left', 'right'))
+        _structural_face_phase(layers[0], (left, right), context=context, phase='compose')
+        # Form eligibility is rule-specific even though meaning composition
+        # is identical. Keep that dimension distinct from the position axis.
+        whole = None
+        if context.form_context is not None:
+            spans = [selected(context.form_context, 2, left[:, :, i], layer)
+                     for i, layer in enumerate(layers)]
+            whole = WholeRead(*(torch.stack([span[j] for span in spans], 2) for j in range(3)))
+        counts = context.leaf_counts
+        if counts is not None:
+            counts = tuple(n[..., None, None] if torch.is_tensor(n) and n.ndim == 2 else n
+                           for n in counts)
+        values = layers[0].compose_blocks(None, left, right, counts=counts, whole=whole)
+        return tuple(operations[i] for i in columns), indices, assert_cube(values)
+
     def _stacked_reduced(self, x, grammar_context=None, reference_data=None, activations=None):
         """Candidate operators consume their own resolved operands."""
         operations = (tuple(range(self.r_reduce)) if reference_data is None
                       else reference_data.get('binary_ops', tuple(range(self.r_reduce))))
         if x.shape[1] < 2 or not operations:
             return x.new_zeros(x.shape[0], max(0, x.shape[1] - 1), len(operations), x.shape[-1])
-        if reference_data is not None and len(set(operations)) < len(operations):
+        batch = self._witness_batch(operations, reference_data, grammar_context)
+        if batch or (reference_data is not None and len(set(operations)) < len(operations)):
             B, P, R, D = reference_data['left'].shape
             result = x.new_zeros(B, P, R, D)
+            if batch:
+                result = result.index_copy(2, batch[1], batch[2])
             for local in dict.fromkeys(operations):
+                if batch and local in batch[0]:
+                    continue
                 columns = self._variant_columns(operations, local, x.device)
                 count = len(columns)
                 implementation = getattr(self.ops[local], 'gl', self.ops[local])

@@ -635,7 +635,6 @@ class Attends:
         self.compose_state = None
         self._forget = forget
         self._stack = self._held = self._painted = self.done_field = None
-        self._round_branch_hint = None
         self._round_log_ref = None
         self._hop_safe = True
 
@@ -1108,7 +1107,8 @@ class Attends:
         open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         budget = walk.history.actions.shape[1]
         capturing = torch.compiler.is_compiling()
-        fixed_schedule = capturing or self.present.device.type != 'cpu'
+        fixed_schedule = (capturing or self.present.device.type != 'cpu'
+                          or getattr(self.model, '_fixed_round_schedule', False))
         enabled_tree = self.model.languageSpace.enabled_tree_operators()
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
         # budget alone bounds them).
@@ -1231,7 +1231,7 @@ class Attends:
                 return column.index_copy_(0, turn, value[None])
             return column.index_copy(0, turn, value[None])
 
-        def _body_step(loop_state, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
+        def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
                        has_tree=True, has_reverse=True):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry = loop_state
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded = scheduled
@@ -1412,7 +1412,7 @@ class Attends:
                 splitting = (reverse >= 0) & (STMChunks.root(stm) >= 0)
                 stm = split_entry(self.model.languageSpace, stm, splitting, reverse)
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
-            if has_word_rule or has_close_rule:
+            if has_rule:
                 # A row that took a rule runs one round of the grammar, written
                 # at this round's column: at its current word while a word is
                 # left, else at the close. It made no look, so what is left to
@@ -1427,14 +1427,8 @@ class Attends:
                 column = (rounds.turn - 1).expand(len(took))
                 prev_order = (grammar[2][1][27]
                               if grammar[2][1] is not None and len(grammar[2][1]) > 27 else None)
-                self._round_branch_hint = (None if capturing else
-                                           (has_word_rule, has_close_rule))
-                try:
-                    advanced = take_round(only_rule, took, closing, word_at, column,
-                                          (state.limit - column).expand(len(took)), *grammar)
-                finally:
-                    if not capturing:
-                        self._round_branch_hint = None
+                advanced = take_round(only_rule, took, closing, word_at, column,
+                                      (state.limit - column).expand(len(took)), *grammar)
                 if fixed_schedule:
                     active = took.any()
                     grammar = tree_map(lambda old, new: torch.where(active, new, old)
@@ -1486,12 +1480,9 @@ class Attends:
                            (rules >= 0) | (tree >= 0) | (reverse >= 0))
                 if not len(pending.nonzero()):
                     break
-                closing = ~(s.live & ~reading[0]).any(-1)
-                word_rules = ((rules >= 0) & ~closing).nonzero()
-                close_rules = ((rules >= 0) & closing).nonzero()
                 loop_out = _body_step(
                     loop_out, has_look=len(rows.nonzero()), has_push=len(push.nonzero()),
-                    has_word_rule=len(word_rules), has_close_rule=len(close_rules),
+                    has_rule=len((rules >= 0).nonzero()),
                     has_tree=len((tree >= 0).nonzero()), has_reverse=len((reverse >= 0).nonzero()))
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry = loop_out
         # The row is charged the loss of its whole WFF once: ``ℓ_K``, and

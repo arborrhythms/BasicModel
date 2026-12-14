@@ -280,7 +280,10 @@ def measure(context, arguments):
         extent = context.conceptual_space.extent(value)
         evidence = extent['support_true'], extent['support_false']
     signed = measured_difference(*evidence)
-    positive, negative = max(0., signed), max(0., -signed)
+    if torch.is_tensor(signed):
+        positive, negative = signed.relu(), (-signed).relu()
+    else:
+        positive, negative = max(0., signed), max(0., -signed)
     if isinstance(value, ConceptualMeaning):
         from Language import MeasureLayer
         from Extension import Node, Context

@@ -28,7 +28,10 @@ def detached(value):
     if isinstance(value, (tuple, list)):
         return type(value)(detached(item) for item in value)
     if is_dataclass(value) and not isinstance(value, type):
-        return replace(value, **{f.name: detached(getattr(value, f.name)) for f in value.__dataclass_fields__.values() if f.init})
+        # Detach stored values without invoking ThoughtRecord's lazy
+        # float conversion. Public telemetry still materializes on demand.
+        return replace(value, **{f.name: detached(object.__getattribute__(value, f.name))
+                                 for f in value.__dataclass_fields__.values() if f.init})
     return value
 
 
