@@ -1644,9 +1644,11 @@ class Attends:
             alternatives = legal.clone()
             alternatives[..., act] = False
             explore = explore & alternatives.any(-1)
-            mean_logp = (torch.where(alternatives, shifted, 0.).sum(-1) /
-                         alternatives.sum(-1).clamp_min(1) - log_z[..., 0])
-            logp_target = torch.where(explore, mean_logp, logp_target)
+            alt_max = shifted.masked_fill(~alternatives, -1e30).amax(-1, keepdim=True)
+            alt_log_z = (torch.where(alternatives, (shifted - alt_max).exp(), 0.)
+                         .sum(-1, keepdim=True).clamp_min(1e-30).log() + alt_max)
+            not_act_logp = alt_log_z[..., 0] - log_z[..., 0]
+            logp_target = torch.where(explore, not_act_logp, logp_target)
         return -torch.where(eligible, logp_target, 0.).sum(1) / eligible.sum(1).clamp_min(1)
 
     @torch.no_grad()
@@ -1713,7 +1715,7 @@ class Attends:
         delta = torch.where(silent_done, charge.float()[:, None], delta)
         return delta
 
-    def clause_credit(self, round_cost):
+    def clause_credit(self, round_cost, *, normalize_answer=False):
         """Credit by the sentence remembered. A row remembers one sentence,
         and the rounds that led to it are compared with the empty WFF:
 
@@ -1730,10 +1732,12 @@ class Attends:
         A supplied motor answer also credits executed decisions leading
         to that output, including decisions after a remember. Error is
         measured against the already painted prefix, independent of the
-        sampled action even for a single stream.
+        sampled action even for a single stream. With ``normalize_answer``,
+        answer units are restored on ``delta`` alone without shrinking
+        ``round_cost`` or ``illegal_operator_cost``.
         A menu without remember still pays for its rounds. With no answer
         either, compare the cost to the other active streams."""
-        credit = self._clause_returns(round_cost)
+        credit = self._clause_returns(round_cost, normalize_answer=normalize_answer)
         if credit is None or not getattr(self.model.languageSpace, 'learned_legality', False):
             return credit
         # SentencePath charges the integer failure count. Route each charge
@@ -1743,7 +1747,7 @@ class Attends:
         failed = self.round_column('failed') & (self.round_column('proposal') > 0)
         return difference + failed.to(difference) * self.model.languageSpace.illegal_operator_cost, eligible
 
-    def _clause_returns(self, round_cost):
+    def _clause_returns(self, round_cost, *, normalize_answer=False):
         construction = self.__dict__.pop('_answer_construction', None)
         records = getattr(self, '_remember_records', None)
         if self._compose_rounds is None or not self._round_count:
@@ -1767,6 +1771,8 @@ class Attends:
             return float(round_cost) * (remaining - baseline), eligible
         if answer is not None:
             delta = self._answer_returns(construction, answer.detach())
+            if normalize_answer:
+                delta = delta * (2.0 / float(self.model.languageSpace.not_trying_cost))
             if records is None:
                 remaining = taken.long().flip(1).cumsum(1).flip(1)
                 return delta + float(round_cost) * remaining, eligible

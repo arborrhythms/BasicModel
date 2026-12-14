@@ -19,15 +19,19 @@ def path_costs(parts):
     return dict(costs=(parts[:, 0] + parts[:, 2]).detach(), components=parts.detach())
 
 
-def segment_score_function(probabilities, scale, mask, difference):
+def segment_score_function(probabilities, scale, mask, difference, *, max_ratio=2.0):
     """The ``p(a) ΔC`` surrogate with a cost difference for every round:
     credit by clause pairs, where the WFF before a clause is the path kept
     and the WFF after it is what they led to. ``probabilities`` ``[B, R]`` the
     chance each round gave what it took, ``scale`` its proposal correction,
     ``mask`` the rounds credited and ``difference`` ``[B, R]`` their ``ΔC``.
+    ``max_ratio`` bounds the effective off-policy importance weight ``p * scale``.
     A round with no difference registers nothing."""
     difference = difference.detach().to(probabilities)
     scale = scale.detach().to(probabilities)
+    if max_ratio is not None:
+        p_det = probabilities.detach().clamp_min(torch.finfo(probabilities.dtype).tiny)
+        scale = torch.minimum(scale, torch.full_like(scale, float(max_ratio)) / p_det)
     trained = mask & difference.ne(0) & torch.isfinite(scale) & (scale > 0)
     probability = torch.where(trained, probabilities, 0.)
     correction = torch.where(trained, scale, 0.)

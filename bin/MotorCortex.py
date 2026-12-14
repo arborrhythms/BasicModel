@@ -120,6 +120,8 @@ class MotorNetwork(nn.Module):
         self.current_gain = nn.Parameter(torch.zeros(self.query_width))
         self.where_scale = nn.Parameter(torch.zeros(WHERE_WIRES))
         self.where_bias = nn.Parameter(torch.zeros(WHERE_WIRES))
+        from Language import configured_motor_temperature
+        self.motor_temperature = configured_motor_temperature()
         self.to(device=device, dtype=dtype)
 
     def clear_caches(self):
@@ -164,7 +166,7 @@ class MotorNetwork(nn.Module):
         return value.split((self.query_width, WHERE_WIRES), dim=-1)
 
     def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None,
-                         native_unit=None, return_pressure=False):
+                         native_unit=None, return_pressure=False, explore=False):
         """Map live symbols into weighted concept activations ``[B, V, 2]``
         and ``.where``. ``encoded``: the round's shared encoding
         (:class:`LookNetwork.Encoded`), of which the fields' summaries, the
@@ -202,7 +204,11 @@ class MotorNetwork(nn.Module):
         evidence = sym_base[:, :V].to(logits)
         previous = getattr(cognitive_state, 'previous', None)
         drive = F.normalize(q, dim=-1) * math.sqrt(self.query_width)
-        strength = torch.tanh(F.linear(drive, self.previous_gain[None])).to(logits)
+        pre_strength = F.linear(drive, self.previous_gain[None])
+        if explore and previous is not None and self.motor_temperature > 0:
+            tau = min(float(self.motor_temperature), 2.0)
+            pre_strength = pre_strength + 0.5 * tau * torch.randn_like(pre_strength)
+        strength = torch.tanh(pre_strength).to(logits)
         previous_gain = torch.where(strength >= 0, strength, -strength)
         if previous is not None:
             # A vivid current observation can obscure a faint retained one.
@@ -258,9 +264,9 @@ class MotorNetwork(nn.Module):
             return motor_concepts, stroke_where, pressure
         return motor_concepts, stroke_where
 
-    def forward(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None, native_unit=None, return_pressure=False):
+    def forward(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None, native_unit=None, return_pressure=False, explore=False):
         return self.project_concepts(cognitive_state, encoded=encoded, count=count,
-                                     capacity=capacity, text_grid=text_grid, native_unit=native_unit, return_pressure=return_pressure)
+                                     capacity=capacity, text_grid=text_grid, native_unit=native_unit, return_pressure=return_pressure, explore=explore)
 
     def stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=1, acting=None,
                text_grid=None, articulation=None):
@@ -278,13 +284,14 @@ class MotorNetwork(nn.Module):
             native_unit = owner.order_zero_field(unit_lanes, rows, range(sigma.nOutput))[:, 0, 0]
         else:
             native_unit = self.select_bias.new_zeros((sigma.nOutput, 2))
+        explore = self.training and getattr(self, 'motor_temperature', 0.0) > 0
         motor_concepts, stroke_where, pressure = self(
             cognitive_state,
             encoded=encoded,
             count=count,
             capacity=capacity,
             text_grid=text_grid,
-            native_unit=native_unit, return_pressure=True,
+            native_unit=native_unit, return_pressure=True, explore=explore,
         )
         n_vectors = int(owner.nVectors)
         V = int(motor_concepts.shape[1])
@@ -296,6 +303,20 @@ class MotorNetwork(nn.Module):
         activity = lit.amax(2)
         if articulation is not None:
             activity = articulation.activity(activity)
+        if explore and activity.shape[0] > 0:
+            tau = float(self.motor_temperature)
+            eps = min(0.5, 0.25 * tau)
+            do_babble = torch.rand((1, activity.shape[1]), device=activity.device) < eps
+            u = torch.rand_like(activity, dtype=torch.float32).clamp(1e-6, 1.0 - 1e-6)
+            gumbel = -(-u.log()).clamp_min(1e-6).log()
+            norm = torch.tanh(activity.detach().float().clamp_min(0.0))
+            scores = norm / tau + gumbel
+            winner = scores.argmax(dim=0)
+            babble_mask = F.one_hot(winner, activity.shape[0]).T.bool()
+            peak = activity.detach().amax(dim=0, keepdim=True).clamp_min(0.5)
+            boost = (0.5 * peak - activity.detach()).clamp_min(0.25)
+            babbled = torch.where(babble_mask, activity + boost.to(activity), 0.25 * activity)
+            activity = torch.where(do_babble, babbled, activity)
         percepts, strength = strongest(rows, activity)
         # Keep the chosen addresses even at zero pressure. The cursor and
         # time band record an executed stroke independently of its intensity.

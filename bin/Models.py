@@ -21322,9 +21322,12 @@ class BasicModel(BaseModel):
             raise RuntimeError('sentence training requires the live optimizer')
         self._adopt_fresh_parameters(optimizer)
         optimizer.zero_grad()
+        from GradientProjection import _without_autocast
+        sample_param = next((p for g in optimizer.param_groups for p in g['params']), None)
         self._sentence_backward = True
         try:
-            self._backward_training_loss(loss, self._sentence_amp_scaler)
+            with _without_autocast(loss, sample_param):
+                self._backward_training_loss(loss, self._sentence_amp_scaler)
         finally:
             self._sentence_backward = False
         self._assert_finite_train_state('after sentence backward')
@@ -23127,7 +23130,7 @@ class BasicModel(BaseModel):
                         if emission is not None:
                             path.registry.add('output.emission', emission, category='output',
                                               objective='chooser', side='A')
-                    credited = looks.clause_credit(round_cost())
+                    credited = looks.clause_credit(round_cost(), normalize_answer=True)
                     if credited is not None:
                         from SentenceCredit import segment_score_function
                         # A round's correction is one over the chance its
@@ -23142,11 +23145,6 @@ class BasicModel(BaseModel):
                             chance, correction, credited[1], credited[0])
                         self._last_clause_score_function = details
                         if policy.requires_grad:
-                            # MAX_N ranks complete paths. Restore answer units
-                            # for the policy update so the ranking multiplier
-                            # cannot drown out entropy and emission credit.
-                            if looks._answer_charge is not None:
-                                policy = policy / self.languageSpace.not_trying_cost
                             path.registry.add(
                                 'output.clause_score_function', policy, category='output',
                                 objective='chooser', side='A')

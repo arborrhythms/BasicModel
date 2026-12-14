@@ -197,3 +197,128 @@ def test_naming_requires_repeated_mutually_unique_partners(monkeypatch):
     owner.definitions.objects = lambda word: ()
     practice(repeated)
     assert assigned == [(10, 20)]
+
+
+def test_motor_babbling_explores_in_train_and_stays_deterministic_in_eval(tmp_path, monkeypatch):
+    from CognitiveState import CognitiveState
+    from test_motor_cortex import _known_rows, _small_model
+    from test_item17_places import nominate
+
+    model = _small_model(tmp_path, monkeypatch)
+    try:
+        nominate(model, ('alpha', 'beta'))
+        owner = model._concept_owner()
+        mnet = model.motor_network
+        assert mnet.motor_temperature == 1.0
+        V = int(owner.nVectors)
+        rows = _known_rows(model)
+        opened = torch.zeros(1, V, 2)
+        opened[0, rows[0], 0] = 0.8
+        tail = torch.full((1, 4, 2), 0.25)
+        cog = CognitiveState.from_open(opened, bind_slots=4)
+        cog = cog._replace(symbols=torch.cat((opened, tail), dim=1), primed=torch.cat((opened, tail), dim=1))
+        with torch.no_grad():
+            mnet.tail_scale.fill_(0.05)
+        encoded = model.shared_encoding(cog)
+        grid = model.where_registry.grid[:4]
+        count = torch.zeros(1, dtype=torch.long)
+
+        mnet.eval()
+        p_eval1, a_eval1, w_eval1 = mnet.stroke(
+            owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
+        p_eval2, a_eval2, w_eval2 = mnet.stroke(
+            owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
+        assert torch.equal(p_eval1, p_eval2)
+        torch.testing.assert_close(a_eval1, a_eval2, rtol=0, atol=0)
+        torch.testing.assert_close(w_eval1, w_eval2, rtol=0, atol=0)
+
+        mnet.train()
+        seen_top = set()
+        for _ in range(32):
+            mnet.zero_grad(set_to_none=True)
+            p, a, w = mnet.stroke(
+                owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
+            seen_top.add(int(p[0, 0, 0]))
+            torch.testing.assert_close(w, w_eval1, rtol=0, atol=0)
+        assert len(seen_top) > 1
+        a.sum().backward()
+        assert mnet.stages[0].pi.raw.grad is not None and bool(mnet.stages[0].pi.raw.grad.ne(0).any())
+        assert mnet.tail_scale.grad is not None and bool(mnet.tail_scale.grad.ne(0).any())
+
+        saved_temp = mnet.motor_temperature
+        try:
+            mnet.motor_temperature = 0.0
+            p0, a0, _ = mnet.stroke(
+                owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
+            p1, a1, _ = mnet.stroke(
+                owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
+            assert torch.equal(p0, p1)
+            torch.testing.assert_close(a0, a1, rtol=0, atol=0)
+        finally:
+            mnet.motor_temperature = saved_temp
+    finally:
+        model.End()
+
+
+def test_clause_credit_normalize_answer_preserves_illegal_and_round_costs():
+    from Understanding import MotorCortex
+    from What import What, WhatAnswer
+    import Output
+
+    language = NS(TREE_OPERATORS=('act',), not_trying_cost=128., illegal_operator_cost=0.25, learned_legality=True)
+    data = NS(what=lambda q: WhatAnswer(q, 'a'))
+    model = NS(languageSpace=language, inputSpace=NS(data=data), _sentence_answer_questions=(What.supervised(0),))
+    chooser = NS(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
+    path = Attends(model, NS(chooser=chooser), 0, torch.tensor([True]))
+    path._motor_output = True
+    path._round_count = 3
+    path._painted = (None, None, None, torch.tensor([0]))
+    history = NS(
+        action=torch.tensor([[0], [3], [1]]),
+        failed=torch.tensor([[False], [True], [False]]),
+        eligible=torch.ones(3, 1, dtype=torch.bool),
+        proposal=torch.full((3, 1), 2.),
+    )
+    path._compose_rounds = NS(history=history)
+    field = MotorCortex(
+        torch.tensor([0]), torch.zeros(1, 1, 1, 2), torch.zeros(1, 1, 2),
+        torch.full((1, 1, 2), -1, dtype=torch.long), None, motor_activity=torch.zeros(1, 1, 2),
+    )
+    const = Output.AnswerConstruction(actual=None, derivation=None, answer_field=field, byte_amounts=None)
+    round_c = 1.0 / 64.0
+    path._answer_construction = const
+    path._answer_charge = torch.tensor([64.])
+    raw, _ = path.clause_credit(round_c, normalize_answer=False)
+    path._answer_construction = const
+    norm, _ = path.clause_credit(round_c, normalize_answer=True)
+    torch.testing.assert_close(raw, torch.tensor([[3 * round_c, 0.25 + 2 * round_c, 64.0 + round_c]]))
+    torch.testing.assert_close(norm, torch.tensor([[3 * round_c, 0.25 + 2 * round_c, 1.0 + round_c]]))
+
+
+def test_silent_emission_loss_explore_avoids_suppressed_alternatives():
+    logits = torch.tensor([[[0., 0., 0., 0.], [0., -10., 0., 0.], [0., 0., 0., 0.]]], requires_grad=True)
+    actions = torch.tensor([[0, 2, 1]])
+    columns = dict(logits=logits, action=actions, eligible=actions.ge(0), failed=torch.zeros_like(actions).bool())
+    model = NS(languageSpace=NS(TREE_OPERATORS=('act',), not_trying_cost=8.), round_reverse_rules=False,
+               _sentence_answer_questions=('a',), inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))))
+    chooser = NS(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
+    path = NS(model=model, walk=NS(chooser=chooser), round_column=columns.get,
+              _walk_state=NS(live=torch.ones(1, 1, dtype=torch.bool)),
+              _motor_output=True, _painted=(), _round_count=3, present=torch.tensor([True]),
+              _answer_charge=torch.tensor([8.]))
+    Attends.silent_emission_loss(path).sum().backward()
+    assert logits.grad[0, 1, 2] > 0
+    assert abs(float(logits.grad[0, 1, 1])) < 1e-3 * abs(float(logits.grad[0, 1, 0]))
+
+
+def test_segment_score_function_caps_off_policy_importance_ratio():
+    from SentenceCredit import segment_score_function
+
+    p = torch.tensor([[0.5, 0.25]], requires_grad=True)
+    mask = torch.ones_like(p, dtype=torch.bool)
+    diff = torch.ones_like(p)
+    out_on_default, _ = segment_score_function(p, 1.0 / p.detach(), mask, diff)
+    out_on_uncapped, _ = segment_score_function(p, 1.0 / p.detach(), mask, diff, max_ratio=None)
+    torch.testing.assert_close(out_on_default, out_on_uncapped, rtol=0, atol=0)
+    _, details = segment_score_function(p, torch.tensor([[6.0, 10.0]]), mask, diff, max_ratio=2.0)
+    torch.testing.assert_close(details['scale'] * p.detach(), torch.tensor([[2.0, 2.0]]))

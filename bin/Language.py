@@ -6935,6 +6935,13 @@ def configured_chooser_entropy_weight():
     return weight
 
 
+def configured_motor_temperature():
+    temp = float(TheXMLConfig.get('architecture.motorTemperature', default=0.0))
+    if not math.isfinite(temp) or temp < 0:
+        raise ValueError('motorTemperature must be finite and nonnegative')
+    return temp
+
+
 def round_cost():
     """What one round of the loop pays in the credit of its clause: its
     share of the budget, ``operatorCost / attentionBudget`` (Alec,
