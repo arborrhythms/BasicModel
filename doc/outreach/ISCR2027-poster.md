@@ -9,8 +9,8 @@ Kyoto, 2027 ([ISCR](https://iscrsociety.org)). The three fields under
 
 - Author email and affiliation, and any secondary authors.
 - The acknowledgements line: the draft says no funding.
-- The results sentence. It states today's position: the assessed age is
-  under one year and no persona comparison has been run
+- The results sentence. It states today's position: the model is at an
+  infant stage on its chart and no persona comparison has been run
   ([ModelAge](../ModelAge.md#metal-babys-age-today),
   [Personalities](../Personalities.md)). Update it if that changes.
 
@@ -24,19 +24,19 @@ A Machine Mind Raised Like a Child: Contemplative Models of Attention, Feeling a
 
 **Submission details** (max 250 words and 1,500 characters).
 
-BACKGROUND AND AIMS: Contemplative traditions describe mind by function: perception before concepts, attention resting on one object, feeling-tone, and thought that can be observed. Large language models predict text and expose none of this. We ask whether a small machine mind built on these distinctions can serve contemplative research and be safer for children.
+BACKGROUND AND AIMS: Contemplative traditions describe the mind by function: bare perception before concepts, attention resting on one object, feeling-tone at contact, and thought that can be observed. Today's large AI language models are built without reference to any of this. We ask whether these descriptions can serve as a design for a small artificial mind, and what such a model offers contemplative research.
 
-METHODS: BasicModel is an open-source architecture whose attention can rest on percepts, the trace each takes at contact, concepts, or ideas held in memory, following the four foundations of mindfulness. Each sentence begins in open awareness, without prediction, before focused attention. It learns from a small curriculum ordered by a child-development chart and is assessed for a mental age. Personas each change one faculty: Animus has no negation or symbols, Basho speaks only of the present scene, Cloud rereads an event from each participant's side.
+METHODS: Theoretical and computational work in progress. BasicModel is an open-source system whose objects of attention follow the four foundations of mindfulness. Each sentence begins in open awareness, with no expectation deciding what is seen, before focused attention. It is taught like a child, from a small age-ordered curriculum, and tested against a developmental chart. Variants each remove one faculty, such as negation or abstract speech.
 
-RESULTS: The system is built and tested. Its assessed age is still under one year, and persona comparisons are specified, not yet run. We present worked examples and a safety analysis: age-gated teaching, silence where nothing is concluded, no stored personal history, local operation.
+RESULTS: The system is built and openly available; it remains at an infant stage on its chart. We present the mapping between contemplative categories and its parts, worked examples of the variants, and design features relevant to use with children: age-gated teaching, silence when nothing is concluded, and no stored personal history.
 
-CONCLUSIONS: Contemplative maps of mind can serve as engineering specifications and yield testable claims, such as whether ill will depends on negation.
+CONCLUSIONS: Contemplative maps of mind can act as engineering specifications and yield testable questions, such as whether ill will depends on negation. We make no claim that machines feel.
 
 ACKNOWLEDGEMENTS AND FUNDING: Independent research; no external funding.
 
 **Summary for the program book** (max 500 characters).
 
-Can a machine mind be designed from contemplative accounts of mind and raised like a child? BasicModel is a small open-source AI whose objects of attention follow the four foundations of mindfulness. It learns from an age-ordered curriculum and is silent when it has concluded nothing. We show personas that each change one faculty and argue that such a design is safer for children than large corporate language models.
+Can contemplative descriptions of mind serve as the design of an artificial one? BasicModel is a small open-source AI whose objects of attention follow the four foundations of mindfulness and which begins each sentence in open awareness. It is taught like a child from an age-ordered curriculum and stays silent when it has concluded nothing. We present the mapping, variants that each remove one faculty, and design features relevant to children. No claim is made that machines feel.
 
 ## Poster outline
 
