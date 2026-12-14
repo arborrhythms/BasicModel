@@ -3834,7 +3834,7 @@ class BaseModel(Mereology, nn.Module):
                     f"entries are nan/inf."
                 )
 
-    def run(self, numTrials=1, numEpochs=1, batchSize=10, lr=None, profile=None):
+    def run(self, numTrials=1, numEpochs=1, batchSize=10, lr=None, profile=None, *, checkpoint_after=False):
         """Run multiple independent trials, recreating the model each time.
 
         Each trial calls create_from_config() to rebuild from scratch so
@@ -3855,6 +3855,10 @@ class BaseModel(Mereology, nn.Module):
                 profile=profile,
             )
 
+        # A final checkpoint owns its own pre-save consolidation. All
+        # other training runs sleep here, outside the batch and trial loops.
+        if numTrials and not checkpoint_after and callable(getattr(self, "sleep", None)):
+            self.sleep()
         np.savetxt(ProjectPaths.output_path(f"{self.name}.csv"), np.array(acc), delimiter=",")
         return acc
 
@@ -27401,16 +27405,13 @@ class ModelFactory:
             TheMessage(f"Chrome trace saved to {trace_path}")
             return [(m.name, m.rCorrect, m)]
 
-        m.run(_t("numTrials", 1),
-                    num_epochs,
-                    batch_size,
-                    lr=rate)
-
         _autosave_env = os.environ.get("BASIC_AUTOSAVE")
         _autosave = bool(_t("autosave", False))
         if _autosave_env is not None:
             _autosave = _autosave_env.strip().lower() in (
                 "1", "true", "yes", "on")
+        m.run(_t("numTrials", 1), num_epochs, batch_size, lr=rate,
+              checkpoint_after=_autosave)
         if _autosave:
             m.save_training_checkpoint(reason="final autosave")
 

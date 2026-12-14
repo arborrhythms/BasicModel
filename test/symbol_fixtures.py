@@ -117,6 +117,8 @@ def only_stated(store, *rows):
             for k, symbol in enumerate(sigma.symbol_list()[local].tolist()):
                 if symbol not in stated:
                     W[local, k] = 0.
+                    if sigma.four_routes is not None:
+                        sigma.four_routes[local * sigma.K + k].zero_()
 
 
 def wire_percepts(cs, row, *inputs):
@@ -222,4 +224,4 @@ def joined_grad(store):
 
 def store_parameters(store):
     """The learned numbers of every order's Sigma."""
-    return [sigma.value for sigma in store.orders]
+    return [sigma.four_routes if sigma.four_routes is not None else sigma.value for sigma in store.orders]

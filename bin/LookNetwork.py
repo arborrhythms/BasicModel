@@ -408,7 +408,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
             mean_v = s.mean(dim=1)
             max_v = s.amax(dim=1)
             active_frac = (s > 0).to(dtype).mean(dim=1)
-            rms = s.square().mean(dim=1).clamp_min(0).sqrt()
+            rms = torch.linalg.vector_norm(s, dim=1) / (s.shape[1] ** .5)
             return torch.cat((mean_v, max_v, active_frac, rms), dim=-1)
         return torch.zeros((B, 8), device=device, dtype=dtype)
 

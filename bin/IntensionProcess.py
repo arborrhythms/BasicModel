@@ -290,7 +290,19 @@ def extend(owner, current, *, stm=None, quantize_unidentified=True):
         field = torch.where(empty, seed.to(field).expand_as(field), field)
     up = process(owner, field, present_only=True, include_wholes=True, include_parts=False)
     down = process(owner, field, present_only=True, include_wholes=False, include_parts=True, transpose=True)
-    return torch.maximum(up, down)
+    # An unassigned candidate can respond to every seed at random.
+    # It is not a structural witness. Preserve explicit seed evidence.
+    from FieldProjection import seated_names
+    names, live = seated_names(owner._concept_allocator, len(field), field)
+    known = (names[:-1] >= 0) & live
+    seats = torch.arange(len(field), device=field.device)
+    for layer in owner._concept_allocator.layer(0).orders:
+        if hasattr(layer, 'full_start'):
+            # Full receptive rows are provisional hypotheses. A dense
+            # response alone cannot establish a shared structural edge.
+            known = known & ((seats < layer.candidate_start) |
+                             (seats >= layer.candidate_start + layer.n_candidates))
+    return torch.where(known[:, None, None, None], torch.maximum(up, down), field)
 
 
 def extend_row(owner, row, *, device=None, dtype=None):
@@ -332,7 +344,21 @@ def extend_vector(owner, point, *, order=0):
     else:
         order_mask = orders[:, None] == req.reshape(1, B)
     matched = (torch.stack(poles, dim=-1) * (order_mask & occupied[:, None])[..., None]).unsqueeze(2)
-    return extend(owner, matched)
+    # Independent candidate readings are distinct basis components.
+    # Pool their evidence by lane with the Euclidean norm, so a shared
+    # part accumulates support without coherent linear amplification.
+    result = torch.zeros_like(matched)
+    for chunk in matched.any((1, 2, 3)).nonzero().flatten().split(32):
+        if len(chunk):
+            seeds = matched[:, None] * (rows[:, None] == chunk)[..., None, None, None]
+            lifted = extend(owner, seeds.flatten(1, 2))
+            components = lifted.unflatten(1, (len(chunk), B))
+            result = torch.linalg.vector_norm(torch.cat((result[:, None], components), 1), dim=1)
+    # One point can match several indistinguishable seats. Its direct
+    # activation has a single unit of energy per lane. The lower and
+    # higher witnesses above were read conditionally on each identity.
+    direct = matched / torch.linalg.vector_norm(matched, dim=0, keepdim=True).clamp_min(1.)
+    return torch.where(order_mask[..., None, None], direct, result)
 
 
 def intend(owner, current):

@@ -104,9 +104,15 @@ def sleep(
         if truth_layer is not None:
             if ltm is not None and hasattr(truth_layer, "sync_from_ltm"):
                 truth_layer.sync_from_ltm()
-            luminosity = float(truth_layer.luminosity())
-            score, contradictions = truth_layer.consistency(basis=basis, return_report=True)
-            consistency = float(score)
+            if callable(getattr(cs, 'luminosity', None)):
+                report = cs.luminosity(basis=basis)
+                luminosity = report['luminosity']
+                consistency = report['consistency']
+                contradictions = report['contradictions']
+            else:
+                luminosity = float(truth_layer.luminosity())
+                score, contradictions = truth_layer.consistency(basis=basis, return_report=True)
+                consistency = float(score)
             if contradictions:
                 for note in truth_layer.suggest_clarifications(basis=basis):
                     if note not in clarifications:

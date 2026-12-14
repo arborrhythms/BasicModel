@@ -146,6 +146,9 @@ def _load_model(config_path=None):
     model, cfg = BaseModel.from_config(config_path, data=TheData)
 
     model.eval()
+    # Consolidate once offline, before compilation and accepting requests.
+    if callable(getattr(model, 'sleep', None)):
+        model.sleep()
     from util import compile
     model = compile(model)
     return model, cfg

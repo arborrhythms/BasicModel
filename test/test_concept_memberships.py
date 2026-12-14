@@ -12,12 +12,12 @@ from test_cs_sparse_weights import _cs, _mint_row, _mint_field
 from symbol_fixtures import readable
 
 
-def binary_features(cs, raw):
+def binary_features(cs, raw, *, property_rows=(0, 0)):
     primitive = PrimitiveProperties(2)
     primitive.teach(0, [48, 49], [0., 1.])
     primitive.teach(1, [48, 49], [1., 0.])
-    basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(48, 49))
-    basic_feature(cs, 0, 'ws', 1, size=1.0, parts=(48, 49))
+    for prop, row in enumerate(property_rows):
+        basic_feature(cs, row, 'ws', prop, size=1.0, parts=(48, 49))
     b, length = raw.shape
     ix = torch.arange(length)
     spans = torch.stack((ix, ix + 1), -1)[None].expand(b, -1, -1)

@@ -2636,7 +2636,11 @@ class Codebook(Tensor):
         """
         if getattr(self, 'mereology', None) is not None:
             value = self.mereology.derive(idx, b=stream)
+            # Ordinary differentiable reads must not bump the version of
+            # the bank saved by an earlier projection. Publish at explicit
+            # refresh or offline, even if the derived value is detached.
             if (not streams and stream == 0 and not torch.compiler.is_compiling()
+                    and (not torch.is_grad_enabled() or getattr(self.mereology, '_in_begin_forward', False))
                     and not getattr(self.mereology, '_last_derive_cached', False)):
                 with torch.no_grad():
                     address = idx if isinstance(idx, (int, slice)) else torch.as_tensor(idx, device=self.W.device, dtype=torch.long)
@@ -16496,7 +16500,11 @@ class ConceptualSpace(Space):
 
     def _refinement_measure(self, content):
         sigma = getattr(self, 'order_zero', None)
-        measure = content.amin(-1) if sigma is not None and not sigma.negation.scale else self.both_above(content)
+        measure = self.both_above(content)
+        if sigma is not None and not sigma.negation.scale:
+            # At order zero there are no lower concept entries. At
+            # higher orders use the two witnesses before a second tanh.
+            measure = torch.maximum(measure, content.amin(-1))
         return torch.stack((measure, measure), -1).detach()
 
     @torch.no_grad()
@@ -17761,6 +17769,13 @@ class ConceptualSpace(Space):
                 return False
             frontier = nxt
         return False
+
+    def luminosity(self, *, basis=None):
+        """Read the current truth layer without replaying or changing trust."""
+        truth = self._model.symbolSpace.truth_layer
+        score, contradictions = truth.consistency(basis=basis, return_report=True)
+        return dict(luminosity=float(truth.luminosity()), consistency=float(score),
+                    contradictions=contradictions)
 
     def luminous_read(self, field=None):
         """Read resolved clarity, contradiction, silence, and luminosity of a field."""

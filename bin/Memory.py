@@ -999,8 +999,11 @@ class STMChunks:
         result[STMChunks.DEPTH] = before[STMChunks.DEPTH] + active.long()
         reads = before[STMChunks.READ].amax(-1)+1 if count is None else count
         out = STMChunks.read(tuple(result), index, active, count=reads)
-        out = tuple(t.clone() if t is prev else t for t, prev in zip(out, before))
-        return out, index
+        # _erase materializes every node field. DEPTH and VINE were
+        # written above. Own the two remaining row fields explicitly:
+        # Python object identity cannot detect views in a while_loop.
+        return tuple(t.clone() if field in (STMChunks.BLOCK_ENDS, STMChunks.RESERVED)
+                     else t for field, t in enumerate(out)), index
 
 
     @staticmethod

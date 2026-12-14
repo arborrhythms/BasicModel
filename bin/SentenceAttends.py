@@ -1436,7 +1436,10 @@ class Attends:
             # The chooser, look and act have consumed this round's live
             # encoding. Keep the objective/history and brush-stroke graphs,
             # but do not chain a new round through the entire concept bank.
+            live_symbols = inputs.state.symbols
             inputs = inputs.next_round()
+            if s.has_act:
+                inputs = inputs._replace(state=inputs.state._replace(symbols=live_symbols))
             rounds = rounds._replace(seats=rounds.seats.detach())
             scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer,
                                            pool_carry=pool_carry, rem_carry=rem_carry)
@@ -1837,6 +1840,10 @@ class Attends:
         cb = getattr(owner, 'similarity_codebook', None)
         codebook_w = (cb.W[:int(owner.nVectors)].detach()
                       if cb is not None and getattr(cb, 'W', None) is not None else None)
+        # Later lookup_rows calls can republish derived rows before the
+        # motor pullback. A detached view still shares the version counter.
+        if codebook_w is not None and torch.is_grad_enabled():
+            codebook_w = codebook_w.clone()
         mtm_store = getattr(owner, 'mtm', None)
         bind_links = getattr(mtm_store, 'bind_links', None)
         bind_slots = int(bind_links.bind_slots) if bind_links is not None else 0
@@ -2087,7 +2094,7 @@ class Attends:
         # gives the menu's scores and its own percepts, written with the
         # choice: the round's look and act read them, and the next round's
         # Attention does.
-        attention = s.attention_network(cog, held_stack)
+        attention = s.attention_network(cog.for_attention(), held_stack)
         encoded = attention.encoded
         if record is not None:
             rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))

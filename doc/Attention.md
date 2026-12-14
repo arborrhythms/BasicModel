@@ -57,6 +57,10 @@ percepts = sigmoid(write · h + write_bias)
 - `tail_proj`, `proprio_proj`, `stm_proj` and `op_head` start at zero, so every score starts at zero.
 - The percepts are Attention's working memory. The loop seats them in the last proprioceptive rows, `AttentionNetwork.own` of them: the width of the write head, read from `architecture.attentionPercepts` when the network is built. `look` and `act` read them in the same round, and Attention reads them in the next. The write is not detached: a loss on the next round's scores, or on the same round's request, reaches `write`. The head starts silent: weights zero, bias `architecture.requestReadStart`.
 
+### Residual into Attention
+
+At the choice boundary, `CognitiveState.for_attention()` clears the base rows of the opening on the view passed to the shared encoder. The live symbols and primed trace remain available to the chooser. The percept seats retain each occurrence's own activity for `look`. The original opening remains available to field operations such as `everything`.
+
 ## `look`
 
 `LookNetwork` owns the `look` query. It projects the shared encoding (`first`, `tail_proj`, `proprio_proj`, `percept_proj`, and optional `stm_proj`) into `requestReadWidth` ReLU units, masking inactive streams to zero (`rows`). Only `look` reads `encoded.percepts`; its last look's `.where` and `.when` arrive on proprioception (`where`, `now`), and all four secondary projections start at zero.
