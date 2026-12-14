@@ -184,7 +184,9 @@ class WhereRegistry:
         torch._assert_async((~valid | (indices < end - start)).all(),
                             'occurrence exceeds its configured where-space capacity')
         positions = indices.to(torch.int64) + start
-        result = torch.stack((positions, positions + 1), -1)
+        # Metal Inductor can lower stack to float masked loads when
+        # fused with the grid lookup. Keep both endpoint indices integral.
+        result = positions[..., None] + torch.arange(2, device=positions.device)
         return torch.where(valid[..., None], result, -1)
 
     def operation_places(self, count, *, device=None):

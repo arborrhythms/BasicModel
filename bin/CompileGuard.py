@@ -125,6 +125,11 @@ def guarded_compile(function, *, initial_phase=None, **options):
     if options.get('backend') == 'none':
         return function
     owner = _owner(function)
+    if options.get("backend", "inductor") == "inductor":
+        from util import TheDevice, configure_metal_fusion, TheMessage
+        if str(TheDevice.get()).startswith("mps"):
+            from torch._inductor import config as inductor_config
+            configure_metal_fusion(inductor_config, TheMessage)
     compiled = torch.compile(function, **options)
     invoke = compiled.forward if isinstance(compiled, torch.nn.Module) else compiled
     admitted = set()

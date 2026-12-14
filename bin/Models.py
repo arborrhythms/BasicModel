@@ -5453,6 +5453,9 @@ class BaseModel(Mereology, nn.Module):
                            'adjacent_left', 'adjacent_right', 'adjacent_address', 'adjacent_position',
                            'refs', 'grammatical_mode')}
         stream_columns = {name + '.stream' for name in index_owners}
+        if getattr(self, '_auto_batch_size', False):
+            from MemoryCheckpoint import fit_stream_buffers
+            fit_stream_buffers(state, model_state)
         mismatches = [
             (k, list(state[k].shape), list(model_state[k].shape))
             for k in state if k in model_state and k not in component_metadata

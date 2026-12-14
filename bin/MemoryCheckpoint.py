@@ -106,3 +106,37 @@ def finish_legacy(model, extras):
             components._observation_revision=None
         store.__dict__.pop('_legacy_times',None)
     return remap
+
+
+def fit_stream_buffers(state, target):
+    """Adapt only stream capacity. Reject narrowing that would lose live history."""
+    expectation = ('context_mean', 'context_recent', 'context_count', 'last_expected')
+    delay = ('unit_delay_percepts', 'unit_delay_concepts')
+    for key, value in tuple(state.items()):
+        prefix, _, leaf = key.rpartition('.')
+        if leaf in expectation and prefix.endswith('.percept_expectation'):
+            axis = 0
+        elif leaf in delay and prefix.startswith('conceptualSpaces.'):
+            axis = 2
+        else:
+            continue
+        wanted = target.get(key)
+        if wanted is None or value.ndim != wanted.ndim or value.ndim <= axis:
+            continue
+        size = wanted.size(axis)
+        old = value.size(axis)
+        if (old == size or not old or value.dtype != wanted.dtype or
+                value.shape[:axis] + value.shape[axis+1:] != wanted.shape[:axis] + wanted.shape[axis+1:]):
+            continue
+        if old > size:
+            if axis == 2:
+                streams = state.get(prefix + '.unit_delay_streams')
+                if streams is None or bool((streams > size).any()):
+                    raise ValueError(f'{key}: active delay exceeds stream capacity {size}')
+            if bool(value.narrow(axis, size, old - size).any()):
+                raise ValueError(f'{key}: cannot discard active streams beyond {size}')
+            state[key] = value.narrow(axis, 0, size).clone()
+        else:
+            resized = value.new_zeros(wanted.shape)
+            resized.narrow(axis, 0, old).copy_(value)
+            state[key] = resized
