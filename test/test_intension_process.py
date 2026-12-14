@@ -232,7 +232,9 @@ def test_unprocess_and_replay_gradients_train_sigma_and_wording(tmp_path, monkey
         admit(pstore, form)
 
     try:
-        opt = torch.optim.SGD([sigma1.value], lr=0.25)
+        # A Sigma with four routes reads and trains them in place of ``value``.
+        weights = sigma1.four_routes if sigma1.four_routes is not None else sigma1.value
+        opt = torch.optim.SGD([weights], lr=0.25)
 
         n_vec = sigma1.value.new_zeros(owner.nVectors, 1, 1, 2)
         v_vec = sigma1.value.new_zeros(owner.nVectors, 1, 1, 2)
@@ -263,8 +265,8 @@ def test_unprocess_and_replay_gradients_train_sigma_and_wording(tmp_path, monkey
             inv_loss = -steps[0][2][0, 0, 0]
             loss = total + 0.1 * inv_loss
             loss.backward()
-            assert sigma1.value.grad is not None and torch.isfinite(sigma1.value.grad).all()
-            assert float(sigma1.value.grad.abs().sum()) > 0.0
+            assert weights.grad is not None and torch.isfinite(weights.grad).all()
+            assert float(weights.grad.abs().sum()) > 0.0
             assert wording_logits.grad is not None and torch.isfinite(wording_logits.grad).all()
             assert float(wording_logits.grad.abs().sum()) > 0.0
             assert float(semantic.detach()) > 0.0 and float(wording.detach()) >= 0.0

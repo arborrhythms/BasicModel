@@ -649,7 +649,7 @@ def test_one_optimizer_group_steps_the_shared_encoding_and_every_loss_moves_it(t
         assert look.shared_gradient and act.shared_gradient
         with torch.no_grad():
             for weight in (attention.stm_proj.weight, look.stm_proj.weight, act.stm_scale,
-                           attention.op_head, look.where.weight, act.where_scale):
+                           attention.op_head, look.ask.weight, act.where_scale):
                 weight.normal_()
         owner, stm = model._concept_owner(), model.conceptualSpace.stm
         rows = int(owner.nVectors)
@@ -662,7 +662,8 @@ def test_one_optimizer_group_steps_the_shared_encoding_and_every_loss_moves_it(t
         tree = tuple(part.to(device) if torch.is_tensor(part) else part for part in tree)
         before = encoding.stm_node.weight.detach().clone()
         for loss_of in (lambda e: attention.scores(attention.units(e)).sum(),
-                        lambda e: look.look(e)[rows:].sum(),
+                        # The look's request is its two-lane intension alone: no place half follows the rows.
+                        lambda e: look.look(e).sum(),
                         lambda e: act.project_concepts(state, encoded=e)[1].sum()):
             optimizer.zero_grad()
             loss_of(encoding(state, tree)).backward()

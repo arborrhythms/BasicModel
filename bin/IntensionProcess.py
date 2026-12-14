@@ -50,7 +50,9 @@ def present_stm_root(owner, stm, current, *, quantize_unidentified=True):
     root = head.clamp_min(0)
     batch = torch.arange(len(root), device=root.device)
     point = stm[STMChunks.BUFFER][batch, root]
-    order = STMChunks.orders(stm)[batch, root]
+    # STM keeps no order: an unseated root's is unknown, and its point is
+    # matched among the base concepts.
+    order = STMChunks.orders(stm)[batch, root].clamp_min(0)
     names, live = seated_names(owner._concept_allocator, V, current)
     occupied = (names[:-1] >= 0) & live
     address = stm[STMChunks.ROWS][batch, root]

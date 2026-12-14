@@ -205,6 +205,14 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             logs_sub,
             transpose=transpose or use_four_route or (not layout['held_uniq_owners'].shape[0]),
         )
+        # Observed 2026-12-13 (test_item17_echo.py, replayed from a recorded
+        # stream with anomaly detection): the first infinite gradient of a
+        # sentence step arrives here. The update below has slope ``exp(moved)``
+        # in ``own``, up to ``e^40`` at each order; ``moved`` reached -77 with
+        # ``own`` at 0, the gradient was 1.2e34 after two orders and overflowed
+        # float32 at the next, and the Pi's ``unit_apply`` then gave ``0 * inf``.
+        # This is where it shows, not necessarily its cause: why ``moved`` is
+        # that large on a row that stands at zero is open (doc/Testing.md).
         if in_rows.shape[0]:
             if compiling or geometry is not None:
                 valid = (in_rows >= 0) & (in_rows < room)

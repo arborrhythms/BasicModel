@@ -1497,30 +1497,6 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/SentenceAttends.py",
-      "function": "Attends._read_round",
-      "attributes": [
-        "when"
-      ],
-      "role": "model-time reader",
-      "previous_absolute_time": false,
-      "now": "Reads the time of the attended position.",
-      "line": 2204,
-      "reads": "absolute"
-    },
-    {
-      "file": "bin/LookNetwork.py",
-      "function": "LookNetwork.__init__",
-      "attributes": [
-        "when"
-      ],
-      "role": "model-time reader",
-      "previous_absolute_time": false,
-      "now": "Initializes the learned time projection.",
-      "line": 161,
-      "reads": "absolute"
-    },
-    {
       "file": "bin/LookNetwork.py",
       "function": "SharedEncoding.stm",
       "attributes": [
@@ -1534,18 +1510,6 @@
     },
     {
       "file": "bin/LookNetwork.py",
-      "function": "LookNetwork.forward",
-      "attributes": [
-        "when"
-      ],
-      "role": "model-time reader",
-      "previous_absolute_time": false,
-      "now": "Projects the request onto the time band.",
-      "line": 430,
-      "reads": "absolute"
-    },
-    {
-      "file": "bin/LookNetwork.py",
       "function": "spatial_match",
       "attributes": [
         "when_band"
@@ -1554,6 +1518,126 @@
       "previous_absolute_time": false,
       "now": "Compares requested and observed time bands.",
       "line": 507,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/ConceptEvidence.py",
+      "function": "placement",
+      "attributes": [
+        "when"
+      ],
+      "role": "occurrence placement",
+      "previous_absolute_time": false,
+      "now": "Encodes each occurrence's tick and stop through the RowTime encoder into the clock wires handed to the higher orders beside its location wires; an unoccupied occurrence gets zeros.",
+      "line": 120,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/IntuitionField.py",
+      "function": "open_field",
+      "attributes": [
+        "when"
+      ],
+      "role": "order-zero loop",
+      "previous_absolute_time": false,
+      "now": "Groups the opening's evidence by coincident time bands before the placement openings are estimated; only equality of bands is read.",
+      "line": 36,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Models.py",
+      "function": "BasicModel._output_target_cost",
+      "attributes": [
+        "when"
+      ],
+      "role": "motor output grading",
+      "previous_absolute_time": false,
+      "now": "Tests whether a motor slot's time band is occupied (at or above zero) to tell a deliberate zero-pressure act from an untouched buffer; the band's value is not scored.",
+      "line": 11286,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/PerceptCollections.py",
+      "function": "observe",
+      "attributes": [
+        "when"
+      ],
+      "role": "retained model-time provenance",
+      "previous_absolute_time": false,
+      "now": "Copies the observed occurrence's stamp onto the appended percept path.",
+      "line": 110,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SentenceField.py",
+      "function": "primed",
+      "attributes": [
+        "when"
+      ],
+      "role": "order-zero loop",
+      "previous_absolute_time": false,
+      "now": "Masks primed concepts at padding, where the time band is unoccupied (below zero); the band's value is not scored.",
+      "line": 74,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Spaces.py",
+      "function": "ConceptualSpace._compose_at_rows",
+      "attributes": [
+        "when"
+      ],
+      "role": "occurrence placement",
+      "previous_absolute_time": false,
+      "now": "Groups the look's occurrences by coincident time bands for the higher orders' support; the bands themselves reach the orders only through ConceptEvidence.placement.",
+      "line": 16972,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Teacher.py",
+      "function": "Teacher._extract_student_word_activation",
+      "attributes": [
+        "when"
+      ],
+      "role": "assessment transport",
+      "previous_absolute_time": false,
+      "now": "Passes the opened field's time bands to symbol_lanes when grading a student's word activation; nothing is trained here.",
+      "line": 795,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Understanding.py",
+      "function": "MotorCortex.scaled_at_locations",
+      "attributes": [
+        "when"
+      ],
+      "role": "carrier",
+      "previous_absolute_time": false,
+      "now": "Keeps the time band of each motor slot with a positive weight and marks the others unoccupied (-1).",
+      "line": 436,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/probe_concept_movement.py",
+      "function": "capture",
+      "attributes": [
+        "when"
+      ],
+      "role": "diagnostic probe",
+      "previous_absolute_time": false,
+      "now": "Checks that the word and the scalar of a recorded look carry the same time band; a probe outside the model.",
+      "line": 80,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/probe_symbol_colocation.py",
+      "function": "opening",
+      "attributes": [
+        "when"
+      ],
+      "role": "diagnostic probe",
+      "previous_absolute_time": false,
+      "now": "Records the opening's time bands in the probe's report; a probe outside the model.",
+      "line": 33,
       "reads": "absolute"
     }
   ],
@@ -2131,6 +2215,62 @@
     [
       "bin/NumericPercepts.py",
       "NumericPercepts.read"
+    ]
+  ],
+  "item11_removed_readers": [
+    [
+      "bin/LookNetwork.py",
+      "LookNetwork.__init__"
+    ],
+    [
+      "bin/LookNetwork.py",
+      "LookNetwork.forward"
+    ],
+    [
+      "bin/SentenceAttends.py",
+      "Attends._read_round"
+    ]
+  ],
+  "item11_added_readers": [
+    [
+      "bin/ConceptEvidence.py",
+      "placement"
+    ],
+    [
+      "bin/IntuitionField.py",
+      "open_field"
+    ],
+    [
+      "bin/Models.py",
+      "BasicModel._output_target_cost"
+    ],
+    [
+      "bin/PerceptCollections.py",
+      "observe"
+    ],
+    [
+      "bin/SentenceField.py",
+      "primed"
+    ],
+    [
+      "bin/Spaces.py",
+      "ConceptualSpace._compose_at_rows"
+    ],
+    [
+      "bin/Teacher.py",
+      "Teacher._extract_student_word_activation"
+    ],
+    [
+      "bin/Understanding.py",
+      "MotorCortex.scaled_at_locations"
+    ],
+    [
+      "bin/probe_concept_movement.py",
+      "capture"
+    ],
+    [
+      "bin/probe_symbol_colocation.py",
+      "opening"
     ]
   ]
 }

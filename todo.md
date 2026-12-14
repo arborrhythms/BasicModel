@@ -36,11 +36,12 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 
 ### Assigned to Claude (Testing, Verification & Small Targeted Fixes)
 
-1. **Small isolated fixes & stale-fixture cleanup:**
-   - `test_item18_trust.py::test_55` (Sleep LTM forgetting contract under `Forgetting.serving_pass` removal).
-   - `ModifierLayer` MPS device placement in `test_operator_catalogue.py::test_modifier_is_a_repeatable_gain_with_an_exact_witness_inverse` and `test_intension_process.py::test_unprocess_and_replay_gradients_train_sigma_and_wording`.
-   - `ParseForest` `swap` child-recompute (`test_item55_mechanisms.py::test_surface_inverses`) and `test_item12_optimization.py::test_step4_cross_brick_memory_carries_across_successive_bricks` (`SourceOrder` omitted words).
-   - Residual `test_item17_echo.py` (`read_whole` at `ROUNDS=64` `.`-marked `0/19` and retired `walk emitted` assertions) & stale fixtures (`data/games/inventory.json`, `test/fixtures/when-readers-round4a0.json`, `test/comprehension_replay.py`, `test/tetralemma_audit.py`).
+1. **Open after the `f91e47f95a` sweep** ([causes](doc/Testing.md#item-11-full-checkout-cpu-sweeps)):
+   - XOR stopping gate: fails under the default `collapseEveryOrder=no` (`7a23c593db`); passes with `yes`.
+   - Non-finite gradient in `Salience.above`'s log-domain update (`test_item17_echo.py`).
+   - No sentence program since `b6ee83f84e` (`test_surface_inverses`, `test_kept_readings_alone_supply_argument_views` and its two reuses).
+   - Eleven cases left of the `chunk_fixtures` cluster (`test_modal_timelines.py` 6, `test_reference_description.py` 3, `test_verb_learning.py` 1, `test_memory_consolidation.py` 1).
+   - Intension-only look: `test_attention_look_act.py`, `test_cognitive_state_and_attention_network.py`, and two cases of `test_item17_reading_memory.py`.
 2. **Bounded CPU verification sweeps:** Run default `BASICMODEL_DEVICE=cpu make test` on integrated commits (respecting [Testing](doc/Testing.md) memory caps) and track remaining failure counts against [Testing](doc/Testing.md).
 
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor)
@@ -55,7 +56,7 @@ Defects not yet closed on `main` (remove each line when its regression passes on
 - **MPS `B=8` `bf16` Inductor `LookForecast` checkpoint & `refine_over_collected` reset errors (`9f9e496fd3` / `b9ec2c6d30`):** Under `B>4`, checkpointed `reverse(owner, focused, bank_rows)` in `LookForecast.py` raises `CheckpointError`; at `B=4`, `bench_sentence_speed.py` cleared all 6 bricks (`1.796 sent/s` steady `graphs=0`, `0` OOM, `conflicts=0`) and hit `ValueError: the observed field must match the requested field` in `dispatch_per_row_reset -> _commit_autobind_from_stash -> refine_over_collected -> _reverse_presence`.
 - **Arithmetic isolation** — Both slow `test_numeric_and_renamed_sentence_paths_keep_oracles_out` cases encounter an absent sentence state on CPU at `f91e47f95a`. See the [baseline comparison](doc/plans/2026-12-13-item1-residual-closure.md).
 - **Grammar cleanup** — legacy `.forward` grammar cleanup in `data/model.xml` / `XOR_grammar.xml` / `MM_*.xml`.
-- **Historical full-sweep CPU baseline:** `8,270 passed, 2 failed` at `e541a15dc1` ([Testing](doc/Testing.md#item-11-full-checkout-cpu-sweeps)); fresh full CPU sweep pending after latest `b9ec2c6d30` fixes.
+- **Full CPU sweep at `f91e47f95a`:** `8,067 passed, 305 failed, 347 skipped, 7 xfailed, 3 xpassed` of 8,729 ([Testing](doc/Testing.md#item-11-full-checkout-cpu-sweeps), [failures](doc/plans/2026-12-13-cpu-sweep-f91e47f95a.md)); `e541a15dc1` had 2 failed. The stopping gate `test_mm_xor.py::TestMMXorConvergence::test_convergence` fails at the affine plateau (loss 0.2503 against .20), with the grounded, word-boundary and curriculum XOR certificates.
 
 ## Countdown to the full training session
 
