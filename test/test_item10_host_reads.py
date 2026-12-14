@@ -61,3 +61,87 @@ def test_ambiguous_paired_inverse_stays_on_device():
             supported = layer._complete_inverse(sparse, a, inputs, None, torch.ones(3, dtype=torch.bool),
                                                 nonneg_both_lanes=True)
             assert torch.equal(value, supported)
+
+
+def test_query_winners_share_one_packet_and_respect_record_limit(monkeypatch):
+    import ExtendedRecall
+    import MemoryActivity
+    from types import SimpleNamespace
+    from Queries import ThoughtLTMCapability
+    from QueryWork import QueryWorkBudget
+
+    class Window:
+        _concept_owner = staticmethod(object)
+        ltm_window = 3
+        trust = torch.tensor([0., .5, -.9, .8])
+        episodic_values = torch.ones(4, 2)
+
+        def __len__(self):
+            return 4
+
+        def occurrence_of(self, row):
+            return ('row', row)
+
+    store = Window()
+    read = []
+    monkeypatch.setattr(MemoryActivity, 'accessed', lambda store, row: read.append(row))
+    monkeypatch.setattr(ExtendedRecall, 'forest', lambda *a, **kw: (1,))
+    monkeypatch.setattr(ExtendedRecall, 'matches', lambda store, forest: SimpleNamespace(
+        ids=torch.arange(1, 4), values=torch.tensor([[1., .2], [1., .1], [.9, .1]])
+        if forest else torch.zeros(3, 2)))
+    monkeypatch.setattr(ExtendedRecall, 'pervasion', lambda *a, **kw: dict(support_true=0., support_false=0.))
+    cap = ThoughtLTMCapability(store=lambda: store, equal=lambda a, b: 0., tau_id=.6)
+
+    def query(limit=1):
+        return cap._region_evidence(None, max_records=limit, work=QueryWorkBudget(128))
+
+    first = query()
+    assert read == [1] and first['incomplete'] == ('record_limit',)
+    assert first['existence'] == (.5, float(torch.tensor(.1)))
+    assert first['exact'] == (.5, 0.)
+    result, census = _run_host_read_census(lambda: query(3))
+    assert census['total'] == 1, census
+    assert read == [1, 1, 2, 3]
+    assert result['existence_witnesses'] == ((('row', 3),), (('row', 2),))
+    store.episodic_values.zero_()
+    assert query()['records_scanned'] == 0
+    assert _run_host_read_census(query)[1]['total'] == 0
+
+
+def test_fresh_look_owns_evidence_and_scales_in_field_dtype():
+    from Understanding import ConceptualField
+    evidence = torch.rand(32, 4, 11, 2, dtype=torch.bfloat16, requires_grad=True)
+    names = torch.arange(32)
+    field = ConceptualField.from_composition(names, evidence, None, None, None)
+    assert field.evidence is evidence
+    names.zero_()
+    assert field.concept_ids[-1] == 31
+    weights = torch.rand(4, 11, requires_grad=True)
+    result = field.scaled_at_locations(weights)
+    assert result.evidence.dtype == evidence.dtype
+    result.evidence.sum().backward()
+    assert weights.grad.isfinite().all() and evidence.grad.isfinite().all()
+
+
+def test_field_pi_backward_keeps_original_routes_without_expanded_saves():
+    from Layers import OrderFieldPi
+    pi = OrderFieldPi(7, 32, 3)
+    with torch.no_grad():
+        pi.coordinates[:, 0] = 2
+        pi.exponents[:, 0] = 1
+    x = torch.rand(8, 11, 2, 7, requires_grad=True)
+    saved = []
+
+    def pack(value):
+        saved.append(value.shape)
+        return value.detach()
+
+    with torch.autograd.graph.saved_tensors_hooks(pack, lambda t: t):
+        sparse, dense = pi(x, x.new_zeros(32, 8, 11, 2))
+    assert not any(len(shape) == 5 and shape[-2] > 1 for shape in saved)
+    pi.coordinates[:, 0] = 4
+    sparse.sum().backward()
+    expected = torch.zeros_like(x)
+    expected[..., 2] = 32
+    torch.testing.assert_close(x.grad, expected, rtol=0, atol=0)
+    assert dense.shape == (3, 8, 11, 2)

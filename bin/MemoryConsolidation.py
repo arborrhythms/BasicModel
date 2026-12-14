@@ -1,4 +1,8 @@
-"""Promote an active idea once, preserving its selected reference's order."""
+"""Centroid reads for FamiliarTier and explicit offline conversion of old ideas.
+
+Ordinary sleep uses Consolidation.present_ltm. Neither sentence access nor
+closing calls consolidate to replace an episodic referent.
+"""
 import math
 
 import torch

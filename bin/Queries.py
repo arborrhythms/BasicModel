@@ -1055,47 +1055,58 @@ class ThoughtLTMCapability:
         start = max(0,len(store)-store.ltm_window)
         # A zero entry contributes zero for every question. No generate walk
         # or decoded row is needed to establish this sparse product.
-        has_content = bool(store.episodic_values[start:len(store)].any())
+        values = store.episodic_values
+        # Empty windows are common. Reuse the answer across queries until
+        # an append, overwrite, checkpoint load or window change.
+        stamp = None if values.is_inference() else (id(values), values._version, start, len(store))
+        cached = store.__dict__.get('_query_content')
+        if stamp is not None and cached is not None and cached[0] == stamp:
+            has_content = cached[1]
+        else:
+            has_content = start < len(store) and bool(values[start:len(store)].any())
+            if stamp is not None:
+                store.__dict__['_query_content'] = stamp, has_content
         results = matches(store,forest(owner,description,work=work) if has_content else ())
         trust = store.trust[results.ids]
         degrees = torch.where(trust[:,None] < 0,results.values.flip(-1),results.values)*trust.abs()[:,None]
         exact_degrees = degrees * torch.where(trust[:,None] < 0,
             results.values.flip(-1),results.values).eq(1)
-        addressed = []
+        # Only the four lane winners can be acquired. Transfer their full
+        # evidence together so a budget cutoff can still use the other lanes
+        # of an admitted witness. matches returns consecutive window rows.
+        addressed = {}
         incomplete = []
-        def acquire(values):
-            for lane in range(2):
-                if not len(values) or float(values[:,lane].max()) <= 0:
-                    continue
-                row = int(results.ids[values[:,lane].argmax()])
-                if row in addressed:
+        if len(degrees) and has_content:
+            scores = torch.cat((exact_degrees, degrees), 1)
+            if scores.element_size() < 4:
+                scores = scores.float()
+            best = scores.argmax(0)
+            packet = torch.cat((best[:, None].to(scores), scores.index_select(0, best)), 1)
+            for lane, (offset, *values) in enumerate(packet.tolist()):
+                row = start + int(offset)
+                if values[lane] <= 0 or row in addressed:
                     continue
                 if len(addressed) >= max_records:
                     incomplete.append('record_limit')
                 elif not work.consume('record'):
                     incomplete.append('work_budget')
                 else:
-                    addressed.append(row)
+                    addressed[row] = values
                     from MemoryActivity import accessed
                     accessed(store, row)
-        acquire(exact_degrees)
-        acquire(degrees)
-        # A cutoff preserves the evidence already acquired. The sparse
-        # product may propose another brighter row, but that row supplies no
-        # proof or analogy until the shared meter admits its read.
-        captured = (results.ids[:,None] == results.ids.new_tensor(addressed)).any(-1)
-        def admitted(values):
-            values = values * captured[:,None]
-            poles = values.amax(0) if len(values) else values.new_zeros(2)
-            refs = tuple((store.occurrence_of(int(results.ids[values[:,lane].argmax()])),)
-                if float(poles[lane]) > 0 else () for lane in range(2))
-            return poles,refs
-        exact,exact_witnesses = admitted(exact_degrees)
-        luminous,existence_witnesses = admitted(degrees)
+
+        # Match tensor argmax's first-row tie break, independent of admission order.
+        ordered = sorted(addressed)
+        def admitted(lane):
+            row = max(ordered, key=lambda r: addressed[r][lane], default=None)
+            value = addressed[row][lane] if row is not None else 0.
+            return value, (store.occurrence_of(row),) if value > 0 else ()
+        exact, exact_witnesses = zip(admitted(0), admitted(1))
+        luminous, existence_witnesses = zip(admitted(2), admitted(3))
         proof = pervasion(owner,description,work=work,max_records=max_records)
         pervasion_witnesses = tuple(tuple(edge.owner for edge in proof.get(name,()))
             for name in ('path','against_path'))
-        return dict(existence=tuple(luminous.tolist()),exact=tuple(exact.tolist()),
+        return dict(existence=luminous,exact=exact,
             pervasion=(proof['support_true'],proof['support_false']),
             witnesses=(*tuple(store.occurrence_of(row) for row in addressed),
                        *pervasion_witnesses[0],*pervasion_witnesses[1]),

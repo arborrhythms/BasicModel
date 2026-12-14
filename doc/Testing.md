@@ -3089,3 +3089,142 @@ no consistent B=8 throughput gain.
 The final staged-code rerun gave 266 passed and 2 failed in 84.49 s
 for the broad suite, and 78 passed and 5 failed in 46.87 s for the
 word suites. The same seven cases failed. No skips or xfails were added.
+
+### Item 1.0 brick memory and Item 1.1 reading checks
+
+December 14, 2026. Base `7e94d52b8f`, `BASICMODEL_DEVICE=cpu`. No MPS runs.
+The B=4 and B=8 measurements use `bin/bench_sentence_speed.py` with
+`data/BasicModel_dev4096.xml`, bf16 autocast, `MODEL_COMPILE=none`,
+`PYTORCH_NO_CUDA_MEMORY_CACHING=1`, one warmup brick, one measured brick,
+the local learned cut, and separate cProfile and host-read bricks.
+Torch profiler and graph-break diagnostics were off. Each process used
+a fresh workload draw. CPU tests overlapped the measurements, so these
+rates include competition for cores.
+
+A temporary wrapper around `BasicModel.runBatch` recorded macOS
+`getrusage(RUSAGE_SELF).ru_maxrss` in MiB and installed
+`saved_tensors_hooks`. The pack hook returned a detached alias and kept a
+weak reference, shape, dtype and byte count. Saved MiB sum all pack calls,
+including repeated storage. RSS is the process high-water mark. A zero live
+count covers only tensors observed by the hooks.
+
+| Version | B | Draw | RSS after 0 / 1 MiB | Saved 0 / 1 MiB | Host reads | Steady sent/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Parent | 4 | 22967 | 5445.20 / 5461.02 | 7714.63 / 3707.68 | 1400 | 0.768196 |
+| Updated | 4 | 28918 | 4819.83 / 4819.83 | 4024.25 / 3051.00 | 329 | 0.425436 |
+| Parent | 8 | 332 | 7917.09 / 8559.30 | 16984.36 / 7510.38 | 1047 | 0.675651 |
+| Updated | 8 | 14890 | 6130.19 / 6842.31 | 10124.32 / 9472.27 | 1172 | 0.239073 |
+
+Peak through brick 1 fell by 641.19 and 1716.99 MiB respectively.
+The B=8 measured brick actually packed more bytes in the updated draw.
+These observations establish neither a hard memory bound nor a speedup.
+The four old evidence sites disappeared. Total reads changed by −1071
+and +125. The largest updated B=8 counts came from Memory scalar records
+(220), Thoughts attribute reads (92), action selection (88) and a separate
+extent lookup in Queries (84).
+
+At each warmup and measured return, and again before the next batch after
+collection, zero packed references remained live. The separate profiling
+passes have different lifetimes. The large warmup saves included the
+OrderFieldPi gather and powers over 4,119 rows. Backward now recomputes
+these products from the original indices and powers. A fresh look takes
+ownership of the newly composed field, snapshots its metadata and scales
+in evidence precision. This avoids a full clone and fp32 widening when
+the weights are wider. The failing allocation in narrow may simply have
+been the next request after peak pressure. The MPS allocator and Inductor
+buffer lifetimes still need verification on ArborStudio.
+
+A separate fullgraph CPU check compared the parent and updated OrderFieldPi
+on the same random inputs and weights at B=4 and B=8. Both outputs and
+gradients for inputs, exponents and candidate weights matched bit-for-bit
+within eager and within aot_eager. Comparing different backends directly
+gave a maximum input gradient difference of 2.98e-8 at B=4.
+The saved-shape regression mutates the route table before backward.
+
+The four original query sites cost 693 reads in the B=4 baseline census.
+The B=8 baseline draw did not show them among the top sites. The earlier
+924/1,929 observation was workload dependent. An unchanged empty window
+now needs zero reads after the first check. A populated window transfers
+the four winners together for Python work accounting and witness lookup.
+The regression checks a record cutoff, changed window contents, negative
+trust and both witness lanes.
+
+The earlier 3,303 to 9,536 linear-call jump is consistent with the change
+to ambiguous free-column dispatch in c4c736d2eb. Both the equilibrated and
+damped solves run before tensor selection. Counting functional linear calls
+by caller on the final B=8 cProfile brick gave 8,355, including 1,628 + 1,554
+in CGLS and 832 + 832 in the SPD backward solve. The parent gave 8,668.
+The solver accounts for 4,846 calls on the final draw. Its fixed rounds,
+variable use by the reading path and the earlier grammar masking change
+prevent attributing the entire historical difference to a single function.
+No scalar dispatch was restored.
+
+#### Learning, storage and compatibility
+
+* First exposure can use native byte leaves before any whole has qualified
+  for conjunction. The eleven paired lessons now exercise both text and
+  scalar coordinates. Save invokes sleep, so exact reload parity is checked
+  against the post-replay candidate weights. The independent Pi-to-Sigma
+  projection check includes the legal-column cross-weight gate.
+* A new flat image used to paint itself back over the previously learned
+  graded shape. Only seated things can now supply an inverse estimate.
+* Word storage checks use a learned cut, an explicit lexical premise for
+  the span check, and distinct lexical slots for reassociation. The
+  two-epoch test checks live packed rounds, root detachment before reset,
+  and root release at hard EOS. It previously inspected an empty chart
+  trace and a root after release.
+* Sleep now replaces the retired access-count assertion in the reciprocal
+  naming test. The exact bidirectional pair set, unchanged episodic witness,
+  stable referent, changed conceptual weights, and transition loss are checked
+  separately from the later spoken answer.
+* Removed the dormant MATLAB memory classes from Legacy and the stale
+  profiler entry for MemoryConsolidation.commit. Retained the parked grammar
+  fixtures and layer self-tests. FamiliarTier reads MemoryConsolidation._fold.
+  Explicit historical conversion tests still call consolidate. Live sentence
+  closure does not. Models recognizes LEGACY_WHOLE_STRUCTURE_KEY to report
+  discarded structure. MemoryCheckpoint validates older stores, remaps
+  occurrence identities and migrates pending bindings before resume.
+
+#### Unseeded CPU regressions
+
+Slow and large cases enabled with `RUN_SLOW=1 RUN_SLOW_FRACTION=1 RUN_LARGE=1`.
+An intermediate process imported the older ConceptualField and the newer
+caller during editing. It raised six missing-method errors. Fresh processes
+on the completed sources removed that mismatch.
+
+* Word store plus the requested Item 17 and Item 14 cases gave 26 passed,
+  2 failed in 75.00 s. All 26 word-store cases passed. A separate diagnostic
+  repeat of the two learning cases gave 1 passed, 1 failed in 415.43 s.
+* After six rounds, Item 17 said Ciao for all four requests in the first
+  run and say for all four in the repeat. Both runs used the same inference
+  question and reset each row. The repeat traced a silence target with a
+  differentiable cost of 3.436011 when Ciao was emitted. Empty answers
+  are supervised. An untouched motor buffer can receive a large noise
+  charge, distinct from a deliberate silent stroke. The evidence points to
+  failure to condition emission on the request, without establishing which
+  chooser or motor weights caused it.
+* Item 14 learned the mutual interpretation both times. The first answer
+  repeated two eight times with NUL separators. The repeat answered two
+  once and passed. Treat the output gate as unstable.
+* Both numeric and renamed paths failed the sentence-state assertion on
+  the parent. An independent diagnostic supplied a source-order reading
+  with the arithmetic oracles still poisoned. Both then reached the
+  distinct-answer assertion, where Output.single_output returned its
+  intentionally empty generation trace of shape [2, 0, 1]. The fixture
+  grammar does not register act. No arithmetic workaround or weaker
+  assertion was installed.
+* `python bin/Legacy.py` ran 17 retained checks successfully. The
+  non-interactive plotting backend warned about display.
+* Final combined run on the updated code gave **204 passed, 4 failed,
+  3 warnings in 539.91 s**. It covered word store, joint candidates, things,
+  host reads, Part 2, symbol access, doc links, promotion boundary, B=8,
+  reciprocal naming and the two arithmetic cases. Both reciprocal variants
+  (96 and 512 rows) passed the replay assertions and returned empty text
+  for two at the later pixel-to-name check. Both arithmetic cases still
+  failed at sentence capture. No skips, xfails or tolerance changes.
+* `python bin/probe_concept_monotonicity.py` returned Pi4 0,
+  Sigma4_nonnegative 0, negative counts [0, 0, 0] across the three orders
+  and zero EM violations. The separate unconstrained Sigma4_default
+  comparison reported 1093.
+* After integrating the two documentation-only upstream commits, the
+  documentation and symbol access rerun passed 125 checks in 13.04 s.

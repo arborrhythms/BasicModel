@@ -1098,7 +1098,7 @@ class BasicPercepts(nn.Module):
         the nearest of the levels (a value midway between two falls to the
         lesser)."""
         values = torch.as_tensor(values, device=self.levels.device).to(self.levels)
-        return torch.bucketize(values, (self.levels[1:] + self.levels[:-1]) / 2)
+        return torch.bucketize(values.contiguous(), (self.levels[1:] + self.levels[:-1]) / 2)
 
     def adjacent_percepts(self, level):
         """Indices of the immediately smaller and larger admitted intensities.

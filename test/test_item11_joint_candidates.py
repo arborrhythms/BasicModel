@@ -98,8 +98,10 @@ def test_paired_lesson_updates_shared_placement_and_survives_reload(tmp_path, mo
             assert geometry.placement_witnesses[group].gt(0).all()
             assert not torch.equal(initial[group], geometry.placement[group])
         held = geometry.placement.clone(), geometry.placement_witnesses.clone()
-        weights = [layer.candidate_weight.detach().clone() for layer in model._active_candidate_layers(owner)]
         model.save_weights(str(tmp_path / 'student.ckpt'))
+        # Saving runs sleep replay. Compare against the actual post-replay
+        # weights serialized by save_weights, including every candidate.
+        weights = [layer.candidate_weight.detach().clone() for layer in model._active_candidate_layers(owner)]
     finally:
         model.End()
     fresh = student()
@@ -305,6 +307,14 @@ def test_probe_reads_the_pi_that_supplied_the_opening_sigma():
             # subtracting for - against; bias sits on the for pole.
             w_pos = sigma.candidate_weight.clamp_min(0.)
             w_neg = sigma.candidate_against.clamp_min(0.)
+            # Part 2 gates both lanes by concentration over the legal
+            # source order, bias and delayed columns, before projection.
+            lo, hi = sigma.source_range
+            mass = w_pos + w_neg
+            cols = torch.arange(mass.size(1), device=mass.device)
+            mass = mass * (((cols >= lo) & (cols < hi)) | (cols >= sigma._bias_column))
+            gate = sigma.cross_weight_gate(mass)
+            w_pos, w_neg = w_pos * gate, w_neg * gate
             s_for = (torch.einsum('ij,jbk->ibk', w_pos[:, :len(pi)], pi[..., 0])
                      + torch.einsum('ij,jbk->ibk', w_neg[:, :len(pi)], pi[..., 1])
                      + w_pos[:, sigma._bias_column, None, None])

@@ -11090,8 +11090,11 @@ class PartSpace(Space):
                                   optimizer=getattr(self, "_radix_optimizer", None), owner_space=self)
         index = self.byte_store_rows.new_tensor(missing)
         self.byte_store_rows.index_copy_(0, index, index.new_tensor([store.hash_map[bytes([b])] for b in missing]))
-        self.form_part_rows.index_copy_(0, index, index.new_tensor(
-            [identity._atom(('part', text_of(bytes([b])))) for b in missing]))
+        atoms = [identity._atom(('part', text_of(bytes([b])))) for b in missing]
+        self.form_part_rows.index_copy_(0, index, index.new_tensor(atoms))
+        # Native leaves can be sensed before a repeated whole earns a form.
+        for atom in atoms:
+            identity.basic.reserve((atom,), ())
 
     def fuse_parts(self, part_ids):
         """Resolve recurrent formations; a first witness keeps its ordered ids."""

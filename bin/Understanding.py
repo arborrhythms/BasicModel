@@ -388,11 +388,18 @@ class ConceptualField:
             object.__setattr__(self, name, None if value is None else value.clone())
 
 
+    @classmethod
+    def from_composition(cls, names, evidence, where, when, wires):
+        """Take sole ownership of the freshly composed field, snapshot shared metadata."""
+        value = cls(names, None, where, when, None, wires)
+        object.__setattr__(value, 'evidence', evidence)
+        return value
+
     def scaled_at_locations(self, weights):
         """A fresh evidence product over this snapshot's unchanged attribution."""
         value = object.__new__(type(self))
         object.__setattr__(value, 'concept_ids', self.concept_ids)
-        object.__setattr__(value, 'evidence', self.evidence * weights[None, :, :, None])
+        object.__setattr__(value, 'evidence', self.evidence * weights.to(self.evidence)[None, :, :, None])
         object.__setattr__(value, 'where', self.where)
         object.__setattr__(value, 'when', self.when)
         object.__setattr__(value, 'percepts', self.percepts)

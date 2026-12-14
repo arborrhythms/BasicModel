@@ -159,6 +159,7 @@ def _train_forward(m):
 
 
 @pytest.mark.slow
+@pytest.mark.usefixtures("taught_models")
 def test_reading_promotes_the_batch_words(tmp_path_factory):
     m = _build(tmp_path_factory)
     items = _train_forward(m)
@@ -199,6 +200,9 @@ def test_one_to_one_recognition_registers_under_words(tmp_path_factory):
     store.flush_pending_promotions()
     zebra_pid = store.spell_out(b"zebra")
     assert len(zebra_pid) == 1
+    # Supply the lexical premise. Recognition must still prove the span.
+    cs.interpret.declare_word(zebra_pid, m.wholeSpace.property_rows_for_bytes(b"zebra"),
+                              form=b"zebra", word_reading=True)
     yak_pids = store.spell_out(b"yak")
     assert len(yak_pids) > 1
     store.observe_chunk(b"quix")
@@ -679,19 +683,28 @@ def test_two_epoch_training_severs_cross_batch_graph(monkeypatch):
     Models.TheData.load('xor')
     batch_size = 4
     opt = m.getOptimizer(lr=lr)
-    from types import SimpleNamespace
-    observed = None
-    observation = m._sentence_observation
-    def observe(*args, **kwargs):
-        nonlocal observed
-        result = observation(*args, **kwargs)
-        if kwargs.get('admit'):
-            trace = m._reconstruction_stack()
-            observed = SimpleNamespace(
-                _choice_actions=trace._choice_actions.detach().clone(),
-                _choice_attempted=trace._choice_attempted.detach().clone())
+    from SentenceAttends import Attends
+    rounds = []
+    root_sizes = []
+    reset = m.dispatch_per_row_reset
+    end = Attends.end
+
+    def closing(*args, **kwargs):
+        root = getattr(m, "_stm_single_S", None)
+        if torch.is_tensor(root):
+            root_sizes.append(root.numel())
+            assert root.grad_fn is None
+        return reset(*args, **kwargs)
+
+    def observe(path, *args, **kwargs):
+        result = end(path, *args, **kwargs)
+        history = path._compose_rounds
+        if path.model is m and history is not None:
+            rounds.append((history.history.action.clone(), history.turn.clone()))
         return result
-    monkeypatch.setattr(m, '_sentence_observation', observe)
+
+    monkeypatch.setattr(m, 'dispatch_per_row_reset', closing)
+    monkeypatch.setattr(Attends, 'end', observe)
     for _ in range(2):                     # epoch 1 crashed pre-fix
         m.runEpoch(optimizer=opt, batchSize=batch_size, split="train", max_batches=1)
 
@@ -702,19 +715,20 @@ def test_two_epoch_training_severs_cross_batch_graph(monkeypatch):
     # graph-free checks vacuous) ...
     stm_buf = m.conceptualSpace.stm._buffer
     root = getattr(m, "_stm_single_S", None)
-    # The action record exists during the chosen reading and is discarded
-    # at its closing. Observe its non-vacuity before that boundary.
-    assert observed is not None
-    trace = observed
-    actions = trace._choice_actions
+    # The packed grammar writes RoundHistory, while the old chart
+    # trace is empty. Every attempted round has an action, including done.
+    assert rounds
+    for actions, turn in rounds:
+        attempted = torch.arange(len(actions), device=actions.device) < turn
+        assert attempted.any()
+        assert torch.equal(actions >= 0, attempted[:, None].expand_as(actions))
     closed_trace = m._reconstruction_stack()
     assert torch.is_tensor(closed_trace._choice_actions)
     assert not bool((closed_trace._choice_actions >= 0).any())
     assert not bool(closed_trace._choice_attempted.any())
     assert torch.is_tensor(stm_buf) and stm_buf.numel() > 0
-    assert torch.is_tensor(root) and root.numel() > 0
-    assert torch.is_tensor(actions) and bool((actions >= 0).any())
-    assert torch.equal(actions >= 0, trace._choice_attempted)
+    assert root_sizes and all(root_sizes)
+    assert root is None  # All streams closed, so even a detached root must be released.
     # ... and carry NO graph across the tick boundary.
     assert graph_free(stm_buf)
     assert graph_free(root)
@@ -783,8 +797,11 @@ def test_surface_bytes_belong_to_words_and_objects_follow_their_association():
         row = int(word_view(isp, 'object_rows')[0, 0])
         obj = int(word_view(isp, 'object_ids')[0, 0])
         word = int(word_view(isp, 'concept_ids')[0, 0])
-        other_word = int(word_view(isp, 'concept_ids')[0, 1])
-        other_row = int(word_view(isp, 'object_rows')[0, 1])
+        # Delimiters also occupy slots in the staged tensor.
+        words = word_view(isp, 'concept_ids')[0]
+        second = int(((words >= 0) & (words != words[0])).nonzero()[0, 0])
+        other_word = int(words[second])
+        other_row = int(word_view(isp, 'object_rows')[0, second])
         assert row != other_row
         assert owner._concept_row_of(word) is not None
         reference = isp._ar_word_object_atoms
@@ -822,7 +839,10 @@ def test_word_surface_and_reassociated_object_survive_strict_checkpoint(tmp_path
         isp, owner = m.inputSpace, m._concept_owner()
         word_row = int(word_view(isp, 'concept_rows')[0, 0])
         obj = int(word_view(isp, 'object_ids')[0, 0])
-        other_word = int(word_view(isp, 'concept_ids')[0, 1])
+        # Delimiters also occupy slots in the staged tensor.
+        words = word_view(isp, 'concept_ids')[0]
+        second = int(((words >= 0) & (words != words[0])).nonzero()[0, 0])
+        other_word = int(words[second])
         word = int(word_view(isp, 'concept_ids')[0, 0])
         from definition_fixtures import forget_definition, forget_definitions
         forget_definition(owner, word, obj)

@@ -257,7 +257,9 @@ def _given_back(model, field):
     place = (where[..., 0] >= lo) & (where[..., 1] <= hi) & (where[..., 1] - where[..., 0] == 1)
     found = field.evidence
     rows = [row for row in range(len(basic.index)) if basic.occurrences[row] is not None and basic.is_value(row)]
-    things = list(basic.things)
+    # A newly observed shape has no inverse of its own until seated.
+    # Including it here lets the query paint itself over a learned shape.
+    things = [t for t in basic.things if owner.concept_of_basic_percept(t) is not None]
     concepts = seated_concepts(owner, field)
     degree = clamp_activation(reverse(owner, concepts, rows + things, charted=True, present_only=True), 0., 1.)
     # A reading with no concept evidence gives back no percept.

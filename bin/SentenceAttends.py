@@ -143,7 +143,7 @@ def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=No
         owner, percepts, previous, field_caps, opening=opening, row_filter=row_filter, proprio=proprio)
     names = binding[2]
     wires = owner._reading_wires(bank, fixation)
-    field = ConceptualField(names, knowing, percepts.where, percepts.when, None, wires)
+    field = ConceptualField.from_composition(names, knowing, percepts.where, percepts.when, wires)
     return field, percepts, binding, zero, acts, selected
 
 

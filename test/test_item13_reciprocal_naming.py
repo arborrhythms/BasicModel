@@ -38,16 +38,19 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concep
             a, b = store.index_of_row(left[1]), store.index_of_row(right[1])
             pairs.add((store.referent_of(a)[1], store.referent_of(b)[1]))
         assert pairs == set(zip(ids, objects)) | set(zip(objects, ids))
-        # Promote one actual teaching episode through the ordinary activity
-        # mechanism. Its M0 referent changes, its observed extension survives.
-        from MemoryActivity import accessed
+        # Replay trains the seated conceptual layers without rewriting M0.
+        from Sleep import sleep
         witness = int(store.episodic_concepts[a, 0])
         assert witness in ids + objects
-        for _ in range(12):
-            accessed(store, a)
-            if store.referent_of(a) != ('sym', witness):
-                break
-        assert store.referent_of(a) != ('sym', witness)
+        before = store.referent_of(a)
+        layers = owner._concept_allocator.layer(0)
+        weights = [pi.candidate_weight for pi in layers.field_pi if pi.n_candidates]
+        weights.extend(sigma.candidate_weight for sigma in layers.orders if sigma.n_candidates)
+        initial_weights = [w.detach().clone() for w in weights]
+        report = sleep(model)
+        assert report['presented']['s0'] > 0
+        assert any(not torch.equal(w, prev) for w, prev in zip(weights, initial_weights))
+        assert store.referent_of(a) == before
         assert int(store.episodic_concepts[a, 0]) == witness
         predictor = model.symbolSpace.expectation
         initial = model.sequence_replay_loss(batch_size=len(store.parts))

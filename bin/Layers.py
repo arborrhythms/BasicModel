@@ -9719,15 +9719,26 @@ class OrderFieldPi(Layer):
                                  torch.where(x > 0, powered, 0.))
             return factor.prod(-1) * power.any(-1)
 
+        def sparse_product(source, ids, powers):
+            return product(source[..., ids], powers).movedim(-1, 0)
+
         indices = self.coordinates
-        values = field[..., indices.clamp_min(0)]
         weights = self.exponents.to(field) * (indices >= 0)
-        permanent = product(values, weights).movedim(-1, 0)
+        # Recompute the expanded gather and powers from immutable addresses.
+        # The live coordinate table can change before backward.
+        ids = indices.clamp_min(0)
+        def reduced(fn, *args):
+            if torch.is_grad_enabled() and any(x.requires_grad for x in args):
+                from torch.utils.checkpoint import checkpoint
+                return checkpoint(fn, *args, use_reentrant=False, preserve_rng_state=False)
+            return fn(*args)
+
+        permanent = reduced(sparse_product, field, ids, weights)
         active = (indices[:, 0] >= 0).view(-1, *([1] * (stated.ndim - 1)))
         symbols = torch.where(active, permanent * field.any(-1), stated)
         if not self.n_candidates:
             return symbols, None
-        dense = product(field.unsqueeze(-2), self.receptive_weights().to(field)).movedim(-1, 0) * field.any(-1)
+        dense = reduced(product, field.unsqueeze(-2), self.receptive_weights().to(field)).movedim(-1, 0) * field.any(-1)
         if not hasattr(self, 'full_start'):
             return symbols, dense
         ids = self.candidate_indices() + self.full_start

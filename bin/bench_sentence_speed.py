@@ -215,7 +215,6 @@ def _classify_cprofile_phases(prof: cProfile.Profile, brick_seconds: float) -> d
             ("Models.py", "close_arrivals"),
             ("SentenceBoundary.py", "finish"),
             ("Memory.py", "close"),
-            ("MemoryConsolidation.py", "commit"),
         ),
         "reconstruction": (
             ("Models.py", "_reconstruct_sentence"),
