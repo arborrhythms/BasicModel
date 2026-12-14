@@ -199,67 +199,6 @@ def test_naming_requires_repeated_mutually_unique_partners(monkeypatch):
     assert assigned == [(10, 20)]
 
 
-def test_motor_babbling_explores_in_train_and_stays_deterministic_in_eval(tmp_path, monkeypatch):
-    from CognitiveState import CognitiveState
-    from test_motor_cortex import _known_rows, _small_model
-    from test_item17_places import nominate
-
-    model = _small_model(tmp_path, monkeypatch)
-    try:
-        nominate(model, ('alpha', 'beta'))
-        owner = model._concept_owner()
-        mnet = model.motor_network
-        assert mnet.motor_temperature == 1.0
-        V = int(owner.nVectors)
-        rows = _known_rows(model)
-        opened = torch.zeros(1, V, 2)
-        opened[0, rows[0], 0] = 0.8
-        tail = torch.full((1, 4, 2), 0.25)
-        cog = CognitiveState.from_open(opened, bind_slots=4)
-        cog = cog._replace(symbols=torch.cat((opened, tail), dim=1), primed=torch.cat((opened, tail), dim=1))
-        with torch.no_grad():
-            mnet.tail_scale.fill_(0.05)
-        encoded = model.shared_encoding(cog)
-        grid = model.where_registry.grid[:4]
-        count = torch.zeros(1, dtype=torch.long)
-
-        mnet.eval()
-        p_eval1, a_eval1, w_eval1 = mnet.stroke(
-            owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
-        p_eval2, a_eval2, w_eval2 = mnet.stroke(
-            owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
-        assert torch.equal(p_eval1, p_eval2)
-        torch.testing.assert_close(a_eval1, a_eval2, rtol=0, atol=0)
-        torch.testing.assert_close(w_eval1, w_eval2, rtol=0, atol=0)
-
-        mnet.train()
-        seen_top = set()
-        for _ in range(32):
-            mnet.zero_grad(set_to_none=True)
-            p, a, w = mnet.stroke(
-                owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
-            seen_top.add(int(p[0, 0, 0]))
-            torch.testing.assert_close(w, w_eval1, rtol=0, atol=0)
-        assert len(seen_top) > 1
-        a.sum().backward()
-        assert mnet.stages[0].pi.raw.grad is not None and bool(mnet.stages[0].pi.raw.grad.ne(0).any())
-        assert mnet.tail_scale.grad is not None and bool(mnet.tail_scale.grad.ne(0).any())
-
-        saved_temp = mnet.motor_temperature
-        try:
-            mnet.motor_temperature = 0.0
-            p0, a0, _ = mnet.stroke(
-                owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
-            p1, a1, _ = mnet.stroke(
-                owner, cog, encoded=encoded, count=count, capacity=8, acting=torch.tensor([True]), text_grid=grid)
-            assert torch.equal(p0, p1)
-            torch.testing.assert_close(a0, a1, rtol=0, atol=0)
-        finally:
-            mnet.motor_temperature = saved_temp
-    finally:
-        model.End()
-
-
 def test_clause_credit_normalize_answer_preserves_illegal_and_round_costs():
     from Understanding import MotorCortex
     from What import What, WhatAnswer

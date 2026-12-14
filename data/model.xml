@@ -99,9 +99,6 @@
          credit are the policy's own, untempered; a choice is corrected by
          one over the chance its draw gave it. -->
     <composeTemperature>2</composeTemperature>
-    <!-- Training-time motor babbling temperature over candidate percepts
-         and retained previous concepts; zero or evaluation is deterministic. -->
-    <motorTemperature>1</motorTemperature>
 
     <!-- symbolicOrder is the symbolic / relational loop budget, not the
          primary mode selector. Omitted here so legacy configs inherit the

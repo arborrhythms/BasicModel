@@ -3546,3 +3546,19 @@ python -m pytest -q --tb=short -ra \
   test/test_item14_meta_concept.py::test_b_alternation_makes_the_word_and_the_intensity_read_each_other
 python bin/probe_concept_monotonicity.py
 ```
+
+### Compose off-policy exploration, credit scale, and 515-case check, 2026-12-14
+
+Following integration of `origin/codex/item10-operator-loop-and-stalls` (`00cce5fc3f` -> `5492c633ed`), `main` raises `data/model.xml` `<composeTemperature>` from `1` to `2` with off-policy importance ratio capped at `2.0` (`SentenceCredit.segment_score_function(..., max_ratio=2.0)`), restores `2 / not_trying_cost` on answer `delta` alone (`SentenceAttends.Attends.clause_credit(..., normalize_answer=True)`) without shrinking `round_cost` or `illegal_operator_cost`, replaces the uniform `alternatives` push in `silent_emission_loss` with `log(1 - p(act))` (`not_act_logp`), and exits outer `autocast` around `Models.BasicModel._backward_training_loss` inside `_sentence_train_step`.
+
+- **515-case `data/BasicModel_dev4096.xml` CPU eager diagnostic** (run before removing experimental `<motorTemperature>1</motorTemperature>`, mirroring `early_lessons('train')`, `practice()`, `echo_lesson()` under `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1`, no fixed seed):
+
+| Checkpoint | `one word` | `recognise a form` | `echo` | Rounds / sent | Failed / sent | `H_r0` / `H_r1` | Top actions (60 eval sentences) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `0_init` | `0/8` | `4/8` | `0/19` | `12.000` | `0.000` | `3.738` / `3.738` | `[(0, 720), (1, 60)]` (`look × 12, done`) |
+| `153_mid` | `0/8` | `0/8` | `0/19` | `12.000` | `0.000` | `1.303` / `0.756` | `[(0, 660), (60, 60), (1, 60)]` (`look × 11, act, done`) |
+| `515_end` | `0/8` | `0/8` | `0/19` | `2.000` | `0.000` | `0.347` / `0.102` | `[(0, 60), (60, 60), (1, 60)]` (`look, act, done`) |
+
+Both blind `[act, done]` 1-round collapse and illegal-operator thrashing disappeared, while `[look, act, done]` still skipped `enqueue` (because `silent_emission_loss` / `_answer_returns` currently treat `look` alone as observed, leaving `Articulation.with_reading` unpushed and opening scores at `0/8`). Ad-hoc `motorTemperature` Gumbel-Max babbling was subsequently removed from `main` in favor of extending optional `architecture.ergodic` (`<ergodic>false</ergodic>` by default) to `SigmaPi4Layer` / `MotorNetwork`.
+
+- **Post-cleanup CPU verification (`BASICMODEL_DEVICE=cpu`):** `test_motor_cortex.py`, `test_item11_opening_credit.py`, `test_item11_motor_credit.py`, `test_item11_articulation.py`, `test_item10_static_memory.py`, `test_item10_operator_loop.py`, `test_item10_order_contract.py`, `test_item10_host_reads.py`, and `test_one_backward.py`: **73 passed in 35.63 s**.

@@ -61,7 +61,6 @@
       <xs:element name="roundReverseRules" type="xs:boolean" minOccurs="0"/>
       <xs:element name="operatorCost" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="chooserEntropyWeight" type="nonNegativeFloat" minOccurs="0"/>
-      <xs:element name="motorTemperature" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="minimalWFF" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="learnedLegality" type="xs:boolean" minOccurs="0"/>
       <xs:element name="reductionCost" type="nonNegativeFloat" minOccurs="0"/>

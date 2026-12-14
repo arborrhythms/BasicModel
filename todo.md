@@ -86,6 +86,8 @@ Questions, with what the code says and what is not measured:
 
 The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-recheck-2026-12-14) reproduced collapse after 515 presentations on `4fe3308b34`. Track rounds, form recognition and delayed recall alongside speed.
 
+**Follow-up (2026-12-14, post-`5492c633ed`):** Raised `<composeTemperature>2</composeTemperature>` (`max_ratio=2.0`), limited `normalize_answer` `2 / not_trying_cost` scaling to answer `delta` alone (`illegal_operator_cost` stays `0.25`), replaced uniform `alternatives` with `log(1 - p(act))` in `silent_emission_loss`, exited outer `autocast` in `_sentence_train_step`, and merged `origin/codex/item10-operator-loop-and-stalls` (`00cce5fc3f`). A 515-case CPU diagnostic held `rounds/sent=2.000`, `failed/sent=0.000` (`[look, act, done]`, no `[act, done]` collapse or illegal-op thrashing; ad-hoc `motorTemperature` removed afterward in favor of optional `architecture.ergodic`). Next for Codex: wire `architecture.ergodic` into `SigmaPi4Layer`/`MotorNetwork` (tested with zero/unit init) and require `enqueue` (or `pushed`) before `look` satisfies `observed` so `[look, act, done]` cannot bypass reading.
+
 ## Open issues
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
