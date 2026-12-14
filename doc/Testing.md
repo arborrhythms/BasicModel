@@ -3293,3 +3293,193 @@ on the completed sources removed that mismatch.
   comparison reported 1093.
 * After integrating the two documentation-only upstream commits, the
   documentation and symbol access rerun passed 125 checks in 13.04 s.
+
+## Developmental chooser and Metal recheck, 2026-12-14
+
+The [earlier comparison](#does-training-raise-sustained-speed-2026-12-14)
+used `d4225f41d3`. The new control starts at `4fe3308b34` including
+`75768ddafe`. The 24-case result above did not hold through the full
+curriculum. After the first 515 cases on main, a 12-sentence check gave
+1.0 rounds per sentence, zero failures and 0/8 on both opening measures.
+A separate four-sentence trace showed actions 60 and 1 (act and done)
+on every row. The sampling distribution still had nonzero entropy.
+The most likely action in evaluation was nevertheless always the same.
+
+### Method
+
+ArborBook CPU, `BASICMODEL_DEVICE=cpu MODEL_COMPILE=eager OMP_NUM_THREADS=1
+VECLIB_MAXIMUM_THREADS=1`, default bf16, no seed supplied. Reused the
+original `train_dev4096.py` and `rounds_probe.py` drivers from ArborStudio
+and the assembly-01 shards of the original comparison. The initial model
+was saved before raising any operators. The revised training run loaded
+that initial state, with new selection weights starting at zero.
+Both runs used `begin_echo_lesson(include_act=True)`, then
+`pretrain_to_age.teach` on `early_lessons('train')`, `practice()` and
+`echo_lesson()` in chart order, with previous input for the one-word row.
+The revised driver also checked both opening rows after its first save.
+Training and some evaluations overlapped other CPU work.
+
+The age is from `assess_age(all_rows=True)`. Round counts sum
+`Attends.operators().rounds` for the first 60 unique curriculum sentences
+after loading each checkpoint. The independent untrained speed run and
+the trained speed runs used the following command, omitting the checkpoint
+argument for the untrained build.
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=eager OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 PYTHONPATH=bin \
+  python bin/Assessment.py --model data/BasicModel_dev4096.xml \
+  --checkpoint "$checkpoint" --sentences 0 --sustained-speed --duration 600 --progress-every 60
+```
+
+### Sustained speed and age
+
+| CPU dev4096 | Training presentations | Unique / seconds | Sent/s | Rounds / sentence | Failed operators / sentence | One word | Form | Echo | Age |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Untrained control | 0 | 330 / 600.419 | 0.549616 | 12.000 | 0 | 0/8 | 4/8 | 0/19 | 0.00 |
+| Main at `4fe3308b34` | 1,545 | 1,009 / 600.472 | 1.680344 | 1.000 | 0 | 0/8 | 0/8 | 0/19 | 0.00 |
+| Revised credit with experimental pressure gain | 153 | 742 / 600.127 | 1.236404 | 12.000 | 10.000 | 0/8 | 0/8 | 0/19 | 0.00 |
+
+The unchanged run trained 3 × 515 cases in 2,548.438 s with zero lesson
+errors. Both age charts failed all 26 available rows. Exclusive or was
+unavailable. Both 60-sentence probes completed without exceptions.
+Neither baseline run repeated or skipped sentences. Each warmed up once.
+The control reached stage 28 with peak RSS 2,435,497,984 bytes. The
+trained run reached stage 100 with peak RSS 3,514,646,528 bytes. Its
+higher throughput coincided with collapse and a different mix of inputs.
+
+In an intermediate run, normalizing chooser credit and removing the
+blind stroke's noise reward gave 1.0 rounds after 515 presentations.
+After 1,030 presentations the 60-sentence mean rose to 11.367, including
+10.367 failed operations. Both opening measures were still 0/8. On a
+held-out pair the reader had no seated lexical identities and emitted
+the same letter for the original and its near match. The admitted-word
+tests below exercise a different situation.
+
+The previous emission objective counted elapsed rounds as reading, even
+when every look had failed. It also rewarded repeating a stroke that did
+worse than silence. The revised objective gives a premature attempt
+credit for looking and redistributes a missed attempt's training target
+across alternative legal actions. It only runs after rendering. In a
+153-case diagnostic through Felix, the first 12 evaluation sentences
+averaged 2.0 rounds and zero failed operators. Both opening scores
+remained 0/8. A separate look-only correction hit Dynamo's eight
+specializations at stage_cs_sub during cat is on mat and was discontinued.
+
+The third timed run trained through Felix (32 delayed, 32 form, 57
+echo, 32 Felix) in 247.417 s. Its experimental broad motor pressure
+gain stayed exactly zero, leaving the multiplier at one. That extra
+parameter is absent from the shipped code. The timed run reached stage
+100, repeated and skipped zero sentences, and peaked at 4,159,520,768
+bytes RSS. Ten failed operators per sentence explain why longer paths
+alone do not establish recovery. A further trial on the committed
+chooser used `pretrain_to_age.rehearse` to mix earlier lessons into the
+same four stages. After 305 presentations including 152 reviews, both
+opening checks were still 0/8. A separate exploratory variant recovered
+4/8 by failing all 12 operations per sentence on a 12-sentence probe.
+It was rejected. The opening curriculum remains unsolved.
+
+### Motor credit and naming
+
+The old chooser could collect the improvement over random motor noise
+by acting before the first successful look. The revised spellings compare
+such a stroke with emitted silence. The full path still pays the actual
+answer error. The score-function update uses answer units so the MAX_N
+ranking factor does not also multiply its influence relative to entropy.
+
+The unmodified CPU naming and speech suites gave 3 passed and 3 failed
+in 754.48 s. Both naming widths kept the correct reciprocal definitions
+but did not paint a word. In a diagnostic with an isolated stroke, two
+different intensities could produce the same name. The unrestricted
+inverse could supply much larger amplitudes on a competing row. The
+conditional probe produced Felix, silence, silence and say. It could
+choose the command itself instead of its operand.
+
+The new objective trains a direct and a contextual selection gain per
+seated lexical identity. It grades only a supported word or explicitly
+requested silence, after rendering. A word can facilitate or inhibit a
+different word. This gives gradient even on trials with no stroke. A
+realized stroke spends its own evidence in proportion to its learned
+drive. Absolute amplitude had caused repeated weak strokes. The native
+motor projection requires a pushed word or an unambiguous reciprocal
+value. The choice stays on the grammar menu. A separate CPU scheduling
+fix avoids invoking the stroke kernel on remember-only rounds.
+
+### ArborStudio Metal reproduction
+
+The first two training lessons were run in chart order with fresh models
+on ArborStudio, torch 2.15.0, `BASICMODEL_DEVICE=mps MODEL_COMPILE=inductor
+MODEL_COMPILE_MODE=max-autotune`, both with bf16 and with `MODEL_AMP=off`.
+These are targeted first-epoch training checks, not full GPU age runs.
+
+* Both modes on `4fe3308b34` failed both lessons. In packed arrival,
+  Metal lowered the two stacked address endpoints to float masked loads
+  and rejected `in_ptr3[x0 + 12*tmp33]` at program_source:7029.
+  Integral offsets avoid that cast. The next compilation in stage_cs_lang
+  exceeded Metal's 31 constant buffers. Guarded subgraphs now configure
+  the same 24-buffer fusion budget as the model-level compiler.
+* The old AMP-off checkpoint and a fresh bf16 model differed on exactly
+  twelve stream buffers. Four expectation histories changed on axis 0,
+  plus two unit-delay tensors in each of four spaces on axis 2. Automatic
+  batch sizing chose 11 versus 20 streams. Wider restores zero-fill new
+  streams. Narrowing refuses to discard live history. Feature widths and
+  learned parameter shapes still undergo strict preflight.
+
+| ArborStudio first epoch | One word (32) | Recognise a form (32) | Cases completed | Training seconds |
+|---|---:|---:|---:|---:|
+| bf16 after both compiler fixes | 720.14 s | 476.24 s | 64/64 | 1196.37 |
+| AMP off after both compiler fixes | 670.46 s | 471.56 s | 64/64 | 1142.02 |
+
+These counts measure training completion. They do not grade answers.
+The compiler and checkpoint fixes were isolated from the learning changes.
+
+### Checkpoint memory measurement
+
+The first combined CPU suite gave 100 passes and one failure. In the
+failing run the checkpointed path saved 332,688,195 bytes versus
+332,681,089. In ten further unseeded comparisons, all three failures
+and three apparent successes took zero checkpointed looks. The memory
+test now supplies one opening look to both paths and lets subsequent
+choices vary with the model. All ten diagnostic comparisons then entered
+the checkpoint and passed the original saved-byte, loss and gradient
+assertions. This fixture does not affect training or speed measurements.
+
+### CPU and ArborStudio regressions
+
+* The terminology change at `4882ca274` replaced 64 occurrences across
+  20 tracked files. External XML overrides now use `ramsifiedOrders`.
+  Order policy, root execution, MotorCortex and Paradox gave 24 passes in
+  60.89 s. The strict and permissive order tests both ran.
+* CPU at the source state of `7ee9c5fdc` gave 102 passes in 439.32 s
+  in one sequential pytest process. This includes the six naming and
+  speech tests and the alternation case. The command below overlaps the
+  terminology run. Do not add the counts as distinct tests.
+* The monotonicity probe reported zero Pi4, nonnegative Sigma4 and EM
+  violations, zero negative entries in all three orders and zero
+  field-Pi decreases in the two orders reporting them. The unrestricted Sigma control had 647 violations.
+* Fresh bf16 Inductor processes on ArborStudio loaded the 64-case AMP-off
+  checkpoint and the original `d4225f41d3` AMP-off checkpoint. The first
+  completed two probes with 12 rounds and 11 failed operators per
+  sentence. The original completed one probe with one round and no
+  failed operators. Neither load or inference raised an exception.
+* The first MPS spot check caught a CPU-only synthetic canvas in the
+  new test. The canvas now follows the cue device. After the terminology
+  and chooser changes, ArborStudio with bf16 and the eager backend ran
+  the outer-autocast gradient test, articulation, reciprocal naming and
+  speech sequentially. All 12 passed in 226.35 s. The temporary test
+  checkout lacked registration for the assessment_rung marker and
+  produced one warning.
+
+```sh
+export BASICMODEL_DEVICE=cpu RUN_SLOW=1 RUN_SLOW_FRACTION=1 RUN_LARGE=1
+python -m pytest -q --tb=short -ra \
+  test/test_item10_stream_checkpoint.py test/test_item11_articulation.py \
+  test/test_item10_static_memory.py test/test_item11_opening_credit.py \
+  test/test_item11_motor_credit.py test/test_item14_silence_cost.py \
+  test/test_item14_not_trying.py test/test_motor_cortex.py \
+  test/test_item10_host_reads.py test/test_item10_part2.py test/test_item10_b8.py \
+  test/test_item11_field_pi.py test/test_item135_symbol_access.py \
+  test/test_where_encoding_period.py test/test_item13_reciprocal_naming.py \
+  test/test_item17_word_said_back.py \
+  test/test_item14_meta_concept.py::test_b_alternation_makes_the_word_and_the_intensity_read_each_other
+python bin/probe_concept_monotonicity.py
+```
