@@ -47,6 +47,8 @@ def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, back
     parameters = [*model.outputSpace.field_readout.parameters(), sigma.value]
     if getattr(sigma, 'candidate_weight', None) is not None:
         parameters.extend((sigma.candidate_weight, sigma.candidate_gain))
+    if getattr(sigma, 'candidate_against', None) is not None:
+        parameters.append(sigma.candidate_against)
     optimizer = torch.optim.Adam(parameters, lr=2.**-6)
     evaluations = 0
     while evaluations < steps:
@@ -115,11 +117,20 @@ def full_certificate(model, prediction, error):
         # These places now occupy anonymous candidate seats. The fitted
         # solution must use both inputs together on a read-out seat, with
         # distinguishable responses, without naming either place in MTM.
-        weights = sigma.candidate_weight[:, places]
-        assert torch.linalg.matrix_rank(weights.float()) == 2
-        head = model.outputSpace.field_readout.anonymous.reshape(-1, len(weights), 2)
-        reads = head.abs().amax((0, 2)) > 1e-3
-        assert ((weights.abs() > 1e-3).all(1) & reads).any()
+        if hasattr(sigma, 'full_start'):
+            wp, wn = sigma._full_weights_lanes(places)
+            assert torch.linalg.matrix_rank(torch.cat((wp, wn), 0).float()) == 2
+            head = model.outputSpace.field_readout.weight.reshape(
+                -1, model.outputSpace.field_readout.in_features // 2, 2)[
+                :, sigma.full_start:sigma.full_start + sigma.n_candidates]
+            reads = head.abs().amax((0, 2)) > 1e-3
+            assert ((((wp + wn) > 1e-3).all(1)) & reads).any()
+        else:
+            weights = sigma.candidate_weight[:, places]
+            assert torch.linalg.matrix_rank(weights.float()) == 2
+            head = model.outputSpace.field_readout.anonymous.reshape(-1, len(weights), 2)
+            reads = head.abs().amax((0, 2)) > 1e-3
+            assert ((weights.abs() > 1e-3).all(1) & reads).any()
         assert not owner._concept_allocator.brought
         return model, prediction, error
     assert None not in concepts and len(set(concepts)) == 2

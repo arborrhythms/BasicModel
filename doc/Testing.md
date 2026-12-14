@@ -2591,3 +2591,54 @@ the same assertion before this change in `20261213-130106-bca898`.
 Occurrence timing passed 3/3 in `20261213-130217-68304f` (1.54 GiB peak)
 and documentation links passed 114/114 in `20261213-130258-940e6f`
 (0.43 GiB peak). The full default suite was not run.
+
+### Claude CPU-sweep root-cause fixes (2026-12-14)
+
+Merged `origin/claude/small-fixes-and-cpu-sweep` (`44f3591d40`, merge commit
+`8329bd4dc3`) onto `main` and resolved the remaining open root causes from the
+`f91e47f95a` CPU sweep while preserving `<collapseEveryOrder>no</collapseEveryOrder>`,
+strict non-negative `(w⁺, w⁻)` Σ, strict `OrderContract.tree_types` (`ROWS = -1`
+forbidden), and zero new `_concept_row_of(` calls outside `CONCEPTUAL`:
+
+- **XOR stopping gate & Order-0 candidate inverse (`Spaces.py`, `SigmaPi4.py`, `numeric_xor.py`):**
+  Restricted `OutputSpace.read_field` per-reading `(diff.relu(), (-diff).relu())`
+  difference collapse to Order-0 candidate rows `[full_start, full_start + n_candidates)`
+  via `alloc.layer(0).concept_rows(...)`. Wrapped `SparseSigma4._complete_inverse`
+  in `torch.amp.autocast(enabled=False)` (fp32) stacking both `(w⁺, w⁻)` lanes
+  against `(sums[..., 0], sums[..., 1])` with two-pass Ruiz equilibration +
+  `damping=1e-7` when determined (`damping=1e-3` otherwise), and added implicit
+  differentiation (`_LinearCGLS` / `linear_cgls_solve_free`) so unrolling backward
+  through CG steps cannot overflow `float32` (`DivBackward0`) during `taught_cut()`.
+  Updated `test/numeric_xor.py` to optimize `candidate_against` and verify both
+  `(w⁺, w⁻)` lanes and `field_readout.weight` in `full_certificate`.
+- **Reading loops & attention/enqueue (`Salience.py`, `ReadingMemory.py`, `Spaces.py`, `SentenceAttends.py`, `Models.py`):**
+  Replaced `torch.finfo(log_dtype).tiny` with `EPS_LOG` in `Salience.above()`.
+  Warmed `four_routes` sparse sigma layouts before `torch.while_loop` (`Spaces._mark_sparse_sigma_dynamic`,
+  `ReadingMemory._memory_looks`). Decoupled `Attends._enqueue` / `stage_cs_lang`
+  from missing word rows by pushing attention's best-matching Order-0 concept
+  instead of `ROWS = -1`.
+- **Operators, native `swap`, and fixtures (`TreeEvaluation.py`, `ChunkJournal.py`, `DerivationReconstruction.py`, `RootExecution.py`, `Thoughts.py`, `ThoughtFaces.py`, `IntuitionField.py`, `Memory.py`, `chunk_fixtures.py`):**
+  Deduplicated multi-variant `(concept, arity)` kernels and applied `content_operand`
+  in `TreeEvaluation.evaluate` / `swapped_root_value`. Propagated `swapped_node` /
+  `swapped_value` in `ChunkJournal.apply` and handled transposed binary steps in
+  `DerivationReconstruction.reconstruct`. Added `marker` to `RootExecution` contextual
+  ops, `"existence"` to `Thoughts._RECORD_EVIDENCE_KINDS`, guarded `context is None`
+  in `ThoughtFaces.part`, checked `inventory(owner)` seated IDs in `IntuitionField.read`,
+  forwarded `referent_row` in `STMChunks.name_operator`, kept `data/complete.grammar`
+  `conjunction`/`disjunction` as `REL REL:REL` (moving IDEA-level overrides locally
+  into `test/test_reference_description.py`), and aligned `test/chunk_fixtures.py`,
+  `test/test_verb_learning.py`, `test/test_item55_mechanisms.py`, and the
+  intension-only look tests (`test_attention_look_act.py`,
+  `test_cognitive_state_and_attention_network.py`, `test_item17_reading_memory.py`).
+
+Post-edit sequential CPU verification (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=eager`):
+
+- **Batch 1 (`test_mm_xor.py`, `test_grounded_xor.py`, `test_word_admission.py`, `test_concept_output.py`, `test_item135_look_history.py`, `test_item11_field_pi.py`, `test_operators_round4a.py`, `test_native_attention_field.py`):**
+  `83 passed, 0 failed` (`taught_cut()` rebuilt cleanly with `0` `NonFiniteGradients`).
+- **Batch 2 (`test_item10_order_contract.py`, `test_item10_root_execution.py`, `test_item55_mechanisms.py`, `test_parts_of_speech.py`, `test_percept_transitivity.py`, `test_retire_mode.py`, `test_item17_reading_memory.py`, `test_intension_process.py`, `test_intension_attention_and_monotonicity.py`, `test_doc_links.py`, `test_operator_catalogue.py`, `test_item135_symbol_access.py`):**
+  `252 passed, 3 skipped, 0 failed`.
+- **Batch 3 (`test_modal_timelines.py`, `test_reference_description.py`, `test_verb_learning.py`, `test_memory_consolidation.py`, `test_attention_look_act.py`, `test_cognitive_state_and_attention_network.py`, `test_item20_round6_reverse.py`):**
+  `93 passed, 0 failed`.
+- **Monotonicity probe (`bin/probe_concept_monotonicity.py --model data/MM_early.xml`):**
+  `Pi4: 0`, `Sigma4_nonnegative: 0`, `placement.em.violations: 0`.
+

@@ -62,7 +62,9 @@ def _cached_kernels_state(language):
                 concept = int(sym_cpu[table_cpu[min(place, last)]])
                 if concept >= 0:
                     found_list.append((concept, 3 - kind, adapter, rule.method_name))
-        found = tuple(found_list)
+        from collections import Counter
+        key_counts = Counter((c, arity) for c, arity, _, _ in found_list)
+        found = tuple(entry for entry in found_list if key_counts[(entry[0], entry[1])] == 1)
     entry = (key, found, None, None)
     if not torch.compiler.is_compiling():
         language.__dict__['_tree_eval_kernels_cache'] = entry
@@ -120,9 +122,16 @@ def evaluate(language, tree, *, leaves=None):
             if not len(index):
                 continue
             row, node = index.unbind(-1)
+            impl = getattr(adapter, 'gl', adapter)
+            content = getattr(impl, 'content_operand', None)
             first = out[row, left[row, node]][:, None]
+            if callable(content):
+                first = content(first)
             if arity == 2:
-                made = adapter(first, out[row, right[row, node]][:, None])
+                second = out[row, right[row, node]][:, None]
+                if callable(content):
+                    second = content(second)
+                made = adapter(first, second)
             else:
                 made = adapter(first)
             updates.append((row, node, made[:, 0]))
@@ -156,7 +165,12 @@ def swapped_root_value(language, tree, root):
             continue
         match = (root >= 0) & (operator >= 0) & (operator == concepts[i])
         if torch.compiler.is_compiling() or bool(match.any()):
-            swapped = adapter(children[:, 1:2], children[:, :1])[:, 0]
+            impl = getattr(adapter, 'gl', adapter)
+            content = getattr(impl, 'content_operand', None)
+            right_child, left_child = children[:, 1:2], children[:, :1]
+            if callable(content):
+                right_child, left_child = content(right_child), content(left_child)
+            swapped = adapter(right_child, left_child)[:, 0]
             result = torch.where(match[:, None], swapped.to(result), result)
     return result
 

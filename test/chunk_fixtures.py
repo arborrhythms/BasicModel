@@ -19,13 +19,26 @@ def _capacity():
     return int(TheXMLConfig.space('ConceptualSpace', 'stmCapacity'))
 
 
+def _nodes():
+    from util import TheXMLConfig
+    value = TheXMLConfig.space('ConceptualSpace', 'stmNodes')
+    return chunks.nodes(_capacity()) if value is None else int(value)
+
+
+def _order_seat(owner, order):
+    if order is None or int(order) < 0:
+        return -1
+    order = int(order)
+    return 0 if order == 0 else sum(owner._order_caps()[:order])
+
+
 def context(resolver, frames=()):
     if len(frames) == len(chunks.FIELDS) and torch.is_tensor(frames[0]):
         return frames
     store, pool = resolver.store, resolver.components.owner.mtm
     # The inventory's blocks give a seated node its order.
     state = chunks.empty(1,_capacity(),store.nDim,device=store.slots.device,dtype=store.slots.dtype,
-                         order_caps=resolver.components.owner._order_caps())
+                         nodes=_nodes(),order_caps=resolver.components.owner._order_caps())
     for frame in frames:
         if not hasattr(frame,'row_id'):
             frame = frame.read(store)
@@ -37,7 +50,8 @@ def context(resolver, frames=()):
             value = identity_point(resolver.components.owner,symbol)
             if value is not None:
                 state,_ = chunks.deposit(state,value[None],torch.tensor([True]),identity=symbol,
-                    refs=torch.tensor([[[chunks.SYMBOL,symbol],[0,0]]]),order=1,named=True)
+                    refs=torch.tensor([[[chunks.SYMBOL,symbol],[0,0]]]),order=1,
+                    row=_order_seat(resolver.components.owner, 1),named=True)
         location = store.location(getattr(frame,'occurrence',None))
         if location is None:
             continue
@@ -61,7 +75,8 @@ def context(resolver, frames=()):
             point = pool.value_of(token)
         identity = -1 if entry is None else entry.symbol if entry.symbol is not None else entry.transient
         state,_ = chunks.deposit(state,point[None],torch.tensor([True]),refs=references,
-            identity=identity,order=frame.order,when=store.entry_time(location),named=identity >= 0)
+            identity=identity,order=frame.order,row=_order_seat(resolver.components.owner, frame.order),
+            when=store.entry_time(location),named=identity >= 0)
         # An object participant is not the sentence's subject chunk. Recall
         # it into its own shared seat, as production query/prepend does.
         for reference, _, role in getattr(frame,'activations',()):
@@ -75,7 +90,8 @@ def context(resolver, frames=()):
             refs = torch.tensor([[[chunks.SYMBOL if entry.symbol is not None else chunks.IDENTITY_REF,identity],
                                   [chunks.OCCURRENCE,key[-1]]]])
             state,_ = chunks.deposit(state,pool.value_of(key)[None],torch.tensor([True]),refs=refs,
-                identity=identity,order=1,where=entry.where,when=store.entry_time(location),named=True)
+                identity=identity,order=1,row=_order_seat(resolver.components.owner, 1),
+                where=entry.where,when=store.entry_time(location),named=True)
     return state
 
 
@@ -111,9 +127,13 @@ def prepend(f, frames, words):
             continue
         symbol = f.cs._concept_row_of(identity) is not None
         refs = torch.tensor([[[chunks.SYMBOL if symbol else chunks.IDENTITY_REF,identity],[0,0]]])
+        order_value = int(orders[column])
+        seat = int(rows[column])
+        if seat < 0 and order_value >= 0:
+            seat = _order_seat(f.cs, order_value)
         state,_ = chunks.deposit(state,entries.lookup_atoms[0,column][None].to(state[0]),torch.tensor([True]),
             identity=identity,timeline=int(entries.timelines[0,column]),refs=refs,
-            order=int(orders[column]),row=int(rows[column]),where=entries.symbol_where[0,column][None],
+            order=order_value,row=seat,where=entries.symbol_where[0,column][None],
             when=entries.symbol_when[0,column][None],named=True)
     return state
 
@@ -128,7 +148,7 @@ class Walk:
         self.journal.trial_limit = first_id+capacity+2*capacity
 
     def empty(self, like, columns, *, state=None):
-        state = chunks.empty(len(like),_capacity(),like.shape[-1],device=like.device,dtype=like.dtype) if state is None else state
+        state = chunks.empty(len(like),_capacity(),like.shape[-1],device=like.device,dtype=like.dtype,nodes=_nodes()) if state is None else state
         # Two references, six transaction fields, four timeline fields and
         # two twelve-column provenance records per declared action.
         records = torch.full((len(like),columns,RECORD_WIDTH),-1,dtype=torch.long,device=like.device)
@@ -158,10 +178,10 @@ class Walk:
 
 
 RETIRED_COMPOSE = {
-    'change': {'_': 'O1 = change(I1, I2)', 'clause': 'S'},
-    'verb': {'_': 'O1 = verb(I1, I2)', 'clause': 'VP'},
-    'modifier': 'O1 = modifier(I1, I2)',
-    'preposition': 'O1 = preposition(I1, I2)',
+    'change': {'_': 'O1 = change(I1, I2)', 'clause': 'S', 'sentence': 'S S:REL', 'orders': 'i j:i'},
+    'verb': {'_': 'O1 = verb(I1, I2)', 'clause': 'VP', 'sentence': 'S S:REL', 'orders': 'i j:i'},
+    'modifier': {'_': 'O1 = modifier(I1, I2)', 'sentence': 'S S:I1', 'orders': 'i j:max(i,j)'},
+    'preposition': {'_': 'O1 = preposition(I1, I2)', 'sentence': 'S S:I1', 'orders': 'i j:max(i,j)'},
 }
 
 
@@ -183,17 +203,18 @@ def declare_compose(f, *names):
     return rules
 
 
-def choice(value, *, kind=1, local=0, identity=0, chunk=-1, bind=False, order=1, head=1, rule_id=None):
+def choice(value, *, kind=1, local=0, identity=0, chunk=-1, bind=False, order=1, head=1, rule_id=None, referent_row=None):
     ids = torch.zeros(len(value),dtype=torch.long,device=value.device)
     active = torch.ones(len(value),dtype=torch.bool,device=value.device)
     selected = LanguageOperationChoice(value,ids+kind,ids,ids+local,active,value.new_ones(len(value)),
         ids,active,order=ids+order,identity=ids+identity,chunk=ids+chunk,
         stack_arity=ids+(1 if bind or kind == 2 else 2),head_role=ids+head)
     if rule_id is None:
-        return selected
+        return selected if referent_row is None else selected._replace(referent_row=ids+int(referent_row))
     # The node a rule makes reads its order from the rule's contract; the
     # fixture names no operator concept.
-    return selected._replace(rule_id=ids+int(rule_id), operator=ids-1)
+    extra = {} if referent_row is None else {'referent_row': ids + int(referent_row)}
+    return selected._replace(rule_id=ids+int(rule_id), operator=ids-1, **extra)
 
 
 def value(state, identity, timeline=0):
@@ -284,7 +305,9 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
                 if target is not None:
                     eligible &= ids[0,0] == target
                 wanted = 1 if binds in branch_binds else 0
-                timelines = torch.cat((torch.zeros(1,dtype=torch.long),stm[chunks.TIMELINE][0]))
+                candidate_nodes = indices[0, 0]
+                timelines = torch.where(candidate_nodes >= 0,
+                                        stm[chunks.TIMELINE][0][candidate_nodes.clamp_min(0)], 0)
                 timeline_eligible = eligible & (timelines == wanted)
                 eligible = timeline_eligible if bool(timeline_eligible.any()) else eligible & (timelines == 0)
                 matches = eligible.nonzero().flatten()
@@ -321,13 +344,17 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
                 refs[:, 0] = reference[:, 0]
             result = f.operation(rule).compose(*(operands[:,i] for i in range(arity))).reshape(1,-1)
         stamps = chunks.stack_view(stm)[2][0,:arity].tolist()
+        referent_row = None
         if bind:
             target_order = int(chunks.orders(stm)[0, index]) if index >= 0 else stamps[0]
             order = denoted_order(rule, (stamps[0], target_order), (), None)
+            if pick > 0 and index >= 0:
+                referent_row = int(stm[chunks.ROWS][0, index])
         else:
             order = denoted_order(rule, tuple(reversed(stamps)), (), None)
         selected = choice(result,kind=kind,local=local,identity=identity,chunk=index,bind=bind,
-                          order=order,head=getattr(rule,'head_role',0),rule_id=getattr(rule,'rule_id',None))
+                          order=order,head=getattr(rule,'head_role',0),rule_id=getattr(rule,'rule_id',None),
+                          referent_row=referent_row)
         inputs.append((rule.method_name,operands.clone(),result.clone()))
         state = walk.apply(state,selected,operands,column,refs)
         if first is None and (bind or getattr(rule,'order_delta',0) or getattr(rule,'determiner_mode',None) in ('mint','bind')):

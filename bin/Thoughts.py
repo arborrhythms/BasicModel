@@ -22,7 +22,7 @@ from What import LTMSlot, WhatSlotOperation
 # Keep additional evidence emitted by individual results and older records.
 _RECORD_EVIDENCE_KINDS = frozenset(d.evidence_kind for d in THOUGHT_EXECUTORS.values()) | {
     "fact", "question", "observation", "estimate", "concept-codebook", "implication",
-    "conceptual-presence", "pervasion",
+    "conceptual-presence", "pervasion", "existence",
 }
 
 

@@ -495,6 +495,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     if not torch.compiler.is_compiling():
         for sigma in owner._concept_allocator.layer(0).orders:
             sigma._compact_layout(opened.device)
+        owner._mark_owner_sparse_dynamic(opened.device)
     graph = structure(owner, opened.device)
     active, encoded = choose(opened, memory, left, torch.ones_like(left[:, 0]), observation.last_where)
     attended, _ = returned(bank, credit.observed.amax(1).T)

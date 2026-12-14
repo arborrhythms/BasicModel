@@ -129,8 +129,8 @@ class RootExecutor:
         self.rules = tuple(ids.get(name, rule_id(name)) for _, _, _, name in self.table)
         if len({key for key, _, _, _ in self.table}) != len(self.table):
             raise ValueError("ambiguous tree operation")
-        self.pending, self.compound, self.bind = (
-            ids.get(name, rule_id(name)) for name in ('pending', 'compound', 'bind'))
+        self.pending, self.compound, self.bind, self.marker = (
+            ids.get(name, rule_id(name)) for name in ('pending', 'compound', 'bind', 'marker'))
 
     @classmethod
     def from_language(cls, language):
@@ -162,7 +162,7 @@ class RootExecutor:
         seat = rows.gather(1, index)
         matched = []
         primitive = (operators < 0) & (rules < 0) & (left < 0) & (right < 0)
-        contextual = (rules == self.bind) | (rules == self.compound) | (rules == self.pending)
+        contextual = (rules == self.bind) | (rules == self.compound) | (rules == self.pending) | (rules == self.marker)
         supported = primitive | contextual
         for (concept, arity, _, _), rule in zip(self.table, self.rules):
             match = ((operators == concept) & (rules == rule) & (rules >= 0) & (left >= 0)

@@ -327,7 +327,7 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
         selected, wanted = [], []
         state = model.conceptualSpace.stm.proprioception
 
-        def request_at_letter(model, bank, request, own, eligible, field=None):
+        def request_at_letter(model, bank, request, own, eligible, field=None, *, intension=None):
             if len(selected) < 2:
                 start = (7, 1)[len(selected)]
                 desired = (bank.span == bank.span.new_tensor([start, start + 1])).all(-1)
@@ -335,18 +335,16 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
                 index = desired.int().argmax(-1)
                 place = bank.registry.encode('text', bank.span[..., 0]).detach()
                 direction = place[0, index] - place.mean(1)
-                query = request.clone()
-                # The spatial request is a position half and an extent half
-                # (4d74726ce8); the letter is asked for by position alone.
                 rows, width = model.look_network.rows, direction.shape[-1]
-                query[rows:, :, 0] = 0.
-                query[rows:rows + width, :, 0] = direction.T
-                scores, activity = real_request(model, bank, query, own, eligible, field)
+                tail = request.new_zeros(2 * width, *request.shape[1:])
+                tail[:width, :, 0] = direction.T
+                query = torch.cat((request[:rows], tail), dim=0)
+                scores, activity = real_request(model, bank, query, own, eligible, field, intension=None)
                 assert torch.isfinite(scores[0, index])
                 selected.append(index)
                 wanted.append((bank.table[0, index[0]].clone(), bank.width))
                 return scores, activity
-            scores, activity = real_request(model, bank, request, own, eligible, field)
+            scores, activity = real_request(model, bank, request, own, eligible, field, intension=intension)
             return torch.full_like(scores, -torch.inf), activity
 
         def choose(probabilities, **kwargs):

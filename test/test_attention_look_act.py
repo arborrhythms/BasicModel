@@ -652,6 +652,10 @@ def test_one_optimizer_group_steps_the_shared_encoding_and_every_loss_moves_it(t
                            attention.op_head, look.ask.weight, act.where_scale):
                 weight.normal_()
         owner, stm = model._concept_owner(), model.conceptualSpace.stm
+        with torch.no_grad():
+            owner.similarity_codebook.W[:4].normal_()
+        look.clear_caches()
+        encoding.clear_caches()
         rows = int(owner.nVectors)
         device = encoding.stm_node.weight.device
         state = CognitiveState.from_open(torch.rand(1, rows, 2, device=device),

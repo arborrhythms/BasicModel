@@ -476,6 +476,9 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 # two delimiters between them. The question and the
                 # declarative hold the same units, so that the swap alone
                 # tells them apart.
+                if not paired:
+                    from nomination_fixtures import nominated_forms
+                    nominated_forms(model, ('is Felix here', 'Felix is here'))
                 inputs = model.inputSpace.prepInput(['alpha alpha alpha'] * 2 if paired else
                     ['is Felix here','Felix is here','is Felix here'])
                 model.runBatch(train=paired, optimizer=model.getOptimizer(lr=0.) if paired else None,

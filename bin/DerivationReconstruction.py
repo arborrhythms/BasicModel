@@ -187,6 +187,26 @@ def reconstruct(language, record, programs, positions, stm=None):
             values = record.end_slots[b, :depth]
         if depth != len(roots):
             raise ValueError('the recorded derivation must have the actual forest depth')
+        swapped = set()
+        for step_kind, _, step_word in reading.steps:
+            if step_kind == 3:
+                swapped.symmetric_difference_update((step_word,))
+        swapped_frames = {}
+        if swapped and getattr(program, 'operation_values', None) is not None:
+            binary_ops = language._tree_layer(2).ops
+            for idx in sorted(swapped):
+                step_kind, step_op, _ = reading.steps[idx]
+                if step_kind != 1 or not 0 <= step_op < len(binary_ops):
+                    continue
+                raw = program.operation_values[idx]
+                adapter = binary_ops[step_op]
+                impl = getattr(adapter, 'gl', adapter)
+                content = getattr(impl, 'content_operand', None)
+                new_left, new_right = raw[1:2][None], raw[0:1][None]
+                if callable(content):
+                    new_left, new_right = content(new_left), content(new_right)
+                out = adapter(new_left, new_right)[0, 0]
+                swapped_frames[idx] = torch.stack((raw[1], raw[0], out.to(raw)), 0)
         # The compose forest is oldest first; STM's occupied slots are newest first.
         pending = [(node, values[depth-1-i:depth-i],
                     torch.ones_like(values[depth-1-i:depth-i], dtype=torch.bool), True)
@@ -212,13 +232,14 @@ def reconstruct(language, record, programs, positions, stm=None):
                 # address in STM. Dereference that name to the operation's
                 # live result before applying its numerical inverse. The
                 # address code itself is not a concept value to invert.
-                parent = program.operation_values[index, 2:3]
+                parent = (swapped_frames[index][2:3] if index in swapped_frames
+                          else program.operation_values[index, 2:3])
             bank = getattr(getattr(record, 'primed', None), 'case_bank', None)
             from FormCentroids import inverse_context
             layer = language._tree_layer(2 if kind == 1 else 1)
             op = (layer.ops if kind == 1 else layer.unary_ops)[operation]
             native_exact = certified_map(op)
-            frame = program.operation_values[index]
+            frame = swapped_frames.get(index, program.operation_values[index])
             transaction = getattr(program, 'identity_actions', None) is not None
             face = getattr(op, 'gl', op)
             band = (getattr(face, 'percept_band', None)
@@ -252,6 +273,7 @@ def reconstruct(language, record, programs, positions, stm=None):
                     # as an intermediate. Its producer is the recorded word,
                     # never the scored reconstruction target.
                     published = (program.leaves[child_word:child_word+1] if selected_leaf else
+                                 swapped_frames[child][2:3] if child in swapped_frames else
                                  program.operation_values[child, 2:3])
                     value = _transport_reread(value, operand, published, domain,
                                               getattr(face, 'meaning_layout', None))

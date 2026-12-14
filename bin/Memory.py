@@ -439,6 +439,11 @@ class STMChunks:
         if contract is not None:
             result[STMChunks.RULE] = STMChunks.write(
                 state[STMChunks.RULE], target, contract, active & (target >= 0) & made)
+        referent_row = getattr(choice, 'referent_row', None)
+        if referent_row is not None:
+            seat = referent_row.to(target.device)
+            result[STMChunks.ROWS] = STMChunks.write(
+                state[STMChunks.ROWS], target, seat, active & (target >= 0) & made & (seat >= 0))
         return tuple(result)
 
     @staticmethod

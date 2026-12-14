@@ -22754,7 +22754,7 @@ class BasicModel(BaseModel):
                     LiveConstituents.observe(compound_field, stm, rows,
                         None if field is None else field.support_window)
                 def word_step(path, latches, index, payload, *, field, symbol_field, compound_field, closing=False, reading=None, occupation=None, round_log=None,
-                              taken=None, legal=None):
+                              taken=None, legal=None, attended_concept=None):
                     # The sentence's one loop takes the grammar's rounds, so
                     # an arrival deposits its word and the close writes the
                     # sentence's end, each with no round.
@@ -22796,7 +22796,8 @@ class BasicModel(BaseModel):
                         payload, index, None, current_lang, current_stm,
                         at_close=(closing if separate_closing else None), symbol_read=symbol_read,
                         **({} if occupation is None else dict(word_occupation=occupation)),
-                        **({} if round_log is None else dict(round_log=round_log)), **rounds)
+                        **({} if round_log is None else dict(round_log=round_log)),
+                        **({} if attended_concept is None else dict(attended_concept=attended_concept)), **rounds)
                     if field is not None:
                         # An arrival with no round still places its word; the
                         # close with none has nothing left to follow.
@@ -22933,10 +22934,12 @@ class BasicModel(BaseModel):
                     if round_field is not None:
                         round_field.arrive(index, payload, native, rows, reading=reading)
                     use_scratch, round_compounds, round_symbols = round_scratch(compounds, symbol_state)
+                    attended_concept = None if looks is None else getattr(looks, '_enqueue_attended_concept', None)
                     path, latches = word_step(path, latches, index, payload, reading=reading, field=round_field,
                                                   symbol_field=round_symbols, compound_field=round_compounds,
                                                   occupation=None if entry is None else entry[1],
-                                                  round_log=(round_log_ref if use_scratch else None))
+                                                  round_log=(round_log_ref if use_scratch else None),
+                                                  attended_concept=attended_concept)
                     advanced = (sub, sym, path, latches, percept,
                             () if round_field is None else round_field.packed_state(native),
                             (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)
@@ -23880,7 +23883,8 @@ class BasicModel(BaseModel):
 
         def stage_cs_lang(cs_sym_payload, index, _live,
                           current_cs_lang, current_stm, *, at_close=None, symbol_read=None, word_occupation=None, round_log=None,
-                          round_column=None, turns_left=None, round_closes=False, only_rule=None, deposit=True, legal=False):
+                          round_column=None, turns_left=None, round_closes=False, only_rule=None, deposit=True, legal=False,
+                          attended_concept=None):
             """Alternate LS choices with CS-owned applications/STM commit.
 
             LanguageSpace owns every grammar decision and returns immutable
@@ -23967,6 +23971,16 @@ class BasicModel(BaseModel):
                           else symbolic_orders[:, 0].to(dtype=torch.long))
             if torch.is_tensor(word_atoms) and torch.is_tensor(word_rows):
                 row = _gather_word(word_rows, index).reshape(B)
+            has_word_row = row >= 0
+            if attended_concept is not None:
+                att_row, att_act, att_idea = attended_concept
+                row = torch.where(has_word_row, row, att_row.to(row))
+                word_order = torch.where(has_word_row, word_order, 0)
+                activation = torch.where(has_word_row, activation.reshape(B), att_act.to(activation)).reshape_as(activation)
+                if att_idea is not None:
+                    fallback_idea = (F.pad(att_idea, (0, concept_dim - att_idea.shape[-1]))
+                                     if att_idea.shape[-1] < concept_dim else att_idea[..., :concept_dim])
+                    word_idea = torch.where(has_word_row[:, None], word_idea, fallback_idea.to(word_idea))
             grammar_order = torch.zeros_like(word_order)
             commit = commit & (STMChunks.held(pre_state).sum(-1) < capacity).reshape(commit.shape)
             pushed_word = ShortTermMemory.functional_push_step_masked(
@@ -23982,7 +23996,7 @@ class BasicModel(BaseModel):
             # Stage one keeps the word. Its object is evaluated only after
             # the read, by the same recorded formula used for its extension.
             resolved = pushed_word
-            object_gate = commit.reshape(B) & (row.reshape(B) >= 0)
+            object_gate = commit.reshape(B) & has_word_row.reshape(B)
             physical = STMChunks.at(resolved)
             stamped = list(resolved)
             _word_bands = {}

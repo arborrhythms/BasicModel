@@ -43,7 +43,7 @@ def part(context, arguments, *, reverse=False):
     support = float(Ops.part(left, right, scalar=True))
     res = pair(residual, support, result_kind='concept', evidence_kind='meronymy')
     res['visualization'] = visualize_part(left.detach(), right.detach())
-    refs = dict(context.operand_references)
+    refs = {} if context is None else dict(context.operand_references)
     a, b = refs.get('argin1'), refs.get('argin2')
     if reverse:
         a, b = b, a
@@ -72,7 +72,7 @@ def part(context, arguments, *, reverse=False):
                             witnesses=tuple(edge.owner for edge in paths),
                             value=res['value'], result_kind='concept', evidence_kind='taxonomy',
                             visualization=res['visualization'])
-    coverage = getattr(context.conceptual_space, 'containment', None)
+    coverage = None if context is None else getattr(context.conceptual_space, 'containment', None)
     lanes = None if coverage is None else coverage(left, right)
     if lanes is not None:
         res['support_true'], res['support_false'] = lanes

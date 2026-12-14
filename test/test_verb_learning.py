@@ -124,17 +124,20 @@ def test_copular_join_is_kept_and_fires_the_previous_verb_teacher(monkeypatch):
     token = next(key for key, value in f.cs.mtm.entries.items() if any(event.before is not None for event in value.events))
     prior = f.cs.mtm.value_of(token).clone()
     # The second sentence is a fixed part operation on the retained subject.
-    from chunk_fixtures import Walk,choice,value
-    from ChunkJournal import ChunkJournal
+    from chunk_fixtures import Walk, choice, value, _capacity, _nodes
+    from Memory import STMChunks as chunks
+    import OrderContract
     walk=Walk((SimpleNamespace(method_name='part',relation_kind='part'),),())
-    state=walk.empty(prior[None],1)
-    state=walk.shift(state,prior[None],word=12,index=0,order=1)
+    init_state=chunks.empty(1,_capacity(),prior.numel(),device=prior.device,dtype=prior.dtype,
+                            nodes=_nodes(),order_caps=f.cs._order_caps())
+    state=walk.empty(prior[None],1,state=init_state)
+    state=walk.shift(state,prior[None],word=12,index=0,order=1,row=f.cs._order_caps()[0])
     stm=walk.journal.publish(state[0],torch.tensor([512]),torch.tensor([0]),prior[None],torch.tensor([True]))
     state=(stm,*state[1:])
     property_value=torch.full_like(prior,.4)
-    state=walk.shift(state,property_value[None],word=13,index=1,order=0)
+    state=walk.shift(state,property_value[None],word=13,index=1,order=0,row=0)
     previous=dict(f.cs.mtm.entries)
-    state=walk.apply(state,choice(property_value[None]),torch.stack((prior,property_value))[None],0)
+    state=walk.apply(state,choice(property_value[None],rule_id=OrderContract.rule_id('part')),torch.stack((prior,property_value))[None],0)
     joined=value(state,512)[0]
     torch.testing.assert_close(joined,torch.maximum(prior,property_value))
     changed = f.store.append_idea(joined)

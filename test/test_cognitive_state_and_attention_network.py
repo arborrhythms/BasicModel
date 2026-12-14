@@ -196,6 +196,9 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         with torch.no_grad():
             for weight in (att_net.stm_proj.weight, att_net.op_head, rr.stm_proj.weight, rr.ask.weight):
                 weight.normal_(std=0.05)
+            model._concept_owner().similarity_codebook.W[:4].normal_()
+        rr.clear_caches()
+        shared.clear_caches()
         model.zero_grad(set_to_none=True)
         scores, percepts, request = fn(cog.symbols, cog.primed, rows, *s)
         assert scores.shape == (B, int(op_layer._menu_rows.shape[0]))
@@ -228,6 +231,7 @@ def test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_st
         monkeypatch.setattr(rr, "units", _spy_units)
         monkeypatch.setattr(op_layer.chooser, "score_menu", _spy_score_menu)
 
+        model.eval()
         model.understand(model.inputSpace.prepInput(["alpha beta"]))
         assert counts["rr_units"] >= 1
         assert counts["chooser_score_menu"] == 0

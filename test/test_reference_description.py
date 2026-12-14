@@ -45,17 +45,26 @@ def close_sentence(resolver, clause):
     return frame, plan
 
 
+def _idea_join_rule(f, name, *, head_role=0):
+    """Test-local IDEA-level override for binary conjunction/disjunction."""
+    import OrderContract
+    contract = OrderContract.Contract.parse(name, ('S', 'S', 'I1'), 'i j:max(i,j)')
+    rid = OrderContract.register(contract)
+    f.binary = tuple(
+        rule._replace(method_name=name, surface_name=name, head_role=head_role,
+                      order_contract=contract, rule_id=rid)
+        if rule.method_name == 'disjunction' else rule for rule in f.binary
+    )
+    f.language._compose_binary_rules = f.binary
+
+
 @pytest.mark.parametrize('head_role', (0, 2), ids=('headless', 'noun-head'))
 def test_ordinary_description_keeps_its_phrase_and_scores_by_containment(monkeypatch, head_role):
     f = SentenceFixture(monkeypatch)
     resolver = f.cs.components.reference_close
     # Force only the parse's head annotation. Both use the same native union;
     # this is a mechanism certificate, not a claim about learned parsing.
-    f.binary = tuple(
-        rule._replace(method_name='union', surface_name='union', head_role=head_role)
-        if rule.method_name == 'disjunction' else rule for rule in f.binary
-    )
-    f.language._compose_binary_rules = f.binary
+    _idea_join_rule(f, 'union', head_role=head_role)
     for word in ('a', 'red', 'ball', 'blue', 'the', 'rolls'):
         f.noun(word, order=1 if word in ('red','ball','blue') else 0)
         if word in ('red','ball','blue'):
@@ -113,6 +122,7 @@ def test_description_promotion_does_not_define_its_derived_reading(monkeypatch):
     from definition_fixtures import bind_known_identity
     f = SentenceFixture(monkeypatch)
     resolver = f.cs.components.reference_close
+    _idea_join_rule(f, 'disjunction')
     # A non-lexical field has a native derived kind but no word reading.
     _, plan = close_sentence(resolver, phrase(f, 'lower', ('disjunction', 'red', 'ball'), lexical=False))
     item, = plan['items']

@@ -75,7 +75,8 @@ def read(owner, *, row, work, operand=None):
     else:
         points = [operand]
         if isinstance(operand, ConceptualMeaning):
-            points = [ref[1] if ref and ref[0] == 'sym' else value
+            known = {int(owner.concept_id_at_row(r)) for r in inventory(owner)}
+            points = [ref[1] if ref and ref[0] == 'sym' and int(ref[1]) in known else value
                       for value, ref, active in zip(operand.roles, operand.role_refs, operand.role_mask)
                       if active]
         if not points:

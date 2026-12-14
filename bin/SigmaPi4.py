@@ -123,24 +123,29 @@ def cgls_solve_free(matvec, rmatvec, b: torch.Tensor, *,
         if x_mask is not None:
             out = torch.where(x_mask, out, torch.zeros_like(out))
         return out
-    eps = 1e-28 if b.dtype == torch.float64 else 1e-12
+    eps = 1e-24 if b.dtype == torch.float64 else 1e-10
     damp = float(damping)
-    scale = b.detach().abs().amax(dim=sum_dim, keepdim=True)
-    safe_scale = torch.where(scale > 0, scale, torch.ones_like(scale))
-    r = b / safe_scale
-    s = rmatvec(r)
+    s0 = rmatvec(b)
     if x_mask is not None:
-        s = torch.where(x_mask, s, torch.zeros_like(s))
+        s0 = torch.where(x_mask, s0, torch.zeros_like(s0))
+    s_norm = (s0.detach() * s0.detach()).sum(dim=sum_dim, keepdim=True).sqrt()
+    has_rhs = s_norm > (1e-30 if b.dtype == torch.float64 else 1e-20)
+    safe_scale = torch.where(has_rhs, s_norm, torch.ones_like(s_norm))
+    r = torch.where(has_rhs, b / safe_scale, torch.zeros_like(b))
+    s = torch.where(has_rhs, s0 / safe_scale, torch.zeros_like(s0))
     x = torch.zeros_like(s)
     p = s
     gamma = (s * s).sum(dim=sum_dim, keepdim=True)
+    active = has_rhs
     n_steps = int(steps)
     for step in range(n_steps):
         q = matvec(p)
         denom = (q * q).sum(dim=sum_dim, keepdim=True)
         if damp > 0.0:
             denom = denom + damp * (p * p).sum(dim=sum_dim, keepdim=True)
-        alpha = torch.where(denom > eps, gamma / denom.clamp_min(eps), torch.zeros_like(gamma))
+        live_d = active & (denom > eps) & (gamma > eps)
+        safe_denom = torch.where(live_d, denom, torch.ones_like(denom))
+        alpha = torch.where(live_d, gamma / safe_denom, torch.zeros_like(gamma))
         x = x + alpha * p
         if step + 1 < n_steps:
             r = r - alpha * q
@@ -148,13 +153,139 @@ def cgls_solve_free(matvec, rmatvec, b: torch.Tensor, *,
             if x_mask is not None:
                 s_new = torch.where(x_mask, s_new, torch.zeros_like(s_new))
             gamma_new = (s_new * s_new).sum(dim=sum_dim, keepdim=True)
-            beta = torch.where(gamma > eps, gamma_new / gamma.clamp_min(eps), torch.zeros_like(gamma))
-            p = s_new + beta * p
-            gamma = gamma_new
+            live_g = live_d & (gamma_new > eps)
+            safe_gamma = torch.where(live_g, gamma, torch.ones_like(gamma))
+            beta = torch.where(live_g, gamma_new / safe_gamma, torch.zeros_like(gamma))
+            p = torch.where(live_g, s_new + beta * p, torch.zeros_like(p))
+            gamma = torch.where(live_g, gamma_new, torch.zeros_like(gamma))
+            active = live_g
     x = x * safe_scale
     if x_mask is not None:
         x = torch.where(x_mask, x, torch.zeros_like(x))
     return x
+
+
+def _cgls_linear_no_grad(W: torch.Tensor, b: torch.Tensor, *,
+                         steps: int, damping: float, x_mask=None) -> torch.Tensor:
+    """Solve ``(W^T W + damping I) x = W^T b`` in forward without autograd tracking."""
+    eps = 1e-28 if b.dtype == torch.float64 else 1e-20
+    s0 = F.linear(b, W.T)
+    if x_mask is not None:
+        s0 = torch.where(x_mask, s0, torch.zeros_like(s0))
+    s_norm = (s0 * s0).sum(dim=-1, keepdim=True).sqrt()
+    has_rhs = s_norm > eps
+    safe_scale = torch.where(has_rhs, s_norm, torch.ones_like(s_norm))
+    r = torch.where(has_rhs, b / safe_scale, torch.zeros_like(b))
+    s = torch.where(has_rhs, s0 / safe_scale, torch.zeros_like(s0))
+    x = torch.zeros_like(s)
+    p = s
+    gamma = (s * s).sum(dim=-1, keepdim=True)
+    active = has_rhs
+    damp = float(damping)
+    n_steps = int(steps)
+    for step in range(n_steps):
+        q = F.linear(p, W)
+        denom = (q * q).sum(dim=-1, keepdim=True)
+        if damp > 0.0:
+            denom = denom + damp * (p * p).sum(dim=-1, keepdim=True)
+        live = active & (denom > eps) & (gamma > eps)
+        safe_d = torch.where(live, denom, torch.ones_like(denom))
+        alpha = torch.where(live, gamma / safe_d, torch.zeros_like(gamma))
+        x = x + alpha * p
+        if step + 1 < n_steps:
+            r = r - alpha * q
+            s_new = F.linear(r, W.T) - damp * x if damp > 0.0 else F.linear(r, W.T)
+            if x_mask is not None:
+                s_new = torch.where(x_mask, s_new, torch.zeros_like(s_new))
+            gamma_new = (s_new * s_new).sum(dim=-1, keepdim=True)
+            live_g = live & (gamma_new > eps)
+            safe_g = torch.where(live_g, gamma, torch.ones_like(gamma))
+            beta = torch.where(live_g, gamma_new / safe_g, torch.zeros_like(gamma))
+            p = torch.where(live_g, s_new + beta * p, torch.zeros_like(p))
+            gamma = torch.where(live_g, gamma_new, torch.zeros_like(gamma))
+            active = live_g
+    x = x * safe_scale
+    if x_mask is not None:
+        x = torch.where(x_mask, x, torch.zeros_like(x))
+    return x
+
+
+def _cg_spd_linear_no_grad(W: torch.Tensor, g: torch.Tensor, *,
+                           steps: int, damping: float, x_mask=None) -> torch.Tensor:
+    """Solve ``(W^T W + damping I) v = g`` in backward without autograd tracking."""
+    eps = 1e-28 if g.dtype == torch.float64 else 1e-20
+    if x_mask is not None:
+        g = torch.where(x_mask, g, torch.zeros_like(g))
+    g_norm = (g * g).sum(dim=-1, keepdim=True).sqrt()
+    has_g = g_norm > eps
+    safe_scale = torch.where(has_g, g_norm, torch.ones_like(g_norm))
+    r = torch.where(has_g, g / safe_scale, torch.zeros_like(g))
+    v = torch.zeros_like(r)
+    p = r
+    gamma = (r * r).sum(dim=-1, keepdim=True)
+    active = has_g
+    damp = float(damping)
+    n_steps = int(steps)
+    for step in range(n_steps):
+        Wp = F.linear(p, W)
+        Mp = F.linear(Wp, W.T)
+        if damp > 0.0:
+            Mp = Mp + damp * p
+        if x_mask is not None:
+            Mp = torch.where(x_mask, Mp, torch.zeros_like(Mp))
+        denom = (p * Mp).sum(dim=-1, keepdim=True)
+        live = active & (denom > eps) & (gamma > eps)
+        safe_d = torch.where(live, denom, torch.ones_like(denom))
+        alpha = torch.where(live, gamma / safe_d, torch.zeros_like(gamma))
+        v = v + alpha * p
+        if step + 1 < n_steps:
+            r = r - alpha * Mp
+            gamma_new = (r * r).sum(dim=-1, keepdim=True)
+            live_g = live & (gamma_new > eps)
+            safe_g = torch.where(live_g, gamma, torch.ones_like(gamma))
+            beta = torch.where(live_g, gamma_new / safe_g, torch.zeros_like(gamma))
+            p = torch.where(live_g, r + beta * p, torch.zeros_like(p))
+            gamma = torch.where(live_g, gamma_new, torch.zeros_like(gamma))
+            active = live_g
+    v = v * safe_scale
+    if x_mask is not None:
+        v = torch.where(x_mask, v, torch.zeros_like(v))
+    return v
+
+
+class _LinearCGLS(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, W, b, x_mask, steps, damping):
+        x = _cgls_linear_no_grad(W, b, steps=steps, damping=damping, x_mask=x_mask)
+        ctx.save_for_backward(W, b, x, x_mask)
+        ctx.steps = int(steps)
+        ctx.damping = float(damping)
+        return x
+
+    @staticmethod
+    def backward(ctx, grad_x):
+        W, b, x, x_mask = ctx.saved_tensors
+        bwd_steps = max(ctx.steps, min(2 * min(int(W.shape[0]), int(W.shape[1])), 32))
+        v = _cg_spd_linear_no_grad(W, grad_x, steps=bwd_steps, damping=ctx.damping, x_mask=x_mask)
+        Av = F.linear(v, W)
+        grad_b = Av if ctx.needs_input_grad[1] else None
+        grad_W = None
+        if ctx.needs_input_grad[0]:
+            r = b - F.linear(x, W)
+            M, N = int(W.shape[0]), int(W.shape[1])
+            grad_W = r.reshape(-1, M).T @ v.reshape(-1, N) - Av.reshape(-1, M).T @ x.reshape(-1, N)
+        return grad_W, grad_b, None, None, None
+
+
+def linear_cgls_solve_free(W: torch.Tensor, b: torch.Tensor, *,
+                           steps: int = 8, damping: float = 0.0, x_mask=None) -> torch.Tensor:
+    """Solve ``(W^T W + damping I) x = W^T b`` with implicit CG differentiation."""
+    if W.shape[0] == 0 or W.shape[1] == 0 or b.numel() == 0:
+        out = F.linear(b, W.T)
+        if x_mask is not None:
+            out = torch.where(x_mask, out, torch.zeros_like(out))
+        return out
+    return _LinearCGLS.apply(W, b, x_mask, int(steps), float(damping))
 
 
 def householder_masked_pcg(apply_basis, w: torch.Tensor, chart: torch.Tensor,
@@ -1340,7 +1471,7 @@ class SparseSigma4(SelectedSigma):
         if measured:
             return sparse
         if not self.negation.scale:
-            return self._complete_inverse(sparse, sums[..., 0], inputs, known, support, nonneg_pos_only=True)
+            return self._complete_inverse(sparse, sums, inputs, known, support, nonneg_both_lanes=True)
         return self._complete_inverse(sparse, sums[..., 0] - sums[..., 1], inputs, known, support)
 
     def back_rows_lanes(self, sums, inputs, known=None):
@@ -1419,38 +1550,77 @@ class SparseSigma4(SelectedSigma):
         out = sums.new_zeros(self.nInput, *sums.shape[1:]).index_add(0, cols, result.to(sums))
         return torch.arange(self.nInput, device=sums.device), out.index_add(0, ids, projected.movedim(-1, 0).to(sums))
 
-    def _complete_inverse(self, sparse, a, inputs, known, support, *, nonneg_pos_only=False):
+    def _complete_inverse(self, sparse, a, inputs, known, support, *, nonneg_both_lanes=False):
         """Solve the residual on columns still free after the indexed solve."""
         if not hasattr(self, 'full_start') or not len(inputs):
             return sparse
-        w_fn = (lambda cols: self._full_weights_lanes(cols)[0]) if nonneg_pos_only else self._full_weights
-        target = a.narrow(0, self.full_start, self.n_candidates).movedim(0, -1)
-        if known is not None:
-            values, ids = known
-            target = target - F.linear(values.movedim(0, -1), w_fn(ids).to(values))
-        weights = w_fn(inputs).to(target)
-        residual = target - F.linear(sparse.movedim(0, -1).to(target), weights)
-        ids = torch.as_tensor(inputs, device=a.device, dtype=torch.long)
-        owners = self.owner_table().flatten()
-        occupied = torch.zeros(self.nInput + 1, device=a.device, dtype=torch.bool)
-        occupied.scatter_(0, torch.where(owners >= 0, owners, self.nInput), True)
-        free = ~occupied.index_select(0, ids.clamp(0, self.nInput))
-        if support is not None:
-            free = free & support
-        if not nonneg_pos_only:
-            # The undamped solve is invariant under a common change of
-            # units. With 0.5/nInput initialization the first squared
-            # normal-equation residual can otherwise fall below the
-            # solver floor even for a full-strength motor command.
-            scale = weights.detach().abs().amax().clamp(min=torch.finfo(weights.dtype).eps, max=1.)
+        # Exit bf16/fp16 autocast so CGLS + Ruiz equilibration run in fp32 without rounding blowup.
+        with torch.amp.autocast(device_type=a.device.type, enabled=False):
+            ids = torch.as_tensor(inputs, device=a.device, dtype=torch.long)
+            owners = self.owner_table().flatten()
+            occupied = torch.zeros(self.nInput + 1, device=a.device, dtype=torch.bool)
+            occupied.scatter_(0, torch.where(owners >= 0, owners, self.nInput), True)
+            free = ~occupied.index_select(0, ids.clamp(0, self.nInput))
+            if support is not None:
+                free = free & support
+            solve_dtype = torch.float32 if a.dtype in (torch.float16, torch.bfloat16) else a.dtype
+            if nonneg_both_lanes:
+                w_fn = lambda cols: torch.cat(self._full_weights_lanes(cols), dim=0)
+                t0 = a[..., 0].narrow(0, self.full_start, self.n_candidates).movedim(0, -1)
+                t1 = a[..., 1].narrow(0, self.full_start, self.n_candidates).movedim(0, -1)
+                target = torch.cat((t0, t1), dim=-1).to(solve_dtype)
+                if support is not None:
+                    determined = True
+                elif torch.compiler.is_compiling():
+                    determined = len(inputs) <= 2 * self.n_candidates
+                else:
+                    n_free = int(free.sum(-1).max().item()) if free.ndim > 1 else int(free.sum().item())
+                    determined = n_free <= 2 * self.n_candidates
+            else:
+                w_fn = self._full_weights
+                target = a.narrow(0, self.full_start, self.n_candidates).movedim(0, -1).to(solve_dtype)
+                determined = False
+            if known is not None:
+                values, known_ids = known
+                target = target - F.linear(values.movedim(0, -1).to(solve_dtype), w_fn(known_ids).to(solve_dtype))
+            weights = w_fn(inputs).to(solve_dtype)
+            residual = target - F.linear(sparse.movedim(0, -1).to(solve_dtype), weights)
+            eps = torch.finfo(solve_dtype).eps
+            if nonneg_both_lanes and determined:
+                # Two Ruiz equilibration passes on stacked (w⁺, w⁻) equations keep
+                # over/well-determined candidate solves exact with minimal stabilization.
+                wn = weights
+                res_r = residual
+                total_col_scale = weights.new_ones(weights.shape[1])
+                for _ in range(2):
+                    row_norm = wn.detach().pow(2).sum(-1, keepdim=True).sqrt()
+                    row_live = row_norm > 0
+                    wn = torch.where(row_live, wn / row_norm.clamp_min(eps), 0.)
+                    res_r = torch.where(row_live.squeeze(-1), res_r / row_norm.squeeze(-1).clamp_min(eps), 0.)
+                    col_norm = wn.detach().pow(2).sum(0).sqrt()
+                    col_live = col_norm > 0
+                    wn = torch.where(col_live, wn / col_norm.clamp_min(eps), 0.)
+                    total_col_scale = torch.where(col_live, total_col_scale * col_norm.clamp_min(eps), total_col_scale)
+                delta = linear_cgls_solve_free(
+                    wn, res_r,
+                    steps=max(self.cgls_steps, min(2 * weights.shape[0], 32)),
+                    damping=1e-7,
+                    x_mask=free,
+                )
+                final_col_live = weights.detach().pow(2).sum(0) > 0
+                delta = torch.where(final_col_live, delta / total_col_scale.clamp_min(eps), 0.)
+                return sparse + delta.movedim(-1, 0).to(sparse)
+            # Normalize weights to max-abs <= 1 so damping=1e-3 acts relative to active weights.
+            scale = weights.detach().abs().amax().clamp(min=eps, max=1.)
             weights = weights / scale
             residual = residual / scale
-        delta = cgls_solve_free(lambda x: F.linear(x, weights),
-                                lambda y: F.linear(y, weights.T), residual,
-                                steps=min(self.cgls_steps, self.n_candidates),
-                                damping=1e-3 if nonneg_pos_only else 0.0,
-                                x_mask=free)
-        return sparse + delta.movedim(-1, 0).to(sparse)
+            delta = linear_cgls_solve_free(
+                weights, residual,
+                steps=min(self.cgls_steps, 2 * self.n_candidates if nonneg_both_lanes else self.n_candidates),
+                damping=1e-3 if nonneg_both_lanes else 0.0,
+                x_mask=free,
+            )
+            return sparse + delta.movedim(-1, 0).to(sparse)
 
     def forward(self, values, inputs, rows, *, include_candidates=False,
                 candidate_inputs=None, **options):

@@ -864,7 +864,27 @@ class Attends:
             stm0 = STMChunks.clear(stm0, (need_evict & (victim >= 0))[:, None] & (ev_slots == victim[:, None]))
             grammar = (*grammar[:2], (stm0, lang0, feedback0), *grammar[3:])
         state.record(word.clamp_min(0), pushing)
-        advanced, receipt = arrive(word, pushing, state, fragment, *grammar)
+        o0_width = int(s.owner._order_caps()[0]) or int(inputs.current.shape[1])
+        o0_field = inputs.current[:, :o0_width, :]
+        mag = o0_field.abs().sum(-1)
+        best_act, best_row = mag.max(-1)
+        best_idea = None
+        if s.codebook_w is not None:
+            w0 = s.codebook_w[:o0_width]
+            for_act = o0_field[..., 0]
+            for_mass = for_act.sum(-1, keepdim=True)
+            total_mass = mag.sum(-1, keepdim=True)
+            weights = torch.where(
+                for_mass > 0,
+                for_act / for_mass.clamp_min(1e-6),
+                mag / total_mass.clamp_min(1e-6),
+            )
+            best_idea = weights.to(w0) @ w0
+        self._enqueue_attended_concept = (best_row, best_act, best_idea)
+        try:
+            advanced, receipt = arrive(word, pushing, state, fragment, *grammar)
+        finally:
+            self._enqueue_attended_concept = None
         active = pushing.any()
         grammar = tree_map(lambda old, new: torch.where(active, new, old)
                            if torch.is_tensor(old) else old, grammar, advanced)

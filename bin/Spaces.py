@@ -11,7 +11,7 @@ from WordSurfaces import occupied_width
 import math, os, warnings
 from collections import namedtuple
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import numpy as np
 warnings.filterwarnings(
     "ignore",
@@ -16252,7 +16252,9 @@ class ConceptualSpace(Space):
             if hasattr(sigma, '_compact_layout'):
                 sigma._compact_layout(device)
             if hasattr(sigma, '_pile_layout') and (
-                getattr(sigma, '_stated_enabled', False) or not getattr(getattr(sigma, 'negation', None), 'scale', True)
+                getattr(sigma, '_stated_enabled', False)
+                or getattr(sigma, 'four_routes', None) is not None
+                or not getattr(getattr(sigma, 'negation', None), 'scale', True)
             ):
                 sigma._pile_layout()
                 if hasattr(sigma, '_back_lanes_layout') and sigma._pile_indices is not None:
@@ -22024,6 +22026,21 @@ class OutputSpace(Space):
         each concept pooled over its readings (:func:`pooled_over_readings`).
         Zeros where the output has no readout (``architecture.outputIntensity``
         0)."""
+        sigma = getattr(owner, 'order_zero', None)
+        alloc = getattr(owner, '_concept_allocator', None)
+        if (sigma is not None and alloc is not None and hasattr(sigma, 'full_start')
+                and getattr(sigma, 'n_candidates', 0) > 0
+                and not getattr(getattr(sigma, 'negation', None), 'scale', True)
+                and field.evidence.numel() and field.evidence.shape[-1] == 2 and field.concept_ids.numel()):
+            lo, hi = sigma.full_start, sigma.full_start + sigma.n_candidates
+            cids = field.concept_ids
+            crows = alloc.layer(0).concept_rows(cids.clamp_min(0).to(field.evidence.device))
+            is_cand = (cids.to(field.evidence.device) > 0) & (crows >= lo) & (crows < hi)
+            while is_cand.ndim < field.evidence.ndim - 1:
+                is_cand = is_cand.unsqueeze(-1)
+            diff = field.evidence[..., 0] - field.evidence[..., 1]
+            collapsed = torch.stack((diff.relu(), (-diff).relu()), -1)
+            field = replace(field, evidence=torch.where(is_cand[..., None], collapsed, field.evidence))
         evidence, ids = pooled_over_readings(field, owner), field.concept_ids
         candidates = getattr(field, 'candidates', None)
         if self.field_readout is None:
