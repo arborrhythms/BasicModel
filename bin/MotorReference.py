@@ -90,11 +90,18 @@ def associated_form(weights, atom, names):
     """Recover a single lexical partner from learned joint receptive rows.
 
     Each modality gets half the unit budget and a paired step moves halfway
-    to that target. Require both columns to retain half that first update.
+    to that target. Subsequent assignments can decay both columns
+    together. Compare relative weights on a common row.
     """
     if not names or not len(weights):
         return -1
-    paired = (weights[:, atom, None] >= .125) & (weights[:, names] >= .125)
+    # Simultaneous receptive columns decay together, even on a row
+    # later shared by another pair. A later half step halves both.
+    scalar, lexical = weights[:, atom, None], weights[:, names]
+    weaker, stronger = torch.minimum(scalar, lexical), torch.maximum(scalar, lexical)
+    # Above the initial full-row scale, and closer in log strength
+    # to the same assignment than to the next half-step.
+    paired = (weaker > max(2. ** -5, 1. / weights.shape[1])) & (weaker > stronger * 2. ** -.5)
     matches = paired.any(0).nonzero().flatten().tolist()
     return names[matches[0]] if len(matches) == 1 else -1
 
@@ -149,7 +156,7 @@ def prepare(model, batch, device, spans):
         if current < 0 and scalar is not None:
             weights = getattr(owner.order_zero, 'candidate_weight', None)
             if weights is not None:
-                names = [r for r in basic.promoted_rows if r not in basic.place_rows
+                names = [r for r in range(len(basic.index)) if r not in basic.place_rows
                          and r not in basic.conjunctions and not basic.is_value(r) and spelling(basic, r)]
                 current = associated_form(weights, scalar['percept'], names)
                 if current >= 0:

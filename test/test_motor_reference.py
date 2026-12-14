@@ -69,3 +69,12 @@ def test_percept_history_follows_per_row_hard_reset():
     BasicModel._clear_recall_history(model)
     assert model._percept_delay_rows == {}
     assert model._what_recall_batch_size is None
+
+
+def test_coincident_columns_remain_paired_when_another_pair_shares_the_row():
+    from MotorReference import associated_form
+    weights = torch.zeros(1, 32)
+    weights[0, [1, 3]] = .125
+    weights[0, [2, 5]] = .25
+    assert associated_form(weights, 1, [3, 5]) == 3
+    assert associated_form(weights, 2, [3, 5]) == 5
