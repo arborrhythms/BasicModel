@@ -210,11 +210,10 @@ class BindSymbolLinks(nn.Module):
             for name, buf in self.named_buffers():
                 buf.fill_(-1 if name in neg_one_bufs else 0)
             return
-        idx = (
-            streams.nonzero(as_tuple=False).flatten()
-            if torch.is_tensor(streams) and streams.dtype == torch.bool
-            else streams
-        )
+        if torch.is_tensor(streams) and streams.dtype == torch.bool:
+            self._clear_mask(streams.to(self.sigma_active).reshape(-1, 1).expand(-1, self.bind_slots))
+            return
+        idx = streams
         for name, buf in self.named_buffers():
             buf[idx] = -1 if name in neg_one_bufs else 0
 
@@ -486,79 +485,80 @@ class BindSymbolLinks(nn.Module):
         return (next_tail, next_int, next_ord, next_written, reserved | slot_mask)
 
     @torch.no_grad()
-    def sync_from_carry(
-        self,
-        pool_carry: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
-    ) -> int:
-        """Persist any loop-allocated temporary concepts back into MTM's ``BindSymbolLinks`` table."""
-        pool_tail, pool_intension, pool_order, pool_written, _ = pool_carry
-        if not bool(pool_written.any()):
-            return 0
-        B = int(pool_written.shape[0])
-        if B > self.batch_size:
-            self.resize_streams(B, device=self.sigma_intension.device)
-        dev = self.sigma_intension.device
-        dt = self.sigma_intension.dtype
-        w_copy = min(self.width, int(pool_intension.shape[-1]))
-        count = 0
-        for s in range(B):
-            slots = pool_written[s].nonzero(as_tuple=False).flatten().tolist()
-            for slot in slots:
-                k = int(slot)
-                self._clear_slot(s, k)
-                self.sigma_active[s, k] = True
-                self.sigma_presented[s, k] = True
-                self.sigma_kind[s, k] = self.KIND_IDEA
-                self.sigma_order[s, k] = int(pool_order[s, k])
-                self.sigma_refcount[s, k] = 1
-                self.sigma_scheduled_delete[s, k] = False
-                self.sigma_weight[s, k, 0] = 1.0
-                self.sigma_intension[s, k, 0, :w_copy].copy_(
-                    pool_intension[s, k, :w_copy].detach().to(device=dev, dtype=dt)
-                )
-                self.sigma_evidence[s, k, 0].copy_(
-                    pool_tail[s, k].detach().to(device=dev, dtype=dt)
-                )
-                count += 1
-        return count
+    def _clear_mask(self, mask):
+        """Clear selected slots, including every member and its provenance."""
+        for name, buf in self.named_buffers():
+            fill = -1 if name in ("sigma_occ", "sigma_tick", "sigma_order") else 0
+            buf[:len(mask)].masked_fill_(mask.view(*mask.shape, *([1] * (buf.ndim - 2))), fill)
 
     @torch.no_grad()
+    def sync_from_carry(self, pool_carry) -> torch.Tensor:
+        """Publish one fixed-size batch. Keep the count on the device."""
+        tail, vectors, orders, written, _ = pool_carry
+        batch = len(written)
+        if batch > self.batch_size:
+            self.resize_streams(batch)
+        mask = written.to(self.sigma_active)
+        self._clear_mask(mask)
+        self.sigma_active[:batch].logical_or_(mask)
+        self.sigma_presented[:batch].logical_or_(mask)
+        self.sigma_kind[:batch].masked_fill_(mask, self.KIND_IDEA)
+        self.sigma_refcount[:batch].masked_fill_(mask, 1)
+        self.sigma_weight[:batch, :, 0].masked_fill_(mask, 1.)
+
+        def publish(dest, src, select):
+            dest.copy_(torch.where(select, src.to(dest), dest))
+
+        width = min(self.width, vectors.shape[-1])
+        publish(self.sigma_order[:batch], orders, mask)
+        publish(self.sigma_intension[:batch, :, 0, :width], vectors[..., :width], mask[..., None])
+        publish(self.sigma_evidence[:batch, :, 0], tail, mask[..., None])
+        return mask.sum()
+
+    @torch.no_grad()
+    def update_refs(self, delta):
+        """Apply net ownership changes per stream and slot before reclamation."""
+        refs = self.sigma_refcount
+        change = delta.to(refs)
+        live = self.sigma_active & (change != 0)
+        refs.copy_(torch.where(live, (refs + change).clamp_min(0), refs))
+        pending = self.sigma_scheduled_delete
+        pending.copy_(torch.where(live, refs == 0, pending))
+        return refs
+
+    def _change_reference(self, stream, identity, by_occ, amount):
+        """Scalar compatibility boundary. Only the returned count is read back."""
+        stream, identity = int(stream), int(identity)
+        if not 0 <= stream < self.batch_size or identity < 0:
+            return 0
+        device = self.sigma_active.device
+        slots = torch.arange(self.bind_slots, device=device)
+        if by_occ:
+            hits = ((self.sigma_occ[stream] == identity)
+                    & (self.sigma_weight[stream] > 0)).any(-1) & self.sigma_active[stream]
+            selected = hits & (hits.long().cumsum(0) == 1)
+        else:
+            selected = (slots == identity) & self.sigma_active[stream]
+        mask = (torch.arange(self.batch_size, device=device) == stream)[:, None] & selected
+        counts = self.update_refs(mask.long() * amount)
+        return int(torch.where(mask, counts, 0).sum())
+
     def add_ref(self, stream: int, slot_or_occ: int, *, by_occ: bool = False) -> int:
-        """Increment reference count on an active temporary ``Sigma`` bind and clear deletion flag."""
-        s = int(stream)
-        slot = self._resolve_slot(s, slot_or_occ, by_occ=by_occ)
-        if slot < 0:
-            return 0
-        self.sigma_refcount[s, slot] += 1
-        self.sigma_scheduled_delete[s, slot] = False
-        return int(self.sigma_refcount[s, slot])
+        """Retain a live temporary symbol, cancelling any scheduled deletion."""
+        return self._change_reference(stream, slot_or_occ, by_occ, 1)
 
-    @torch.no_grad()
     def release_ref(self, stream: int, slot_or_occ: int, *, by_occ: bool = False) -> int:
-        """Decrement reference count and return the new count (0 marks slot for deletion)."""
-        s = int(stream)
-        slot = self._resolve_slot(s, slot_or_occ, by_occ=by_occ)
-        if slot < 0:
-            return 0
-        next_rc = max(0, int(self.sigma_refcount[s, slot]) - 1)
-        self.sigma_refcount[s, slot] = next_rc
-        if next_rc == 0:
-            self.sigma_scheduled_delete[s, slot] = True
-        return int(next_rc)
+        """Schedule deletion when the last reference is released."""
+        return self._change_reference(stream, slot_or_occ, by_occ, -1)
 
     @torch.no_grad()
-    def sweep_deleted(self, stream: Optional[int] = None) -> int:
-        """Clear all temporary ``Sigma`` slots scheduled for deletion; return count swept."""
-        streams = range(self.batch_size) if stream is None else (int(stream),)
-        swept = 0
-        for s in streams:
-            if not (0 <= s < self.batch_size):
-                continue
-            dead = (self.sigma_active[s] & self.sigma_scheduled_delete[s]).nonzero(as_tuple=False).flatten().tolist()
-            for slot in dead:
-                self._clear_slot(s, int(slot))
-                swept += 1
-        return swept
+    def sweep_deleted(self, stream: Optional[int] = None) -> torch.Tensor:
+        """Reclaim unreferenced scheduled slots without compacting the bank."""
+        dead = self.sigma_active & self.sigma_scheduled_delete & (self.sigma_refcount == 0)
+        if stream is not None:
+            dead &= torch.arange(self.batch_size, device=dead.device)[:, None] == stream
+        self._clear_mask(dead)
+        return dead.sum()
 
     @torch.no_grad()
     def record_occurrence_predicate(

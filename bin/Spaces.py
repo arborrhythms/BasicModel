@@ -13827,6 +13827,8 @@ class ConceptualSpace(Space):
                 if perception.boundaries is not None:
                     perception.boundaries[:, :, int(batch)] = 0
                 object.__setattr__(self, '_percept_field', perception)
+        if batch is None:
+            self._refinement_opening = None
         for name in ('_refinement_field', '_refinement_both', '_refinement_raise_ready'):
             value = getattr(self, name, None)
             if batch is None or value is None:
@@ -16208,6 +16210,8 @@ class ConceptualSpace(Space):
                 torch._dynamo.maybe_mark_dynamic(t, d)
         _md(getattr(bank, 'row_ids', None), 0)
         _md(getattr(bank, 'codes', None), 0)
+        _md(getattr(bank, 'part_support', None), 0)
+        _md(getattr(bank, 'part_support', None), 2)
         _md(getattr(bank, 'scope', None), 1)
         _md(getattr(bank, 'scope', None), 2)
         for name in ('span', 'token', 'time', 'table', 'activity', 'where', 'when', 'when_band', 'values'):
@@ -16469,6 +16473,18 @@ class ConceptualSpace(Space):
         return field
 
     @torch.no_grad()
+    def stash_refinement(self):
+        """Keep the opening, its witnesses and its seat map at one revision.
+
+        Subsequent looks can replace all three, even changing extent count.
+        """
+        perception = self._percept_field
+        content = self.refinement_content(perception)
+        addresses = self._field_inventory_rows(content.device).clone()
+        self._refinement_opening = (content, perception, addresses)
+        self._refinement_field = self._refinement_measure(content)
+
+    @torch.no_grad()
     def refinement_field(self, perception):
         """The degree of simultaneous evidence at each concept and reading.
 
@@ -16476,7 +16492,9 @@ class ConceptualSpace(Space):
         share. After reduction, the established measure reads the witnesses
         for and against a concept across its entries one order below.
         """
-        content = self.refinement_content(perception)
+        return self._refinement_measure(self.refinement_content(perception))
+
+    def _refinement_measure(self, content):
         sigma = getattr(self, 'order_zero', None)
         measure = content.amin(-1) if sigma is not None and not sigma.negation.scale else self.both_above(content)
         return torch.stack((measure, measure), -1).detach()
@@ -17420,7 +17438,7 @@ class ConceptualSpace(Space):
         # concepts' both, read at the basic percepts) for the Reset(hard)
         # collector (consumed once; the compile-safety hoist).
         if getattr(self, '_mereology_raise', False) and getattr(self, '_percept_field', None) is not None:
-            object.__setattr__(self, '_refinement_field', self.refinement_field(self._percept_field))
+            self.stash_refinement()
         if getattr(self, "_promotion_enabled", False):
             object.__setattr__(self, "_promo_last_acts", acts.detach())
         return settled, acts
@@ -17445,13 +17463,18 @@ class ConceptualSpace(Space):
         self.prune_concept_links()
         if not getattr(self, '_mereology_raise', False) or not (int(getattr(self, "_symbolic_order", 0)) > 0):
             return []
+        opening = getattr(self, '_refinement_opening', None) if field is None else None
         field = getattr(self, '_refinement_field', None) if field is None else field
         perception = getattr(self, '_percept_field', None)
+        content = None
+        if opening is not None:
+            content, perception, addresses = opening
         if not torch.is_tensor(field) or perception is None:
             return []
         store = _concept_alloc_of(self).layer()
         spans = perception.spans.to(field.device)
-        addresses = self._field_inventory_rows(field.device)
+        if opening is None:
+            addresses = self._field_inventory_rows(field.device)
         both = field.amin(-1)
         residual = both.amax(-1) if both.shape[-1] else both.new_zeros(both.shape[:2])
         ready = torch.zeros(store.nOutput, field.shape[1], dtype=torch.bool, device='cpu')
@@ -17481,7 +17504,6 @@ class ConceptualSpace(Space):
         requests = []
         # The way back is asked of what the concepts read, their own field:
         # the refinement field is a measure, at nothing at order zero.
-        content = None
         for slot, batch, extent in (both > 0).nonzero().tolist():
             bound = addresses[:, batch] if addresses.ndim == 2 else addresses
             row = int(bound[slot])

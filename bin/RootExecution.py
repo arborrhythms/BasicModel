@@ -140,7 +140,7 @@ class RootExecutor:
                if getattr(rule, 'order_contract', None) is not None}
         return cls(kernels(language), rule_ids=ids)
 
-    def __call__(self, field, tree, selected=None, *, ticks=1, concurrent=False, dependencies=None):
+    def __call__(self, field, tree, selected=None, *, ticks=1, concurrent=True, dependencies=None, settle=False):
         if ticks < 1:
             raise ValueError("execution needs at least one tick")
         roots = C.vine(tree)
@@ -253,6 +253,8 @@ class RootExecutor:
                                     torch.where(write, seat, -1), complete,
                                     torch.where(complete[..., None], C.gather(values, index), 0.),
                                     cost, field.symbols))
+            if settle and not torch.compiler.is_compiling() and not bool((live & ~ready).any()):
+                break
         result = list(tree)
         result[C.BUFFER] = values
         return RootRun(field, tuple(result), ready, failed, costs, tuple(history))

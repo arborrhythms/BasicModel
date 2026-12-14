@@ -160,3 +160,21 @@ def test_normal_ranked_reader_installs_children_without_a_text_path():
     assert set(held_rows(store, owner.stm, 0)) == {
         store.location(names[0]), *store.operands_of(store.location(names[0]))}
     assert owner.mtm.pin_count(names[0][2]) == 1
+
+
+def test_recalled_shared_operands_and_working_root_execute_together():
+    from CognitiveState import CognitiveState
+    from RootExecution import RootExecutor
+    from test_item10_root_execution import assert_same
+    owner, store, mtm, names = reversed_roots(method='surface', orders=(0, 0))
+    store._concept_owner = weakref.ref(owner)
+    working = ShortTermMemory(2, 3, owner.nDim, order_caps=owner._order_caps())
+    tree = working.recall(store, mtm, stream=0, occurrences=names)
+    tree, _ = C.deposit(tree, torch.ones(2, owner.nDim), torch.tensor([True, False]),
+                        row=torch.tensor([0, 0]), named=True)
+    executor = RootExecutor([(17, 2, lambda a, b: a + 2*b, 'surface')])
+    field = CognitiveState.from_open(torch.zeros(2, owner.nVectors, 2))
+    serial = field.execute_roots(tree, executor, ticks=3, concurrent=False)
+    parallel = field.execute_roots(tree, executor, ticks=3, concurrent=True)
+    assert parallel.ready[0].all()
+    assert_same(serial, parallel)

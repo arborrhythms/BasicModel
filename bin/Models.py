@@ -8715,7 +8715,7 @@ class BasicModel(BaseModel):
             fwd["word_part_capacity"] = capacity
         return capacity
 
-    def enable_root_execution(self, *, concurrent=False, ticks=1):
+    def enable_root_execution(self, *, concurrent=True, ticks=1):
         """Opt into ordered STM execution. Serial is the reference schedule."""
         from RootExecution import RootExecutor
         if not isinstance(ticks, int) or ticks < 1:

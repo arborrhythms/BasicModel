@@ -930,6 +930,26 @@ class SigmaPi4Stack(nn.Module):
 # Sparse solve-free drop-ins (SparsePi4 & SparseSigma4)
 # ---------------------------------------------------------------------------
 
+def _demotion_rows(rows, size, device):
+    ids = torch.arange(size, device=device)
+    if rows is None:
+        return torch.ones_like(ids, dtype=torch.bool)
+    chosen = rows if torch.is_tensor(rows) else list(rows)
+    return torch.isin(ids, torch.as_tensor(chosen, device=device, dtype=torch.long))
+
+
+def dormant_reads(owners, weights, selected, threshold):
+    """As in remove(row, input), drop every place reading a dormant owner."""
+    dormant = (owners >= 0) & (weights.abs() < threshold) & selected[:, None]
+    # Group equal input owners within each row using linear scratch space.
+    keys, order = owners.sort(dim=1)
+    groups = (keys != keys.roll(1, 1)).long()
+    groups[:, 0] = 0
+    groups = groups.cumsum(1)
+    hits = torch.zeros_like(groups).scatter_add(1, groups, dormant.gather(1, order).long())
+    return torch.zeros_like(dormant).scatter(1, order, hits.gather(1, groups) > 0)
+
+
 class SparsePi4(SparsePiLDU):
     """Solve-free 4-value drop-in replacement for :class:`Layers.SparsePiLDU`.
 
@@ -959,12 +979,10 @@ class SparsePi4(SparsePiLDU):
         n = int(self._n)
         if not n:
             return 0
-        row_filter = None if rows is None else {int(r) for r in rows}
-        w = self.w()[:n].detach().abs().tolist()
-        drop = [
-            e for e in range(n)
-            if w[e] < min_abs_weight and (row_filter is None or self._entry_pairs[e][0] in row_filter)
-        ]
+        selected = _demotion_rows(rows, self.nOutput, self.entry_row.device)
+        dormant = (self.w()[:n].abs() < min_abs_weight) & selected[self.entry_row[:n]]
+        # Packed LDU storage still needs the deletion list for reindexing.
+        drop = dormant.nonzero().flatten().tolist()
         if drop:
             self.remove_entries(drop)
             self._sync_buckets()
@@ -1433,18 +1451,19 @@ class SparseSigma4(SelectedSigma):
     @torch.no_grad()
     def demote_rows(self, rows=None, *, min_abs_weight: float = 1e-3) -> int:
         """Remove dormant sparse reads whose effective weight fell below ``min_abs_weight``."""
-        owners = self.owner_table().cpu()
-        weights = self.weights().detach().abs().cpu()
-        row_list = range(self.nOutput) if rows is None else [int(r) for r in rows]
-        removed = 0
-        for row in row_list:
-            if not 0 <= row < self.nOutput:
-                continue
-            for col in range(self.K):
-                inp = int(owners[row, col])
-                if inp >= 0 and float(weights[row, col]) < min_abs_weight:
-                    removed += int(self.remove(row, inp))
-        return removed
+        selected = _demotion_rows(rows, self.nOutput, self.table.device)
+        drop = dormant_reads(self.owner_table(), self.weights(), selected, min_abs_weight)
+        # Publish one topology revision for all affected places.
+        host_drop = drop.cpu()
+        table = self._cpu_buf('table').masked_fill(host_drop, -1)
+        held = self._cpu_buf('held').masked_fill(host_drop[:, 0], -1)
+        self.table.masked_fill_(drop, -1)
+        self.value.view(self.nOutput, self.K).masked_fill_(drop, 0.)
+        self.held.masked_fill_(drop[:, 0], -1)
+        self._record_cpu_buf('table', table)
+        self._record_cpu_buf('held', held)
+        self._place()
+        return int(host_drop.sum())
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):

@@ -1037,6 +1037,15 @@ class Layer(nn.Module):
                 if buf_key in st and torch.is_tensor(st[buf_key]):
                     st[buf_key][slot].zero_()
 
+    @staticmethod
+    def promotion_plan(weights, k, min_weight, min_concentration):
+        """Fixed-width admission gates. Only sparse storage consumes host records."""
+        magnitudes, inputs = weights.clamp_min(0.).topk(k, dim=1)
+        total = weights.abs().sum(1)
+        eligible = ((total > 0) & (magnitudes[:, 0] >= min_weight)
+                    & (magnitudes.sum(1) >= min_concentration * total.clamp_min(2. ** -20)))
+        return inputs, magnitudes, eligible
+
     @torch.no_grad()
     def promote_candidates(
         self,
@@ -1054,24 +1063,17 @@ class Layer(nn.Module):
         if hasattr(self, 'full_start'):
             raise RuntimeError('a seated layer cannot copy a full row to a new identity')
         weights_det = self.candidate_weight.detach()
-        if weights_det.numel() == 0 or float(weights_det.clamp_min(0.0).amax()) < float(min_weight):
-            return []
         targets = iter(target_rows)
         promoted = []
         k = min(int(top_k), int(self.nInput))
-        if k <= 0:
+        if k <= 0 or not weights_det.numel():
             return []
-        eps = 2.0 ** -20
-        for s in range(self.n_candidates):
-            w = weights_det[s]
-            pos_w = w.clamp_min(0.0)
-            total = float(w.abs().sum())
-            if total <= 0.0:
-                continue
-            top_vals, top_idx = torch.topk(pos_w, k)
-            if float(top_vals[0]) < min_weight:
-                continue
-            if float(top_vals.sum()) / max(total, eps) < min_concentration:
+        inputs, magnitudes, eligible = self.promotion_plan(
+            weights_det, k, min_weight, min_concentration)
+        # Transfer once per table, never read individual device scalars.
+        candidates = zip(eligible.tolist(), inputs.tolist(), magnitudes.tolist())
+        for s, (admit, top_idx, top_vals) in enumerate(candidates):
+            if not admit:
                 continue
             try:
                 row = int(next(targets))
@@ -1079,11 +1081,11 @@ class Layer(nn.Module):
                 break
             existing = self._existing_candidate_inputs(row)
             added = []
-            for inp, mag in zip(top_idx.tolist(), top_vals.tolist()):
+            for inp, mag in zip(top_idx, top_vals):
                 if mag < min_weight:
                     continue
-                val = float(w[inp])
-                if val < min_weight or int(inp) in existing:
+                val = mag
+                if int(inp) in existing:
                     continue
                 entry = self._admit_candidate_entry(row, int(inp), val, optimizer=optimizer)
                 if entry is None:

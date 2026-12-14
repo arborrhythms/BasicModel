@@ -115,7 +115,7 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None)
     basis = torch.cat((direction, direction.new_ones(n, 1)), 1)
     delta = torch.zeros_like(direction)
     weights = weights * (weights.gt(0).sum(1, keepdim=True) > 1)
-    for strip in weights.split(8):
+    def advance(delta, strip):
         x = (strip.T[:, :, None] * basis[:, None]).flatten(1)
         shared = parents.T @ (parents @ x)
         for project in projections:
@@ -125,7 +125,21 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None)
             similar += overlap(x)
         force = shared - (x.sum(0) - similar) / n
         force = (strip.T[:, :, None] * force.view(n, len(strip), -1)).sum(1)
-        delta += force[:, :-1] - force[:, -1:] * direction
+        return delta + (force[:, :-1] - force[:, -1:] * direction)
+
+    if torch.compiler.is_compiling():
+        # split() specializes the graph on ceil(batch * extents / 8).
+        # Keep bounded scratch space and the original accumulation order.
+        padded = torch.nn.functional.pad(weights, (0, 0, 0, 7))
+        offsets = torch.arange(8, device=weights.device)
+        def step(i, total):
+            strip = padded.index_select(0, offsets + i)
+            return i + 8, advance(total, strip)
+        _, delta = torch.while_loop(lambda i, total: i < weights.shape[0], step,
+                                    (offsets.new_zeros(()), delta.contiguous()))
+    else:
+        for strip in weights.split(8):
+            delta = advance(delta, strip)
     delta /= weights.gt(0).sum(0).amax().clamp_min(1)
     return delta / delta.norm(dim=1, keepdim=True).clamp_min(1)
 
