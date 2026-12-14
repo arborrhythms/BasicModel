@@ -29,9 +29,12 @@ def detached(value):
         return type(value)(detached(item) for item in value)
     if is_dataclass(value) and not isinstance(value, type):
         # Detach stored values without invoking ThoughtRecord's lazy
-        # float conversion. Public telemetry still materializes on demand.
-        return replace(value, **{f.name: detached(object.__getattribute__(value, f.name))
-                                 for f in value.__dataclass_fields__.values() if f.init})
+        # float conversion or re-validating tensors on the host.
+        updated = {f.name: detached(object.__getattribute__(value, f.name))
+                   for f in value.__dataclass_fields__.values() if f.init}
+        if hasattr(value, '_copy_with'):
+            return value._copy_with(**updated)
+        return replace(value, **updated)
     return value
 
 
@@ -64,8 +67,12 @@ def released(value):
         return type(value)(*items) if hasattr(value, '_fields') else type(value)(items)
     if is_dataclass(value) and not isinstance(value, type):
         changed = {f.name: new for f in fields(value) if f.init
-                   for old in (getattr(value, f.name),) for new in (released(old),) if new is not old}
-        return replace(value, **changed) if changed else value
+                   for old in (object.__getattribute__(value, f.name),) for new in (released(old),) if new is not old}
+        if not changed:
+            return value
+        if hasattr(value, '_copy_with'):
+            return value._copy_with(**changed)
+        return replace(value, **changed)
     return value
 
 
