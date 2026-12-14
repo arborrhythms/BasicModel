@@ -1,0 +1,153 @@
+"""Route snapshots, product rails and bounded tiles on the packed field path."""
+import pytest
+import torch
+
+from Layers import OrderFieldPi, _pi_tile
+from Symbols import FieldPi, _pool_tile
+from test_item10_static_memory import _reference_product
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
+def test_sparse_routes_stay_static_and_survive_next_sentence(dtype, monkeypatch):
+    layer = OrderFieldPi(8, 5, 0)
+    with torch.no_grad():
+        layer.coordinates.copy_(torch.tensor([
+            [1, 1, 3, -1], [-1, 2, -1, -1], [3, 4, 2, 1],
+            [0, 4, -1, -1], [2, 3, -1, -1]]))
+        layer.exponents.copy_(torch.tensor([
+            [.5, 1., 2., 0.], [.25, 1., 0., 0.], [-1., 0., .5, 1.5],
+            [0., -1., 0., 0.], [1., 1., 0., 0.]]))
+    field = torch.rand(2, 3, 2, 8, dtype=dtype)
+    field[0, 0] = 0
+    field[1, 1, :, 2:4] = 0
+    field.requires_grad_()
+    stated = torch.rand(5, 2, 3, 2, dtype=dtype, requires_grad=True)
+    idx = layer.coordinates.clone()
+    exp = layer.exponents.detach().clone().requires_grad_()
+    mask = idx.ge(0)
+    # Exponent gradients accumulate in parameter precision, including
+    # when each individual factor is evaluated in bf16.
+    expanded = exp.expand(*field.shape[:-1], *exp.shape)
+    raw = _reference_product(field[..., idx.clamp_min(0)], expanded.to(field) * mask)
+    expected = torch.where(mask[:, 0, None, None, None],
+                           raw.movedim(-1, 0) * field.any(-1), stated)
+    dy = torch.randn_like(expected)
+    grads = torch.autograd.grad(expected, (field, exp, stated), dy)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('sparse field read compacted rows on the host')
+
+    with monkeypatch.context() as guard:
+        guard.setattr(torch.Tensor, 'nonzero', forbidden)
+        guard.setattr(torch, 'nonzero', forbidden)
+        actual, _ = layer(field, stated)
+        with torch.no_grad():
+            layer.coordinates.fill_(-1)
+            layer.exponents.zero_()
+        got = torch.autograd.grad(actual, (field, layer.exponents, stated), dy)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    torch.testing.assert_close(got, grads)
+
+
+def exclusive(factors):
+    one = torch.ones_like(factors[..., :1])
+    prefix = torch.cat((one, factors[..., :-1]), -1).cumprod(-1)
+    suffix = torch.cat((one, factors[..., 1:].flip(-1)), -1).cumprod(-1)
+    return prefix * suffix.flip(-1)
+
+
+def dense_reference(field, weight, dy):
+    # Use the original 32-coordinate reduction order. An untiled prod
+    # divides by the factor in backward when there are no zeros, which
+    # changes cancellation in the signed exponent-gradient reduction.
+    x = field.unsqueeze(-2)
+    p = weight.clamp_min(0)
+    safe = x.clamp_min(torch.finfo(x.dtype).tiny)
+    base = safe.pow(p)
+    factor = torch.where(p < 1, 1 - p * (1 - x), torch.where(x > 0, base, 0.))
+    groups = factor.split(32, -1)
+    reduced = torch.stack([g.prod(-1) for g in groups], -1)
+    others = exclusive(reduced)
+    df = torch.cat([(dy * others[..., i]).unsqueeze(-1) * exclusive(g)
+                    for i, g in enumerate(groups)], -1)
+    dx = torch.where(p < 1, p, torch.where(x > 0, p * safe.pow((p - 1).clamp_min(0)), 0.))
+    dp = torch.where(p < 1, x - 1, torch.where(x > 0, base * safe.log(), 0.))
+    return (df * dx).sum(-2), (df * dp).sum((0, 1, 2)) * (weight > 0)
+
+
+@pytest.mark.parametrize('width', [256, 513, 1040])
+def test_dense_tile_boundaries_and_zero_factors(width):
+    field = torch.rand(2, 3, 2, width, requires_grad=True)
+    weight = torch.empty(5, width).uniform_(0., .003).requires_grad_()
+    with torch.no_grad():
+        field[0, 1, 0, ::256] = 0.
+        weight[1, 0] = 1.
+        weight[2, ::256] = 2.
+        weight[3, -1] = -.25
+        weight[4, -1] = 0.
+    expected = _reference_product(field.unsqueeze(-2), weight)
+    dy = torch.randn_like(expected)
+    ref = dense_reference(field.detach(), weight.detach(), dy)
+    actual = torch.ops.basicmodel.order_field_pi_dense(field, weight)
+    got = torch.autograd.grad(actual, (field, weight), dy)
+    torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-7)
+    torch.testing.assert_close(got, ref, rtol=1e-4, atol=1e-7)
+
+
+@pytest.mark.parametrize('shared', [False, True])
+@pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
+def test_pool_keeps_split_gradient_order_across_saturated_and_clear_groups(shared, dtype):
+    width = 547
+    codes = torch.rand((9, width) if shared else (9, 2, width), dtype=dtype)
+    lanes = torch.rand(9, 2, 3, 2, dtype=dtype)
+    codes[:2, ..., 0] = codes[0, ..., 256] = codes[0, ..., -1] = 1.
+    lanes[:2, 0, 0, 0] = 1.
+    codes.requires_grad_()
+    lanes.requires_grad_()
+    a = lanes.clamp(0, 1).unsqueeze(-1)
+    c = codes.clamp(0, 1).reshape(9, 1 if shared else 2, 1, 1, width)
+    ref = torch.cat([1 - (1 - a * tile).prod(0) for tile in c.split(32, -1)], -1)
+    dy = torch.randn_like(ref)
+    want = torch.autograd.grad(ref, (codes, lanes), dy)
+    out = FieldPi.field(codes, lanes)
+    got = torch.autograd.grad(out, (codes, lanes), dy)
+    torch.testing.assert_close(out, ref, rtol=0, atol=0)
+    torch.testing.assert_close(got, want, rtol=0, atol=0)
+
+
+def test_tile_budget_scales_down_for_large_seat_and_place_counts():
+    for batch in (4, 8):
+        for seats, places in ((40, 11), (512, 128)):
+            a = torch.empty(seats, batch, places, 2, 1, device='meta')
+            x = torch.empty(batch, places, 2, 1040, device='meta')
+            w = torch.empty(seats, 1040, device='meta')
+            tile = _pool_tile(a)
+            assert tile == min(128, _pi_tile(x, w))
+            assert 32 <= tile <= 256 and tile % 32 == 0
+            assert tile * a.numel() <= max(1 << 20, 32 * a.numel())
+            assert tile == (128 if seats == 40 else 32)
+            assert _pi_tile(x, w) == (256 if seats == 40 and batch == 4 else tile)
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
+def test_inductor_backward_owns_its_route_snapshot(dtype):
+    # AOT can fold ordinary clone operations in setup_context and save
+    # the original buffers. Exercise the actual compiler across mutation.
+    layer = OrderFieldPi(16, 8, 0)
+    with torch.no_grad():
+        layer.coordinates[3, :3] = torch.tensor([0, 5, 9])
+        layer.exponents[3, :3] = torch.tensor([.5, 1., 2.])
+    field = torch.rand(2, 3, 2, 16, dtype=dtype, requires_grad=True)
+    stated = torch.rand(8, 2, 3, 2, dtype=dtype, requires_grad=True)
+    dy = torch.randn_like(stated)
+    variables = (field, layer.exponents, stated)
+    ref, _ = layer(field, stated)
+    expected = torch.autograd.grad(ref, variables, dy)
+    compiled = torch.compile(layer, backend='inductor', fullgraph=True)
+    actual, _ = compiled(field, stated)
+    with torch.no_grad():
+        layer.coordinates.fill_(-1)
+        layer.exponents.zero_()
+    got = torch.autograd.grad(actual, variables, dy)
+    torch.testing.assert_close(actual, ref, rtol=0, atol=0)
+    torch.testing.assert_close(got, expected, rtol=0, atol=0)

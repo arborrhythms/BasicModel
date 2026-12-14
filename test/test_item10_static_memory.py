@@ -114,6 +114,17 @@ def test_checkpointed_narrow_gradient_parity(monkeypatch):
             inputs = model.inputSpace.prepInput(['one plus one is two.'])
             with monkeypatch.context() as env:
                 env.setenv('BASICMODEL_CHECKPOINT_NARROW', mode)
+                # A sampled immediate done never enters narrow, so the
+                # comparison would only measure incidental allocation reuse.
+                # Supply a single opening look and sample the rest normally.
+                chooser = model._stm_reducer()
+                choose = chooser.choose_look
+                def opening(key, can_look, **options):
+                    env.setattr(chooser, 'choose_look', choose)
+                    assert can_look.all()
+                    options['replay_action'] = torch.zeros_like(can_look, dtype=torch.long)
+                    return choose(key, can_look, **options)
+                env.setattr(chooser, 'choose_look', opening)
                 saved = {}
                 def _pack(t):
                     saved[t.untyped_storage().data_ptr()] = t.untyped_storage().nbytes()
