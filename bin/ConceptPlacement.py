@@ -144,6 +144,7 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
     n = len(codes)
     if not n:
         return codes
+    compiling = torch.compiler.is_compiling()
     rel = None
     if parts is not None:
         rel = parts.to(dtype=torch.bool, device=codes.device)
@@ -151,12 +152,11 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
         w_rel = wholes.to(dtype=torch.bool, device=codes.device).T
         rel = w_rel if rel is None else (rel | w_rel)
     if rel is not None:
-        rel = rel.clone()
-        rel.fill_diagonal_(False)
+        rel = rel & ~torch.eye(n, dtype=torch.bool, device=codes.device)
 
     target = codes if delta is None else (codes + float(rate) * delta)
     # E-step: gentle neighborhood centroid blend over structural parts and wholes.
-    if rel is not None and bool(rel.any()):
+    if rel is not None:
         adj = (rel | rel.T).to(codes)
         deg = adj.sum(1, keepdim=True)
         centroid = (adj @ codes) / deg.clamp_min(1.)
@@ -164,7 +164,7 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
     target = target.clamp(0., 1.)
 
     # M-step: project into [lower, upper] defined by represented parts and wholes.
-    if rel is None or not bool(rel.any()):
+    if rel is None or (not compiling and not bool(rel.any())):
         return target
     rel_t = rel.T
     lower = torch.where(rel[..., None], codes[None], 0.).amax(1)
@@ -182,13 +182,13 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
         min_whole = torch.where(rel_t[..., None], out[None], 1.).amin(1)
         low_v = out < max_part - 1e-7
         high_v = out > min_whole + 1e-7
-        if not bool((low_v | high_v).any()):
+        if not compiling and not bool((low_v | high_v).any()):
             break
         out = torch.where(low_v, 0.5 * (out + max_part), out)
         out = torch.where(high_v, 0.5 * (out + min_whole), out)
     for _ in range(min(n, 8)):
         max_part = torch.where(rel[..., None], out[None], 0.).amax(1)
-        if not bool((out < max_part).any()):
+        if not compiling and not bool((out < max_part).any()):
             break
         out = torch.maximum(out, max_part)
     return out.clamp(0., 1.)
@@ -196,12 +196,15 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
 
 def _same_order_mereology(owner, store, order, at, start, width):
     """Boolean [n, n] (parts, wholes) masks from nonnegative same-order Sigma edges."""
+    if order == 0:
+        # Order zero reads basic percept columns, never order-zero concept rows.
+        return None, None
     n = len(at)
-    empty = torch.zeros((n, n), dtype=torch.bool, device=at.device)
+    compiling = torch.compiler.is_compiling()
     orders = getattr(store, 'orders', ())
-    layer = getattr(owner, 'order_zero', None) if order == 0 else (orders[order - 1] if 0 < order <= len(orders) else None)
+    layer = orders[order - 1] if 0 < order <= len(orders) else None
     if layer is None or not getattr(layer, 'nnz', 0):
-        return empty, empty
+        return None, None
     lookup = at.new_full((width,), -1)
     lookup[at - start] = torch.arange(n, device=at.device)
     pairs = at.new_tensor(layer._host_view()[2])
@@ -210,8 +213,8 @@ def _same_order_mereology(owner, store, order, at, start, width):
     t_local = targets
     c_local = cols - start
     valid = (t_local >= 0) & (t_local < width) & (c_local >= 0) & (c_local < width)
-    if not bool(valid.any()):
-        return empty, empty
+    if not compiling and not bool(valid.any()):
+        return None, None
     ti = lookup[t_local.clamp(0, width - 1)]
     ci = lookup[c_local.clamp(0, width - 1)]
     places = layer._host_view()[4]
@@ -220,10 +223,13 @@ def _same_order_mereology(owner, store, order, at, start, width):
     else:
         w = layer.w(occupied_only=True).to(at.device)
     keep = valid & (ti >= 0) & (ci >= 0) & (ti != ci) & (w > 0)
-    if not bool(keep.any()):
-        return empty, empty
-    parts = empty.clone()
-    parts[ti[keep], ci[keep]] = True
+    if not compiling and not bool(keep.any()):
+        return None, None
+    parts = torch.zeros((n + 1, n + 1), dtype=torch.bool, device=at.device)
+    ti_idx = torch.where(keep, ti.clamp(0, n - 1), n)
+    ci_idx = torch.where(keep, ci.clamp(0, n - 1), n)
+    parts[ti_idx, ci_idx] = True
+    parts = parts[:n, :n] & ~torch.eye(n, dtype=torch.bool, device=at.device)
     return parts, parts.T
 
 
