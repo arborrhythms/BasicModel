@@ -220,8 +220,7 @@ def tree_types(state):
         return value, (value != current).any()
 
     if torch.compiler.is_compiling():
-        with torch.autocast(device_type=known.device.type, enabled=False):
-            known, _ = torch.while_loop(lambda current, changed: changed.clone(), step, (known, valid.any()))
+        known, _ = torch.while_loop(lambda current, changed: changed.clone(), step, (known, valid.any()))
     else:
         changed = valid.any()
         while bool(changed):
