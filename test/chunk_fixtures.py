@@ -23,7 +23,9 @@ def context(resolver, frames=()):
     if len(frames) == len(chunks.FIELDS) and torch.is_tensor(frames[0]):
         return frames
     store, pool = resolver.store, resolver.components.owner.mtm
-    state = chunks.empty(1,_capacity(),store.nDim,device=store.slots.device,dtype=store.slots.dtype)
+    # The inventory's blocks give a seated node its order.
+    state = chunks.empty(1,_capacity(),store.nDim,device=store.slots.device,dtype=store.slots.dtype,
+                         order_caps=resolver.components.owner._order_caps())
     for frame in frames:
         if not hasattr(frame,'row_id'):
             frame = frame.read(store)
@@ -132,11 +134,12 @@ class Walk:
         records = torch.full((len(like),columns,RECORD_WIDTH),-1,dtype=torch.long,device=like.device)
         return state,empty_scope(state[0]),records,like.new_zeros(len(like),columns,3*like.shape[-1])
 
-    def shift(self,state,value,*,word,index,order=1,resolved=True):
+    def shift(self,state,value,*,word,index,order=1,resolved=True,row=None):
         stm,scope,records,values = state
         active = torch.ones(len(value),dtype=torch.bool,device=value.device)
         word = torch.as_tensor(word,device=value.device).expand(len(value))
-        stm,_ = chunks.deposit(stm,value,active,order=order,grammar_order=0)
+        # STM keeps no order: a leaf's order is read from its seat (``row``).
+        stm,_ = chunks.deposit(stm,value,active,order=order,grammar_order=0,row=row)
         scope = self.scope.push(scope,active,word)
         stm,scope = push(stm,scope,active,word=word,index=torch.as_tensor(index,device=value.device),
             resolved=torch.as_tensor(resolved,device=value.device).expand(len(value)),free_ids=self.free,records=records,trial_base=self.journal.trial_base,trial_limit=self.journal.trial_limit)
@@ -180,12 +183,17 @@ def declare_compose(f, *names):
     return rules
 
 
-def choice(value, *, kind=1, local=0, identity=0, chunk=-1, bind=False, order=1, head=1):
+def choice(value, *, kind=1, local=0, identity=0, chunk=-1, bind=False, order=1, head=1, rule_id=None):
     ids = torch.zeros(len(value),dtype=torch.long,device=value.device)
     active = torch.ones(len(value),dtype=torch.bool,device=value.device)
-    return LanguageOperationChoice(value,ids+kind,ids,ids+local,active,value.new_ones(len(value)),
+    selected = LanguageOperationChoice(value,ids+kind,ids,ids+local,active,value.new_ones(len(value)),
         ids,active,order=ids+order,identity=ids+identity,chunk=ids+chunk,
         stack_arity=ids+(1 if bind or kind == 2 else 2),head_role=ids+head)
+    if rule_id is None:
+        return selected
+    # The node a rule makes reads its order from the rule's contract; the
+    # fixture names no operator concept.
+    return selected._replace(rule_id=ids+int(rule_id), operator=ids-1)
 
 
 def value(state, identity, timeline=0):
@@ -237,9 +245,11 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
         return carried if getattr(rule, 'head_role', 0) else tuple(i for part in operands for i in part)
     declare(tree)
     orders = torch.tensor(requested if leaf_orders is None else leaf_orders)
+    seats = []
     for name, order in zip(leaf_names, orders.tolist()):
         cid = f.noun(name, order=order)
         assert f.cs._concept_source_order(cid) == order, 'declare the fixture object at its source order'
+        seats.append(f.cs._csw_concept_row(order, cid))
     entry = f.program(tree)
     entry = replace(entry, leaf_evidence=entry.leaves.new_tensor([[1., 0.]]).expand(len(entry.leaves), 2))
     state = prepend(f,frames,len(entry.leaves))
@@ -255,7 +265,7 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
     for column,(kind,local,word) in enumerate(entry.actions.tolist()):
         if kind == 0:
             state = walk.shift(state,entry.leaves[word][None],word=int(entry.concept_ids[word]),index=word,
-                               order=int(orders[word]))
+                               order=int(orders[word]),row=seats[word])
             continue
         stm,scope,records,values = state
         stm,live = chunks.refresh(stm,chunks.stack_indices(stm))
@@ -317,7 +327,7 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
         else:
             order = denoted_order(rule, tuple(reversed(stamps)), (), None)
         selected = choice(result,kind=kind,local=local,identity=identity,chunk=index,bind=bind,
-                          order=order,head=getattr(rule,'head_role',0))
+                          order=order,head=getattr(rule,'head_role',0),rule_id=getattr(rule,'rule_id',None))
         inputs.append((rule.method_name,operands.clone(),result.clone()))
         state = walk.apply(state,selected,operands,column,refs)
         if first is None and (bind or getattr(rule,'order_delta',0) or getattr(rule,'determiner_mode',None) in ('mint','bind')):
