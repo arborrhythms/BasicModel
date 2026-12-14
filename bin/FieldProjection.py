@@ -296,6 +296,9 @@ def _point_seed(owner, rows, point, order):
 
 
 def _project(owner, point, order, where, when, *, lower, upper):
+    from CodeMereology import CodeDomain
+    if isinstance(owner, CodeDomain):
+        return _project_codes(owner, point, where, when, lower, upper)
     rows = inventory(owner)
     if isinstance(point, int):
         # An identified concept illuminates its own seat; two nodes may have
@@ -389,3 +392,30 @@ def structural_projection(domain, ids, evidence, *, downward):
         return evidence.new_zeros(shape)
     gate = mask.reshape(*mask.shape, *([1] * (evidence.ndim - 1)))
     return torch.where(gate, evidence[:, None], 0.).amax(0)
+
+def _project_codes(domain, point, where, when, lower, upper):
+    """Illuminate named seats of a frozen structural inventory in parallel."""
+    ids = torch.as_tensor(point, device=domain.ids.device, dtype=torch.long)
+    if ids.ndim > 2:
+        raise ValueError('expected an identity or [stream, extent] identities')
+    ids = ids.reshape(-1, 1) if ids.ndim < 2 else ids
+    if where is None:
+        where = ids.new_zeros(*ids.shape, 2)
+    if when is None:
+        when = torch.zeros_like(where)
+
+    def publish(mask):
+        evidence = mask.movedim(-1, 0).to(domain.native)
+        return ConceptualField(domain.ids, torch.stack((evidence, torch.zeros_like(evidence)), -1),
+                               where, when, None)
+
+    from StructureRead import structural_witnesses
+    if lower:
+        below = publish(structural_witnesses(domain, ids, downward=True))
+    if upper:
+        above = publish(structural_witnesses(domain, ids, downward=False))
+    if lower and upper:
+        return below, above
+    if lower or upper:
+        return below if lower else above
+    return publish(ids[..., None] == domain.ids)

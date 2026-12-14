@@ -107,6 +107,11 @@ def test_structural_projection_without_graph_access(monkeypatch):
     for module, name in ((StructureRead, '_graph'), (FieldProjection, 'close'),
                          (FieldProjection, 'project_parts'), (Salience, 'reverse_lanes')):
         monkeypatch.setattr(module, name, forbidden)
+    locations = torch.arange(10).view(1, 5, 2)
+    below, above = FieldProjection.extend(domain, ids[None], where=locations, with_wholes=True)
+    assert torch.equal(below.evidence[:, 0, :, 0], expected.T.float())
+    assert torch.equal(above.evidence[:, 0, :, 0], expected.float())
+    assert torch.equal(below.where, locations) and torch.equal(above.where, locations)
     for downward in (False, True):
         result = StructureRead.structural_witnesses(domain, ids, downward=downward)
         assert torch.equal(result, expected if downward else expected.T)
