@@ -9678,21 +9678,23 @@ def _zero_frozen_rows(sigma, grad):
     return torch.where(held.reshape(-1, *([1] * (grad.ndim - 1))), torch.zeros_like(grad), grad)
 
 
-def _pi_factor_and_derivs(x: torch.Tensor, w: torch.Tensor):
-    """Fractional-to-power Pi factors and analytical input/weight derivatives."""
-    power = w.clamp_min(0)
-    tiny = torch.finfo(x.dtype).tiny
-    x_safe = x.clamp_min(tiny)
+def _pi_factor(x, power, *, fractional=False, derivatives=False):
+    """Avoid evaluating the two derivative branches on a forward-only pass."""
+    linear = 1 - power * (1 - x)
+    if fractional:
+        return (linear, power, x - 1) if derivatives else linear
+    x_safe = x.clamp_min(torch.finfo(x.dtype).tiny)
     powered = x_safe.pow(power)
     lt1 = power < 1
     x_pos = x > 0
-    factor = torch.where(lt1, 1 - power * (1 - x),
-                         torch.where(x_pos, powered, 0.))
+    factor = torch.where(lt1, linear, torch.where(x_pos, powered, 0.))
+    if not derivatives:
+        return factor
     df_dx = torch.where(lt1, power,
                         torch.where(x_pos, power * x_safe.pow((power - 1).clamp_min(0)), 0.))
     df_dp = torch.where(lt1, x - 1,
                         torch.where(x_pos, powered * x_safe.log(), 0.))
-    return factor, df_dx, df_dp, power
+    return factor, df_dx, df_dp
 
 
 def _pi_exclusive_prod(factor: torch.Tensor, dim: int = -1) -> torch.Tensor:
@@ -9703,17 +9705,42 @@ def _pi_exclusive_prod(factor: torch.Tensor, dim: int = -1) -> torch.Tensor:
     return left_in.cumprod(dim) * right_in.cumprod(dim).flip(dim)
 
 
+def _pi_tile(field, weight):
+    # At most 256 coordinates and about 1M expanded factors per tile.
+    # For very large leading axes never use more space than the old 32.
+    rows = (field.numel() // field.size(-1)) * weight.size(0)
+    return 32 * max(1, min(8, (1 << 20) // max(1, rows * 32)))
+
+
+def _pi_blocks(width, tile):
+    # Group full products together. A partial last group has its own
+    # reduction length so padding cannot change the floating-point order.
+    full = width // 32 * 32
+    for start in range(0, full, tile):
+        yield slice(start, min(start + tile, full)), 32
+    if full < width:
+        yield slice(full, width), width - full
+
+
+def _pi_products(field, power, blocks, fractional):
+    for span, group in blocks:
+        factor = _pi_factor(field[..., span].unsqueeze(-2), power[:, span], fractional=fractional)
+        yield factor.unflatten(-1, (-1, group)).prod(-1)
+
+
 @torch.library.custom_op("basicmodel::order_field_pi_dense", mutates_args=())
 def _order_field_pi_dense(field: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     if weight.shape[0] == 0 or field.shape[-1] == 0:
         return field.new_zeros((*field.shape[:-1], weight.shape[0]))
+    power = weight.clamp_min(0)
+    # Only CPU can inspect values without synchronizing an accelerator.
+    fractional = field.device.type == 'cpu' and bool((power < 1).all())
+    blocks = _pi_blocks(field.size(-1), _pi_tile(field, weight))
     prod_acc = field.new_ones((*field.shape[:-1], weight.shape[0]))
-    width = field.shape[-1]
-    for start in range(0, width, 32):
-        end = min(start + 32, width)
-        factor, _, _, _ = _pi_factor_and_derivs(
-            field[..., start:end].unsqueeze(-2), weight[:, start:end])
-        prod_acc = prod_acc * factor.prod(-1)
+    # Only reduced scalars are accumulated in the original order.
+    for products in _pi_products(field, power, blocks, fractional):
+        for part in products.unbind(-1):
+            prod_acc.mul_(part)
     any_pos = (weight > 0).any(-1)
     has_field = field.any(-1, keepdim=True)
     return prod_acc * any_pos * has_field
@@ -9733,25 +9760,31 @@ def _order_field_pi_dense_grad(
     if weight.shape[0] == 0 or field.shape[-1] == 0:
         return dfield, dweight
     width = field.shape[-1]
-    tile_prods = []
-    for start in range(0, width, 32):
-        end = min(start + 32, width)
-        factor, _, _, _ = _pi_factor_and_derivs(
-            field[..., start:end].unsqueeze(-2), weight[:, start:end])
-        tile_prods.append(factor.prod(-1))
-    other = _pi_exclusive_prod(torch.stack(tile_prods, 0), dim=0)
+    tile = _pi_tile(field, weight)
+    power = weight.clamp_min(0)
+    fractional = field.device.type == 'cpu' and bool((power < 1).all())
+    blocks = tuple(_pi_blocks(width, tile))
+    # A single block reuses the factors already computed for derivatives.
+    # For longer fields the prepass retains just one scalar per group.
+    other = None
+    if len(blocks) > 1:
+        products = torch.cat(tuple(_pi_products(field, power, blocks, fractional)), -1)
+        other = _pi_exclusive_prod(products)
     dy_masked = dy.to(field) * (weight > 0).any(-1) * field.any(-1, keepdim=True)
     lead_dims = tuple(range(field.ndim - 1))
-    for idx, start in enumerate(range(0, width, 32)):
-        end = min(start + 32, width)
-        w_t = weight[:, start:end]
-        factor, df_dx, df_dp, _ = _pi_factor_and_derivs(
-            field[..., start:end].unsqueeze(-2), w_t)
-        within = _pi_exclusive_prod(factor, dim=-1)
-        d_factor = (dy_masked * other[idx]).unsqueeze(-1) * within
-        dfield[..., start:end] = (d_factor * df_dx).sum(-2)
-        dp_dw = (w_t > 0).to(d_factor.dtype)
-        dweight[:, start:end] = (d_factor * df_dp).sum(dim=lead_dims) * dp_dw
+    for span, group in blocks:
+        factor, df_dx, df_dp = _pi_factor(
+            field[..., span].unsqueeze(-2), power[:, span],
+            fractional=fractional, derivatives=True)
+        grouped = factor.unflatten(-1, (-1, group))
+        if other is None:
+            outside = _pi_exclusive_prod(grouped.prod(-1))
+        else:
+            outside = other.narrow(-1, span.start // 32, grouped.size(-2))
+        upstream = dy_masked.unsqueeze(-1) * outside
+        d_factor = (upstream.unsqueeze(-1) * _pi_exclusive_prod(grouped)).flatten(-2)
+        dfield[..., span] = (d_factor * df_dx).sum(-2)
+        dweight[:, span] = (d_factor * df_dp).sum(dim=lead_dims) * (weight[:, span] > 0)
     return dfield, dweight
 
 
@@ -9776,16 +9809,19 @@ _order_field_pi_dense.register_autograd(
 def _order_field_pi_sparse(
     field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, stated: torch.Tensor
 ) -> torch.Tensor:
-    active = (indices[:, 0] >= 0).nonzero().flatten()
-    if not active.numel() or not field.shape[-1]:
+    if not indices.numel() or not field.size(-1):
         return stated.clone()
-    idx = indices.index_select(0, active)
-    mask = idx >= 0
-    vals = field[..., idx.clamp_min(0)]
-    exp = exponents.index_select(0, active).to(field) * mask
-    factor, _, _, power = _pi_factor_and_derivs(vals, exp)
+    active = indices[:, 0] >= 0
+    if field.device.type == 'cpu' and not bool(active.any()):
+        return stated.clone()
+    mask = (indices >= 0) & active[:, None]
+    vals = field[..., indices.masked_fill(~mask, 0)]
+    power = exponents.to(field).clamp_min(0).masked_fill(~mask, 0)
+    factor = _pi_factor(vals, power)
     permanent = (factor.prod(-1) * (power > 0).any(-1) * field.any(-1, keepdim=True)).movedim(-1, 0)
-    return stated.index_copy(0, active, permanent.to(stated))
+    # Match the fake kernel and the original index_copy layout.
+    result = torch.where(active.view(-1, *([1] * (stated.ndim - 1))), permanent.to(stated), stated)
+    return result.contiguous()
 
 
 @_order_field_pi_sparse.register_fake
@@ -9799,30 +9835,26 @@ def _order_field_pi_sparse_fake(
 def _order_field_pi_sparse_grad(
     field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, dy: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    active = (indices[:, 0] >= 0).nonzero().flatten()
-    if not active.numel() or not field.shape[-1]:
+    if not indices.numel() or not field.size(-1):
         return torch.zeros_like(field), torch.zeros_like(exponents), dy.clone()
-    idx = indices.index_select(0, active)
-    mask = idx >= 0
-    clamped = idx.clamp_min(0)
-    raw_exp = exponents.index_select(0, active)
+    active = indices[:, 0] >= 0
+    if field.device.type == 'cpu' and not bool(active.any()):
+        return torch.zeros_like(field), torch.zeros_like(exponents), dy.clone()
+    mask = (indices >= 0) & active[:, None]
+    clamped = indices.masked_fill(~mask, 0)
+    power = exponents.to(field).clamp_min(0).masked_fill(~mask, 0)
     vals = field[..., clamped]
-    exp = raw_exp.to(field) * mask
-    factor, df_dx, df_dp, power = _pi_factor_and_derivs(vals, exp)
-    dy_m = dy.index_select(0, active).movedim(0, -1).to(field) * (power > 0).any(-1) * field.any(-1, keepdim=True)
-    within = _pi_exclusive_prod(factor, dim=-1)
-    d_factor = dy_m.unsqueeze(-1) * within
+    factor, df_dx, df_dp = _pi_factor(vals, power, derivatives=True)
+    dy_m = dy.contiguous().movedim(0, -1).to(field) * (power > 0).any(-1) * field.any(-1, keepdim=True)
+    d_factor = dy_m.unsqueeze(-1) * _pi_exclusive_prod(factor)
     dvals = d_factor * df_dx * mask
     flat_df = field.new_zeros((field[..., 0].numel(), field.shape[-1]))
     flat_df.scatter_add_(1, clamped.reshape(1, -1).expand(flat_df.shape[0], -1),
                          dvals.reshape(flat_df.shape[0], -1))
-    dfield = flat_df.reshape_as(field)
     lead_dims = tuple(range(field.ndim - 1))
-    dp_dw = (raw_exp > 0).to(exponents.dtype)
-    dexp_act = (d_factor * df_dp * mask).to(exponents.dtype).sum(dim=lead_dims) * dp_dw
-    dexponents = torch.zeros_like(exponents).index_copy(0, active, dexp_act)
-    dstated = dy.index_fill(0, active, 0)
-    return dfield, dexponents, dstated
+    dexponents = (d_factor * df_dp * mask).to(exponents.dtype).sum(dim=lead_dims) * (exponents > 0)
+    dstated = dy.masked_fill(active.view(-1, *([1] * (dy.ndim - 1))), 0)
+    return flat_df.reshape_as(field), dexponents, dstated
 
 
 @_order_field_pi_sparse_grad.register_fake
@@ -9830,6 +9862,25 @@ def _order_field_pi_sparse_grad_fake(
     field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, dy: torch.Tensor
 ):
     return torch.empty_like(field), torch.empty_like(exponents), torch.empty_like(dy)
+
+
+@torch.library.custom_op("basicmodel::snapshot_field_pi", mutates_args=())
+def _snapshot_field_pi(indices: torch.Tensor, exponents: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    # AOT may remove ordinary clones in setup_context and save the live
+    # inputs instead. Keep the copy boundary visible to the partitioner.
+    return indices.clone(), exponents.clone()
+
+
+@_snapshot_field_pi.register_fake
+def _snapshot_field_pi_fake(indices, exponents):
+    return torch.empty_like(indices), torch.empty_like(exponents)
+
+
+def _backward_snapshot_field_pi(ctx, grad_indices, grad_exponents):
+    return None, grad_exponents
+
+
+_snapshot_field_pi.register_autograd(_backward_snapshot_field_pi)
 
 
 def _save_order_field_pi_sparse(ctx, inputs, output):
@@ -9882,8 +9933,10 @@ class OrderFieldPi(Layer):
         identity. Fractional membership uses the first Pi's weighted
         product (BasicPercepts.read_where) in either storage layout.
         """
-        symbols = torch.ops.basicmodel.order_field_pi_sparse(
-            field, self.coordinates, self.exponents, stated)
+        indices, exponents = self.coordinates, self.exponents
+        if torch.compiler.is_compiling() and torch.is_grad_enabled():
+            indices, exponents = _snapshot_field_pi(indices, exponents)
+        symbols = torch.ops.basicmodel.order_field_pi_sparse(field, indices, exponents, stated)
         if not self.n_candidates:
             return symbols, None
         dense = torch.ops.basicmodel.order_field_pi_dense(

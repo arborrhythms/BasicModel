@@ -273,11 +273,27 @@ class SymbolTable:
         self.revision += 1
 
 
-# Keep the loop opaque to horizontal fusion in both AOT graphs. Only one
-# tile of seat-by-place products may be live, regardless of code width.
+# Keep the tile boundary opaque in both AOT graphs. Horizontal fusion
+# across all coordinate tiles would retain the full seat-by-place volume.
+def _pool_tile(a):
+    return 32 * max(1, min(4, (1 << 20) // max(1, a.numel() * 32)))
+
+
 @torch.library.custom_op("basicmodel::pool_field", mutates_args=())
 def _pool_field(a: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
-    return torch.cat([1 - (1 - a * part).prod(0) for part in c.split(32, -1)], -1)
+    # Use a single workspace for all seat-by-place products. A flat
+    # prefix keeps the last, short tile contiguous for the reduction.
+    tile = _pool_tile(a)
+    workspace = a.new_empty(a.numel() * min(tile, c.size(-1)))
+    one = a.new_ones(())
+    parts = []
+    for part in c.split(tile, -1):
+        width = part.size(-1)
+        factors = workspace[:a.numel() * width].view(*a.shape[:-1], width)
+        torch.mul(a, part, out=factors)
+        torch.sub(one, factors, out=factors)
+        parts.append(1 - factors.prod(0))
+    return torch.cat(parts, -1)
 
 
 @_pool_field.register_fake
@@ -288,23 +304,35 @@ def _field_shape(a, c):
 @torch.library.custom_op("basicmodel::pool_field_grad", mutates_args=())
 def _pool_field_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     da, dc = torch.zeros_like(a), torch.empty_like(c)
-    # Reverse order matches the accumulation order of SplitBackward.
-    for start in reversed(range(0, c.size(-1), 32)):
-        part = c[..., start:start+32]
+    # Batch independent 32-column products, but retain SplitBackward's
+    # reduction order and its per-group choice at exact saturation.
+    tile = _pool_tile(a)
+    full = c.size(-1) // 32 * 32
+    spans = [(i, min(i + tile, full)) for i in range(0, full, tile)]
+    if full < c.size(-1):
+        spans.append((full, c.size(-1)))
+    for start, stop in reversed(spans):
+        part = c[..., start:stop]
         factors = 1 - a * part
-        grad = dy[..., start:start+32]
-        # ProdBackward uses exclusive products if any factor is zero.
-        # Never divide through a saturated coordinate, even on a masked lane.
+        grad = dy[..., start:stop]
+        group = min(32, stop - start)
         zero = factors == 0
-        one = torch.ones_like(factors[:1])
-        left = torch.cat((one, factors[:-1])).cumprod(0)
-        right = torch.cat((one, factors[1:].flip(0))).cumprod(0).flip(0)
-        g = torch.where(zero.any(), grad * (left * right),
-                        grad * (factors.prod(0) / factors.masked_fill(zero, 1)))
-        del factors, zero, left, right
-        da.add_((g * part).sum_to_size(a.shape))
-        dc[..., start:start+32] = (g * a).sum_to_size(part.shape)
-        del g
+        if a.device.type == 'cpu' and not bool(zero.any()):
+            g = grad * (factors.prod(0) / factors)
+        else:
+            one = torch.ones_like(factors[:1])
+            left = torch.cat((one, factors[:-1])).cumprod(0)
+            right = torch.cat((one, factors[1:].flip(0))).cumprod(0).flip(0)
+            saturated = zero.unflatten(-1, (-1, group)).any(-1).reshape(-1, (stop - start) // group).any(0)
+            g = torch.where(saturated.repeat_interleave(group), grad * (left * right),
+                            grad * (factors.prod(0) / factors.masked_fill(zero, 1)))
+            del left, right
+        del factors, zero
+        partials = (g * part).unflatten(-1, (-1, group)).sum(-1)
+        for contribution in reversed(partials.split(1, -1)):
+            da.add_(contribution)
+        dc[..., start:stop] = (g * a).sum_to_size(part.shape)
+        del g, partials
     return da, dc
 
 
