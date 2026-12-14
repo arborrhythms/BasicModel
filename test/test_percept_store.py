@@ -204,6 +204,8 @@ class TestPromotion(unittest.TestCase):
                              f"abc promoted prematurely on hit {i + 1}")
         # The 3rd hit should trigger promotion (hit count reaches 3).
         ps.lookup(b"abc")
+        self.assertNotIn(b"abc", ps)
+        ps.flush_pending_promotions()
         self.assertIn(b"abc", ps,
                       "abc should have been promoted after 3 hits")
         # Now it's a hash-map hit, no further hit counter mutation.
@@ -226,6 +228,8 @@ class TestPromotion(unittest.TestCase):
         # "abc" has length 3, at the threshold.
         ps.lookup(b"abc")
         ps.lookup(b"abc")
+        self.assertNotIn(b"abc", ps)
+        ps.flush_pending_promotions()
         self.assertIn(b"abc", ps,
                       "abc should have promoted after 2 hits (>= "
                       "promotion_threshold=2)")

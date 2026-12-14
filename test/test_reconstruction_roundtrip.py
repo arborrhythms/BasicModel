@@ -403,10 +403,14 @@ def test_word_tiling_survives_promotion():
     assert store.get_id(b"hello,world") is None
     # Words and separator RUNS are single tiles: they promote at threshold.
     assert store.observe_chunk(b"hello") is None
-    pid = store.observe_chunk(b"hello")
+    assert store.observe_chunk(b"hello") is None
+    store.flush_pending_promotions()
+    pid = store.get_id(b"hello")
     assert pid is not None and store.get_id(b"hello") == pid
     assert store.observe_chunk(b"  ") is None
-    assert store.observe_chunk(b"  ") is not None
+    assert store.observe_chunk(b"  ") is None
+    store.flush_pending_promotions()
+    assert store.get_id(b"  ") is not None
     # Site 2: the lookup_with_id promotion gate rejects crossers too.
     for _ in range(6):
         _, lpid = store.lookup_with_id(b"good day")
@@ -415,7 +419,9 @@ def test_word_tiling_survives_promotion():
     # The un-bounded store (legacy radix/bpe mirror) is unchanged.
     legacy = RadixLayer(8, promotion_threshold=2, promotion_min_length=2)
     assert legacy.observe_chunk(b"hello world") is None
-    assert legacy.observe_chunk(b"hello world") is not None
+    assert legacy.observe_chunk(b"hello world") is None
+    legacy.flush_pending_promotions()
+    assert legacy.get_id(b"hello world") is not None
 
 
 @pytest.mark.slow

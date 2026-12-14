@@ -365,7 +365,7 @@ class WordLabels:
 
 
 def stage(model, fi):
-    """Register perceptual witnesses for unnamed forms, independent of MTM."""
+    """Read the form inventory published at the previous boundary."""
     owner, ps = model._concept_owner(), model.perceptualSpace
     pool = getattr(owner, 'word_pool', None)
     if pool is None or 'form_rows' not in fi:
@@ -382,68 +382,7 @@ def stage(model, fi):
         learn=learn)
     fi.update(pool_visible=visible, pool_concept_rows=seats, pool_word_ids=words,
               pool_form_rows=forms, pool_spans=spans, pool_properties=properties)
-    if learn:
-        records = records.flatten(0, 1)
-        # Only unseen native form rows need their percept assembled.
-        # Duplicates within a batch share one registration.
-        ids, order = records[:, 0].sort(stable=True)
-        first = (ids >= 0) & (ids != torch.nn.functional.pad(ids, (1, 0), value=-1)[:-1])
-        records = records[order[first]]
-        width = longest
-        property_count = min(int(model.wholeSpace.nVectors), 63)
-        part_width = min(width * (width + 1) // 2, table.capacity)
-        end = 3 * width + part_width
-        identity = ps.percept_store.identity
-        from math import isqrt
-        from itertools import islice
-        from WordIdentity import StoredParts
-        # At most one new catalog word per occurrence, including groups
-        # installed earlier in this call. The simultaneously nominated
-        # holders also have a [group, group, width] link frontier.
-        columns = end + 6 + len(identity.words) + len(records)
-        group_size = max(1, min((1 << 20) // columns, isqrt((1 << 20) // max(1, width))))
-        # The width of the input bounds the scratch. Only actual nominations
-        # cross to the catalog, with their physical addresses already resolved.
-        derived = getattr(owner.similarity_codebook, 'mereology', None)
-        prev_resync = getattr(derived, '_auto_resync', False) if derived is not None else False
-        if derived is not None:
-            derived._auto_resync = False
-        nominated = False
-        try:
-            for group in records.split(group_size):
-                if not torch.compiler.is_compiling() and not bool((group[:, 0] >= 0).any()):
-                    continue
-                nominated = True
-                known, longest_stored, runs = identity.nomination_inventory()
-                headers, registrations, inside, added = nomination_records(
-                    table, known, longest_stored, group, width, runs)
-                # The remaining host catalog reads one transfer. The two compact
-                # membership columns have one entry per actual stored relation.
-                packet = torch.cat((headers.flatten(), registrations.flatten(), inside, added)).tolist()
-                values = iter(packet)
-                head_rows = [tuple(islice(values, headers.shape[1])) for _ in range(len(headers))]
-                witnesses = iter([tuple(islice(values, registrations.shape[1])) for _ in range(len(registrations))])
-                contained = iter(tuple(islice(values, len(inside))))
-                for form, bits, seated in head_rows:
-                    parts = holders = None
-                    if seated:
-                        raw = identity._row_spellings[form]
-                    else:
-                        length, n_words, n_runs, *payload = next(witnesses)
-                        raw = bytes(payload[:length])
-                        addresses = zip(payload[width:3 * width:2], payload[width + 1:3 * width:2], strict=True)
-                        characters = [(raw[pos:pos + size], row)
-                                      for pos, (row, size) in enumerate(addresses) if size]
-                        stored = StoredParts(tuple(islice(contained, n_words)), tuple(islice(values, n_runs)))
-                        parts, holders = (characters, stored), payload[3 * width:]
-                    wholes = tuple(i for i in range(property_count) if bits & (1 << i))
-                    native = identity.admit(raw, form_row=form, witnesses=parts, holder_rows=holders)
-                    owner.interpret._sync_identity(identity)
-                    owner.basic_percepts.reserve(native, wholes)
-        finally:
-            if derived is not None:
-                derived._auto_resync = prev_resync
-        if nominated and hasattr(model, '_refresh_invalidated_form_charts'):
-            model._refresh_invalidated_form_charts()
+    # PartSpace already counted each visible whole. Registering these
+    # records here would let a later look observe its own new form.
     fi['pool_word_texts'] = WordLabels(words, pool.labels)
     return True

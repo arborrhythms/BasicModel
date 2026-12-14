@@ -54,13 +54,17 @@ def test_formation_stops_aggregation_until_the_next_turn():
     store.spell_out(b'abc')
     store.begin_turn()
     assert store.observe_chunk(b'ab') is None
-    ab = store.observe_chunk(b'ab')
+    assert store.observe_chunk(b'ab') is None
+    assert store.observe_chunk(b'abc') is None
+    assert store.observe_chunk(b'abc') is None
+    store.flush_pending_promotions()
+    ab = store.get_id(b'ab')
     assert ab is not None
-    assert store.observe_chunk(b'abc') is None
-    assert store.observe_chunk(b'abc') is None
     assert store.get_id(b'abc') is None
     store.begin_turn()
-    abc = store.observe_chunk(b'abc')
+    assert store.observe_chunk(b'abc') is None
+    store.flush_pending_promotions()
+    abc = store.get_id(b'abc')
     assert abc is not None
     assert store.part_groups[abc] == (ab, store.get_id(b'c'))
 
@@ -211,12 +215,16 @@ def test_definition_group_tracks_new_overlapping_canonical_parts():
     a, b, c = store.spell_out(b"abc")
     store.begin_turn()
     store.observe_chunk(b"bc")
-    bc = store.observe_chunk(b"bc")
+    assert store.observe_chunk(b"bc") is None
+    store.flush_pending_promotions()
+    bc = store.get_id(b"bc")
     old_literal = store.canonical_parts([a, b, c])
     assert old_literal == [a, bc]
     store.begin_turn()
     store.observe_chunk(b"ab")
-    ab = store.observe_chunk(b"ab")
+    assert store.observe_chunk(b"ab") is None
+    store.flush_pending_promotions()
+    ab = store.get_id(b"ab")
     assert store.spell_out(b"abc") == [ab, c]
     assert store.canonical_parts(old_literal) == [ab, c]
     restored = RadixLayer(4, initial_cap=32, promotion_threshold=2)

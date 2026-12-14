@@ -39,7 +39,7 @@ def perceive(owner, value):
     if not float(felt) > 0:
         return None
     # Expose the native sensory row without declaring a concept.
-    return owner.basic_percepts.promote(owner.basic_percepts.perceive_value(felt.to(owner.basic_percepts.value_codes)))
+    return owner.basic_percepts.observe(owner.basic_percepts.perceive_value(felt.to(owner.basic_percepts.value_codes)))
 
 
 def concepts(owner):

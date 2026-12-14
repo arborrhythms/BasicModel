@@ -476,6 +476,74 @@ class Consolidation:
             touched.add(sigma)
         return touched
 
+    @staticmethod
+    @torch.inference_mode(False)
+    @torch.no_grad()
+    def present_ltm(cs, ltm, batch_size):
+        """One offline pass over primitive ideas and ordered relation pairs.
+
+        Present a point as context and ask for its own activation (S0) or
+        that of its recorded consequent (S1). Only the expectation reader
+        learns. No access, reward, new name or write to the evidence store.
+        """
+        from Memory import OCCURRENCE, SYMBOL
+        counts = {'s0': 0, 's1': 0}
+        reader = getattr(cs, 'concept_expectation', None)
+        if (reader is None or ltm is None or getattr(cs, '_online_learning_frozen', False)
+                or reader.width != ltm.slots.shape[-1]):
+            return counts
+        params = [p for p in reader.parameters() if p.requires_grad]
+        if not params:
+            return counts
+        if batch_size < 1:
+            raise ValueError('replay requires a positive batch size')
+
+        def endpoint(ref):
+            tag, name = ref
+            if tag == OCCURRENCE:
+                index = ltm.index_of_row(name)
+                if index is not None:
+                    return ltm.slots[index]
+            elif tag == SYMBOL:
+                seat = cs.symbol_seat(name)
+                if seat is not None:
+                    return cs.similarity_codebook.lookup_rows(seat)
+
+        def presentations():
+            for index in range(len(ltm)):
+                if ltm.order_of_row(index) == 0:
+                    point = ltm.slots[index]
+                    yield 's0', point, point, (1., 0.)
+            parts = ltm.parts
+            parts.refresh_effective()
+            for handle in parts.indices().tolist():
+                source, target = map(endpoint, parts.references(handle))
+                pair = float(parts.effective_plus[handle]), float(parts.effective_minus[handle])
+                if source is not None and target is not None and max(pair) > 0:
+                    yield 's1', source, target, pair
+
+        from itertools import islice
+        stream = presentations()
+        while batch := list(islice(stream, batch_size)):
+            kinds, sources, targets, lanes = zip(*batch)
+            x = torch.stack(sources).to(params[0])
+            keys = torch.stack(targets).to(x)[:, None]
+            # The context for one held idea has identical mean and last.
+            # The queried key is withheld, so its value cannot answer itself.
+            context = torch.cat((x, x), -1)
+            target = x.new_tensor(lanes)[:, None]
+            with torch.enable_grad():
+                loss = reader.loss_concepts(keys, torch.zeros_like(target), target, context=context).mean()
+                gradients = torch.autograd.grad(loss, params)
+            if not bool(torch.isfinite(loss)) or not all(bool(g.isfinite().all()) for g in gradients):
+                raise FloatingPointError('non-finite offline idea replay')
+            # A local SGD step keeps the live optimizer and its gradients intact.
+            for parameter, gradient in zip(params, gradients, strict=True):
+                parameter.add_(gradient, alpha=-.01)
+            for kind in kinds:
+                counts[kind] += 1
+        return counts
+
     def run_on_space(
         self,
         cs,

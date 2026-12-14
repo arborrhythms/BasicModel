@@ -2742,3 +2742,40 @@ The change in throughput is small relative to the variation between bricks. At B
 The default assembly-01 corpus was absent. For a bounded smoke measurement, a temporary manifest mapped each sentence in `data/math/grade-00.jsonl` to stage 15, preserving splits. `Assessment.py --model data/BasicModel_dev4096.xml --sentences 0 --sustained-speed --duration 10 --corpus-manifest /tmp/b8manifest.json` under eager CPU measured 9 unique sentences and zero repeats on each run, 0.88 sent/s before and 0.89 after. The ten-minute assembled curriculum remains unmeasured.
 
 The MM_early monotonicity probe reported zero negative coordinates at orders 0–2, collapse false throughout and zero EM placement violations. Pi4 and nonnegative Sigma4 reported zero. The separate default signed Sigma4 comparison reported 625.
+
+## Promotion retirement part 1
+
+On 2026-12-14 the branch based on `e31e3617dc` ran with
+`BASICMODEL_DEVICE=cpu RUN_SLOW=1 RUN_SLOW_FRACTION=1 RUN_LARGE=1`.
+The worktree used the parent WikiOracle documentation for cross-repository links.
+
+- **246 passed, 1 failed** in 125.11 s across promotion boundaries, percept
+  store, radix spelling, order-zero field, partspace capacity, symbol access,
+  doc links, memory and Item 1.35 consolidation, sleep trust, Item 1.6 things,
+  definition integrity and focused word admission, loopback, reconstruction
+  and trial activity tests. The sole failure, `test_e7_put_back_with_a_sentence`,
+  also failed on the base (8 passed, 1 failed in Item 1.6).
+- `python bin/probe_concept_monotonicity.py` reported zero Pi4 and nonnegative
+  Sigma4 decreases, zero negative coefficients and field Pi decreases at orders
+  0–2, no collapse and zero EM placement violations. The separate unconstrained
+  default Sigma4 comparison recorded 1,326 decreases.
+- **26 passed** in 11.32 s for reference close and the six new promotion
+  tests together. The phase registry gated four more cases because
+  `mtm_reidentification` has no producing lesson. Running those four
+  assertions directly with `-p no:phase_artifacts` gave **4 failed** on
+  both the branch and base. This checks untrained behavior only.
+- **63 passed, 5 failed** in 217.24 s for word store, word admission,
+  Item 2.0 round-five percepts and two joint-candidate checks. All five
+  failures were in word store. The same five failed on the base along with
+  the obsolete checkpoint constructor fixture (49 passed, 6 failed on base
+  for word store and admission). The remaining failures cover batch word
+  splitting, one-to-one word registration, cross-batch graph state and two
+  surface reassociation checks. The checkpoint constructor test now passes.
+
+The six new cases in `test/test_item10_promotion_boundary.py` check delayed
+radix and sensory publication, whole counts across boundaries, no LTM
+activity-triggered minting, S0 self-presentation and both S1 evidence lanes.
+Replay updates the expectation reader without changing trust, activity or
+referents before ordinary sleep decay.
+
+The final combined doc-link and symbol-access check passed all 123 cases in 14.00 s.

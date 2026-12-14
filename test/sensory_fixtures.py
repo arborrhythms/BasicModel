@@ -19,6 +19,7 @@ def declare_numeric(model, inputs):
     owner = model._concept_owner()
     with torch.no_grad():
         model.numeric_percepts.read(inputs)
+    model._flush_partspace_promotions()
     declare_rows(owner, sorted(owner.basic_percepts.promoted_rows))
     owner.admit_pending()
     owner.clear_delay()

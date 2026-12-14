@@ -734,6 +734,7 @@ class BasicPercepts(nn.Module):
         # kept.
         self.register_buffer('promoted', torch.zeros(self.capacity, dtype=torch.bool))
         self.promoted_rows = set()
+        self._observations = {}
         self.register_buffer('count', torch.zeros((), dtype=torch.long))
         # A reserved address can read its occurrence's own parts/wholes before
         # recurrence promotes it. Only declare/promote writes a durable row.
@@ -2116,6 +2117,21 @@ class BasicPercepts(nn.Module):
             return torch.zeros_like(self.code(members[0])) if members else torch.zeros(getattr(self, 'width', 0))
         return torch.cat(self.subspace_bounds(int(row)))
 
+    def observe(self, row, *, count=1):
+        """The transient row is readable now. Publication waits for close."""
+        row = int(row)
+        if row not in self.promoted_rows:
+            self._observations[row] = self._observations.get(row, 0) + count
+        return row
+
+    def sensory_rows(self):
+        return self.promoted_rows.union(self._observations)
+
+    def flush_observations(self):
+        for row in self._observations:
+            self.promote(row)
+        self._observations.clear()
+
     @torch.no_grad()
     def promote(self, row, *, promoted=None):
         row = int(row)
@@ -3233,6 +3249,7 @@ class BasicPercepts(nn.Module):
     def get_extra_state(self):
         from IndependentComponents import _pack_state
         return _pack_state(dict(version=2, occurrences=tuple(self.occurrences[:len(self.index)]), words=self.words, selectors=tuple(self.selectors.items()),
+                                observations=tuple(self._observations.items()),
                                 conjunctions=tuple(self.conjunctions.items()),
                                 things=tuple(self.things.items()),
                                 forms=tuple((row, raw) for row, raw in self.forms.items() if raw is not None),
@@ -3246,6 +3263,7 @@ class BasicPercepts(nn.Module):
             raise ValueError('basic percept checkpoint disagrees with construction')
         if state.get('numeric_axes'):
             raise ValueError('fixed numeric axes have no level witnesses; an old numeric checkpoint cannot be imported')
+        self._observations = dict(state.get("observations", ()))
         self.occurrences[:] = [None] * self.capacity
         self.index = {}
         self.pi.clear()

@@ -61,7 +61,7 @@ def image_rows(model):
     basic = owner.basic_percepts
     registry = model.where_registry
     lo, hi = registry.slices['scene']
-    promoted = sorted(basic.promoted_rows)
+    promoted = sorted(basic.sensory_rows())
     places = [row for row in promoted if row in basic.place_rows]
     inside = set()
     if places:

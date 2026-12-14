@@ -319,6 +319,9 @@ def test_42_activity_promotes_a_row_once_and_keeps_its_native_order():
     row = store.append_meaning(value, trust=.6, surprise=.85)
     assert store.referent_of(row) == ('sym', concept)
     accessed(store, [row])
+    assert store.referent_of(row) == ('sym', concept)
+    # The explicit offline compatibility operation still honors the order.
+    assert consolidate(owner, store, rows=[row]) == (row,)
     promoted = store.referent_of(row)
     assert promoted != ('sym', concept) and promoted[0] == 'sym'
     assert store.order_of_row(row) == 1 and float(store.activity[row]) == 1.

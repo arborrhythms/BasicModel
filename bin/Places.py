@@ -230,11 +230,12 @@ def admit(owner, plus, minus, *, key=None, promoted=None):
         row = basic.reserve_place(plus, minus, key=key)
     except OverflowError:
         return None
-    return basic.promote(row, promoted=promoted)
+    return basic.observe(row)
 
 
 def register_percepts(basic, percepts):
     """Expose each observed native value or shape to the common Pi reader."""
-    for row in percepts.unique().tolist():
+    rows, counts = percepts.unique(return_counts=True)
+    for row, count in zip(rows.tolist(), counts.tolist(), strict=True):
         if row >= 0:
-            basic.promote(row)
+            basic.observe(row, count=count)
