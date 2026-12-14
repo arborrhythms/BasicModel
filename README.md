@@ -70,6 +70,26 @@ its one-slot absolute or three-slot relative end state. See
 [Architecture](doc/Architecture.md#whole-paths-and-concept-episodes)
 and [Language](doc/Language.md#one-operation-per-round).
 
+## Personas
+
+The architecture can be varied structurally, and each variation is a persona: a mind that differs from the others in one faculty, so that their behavior can be compared. The following personas are currently planned (see [Personalities](doc/Personalities.md)):
+
+- **Basic** — The ordinary mind: multiple epistemic levels, with negation (Not) that
+  collapses evidence for and against into one value.
+- **Animus** — Animal-like cognition: recursion is impossible, so there is no symbolic structure or
+  negation of ideas. Cognition is bound to the present and non-deceptive.
+- **Heraclitus** — Keeps an intact parse and working short-term memory within
+  each sentence, but there is no memory continuity between sentences,
+  which leaves it without a self.
+- **Paradox** — Does not have ramsified orders, which permits self-reference and the paradoxes that result from that.
+- **Shankar** — This persona learns the Golden Rule for every sentence, meaning that it exchanges the
+  subject and object of every learned sentence to create a symmetric (dual-agentive) understanding over verbs.
+- **Erasmus** — The mind without negation, inspired by Augustine's view of evil as
+  privation. By removing negation from higher-order reasoning, it may be possible to remove the imaginary nature from the relative, thus expressing the perfected nature.
+- **Basho** — Basho lowers every sentence to order zero, so it speaks only of concrete events at places and
+  times and never states relative truths.
+- **Cloud** — Looks at one scene in several ways by shifting attention, which conditions the state of the perception.
+
 ## Files
 
 | File | Description |
