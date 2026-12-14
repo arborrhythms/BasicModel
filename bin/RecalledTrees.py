@@ -56,9 +56,10 @@ def _read(owner, row, record, children, parts):
     symbol, op, rule = record[CONCEPT], record[OPERATOR], record[RULE]
     seat = -1
     if symbol >= 0:
-        seat = None if owner is None else owner._concept_row_of(symbol)
-        if seat is None or seat < 0:
+        seats = () if owner is None else owner.concept_rows_for_ids((symbol,))
+        if not seats:
             raise ValueError('unseated concept in tree')
+        seat, = seats
     if not children:
         if seat < 0 or op >= 0 or rule >= 0:
             raise ValueError('unresolved primitive or missing operands')
@@ -136,7 +137,7 @@ def resolve(store, names, owner, *, verify_edges=True):
                 kind, value = record[loc:loc+2]
                 if kind == OCCURRENCE and store.index_of_row(value) is None:
                     raise ValueError('dangling occurrence binding')
-                if kind == SYMBOL and (owner is None or owner._concept_row_of(value) is None):
+                if kind == SYMBOL and (owner is None or not owner.concept_rows_for_ids((value,))):
                     raise ValueError('dangling concept binding')
         if not leaving:
             if name in visiting:

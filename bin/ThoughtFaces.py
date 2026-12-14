@@ -310,9 +310,14 @@ def boundary(context, arguments):
     """The Whole Part §2.3.2 / Eq. 3.16: contiguous whole containing both parts and no other."""
     from Queries import _vector
     left, right = (_vector(context, arguments[role]) for role in ('argin1', 'argin2'))
+    refs = dict(getattr(context, 'operand_references', ()))
+    args = [arguments[role] if isinstance(arguments[role], tuple) else refs.get(role)
+            for role in ('argin1', 'argin2')]
     finder = getattr(context.conceptual_space, 'boundary_whole', None)
     if callable(finder):
-        whole, pos, neg, witnesses = finder(left, right)
+        named = all(isinstance(ref, tuple) and len(ref) == 2 and ref[0] == 'sym' for ref in args)
+        whole, pos, neg, witnesses = (finder(left, right, references=args) if named
+                                       else finder(left, right))
         return pair(whole, pos, neg, witnesses=witnesses,
                     operands=(left, right), result_kind='concept', evidence_kind='meronymy')
     from Layers import Ops

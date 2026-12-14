@@ -206,7 +206,10 @@ checking the implementation. Remove graph walks from the execution of
 all mereological operators, including calls made by the grammar, attention
 and the reverse path.
 
-See the [code algebra and cross-order conditions](../CodeMereology.md) for the executable reference.
+The [production reads and cross-order conditions](../CodeMereology.md)
+describe the first integration. Signed structural coordinates provide
+the comparison basis while similarity learns. The exact geometry and
+scaling checks below remain open.
 
 ### Mirror the graph in each Sigma space
 

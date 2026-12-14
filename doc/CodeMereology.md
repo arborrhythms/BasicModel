@@ -1,10 +1,65 @@
 # Mereological operators on codes
 
-Item 1.0 proposal and [executable reference](../bin/CodeMereology.py).
-The [examples](../test/test_code_mereology.py) use supplied codes. Production
-still has to learn or construct faithful codes and replace the reads in
-`StructureRead`, `FieldProjection` and `Extension`. No query here needs a
-tree. Construction, retraction and verification can use one.
+The [reference algebra](../bin/CodeMereology.py) defines comparison on a
+common structural basis. [Production projection](../bin/CodeProjection.py)
+uses the model's sparse, typed Sigma and Pi coordinates. A dense vector
+used for similarity may still name several different structures. No result
+here establishes that the learned similarity vectors alone embed parthood.
+
+## Production reads
+
+* A Sigma row supplies signed direct memberships. The corresponding Pi
+  entries specify the contributing seats, exponents and lane selections.
+  [StructureRead](../bin/StructureRead.py) indexes these coordinates in
+  both directions. It returns the original weight, sign, and word evidence
+  without constructing a spread graph.
+* [FieldProjection](../bin/FieldProjection.py) and [Extension](../bin/Extension.py)
+  read one packed block per occupied Sigma order. Upward projection forms
+  Pi products and combines them with live Sigma weights. It can therefore
+  distinguish a jointly presented pair from two independent requests.
+  A grammar restriction excludes bias and previous-tick evidence. Ordinary
+  cognition may use both. Downward projection routes the two poles through
+  the signed coefficients and Pi lane selections. Reconstruction can limit
+  a request by observed evidence or choose the strongest case. Compound
+  staging uses the same direct and inherited membership reads.
+* Grammar composition and generation retain ordered operands. Overlap,
+  underlap, complement and profile identity use the aligned fields.
+  [ReferentCodes](../bin/ReferentCodes.py) resolves changed aliases on
+  mutation and rebuilds them from the original checkpoint ties. A cycle
+  without a terminal withholds evidence. An alias of a higher-order target
+  includes the target in both profiles.
+* Named boundary queries inspect immediate positive memberships when a
+  common definition exists. A third distinct member rules that whole out.
+  Unstructured points retain geometric boundary scoring. Grounded
+  connectedness continues to use registered cells.
+* The coordinate cache tracks seating, order-layer topology, symbol
+  revisions, the requested inventory and device. It contains no learned
+  weights or activation history. Repacking after changes costs time.
+  Whole profiles depend on the number of populated orders and entries.
+  The implementation makes no constant-time claim.
+* Nonzero fractional exponents below one have a singular derivative at an
+  absent factor. The live projection uses zero credit at this endpoint.
+  A unit exponent retains its ordinary derivative. Tied maxima distribute
+  gradients among the competing offers in one order. The former repeated
+  closure could revisit the same tie and redistribute credit again.
+
+### Scope
+
+The tree still determines **which** operation applies to which operands.
+Syntax validation on recall, admitting an assertion in Sleep, staging
+bounded candidate sets and explaining an explicit LTM1 proof still use
+structural records. In particular, `isPart` asks what was asserted, and
+may return a bounded path including the source assertions. The geometric
+`part` calculation cannot supply that provenance. Typed definition
+selection separately projects the symbolic incidence table over a bounded
+horizon. It does not use a learned similarity threshold as a proof.
+
+[Projection tests](../test/test_code_projection_parity.py) compare live
+witnesses and their generation with the previous definition reader on
+signed, mixed-order examples. [Direct membership](../test/test_direct_membership_codes.py)
+and [reference tests](../test/test_referent_codes.py) exercise write, removal
+and reload. [Finite examples](../test/test_code_mereology.py) check the
+mathematical requirements below independently of the learned model.
 
 ## What must survive an order change
 

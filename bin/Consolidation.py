@@ -352,8 +352,21 @@ class Consolidation:
                     rows = inventory(cs)
                 point = ltm.slots[index]
                 if rows and point.numel() == cs.similarity_codebook.W.shape[-1]:
-                    direct, _, _ = _point_seed(cs, rows, point, ltm.order_of_row(index))
-                    support = direct[:, 0, 0, 0]
+                    order = ltm.order_of_row(index)
+                    if order < 0:
+                        # A legacy point-only clause can replay a uniquely
+                        # identified seat. Never infer syntax or certify an
+                        # unresolved typed tree from a similar point.
+                        from RecalledTrees import PRESENT, RULE, OPERATOR, CONCEPT
+                        record = ltm.tree_links[index]
+                        if (not int(record[PRESENT]) or int(record[RULE]) >= 0
+                                or int(record[OPERATOR]) >= 0 or int(record[CONCEPT]) >= 0):
+                            return None
+                        codes = cs.similarity_codebook.lookup_rows(rows)
+                        support = (codes == point.to(codes)).all(-1).to(codes.dtype)
+                    else:
+                        direct, _, _ = _point_seed(cs, rows, point, order)
+                        support = direct[:, 0, 0, 0]
                     winners = ((support > 0) & (support == support.max())).nonzero().flatten()
                     if len(winners) == 1:
                         result = cs.concept_id_at_row(rows[int(winners[0])])

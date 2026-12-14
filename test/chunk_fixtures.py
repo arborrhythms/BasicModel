@@ -23,7 +23,8 @@ def context(resolver, frames=()):
     if len(frames) == len(chunks.FIELDS) and torch.is_tensor(frames[0]):
         return frames
     store, pool = resolver.store, resolver.components.owner.mtm
-    state = chunks.empty(1,_capacity(),store.nDim,device=store.slots.device,dtype=store.slots.dtype)
+    state = chunks.empty(1,_capacity(),store.nDim,device=store.slots.device,dtype=store.slots.dtype,
+                         order_caps=resolver.components.owner._order_caps())
     for frame in frames:
         if not hasattr(frame,'row_id'):
             frame = frame.read(store)
@@ -132,11 +133,11 @@ class Walk:
         records = torch.full((len(like),columns,RECORD_WIDTH),-1,dtype=torch.long,device=like.device)
         return state,empty_scope(state[0]),records,like.new_zeros(len(like),columns,3*like.shape[-1])
 
-    def shift(self,state,value,*,word,index,order=1,resolved=True):
+    def shift(self,state,value,*,word,index,order=1,resolved=True,row=-1):
         stm,scope,records,values = state
         active = torch.ones(len(value),dtype=torch.bool,device=value.device)
         word = torch.as_tensor(word,device=value.device).expand(len(value))
-        stm,_ = chunks.deposit(stm,value,active,order=order,grammar_order=0)
+        stm,_ = chunks.deposit(stm,value,active,row=row,order=order,grammar_order=0)
         scope = self.scope.push(scope,active,word)
         stm,scope = push(stm,scope,active,word=word,index=torch.as_tensor(index,device=value.device),
             resolved=torch.as_tensor(resolved,device=value.device).expand(len(value)),free_ids=self.free,records=records,trial_base=self.journal.trial_base,trial_limit=self.journal.trial_limit)
@@ -237,8 +238,11 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
         return carried if getattr(rule, 'head_role', 0) else tuple(i for part in operands for i in part)
     declare(tree)
     orders = torch.tensor(requested if leaf_orders is None else leaf_orders)
+    leaf_rows = []
     for name, order in zip(leaf_names, orders.tolist()):
         cid = f.noun(name, order=order)
+        seat, = f.cs.concept_rows_for_ids((cid,))
+        leaf_rows.append(seat)
         assert f.cs._concept_source_order(cid) == order, 'declare the fixture object at its source order'
     entry = f.program(tree)
     entry = replace(entry, leaf_evidence=entry.leaves.new_tensor([[1., 0.]]).expand(len(entry.leaves), 2))
@@ -255,7 +259,7 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
     for column,(kind,local,word) in enumerate(entry.actions.tolist()):
         if kind == 0:
             state = walk.shift(state,entry.leaves[word][None],word=int(entry.concept_ids[word]),index=word,
-                               order=int(orders[word]))
+                               order=int(orders[word]), row=leaf_rows[word])
             continue
         stm,scope,records,values = state
         stm,live = chunks.refresh(stm,chunks.stack_indices(stm))
