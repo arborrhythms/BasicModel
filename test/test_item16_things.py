@@ -188,6 +188,9 @@ def test_e5_recurrence():
     seen = []
     for _ in range(6):
         model.forward(image)
+        if not seen:
+            assert all(not basic.promoted[row] for row in basic.things)
+        model._flush_partspace_promotions()
         seen.append({row: (bool(basic.promoted[row]), owner.concept_of_basic_percept(row)) for row in basic.things})
     print(dict(observations=len(seen), seen=seen))
     (row, (promoted, concept)), = seen[0].items()

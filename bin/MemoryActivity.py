@@ -110,8 +110,7 @@ def restore(saved):
 
 
 @torch.no_grad()
-def _apply_store_effects(store, counts, *, encounters=None, promotions=None):
-    from Memory import LTM0
+def _apply_store_effects(store, counts):
     rows = list(counts)
     effects = list(counts.values())
     at = torch.tensor(rows, device=store.activity.device, dtype=torch.long)
@@ -127,57 +126,28 @@ def _apply_store_effects(store, counts, *, encounters=None, promotions=None):
                              current.new_ones((), dtype=torch.float64)).to(current.dtype)
     add = torch.tensor([bool(effect.count) or not effect.written for effect in effects], device=at.device)
     store.activity.index_copy_(0, at, torch.where(add, updated, current))
-    if isinstance(store, LTM0) and store.owner() is not None:
-        keep = ((current != 1.) | written).tolist()
-        for just_written in (False, True):
-            group = [row for row, effect, retained in zip(rows, effects, keep, strict=True)
-                     if retained and effect.written == just_written]
-            if group:
-                if promotions is not None and encounters is not None:
-                    promotions.append((encounters[store, group[0]], store, just_written, group))
-                else:
-                    _promote(store, group, written_now=just_written)
 
 
 @torch.no_grad()
 def apply(journal):
     stores = {}
-    encounters = {}
     for reads in journal.values():
         for (store, row), effect in reads.items():
             counts = stores.setdefault(store, {})
             previous = counts.get(row, ReadEffect())
             counts[row] = ReadEffect(previous.count + effect.count, previous.written or effect.written)
-            encounters.setdefault((store, row), len(encounters))
-    # Consolidation can allocate shared concept names. Its groups therefore
-    # keep their original first encounter across stores.
-    promotions = []
     for store, counts in stores.items():
         ltm_owner, is_parts = _ltm_write_owner_for(store)
         if ltm_owner is not None:
             ltm_owner.queue_write('activity', 'apply_effects', dict(counts), is_parts=is_parts)
             continue
-        _apply_store_effects(store, counts, encounters=encounters, promotions=promotions)
-    for _, store, written_now, rows in sorted(promotions, key=lambda group: group[0]):
-        _promote(store, rows, written_now=written_now)
-
-
-def _promote(store, rows, *, written_now=False):
-    from Memory import LTM0
-    if isinstance(store, LTM0) and store.owner() is not None:
-        from MemoryConsolidation import consolidate
-        consolidate(store.owner(), store, rows=rows, written_now=written_now)
+        _apply_store_effects(store, counts)
 
 
 def written_complete(store, rows):
+    """A committed write already has its activity. Only trials need a journal."""
     journal = _reads
-    if journal is None:
-        ltm_owner, is_parts = _ltm_write_owner_for(store)
-        if ltm_owner is not None:
-            ltm_owner.queue_write('activity', 'written_complete', rows, is_parts=is_parts)
-            return
-        _promote(store, rows, written_now=True)
-    else:
+    if journal is not None:
         for row in rows:
             reads = journal.setdefault(_stream, {})
             key = store,int(row)

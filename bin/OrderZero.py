@@ -38,12 +38,12 @@ class SparsePositivePi(SparsePositiveSVDLayer):
             n_in,
             rows,
             max_k=max_k,
-            n_candidates=None,
+            n_candidates=0,
             max_svd_rank=512,
             tied_headroom=headroom,
             compact_svd=True,
         )
-        self.candidate_order = -1  # Basic percepts feed the order-zero Sigma.
+        # Sensory conjunctions are observed wholes, never dense candidates.
         self.register_buffer('row_owner', torch.arange(self.max_out, dtype=torch.long), persistent=False)
         self.entry_capacity = entries
         self.n_rows = 0
@@ -55,12 +55,15 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         self._columns_stale = True
 
     def _save_to_state_dict(self, destination, prefix, keep_vars):
-        self.save_candidate_rows(destination, prefix, keep_vars)
+        # The parent BasicPercepts serializes the actual members.
+        pass
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
         self._row_member_keys = []
-        self.load_candidate_rows(state_dict, prefix)
+        # Discard legacy sensory feedback. The conceptual layers still own theirs.
+        for name in ("candidate_weight", "candidate_gain"):
+            state_dict.pop(prefix + name, None)
 
     @property
     def nnz(self):
@@ -200,11 +203,6 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         local_t = torch.tensor(local, dtype=torch.long, device=device)
         member_t = torch.tensor(member, dtype=torch.long, device=device)
         weight_t = torch.stack(weights).to(memberships).reshape(-1, *([1] * (memberships.ndim - 1)))
-        if self.n_candidates:
-            columns = [self.members.get(key, -1) for key in keys]
-            dense = self.candidate_rows(memberships, columns)
-            feedback = self.candidate_feedback(dense, columns)
-            memberships = (memberships * (1 + feedback.tanh())).clamp(0, 1)
         gathered = memberships.index_select(0, member_t)
         logs = membership_log(gathered) * weight_t
         summed = memberships.new_zeros(shape).index_add(0, local_t, logs)

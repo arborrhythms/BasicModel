@@ -2136,6 +2136,8 @@ class BaseModel(Mereology, nn.Module):
             # model its nn.Module child (which would create an ownership
             # cycle/state-dict aliases).
             object.__setattr__(_cs, "_model", self)
+        # Publish form witnesses through the same conceptual owner at close.
+        object.__setattr__(self.perceptualSpace, '_form_model', self)
         _derived = getattr(self._concept_owner().similarity_codebook, 'mereology', None)
         self._readback_percept_width = None if _derived is None else _derived.percept_width
         self._image_form_width = None if _derived is None else _derived.percept_event_width
@@ -2798,11 +2800,10 @@ class BaseModel(Mereology, nn.Module):
                 store = alloc.layer(0)
         tbl = None if store is None else getattr(store, 'symbol_table', None)
         sym_pi = None if tbl is None else getattr(tbl, 'pi', None)
-        basic_pi = getattr(getattr(owner, 'basic_percepts', None), 'pi', None)
         order_zero = getattr(owner, 'order_zero', None)
         orders = () if store is None else tuple(getattr(store, 'orders', ()))
         candidates = []
-        for layer in (basic_pi, order_zero, sym_pi, *getattr(store, 'field_pi', ()), *orders):
+        for layer in (order_zero, sym_pi, *getattr(store, 'field_pi', ()), *orders):
             if (
                 layer is not None
                 and getattr(layer, 'n_candidates', 0) > 0
@@ -7972,6 +7973,7 @@ class BasicModel(BaseModel):
                 "training/inference is IR-only."
             )
         result = self._infer_ir(text, document_key=document_key, incoming_trust=0.)
+        self._flush_partspace_promotions()
         if not self.stateless:
             self.post_tick_compact()
         return result
@@ -12569,8 +12571,15 @@ class BasicModel(BaseModel):
 
     def _flush_partspace_promotions(self, optimizer=None):
         """Activate queued rows without changing any compiled tensor shape."""
+        if getattr(self, '_open_sentence_slot', None) is not None:
+            return None
         flush = getattr(getattr(self, "perceptualSpace", None), "flush_pending_promotions", None)
-        return flush(optimizer=optimizer) if callable(flush) else None
+        result = flush(optimizer=optimizer) if callable(flush) else None
+        for space in (getattr(self, 'conceptualSpaces', None) or (getattr(self, 'conceptualSpace', None),)):
+            basic = getattr(space, 'basic_percepts', None)
+            if basic is not None and not getattr(space, '_online_learning_frozen', False):
+                basic.flush_observations()
+        return result
 
     def _normalize_perceptual_embedding(self):
         """Re-project only the legacy lexicon Embedding after a train step.
@@ -16251,6 +16260,7 @@ class BasicModel(BaseModel):
                     lossOut=None, lossIn=None,
                     inputPred=None, forwardInput=forwardInput,
                 )
+                self._flush_partspace_promotions()
                 self.End()
                 return result, batchNum
 
@@ -22094,7 +22104,6 @@ class BasicModel(BaseModel):
                         self._concept_owner().components.commit(row, view['meanings'][b],
                             None if comparison is None else comparison.estimate)
                     else:
-                        from MemoryConsolidation import consolidate
                         owner = self._concept_owner()
                         owner.mtm.close(store, stream=b, references=
                             getattr(owner, '_field_activated_references', {}).get(b, ()))
@@ -22102,7 +22111,6 @@ class BasicModel(BaseModel):
                         context, key = ((None, None) if derived is None else
                                         derived.close_context(entries[b], b))
                         owner.record_placement_context(b, context, key)
-                        consolidate(owner, store, context=context, key=key, batch=b)
                 if row is not None and row != -1 and retain:
                     disc.include_occurrence(b, store.occurrence_of(row),
                         symbols=written_clauses[b].get(('symbols', id(clause)), ()),

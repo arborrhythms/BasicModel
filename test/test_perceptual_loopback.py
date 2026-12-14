@@ -437,8 +437,10 @@ class TestPerceptStoreIntegration(unittest.TestCase):
                 ps.get_id(short_word.encode("utf-8")),
                 f"{short_word!r} (below min_length) promoted on hit "
                 f"{i + 1} -- min_length gate ignored")
-        # The threshold-th call should promote the promoting word.
+        # The threshold-th call counts the word. The boundary publishes it.
         ps_space._embed_radix(upstream)
+        self.assertIsNone(ps.get_id(promoting_word.encode("utf-8")))
+        ps_space.flush_pending_promotions()
         self.assertIsNotNone(
             ps.get_id(promoting_word.encode("utf-8")),
             f"{promoting_word!r} should have promoted on hit "

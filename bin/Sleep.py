@@ -84,6 +84,8 @@ def sleep(
     ``model._last_truth_score``, ``model._last_clarifications``, and
     ``model._last_truth_assessment`` for ``serve.py``, and never mutates live perception.
     """
+    if getattr(model, '_open_sentence_slot', None) is not None:
+        raise RuntimeError("Sleep requires a closed sentence")
     was_training = bool(getattr(model, "training", False))
     if hasattr(model, "eval"):
         model.eval()
@@ -120,6 +122,8 @@ def sleep(
             if hasattr(truth_layer, "assess"):
                 truth_assessment = truth_layer.assess(basis=basis)
 
+        from Consolidation import Consolidation
+        presented = Consolidation.present_ltm(cs, ltm, batch_size)
         cons_stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
         if cs is not None and hasattr(cs, "consolidation"):
             cons = cs.consolidation
@@ -150,6 +154,7 @@ def sleep(
 
         return {
             "consolidation": cons_stats,
+            "presented": presented,
             "luminosity": luminosity,
             "consistency": consistency,
             "contradictions": contradictions,

@@ -16372,11 +16372,10 @@ class RadixLayer(Layer):
         # counts. A spelled-out chunk is promoted to a single percept once
         # it recurs ``promotion_threshold`` times (see ``observe_chunk``).
         self._chunk_hits: Dict[bytes, int] = {}
-        # Promotions discovered by the eager lexical stem must not replace a
-        # Parameter that the current autograd/compiled graph already owns.
-        # Keep their initializers detached on CPU and install them only from
-        # ``flush_pending_promotions`` after backward + optimizer.step (or at
-        # the corresponding no-grad inference boundary).
+        # The ladder counts only delivered wholes. Neither path retains
+        # proposed vectors or their graphs. Explicit imports may still
+        # supply detached initializers through the legacy checkpoint API.
+        self.form_hits: Dict[bytes, int] = {}
         self._pending_promotions: Dict[bytes, torch.Tensor] = {}
         self.part_groups = {}
         self._canonical_group_cache = None
@@ -16616,20 +16615,6 @@ class RadixLayer(Layer):
         self._pending_promotions[chunk_b] = (
             init_vector.detach().to(device="cpu").clone())
 
-    def _promote_or_queue(
-        self,
-        chunk: bytes,
-        init_vector: torch.Tensor,
-    ) -> Optional[int]:
-        """Form recurrent groups; a fresh part stops aggregation this turn."""
-        parts = self.spell_out(chunk)
-        if any(p in self._formed_this_turn for p in parts):
-            return None
-        if self._size >= self._capacity and bytes(chunk) not in self.hash_map:
-            raise self._capacity_exhausted(self._size + 1)
-        self._pending_part_groups[bytes(chunk)] = tuple(parts)
-        return int(self.insert(chunk, init_vector=init_vector))
-
     def insert(
         self,
         chunk: bytes,
@@ -16780,7 +16765,7 @@ class RadixLayer(Layer):
         Returns ``(vector, percept_id_or_None)``:
           * Hash-map hit -> ``(codebook[pid], pid)``.
           * Whole input matched a known prefix exactly -> ``(vec, pid)``.
-          * Promotion fired during the call -> ``(vec, new_pid)``.
+          * Recurrent miss -> spell-out until the boundary publishes it.
           * Unpromoted byte-fallback / partial-match -> ``(vec, None)``.
 
         Sibling of :meth:`lookup`; both share this single implementation
@@ -16820,28 +16805,9 @@ class RadixLayer(Layer):
             combined = fallback_vec
         else:
             combined = prefix_vec + fallback_vec
-        # Step 4: promotion check + hit-counter bookkeeping.
-        # Three regimes:
-        #   (a) full miss (match_len == 0): encode() already bumped
-        #       hit_counts[chunk_b] since residual == chunk_b.
-        #   (b) partial miss, first sight: hit_counts[chunk_b] is 0
-        #       because encode() bumped only the residual; seed it to 1.
-        #   (c) partial miss, repeat sight: hit_counts[chunk_b] was
-        #       seeded on a prior call but encode() bumped only the
-        #       residual this time, so bump the full-chunk counter too.
-        full_hits = self.byte_fallback.hits(chunk_b)
-        if (full_hits == 0 and len(residual) < len(chunk_b)):
-            self.byte_fallback.hit_counts[chunk_b] = 1
-            full_hits = 1
-        elif len(residual) < len(chunk_b):
-            self.byte_fallback.hit_counts[chunk_b] = full_hits + 1
-            full_hits = full_hits + 1
-        if (full_hits >= self.promotion_threshold
-                and len(chunk_b) >= self.promotion_min_length
-                and self._promotable(chunk_b)):
-            new_pid = self._promote_or_queue(
-                chunk_b, init_vector=combined.detach())
-            return combined, (None if new_pid is None else int(new_pid))
+        # The fallback counts residuals for diagnostics only. A suffix
+        # of a longer miss is never a witness for a shorter whole.
+        self.observe_chunk(chunk_b)
         return combined, None
 
     # ------------------------------------------------------------------
@@ -16895,38 +16861,39 @@ class RadixLayer(Layer):
         import Meronomy  # local: Meronomy imports Layers at module load
         return len(Meronomy.word_tiling(chunk_b)) <= 1
 
-    def observe_chunk(self, chunk: bytes) -> Optional[int]:
-        """Frequency-driven concatenation: count a full chunk's sightings
-        and promote it to a SINGLE percept once it recurs
-        ``promotion_threshold`` times (and is at least
-        ``promotion_min_length`` bytes). The promoted row is seeded from
-        the mean of the chunk's current spell-out percepts so the new
-        concatenated percept starts meaningful (a continuation of what was
-        being spelled out). Returns the new percept id on promotion, else
-        ``None`` (already a percept, too short, boundary-crossing under
-        ``word_bounded``, or below threshold).
-        """
-        chunk_b = bytes(chunk)
-        if len(chunk_b) < self.promotion_min_length:
-            return None
-        if chunk_b in self.hash_map:
-            return None
-        if not self._promotable(chunk_b):
-            return None
-        self._chunk_hits[chunk_b] = self._chunk_hits.get(chunk_b, 0) + 1
-        if self._chunk_hits[chunk_b] < self.promotion_threshold:
-            return None
-        pids = self.spell_out(chunk_b)
-        with torch.no_grad():
-            init = (self._basis.lookup_rows(pids).mean(dim=0).detach()
-                    if pids else None)
-        new_id = self._promote_or_queue(chunk_b, init_vector=init)
-        # Once queued, further sightings must not repeatedly attempt the same
-        # promotion.  The byte spell-out returned by this batch remains live;
-        # the single promoted row becomes visible after the boundary flush.
-        if new_id is not None or chunk_b in self._pending_promotions:
-            self._chunk_hits.pop(chunk_b, None)
-        return None if new_id is None else int(new_id)
+    def observe_chunk(self, chunk: bytes) -> None:
+        """Count a complete delivered unit without changing its spelling."""
+        raw = bytes(chunk)
+        if (len(raw) >= self.promotion_min_length and raw not in self.hash_map
+                and self._promotable(raw)):
+            self._chunk_hits[raw] = self._chunk_hits.get(raw, 0) + 1
+
+    @torch.no_grad()
+    def _conjoin_counted_wholes(self):
+        due = [raw for raw, count in self._chunk_hits.items()
+               if count >= self.promotion_threshold and raw not in self.hash_map]
+        if not due:
+            return 0
+        # Select on the old inventory. A new prefix cannot participate in
+        # another formation until the next boundary.
+        selected = []
+        prefixes = set()
+        for raw in due:
+            if any(prefix in raw for prefix in prefixes):
+                continue
+            selected.append(raw)
+            prefixes.add(raw)
+        atoms = {bytes([b]) for raw in selected for b in raw} - self.hash_map.keys()
+        required = self._size + len(atoms | set(selected) | self._pending_promotions.keys())
+        if required > self._capacity:
+            raise self._capacity_exhausted(required)
+        for raw in selected:
+            parts = self.spell_out(raw)
+            if raw not in self.hash_map:
+                self._pending_part_groups[raw] = tuple(parts)
+                self.insert(raw, init_vector=self._basis.lookup_rows(parts).mean(0))
+            del self._chunk_hits[raw]
+        return len(selected)
 
     # ------------------------------------------------------------------
     # Layer-API forward / reverse
@@ -17080,13 +17047,14 @@ class RadixLayer(Layer):
         Preflight the entire logical admission before writing any row. The
         physical codebook, parameter identity and optimizer moments stay fixed.
         """
+        formed = self._conjoin_counted_wholes()
         pending = [
             (chunk, init) for chunk, init in self._pending_promotions.items()
             if chunk not in self.hash_map
         ]
         if not pending:
             self._pending_promotions.clear()
-            return {"inserted": 0, "grew": False,
+            return {"inserted": formed, "grew": False,
                     "old_capacity": self._capacity,
                     "new_capacity": self._capacity,
                     "optimizer_groups": 0}
@@ -17106,7 +17074,7 @@ class RadixLayer(Layer):
             self.insert(chunk, init_vector=init)
         self._pending_promotions.clear()
         return {
-            "inserted": len(pending),
+            "inserted": formed + len(pending),
             "grew": False,
             "old_capacity": self._capacity,
             "new_capacity": self._capacity,
@@ -17136,6 +17104,7 @@ class RadixLayer(Layer):
             "inverse_table": list(self.inverse_table),
             "byte_fallback_hits": self.byte_fallback.extras_dump(),
             "chunk_hits": dict(self._chunk_hits),
+            "form_hits": dict(self.form_hits),
             "part_groups": dict(self.part_groups),
             "pending_part_groups": dict(self._pending_part_groups),
             "identity": self.identity.vocab_extras() if hasattr(self, 'identity') else None,
@@ -17183,6 +17152,7 @@ class RadixLayer(Layer):
         self.inverse_table = [bytes(b) for b in extras["inverse_table"]]
         self.__dict__.pop('_byte_row_table', None)
         self.byte_fallback.extras_load(extras["byte_fallback_hits"])
+        self.form_hits = dict(extras.get("form_hits", {}))
         self._chunk_hits = {
             bytes(k): int(v)
             for k, v in (extras.get("chunk_hits", {}) or {}).items()

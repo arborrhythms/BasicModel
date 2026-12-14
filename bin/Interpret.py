@@ -517,6 +517,15 @@ class InterpretLayer(UnaryOperation):
     def observe_form(self, parts, wholes, *, form=None):
         """Return the existing word and the sensory row of this observation."""
         cs = self.owner
+        # A lookup must never declare the missing spelling. The stem
+        # counts its occurrence once, regardless of the number of looks.
+        ps = getattr(getattr(cs, '_model', None), 'perceptualSpace', None)
+        identity = getattr(getattr(ps, 'percept_store', None), 'identity', None)
+        if identity is not None and isinstance(form, (str, bytes)):
+            from WordIdentity import bytes_of
+            raw = bytes_of(form) if isinstance(form, str) else form
+            if raw not in identity.word_rows:
+                return cs.definitions.word(unit=tuple(parts), form=form_key(form)), None
         word, parts, wholes, _, _ = self._resolve_form(parts, wholes, form)
         basic = getattr(cs, 'basic_percepts', None)
         if basic is None or not parts or getattr(cs, '_online_learning_frozen', False):

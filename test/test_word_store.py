@@ -49,6 +49,7 @@ def test_word_ids_are_promoted_multibyte_entries():
     # Two sightings promote a word; spell_out seeds byte percepts.
     ps.observe_chunk(b"hello")
     ps.observe_chunk(b"hello")
+    ps.flush_pending_promotions()
     ps.spell_out(b"hello")                       # one promoted percept now
     ps.spell_out(b"cat")                         # unpromoted: seeds c/a/t bytes
     ids = ps.word_ids().tolist()
@@ -70,6 +71,7 @@ def test_word_ids_index_the_shared_basis_rows():
     ps = _standalone_store()
     ps.observe_chunk(b"dog")
     ps.observe_chunk(b"dog")
+    ps.flush_pending_promotions()
     ps.spell_out(b"dog")
     wid = int(ps.word_ids()[0])
     # percept id == row index of the store's codebook (the shared basis).
@@ -148,6 +150,7 @@ def _train_forward(m):
     x = m.inputSpace.prepInput(items)
     m.train()
     m.forward(x)
+    m._flush_partspace_promotions()
     return items
 
 
@@ -193,16 +196,19 @@ def test_one_to_one_recognition_registers_under_words(tmp_path_factory):
     # 'zebry' (its own extent, 4, cannot fill the 5-wide property span).
     store.observe_chunk(b"zebra")
     store.observe_chunk(b"zebra")
+    store.flush_pending_promotions()
     zebra_pid = store.spell_out(b"zebra")
     assert len(zebra_pid) == 1
     yak_pids = store.spell_out(b"yak")
     assert len(yak_pids) > 1
     store.observe_chunk(b"quix")
     store.observe_chunk(b"quix")
+    store.flush_pending_promotions()
     quix_pid = store.spell_out(b"quix")
     assert len(quix_pid) == 1
     store.observe_chunk(b"zebr")
     store.observe_chunk(b"zebr")
+    store.flush_pending_promotions()
     zebr_pid = store.spell_out(b"zebr")
     assert len(zebr_pid) == 1 and len(store.bytes_for(zebr_pid[0])) == 4
     N = 3 + len(yak_pids)
@@ -271,7 +277,7 @@ def test_percept_extras_ride_the_checkpoint_envelope(tmp_path_factory):
         from WordIdentity import WordIdentity
         ps.percept_store.identity = WordIdentity(ps.percept_store,
             pair_dim=saved.identity.pair_dim, ones=saved.identity.ones,
-            length_dim=saved.identity.length_dim)
+            property_width=saved.identity.property_width, basic_capacity=saved.identity.basic.capacity)
         assert len(ps.percept_store) == 0
         m._restore_vocab_extras(blob)
         got = ps.percept_store
@@ -665,14 +671,7 @@ def test_two_epoch_training_severs_cross_batch_graph(monkeypatch):
     after. Runs LAST in this file (recon_bench re-inits the process
     config/data to the matrix wordstore variant — the smoke-config
     ``_CACHE`` tests above must not run after that repoint)."""
-    import random
-
-    import numpy as np
     import recon_bench
-
-    random.seed(0)
-    torch.manual_seed(0)
-    np.random.seed(0)
     from configuration_fixtures import small_retained
     with small_retained('MM_ladder.xml') as cfg:
         m, dev, lr, batch_size = recon_bench._build_model(cfg)

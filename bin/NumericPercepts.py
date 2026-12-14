@@ -66,7 +66,7 @@ class NumericPercepts:
         # The things, runs of touching places, after the places are met.
         bank, things = basic.with_things(bank, percepts)
         register_percepts(basic, things)
-        sensory = sorted(basic.promoted_rows)
+        sensory = sorted(basic.sensory_rows())
         bank = replace(bank, rows=tuple(sensory), codes=basic.bank_codes(sensory).to(values.device))
         self.model.perceptualSpace.set_sentence_bank(bank)
         perception = basic.read_bank(bank)
@@ -139,7 +139,7 @@ class NumericPercepts:
             # thing; a row that holds no basic percept (not admitted, or with
             # no occurrence) is neither a value nor a thing.
             width = min(int(basic.capacity), len(basic.index))
-            read = [p for p in sorted(basic.promoted_rows) if p < width and basic.occurrences[p] is not None]
+            read = [p for p in sorted(basic.sensory_rows()) if p < width and basic.occurrences[p] is not None]
         else:
             read = []
         if read:

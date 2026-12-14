@@ -22,7 +22,9 @@ def test_23_fuse_parts_before_word_admission(tmp_path):
     cs, ps, ws = model.conceptualSpaces[0], model.perceptualSpace, model.wholeSpace
     parts = ps.percept_store.spell_out(b'love')
     ps.percept_store.observe_chunk(b'love')
-    fused = ps.percept_store.observe_chunk(b'love')
+    assert ps.percept_store.observe_chunk(b'love') is None
+    ps.flush_pending_promotions()
+    fused = ps.percept_store.get_id(b'love')
     assert ps.fuse_parts(parts) == [fused]
     word = recurrent_word(cs.interpret, parts, ws.property_rows_for_bytes('love'), form='love')
     assert set(cs.concept_parts(word)) == set(ps.percept_store.identity.admit(b'love'))

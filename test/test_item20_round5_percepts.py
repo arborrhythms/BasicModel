@@ -168,6 +168,7 @@ def test_supplied_training_form_declares_the_basic_percept_at_admission(monkeypa
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
     try:
         words = nominated_forms(model, ('hello world',))
+        model._flush_partspace_promotions()
         table = model._concept_owner().basic_percepts
         assert words and all(bool(table.promoted[table.words[word]]) for _, word in words)
         assert table.capacity == 256

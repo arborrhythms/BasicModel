@@ -11004,7 +11004,9 @@ class PartSpace(Space):
     def flush_pending_promotions(self, optimizer=None):
         """Commit queued radix rows at a training/inference batch boundary."""
         store = self.percept_store
-        if store is None or not hasattr(store, "flush_pending_promotions"):
+        if (getattr(getattr(self, '_form_model', None), '_open_sentence_slot', None) is not None
+                or getattr(self, '_online_learning_frozen', False)
+                or store is None or not hasattr(store, "flush_pending_promotions")):
             return {"inserted": 0, "grew": False,
                     "old_capacity": int(self.nVectors),
                     "new_capacity": int(self.nVectors),
@@ -11019,6 +11021,20 @@ class PartSpace(Space):
         identity = getattr(self.percept_store, 'identity', None)
         if table is None or identity is None or getattr(self, "_online_learning_frozen", False):
             return
+        counts = self.percept_store.form_hits
+        # A first sighting occupies no link or candidate seat. Only a
+        # recurring whole pays for the substrings needed to represent it.
+        publish = [raw for raw, count in counts.items()
+                   if count >= table.threshold or raw in identity.word_rows]
+        if publish:
+            width = max(map(len, publish))
+            data = table.left.new_tensor([list(raw.ljust(width, b'\0')) for raw in publish])
+            lengths = table.left.new_tensor(list(map(len, publish)))
+            roots = table.insert(data, lengths, longest=width)
+            table.count.index_add_(0, roots, table.count.new_tensor([counts[raw] for raw in publish]))
+            for raw in publish:
+                del counts[raw]
+            table.recentre_rows(roots)
         due = (table.count >= table.threshold) & (self.form_word_rows < 0)
         found = due.nonzero()[:, 0]
         if not found.numel():
@@ -11037,7 +11053,12 @@ class PartSpace(Space):
             new_words, new_parts = [], []
             for spelling, n in zip(spelled.tolist(), lengths.tolist(), strict=True):
                 raw = bytes(spelling[:n])
-                identity.admit(raw)
+                native = identity.admit(raw)
+                model = getattr(self, '_form_model', None)
+                if model is not None and getattr(model, 'wholeSpace', None) is not None:
+                    owner = model._concept_owner()
+                    owner.interpret._sync_identity(identity)
+                    identity.basic.reserve(native, model.wholeSpace.property_rows_for_bytes(raw))
                 new_words.append(identity.word_rows[raw])
                 new_parts.append(identity.atoms[('part', text_of(raw))])
             words.index_copy_(0, missing, words.new_tensor(new_words))
@@ -11290,9 +11311,8 @@ class PartSpace(Space):
         the threshold and has a store row, else by its bytes
         (``FormLinks.cover``); ``P = form_links.longest`` parts a unit. Each
         part's store row is read from ``form_part_rows``. The visible units
-        are then inserted into the table and counted, and the forms returned
-        as percepts and the units read take one pull step with their links. Nothing is
-        read on the host and nothing is admitted to the store here.
+        add only to whole frequencies. The intersentence flush constructs
+        their links and publishes the forms that meet the threshold.
         """
         what_buf = upstream_vspace.materialize(mode="what")
         if what_buf is None:
@@ -11363,8 +11383,7 @@ class PartSpace(Space):
         with torch.no_grad():
             part_events = self._radix_part_events(pid_grid, part_offsets)
             word_event = self.synthesize_word_parts(pid_grid, part_mask, part_offsets, events=part_events)
-        # Insert and count each visible unit, its bytes gathered at fixed width;
-        # then the forms returned as percepts and the units read take one pull step.
+        # Capture whole occurrences only. Recognition reads the previous boundary.
         width = min(top, L)
         extent = (slots[..., 1] - slots[..., 0]).clamp_min(0)
         visible = word_active & (extent <= width)
@@ -11374,10 +11393,13 @@ class PartSpace(Space):
         at = (slots[..., :1] + unit_positions).clamp(0, L - 1).reshape(batch, -1)
         unit_bytes = compact.gather(1, at).reshape(batch * W, width)
         admit = not getattr(self, "_online_learning_frozen", False)
-        form_rows = table.read(unit_bytes, torch.where(visible, extent, 0).reshape(-1),
-                               admit=admit, longest=top).reshape(batch, W)
+        lengths = torch.where(visible, extent, 0).reshape(-1)
+        form_rows = table.read(unit_bytes, lengths, admit=False, longest=top).reshape(batch, W)
         if admit:
-            table.recentre_rows(torch.cat((torch.where(pid_grid >= 0, parts, -1).flatten(), form_rows.flatten())))
+            for n, *unit in torch.cat((lengths[:, None], unit_bytes), 1).tolist():
+                if n:
+                    raw = bytes(unit[:n])
+                    ps.form_hits[raw] = ps.form_hits.get(raw, 0) + 1
         self.subspace.whereEncoding.p = 0
         self.subspace.set_event(word_event)
         if getattr(self, "_mereology_raise", False):
@@ -11569,8 +11591,7 @@ class PartSpace(Space):
                         if chunk:
                             ps.observe_chunk(chunk)
             # Pass 2 -- spell-out emission, bounded by the nIdeas slot budget.
-            # Promotions from Pass 1 already took effect, so a just-promoted
-            # recurring word now spells out as ONE percept here.
+            # This sentence reads the same inventory throughout both passes.
             row_pids: list = []
             row_groups: list = []
             row_offsets: list = []
@@ -17400,7 +17421,7 @@ class ConceptualSpace(Space):
             if part_ids and word_reading:
                 # Link an explicitly declared symbol to its native percept.
                 percept = self.basic_percepts.reserve(part_ids, whole_ids, word=concept_id)
-                self.basic_percepts.promote(percept)
+                self.basic_percepts.observe(percept)
                 if not pole:
                     self.bring_concept(percept, c_row)
             else:
