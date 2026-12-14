@@ -3884,6 +3884,12 @@ class BaseModel(Mereology, nn.Module):
         """
         for s in self.spaces:
             s.paramUpdate()
+        # Motor, attention, look and stack stages live outside Space.layers.
+        if getattr(self, 'ergodic', False):
+            from SigmaPi4 import ExploringLinear, SigmaPi4Layer
+            for stage in self.modules():
+                if isinstance(stage, (SigmaPi4Layer, ExploringLinear)):
+                    stage.paramUpdate()
         # A4: each ConceptualCombine is registered in its ``cs.layers``, so the
         # space walk above already cascades ``paramUpdate()`` to it (the dense
         # full/last ergodic path anneals; the butterfly path is a no-op).
@@ -3918,6 +3924,12 @@ class BaseModel(Mereology, nn.Module):
         """
         for s in self.spaces:
             s.set_sigma(sigma)
+        # Motor, attention, look and stack stages live outside Space.layers.
+        if getattr(self, 'ergodic', False):
+            from SigmaPi4 import ExploringLinear, SigmaPi4Layer
+            for stage in self.modules():
+                if isinstance(stage, (SigmaPi4Layer, ExploringLinear)):
+                    stage.set_sigma(sigma)
         # A4: each ConceptualCombine is registered in its ``cs.layers``, so the
         # space walk above already cascades ``set_sigma()`` to it (no-op on the
         # butterfly path; the dense ergodic path uses it).
@@ -25654,6 +25666,12 @@ class BasicModel(BaseModel):
         self._answer_attention_step(carrier, self.perceptualSpace.subspace,
                                     record=record, charge=charge)
         observation = getattr(self, '_answer_attention_obs', None)
+        # Sleep can describe one claim while the last sentence has several
+        # streams. Their attention has no row correspondence to that claim.
+        if record is None and observation is not None and observation['content'] is not None:
+            if observation['content'].shape[0] != idea.shape[0]:
+                self._answer_attention_obs = None
+                return idea
         return reader.consume(idea, None if observation is None else observation['content'], identity=identity)
 
     @torch.compiler.disable

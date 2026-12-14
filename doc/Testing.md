@@ -3562,3 +3562,69 @@ Following integration of `origin/codex/item10-operator-loop-and-stalls` (`00cce5
 Both blind `[act, done]` 1-round collapse and illegal-operator thrashing disappeared, while `[look, act, done]` still skipped `enqueue` (because `silent_emission_loss` / `_answer_returns` currently treat `look` alone as observed, leaving `Articulation.with_reading` unpushed and opening scores at `0/8`). Ad-hoc `motorTemperature` Gumbel-Max babbling was subsequently removed from `main` in favor of extending optional `architecture.ergodic` (`<ergodic>false</ergodic>` by default) to `SigmaPi4Layer` / `MotorNetwork`.
 
 - **Post-cleanup CPU verification (`BASICMODEL_DEVICE=cpu`):** `test_motor_cortex.py`, `test_item11_opening_credit.py`, `test_item11_motor_credit.py`, `test_item11_articulation.py`, `test_item10_static_memory.py`, `test_item10_operator_loop.py`, `test_item10_order_contract.py`, `test_item10_host_reads.py`, and `test_one_backward.py`: **73 passed in 35.63 s**.
+
+## Ergodic weights and enqueue credit (2026-12-14)
+
+Starting at `d53cc5edab`, the optional `architecture.ergodic` switch
+defaults to false. With it enabled, SigmaPi4 (including the motor stages)
+perturbs the raw Pi weights and Sigma diagonal. Attention and Look perturb
+their first projection. A draw stays fixed through the forward, recomputation
+and backward passes. Evaluation uses clean weights. With
+`architecture.training.certainty`, each output channel scales its noise by
+`1/sqrt(1+n)` after n updates with finite nonzero gradient. These counts and
+draws are local to the training run and restart on reload.
+
+On balanced opposing examples with all parameters zero, the clean layer
+and motor query had exactly zero gradients and stayed at zero. With
+exploration both learned to reduce clean evaluation MSE below half its
+initial value in 80 Adam steps. The tests also cover exact gradients at
+zero noise, fullgraph capture, and model-level update counts.
+
+For live text, only a prior successful STM push releases full stroke credit.
+A missed push after looking teaches enqueue. Wordless cues remain eligible
+immediately. In a preliminary 121-case run with that credit change alone,
+training produced 12 successful pushes with exploration off and 22 with it
+on. Both greedy evaluations still chose 720 looks and 60 stops. A separate
+zero-initialized scalar now lets Attention learn how a pending unit changes
+the enqueue score. It uses the same bounded scale as lexical selection.
+It changes neither eligibility nor the legal menu.
+
+### Opening comparison
+
+CPU eager, `BasicModel_dev4096.xml`, compose temperature 2, certainty enabled
+in both runs. Both started with the same unseeded parameter snapshot.
+Training used `begin_echo_lesson(include_act=True)` and `pretrain_to_age.teach`
+on 32 one-word, 32 form and 57 echo cases. Context presentations bring the
+training total to 185 paths. The evaluation used the first 60 curriculum
+speed sentences, then the three chart rows. Counts include terminal done
+in the histogram only. This is a shorter experiment than the 515-case run.
+
+| Phase | Ergodic | Rounds/path | Failed/path | Look | Enqueue requests | Successful pushes | Act | Other actions | Done |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Train | off | 11.000 | 9.822 | 57 | 85 | 44 | 49 | 1,844 | 185 |
+| Train | on | 11.119 | 9.924 | 59 | 97 | 48 | 41 | 1,860 | 185 |
+| Evaluate | off | 12.000 | 9.000 | 60 | 60 | 60 | 60 | 540 (action 58) | 60 |
+| Evaluate | on | 12.000 | 12.000 | 0 | 0 | 0 | 0 | 720 (action 46) | 60 |
+
+| Ergodic | One word | Recognise a form | Echo |
+|---|---:|---:|---:|
+| off | 0/8 | 0/8 | 0/19 |
+| on | 0/8 | 4/8 | 0/19 |
+
+With exploration off, each evaluated sentence began with look, enqueue
+and act, then repeated a failed action until the budget expired. With
+exploration on, the training motor's first Pi offset norm fell from
+0.03143 after the first lesson to 0.01679 after echo. In clean evaluation,
+the chooser never looked. One unseeded pair cannot establish a causal
+effect on the chart or show convergence. Check sustained legality and
+stopping over the full curriculum before drawing that conclusion.
+
+An initial 96-row naming run also exposed a sleep clarification failure.
+A single stored claim received attention content from two sentence streams.
+Unstructured generation now discards an incompatible read. A focused test
+covers both matched and mismatched batch sizes.
+
+CPU verification with slow and large cases enabled passed **184 tests in
+342.10 s** across motor cortex, opening credit, articulation, operator loop,
+motor credit, ergodic learning, reciprocal naming, word said back and
+documentation links. No tests were skipped.
