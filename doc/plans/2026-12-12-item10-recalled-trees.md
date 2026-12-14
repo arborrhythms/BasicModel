@@ -70,7 +70,7 @@ numerical values at different orders must retain their separate identities.
 
 ### Ramification and recurrence
 
-The proposed `architecture.ramifiedOrders` setting selects the discipline for
+The proposed `architecture.ramsifiedOrders` setting selects the discipline for
 admitting dependencies. With the default `true`, Ramsey ramification requires a
 kind's defining members to belong to lower orders. They can come from several
 lower orders. A symbol still reads one concept space. Distinguish that
@@ -88,7 +88,7 @@ a derivable result order. A cycle of rowless structural operands has no base
 case and fails validation. Enable the same mode in admission, the serial
 reference, batched execution and reload. Exercise a lower-order definition in
 both modes, a same-order recurrent definition across successive ticks in
-nonramified mode, and its rejection under ramification. On loading under a
+nonramsified mode, and its rejection under ramification. On loading under a
 different mode, revalidate dependencies before exposing roots.
 
 ## 1. Give the grammar an order contract
@@ -241,7 +241,7 @@ the operands into a common, legal comparison space through the typed
 symbol or lift operation. Never compare coordinates across independent
 Sigma spaces solely because they have equal width. Preserve X11 and
 derive order from seats or construction. Keep this contract in both
-modes of `architecture.ramifiedOrders`.
+modes of `architecture.ramsifiedOrders`.
 
 ### Operations and evidence
 

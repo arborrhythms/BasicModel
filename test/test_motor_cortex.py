@@ -284,10 +284,10 @@ def test_motor_layers_read_cognition_once_per_stage(tmp_path, monkeypatch, depth
 
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, architecture_overrides={
-        "motorLayers": depth, "ramifiedOrders": depth == 1})
+        "motorLayers": depth, "ramsifiedOrders": depth == 1})
     try:
         motor = model.motor_network
-        assert TheXMLConfig.get("architecture.ramifiedOrders") is (depth == 1)
+        assert TheXMLConfig.get("architecture.ramsifiedOrders") is (depth == 1)
         assert len(motor.stages) == depth
         assert all(isinstance(stage, SigmaPi4Layer) for stage in motor.stages)
         # An empty concept bank has no rows for the query to score.

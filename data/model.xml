@@ -150,7 +150,7 @@
     <!-- One or two fused Pi and Sigma stages in the motor network. -->
     <motorLayers>1</motorLayers>
     <!-- Item 1.0 order policy. True requires strict ramification. -->
-    <ramifiedOrders>true</ramifiedOrders>
+    <ramsifiedOrders>true</ramsifiedOrders>
     <!-- The request's start on every concept, as log-odds: small, so that
          no occurrence's share is held at its own activity and the request
          is taught from the first look. -->

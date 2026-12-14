@@ -3,7 +3,7 @@
        xsi:noNamespaceSchemaLocation="model.xsd">
   <!-- Paradox uses Basic's settings with typed recurrence across ticks. -->
   <architecture>
-    <ramifiedOrders>false</ramifiedOrders>
+    <ramsifiedOrders>false</ramsifiedOrders>
     <collapseEveryOrder>yes</collapseEveryOrder>
     <inputIntensity>1</inputIntensity><sceneShape>8 8 8</sceneShape>
     <bindingDepth>3</bindingDepth><conceptLayers>3</conceptLayers>

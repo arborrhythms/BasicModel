@@ -15,7 +15,7 @@ concepts. Symbols and concepts beyond that are first-order, and so on". An order
 with each Sigma passed and nowhere else ("Use the term epistemic level, not
 order (which increases only with sigma)"). One Pi or one Sigma is an
 epistemic level, and every order has two.
-The ladder is not strictly ramified at the kind: a kind
+The ladder is not strictly ramsified at the kind: a kind
 collects things from every epistemic level below its own, not only from the
 one beneath it, and from none at or above its own. `green things` "must
 collect elements from all orders, because both Felix and cats may be green.

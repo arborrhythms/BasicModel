@@ -5,13 +5,13 @@ import torch
 from OrderPolicy import validate_dependency
 
 
-def inventory(monkeypatch, ramified):
+def inventory(monkeypatch, ramsified):
     from util import TheXMLConfig
     from test_item14_unit_delay import _two_orders
     # _cs constructs its own configuration, so scope the key on lookup.
     get = TheXMLConfig.get
     monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **kw:
-                        ramified if key == 'architecture.ramifiedOrders' else get(key, *a, **kw))
+                        ramsified if key == 'architecture.ramsifiedOrders' else get(key, *a, **kw))
     return _two_orders(monkeypatch)
 
 
@@ -21,8 +21,8 @@ def test_defining_a_kind_reads_lower_rows_in_both_modes(monkeypatch, strict):
     target, source = rows['gained'], rows['x']
     owner.add_concept_edge(target, source)
     assert (target, source) in store._index
-    assert not validate_dependency(1, 0, ramified=strict)
-    assert store.ramified_orders == strict
+    assert not validate_dependency(1, 0, ramsified=strict)
+    assert store.ramsified_orders == strict
 
 
 def test_peer_admission_previous_tick_and_revalidation(monkeypatch):
@@ -44,6 +44,6 @@ def test_peer_admission_previous_tick_and_revalidation(monkeypatch):
     old = strict.stated.clone()
     with pytest.raises(ValueError, match='lower epistemic'):
         owner.add_concept_edge(rows['gained'], rows['before'])
-    with pytest.raises(ValueError, match='ramified'):
+    with pytest.raises(ValueError, match='ramsified'):
         strict.load_orders_state(saved)
     assert torch.equal(strict.stated, old)

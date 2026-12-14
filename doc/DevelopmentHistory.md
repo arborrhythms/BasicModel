@@ -8518,7 +8518,7 @@ generation is expected at this stage and is recorded, not tuned away.
    every row of the Pi, with one concept for each row and both matrices
    thinned; `interpret` makes the meta concept and a blank object; the
    vertical spread, up by fan and down by share; orders that are not
-   strictly ramified; and thought reading the Sigma and the Pi
+   strictly ramsified; and thought reading the Sigma and the Pi
    (`parts`, `wholes`). **Amended 2026-11-17 (§19.22):** the vertical
    spread is what `intuit` runs, with expect's map, when the grammar
    calls it. Open there, with Claude's answer and a proposal to measure

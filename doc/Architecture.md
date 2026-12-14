@@ -2275,7 +2275,7 @@ basic level, is the basic percepts and the first concepts; the symbols over
 those concepts and the concepts over those symbols are first order, and so
 on. An order is a Pi and then a Sigma, and the count rises
 with each Sigma passed. The orders are not strictly
-ramified at the kind: a kind collects from every epistemic level below its
+ramsified at the kind: a kind collects from every epistemic level below its
 own. A concept present at several orders is a conceptual ladder, each order
 a rung, and two concepts of one order that read each other, a word and its
 object among them, each read the other at a raised rung. Between conceptual orders only activation passes: a pull within

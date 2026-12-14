@@ -14958,7 +14958,7 @@ class ConceptualSpace(Space):
         if self._order0_inventory_row(r):
             raise ValueError('an order-zero concept reads basic percepts in the order-zero Sigma, '
                              'not the concept store')
-        if int(col) == r and _concept_alloc_of(self).layer(0).ramified_orders:
+        if int(col) == r and _concept_alloc_of(self).layer(0).ramsified_orders:
             raise ValueError('self-edge: a concept cannot be its own part')
         things = ((None,) if int(col) == int(self.nVectors)
                   else self.things_reading(r, int(col)))
@@ -14988,7 +14988,7 @@ class ConceptualSpace(Space):
         r = int(row)
         if thing is not None:
             store = _concept_alloc_of(self).layer(0)
-            if thing[0] == 'sym' and not store.ramified_orders and store._delayed_columns:
+            if thing[0] == 'sym' and not store.ramsified_orders and store._delayed_columns:
                 source = store.column_row(store.column_of_thing(thing))
                 if source is not None and self._row_order(source) >= self._row_order(r):
                     thing = ('delayed', source)
@@ -15012,7 +15012,7 @@ class ConceptualSpace(Space):
         store = _concept_alloc_of(self).layer(0)
         if thing[0] == 'delayed':
             from OrderPolicy import validate_dependency
-            validate_dependency(order, self._row_order(thing[1]), ramified=store.ramified_orders)
+            validate_dependency(order, self._row_order(thing[1]), ramsified=store.ramsified_orders)
             return
         orders = set()
         # Each row the symbol's Pi reads, its own first: a row's order is
@@ -15044,7 +15044,7 @@ class ConceptualSpace(Space):
             # Every row's symbol is its own: a ladder's rung and a tied
             # concept are read by theirs, as a named concept is.
             return (('sym', source),) if store.symbol_table.is_made(source) else ()
-        if store.__dict__.get('_delayed_columns') and not store.ramified_orders:
+        if store.__dict__.get('_delayed_columns') and not store.ramsified_orders:
             return (('delayed', source),)
         return ()
 
@@ -15191,7 +15191,7 @@ class ConceptualSpace(Space):
         held = self.__dict__.get('_percept_delay_on')
         if held is None:
             held = (bool(TheXMLConfig.get('architecture.perceptDelay', default=False))
-                    or not bool(TheXMLConfig.get('architecture.ramifiedOrders', default=True)))
+                    or not bool(TheXMLConfig.get('architecture.ramsifiedOrders', default=True)))
             object.__setattr__(self, '_percept_delay_on', held)
         return held
 

@@ -119,12 +119,12 @@ class RootExecutor:
     They target seated kinds. Lower members read the frozen input, while
     recurrent members read only the previous tick.
     """
-    def __init__(self, kernels, *, ramified_orders=None, rule_ids=None):
+    def __init__(self, kernels, *, ramsified_orders=None, rule_ids=None):
         from Language import illegal_operator_cost, round_cost
         from OrderContract import rule_id
-        from OrderPolicy import ramified
+        from OrderPolicy import ramsified
 
-        self.ramified = ramified() if ramified_orders is None else bool(ramified_orders)
+        self.ramsified = ramsified() if ramsified_orders is None else bool(ramsified_orders)
         self.round_cost = round_cost()
         self.illegal_cost = illegal_operator_cost()
         self.table = tuple(kernels)
@@ -184,7 +184,7 @@ class RootExecutor:
             permitted = ((orders > 0) & (rows >= 0) & (rows < field.effective_base)
                          & (source < field.effective_base) & (ranks < ends.shape[1]))
             recurrent = (ranks >= orders).gather(1, index)
-            if self.ramified:
+            if self.ramsified:
                 permitted = permitted & (ranks < orders)
             invalid = invalid | (source < -1) | ((source >= 0) & ~permitted)
         # Never commit a partial update under an invalid root. A pending

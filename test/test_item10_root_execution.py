@@ -119,8 +119,8 @@ def test_recurrence_reads_previous_and_publishes_once_per_tick():
     prior = torch.zeros_like(source)
     prior[0, 1] = source[0, 0]
     field = CognitiveState.from_open(source, previous=prior)
-    strict = RootExecutor([], ramified_orders=True)
-    open_ = RootExecutor([], ramified_orders=False)
+    strict = RootExecutor([], ramsified_orders=True)
+    open_ = RootExecutor([], ramsified_orders=False)
     refused = strict(field, tree, dependencies=delayed, ticks=2)
     assert refused.failed[0].tolist() == [True, True, False, False]
     assert (refused.costs[0, :2] == strict.illegal_cost).all()

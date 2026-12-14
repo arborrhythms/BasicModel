@@ -3053,7 +3053,7 @@ Claude's reading in 1.8 §68.8.
     at the open pass, and again at the conversion of 1.8 §55, so that
     `InterpretLayer.preferred_objects` reads what the sentence's words
     primed (*default*).
-26. *Not strictly ramified* (Alec). A symbol of order $k$ reads the
+26. *Not strictly ramsified* (Alec). A symbol of order $k$ reads the
     concepts of every order below $k$: "the field of a second order
     symbol is both zero and first order concepts". A meta concept is one
     order above the higher of its word and its object (Alec: "The order
@@ -3267,7 +3267,7 @@ Codex text of §19.8 names them all.
 - The three defaults of §19.10, rule 18, and the 12 frozen thought
   predicates as §19.9 has them.
 - Rules 23 to 27: the vertical spread, up by fan and down by share, one
-  pass, not strictly ramified (§19.11).
+  pass, not strictly ramsified (§19.11).
 - Rule 28: thought reads the Sigma and the Pi (§19.12).
 
 *Amended in place by this pass.* Rule 15's "No penalty is put on the
@@ -4282,7 +4282,7 @@ old classes are not edited.
     of the read, before comprehension takes its leaves' objects (1.8
     §68.26), so that `InterpretLayer.preferred_objects` reads what the
     sentence's words primed.
-26. *Not strictly ramified* (Alec). A symbol of order $k$ reads the
+26. *Not strictly ramsified* (Alec). A symbol of order $k$ reads the
     concepts of every order below $k$: "the field of a second order
     symbol is both zero and first order concepts". A meta concept is one
     order above the higher of its word and its object and reaches both in
@@ -4555,7 +4555,7 @@ worktree `basicmodel-docs`).
 | --- | --- | --- |
 | `doc/Architecture.md` | the one structure, Pi, Not, Sigma, at every order; MTM nominates rows, one concept for each row, both thinned; the vertical spread; a section "Biological plausibility": the two lanes and the Not entries beside the retina's two channels and inhibition carried by its own cells, the local rule of excess and omission, and what is not plausible, inverses and backpropagation | rules 20 to 29; §19.17, §19.20; 1.8 §68.30 |
 | `doc/Philosophy.md` | Shamatha Speech as speech with the Not entries left out, with Augustine and the three natures; perceptual absence and no conceptual negation, with "Absence is inferred, never perceived" telling the omission from the statement of an absence; "What an animal lacks": recursion, which symbols enable, and one order for the majority mammalian brain; negative patterning and conditioned inhibition as reasoning over absence; the references of §19.17 and §19.19, checked again | §19.15, §19.17, §19.19, §19.20 |
-| `doc/Orders.md` | not strictly ramified; the meta concept one order above the higher of its word and object; the blank object and its zero vector | rules 20 and 26 |
+| `doc/Orders.md` | not strictly ramsified; the meta concept one order above the higher of its word and object; the blank object and its zero vector | rules 20 and 26 |
 | `doc/Logic.md` | and, or and not in the layers; the product logic on graded readings beside the grammar's least and greatest | §19.13, §19.15 |
 | `doc/Reasoning.md`, `doc/QueryContracts.md` | `parts` and `wholes` read the structure, Not entries told apart | rule 28 |
 | `doc/Mereology.md`, `doc/Spaces.md` | a percept's code obeys the mereology; combination by the Pi on the gaps; place and time read unsigned | rules 5, 7 and 13 |
@@ -10908,7 +10908,7 @@ chooses from. The old classes are not edited.
     leaves' objects (1.8 §68.26), so that
     `InterpretLayer.preferred_objects` reads what the sentence's
     words primed.
-26. *Not strictly ramified* (Alec). A symbol of order $k$ reads the
+26. *Not strictly ramsified* (Alec). A symbol of order $k$ reads the
     concepts of every order below $k$. A meta concept is one order
     above the higher of its word and its object and reaches both in
     one step, with no symbol between. *Mine:* it holds for every
@@ -13307,7 +13307,7 @@ Round 5 of item 1.7. Rules 23 to 28, 30 and 31 of §21. Certificates
    learns with exact concepts, and if a row started on every concept
    does not learn, start each row on a few and say so.
    IntuitionLayer's weights of stored rules are not this round's.
-2. Not strictly ramified (rule 26): a symbol reads the concepts of
+2. Not strictly ramsified (rule 26): a symbol reads the concepts of
    every lower order, where a membership is admitted only between
    adjacent orders today (class_member; the row of §19.21's table).
 3. The spread reaches the first layer, and the way back reads what
@@ -21541,7 +21541,7 @@ Alec (§19.106): "Take an opportunity to doc my clarifications in the MD's, plea
 
 - `test/test_doc_links.py` and `test/test_document_covers.py`: 75 passed (the writer's run).
 - *Corrected by Claude, two places.* The writer had a concept of order one read "the basic percepts and the symbols" (`Architecture.md`, "Room"; `Orders.md`), from §19.102's reading, which §19.106 withdrew: a basic percept is an occurrence, and a kind reads symbols. Both now say so, and keep his sentence on the room ("order 1 is n/2 (with taper) connected to 3n/2, since it connects to both lower rows") without a gloss of which rows the two are. *A small point left with Alec:* what the 3n/2 counts, now that a kind above order zero reads symbols alone. And `Architecture.md`'s "a symbol produced by thought uses its symbol-row address" now says that a symbol has no address.
-- *The writer's own readings, checked and kept:* that the orders are not strictly ramified at the kind (rule 26 said it of a symbol; with rule 72 a symbol lies in one order and it is the kind that collects across them); that likeness of codes pairs nothing except through a row's cone; that counting is the first song.
+- *The writer's own readings, checked and kept:* that the orders are not strictly ramsified at the kind (rule 26 said it of a symbol; with rule 72 a symbol lies in one order and it is the kind that collects across them); that likeness of codes pairs nothing except through a row's cone; that counting is the first song.
 - *Left by the writer, and why it stands:* `Params.md`'s rows for the keys of the expectation map and the table of who owns each cost in `GradientFlow.md`, which describe the source and follow round 5; entries of `FutureWork.md` dated before 2026-11-18; Alec's sentence of 2026-10-22 on a single conceptual space, kept beside his of 2026-11-20 that each order's concepts have their own geometry (*a second small point for him: whether the second withdraws the first*).
 
 ### 23.T.1 Every learned reader's temporal inputs, and their form: a census (2026-11-20)

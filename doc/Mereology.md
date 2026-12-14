@@ -480,7 +480,7 @@ content: a definition between concepts ("balloons are rubber") is an edge of
 the Sigma taught from its `LTM1` part row (`DefinitionFold`), and kept under
 the penalty that thins every entry no cost supports. Above order 0 a kind
 collects from every epistemic level below its own, so orders are not
-strictly ramified, while a symbol's cone lies in the conceptual space of one
+strictly ramsified, while a symbol's cone lies in the conceptual space of one
 order. The order rises only at a Sigma, made implicitly or nominated by MTM,
 never by the number of constituents.
 

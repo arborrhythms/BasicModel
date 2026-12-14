@@ -223,7 +223,7 @@ The five education models share the same grammar, dimensions, data and training 
 also keeps both lanes and sets `conceptLayers=1`, leaving only order zero.
 `Basho.xml` uses Basic's evidence policy and sets `eventLevelSpeech=true`.
 [Paradox](../data/Paradox.xml) inherits Basic’s settings except for
-`architecture.ramifiedOrders=false`. A positive-order concept can read
+`architecture.ramsifiedOrders=false`. A positive-order concept can read
 its own activation from the previous tick. This keeps the dependency
 out of the current tick.
 A generic sentence can use abstractions during thought. Its final conceptual

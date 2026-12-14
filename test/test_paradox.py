@@ -11,9 +11,9 @@ def test_paradox_changes_only_ramification():
     from util import XMLConfig
     basic, paradox = (XMLConfig(path=DATA / name, defaults_path=DATA / 'model.xml')
                       for name in ('Basic.xml', 'Paradox.xml'))
-    assert basic.get('architecture.ramifiedOrders') is True
-    assert paradox.get('architecture.ramifiedOrders') is False
-    paradox.set('architecture.ramifiedOrders', True)
+    assert basic.get('architecture.ramsifiedOrders') is True
+    assert paradox.get('architecture.ramsifiedOrders') is False
+    paradox.set('architecture.ramsifiedOrders', True)
     assert basic.data == paradox.data
 
 
