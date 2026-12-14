@@ -2815,6 +2815,11 @@ class BaseModel(Mereology, nn.Module):
         """Apply one shared placement step after the successful training step."""
         from ConceptPlacement import apply_moves
         owner = self._concept_owner()
+        if getattr(self, '_motor_practice', ()) and not getattr(owner, '_online_learning_frozen', False):
+            from MotorReference import reinforce
+            for contexts, targets in self._motor_practice:
+                reinforce(self.motor_network.reference_counts, contexts, targets)
+        self._motor_practice = []
         pairs = getattr(self, '_paired_openings', ())
         if pairs and not getattr(owner, '_online_learning_frozen', False):
             from IntuitionField import learn_pairs
@@ -2948,7 +2953,8 @@ class BaseModel(Mereology, nn.Module):
         from GradientProjection import backward
         scale = 1. if amp_scaler is None else amp_scaler.get_scale()
         backward(self, costs, optimizer, drawn, scale=scale)
-        if getattr(getattr(getattr(self, 'inputSpace', None), 'data', None), 'has_supervised_outputs', False):
+        if (getattr(self, '_explicit_past_answer_questions', False) or
+                getattr(getattr(getattr(self, 'inputSpace', None), 'data', None), 'has_supervised_outputs', False)):
             # A motor inverse scales gradients reciprocally with the input
             # weights. Keep an early answer from replacing the entire
             # receptive field with its own few spelling columns.
@@ -7901,8 +7907,9 @@ class BasicModel(BaseModel):
         # an already live caller history), including when ingestion fails.
         absent = object()
         recalled = {name: self.__dict__.get(name, absent) for name in
-                    ('_what_recall_sentence_history', '_what_recall_batch_size')}
+                    ('_what_recall_sentence_history', '_what_recall_batch_size', '_percept_delay_rows')}
         self._what_recall_sentence_history = {}
+        self._percept_delay_rows = {}
         self._what_recall_batch_size = None
         from Memory import MediumTermMemory
         import weakref
@@ -10593,7 +10600,7 @@ class BasicModel(BaseModel):
             return
         old = self.__dict__.get('_what_recall_batch_size')
         histories = [self.__dict__.get(name, {}) for name in
-                     ('_what_recall_sentence_history',)]
+                     ('_what_recall_sentence_history', '_percept_delay_rows')]
         occupied = any(any(row for row in history.values()) for history in histories)
         if occupied and (old != batch or any(
                 b < 0 or b >= batch for history in histories for b, row in history.items() if row)):
@@ -15712,6 +15719,7 @@ class BasicModel(BaseModel):
         self._sentence_reader_updates = 0
         self._single_sentence_steps = 0
         self._single_backward_calls = 0
+        self._motor_practice = []
         self._single_sentence_objectives = None
         self._open_sentence_slot = None
         self._sentence_reconstruction = self._sentence_ends and self.reconstruct_in_loop
@@ -16907,7 +16915,7 @@ class BasicModel(BaseModel):
 
     def _clear_recall_history(self, rows=None):
         rows = None if rows is None else tuple(rows)
-        for name in ('_what_recall_sentence_history',):
+        for name in ('_what_recall_sentence_history', '_percept_delay_rows'):
             history = self.__dict__.get(name)
             if history is None:
                 continue
@@ -16917,7 +16925,7 @@ class BasicModel(BaseModel):
                 for b in rows:
                     history.pop(int(b), None)
         if not any(self.__dict__.get(name) for name in
-                   ('_what_recall_sentence_history',)):
+                   ('_what_recall_sentence_history', '_percept_delay_rows')):
             self._what_recall_batch_size = None
 
     def dispatch_per_row_reset(self, hard_eos):
@@ -16983,7 +16991,7 @@ class BasicModel(BaseModel):
                 "_last_answer_target",
                 "_what_pending", "_what_policy_records", "_what_root_symbols",
                 "_what_episode_steps", "_what_referents", "_what_recall_sentence_history",
-                "_scalar_present", "_realized_steps_epoch",
+                "_scalar_present", "_realized_steps_epoch", "_percept_delay_rows",
             ):
                 self.__dict__.pop(_scratch_key, None)
             for _tensor_key in (
@@ -23124,7 +23132,7 @@ class BasicModel(BaseModel):
                     looks._answer_charge = (parts[:, 2] if path.construction is not None
                                             and getattr(self, '_sentence_answer_questions', None) else None)
                     looks._answer_construction = path.construction
-                    if looks._answer_charge is not None and self.languageSpace.learned_legality:
+                    if looks._answer_charge is not None and (self.languageSpace.learned_legality or looks.motor_reference is not None):
                         emission = looks.emission_loss()
                         if emission is not None:
                             path.registry.add('output.emission', emission, category='output',
@@ -23292,6 +23300,14 @@ class BasicModel(BaseModel):
                         self._pending_direct_remembers = tuple(
                             t.detach() for t in remembered[:REM_VALID + 1])
                 chosen = self._commit_sentence(chosen, sid, present, observation)
+                # A silent or unfinished parse can still have observed a
+                # percept. Advance its address only at a committed boundary.
+                ref = getattr(looks, 'motor_reference', None)
+                if ref is not None:
+                    history = self.__dict__.setdefault('_percept_delay_rows', {})
+                    for b, (live, row) in enumerate(zip(present.tolist(), ref.addresses[:, 2].tolist())):
+                        if live:
+                            history.setdefault(b, collections.deque(maxlen=64)).append(row)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:
                     loss, observed = opening_cost

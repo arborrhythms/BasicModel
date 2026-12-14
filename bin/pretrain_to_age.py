@@ -184,6 +184,14 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
                 attempt = attempts.get(name, 0) + 1
                 guided = guide_recall(model, optimizer, attempt)
                 report.setdefault('recall_practice', []).append(dict(attempt=attempt, skills=guided))
+            if name == echo:
+                # Register the lesson's vocabulary as native percepts before
+                # distinguishing their places in the three-word presentations.
+                # No isolated answer is scored or supplied during this pass.
+                from Assessment import present_context
+                for word in dict.fromkeys(w for case in lessons[name] for w in case.text.split()):
+                    present_context(model, (word,))
+                    model.dispatch_per_row_reset([True])
             if review:
                 rehearse(model, lessons, name, optimizer)
             else:

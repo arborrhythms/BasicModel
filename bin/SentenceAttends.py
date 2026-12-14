@@ -623,6 +623,7 @@ class Attends:
         # This path's kept field (the unit delay): look zero, and at the
         # last look what was one step back, observed and primed.
         self.opening_primed = self.opening_before = None
+        self.motor_reference = None
         self.supplied = getattr(model, '_attention_supplied_reading', None)
         # What the looks read and carry between steps (see begin).
         self._walk_state = None
@@ -934,11 +935,19 @@ class Attends:
                 bind_slots=s.bind_slots if tail_active else 0,
             )
 
+        # The unit delay inside a look advances on each fixation. Motor
+        # recall needs the observation that preceded this entire sentence.
+        if getattr(self, 'opening_before', None) is not None and cog.previous is not None:
+            prior = self.opening_before
+            cog = cog._replace(previous=torch.nn.functional.pad(
+                prior, (0, 0, 0, cog.previous.shape[1] - prior.shape[1])))
         # The motor network reads exactly the live state and the shared
         # encoding. Only the canvas placement uses the cursor and grid.
+        reference = getattr(self, 'motor_reference', None)
         stroke = s.motor_network.stroke(
             owner, cog, encoded=encoded, count=painted[3], capacity=painted[0].shape[1],
             acting=acting, text_grid=s.motor_text_grid,
+            **({} if reference is None else dict(reference=reference)),
         )
         return paint_canvas(painted, stroke)
 
@@ -1604,6 +1613,8 @@ class Attends:
         eligible = live & torch.isfinite(emit) & torch.isfinite(stop) & (action >= 0)
         answers = [self.model.inputSpace.data.what(q) for q in self.model._sentence_answer_questions]
         values = [a.what if a.available else None for a in answers]
+        if getattr(self, 'motor_reference', None) is not None:
+            self.motor_reference.credit(self.model, values, self.present)
         # One unbroken lexical unit has a single motor place. Longer
         # answers retain prefix scoring for the number of strokes.
         silent = action.new_tensor([isinstance(v, str) and not v for v in values], dtype=torch.bool)
@@ -1840,6 +1851,9 @@ class Attends:
                 or (hasattr(lang, 'enabled_tree_operators') and 'act' in lang.enabled_tree_operators())
             )
         )
+        if has_act and model.motor_network is not None:
+            from MotorReference import prepare
+            self.motor_reference = prepare(model, B, own.device, state.spans)
         from SentenceField import inventory
         def located(field, index=None):
             return at_rows(inventory(owner, field), field, V, B, index, detach=not (has_field_ops or has_act))
@@ -2119,8 +2133,11 @@ class Attends:
         if record is not None:
             rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
             encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
+        scores = attention.scores
+        if self.motor_reference is not None and buffer.painted is not None:
+            scores = self.motor_reference.menu(scores, chooser, language.TREE_OPERATORS.index('act'), buffer.painted[3])
         rounds, operator, rows, rule, push, tree = rounds.choose(
-            chooser, attention.scores, left, rules=rules,
+            chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec)
         return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse'], encoded
