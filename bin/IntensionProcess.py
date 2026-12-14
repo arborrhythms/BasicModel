@@ -46,7 +46,8 @@ def present_stm_root(owner, stm, current, *, quantize_unidentified=True):
 
     V, B = current.shape[1], current.shape[0]
     rows = torch.arange(V, device=current.device)
-    root = STMChunks.root(stm).clamp_min(0)
+    head = STMChunks.root(stm)
+    root = head.clamp_min(0)
     batch = torch.arange(len(root), device=root.device)
     point = stm[STMChunks.BUFFER][batch, root]
     order = STMChunks.orders(stm)[batch, root]
@@ -62,6 +63,15 @@ def present_stm_root(owner, stm, current, *, quantize_unidentified=True):
     named = located[..., None] * evidence
     if not quantize_unidentified:
         return named.unsqueeze(2).to(current)
+    # A deposited, unnamed point has no seat from which to derive
+    # a grammatical type. A soft read can still compare its native
+    # content against the basic inventory. Never assign a syntax order
+    # to a missing root, a dangling application or an unresolved rule.
+    bare = ((head >= 0) & (address < 0) & (stm[STMChunks.NAMED][batch, root] == 0)
+            & (stm[STMChunks.CHILDREN][batch, root] < 0).all(-1)
+            & (stm[STMChunks.OPERATOR][batch, root] < 0)
+            & (stm[STMChunks.RULE][batch, root] < 0))
+    order = torch.where(bare, 0, order)
     codes = owner.similarity_codebook.lookup_rows(rows).to(point)
     poles = [match(point[None], codes[:, None], codebook=owner.similarity_codebook, lane=lane)[0] for lane in (0, 1)]
     orders = torch.bucketize(rows, rows.new_tensor(owner._order_caps()).cumsum(0), right=True)

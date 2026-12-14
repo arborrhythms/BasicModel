@@ -15790,6 +15790,9 @@ class BasicModel(BaseModel):
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
                 keep(self, training=call['train'])
+                if call['train'] and getattr(self.inputSpace.data, 'has_supervised_outputs', False):
+                    from GroundedSequence import consolidate_naming
+                    consolidate_naming(self)
             return result
 
     def _batch_objective(self, loss_out, loss_in):
