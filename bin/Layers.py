@@ -11630,7 +11630,8 @@ class ConceptAllocator:
         self.singleton_members = {}     # shared side and seat -> member, token, snapshot
         self.singleton_rows = {}        # evidence endpoints, including a minted member's origin
         self.retired = set()
-        self.identity = {}               # cid -> (part, whole) 1:1 ties
+        from ReferentCodes import ReferentCodes
+        self.identity = ReferentCodes()  # cid -> (part, whole) and its terminal reference
         self.relate_idx = {}             # (part, whole) / ("raise", fs) -> cid
         self.word_forms = {}             # surface -> set of persistent concept ids
         self.operator_concepts = {}

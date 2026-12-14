@@ -784,8 +784,14 @@ class ThoughtConceptualCapability:
             raise ValueError('thought equality capability returned an invalid score')
         return value
 
-    def boundary_whole(self, left, right):
+    def boundary_whole(self, left, right, *, references=None):
         space = object.__getattribute__(self, '_ThoughtConceptualCapability__space')
+        if references is not None:
+            from CodeProjection import boundary_witnesses
+            a, b = (concept_reference(ref)[1] for ref in references)
+            answer = boundary_witnesses(space, a, b, left)
+            if answer is not None:
+                return answer
         return space.boundary_whole(left, right)
 
     def raw_space(self):

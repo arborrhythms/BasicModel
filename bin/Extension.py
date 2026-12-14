@@ -77,7 +77,8 @@ MEREOLOGICAL = frozenset(('part', 'whole', *DERIVED_RELATIONS))
 
 def project_reference(owner, reference, rows, *, downward):
     """Read one input's constituent or containing witnesses on the shared inventory."""
-    from FieldProjection import close, project_parts, seated_names
+    from FieldProjection import seated_names
+    from CodeProjection import upper, lower
     addresses = reference.ids.new_tensor(rows)
     seats, _ = seated_names(owner._concept_allocator, owner.similarity_codebook.W.shape[0], addresses)
     names = seats[addresses]
@@ -85,9 +86,9 @@ def project_reference(owner, reference, rows, *, downward):
     native = owner._concept_allocator.layer(0).concept_rows(names)
     seed = reference.aligned(names) * (native == addresses)[:, None]
     if downward:
-        projected = project_parts(owner, seed[:, None, None], addresses)
+        projected = lower(owner, rows, seed[:, None, None])
     else:
-        projected = close(owner, rows, seed[:, None, None], geometric=True)
+        projected = upper(owner, rows, seed[:, None, None], geometric=True)
     ids, inverse = names.unique(sorted=True, return_inverse=True)
     evidence = seed.new_zeros(len(ids), 2).scatter_reduce(
         0, inverse[:, None].expand_as(seed), projected[:, 0, 0], 'amax', include_self=False)
@@ -155,12 +156,17 @@ def boundary_witnesses(owner, left, right):
     return ConceptSet(ids, torch.stack(lanes, -1))
 
 
-def _profile_identity(owner, lhs, rhs, candidate, reference, *, upward=False):
+def _profile_identity(owner, lhs, rhs, candidate, reference, *, upward=False, resolved=False):
     """Compare projected part (``upward=False``) or containing whole profiles."""
     native = owner._concept_allocator.layer(0).concept_rows(lhs.ids)
     threshold = owner._order_caps()[0]
     higher = native >= threshold
     def constituents(projected, operand):
+        # Referential comparisons include the resolved target itself.
+        # Suppressing the original seat on one side would distinguish an
+        # alias from its own higher-order referent.
+        if resolved:
+            return projected.values
         self_seat = operand.aligned(projected.ids).ne(0).any(-1)
         if not upward:
             self_seat = higher & self_seat
@@ -168,43 +174,21 @@ def _profile_identity(owner, lhs, rhs, candidate, reference, *, upward=False):
     left = constituents(lhs, candidate)
     right = constituents(rhs, reference)
     # A differing represented witness is a counterexample; unread profiles withhold.
-    opposition = (left - right).abs().amax().clamp(0., 1.) if len(left) else lhs.values.new_zeros(())
-    known = left.ne(0).any() & right.ne(0).any()
-    poles = torch.stack((1. - opposition, opposition)) * known
+    from CodeMereology import identity
+    poles = identity(left, right)
     ids = torch.cat((candidate.ids, reference.ids)).unique(sorted=True)
     strength = torch.maximum(candidate.aligned(ids), reference.aligned(ids)).amax(-1, keepdim=True)
     return ConceptSet(ids, strength * poles)
 
 
-def _referent_profile(owner, start_set, rows, max_depth=8):
-    """Resolve an identity set's referent through symbolic/LTM links (Eq. 3.14)."""
-    current = start_set
-    visited = set()
-    for _ in range(max_depth):
-        ids_list = [int(cid) for cid in current.ids[current.values.ne(0).any(-1)].tolist()]
-        if not ids_list or tuple(ids_list) in visited:
-            break
-        visited.add(tuple(ids_list))
-        next_ids = []
-        changed = False
-        for cid in ids_list:
-            pair = owner.symbol_identity(cid) if hasattr(owner, 'symbol_identity') else None
-            if pair is not None:
-                target = pair[0] if isinstance(pair[0], int) else (pair[1] if isinstance(pair[1], int) else cid)
-                if target != cid:
-                    changed = True
-                next_ids.append(target)
-                continue
-            next_ids.append(cid)
-        if not changed:
-            break
-        resolved = current.ids.new_tensor(next_ids)
-        unique_ids, inverse = resolved.unique(sorted=True, return_inverse=True)
-        active_vals = current.aligned(current.ids.new_tensor(ids_list))
-        vals = current.values.new_zeros(len(unique_ids), 2).scatter_reduce(
-            0, inverse[:, None].expand_as(active_vals), active_vals, 'amax', include_self=False)
-        current = ConceptSet(unique_ids, vals)
-    return project_reference(owner, current, rows, downward=True)
+def _referent_profile(owner, start_set, rows):
+    """Gather resolved referents and union aliases once per evidence lane."""
+    terminals = owner._concept_allocator.identity.resolve(start_set.ids)
+    ids, inverse = terminals.unique(sorted=True, return_inverse=True)
+    evidence = start_set.values.masked_fill((terminals < 0)[:, None], 0.)
+    values = evidence.new_zeros(len(ids), 2).scatter_reduce(
+        0, inverse[:, None].expand_as(evidence), evidence, 'amax', include_self=False)
+    return project_reference(owner, ConceptSet(ids, values), rows, downward=True)
 
 
 def restrict(owner, candidate, reference, operation):
@@ -233,6 +217,10 @@ def restrict(owner, candidate, reference, operation):
     rows = inventory(owner)
     if not rows:
         return candidate.withheld()
+    if operation == 'referentialIdentity':
+        ref_lhs = _referent_profile(owner, candidate, rows)
+        ref_rhs = _referent_profile(owner, reference, rows)
+        return _profile_identity(owner, ref_lhs, ref_rhs, candidate, reference, resolved=True)
     downward = operation not in ('whole', 'underlap', 'externalIdentity')
     rhs = project_reference(owner, reference, rows, downward=downward)
     if operation in ('part', 'whole'):
@@ -243,21 +231,14 @@ def restrict(owner, candidate, reference, operation):
         return _profile_identity(owner, lhs, rhs, candidate, reference, upward=False)
     if operation == 'externalIdentity':
         return _profile_identity(owner, lhs, rhs, candidate, reference, upward=True)
-    if operation == 'referentialIdentity':
-        ref_lhs = _referent_profile(owner, candidate, rows)
-        ref_rhs = _referent_profile(owner, reference, rows)
-        return _profile_identity(owner, ref_lhs, ref_rhs, candidate, reference, upward=False)
     if operation == 'complement':
         # A relative difference is read on the basic constituents. Keeping
         # the enclosing whole itself would reintroduce every removed part.
         native = owner._concept_allocator.layer(0).concept_rows(lhs.ids)
         basic = (native >= 0) & (native < owner._order_caps()[0])
         x, y = lhs.values[basic], rhs.values[basic]
-        outside = (x[:, 0] > y[:, 0]).any()
-        retained = torch.maximum((y[:, 0] - x[:, 0]).clamp_min(0), torch.minimum(y[:, 0], x[:, 1]))
-        residual = torch.stack((retained,
-                                torch.maximum(y[:, 1], torch.minimum(y[:, 0], x[:, 0]))), -1)
-        return ConceptSet(lhs.ids[basic], torch.where(outside, 0., residual))
+        from CodeMereology import complement
+        return ConceptSet(lhs.ids[basic], complement(x, y))
     common = combine((lhs, rhs), 'intersection')
     if operation == 'connected':
         boundary = boundary_witnesses(owner, lhs, rhs)

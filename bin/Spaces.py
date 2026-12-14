@@ -17072,7 +17072,20 @@ class ConceptualSpace(Space):
             post_prev.copy_(post)
 
     def cs_reverse_presence(self, field, *, observed=None, inventory_rows=None):
-        return self._reverse_presence(field, observed, inventory_rows)
+        from CodeProjection import lower
+        if field.ndim != 4 or field.shape[-1] != 2:
+            raise ValueError('reverse requires [concept, batch, extent, 2]')
+        if observed is not None and observed.shape != field.shape:
+            raise ValueError('the observed field must match the requested field')
+        rows = self._field_inventory_rows() if inventory_rows is None else inventory_rows
+        if rows.ndim == 2:
+            return torch.cat([self.cs_reverse_presence(field[:, i:i+1],
+                observed=None if observed is None else observed[:, i:i+1],
+                inventory_rows=rows[:, i]) for i in range(field.shape[1])], 1)
+        from Meaning import require_sentence_tensor
+        require_sentence_tensor((rows < self.nVectors).all(),
+                                'concept row is outside the constructed inventory', IndexError)
+        return lower(self, rows, field, observed=observed, strongest=observed is None)
 
     def _reverse_presence(self, field, observed, inventory_rows, bound_store=None):
         """Select cases by pi against the field, or choose without a field.
@@ -17748,29 +17761,9 @@ class ConceptualSpace(Space):
         return out
 
     def _covers(self, a, b, _depth=8):
-        """True when concept ``a`` is in the transitive WHOLE-closure of
-        concept ``b`` (a covers b): walks b's sym whole links through the
-        relation records. Depth/cycle guarded; raw WS whole codes are
-        outside this walk (they subsume via the WS taxonomy, handled by
-        :meth:`prune_concept_links`)."""
-        alloc = _concept_alloc_of(self)
-        seen = set()
-        frontier = [int(b)]
-        for _ in range(int(_depth)):
-            nxt = []
-            for c in frontier:
-                if c in seen:
-                    continue
-                seen.add(c)
-                for w in alloc.refs(c, "whole"):
-                    if isinstance(w, tuple) and len(w) == 2 and w[0] == "sym":
-                        if int(w[1]) == int(a):
-                            return True
-                        nxt.append(int(w[1]))
-            if not nxt:
-                return False
-            frontier = nxt
-        return False
+        """Proper symbolic coverage within the bounded definition horizon."""
+        from CodeProjection import structural_profiles
+        return a != b and bool(structural_profiles(_concept_alloc_of(self), [a, b], _depth)[0, 1])
 
     def luminosity(self, *, basis=None):
         """Read the current truth layer without replaying or changing trust."""
@@ -17902,10 +17895,11 @@ class ConceptualSpace(Space):
         head = None
         with_cid = [(r, c, cid) for (r, c, cid) in inclusions
                     if cid is not None]
-        covers = {}
-        for (_r, _c, a) in with_cid:
-            covers[a] = {b for (_r2, _c2, b) in with_cid
-                         if b != a and self._covers(a, b)}
+        from CodeProjection import structural_profiles
+        names = [cid for _, _, cid in with_cid]
+        profiles = structural_profiles(_concept_alloc_of(self), names, 8).tolist() if names else ()
+        covers = {a: {b for b, present in zip(names, profile) if present and b != a}
+                  for a, profile in zip(names, profiles)}
         coverers = [(r, c, cid) for (r, c, cid) in with_cid if covers[cid]]
         if coverers:
             # MINIMAL = the TIGHTEST cover: the coverer at the BOTTOM of the

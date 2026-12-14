@@ -104,7 +104,7 @@ def test_structural_projection_without_graph_access(monkeypatch):
 
     def forbidden(*args, **kwargs):
         raise AssertionError('graph read during code query')
-    for module, name in ((StructureRead, '_graph'), (FieldProjection, 'close'),
+    for module, name in ((StructureRead, '_direct'), (FieldProjection, 'close'),
                          (FieldProjection, 'project_parts'), (Salience, 'reverse_lanes')):
         monkeypatch.setattr(module, name, forbidden)
     locations = torch.arange(10).view(1, 5, 2)

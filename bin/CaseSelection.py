@@ -189,40 +189,15 @@ def case_edges(store, device):
     return cached[2:]
 
 
-def case_membership(addresses, topology, weights, *, size, order_zero):
-    """Direct cases and all cases reached by reversing higher definitions.
-    Each entry reaches its child through its signed weight's sign
-    (:meth:`Layers.NotLayer.exchange`); a direct case is on the lane its
-    sign leans to (against below zero)."""
-    from Layers import NotLayer, weight_signs
-    (edges, parents, children), complete, depth = topology
-    count = len(addresses)
-    seat = addresses.new_full((size,), count)
-    seat.scatter_(0, addresses, torch.arange(count, device=addresses.device))
-    parent, child = seat[parents], seat[children]
-    # A symbol with even one absent member cannot be read at this binding.
-    missing = (~complete).int().scatter_reduce(0, edges, (child == count).int(), 'amax')
-    value = weights.detach()[edges]
-    live = (parent < count) & (child < count) & (missing[edges] == 0) & (value != 0)
-    active = torch.arange(len(edges), device=addresses.device)[live]
-    parent, child = parent.index_select(0, active), child.index_select(0, active)
-    degree = weight_signs(value.index_select(0, active))
-    negative = degree < 0
-    destinations = (parent * count + child) * 2 + negative
-    flat = weights.new_zeros(2 * count * count)
-    cases = flat.index_fill(0, destinations, 1.).reshape(count, count, 2)
-    identity = torch.eye(count, dtype=weights.dtype, device=addresses.device)
-    observed = torch.stack((identity, torch.zeros_like(identity)), -1)
-    # Each entry passes the two lanes through its weight's sign. Each reached
-    # child takes their maximum across incoming entries. The standing bias
-    # has no child.
-    target = child[:, None, None].expand(-1, count, 2)
-    higher = (addresses >= order_zero)[None, :, None]
-    for _ in range(min(count, 2 * depth + 1) if len(edges) else 0):
-        request = (observed * higher).index_select(1, parent).transpose(0, 1)
-        incoming = NotLayer.exchange(request, degree)
-        observed = observed.transpose(0, 1).scatter_reduce(0, target, incoming, 'amax').transpose(0, 1)
-    return cases, observed
+def case_membership(space, addresses, like):
+    """Read direct and inherited case codes in the same basis as generation."""
+    from CodeProjection import lower
+    eye = torch.eye(len(addresses), device=like.device, dtype=like.dtype)
+    requests = torch.stack((eye, torch.zeros_like(eye)), -1).unsqueeze(2)
+    rows = addresses.tolist()
+    direct = lower(space, rows, requests, direct=True)
+    inherited = lower(space, rows, requests)
+    return direct[:, :, 0].transpose(0, 1), inherited[:, :, 0].transpose(0, 1)
 
 
 def stage_case_bank(space, required_ids, *, limit):
@@ -246,7 +221,7 @@ def stage_case_bank(space, required_ids, *, limit):
     (edges, parents, children), _, depth = topology
     written = torch.zeros_like(edges, dtype=torch.bool) if store.values is None else store.values.detach()[edges] != 0
     packed = case_addresses(roots, parents, children, written, size=store.nOutput,
-                            limit=int(limit), rounds=min(int(limit) - 1, depth))
+                            limit=int(limit), rounds=min(int(limit) - 1, depth, len(space._order_caps()) - 1))
     addresses = packed[packed >= 0]
     if not len(addresses):
         return CaseBank(torch.full((1,), -1, device=basis.device, dtype=torch.long),
@@ -258,9 +233,7 @@ def stage_case_bank(space, required_ids, *, limit):
     identities = torch.where(identities != 0, identities, -1)
     codes = space.similarity_codebook.lookup_rows(addresses if batch is None else
         addresses[None].expand(batch,-1), streams=batch is not None).clone()
-    weights = basis.new_empty(0) if store.values is None else store.values.to(basis)
-    cases, observed = case_membership(addresses, topology, weights, size=store.nOutput,
-                                      order_zero=space._order_caps()[0])
+    cases, observed = case_membership(space, addresses, basis)
     required = required_ids.reshape(1, -1) if required_ids.ndim < 2 else required_ids.reshape(required_ids.shape[0], -1)
     eligible = ((identities[None, :, None] == required[:, None].to(identities.device))
                 & (identities[None, :, None] > 0)).any(-1)

@@ -1,12 +1,8 @@
-"""Thought reads the structure: the parts and the wholes of a concept, from
-the Sigma and the Pi themselves (the edges of :func:`ConceptSpread.structure`).
+"""Immediate parts and wholes from the concept store's direct membership codes.
 
-``parts(c)``: what c reads, each entry with its weight and the number by
-which its two lanes pass (``swap``: one as they are, minus one exchanged;
-the sign of the entry's weight, at every order). An entry on a symbol is given as the concepts the symbol holds
-(the symbols' Pi); an entry on a basic percept is given as itself.
-``wholes(c)``: the concepts that read a symbol holding c, each with the
-weight of that entry. A read moves nothing: no activation, weight or row.
+Keep Sigma positions, never snapshots of learned weights. A symbol's complete
+Pi membership supplies the constituent seats for its position. The basic
+Sigma already has percept seats as inputs. Neither path needs a spread graph.
 """
 from dataclasses import dataclass
 
@@ -28,30 +24,77 @@ def threshold():
     return float(TheXMLConfig.get('architecture.structureReadThreshold', default=1e-3))
 
 
-def _reference(owner, graph, node):
-    if node < graph.concepts:
-        cid = owner.concept_id_at_row(node)
-        return None if cid is None or int(cid) < 0 else ('sym', int(cid))
-    if graph.percept_start <= node < graph.part_start:
-        return ('percept', int(node - graph.percept_start))
-    return None
-
-
 def _words(owner, reference):
     definitions = getattr(owner, 'definitions', None)
-    if reference is None or reference[0] != 'sym' or definitions is None:
+    if reference[0] != 'sym' or definitions is None:
         return ()
     return tuple(int(word) for word in definitions.words(reference[1]))
 
 
-def _graph(owner):
-    from ConceptSpread import structure
-    with torch.no_grad():
-        return structure(owner)
+@dataclass(frozen=True)
+class _Rows:
+    """Compressed direct membership. A row holds (other seat, Sigma position)."""
+    offsets: torch.Tensor
+    other: torch.Tensor
+    positions: torch.Tensor
+
+    @classmethod
+    def pack(cls, size, row, other, positions):
+        order = row.argsort(stable=True)
+        offsets = torch.nn.functional.pad(row.bincount(minlength=size).cumsum(0), (1, 0))
+        return cls(offsets, other[order], positions[order])
+
+    def read(self, row, store):
+        start, stop = self.offsets[row:row + 2].tolist()
+        if start == stop:
+            return ()
+        weights = store.values
+        signed = weights.index_select(0, self.positions[start:stop].to(weights.device))
+        return zip(self.other[start:stop].tolist(), signed.tolist(), strict=True)
 
 
-def _charge(work):
-    return work is None or work.consume('expansion')
+def _direct(owner, row, *, upward):
+    store = owner._concept_allocator.layer(0)
+    if not store.nnz or not store._thing_columns:
+        return ()
+    size = int(owner.nVectors)
+    # The inventory replaces its address tensors on a change of Sigma
+    # selection, Pi membership, allocated rows, device or checkpoint.
+    topology = store.inventory_indices(size, store._device())
+    cached = store.__dict__.get('_direct_membership')
+    if cached is None or cached[0] is not topology[0]:
+        # Thought consumes named entries on the host. Pack once per topology,
+        # preserving Sigma order down and Pi column then Sigma order up.
+        entries, targets, columns, seats, complete = (t.cpu() for t in topology)
+        live = torch.nn.functional.pad(complete, (0, 1))[columns]
+        columns = columns[live]
+        members = seats[columns]
+        at, slot = (members >= 0).nonzero(as_tuple=True)
+        member = members[at, slot]
+        parent = targets[live][at]
+        position = entries[live][at]
+        down = _Rows.pack(size, parent, member, position)
+        by_symbol = columns[at].argsort(stable=True)
+        up = _Rows.pack(size, member[by_symbol], parent[by_symbol], position[by_symbol])
+        cached = store.__dict__['_direct_membership'] = topology[0], down, up
+    return cached[2 if upward else 1].read(row, store)
+
+
+def _entries(owner, reads, work, *, percept=False):
+    least, found = threshold(), {}
+    for seat, signed in reads:
+        if signed == 0 or abs(signed) < least:
+            continue
+        cid = seat if percept else owner.concept_id_at_row(seat)
+        if cid is None or int(cid) < 0:
+            continue
+        reference = ('percept' if percept else 'sym', int(cid))
+        if reference in found:
+            continue
+        if work is not None and not work.consume('expansion'):
+            break
+        found[reference] = Entry(reference, abs(signed), -1. if signed < 0 else 1., _words(owner, reference))
+    return list(found.values())
 
 
 @torch.no_grad()
@@ -60,26 +103,10 @@ def parts(owner, cid, *, work=None):
     row = owner._concept_row_of(int(cid))
     if row is None:
         return []
-    graph = _graph(owner)
-    least, found = threshold(), {}
-    reads = (graph.parent == int(row)).nonzero().flatten().tolist()
-    for e in reads:
-        weight, swap = float(graph.weight[e]), float(graph.swap[e])
-        if weight == 0 or weight < least:
-            continue
-        child = int(graph.child[e])
-        if graph.concepts <= child < graph.percept_start:
-            held = graph.child[graph.parent == child].tolist()
-        else:
-            held = [child]
-        for node in held:
-            reference = _reference(owner, graph, int(node))
-            if reference is None or reference in found:
-                continue
-            if not _charge(work):
-                return list(found.values())
-            found[reference] = Entry(reference, weight, swap, _words(owner, reference))
-    return list(found.values())
+    sigma = getattr(owner, 'order_zero', None)
+    if sigma is not None and row < sigma.nOutput:
+        return _entries(owner, sigma.entries(row), work, percept=True)
+    return _entries(owner, _direct(owner, row, upward=False), work)
 
 
 @torch.no_grad()
@@ -88,20 +115,7 @@ def wholes(owner, cid, *, work=None):
     row = owner._concept_row_of(int(cid))
     if row is None:
         return []
-    graph = _graph(owner)
-    least, found = threshold(), {}
-    symbols = graph.parent[(graph.child == int(row)) & (graph.parent >= graph.concepts)
-                           & (graph.parent < graph.percept_start)].tolist()
-    for symbol in symbols:
-        for e in (graph.child == int(symbol)).nonzero().flatten().tolist():
-            weight = float(graph.weight[e])
-            reference = _reference(owner, graph, int(graph.parent[e]))
-            if weight == 0 or weight < least or reference is None or reference in found:
-                continue
-            if not _charge(work):
-                return list(found.values())
-            found[reference] = Entry(reference, weight, float(graph.swap[e]), _words(owner, reference))
-    return list(found.values())
+    return _entries(owner, _direct(owner, row, upward=True), work)
 
 
 @torch.no_grad()
@@ -110,16 +124,11 @@ def readers(owner, percept, *, work=None):
     sigma = getattr(owner, 'order_zero', None)
     if sigma is None:
         return []
-    result = []
-    for concept in sigma.rows_reading(int(percept)):
-        cid = owner.concept_id_at_row(concept)
-        value = float(sigma.entry([concept], [int(percept)])[0])
-        if abs(value) < threshold() or cid is None or not _charge(work):
-            continue
-        reference = ('sym', int(cid))
-        # The weight's size, and its sign: below zero the percept lowers the concept.
-        result.append(Entry(reference, abs(value), -1. if value < 0 else 1., _words(owner, reference)))
-    return result
+    rows = sigma.rows_reading(int(percept))
+    if not rows:
+        return []
+    weights = sigma.entry(rows, [int(percept)] * len(rows))
+    return _entries(owner, zip(rows, weights.tolist(), strict=True), work)
 
 
 def structural_witnesses(domain, ids, *, downward):

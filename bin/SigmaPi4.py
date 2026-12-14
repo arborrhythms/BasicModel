@@ -168,12 +168,13 @@ def cgls_solve_free(matvec, rmatvec, b: torch.Tensor, *,
 def _cgls_linear_no_grad(W: torch.Tensor, b: torch.Tensor, *,
                          steps: int, damping: float, x_mask=None) -> torch.Tensor:
     """Solve ``(W^T W + damping I) x = W^T b`` in forward without autograd tracking."""
-    eps = 1e-28 if b.dtype == torch.float64 else 1e-20
+    eps = 1e-24 if b.dtype == torch.float64 else 1e-12
+    rhs_eps = 1e-30 if b.dtype == torch.float64 else 1e-15
     s0 = F.linear(b, W.T)
     if x_mask is not None:
         s0 = torch.where(x_mask, s0, torch.zeros_like(s0))
     s_norm = (s0 * s0).sum(dim=-1, keepdim=True).sqrt()
-    has_rhs = s_norm > eps
+    has_rhs = s_norm > rhs_eps
     safe_scale = torch.where(has_rhs, s_norm, torch.ones_like(s_norm))
     r = torch.where(has_rhs, b / safe_scale, torch.zeros_like(b))
     s = torch.where(has_rhs, s0 / safe_scale, torch.zeros_like(s0))
@@ -213,11 +214,12 @@ def _cgls_linear_no_grad(W: torch.Tensor, b: torch.Tensor, *,
 def _cg_spd_linear_no_grad(W: torch.Tensor, g: torch.Tensor, *,
                            steps: int, damping: float, x_mask=None) -> torch.Tensor:
     """Solve ``(W^T W + damping I) v = g`` in backward without autograd tracking."""
-    eps = 1e-28 if g.dtype == torch.float64 else 1e-20
+    eps = 1e-24 if g.dtype == torch.float64 else 1e-12
+    rhs_eps = 1e-30 if g.dtype == torch.float64 else 1e-15
     if x_mask is not None:
         g = torch.where(x_mask, g, torch.zeros_like(g))
     g_norm = (g * g).sum(dim=-1, keepdim=True).sqrt()
-    has_g = g_norm > eps
+    has_g = g_norm > rhs_eps
     safe_scale = torch.where(has_g, g_norm, torch.ones_like(g_norm))
     r = torch.where(has_g, g / safe_scale, torch.zeros_like(g))
     v = torch.zeros_like(r)

@@ -2642,3 +2642,43 @@ Post-edit sequential CPU verification (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=eage
 - **Monotonicity probe (`bin/probe_concept_monotonicity.py --model data/MM_early.xml`):**
   `Pi4: 0`, `Sigma4_nonnegative: 0`, `placement.em.violations: 0`.
 
+## Item 1.0 structural code reads on CPU
+
+See [production reads](CodeMereology.md#production-reads) for the
+representation, the separation of assertion proofs from geometric
+parthood, and the derivative conventions. These are focused runs of
+`make test` with `BASICMODEL_DEVICE=cpu`, one worker, and one OpenMP
+and MKL thread. No full default sweep was run in this build round.
+
+* `20261213-230458-82cfe2` passed 366/366, zero failures or skips,
+  744.5 s elapsed, 1.95 GiB peak. This covers the three new operator
+  files, the finite code algebra, direct recall, order contracts, root
+  execution, STM roots, field projection, signed attribution, compound
+  cases, mixed Pi, identity and boundary, Sleep, scalar and word
+  mereology, extension, query boundaries, taxonomy and documentation.
+* `20261213-230915-a1203e` passed both numeric XOR convergence and the
+  named-concept denotation check, 0.87 GiB peak.
+* `20261213-230653-03f3b5` added unit delay, visualization, spread,
+  definition rows and taxonomy, structural checkpoint and consolidation
+  checks. It returned 61 passes, one failure and one default large-memory
+  skip, 2.12 GiB peak. The omitted index rebuild passed with `RUN_LARGE=1`
+  in `20261213-231339-802b53` at 2.01 GiB. The taxonomy failure reproduced
+  on the parent in `20261213-231300-7e90bd`. Its fixture supplied the
+  obsolete order argument without a seat. The only subsequent test or
+  runtime source change was to supply actual seats and order blocks in
+  `test/chunk_fixtures.py`. No assertion changed.
+* With that fixture repair, `20261213-231405-efc21f` passed 200/200
+  with `RUN_LARGE=1`, zero failures or skips, 2.00 GiB peak. This reran
+  definition taxonomy and rows, direct membership, reference resolution,
+  code projection, compound cases, the finite algebra, direct recall,
+  structural checkpoints, typed definitions, symbol access, Sleep and
+  documentation links. The selections overlap the preceding runs.
+
+A separate CPU probe used nine seats in three orders, two streams and
+three extents. For each of the plain and covered Pi configurations it
+compared twenty fresh fields alternating binary and continuous evidence
+in four modes. All 160 forward outputs matched exactly. At ties, the
+one-pass maximum and repeated closure can return different gradients.
+The [gradient cases](../test/test_code_projection_parity.py) check live
+credit on selected untied inputs and finite credit at a silent fractional
+factor. No general gradient equivalence at ties is claimed.
