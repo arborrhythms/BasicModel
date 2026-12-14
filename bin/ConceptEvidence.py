@@ -98,7 +98,12 @@ def simultaneous(values, support):
     # Bound the temporary for wide inventories.
     tile = max(1, (1 << 20) // max(1, values.numel()))
     pieces = []
-    for mask in support.split(tile, dim=1):
+    # For short compiled sentences let Inductor fuse the masked max.
+    # Splitting by a runtime extent specializes on every new tile count.
+    # Retain the bounded eager path for large scenes.
+    masks = ((support,) if torch.compiler.is_compiling() and support.shape[1] <= 32
+             else support.split(tile, dim=1))
+    for mask in masks:
         selected = values.unsqueeze(2).masked_fill(~mask[None, ..., None], -torch.inf)
         strongest = selected.amax(3)
         pieces.append(strongest.masked_fill(~mask.any(-1)[None, ..., None], 0))

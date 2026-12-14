@@ -88,3 +88,35 @@ def test_degree_can_rise_or_fall_as_the_first_operand_grows():
     a = torch.tensor([.5, .5])
     assert m.degree(a + torch.tensor([.5, 0.]), b) > m.degree(a, b)
     assert m.degree(a + torch.tensor([0., .5]), b) < m.degree(a, b)
+
+
+def test_structural_projection_without_graph_access(monkeypatch):
+    import StructureRead, FieldProjection, Salience
+    from Extension import ConceptSet, restrict
+    # Diamond with a redundant edge and a disconnected item.
+    edges = {0: (), 1: (0,), 2: (0,), 3: (1, 2, 0), 4: ()}
+    def below(node):
+        return {node}.union(*(below(child) for child in edges[node]))
+    expected = torch.tensor([[i in below(j) for i in edges] for j in edges])
+    ids = torch.arange(5) + 10
+    codes = torch.tensor([[1.,0,0,0], [1.,1,0,0], [1.,0,1,0], [1.,1,1,0], [0.,0,0,1]])
+    domain = m.CodeDomain(ids, torch.zeros_like(ids), codes, codes)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('graph read during code query')
+    for module, name in ((StructureRead, '_graph'), (FieldProjection, 'close'),
+                         (FieldProjection, 'project_parts'), (Salience, 'reverse_lanes')):
+        monkeypatch.setattr(module, name, forbidden)
+    for downward in (False, True):
+        result = StructureRead.structural_witnesses(domain, ids, downward=downward)
+        assert torch.equal(result, expected if downward else expected.T)
+        candidate = ConceptSet(ids, torch.tensor([[1., 0.]]).expand(5, 2))
+        for i in edges:
+            reference = ConceptSet(ids[i:i+1], torch.tensor([[1., 0.]]))
+            actual = restrict(domain, candidate, reference, 'part' if downward else 'whole')
+            assert torch.equal(actual.values[:, 0], result[i].float())
+    evidence = torch.tensor([[[.5, .25], [.75, .125]]], requires_grad=True)
+    projected = FieldProjection.structural_projection(domain, ids[3:4], evidence, downward=True)
+    assert torch.equal(projected[:4], evidence.expand(4, 2, 2))
+    projected.sum().backward()
+    assert evidence.grad.eq(4).all()

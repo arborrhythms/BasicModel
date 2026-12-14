@@ -243,7 +243,7 @@ def test_em_placement_step_preserves_parthood_under_simultaneous_opposing_forces
     assert bool((fixed[0] <= fixed[1]).all())
 
 
-def test_cross_order_codes_option_a_recovers_part_whole_across_orders():
+def test_cross_order_codes_option_a_recovers_part_whole_across_orders(monkeypatch):
     """Option A cross_order_codes projects Order-0 and Order-1 concepts down to
     their shared basic-percept basis without coupling per-order Sigma spaces."""
     import CodeMereology as CM
@@ -267,6 +267,25 @@ def test_cross_order_codes_option_a_recovers_part_whole_across_orders():
 
     codes = CM.cross_order_codes(cs, [wheel, axle, stone, car])
     assert codes.shape == (4, 3)
+    from ConceptPlacement import positions
+    from StructureRead import structural_witnesses
+    # Publish a legal within-order antichain, then disable the decoder.
+    with torch.no_grad():
+        native = positions(cs)
+        native[[wheel, axle, stone, car]] = torch.eye(4, native.shape[1]).to(native)
+    domain = CM.CodeDomain.snapshot(cs, [wheel, axle, stone, car])
+    import Salience, StructureRead
+    expected = torch.eye(4, dtype=torch.bool)
+    for i, cid in enumerate(ids):
+        for entry in StructureRead.parts(cs, cid):
+            kind, child = entry.reference
+            if kind == 'sym' and child in ids:
+                expected[i, ids.index(child)] = True
+    assert expected[3].tolist() == [True, True, False, True]
+    monkeypatch.setattr(Salience, 'reverse_lanes', None)
+    monkeypatch.setattr(StructureRead, '_graph', None)
+    assert torch.equal(structural_witnesses(domain, domain.ids, downward=True), expected)
+    assert torch.equal(structural_witnesses(domain, domain.ids, downward=False), expected.T)
     c_wheel, c_axle, c_stone, c_car = codes
     assert bool(CM.part(c_wheel, c_car))
     assert bool(CM.part(c_axle, c_car))

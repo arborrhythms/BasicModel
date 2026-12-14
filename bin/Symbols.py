@@ -298,7 +298,9 @@ class FieldPi(torch.nn.Module):
         activity = lanes.clamp(0, 1).unsqueeze(-1)
         # Avoid a full [seats, batch, places, lanes, width] temporary.
         # Each tile reduces independently, including exact saturation at 1.
-        tile = max(1, 2**20 // max(1, lanes.numel()))
+        # A split's tuple length is a Dynamo guard. The compiled schedule
+        # must not change as the number of reading extents varies.
+        tile = 32 if torch.compiler.is_compiling() else max(1, 2**20 // max(1, lanes.numel()))
         return torch.cat([1 - (1 - activity * part).prod(dim=0)
                           for part in coordinates.split(tile, dim=-1)], dim=-1)
 

@@ -256,3 +256,16 @@ def test_scattered_reading_does_not_allocate_a_class(run):
     assert cs._concept_allocator.next_id == before
     cs._clear_percept_field()
     assert cs._concept_allocator.next_id == before
+
+
+def test_reset_attributes_the_opening_after_a_narrower_look():
+    cs, row, field = field_case([49, 48])
+    cs.stash_refinement()
+    cs._refinement_field[0, 0, 0] = .5
+    expected = cs.refine_over_collected()
+    assert expected
+    cs._cs_order0_raw = cs._cs_order0_raw[:, :, :0]
+    cs._percept_field = None
+    assert cs.refine_over_collected() == expected
+    cs._clear_percept_field()
+    assert cs.refine_over_collected() == []

@@ -499,7 +499,10 @@ def spelling_scores(held, kept, inventory):
         mixture = torch.einsum('rbe,rw->bew', present, kept)
         what = F.normalize(mixture, dim=-1, eps=1e-8)
         codes = kept.index_select(0, spelled)
-        complete = codes.index_add(0, wholes, kept.index_select(0, parts))
+        # A negative part is inert padding for the compiled inventory.
+        valid = parts >= 0
+        parts = parts.clamp_min(0)
+        complete = codes.index_add(0, wholes, kept.index_select(0, parts) * valid[:, None])
         # An isolated percept can be written directly by act. A reading
         # of a whole also lights its nested occurrences. Score both ways
         # the same native spelling can reach the decoder.
@@ -517,8 +520,8 @@ def spelling_scores(held, kept, inventory):
         # code norm, and normalizes wholes by the size of their support.
         magnitude = support.norm(dim=-1, keepdim=True)
         part_support = present.index_select(0, parts).permute(1, 2, 0).clamp_min(0.)
-        pooled = support.index_add(-1, wholes, part_support)
-        size = codes.new_ones(len(codes)).index_add(0, wholes, codes.new_ones(len(wholes)))
+        pooled = support.index_add(-1, wholes, part_support * valid)
+        size = codes.new_ones(len(codes)).index_add(0, wholes, valid.to(codes))
         norm = magnitude.clamp_min(1e-8)
         single = (isolated + support / norm) / 2
         combined = (nested + pooled / (norm * size.sqrt())) / 2
@@ -758,6 +761,15 @@ def reverse(model, sub, field, *, _core_fn=None):
     rand_where = torch.rand((B, E, t1 - t0), device=dev)
     motor_activity = getattr(field, 'motor_activity', None) if is_motor else None
     said = getattr(field, 'said', None)
+    # Dynamo specializes zero and one even on dynamic axes. Keep both
+    # optional lists in the general regime, with no additional witnesses.
+    if said is None:
+        said = torch.full((B, 2, 2), -1, dtype=torch.long, device=dev)
+    elif said.shape[1] < 2:
+        said = F.pad(said, (0, 0, 0, 2 - said.shape[1]), value=-1)
+    if P and len(pull[0]) < 2:
+        pad = (0, 2 - len(pull[0]))
+        pull = F.pad(pull[0], pad), F.pad(pull[1], pad, value=-1)
     reverse_input = _ReverseInput(
         field.where, field.when, field.wires, said, motor_activity, field.evidence, is_motor, is_held)
     def _md(t, *dims):

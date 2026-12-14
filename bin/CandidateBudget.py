@@ -70,7 +70,7 @@ def _project_sigma_indexed(sigma, row_offset, frozen, *, updated_only=False):
         return
     n_out, K = sigma.table.shape
     active = sigma.table >= 0
-    if not bool(active.any()):
+    if not active.numel():
         return
     if getattr(sigma, 'four_routes', None) is not None:
         param = sigma.four_routes
@@ -88,7 +88,7 @@ def _project_sigma_indexed(sigma, row_offset, frozen, *, updated_only=False):
     # Preserve fixed LDU diagonal pivots while bounding free sparse weights.
     kind = sigma.place_kind.view(n_out, K)
     free = active & (kind != sigma.DIAGONAL)
-    if not bool(free.any()):
+    if not free.numel():
         return
     flat = param.view(n_out, K)
     masked = torch.where(free, flat.clamp_min(0.), 0.)
@@ -104,7 +104,7 @@ def _project_pi_indexed(pi, row_offset, frozen, *, updated_only=False):
     if updated_only and param.grad is None:
         return
     active = pi.coordinates >= 0
-    if not bool(active.any()):
+    if not active.numel():
         return
     masked = torch.where(active, param.clamp_min(0.), 0.)
     projected = l1_ball(masked, nonneg=True)
@@ -123,7 +123,7 @@ def _project_symbol_pi(store, frozen, *, updated_only=False):
     n = int(pi.nnz)
     rows = pi.entry_row[:n]
     free = (rows >= 0) & (pi.entry_kind[:n] != pi.DIAGONAL)
-    if not bool(free.any()):
+    if not free.numel():
         return
     free_idx = free.nonzero().flatten()
     unique_rows = torch.unique(rows[free_idx]).tolist()

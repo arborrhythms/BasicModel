@@ -215,6 +215,20 @@ def restrict(owner, candidate, reference, operation):
         # The candidate can still carry evidence against itself.
         values = torch.stack((candidate.values, reference.aligned(candidate.ids)), 1)
         return ConceptSet(candidate.ids, reduce(values, operation='intersection', dim=1))
+    from CodeMereology import CodeDomain
+    if isinstance(owner, CodeDomain):
+        if operation not in ('part', 'whole', 'overlap', 'underlap'):
+            raise ValueError('this operation requires a graph owner')
+        from FieldProjection import structural_projection
+        def project(source):
+            values = structural_projection(owner, source.ids, source.values,
+                downward=operation in ('part', 'overlap'))
+            return ConceptSet(owner.ids, values)
+        rhs = project(reference)
+        if operation in ('part', 'whole'):
+            values = torch.stack((candidate.values, rhs.aligned(candidate.ids)), 1)
+            return ConceptSet(candidate.ids, reduce(values, operation='intersection', dim=1))
+        return combine((project(candidate), rhs), 'intersection')
     from FieldProjection import inventory
     rows = inventory(owner)
     if not rows:

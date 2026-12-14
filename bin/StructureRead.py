@@ -120,3 +120,10 @@ def readers(owner, percept, *, work=None):
         # The weight's size, and its sign: below zero the percept lowers the concept.
         result.append(Entry(reference, abs(value), -1. if value < 0 else 1., _words(owner, reference)))
     return result
+
+
+def structural_witnesses(domain, ids, *, downward):
+    """Reflexive structural queries. Immediate weighted entries remain distinct."""
+    matched = ids[..., None] == domain.ids
+    at = matched.long().argmax(-1)
+    return domain.witnesses(at, downward=downward) & matched.any(-1, keepdim=True)

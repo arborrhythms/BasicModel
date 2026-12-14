@@ -260,3 +260,17 @@ def test_fullgraph_releasing_a_root_keeps_a_shared_child():
     after = release(state, torch.tensor([True, True]))
     assert after[C.ROOTS].tolist() == [[0, -1, -1], [-1, -1, -1]]
     assert C.held(after).sum(1).tolist() == [1, 0]
+
+
+def test_batched_reference_release_retain_and_reclaim():
+    from TemporaryPools import BindSymbolLinks
+    links = BindSymbolLinks(2, bind_slots=2)
+    links.sigma_active.fill_(True)
+    links.sigma_refcount.fill_(1)
+    links.sigma_occ.fill_(11)
+    links.update_refs(torch.tensor([[-1, 1], [-1, -1]]))
+    links.update_refs(torch.tensor([[1, 0], [0, 0]]))
+    assert links.sweep_deleted() == 2
+    assert links.sigma_refcount.tolist() == [[1, 2], [0, 0]]
+    assert links.sigma_occ[1].eq(-1).all()
+    assert links.sigma_occ[0].eq(11).all()

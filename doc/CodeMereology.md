@@ -42,3 +42,20 @@ Code-only containment cannot distinguish a direct link from a transitive path, o
 On a common measured basis, `degree(x, y) = sum(min(x, y)) / sum(x)` (equivalent to full containment at `1.0`, `copart(x, y) = 1 - degree(y, x)`; see [scalar scores](Mereology.md#the-full-suite)). For two-lane evidence `(for, against)`, lattice `intersection` takes `(min, max)`, `union` takes `(max, min)`, and `identity` returns `(1 - δ, δ)` (`δ = max_abs_diff.clamp_max(1)`).
 
 Growth of a code (`x ≤ x'`) is monotone for non-negative sums/products without new sub-unit factors, whereas **truth answers are non-monotone**: `part(A, B)` is antitone in `A` and monotone in `B`, and `equal`, `boundary`, and `complement` can cease to hold as new evidence arrives. Check join/meet preservation separately across orders.
+
+### Structural query API
+
+For a verified comparison domain, publish `CodeDomain.snapshot(owner, rows)`
+once per revision. Pass the resulting domain to `Extension.restrict` for
+`part`, `whole`, `overlap` or `underlap`. `StructureRead.structural_witnesses`
+returns Boolean masks. `FieldProjection.structural_projection` carries each
+occurrence's two evidence lanes to its witnesses by maximum. Publication
+takes native coordinates and decodes mixed orders on a common basis.
+Replace the snapshot after updates, compaction or reload.
+
+The caller must verify order reflection before publishing. Shape and range
+checks alone cannot detect a false inclusion or two distinct nodes with
+identical support. The weighted graph API still handles direct entries,
+signed coefficients, delayed terms, and products of operands. A Boolean
+mask cannot reconstruct the magnitude of a learned edge. The ordinary
+weighted projection remains in use until those semantics can be preserved.

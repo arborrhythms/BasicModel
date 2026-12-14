@@ -378,3 +378,14 @@ def key(owner, field, *, order):
         # the exact membership rails consumed by the identity chart).
         centroid = centroid.clamp(codes[valid].amin(0), codes[valid].amax(0))
     return torch.where(mass > 0, centroid, 0.)
+
+
+def structural_projection(domain, ids, evidence, *, downward):
+    """Propagate each occurrence's lanes through licensed code inclusion."""
+    from StructureRead import structural_witnesses
+    mask = structural_witnesses(domain, ids, downward=downward)
+    shape = (len(domain.ids), *evidence.shape[1:])
+    if not len(ids):
+        return evidence.new_zeros(shape)
+    gate = mask.reshape(*mask.shape, *([1] * (evidence.ndim - 1)))
+    return torch.where(gate, evidence[:, None], 0.).amax(0)

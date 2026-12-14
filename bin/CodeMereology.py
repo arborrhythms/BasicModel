@@ -126,3 +126,42 @@ def identity(x, y):
     known = x.ne(0).any((-2, -1)) & y.ne(0).any((-2, -1))
     difference = (x - y).abs().flatten(-2).amax(-1).clamp_max(1)
     return torch.stack((1 - difference, difference), -1) * known[..., None]
+
+
+class CodeDomain:
+    """Frozen structural comparison domain for one inventory revision.
+
+    Native coordinates are comparable only inside an order. Decode once
+    at publication, never while asking about a pair. No stored closure.
+    """
+
+    def __init__(self, ids, orders, native, decoded):
+        self.ids = ids.detach().clone()
+        self.orders = orders.detach().clone()
+        self.native = native.detach().clone()
+        self.decoded = decoded.detach().clone()
+        if ids.ndim != 1 or not len(ids) or len(ids.unique()) != len(ids) or orders.shape != ids.shape:
+            raise ValueError('one native seat per identity required')
+        for codes in (native, decoded):
+            if codes.ndim != 2 or len(codes) != len(ids) or not (
+                    ((codes >= 0) & (codes <= 1)).all() and codes.any(-1).all()):
+                raise ValueError('unlicensed or empty structural code')
+
+    @classmethod
+    @torch.no_grad()
+    def snapshot(cls, owner, rows):
+        from ConceptPlacement import positions
+        native = positions(owner)[list(rows)]
+        ids = torch.tensor([owner.concept_id_at_row(r) for r in rows], device=native.device)
+        orders = ids.new_tensor([owner._row_order(r) for r in rows])
+        decoded = cross_order_codes(owner, rows) if len(orders.unique()) > 1 else native
+        # A positive common change of units preserves every comparison.
+        decoded = decoded / decoded.amax(0).clamp_min(1)
+        return cls(ids, orders, native, decoded)
+
+    def witnesses(self, indices, *, downward):
+        """Query by inventory position. Preserve leading query dimensions."""
+        compare = parts if downward else wholes
+        same = self.orders[indices][..., None] == self.orders
+        return torch.where(same, compare(self.native[indices], self.native),
+                           compare(self.decoded[indices], self.decoded))
