@@ -124,6 +124,17 @@ def complete(model, present, registry):
     registry.error('intuition.field', error, 1., mask=active, category='output')
 
 
+def maximal_forms(readings, forms):
+    """Withhold a fragment only where its longer form is also present."""
+    edges = [(part, whole) for part, small in enumerate(forms) if small
+             for whole, large in enumerate(forms) if len(small) < len(large) and small in large]
+    if not edges:
+        return readings
+    part, whole = torch.tensor(edges, device=readings.device).T
+    shadow = torch.zeros_like(readings).index_add(-1, part, readings.index_select(-1, whole))
+    return readings.masked_fill(shadow > 0, 0.)
+
+
 @torch.no_grad()
 def associate_opening(model, field):
     """Collect coincident sensory content before focused attention changes it.
@@ -168,6 +179,15 @@ def associate_opening(model, field):
         return simultaneous(values[..., None], support)[..., 0].permute(1, 2, 0) * content
 
     words, pixels = response(inside('text')), response(inside('scene') | inside('scalar'))
+    if scalar:
+        # A previously admitted substring can be active in several
+        # different names. Keep its own sensory response, but teach
+        # the scalar association to the containing form in this extent.
+        from FieldReverse import spelling
+        active = words.any((0, 1)).nonzero().flatten()
+        forms = [spelling(basic, columns[j]) for j in active.tolist()]
+        whole = maximal_forms(words.index_select(-1, active), forms)
+        words.index_copy_(-1, active, whole)
     valid = words.any(-1) & pixels.any(-1)
     pairs = torch.stack((words[valid], pixels[valid]), 1).unique(dim=0)
     if len(pairs):

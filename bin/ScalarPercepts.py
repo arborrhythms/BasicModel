@@ -159,6 +159,7 @@ def decode(owner, field, percepts=()):
 
 def join(model, sid, field):
     model.__dict__.pop('_scalar_present', None)
+    model.__dict__.pop('_empty_scalar_places', None)
     values = getattr(model.inputSpace, '_scalar_values', None)
     if values is None or sid != 0 or all(value is None for value in values):
         return field
@@ -186,6 +187,8 @@ def join(model, sid, field):
             present = model._scalar_present = {}
         present[batch] = dict(candidate=key, occurrence=reference, percept=percept, point=point)
         points[batch, 0] = point
+    model._empty_scalar_places = frozenset(
+        i for i, value in enumerate(values) if value is not None and i not in (present or {}))
     # Zero has no what (rule 55), but like every observed intensity
     # it has a where. Absence of input has neither. Register the same
     # native place for every scalar independently of its value.

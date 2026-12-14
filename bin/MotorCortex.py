@@ -76,7 +76,7 @@ class MotorNetwork(nn.Module):
     the network. The cursor places the stroke on the output grid.
     """
 
-    def __init__(self, rows, width, *, encoding, concept_dim=0, codebook=None, device=None, dtype=None):
+    def __init__(self, rows, width, *, encoding, concept_dim=0, codebook=None, device=None, dtype=None, percept_capacity=0):
         super().__init__()
         from util import TheXMLConfig
         #: Whether ``act``'s losses train the shared STM embedding.
@@ -115,6 +115,7 @@ class MotorNetwork(nn.Module):
         self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
         from MotorReference import SHAPE
         self.register_buffer("reference_counts", torch.zeros(SHAPE))
+        self.register_buffer("empty_scalar_counts", torch.zeros(percept_capacity))
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
         self.previous_gain = nn.Parameter(torch.zeros(self.query_width))
@@ -327,6 +328,7 @@ def install(model):
             int(owner.nVectors),
             width,
             encoding=encoding,
+            percept_capacity=getattr(getattr(owner, 'basic_percepts', None), 'capacity', 0),
             concept_dim=int(owner.concept_dim),
             codebook=owner.similarity_codebook,
             device='cpu',

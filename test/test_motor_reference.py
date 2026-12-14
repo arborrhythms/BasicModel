@@ -78,3 +78,24 @@ def test_coincident_columns_remain_paired_when_another_pair_shares_the_row():
     weights[0, [2, 5]] = .25
     assert associated_form(weights, 1, [3, 5]) == 3
     assert associated_form(weights, 2, [3, 5]) == 5
+
+
+def test_present_empty_scalar_learns_from_a_paired_observation_only():
+    from MotorReference import empty_scalar_partner
+    counts = torch.zeros(10)
+    assert empty_scalar_partner(counts) == -1
+    counts[4] = 1
+    assert empty_scalar_partner(counts) == 4
+    counts[7] = 1
+    assert empty_scalar_partner(counts) == -1
+
+
+def test_scalar_pairing_does_not_teach_a_shared_fragment_as_the_name():
+    from IntuitionField import maximal_forms
+    forms = [b've', b'five', b'seven', b'', b're', b'three']
+    readings = torch.tensor([[1., 1., 0., 0., 0., 0.],
+                             [1., 0., 1., 0., 0., 0.],
+                             [1., 0., 0., 0., 0., 0.],
+                             [0., 0., 0., 0., 1., 1.]])
+    expected = torch.eye(6)[[1, 2, 0, 5]]
+    assert torch.equal(maximal_forms(readings, forms), expected)

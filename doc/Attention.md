@@ -68,6 +68,24 @@ percepts = sigmoid(write · h + write_bias)
 
 `act` is the motor network. `MotorNetwork.stroke` weighs the symbols of the live cognitive state into concept activations, and from those gives percepts on the motor canvas. Its hidden state reads the shared encoding and has no encoder of its own: `first` over the fields' summaries, `tail_proj` over the tail seats (with their gradient), `stm_proj` over the STM embedding and `proprio_proj` over the proprioceptive rows, the three projections starting at zero, and the canvas cursor. The place of its own last stroke and the place of the last look reach it on proprioception's `stroke` and `where` rows and by no other way, so at the zero start of `proprio_proj` neither changes the stroke.
 
+### Learned motor references
+
+When motor output is enabled, [MotorReference](../bin/MotorReference.py)
+also supplies an opening-time distribution over silence, a previous
+native percept, a current one and an active constituent. These are
+relative roles. The distribution biases the act and done menu scores,
+and a chosen stroke blends the selected native evidence with the
+network's inverse before spelling. The chooser still controls whether
+a stroke runs. A later fixation advances the look delay independently
+of the committed sentence addresses used for motor recall.
+
+Local counts change after training steps. The roles are credited after
+the output is scored, using the same policy for hard and learned legality.
+The policy distinguishes six kinds of observation and does not represent
+an arbitrary conditional program. The separate empty-scalar counts
+associate a present scalar place lacking an active value with an observed
+form. See the [CPU run and limitations](plans/2026-12-13-item11-age2-cpu.md).
+
 ## Optimizer ownership
 
 In [BaseModel.objective_parameter_groups](../bin/Models.py), `look_network` and `shared_encoding` are in the `attention` group, `attention_network` is in the compose group with the chooser's pending-structure read, and `motor_network` is in the `output` group. A group names the one optimizer that steps a parameter; it does not limit which losses reach it. The backward takes the gradient of every objective on every optimizer parameter ([GradientProjection.backward](../bin/GradientProjection.py)), so the compose lesson through Attention and the output loss through `act` reach `shared_encoding.stm_node` beside the request's losses, and the `attention` optimizer alone steps it.

@@ -2817,8 +2817,10 @@ class BaseModel(Mereology, nn.Module):
         owner = self._concept_owner()
         if getattr(self, '_motor_practice', ()) and not getattr(owner, '_online_learning_frozen', False):
             from MotorReference import reinforce
-            for contexts, targets in self._motor_practice:
+            for contexts, targets, empty in self._motor_practice:
                 reinforce(self.motor_network.reference_counts, contexts, targets)
+                for percept in empty:
+                    self.motor_network.empty_scalar_counts[percept] += 1
         self._motor_practice = []
         pairs = getattr(self, '_paired_openings', ())
         if pairs and not getattr(owner, '_online_learning_frozen', False):
@@ -16991,7 +16993,7 @@ class BasicModel(BaseModel):
                 "_last_answer_target",
                 "_what_pending", "_what_policy_records", "_what_root_symbols",
                 "_what_episode_steps", "_what_referents", "_what_recall_sentence_history",
-                "_scalar_present", "_realized_steps_epoch", "_percept_delay_rows",
+                "_scalar_present", "_empty_scalar_places", "_realized_steps_epoch", "_percept_delay_rows",
             ):
                 self.__dict__.pop(_scratch_key, None)
             for _tensor_key in (

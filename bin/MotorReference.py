@@ -30,6 +30,7 @@ class Reference(NamedTuple):
     weights: torch.Tensor
     forms: tuple
     values: torch.Tensor
+    paired_empty: tuple = ()
 
     def credit(self, model, values, present):
         from What import PlacedText
@@ -54,7 +55,8 @@ class Reference(NamedTuple):
                 vote = NOW
             votes.append(vote)
         target = torch.where(present, self.contexts.new_tensor(votes), -1)
-        model._motor_practice.append((contexts, target))
+        paired = tuple(row for i, row in self.paired_empty if bool(present[i]))
+        model._motor_practice.append((contexts, target, paired))
 
     def menu(self, scores, chooser, act, count):
         # A practiced single native unit pays for one stroke. Keep all
@@ -106,6 +108,16 @@ def associated_form(weights, atom, names):
     return names[matches[0]] if len(matches) == 1 else -1
 
 
+def empty_scalar_partner(counts):
+    """A scalar place without a what can co-occur with a named form.
+
+    Keep this association separate from positive intensity atoms. Missing
+    input never invokes it. Do not choose between competing observations.
+    """
+    learned = counts.nonzero().flatten().tolist()
+    return learned[0] if len(learned) == 1 else -1
+
+
 def prepare(model, batch, device, spans):
     from FieldReverse import spelling
     from What import WhatRelation
@@ -128,6 +140,8 @@ def prepare(model, batch, device, spans):
     from GroundedSequence import observed
     cues = observed(model)
     contexts, addresses, witnesses, atoms = [], [], [], []
+    empty_places = getattr(model, '_empty_scalar_places', ())
+    paired_empty = []
     multiple = ((spans[..., 1] > spans[..., 0]).sum(1) > 1).tolist()
     for i, mask in enumerate(live[:, active_columns].tolist()):
         active_rows = [rows[j] for j, active in zip(active_columns, mask, strict=True)
@@ -153,6 +167,15 @@ def prepare(model, batch, device, spans):
                     current, atom = names[0], values[0]
                     forms[current] = spelling(basic, current)
         scalar = getattr(model, '_scalar_present', {}).get(i)
+        if i in empty_places:
+            counts = model.motor_network.empty_scalar_counts
+            if 0 <= current < len(counts) and forms[current].isalnum():
+                paired_empty.append((i, current))
+            elif current < 0:
+                partner = empty_scalar_partner(counts)
+                if 0 <= partner < len(basic.index):
+                    current = partner
+                    forms[current] = spelling(basic, current)
         if current < 0 and scalar is not None:
             weights = getattr(owner.order_zero, 'candidate_weight', None)
             if weights is not None:
@@ -176,7 +199,7 @@ def prepare(model, batch, device, spans):
             context = TEMPORAL
         elif q is not None and q.prompt is not None:
             context = PROMPTED
-        elif scalar is None and atom < 0 and older and whole.startswith(older) and whole.isalnum():
+        elif i not in empty_places and scalar is None and atom < 0 and older and whole.startswith(older) and whole.isalnum():
             context = REPEATED if whole == older else EXTENDED
         else:
             context = MULTIPLE if multiple[i] or len(whole.split()) > 1 else SINGLE
@@ -186,4 +209,4 @@ def prepare(model, batch, device, spans):
     index = torch.tensor(contexts, device=device)
     weights = distribution(model.motor_network.reference_counts, index)
     return Reference(index, torch.tensor(addresses, device=device), weights,
-                     tuple(witnesses), torch.tensor(atoms, device=device))
+                     tuple(witnesses), torch.tensor(atoms, device=device), tuple(paired_empty))
