@@ -12,6 +12,7 @@ probabilities to the eligible words, and a retained word is lowered in
 the bank's own activity over its extent.
 """
 import contextlib
+import os
 from typing import NamedTuple
 from collections.abc import Sequence
 from Memory import STMChunks, STMAttendHistory
@@ -2129,6 +2130,65 @@ class Attends:
             reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec)
         return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse'], encoded
 
+    @staticmethod
+    def _checkpointed_narrow(narrow_field, model, bank, request, own, concepts, known, unread, current,
+                             *, field_caps, previous=None, proprio=None, intension=None):
+        """Run narrow_field under activation checkpointing to bound per-round tape memory."""
+        from torch.utils.checkpoint import checkpoint as _torch_checkpoint
+        from Understanding import ConceptualField as _ConceptualField
+        cf_names = _ConceptualField.__dataclass_fields__
+        has_prev = previous is not None
+        has_prop = proprio is not None
+        has_int = intension is not None
+        meta = {}
+
+        def _run(*args):
+            req, own_arg, cur, conc, kn, unr = args[:6]
+            idx = 6
+            prev = args[idx] if has_prev else None
+            if has_prev:
+                idx += 1
+            prop = args[idx] if has_prop else None
+            if has_prop:
+                idx += 1
+            inten = args[idx] if has_int else None
+            lf, ex, wd, lk, lt, perc, inv, lst = narrow_field(
+                model, bank, req, own_arg, conc, kn, unr, cur,
+                field_caps=field_caps, return_state=True,
+                **({} if prev is None else dict(previous=prev)),
+                **({} if prop is None else dict(proprio=prop)),
+                **({} if inten is None else dict(intension=inten)))
+            present = tuple(name for name in cf_names if getattr(lf, name) is not None)
+            meta['cf_present'] = present
+            meta['perceived'] = perc
+            meta['inventory_rows'] = inv
+            meta['has_look_state'] = lst is not None
+            tensors = [getattr(lf, name) for name in present]
+            tensors.extend((ex, wd, lk, lt))
+            if lst is not None:
+                tensors.append(lst)
+            return tuple(tensors)
+
+        ckpt_args = [request, own, current, concepts, known, unread]
+        if has_prev:
+            ckpt_args.append(previous)
+        if has_prop:
+            ckpt_args.append(proprio)
+        if has_int:
+            ckpt_args.append(intension)
+        flat = _torch_checkpoint(_run, *ckpt_args, use_reentrant=False, preserve_rng_state=False)
+        present = meta['cf_present']
+        n_cf = len(present)
+        look_field = object.__new__(_ConceptualField)
+        for name in cf_names:
+            object.__setattr__(look_field, name, None)
+        for name, val in zip(present, flat[:n_cf], strict=True):
+            object.__setattr__(look_field, name, val)
+        extent, words, looked, lit = flat[n_cf:n_cf + 4]
+        look_state = flat[n_cf + 4] if meta['has_look_state'] else None
+        return (look_field, extent, words, looked, lit,
+                meta['perceived'], meta['inventory_rows'], look_state)
+
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
                     encoded=None):
         """The look of one round of the loop, for the rows ``scheduled``
@@ -2193,12 +2253,25 @@ class Attends:
         if regions and unread.ndim >= 2 and unread.shape[1] >= 2:
             torch._dynamo.maybe_mark_dynamic(unread, 1)
         narrow_field = s.narrow_fn
-        look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
-            model, bank, request, own, concepts, state.known, unread, current,
-            field_caps=self._native_field_caps, return_state=True,
-            **({} if previous is None else dict(previous=previous)),
-            **({} if own_rows is None else dict(proprio=own_rows)),
-            **({} if intension is None else dict(intension=intension)))
+        use_ckpt = (
+            os.environ.get('BASICMODEL_CHECKPOINT_NARROW', '1') != '0'
+            and torch.is_grad_enabled()
+            and not torch.compiler.is_compiling()
+            and not getattr(self, '_capturing_compose', False)
+        )
+        if use_ckpt:
+            look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = (
+                self._checkpointed_narrow(
+                    narrow_field, model, bank, request, own, concepts, state.known, unread, current,
+                    field_caps=self._native_field_caps, previous=previous,
+                    proprio=own_rows, intension=intension))
+        else:
+            look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
+                model, bank, request, own, concepts, state.known, unread, current,
+                field_caps=self._native_field_caps, return_state=True,
+                **({} if previous is None else dict(previous=previous)),
+                **({} if own_rows is None else dict(proprio=own_rows)),
+                **({} if intension is None else dict(intension=intension)))
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)

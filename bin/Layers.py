@@ -986,7 +986,11 @@ class Layer(nn.Module):
 
     def receptive_weights(self):
         w = self.candidate_weight
-        return w * self.cross_weight_gate(w.abs()) if hasattr(self, 'full_start') else w
+        if not hasattr(self, 'full_start'):
+            return w
+        with torch.no_grad():
+            gate = self.cross_weight_gate(w.detach().abs())
+        return w * gate
 
     def forward_candidates(self, x: torch.Tensor, *, competitive: bool = False) -> torch.Tensor:
         """Dense projection of ``x`` onto candidate rows inside the computation graph."""
@@ -9674,6 +9678,173 @@ def _zero_frozen_rows(sigma, grad):
     return torch.where(held.reshape(-1, *([1] * (grad.ndim - 1))), torch.zeros_like(grad), grad)
 
 
+def _pi_factor_and_derivs(x: torch.Tensor, w: torch.Tensor):
+    """Fractional-to-power Pi factors and analytical input/weight derivatives."""
+    power = w.clamp_min(0)
+    tiny = torch.finfo(x.dtype).tiny
+    x_safe = x.clamp_min(tiny)
+    powered = x_safe.pow(power)
+    lt1 = power < 1
+    x_pos = x > 0
+    factor = torch.where(lt1, 1 - power * (1 - x),
+                         torch.where(x_pos, powered, 0.))
+    df_dx = torch.where(lt1, power,
+                        torch.where(x_pos, power * x_safe.pow((power - 1).clamp_min(0)), 0.))
+    df_dp = torch.where(lt1, x - 1,
+                        torch.where(x_pos, powered * x_safe.log(), 0.))
+    return factor, df_dx, df_dp, power
+
+
+def _pi_exclusive_prod(factor: torch.Tensor, dim: int = -1) -> torch.Tensor:
+    """Zero-safe exclusive product along ``dim``."""
+    ones = torch.ones_like(factor.narrow(dim, 0, 1))
+    left_in = torch.cat((ones, factor.narrow(dim, 0, factor.shape[dim] - 1)), dim)
+    right_in = torch.cat((ones, factor.narrow(dim, 1, factor.shape[dim] - 1).flip(dim)), dim)
+    return left_in.cumprod(dim) * right_in.cumprod(dim).flip(dim)
+
+
+@torch.library.custom_op("basicmodel::order_field_pi_dense", mutates_args=())
+def _order_field_pi_dense(field: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    if weight.shape[0] == 0 or field.shape[-1] == 0:
+        return field.new_zeros((*field.shape[:-1], weight.shape[0]))
+    prod_acc = field.new_ones((*field.shape[:-1], weight.shape[0]))
+    width = field.shape[-1]
+    for start in range(0, width, 32):
+        end = min(start + 32, width)
+        factor, _, _, _ = _pi_factor_and_derivs(
+            field[..., start:end].unsqueeze(-2), weight[:, start:end])
+        prod_acc = prod_acc * factor.prod(-1)
+    any_pos = (weight > 0).any(-1)
+    has_field = field.any(-1, keepdim=True)
+    return prod_acc * any_pos * has_field
+
+
+@_order_field_pi_dense.register_fake
+def _order_field_pi_dense_fake(field: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    return field.new_empty((*field.shape[:-1], weight.shape[0]))
+
+
+@torch.library.custom_op("basicmodel::order_field_pi_dense_grad", mutates_args=())
+def _order_field_pi_dense_grad(
+    field: torch.Tensor, weight: torch.Tensor, dy: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    dfield = torch.zeros_like(field)
+    dweight = torch.zeros_like(weight)
+    if weight.shape[0] == 0 or field.shape[-1] == 0:
+        return dfield, dweight
+    width = field.shape[-1]
+    tile_prods = []
+    for start in range(0, width, 32):
+        end = min(start + 32, width)
+        factor, _, _, _ = _pi_factor_and_derivs(
+            field[..., start:end].unsqueeze(-2), weight[:, start:end])
+        tile_prods.append(factor.prod(-1))
+    other = _pi_exclusive_prod(torch.stack(tile_prods, 0), dim=0)
+    dy_masked = dy.to(field) * (weight > 0).any(-1) * field.any(-1, keepdim=True)
+    lead_dims = tuple(range(field.ndim - 1))
+    for idx, start in enumerate(range(0, width, 32)):
+        end = min(start + 32, width)
+        w_t = weight[:, start:end]
+        factor, df_dx, df_dp, _ = _pi_factor_and_derivs(
+            field[..., start:end].unsqueeze(-2), w_t)
+        within = _pi_exclusive_prod(factor, dim=-1)
+        d_factor = (dy_masked * other[idx]).unsqueeze(-1) * within
+        dfield[..., start:end] = (d_factor * df_dx).sum(-2)
+        dp_dw = (w_t > 0).to(d_factor.dtype)
+        dweight[:, start:end] = (d_factor * df_dp).sum(dim=lead_dims) * dp_dw
+    return dfield, dweight
+
+
+@_order_field_pi_dense_grad.register_fake
+def _order_field_pi_dense_grad_fake(field: torch.Tensor, weight: torch.Tensor, dy: torch.Tensor):
+    return torch.empty_like(field), torch.empty_like(weight)
+
+
+def _save_order_field_pi_dense(ctx, inputs, output):
+    ctx.save_for_backward(*inputs)
+
+
+def _backward_order_field_pi_dense(ctx, grad):
+    return _order_field_pi_dense_grad(*ctx.saved_tensors, grad)
+
+
+_order_field_pi_dense.register_autograd(
+    _backward_order_field_pi_dense, setup_context=_save_order_field_pi_dense)
+
+
+@torch.library.custom_op("basicmodel::order_field_pi_sparse", mutates_args=())
+def _order_field_pi_sparse(
+    field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, stated: torch.Tensor
+) -> torch.Tensor:
+    active = (indices[:, 0] >= 0).nonzero().flatten()
+    if not active.numel() or not field.shape[-1]:
+        return stated.clone()
+    idx = indices.index_select(0, active)
+    mask = idx >= 0
+    vals = field[..., idx.clamp_min(0)]
+    exp = exponents.index_select(0, active).to(field) * mask
+    factor, _, _, power = _pi_factor_and_derivs(vals, exp)
+    permanent = (factor.prod(-1) * (power > 0).any(-1) * field.any(-1, keepdim=True)).movedim(-1, 0)
+    return stated.index_copy(0, active, permanent.to(stated))
+
+
+@_order_field_pi_sparse.register_fake
+def _order_field_pi_sparse_fake(
+    field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, stated: torch.Tensor
+) -> torch.Tensor:
+    return torch.empty_like(stated)
+
+
+@torch.library.custom_op("basicmodel::order_field_pi_sparse_grad", mutates_args=())
+def _order_field_pi_sparse_grad(
+    field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, dy: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    active = (indices[:, 0] >= 0).nonzero().flatten()
+    if not active.numel() or not field.shape[-1]:
+        return torch.zeros_like(field), torch.zeros_like(exponents), dy.clone()
+    idx = indices.index_select(0, active)
+    mask = idx >= 0
+    clamped = idx.clamp_min(0)
+    raw_exp = exponents.index_select(0, active)
+    vals = field[..., clamped]
+    exp = raw_exp.to(field) * mask
+    factor, df_dx, df_dp, power = _pi_factor_and_derivs(vals, exp)
+    dy_m = dy.index_select(0, active).movedim(0, -1).to(field) * (power > 0).any(-1) * field.any(-1, keepdim=True)
+    within = _pi_exclusive_prod(factor, dim=-1)
+    d_factor = dy_m.unsqueeze(-1) * within
+    dvals = d_factor * df_dx * mask
+    flat_df = field.new_zeros((field[..., 0].numel(), field.shape[-1]))
+    flat_df.scatter_add_(1, clamped.reshape(1, -1).expand(flat_df.shape[0], -1),
+                         dvals.reshape(flat_df.shape[0], -1))
+    dfield = flat_df.reshape_as(field)
+    lead_dims = tuple(range(field.ndim - 1))
+    dp_dw = (raw_exp > 0).to(exponents.dtype)
+    dexp_act = (d_factor * df_dp * mask).to(exponents.dtype).sum(dim=lead_dims) * dp_dw
+    dexponents = torch.zeros_like(exponents).index_copy(0, active, dexp_act)
+    dstated = dy.index_fill(0, active, 0)
+    return dfield, dexponents, dstated
+
+
+@_order_field_pi_sparse_grad.register_fake
+def _order_field_pi_sparse_grad_fake(
+    field: torch.Tensor, indices: torch.Tensor, exponents: torch.Tensor, dy: torch.Tensor
+):
+    return torch.empty_like(field), torch.empty_like(exponents), torch.empty_like(dy)
+
+
+def _save_order_field_pi_sparse(ctx, inputs, output):
+    ctx.save_for_backward(inputs[0], inputs[1], inputs[2])
+
+
+def _backward_order_field_pi_sparse(ctx, grad):
+    dfield, dexponents, dstated = _order_field_pi_sparse_grad(*ctx.saved_tensors, grad)
+    return dfield, None, dexponents, dstated
+
+
+_order_field_pi_sparse.register_autograd(
+    _backward_order_field_pi_sparse, setup_context=_save_order_field_pi_sparse)
+
+
 class OrderFieldPi(Layer):
     """One source order. Only promoted rows supersede stated symbol reads.
 
@@ -9711,23 +9882,12 @@ class OrderFieldPi(Layer):
         identity. Fractional membership uses the first Pi's weighted
         product (BasicPercepts.read_where) in either storage layout.
         """
-        def product(x, weight):
-            power = weight.clamp_min(0)
-            # At full membership follow the ordinary exponent derivative.
-            powered = x.clamp_min(torch.finfo(x.dtype).tiny).pow(power)
-            factor = torch.where(power < 1, 1 - power * (1 - x),
-                                 torch.where(x > 0, powered, 0.))
-            return factor.prod(-1) * power.any(-1)
-
-        indices = self.coordinates
-        values = field[..., indices.clamp_min(0)]
-        weights = self.exponents.to(field) * (indices >= 0)
-        permanent = product(values, weights).movedim(-1, 0)
-        active = (indices[:, 0] >= 0).view(-1, *([1] * (stated.ndim - 1)))
-        symbols = torch.where(active, permanent * field.any(-1), stated)
+        symbols = torch.ops.basicmodel.order_field_pi_sparse(
+            field, self.coordinates, self.exponents, stated)
         if not self.n_candidates:
             return symbols, None
-        dense = product(field.unsqueeze(-2), self.receptive_weights().to(field)).movedim(-1, 0) * field.any(-1)
+        dense = torch.ops.basicmodel.order_field_pi_dense(
+            field, self.receptive_weights().to(field)).movedim(-1, 0)
         if not hasattr(self, 'full_start'):
             return symbols, dense
         ids = self.candidate_indices() + self.full_start
