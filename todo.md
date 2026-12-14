@@ -46,6 +46,35 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 
 - GPU/MPS Inductor `bf16` fullgraph gates (`B=8`, `conflicts=0`, `0` OOM, `sent/s` tracking), Sleep/WikiOracle trust-set consolidation verification on MPS, and `Teacher`/`Assessment` end-to-end training runs on MPS.
 
+### For Gemini review (2026-12-14)
+
+Training makes the compose loop stop after one operator
+([measurement](doc/Testing.md#does-training-raise-sustained-speed-2026-12-14)).
+After 1,545 lesson cases on `data/BasicModel_dev4096.xml`, sustained speed
+rose from 1.48 to 3.58 sentences/s on CPU, compose rounds a sentence fell
+from 12.0 to 1.0, no chart row improved and `recognise a form` fell from 4
+of 8 to 0 of 8. The speed is bought by stopping, at the cost of the output.
+
+Questions, with what the code says and what is not measured:
+
+1. **Does the output error outweigh the per-round cost?** By design, yes:
+   a round pays `operatorCost / attentionBudget` (`Language.round_cost`),
+   the answer's error is scaled by MAX_N, above the most a path's operators
+   can be charged (`SentencePath.answer_part`), and a path that takes
+   nothing but `done` pays MAX_N (`SentencePath.not_trying`). One operator
+   and then `done` is exactly the cheapest path that escapes `not_trying`.
+   Suspected, not shown: the answer's error reaches a round's credit only
+   through an answer that `act` painted (`Attends._clause_returns`), so
+   while no answer is right the error is the same whatever the loop does
+   and the round cost is the only term a choice can lower.
+2. **Are we exploring enough?** `composeTemperature` is 1: training draws
+   from the policy itself. No entropy or exploration term was found in the
+   chooser's credit. Once the policy puts its weight on `done`, its own
+   draws rarely try a longer path. Not measured: the entropy of the first
+   rounds during training, and which operator the one round takes.
+3. **Control still to read:** an untrained model with `done` and `act`
+   raised, to tell what training did from what the raised `done` did.
+
 ## Open issues
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):

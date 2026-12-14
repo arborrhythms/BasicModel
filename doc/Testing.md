@@ -1777,6 +1777,60 @@ and ran for 406.3 seconds. This includes the STM roots and document link
 suites, direct recall, order policy, grammar contracts, root execution,
 tree operations, state and WFFs, identity, compiled pushes and sparse weights.
 
+## Does training raise sustained speed? 2026-12-14
+
+Hypothesis (Alec): training teaches attention the grammar, so parses become
+accurate, less time goes to bad grammar, and sustained
+`sentences_per_second` rises.
+
+Full clone of `d4225f41d3` on ArborStudio, `data/BasicModel_dev4096.xml`,
+no seed. Trained checkpoints and the two drivers are kept under the
+untracked `output/`; nothing in `bin/` or `test/` was changed.
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=eager OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 PYTHONPATH=bin \
+  /usr/bin/time -l .venv/bin/python bin/Assessment.py \
+  --model data/BasicModel_dev4096.xml [--checkpoint output/dev4096-trained-cpu.pt] \
+  --sentences 0 --sustained-speed --duration 600 --progress-every 60
+```
+
+**Training pass.** The model is built as `pretrain_to_age.py` builds it,
+`begin_echo_lesson` raises `done` and `act`, and `pretrain_to_age.teach`
+teaches every training lesson of `early_lessons('train')`, `practice()`
+and `echo_lesson()` in chart order: 515 cases an epoch, three epochs,
+1,545 cases in 1,052.70 s, no error. No corpus sentence is trained on, so
+the sustained test's sentences are unseen. Every chart row is measured
+before and after with `assess_age(all_rows=True)`.
+
+| CPU, eager, one thread | Untrained | Trained |
+| --- | ---: | ---: |
+| Attained `age` | 0.0 | 0.0 |
+| Chart rows passed | 0 of 26 | 0 of 26 |
+| `recognise a form` | 4 of 8 | 0 of 8 |
+| Every other text row | 0 passed | 0 passed |
+| `chart_speed` (161 sentences) | 1.10 sentences/s | 1.12 sentences/s |
+| Sustained `sentences_per_second` | 1.4770 | 3.5765 |
+| `sentences` / `unique_sentences` / `repeated` | 887 / 887 / 0 | 2,146 / 2,146 / 0 |
+| `first_stage..last_stage` | 15..100 | 15..100 |
+| `peak_rss_bytes` | 3,500,163,072 | 4,809,146,368 |
+| Compose rounds a sentence (60 sentences) | 12.0 | 1.0 |
+| Failed operators a sentence | 0 | 0 |
+| Seconds a sentence in that probe | 0.669 | 0.204 |
+
+The rounds are read from `Attends.operators()` over the first 60 unique
+curriculum sentences, without training. The untrained column of the chart
+and of the probe is the trained model's own initial state, saved before
+any operator was raised; the untrained sustained run is a separate
+unseeded build.
+
+**Reading.** Speed rose 2.4 times and the hypothesis is not supported.
+The trained model takes one round and then `done` on every sentence, where
+the untrained one takes twelve. No chart row improved and one fell to
+nothing, so the rounds were not replaced by accurate parses: the loop
+stopped. No operator failed before or after, so there was no bad grammar
+to save. Not separated here: the untrained state has no `done` to choose,
+because `begin_echo_lesson` raises it for the training pass.
+
 ## Mental age and sustained speed on CPU, 2026-12-14
 
 Full clone of `8fede29ed7` on ArborStudio (14 cores, 36 GB), detached, in
