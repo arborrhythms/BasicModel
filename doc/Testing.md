@@ -1777,6 +1777,86 @@ and ran for 406.3 seconds. This includes the STM roots and document link
 suites, direct recall, order policy, grammar contracts, root execution,
 tree operations, state and WFFs, identity, compiled pushes and sparse weights.
 
+## Mental age and sustained speed on CPU, 2026-12-14
+
+Full clone of `8fede29ed7` on ArborStudio (14 cores, 36 GB), detached, in
+its own folder. Both models are built from their configuration with no
+checkpoint and no training; no seed was supplied. The developmental
+assembly `data/corpus/assembly-01` is not tracked and was linked in.
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=eager OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  /usr/bin/time -l .venv/bin/python bin/Assessment.py \
+  --model data/BasicModel.xml \
+  --age --sustained-speed --duration 600 --progress-every 60
+```
+
+The second row is the same command with `--model data/BasicModel_dev4096.xml`.
+Peak RSS and wall-clock time are from `/usr/bin/time -l` and cover the whole
+process: the four-sentence speed probe, the chart, then the sustained test.
+
+| | `data/BasicModel.xml` | `data/BasicModel_dev4096.xml` |
+| --- | ---: | ---: |
+| Largest `nVectors` | 65,536 | 4,096 |
+| Attained `age` | 0.0 | 0.0 |
+| Speed probe | 0.12 sentences/s (4 in 32.80 s) | 1.37 sentences/s (4 in 2.93 s) |
+| `chart_speed` | 0.05 sentences/s (8 in 146.24 s) | 0.60 sentences/s (8 in 13.23 s) |
+| Sustained `sentences_per_second` | 0.1215 | 1.1398 |
+| `sentences` / `unique_sentences` / `repeated` | 73 / 73 / 0 | 685 / 685 / 0 |
+| `seconds` | 600.71 | 601.01 |
+| `first_stage..last_stage` | 15..22 | 15..100 |
+| `stages_visited` | 15 to 22 | 15 to 28, 30 to 34, 100 |
+| `skipped_too_long` | 0 | 0 |
+| `peak_rss_bytes` | 14,208,696,320 | 5,560,631,296 |
+| Wall-clock | 808.32 s | 623.42 s |
+
+Both runs exited 0 with no runtime error. The command line stops the chart
+at the first age group that fails, so it measured only `one word` (age 0.7),
+which failed in both. `data/BasicModel.xml` peaks at 14.2 GB, above the
+8 GiB worker cap, so it cannot run inside a bounded worker; the dev4096
+model stays under the cap. The sustained speed of `data/BasicModel.xml`
+was 0.12 sentences/s at every one-minute report.
+
+Every row was then measured on `data/BasicModel.xml` by calling
+`assess_age(all_rows=True)` through the same command line with `--age` only
+(1,918.24 s, peak RSS 14,240,759,808 bytes, exit 0): age 0.0, `chart_speed`
+0.09 sentences/s (161 sentences in 1,789.54 s). The dev4096 model's later
+rows were not measured.
+
+| Age | Row | Status | Passed |
+| ---: | --- | --- | ---: |
+| 0.7 | `one word` | failed | 0 of 8 |
+| 0.75 | `recognise a form` | failed | 4 of 8 |
+| 1.0 | `test_echo_a_word_with_its_own_look` | failed | 0 of 19 |
+| 1.5 | `Felix` | failed | 0 of 11 |
+| 1.7 | `twenty words` | failed | 0 of 20 |
+| 1.75 | `test_echo_a_sentence_of_two_words` | failed | 0 of 6 |
+| 2.0 | `Felix ran` | failed | 0 of 2 |
+| 2.25 | `what is cat ?` | failed | 0 of 2 |
+| 2.25 | `not` | failed | 0 of 2 |
+| 2.5 | `three-word lesson sentences` | failed | 0 of 16 |
+| 2.5 | `reading_two` | failed | 0 of 4 |
+| 2.75 | `This is Felix.` | failed | 0 of 2 |
+| 2.75 | `cat is on mat` | failed | 0 of 2 |
+| 3.0 | `the cat ran` | failed | 0 of 2 |
+| 3.0 | `four-word lesson sentences` | failed | 0 of 4 |
+| 3.0 | `what sleeps ?` | failed | 0 of 2 |
+| 3.0 | `count to four` | failed | 0 of 16 |
+| 3.0 | `and and or` | failed | 0 of 8 |
+| 3.25 | `he ran` | failed | 0 of 2 |
+| 3.25 | `the fast cat ran` | failed | 0 of 2 |
+| 3.75 | `count every word once` | failed | 0 of 6 |
+| 4.0 | `longest sentences and held out` | failed | 0 of 8 |
+| 4.25 | `adverb` | failed | 0 of 2 |
+| 4.5 | `bigger than` | failed | 0 of 2 |
+| 4.5 | `count to nine` | failed | 0 of 1 |
+| 5.0 | `reading_four` | failed | 0 of 4 |
+| 6.0 | `exclusive or` | unavailable | needs the two-input XOR presentation |
+
+No convergence is measured here: nothing was trained. No checkpoint from
+`pretrain_to_age.py` or `data/Basic.xml` was found on either machine, so no
+`--checkpoint` row is given.
+
 ## Item 1.1 mental age on CPU, 2026-12-13
 
 Full checkout of `9677946698` on `codex/item11-mental-age`. For these
