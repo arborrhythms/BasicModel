@@ -34,3 +34,18 @@ def segment_score_function(probabilities, scale, mask, difference):
     result = (probability * correction * torch.where(trained, difference, 0.)).sum(-1)
     return result, dict(difference=difference, mask=trained.detach(),
                         probabilities=probabilities.detach(), scale=scale)
+
+
+def chooser_entropy(logits, mask):
+    """NaN-safe Shannon entropy over legal compose actions for active rounds."""
+    logits_f = logits.float()
+    legal = torch.isfinite(logits_f)
+    max_l = logits_f.masked_fill(~legal, -1e30).amax(-1, keepdim=True)
+    shifted = torch.where(legal, logits_f - max_l, 0.)
+    exp = torch.where(legal, shifted.exp(), 0.)
+    z = exp.sum(-1, keepdim=True).clamp_min(1e-30)
+    p = exp / z
+    log_p = torch.where(legal, shifted - z.log(), 0.)
+    entropy = -(p * log_p).sum(-1)
+    used = mask & (legal.sum(-1) > 1)
+    return torch.where(used, entropy, 0.).sum(-1) / used.sum(-1).clamp_min(1)

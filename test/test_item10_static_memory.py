@@ -99,19 +99,12 @@ def test_order_field_pi_sparse_parity_and_empty_fastpath(dtype, empty):
 def test_checkpointed_narrow_gradient_parity(monkeypatch):
     from test_item11_joint_candidates import student
 
-    template = student()
-    try:
-        snapshot = {name: t.detach().clone() for name, t in template.state_dict().items()}
-    finally:
-        template.End()
-
     rng_state = torch.get_rng_state()
     results = {}
     for mode in ('0', '1'):
+        torch.set_rng_state(rng_state)
         model = student()
         try:
-            model.load_state_dict(snapshot, strict=True)
-            torch.set_rng_state(rng_state)
             model.zero_grad(set_to_none=True)
             model.train()
             inputs = model.inputSpace.prepInput(['one plus one is two.'])
@@ -138,3 +131,32 @@ def test_checkpointed_narrow_gradient_parity(monkeypatch):
     assert set(grads0) == set(grads1)
     for name in grads0:
         torch.testing.assert_close(grads1[name], grads0[name], rtol=1e-4, atol=1e-5)
+
+
+def test_gradient_projection_disables_outer_autocast_in_backward():
+    import torch.nn.functional as F
+    from GradientProjection import _gradients
+
+    def run_case(dev_type, backend=None):
+        device = torch.device(dev_type)
+        x = torch.randn(4, 10, 28, device=device, dtype=torch.float32, requires_grad=True)
+        w1 = torch.randn(28, 28, device=device, dtype=torch.float32, requires_grad=True)
+        w2 = torch.randn(16, 28, device=device, dtype=torch.float32, requires_grad=True)
+
+        def fn(x_in, w1_in, w2_in):
+            h = F.linear(x_in, w1_in)
+            with torch.amp.autocast(dev_type, enabled=False):
+                return F.linear(h.float(), w2_in.float())
+
+        target = torch.compile(fn, backend=backend) if backend else fn
+        with torch.amp.autocast(dev_type, dtype=torch.bfloat16):
+            loss = target(x, w1, w2).sum()
+            grads = list(_gradients((x, w1, w2), loss, None))
+        for r_grad, a_grad in grads:
+            assert a_grad is None
+            assert r_grad is not None and torch.isfinite(r_grad).all()
+            assert r_grad.dtype == torch.float32
+
+    run_case('cpu', backend=None)
+    if torch.backends.mps.is_available():
+        run_case('mps', backend='inductor')

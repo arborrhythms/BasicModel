@@ -5,6 +5,7 @@ gradients are compared over touched entries, without a dense capacity slab.
 """
 from __future__ import annotations
 
+import contextlib
 import math
 
 import torch
@@ -95,7 +96,10 @@ def accumulate_objective_gradients(destination, objectives, groups):
         cost = objectives.get(name)
         if not torch.is_tensor(cost) or not cost.requires_grad:
             continue
-        gradients = torch.autograd.grad(cost, parameters, retain_graph=True, allow_unused=True)
+        cm = (torch.amp.autocast(device_type=cost.device.type, enabled=False)
+              if cost.device.type in ('mps', 'cuda', 'cpu') else contextlib.nullcontext())
+        with cm:
+            gradients = torch.autograd.grad(cost, parameters, retain_graph=True, allow_unused=True)
         saved = destination.setdefault(name, {})
         for parameter, gradient in zip(parameters, gradients):
             if gradient is not None:

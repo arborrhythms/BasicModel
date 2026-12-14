@@ -1,4 +1,5 @@
 """Two objective gradients, projected in each optimizer unit's metric."""
+import contextlib
 import torch
 from GradientDiagnostics import _sum_gradients
 
@@ -133,22 +134,31 @@ def _disjoint_writers(parameters, reconstruction, answer):
     return owners
 
 
-def _gradients(parameters, reconstruction, answer):
-    if reconstruction is not None and answer is not None:
-        owners = _disjoint_writers(parameters, reconstruction, answer)
-        if owners is not None:
-            # Both roots seed the same engine run. Keep the original sparse
-            # gradients and allow unused leaves to remain inactive.
-            combined = torch.autograd.grad((answer, reconstruction), parameters, allow_unused=True)
-            return ((g, None) if g is None or owners[id(p)] == 'R' else (None, g)
-                    for p, g in zip(parameters, combined, strict=True))
+def _without_autocast(*tensors):
+    """Disable outer autocast around backward so fp32 ops keep fp32 metadata."""
+    for item in tensors:
+        if torch.is_tensor(item) and item.device.type in ('mps', 'cuda', 'cpu'):
+            return torch.amp.autocast(device_type=item.device.type, enabled=False)
+    return contextlib.nullcontext()
 
-    def gradients(value, retain):
-        return ((None,) * len(parameters) if value is None else
-                torch.autograd.grad(value, parameters, retain_graph=retain, allow_unused=True))
-    a = gradients(answer, reconstruction is not None)
-    r = gradients(reconstruction, False)
-    return zip(r, a, strict=True)
+
+def _gradients(parameters, reconstruction, answer):
+    with _without_autocast(reconstruction, answer, *parameters):
+        if reconstruction is not None and answer is not None:
+            owners = _disjoint_writers(parameters, reconstruction, answer)
+            if owners is not None:
+                # Both roots seed the same engine run. Keep the original sparse
+                # gradients and allow unused leaves to remain inactive.
+                combined = torch.autograd.grad((answer, reconstruction), parameters, allow_unused=True)
+                return ((g, None) if g is None or owners[id(p)] == 'R' else (None, g)
+                        for p, g in zip(parameters, combined, strict=True))
+
+        def gradients(value, retain):
+            return ((None,) * len(parameters) if value is None else
+                    torch.autograd.grad(value, parameters, retain_graph=retain, allow_unused=True))
+        a = gradients(answer, reconstruction is not None)
+        r = gradients(reconstruction, False)
+        return zip(r, a, strict=True)
 
 
 def backward(model, costs, optimizer, strength, *, scale=1.):

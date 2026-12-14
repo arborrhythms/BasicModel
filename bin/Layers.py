@@ -973,7 +973,7 @@ class Layer(nn.Module):
         one as a single column dominates. Keep the peak unchanged and
         soft-threshold weaker columns, without changing seat addresses.
         """
-        eps = 2.0 ** -16 if mass.dtype == torch.float32 else 2.0 ** -10
+        eps = 1e-12 if mass.dtype in (torch.float32, torch.float64) else 2.0 ** -10
         p = mass / mass.sum(-1, keepdim=True).clamp_min(eps)
         concentration = (p.square().sum(-1, keepdim=True) - 1 / mass.size(-1)).clamp(0, 1)
         peak = mass.amax(-1, keepdim=True)
@@ -9833,7 +9833,7 @@ def _order_field_pi_sparse_grad_fake(
 
 
 def _save_order_field_pi_sparse(ctx, inputs, output):
-    ctx.save_for_backward(inputs[0], inputs[1], inputs[2])
+    ctx.save_for_backward(inputs[0], inputs[1].clone(), inputs[2].clone())
 
 
 def _backward_order_field_pi_sparse(ctx, grad):

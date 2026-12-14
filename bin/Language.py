@@ -6928,6 +6928,13 @@ def configured_operator_cost():
     return cost
 
 
+def configured_chooser_entropy_weight():
+    weight = float(TheXMLConfig.get('architecture.chooserEntropyWeight', default=0.02))
+    if not math.isfinite(weight) or weight < 0:
+        raise ValueError('chooserEntropyWeight must be finite and nonnegative')
+    return weight
+
+
 def round_cost():
     """What one round of the loop pays in the credit of its clause: its
     share of the budget, ``operatorCost / attentionBudget`` (Alec,

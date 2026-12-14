@@ -1583,40 +1583,47 @@ class Attends:
         for turn in turns:
             record(turn + 1, pushed[turn], tree_map(lambda col: col[turn], receipts))
 
-    def emission_loss(self):
-        """Train the probability of a first stroke on supervised answers.
+    def silent_emission_loss(self):
+        """Bootstrap voluntary act on pre-stroke rounds of non-silent supervised answers.
 
-        A silent path has no prefix improvement to reinforce. Credit the
-        first stroke against the entire menu while the canvas is empty.
-        Inference still draws from the unchanged menu.
+        Leaves round 0 free to look when input words are present (applying from
+        round 1 onward, or round 0 on wordless/visual cues or premature done),
+        turns off once any stroke is painted (before > 0), and never forces done.
         """
-        if not self._motor_output or not self._round_count:
+        if not self._motor_output or not self._round_count or self._painted is None:
             return None
         from Proprioception import operator_slots
         first_tree, _ = operator_slots(self.model, self.walk.chooser)
         act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
         logits = self.round_column('logits').float()
         action = self.round_column('action')
+        failed = self.round_column('failed')
         done = action.eq(1)
         live = done.long().cumsum(1) == done.long()
-        painted = action.eq(act) & ~self.round_column('failed')
+        painted = action.eq(act) & ~failed
         before = painted.long().cumsum(1) - painted.long()
-        emit, stop = logits[..., act], logits[..., 1]
-        eligible = live & torch.isfinite(emit) & torch.isfinite(stop) & (action >= 0)
+        emit = logits[..., act]
+        eligible = live & torch.isfinite(emit) & (action >= 0) & self.round_column('eligible')
         answers = [self.model.inputSpace.data.what(q) for q in self.model._sentence_answer_questions]
         values = [a.what if a.available else None for a in answers]
-        # One unbroken lexical unit has a single motor place. Longer
-        # answers retain prefix scoring for the number of strokes.
-        silent = action.new_tensor([isinstance(v, str) and not v for v in values], dtype=torch.bool)
-        single = action.new_tensor([isinstance(v, str) and v.isalnum() for v in values], dtype=torch.bool)
-        supplied = action.new_tensor([v is not None for v in values], dtype=torch.bool)
-        eligible &= (supplied & self.present)[:, None]
-        logp = torch.log_softmax(logits, dim=-1)
-        def cost(mask, column):
-            mask = mask & eligible
-            return -torch.where(mask, logp[..., column], 0.).sum(1) / mask.sum(1).clamp_min(1)
-        return (cost((before == 0) & ~silent[:, None], act)
-                + cost(silent[:, None] | ((before > 0) & single[:, None]), 1))
+        non_silent = action.new_tensor(
+            [v is not None and not (isinstance(v, str) and not v) for v in values], dtype=torch.bool)
+        walk_state = getattr(self, '_walk_state', None)
+        has_words = (walk_state.live.any(-1)[:, None]
+                     if walk_state is not None and getattr(walk_state, 'live', None) is not None
+                     else torch.zeros_like(done))
+        idx = torch.arange(eligible.shape[1], device=eligible.device)[None]
+        ready = (idx > 0) | ~has_words | done
+        eligible = eligible & (non_silent & self.present)[:, None] & (before == 0) & ready
+        if not bool(eligible.any()):
+            return None
+        # NaN-safe log_softmax over finite legal actions only.
+        legal = torch.isfinite(logits)
+        max_l = logits.masked_fill(~legal, -1e30).amax(-1, keepdim=True)
+        shifted = torch.where(legal, logits - max_l, 0.)
+        log_z = torch.where(legal, shifted.exp(), 0.).sum(-1, keepdim=True).clamp_min(1e-30).log()
+        logp_act = shifted[..., act] - log_z[..., 0]
+        return -torch.where(eligible, logp_act, 0.).sum(1) / eligible.sum(1).clamp_min(1)
 
     @torch.no_grad()
     def _answer_returns(self, construction, charge):
@@ -1638,7 +1645,11 @@ class Attends:
         from Proprioception import operator_slots
         first_tree, _ = operator_slots(self.model, self.walk.chooser)
         act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
-        painted = self.round_column('action').eq(act) & ~self.round_column('failed')
+        action = self.round_column('action')
+        failed = self.round_column('failed')
+        done = action.eq(1)
+        first_done = done & (done.long().cumsum(1) == 1) & ~failed
+        painted = action.eq(act) & ~failed
         before = painted.long().cumsum(1) - painted.long()
         total = self._painted[3][:, None]
         # Use the actual unpainted charge as the first baseline too.
@@ -1653,7 +1664,7 @@ class Attends:
         slots = torch.arange(field.motor_activity.shape[-1], device=charge.device)
         # Illegal no-ops pay their round cost. They cannot earn the
         # improvement from later operators that actually ran.
-        sampled = (self.round_column('proposal') > 0) & ~self.round_column('failed')
+        sampled = (self.round_column('proposal') > 0) & ~failed
         for length in range(int(total.max())):
             used = (before == length) & (total > length) & available[:, None] & sampled
             if not bool(used.any()):
@@ -1662,7 +1673,12 @@ class Attends:
             # Numeric scoring reads the attached field directly.
             rendered = single_output(self.model, construction.derivation, prefix) if spells else construction
             error = self.model._output_target_cost(with_field(self.model, rendered, prefix), values)
-            delta = torch.where(used, (charge.float() - scale * error)[:, None], delta)
+            base = (scale * error)[:, None]
+            if length == 0 and spells:
+                base = torch.where(painted, base, base.clamp_max(float(scale)))
+            delta = torch.where(used, charge.float()[:, None] - base, delta)
+        silent_done = (total == 0) & first_done & available[:, None] & sampled
+        delta = torch.where(silent_done, charge.float()[:, None], delta)
         return delta
 
     def clause_credit(self, round_cost):

@@ -30,19 +30,45 @@ def test_coincidence_excludes_location_disjoint_intervals_and_frozen_seats():
     assert (weights.sum(1) + sigma.candidate_against.sum(1) <= 1.).all()
 
 
-def test_silent_supervised_path_can_learn_to_act_without_a_forced_action():
-    logits = torch.zeros(2, 2, 3, requires_grad=True)
-    actions = torch.tensor([[1, 1], [0, 1]])
-    columns = dict(logits=logits, action=actions, failed=torch.zeros_like(actions).bool())
-    model = NS(languageSpace=NS(TREE_OPERATORS=('act',)), round_reverse_rules=False,
-               _sentence_answer_questions=(True, False),
-               inputSpace=NS(data=NS(what=lambda q: NS(available=q, what='hello'))))
-    path = NS(_motor_output=True, _round_count=2, model=model, round_column=columns.get,
-              walk=NS(chooser=NS(fragment_kinds=())), present=torch.ones(2, dtype=torch.bool))
-    Attends.emission_loss(path).sum().backward()
-    assert logits.grad[0, 0, 2] < 0
-    assert not logits.grad[0, 1].any() and not logits.grad[1].any()
-    assert actions.tolist() == [[1, 1], [0, 1]]
+def test_silent_done_penalizes_stopping_without_forcing_blind_act():
+    from types import SimpleNamespace
+    from SentenceCredit import segment_score_function
+    from Understanding import MotorCortex
+    from What import What, WhatAnswer
+    import Output
+
+    language = SimpleNamespace(TREE_OPERATORS=('act',), not_trying_cost=2., learned_legality=False)
+    data = SimpleNamespace(what=lambda q: WhatAnswer(q, 'a'))
+    model = SimpleNamespace(languageSpace=language, inputSpace=SimpleNamespace(data=data),
+                            _sentence_answer_questions=(What.supervised(0),))
+    chooser = SimpleNamespace(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
+    path = Attends(model, SimpleNamespace(chooser=chooser), 0, torch.tensor([True]))
+    path._motor_output = True
+    path._round_count = 2
+    path._painted = (None, None, None, torch.tensor([0]))
+    history = SimpleNamespace(
+        action=torch.tensor([[0], [1]]),
+        failed=torch.zeros(2, 1, dtype=torch.bool),
+        eligible=torch.ones(2, 1, dtype=torch.bool),
+        proposal=torch.full((2, 1), 3.),
+    )
+    path._compose_rounds = SimpleNamespace(history=history)
+    field = MotorCortex(
+        torch.tensor([0]), torch.zeros(1, 1, 1, 2), torch.zeros(1, 1, 2),
+        torch.full((1, 1, 2), -1, dtype=torch.long), None, motor_activity=torch.zeros(1, 1, 2),
+    )
+    path._answer_construction = Output.AnswerConstruction(actual=None, derivation=None, answer_field=field,
+                                                         byte_amounts=None)
+    path._answer_charge = torch.tensor([3.])
+    difference, mask = path.clause_credit(0.)
+    torch.testing.assert_close(difference, torch.tensor([[0., 3.]]))
+    logits = torch.zeros(2, 3, requires_grad=True)
+    probabilities = logits.softmax(-1).gather(1, history.action).T
+    policy, _ = segment_score_function(probabilities, history.proposal.T, mask, difference)
+    policy.sum().backward()
+    assert not logits.grad[0].any()
+    assert logits.grad[1, 1] > 0
+    assert logits.grad[1, 0] < 0 and logits.grad[1, 2] < 0
 
 
 def test_motor_inverse_keeps_a_small_full_row_command():
@@ -70,20 +96,70 @@ def test_motor_gradient_limit_scales_with_amp_and_preserves_nonfinite():
         torch.testing.assert_close(param.grad, torch.tensor([[.25, -.25, .125, float('inf')]] * 2))
 
 
-def test_single_word_credit_can_stop_after_a_stroke_and_learn_silence():
+def test_chooser_entropy_is_finite_with_masked_actions_and_prevents_collapse():
+    from SentenceCredit import chooser_entropy
+
+    logits = torch.tensor([[[8.0, -torch.inf, 0.0, 0.0]]])
+    logits = logits.clone().detach().requires_grad_(True)
+    mask = torch.tensor([[True]])
+    entropy = chooser_entropy(logits, mask)
+    (-0.1 * entropy).sum().backward()
+    assert torch.isfinite(entropy).all() and torch.isfinite(logits.grad).all()
+    assert logits.grad[0, 0, 1].item() == 0.0
+    assert logits.grad[0, 0, 0] > 0
+    assert logits.grad[0, 0, 2] < 0 and logits.grad[0, 0, 3] < 0
+
+
+def test_untouched_motor_noise_is_bounded_above_silence(tmp_path, monkeypatch):
+    from Output import AnswerConstruction
+    from SentenceField import answer_charge
+    from Understanding import MotorCortex
+    from test_item17_places import model_for
+
+    model = model_for(tmp_path, monkeypatch)
+    try:
+        empty_motor = MotorCortex(
+            concept_ids=torch.zeros(1, dtype=torch.long),
+            evidence=torch.zeros(1, 1, 1, 2),
+            where=torch.full((1, 1, 2), -1, dtype=torch.long),
+            when=torch.full((1, 1, 2), -1, dtype=torch.long),
+            percepts=None,
+            motor_activity=torch.zeros(0, 1, 1),
+        )
+        untouched = AnswerConstruction(
+            actual=torch.zeros(1, 0),
+            derivation=(),
+            trace=({'operation': 'output:single'},),
+            byte_amounts=torch.zeros(1, 5, 256),
+            answer_field=empty_motor,
+        )
+        c_untouched = float(model._output_target_cost(untouched, ['hello'])[0].detach())
+        c_spaces = float(answer_charge(model, torch.zeros(1, 5, 256), 'hello')[0].detach())
+        assert c_spaces < c_untouched < 5.0
+    finally:
+        model.End()
+
+
+def test_silent_emission_loss_applies_only_to_silent_episodes_and_never_forces_done():
     logits = torch.zeros(2, 3, 3, requires_grad=True)
-    actions = torch.tensor([[2, 0, 1], [0, 1, 1]])
-    columns = dict(logits=logits, action=actions, failed=torch.zeros_like(actions).bool())
+    # Row 0 (has words): [look, act, done]; round 0 stays untouched, round 1 boosts act, round 2 (before=1) has 0 grad.
+    # Row 1 (no words): [act, look, done]; round 0 boosts act, rounds 1-2 (before=1) have 0 grad.
+    actions = torch.tensor([[0, 2, 1], [2, 0, 1]])
+    eligible = torch.tensor([[True, True, True], [True, True, True]])
+    columns = dict(logits=logits, action=actions, eligible=eligible, failed=torch.zeros_like(actions).bool())
     model = NS(languageSpace=NS(TREE_OPERATORS=('act',)), round_reverse_rules=False,
-               _sentence_answer_questions=('name', ''),
+               _sentence_answer_questions=('hello', 'hello'),
                inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))))
     path = NS(_motor_output=True, _round_count=3, model=model, round_column=columns.get,
+              _painted=(None, None, None, torch.tensor([1, 1])),
+              _walk_state=NS(live=torch.tensor([[True], [False]])),
               walk=NS(chooser=NS(fragment_kinds=())), present=torch.ones(2, dtype=torch.bool))
-    Attends.emission_loss(path).sum().backward()
-    assert logits.grad[0, 0, 2] < 0
-    assert (logits.grad[0, 1:, 1] < 0).all()
-    assert (logits.grad[1, :2, 1] < 0).all()
-    assert not logits.grad[1, 2].any()
+    Attends.silent_emission_loss(path).sum().backward()
+    assert not logits.grad[0, 0].any()
+    assert logits.grad[0, 1, 2] < 0 and logits.grad[0, 1, 0] > 0 and logits.grad[0, 1, 1] > 0
+    assert not logits.grad[0, 2].any()
+    assert logits.grad[1, 0, 2] < 0 and logits.grad[1, 0, 1] > 0
+    assert not logits.grad[1, 1:].any()
 
 
 def test_naming_requires_repeated_mutually_unique_partners(monkeypatch):

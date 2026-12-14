@@ -11307,7 +11307,8 @@ class BasicModel(BaseModel):
                     painted = True
                 if not painted:
                     width = max(len(value.encode('utf8')), 1)
-                    noise = torch.rand((1, width, 256), device=actual.device, dtype=torch.get_default_dtype())
+                    raw = torch.rand((1, width, 256), device=actual.device, dtype=torch.get_default_dtype())
+                    noise = raw / raw.sum(-1, keepdim=True).clamp_min(1e-6) * 2.5
                     costs.append(answer_charge(self, noise, value, place=getattr(value, 'place', 0)).squeeze(0))
                 else:
                     costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,
@@ -23109,17 +23110,17 @@ class BasicModel(BaseModel):
                 if self._sentence_training and self.training and looks is not None:
                     # The reading's choices are each credited by the clause
                     # its rounds led to.
-                    from Language import round_cost
+                    from Language import configured_chooser_entropy_weight, round_cost
                     # Already realized, detached answer cost from SentenceCredit.
                     # A path without an answer has no motor feedback.
                     looks._answer_charge = (parts[:, 2] if path.construction is not None
                                             and getattr(self, '_sentence_answer_questions', None) else None)
                     looks._answer_construction = path.construction
                     if looks._answer_charge is not None and self.languageSpace.learned_legality:
-                        emission = looks.emission_loss()
+                        emission = looks.silent_emission_loss()
                         if emission is not None:
                             path.registry.add('output.emission', emission, category='output',
-                                objective='chooser', side='A')
+                                              objective='chooser', side='A')
                     credited = looks.clause_credit(round_cost())
                     if credited is not None:
                         from SentenceCredit import segment_score_function
@@ -23137,6 +23138,18 @@ class BasicModel(BaseModel):
                         if policy.requires_grad:
                             path.registry.add(
                                 'output.clause_score_function', policy, category='output',
+                                objective='chooser', side='A')
+                    entropy_weight = configured_chooser_entropy_weight()
+                    if entropy_weight > 0 and looks._compose_rounds is not None and looks._round_count > 0:
+                        from SentenceCredit import chooser_entropy
+                        action = looks.round_column('action')
+                        done = action.eq(1)
+                        taken_rounds = looks.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
+                        eligible_rounds = taken_rounds & looks.round_column('eligible')
+                        entropy = chooser_entropy(looks.round_column('logits'), eligible_rounds)
+                        if entropy.requires_grad:
+                            path.registry.add(
+                                'output.chooser_entropy', -entropy_weight * entropy, category='output',
                                 objective='chooser', side='A')
                 if single:
                     single_costs = path_objectives(path, present)

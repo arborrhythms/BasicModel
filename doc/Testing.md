@@ -1880,6 +1880,15 @@ unique sentences, peak RSS 960,282,624 bytes).
   `conceptualSpaces.0.unit_delay_percepts` are 11 wide in the file and 20
   in the model.
 
+## Static narrow memory, outer-autocast backward, and chooser exploration, 2026-12-14
+
+Integrated `origin/main` (`33479e5e5b`) and `antigravity/item10-static-memory-narrow` (`406882b261`) onto `main`, keeping `basicmodel::order_field_pi_sparse` / `basicmodel::order_field_pi_dense` (with immutable `.clone()` snapshots of `coordinates`/`exponents` in `_save_order_field_pi_sparse`), `Layer.receptive_weights` / `SparseSigma4._full_weights_lanes` detached `cross_weight_gate` (with fp32/fp64 `eps = 1e-12`), `SentenceAttends._checkpointed_narrow`, and `ConceptualField.from_composition`. Added `_without_autocast` / disabled outer autocast in `GradientProjection._gradients` and `GradientDiagnostics.accumulate_objective_gradients`, plus chooser credit/exploration fixes (`Attends.silent_emission_loss`, bounded `2.5` untouched motor noise in `Models._output_target_cost`, silent-`done` & capped non-`act` baseline in `Attends._answer_returns`, and `SentenceCredit.chooser_entropy` with default `chooserEntropyWeight = 0.02`).
+
+- **Batch 1 CPU (`BASICMODEL_DEVICE=cpu`):** `45 passed` across `test_item10_static_memory.py`, `test_item11_opening_credit.py`, `test_item11_motor_credit.py`, `test_item14_silence_cost.py`, `test_item14_not_trying.py`, and `test_item135_look_history.py` in `306.80s`.
+- **Batch 2 CPU (`BASICMODEL_DEVICE=cpu`):** `152 passed in 23.45s` across `test_item10_host_reads.py`, `test_item10_part2.py`, `test_item11_field_pi.py`, `test_item135_symbol_access.py`, and `test_doc_links.py`. Separate spot-check of `test_item13_reciprocal_naming.py`: `1 passed, 2 failed` (both `[96]` and `[512]` passed replay and returned `''` for `two` at the open pixel-to-name check, matching `dbe7f54bf8`).
+- **Monotonicity probe (`bin/probe_concept_monotonicity.py`):** `Pi4=0`, `Sigma4_nonnegative=0`, negative weights `[0, 0, 0]`, `em.violations=0` (`Sigma4_default=1309`).
+- **24-case `BasicModel_dev4096.xml` training probe (CPU eager, 12 `one word` + 12 `echo_lesson`):** bounded `clause_credit` `delta` (`-59.22` on the stroke round, `0.34..0.45` on non-`act` rounds, `+222.03` on silent `done`); after 24 cases, eval did **not** collapse to `[act, done]` (`H=[3.737, 3.710, 3.710, 3.710]`, `p(look, done, act) = [(0.024, 0.019, 0.028), (0.029, 0.029, 0.022), ...]`).
+
 ## Mental age and sustained speed on CPU, 2026-12-14
 
 Full clone of `8fede29ed7` on ArborStudio (14 cores, 36 GB), detached, in
