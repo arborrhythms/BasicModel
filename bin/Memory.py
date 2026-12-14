@@ -4451,6 +4451,9 @@ class MediumTermMemory(Memory):
             when_wires=4,
         )
 
+        # Non-owning module alias. Release before recycling a ledger ID.
+        object.__setattr__(self.reference_ledger, '_binding_roots', self.bind_links)
+
     _value = staticmethod(ReferenceLedger._value)
 
     @property
@@ -4592,24 +4595,21 @@ class MediumTermMemory(Memory):
                 access = self.reference_ledger.accesses.get(token)
                 stream_key = next(reversed(access), None) if access else None
                 stream = 0 if stream_key is None else max(0, min(self.bind_links.batch_size - 1, int(stream_key)))
-                when_int = (int(when.reshape(-1)[0]) if torch.is_tensor(when) and when.numel()
-                            else (0 if when is None else int(when)))
-                obj_hint = None if entry is None else (entry.symbol if entry.symbol is not None else entry.transient)
-                ant_id = int(obj_hint) if obj_hint is not None else (
-                    int(entry.occurrences[0][2])
-                    if entry is not None and entry.occurrences and len(entry.occurrences[0]) == 3 and isinstance(entry.occurrences[0][2], int)
-                    else abs(hash(token)) % 1_000_000_000
-                )
-                occ_id = m0_ref if m0_ref >= 0 else abs(hash(occurrence)) % 1_000_000_000
-                entry_where = None if entry is None else entry.where
-                try:
-                    self.bind_links.bind(
-                        stream,
-                        {"occ_id": ant_id, "intension": vec, "where": entry_where, "tick": when_int},
-                        {"occ_id": occ_id, "intension": vec, "where": where, "tick": when_int},
-                    )
-                except OverflowError:
-                    pass
+                from TemporaryPools import _as_vec
+                links = self.bind_links
+                dev = links.sigma_occ.device
+                batch = links.batch_size
+                dtype = links.sigma_intension.dtype
+                identity = entry.transient if entry.transient is not None else entry.symbol
+                if identity is not None:
+                    tick = torch.as_tensor(0 if when is None else when, device=dev, dtype=torch.long)
+                    links.bind_batch(
+                        torch.arange(batch, device=dev) == stream,
+                        links.sigma_occ.new_full((batch,), identity),
+                        links.sigma_occ.new_full((batch,), m0_ref if m0_ref >= 0 else abs(hash(occurrence)) % 1_000_000_000),
+                        _as_vec(vec, links.width, device=dev, dtype=dtype).expand(batch, -1),
+                        _as_vec(entry.where, links.where_wires, device=dev, dtype=dtype).expand(batch, -1),
+                        tick.reshape(-1)[:1].expand(batch))
         return token
 
     def sync_recalled(self, state, store):

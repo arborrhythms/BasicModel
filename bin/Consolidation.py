@@ -233,43 +233,15 @@ class Consolidation:
             slots = _matching_slots(layer, rel.consequent, rel.antecedent)
             steps = 0
 
-            # Admit through the competing candidate pool before tuning sparse weights.
-            while not slots and steps < limit:
-                if not layer.n_candidates or layer.candidate_weight is None:
-                    break
-                steps += 1
-                stats["replayed"] += 1
-                cand_probe = torch.zeros((1, layer.nInput), device=layer.raw_values.device, dtype=layer.raw_values.dtype)
-                cand_probe[0, int(rel.antecedent)] = 1.0
-                cand_out = layer.forward_candidates(cand_probe, competitive=True)
-                win_idx = int(F.linear(cand_probe.detach(), layer.candidate_weight.detach()).argmax(dim=-1).item())
-                target = max(trust, 1.0)
-                off_target = (1.0 - cand_probe[0]) * layer.candidate_weight[win_idx]
-                loss = F.relu(target - cand_out.sum()) + (2.0 ** -1) * off_target.abs().sum()
-                if float(loss.detach()) > 0.0:
-                    (grad_cand,) = torch.autograd.grad(loss, [layer.candidate_weight])
-                    with torch.no_grad():
-                        layer.candidate_weight.data.sub_(self._CANDIDATE_LR * grad_cand)
-                promoted = layer.promote_candidates(
-                    [rel.consequent],
-                    optimizer=optimizer,
-                    top_k=1,
-                    min_concentration=0.5,
-                    min_weight=2.0 ** -3,
-                )
-                if promoted:
-                    slots = _matching_slots(layer, rel.consequent, rel.antecedent)
-                    if slots:
-                        if mode == "pi":
-                            with torch.no_grad():
-                                for row, slot in slots:
-                                    layer.raw_values.data[row, slot] = self._PI_INIT_WEIGHT
-                        stats["admitted"] += len(slots)
-                        if mode == "sigma":
-                            dirty_sigma = True
-                        else:
-                            dirty_pi = True
-                        break
+            # This maintenance API records verified structural edges. They
+            # are independent of the graph's learned receptive fields.
+            if not slots:
+                initial = self._PI_INIT_WEIGHT if mode == "pi" else self._MIN_WEIGHT
+                layer.admit(rel.consequent, rel.antecedent, initial)
+                slots = _matching_slots(layer, rel.consequent, rel.antecedent)
+                stats["admitted"] += len(slots)
+                dirty_sigma |= mode == "sigma"
+                dirty_pi |= mode == "pi"
 
             # Tune only the admitted slot(s) for (consequent, antecedent) until ratio >= trust.
             while slots and steps < limit:
@@ -477,14 +449,58 @@ class Consolidation:
         return touched
 
     @staticmethod
+    def _presentation_loss(cs, source, destination, lanes, layers):
+        """Present held coordinates through the seated Pi/Sigma ladder.
+
+        An LTM point is already a conceptual code. Start at field Pi zero,
+        without inventing sensory observations or using live delay columns.
+        Compare the responses at each order with the held target's code.
+        """
+        from Symbols import FieldPi
+        points = source.clamp(0, 1)
+        field = torch.stack((points, torch.zeros_like(points)), 1)
+        loss = source.new_zeros(())
+        previous = None
+        for sigma, pi in layers:
+            seats = sigma.candidate_seats
+            with torch.no_grad():
+                codes = cs.similarity_codebook.lookup_rows(seats).to(source)
+                # Before placement, a symbol has no coordinate code yet.
+                # Use its own Pi receptive field until it has one.
+                if pi.n_candidates:
+                    codes = torch.where(codes.any(-1, keepdim=True), codes,
+                                        pi.receptive_weights().to(source).clamp(0, 1))
+                affinity = F.cosine_similarity(codes[:, None], destination[None], dim=-1).clamp(0, 1)
+                desired = affinity[..., None] * lanes
+            if previous is not None:
+                columns, values = previous
+                rows = sigma.candidate_indices() + sigma.full_start
+                response = sigma(values[:, :, None], columns, rows, paired=True).squeeze(2)
+                if not pi.n_candidates:
+                    # At the forest top there is no outgoing Pi. Its
+                    # predecessor's representation is the teaching signal.
+                    desired = torch.where(codes.any(-1)[:, None, None], desired, previous_target)
+                loss = loss + F.mse_loss(response, desired)
+                if not pi.n_candidates:
+                    break
+                field = FieldPi.field(codes, response)
+            stated = field.new_zeros(pi.nOutput, *field.shape[:-1])
+            symbols, _ = pi(field, stated)
+            values = symbols.index_select(0, pi.candidate_indices() + pi.full_start)
+            loss = loss + F.mse_loss(values, desired)
+            previous = seats, values
+            previous_target = desired
+        return loss
+
+    @staticmethod
     @torch.inference_mode(False)
     @torch.no_grad()
     def present_ltm(cs, ltm, batch_size):
         """One offline pass over primitive ideas and ordered relation pairs.
 
         Present a point as context and ask for its own activation (S0) or
-        that of its recorded consequent (S1). Only the expectation reader
-        learns. No access, reward, new name or write to the evidence store.
+        that of its recorded consequent (S1). Train the expectation reader
+        and seated conceptual layers. No access, reward, new name or write to the evidence store.
         """
         from Memory import OCCURRENCE, SYMBOL
         counts = {'s0': 0, 's1': 0}
@@ -497,6 +513,23 @@ class Consolidation:
             return counts
         if batch_size < 1:
             raise ValueError('replay requires a positive batch size')
+
+        store = cs._concept_allocator.layer(0) if hasattr(cs, '_concept_allocator') else None
+        layers = []
+        if store is not None and hasattr(store, 'field_pi') and hasattr(cs, 'order_zero'):
+            for sigma, pi in zip((cs.order_zero, *store.orders), store.field_pi):
+                # A zero-order-only space has neither an outgoing field
+                # Pi nor a higher Sigma. It can still train expectation.
+                if not layers and not pi.n_candidates:
+                    break
+                if not hasattr(sigma, 'full_start') or (pi.n_candidates and not hasattr(pi, 'full_start')):
+                    break
+                if layers:
+                    params.extend(p for p in (sigma.candidate_weight, sigma.candidate_against)
+                                  if p is not None and p.requires_grad)
+                layers.append((sigma, pi))
+                if pi.n_candidates and pi.candidate_weight.requires_grad:
+                    params.append(pi.candidate_weight)
 
         def endpoint(ref):
             tag, name = ref
@@ -534,12 +567,17 @@ class Consolidation:
             target = x.new_tensor(lanes)[:, None]
             with torch.enable_grad():
                 loss = reader.loss_concepts(keys, torch.zeros_like(target), target, context=context).mean()
+                if layers:
+                    loss = loss + Consolidation._presentation_loss(cs, x, keys[:, 0], target[:, 0], layers)
                 gradients = torch.autograd.grad(loss, params)
             if not bool(torch.isfinite(loss)) or not all(bool(g.isfinite().all()) for g in gradients):
                 raise FloatingPointError('non-finite offline idea replay')
             # A local SGD step keeps the live optimizer and its gradients intact.
             for parameter, gradient in zip(params, gradients, strict=True):
                 parameter.add_(gradient, alpha=-.01)
+            for sigma, _ in layers[1:]:
+                sigma.candidate_weight.clamp_min_(0)
+                sigma.candidate_against.clamp_min_(0)
             for kind in kinds:
                 counts[kind] += 1
         return counts

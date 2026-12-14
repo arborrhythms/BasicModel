@@ -480,6 +480,10 @@ class ReferenceLedger(nn.Module):
         return int(self.transient_ids[index])
 
     def _release_id(self, entry):
+        links = getattr(self, '_binding_roots', None)
+        identity = entry.transient if entry.transient is not None else entry.symbol
+        if links is not None and identity is not None:
+            links.release_identity(identity)
         if entry.transient is not None:
             self.transient_used[self.transient_ids == entry.transient] = False
 

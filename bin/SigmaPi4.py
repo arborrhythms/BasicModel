@@ -1383,10 +1383,9 @@ class SparseSigma4(SelectedSigma):
         the unit ball (E[|N(0,1)|] * 0.5 ≈ 0.40 per channel) instead of saturating tanh."""
         return 0.5 / max(1, int(self.nInput))
 
-    def enable_candidates(self, n_candidates: int = 8, *, device=None, dtype=None) -> None:
+    def _init_candidate_lanes(self):
         """Enable non-negative two-channel ``(w⁺, w⁻)`` dense candidate rows."""
         from Layers import bound_weights
-        super().enable_candidates(n_candidates, device=device, dtype=dtype)
         with torch.no_grad():
             self.candidate_weight.abs_()
         w_neg = torch.randn(self.candidate_weight.shape, device=self.candidate_weight.device,
@@ -1427,12 +1426,20 @@ class SparseSigma4(SelectedSigma):
             # and the store's unit-delay columns are outside that block.
             lo, hi = self.source_range
             valid = valid & (((ids >= lo) & (ids < hi)) | (ids >= self._bias_column))
-        w_pos = weight_read(self.candidate_weight, 0.).clamp_min(0.).index_select(1, clamped) * valid
+        w_pos = weight_read(self.candidate_weight, 0.).clamp_min(0.)
         neg_param = getattr(self, 'candidate_against', None)
-        if neg_param is None:
-            w_neg = torch.zeros_like(w_pos)
-        else:
-            w_neg = weight_read(neg_param, 0.).clamp_min(0.).index_select(1, clamped) * valid
+        w_neg = torch.zeros_like(w_pos) if neg_param is None else weight_read(neg_param, 0.).clamp_min(0.)
+        if hasattr(self, 'full_start'):
+            # The norm belongs to the whole legal row, never the current
+            # selection. Both poles share support without signed cancellation.
+            mass = w_pos + w_neg
+            if hasattr(self, 'source_range'):
+                cols = torch.arange(self.nInput, device=mass.device)
+                mass = mass * (((cols >= lo) & (cols < hi)) | (cols >= self._bias_column))
+            gate = self.cross_weight_gate(mass)
+            w_pos, w_neg = w_pos * gate, w_neg * gate
+        w_pos = w_pos.index_select(1, clamped) * valid
+        w_neg = w_neg.index_select(1, clamped) * valid
         return w_pos, w_neg
 
     def _full_weights(self, inputs):

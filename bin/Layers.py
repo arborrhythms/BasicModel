@@ -960,11 +960,37 @@ class Layer(nn.Module):
             persistent=False,
         )
 
+        self._init_candidate_lanes()
+
+    def _init_candidate_lanes(self):
+        """A paired layer initializes its second lane here."""
+
+    @staticmethod
+    def cross_weight_gate(mass):
+        """Continuous support from excess L2 concentration above uniform.
+
+        sum(p**2) - 1/n is zero for a full uniform row and approaches
+        one as a single column dominates. Keep the peak unchanged and
+        soft-threshold weaker columns, without changing seat addresses.
+        """
+        tiny = torch.finfo(mass.dtype).tiny
+        p = mass / mass.sum(-1, keepdim=True).clamp_min(tiny)
+        concentration = (p.square().sum(-1, keepdim=True) - 1 / mass.size(-1)).clamp(0, 1)
+        peak = mass.amax(-1, keepdim=True)
+        # Leave strong entries (including indexed Pi equivalents) intact.
+        # The ramp spans one to two quarters of the excess peak.
+        cut = (peak * concentration * .25).clamp_min(tiny)
+        return ((mass - cut) / cut).clamp(0, 1)
+
+    def receptive_weights(self):
+        w = self.candidate_weight
+        return w * self.cross_weight_gate(w.abs()) if hasattr(self, 'full_start') else w
+
     def forward_candidates(self, x: torch.Tensor, *, competitive: bool = False) -> torch.Tensor:
         """Dense projection of ``x`` onto candidate rows inside the computation graph."""
         if not getattr(self, "n_candidates", 0) or getattr(self, "candidate_weight", None) is None:
             return x.new_zeros(*x.shape[:-1], 0)
-        out = F.linear(x, self.candidate_weight.to(x))
+        out = F.linear(x, self.receptive_weights().to(x))
         if competitive:
             winner = out.argmax(dim=-1, keepdim=True)
             win_mask = torch.zeros_like(out).scatter_(-1, winner, 1.0)
@@ -995,7 +1021,7 @@ class Layer(nn.Module):
         """
         ids = torch.as_tensor(inputs, device=values.device, dtype=torch.long)
         valid = (ids >= 0) & (ids < self.nInput)
-        weights = self.candidate_weight.index_select(1, ids.clamp(0, self.nInput - 1))
+        weights = self.receptive_weights().index_select(1, ids.clamp(0, self.nInput - 1))
         weights = weights.to(values) * valid.to(values)
         return F.linear(values.movedim(0, -1), weights).movedim(-1, 0)
 
@@ -1003,7 +1029,7 @@ class Layer(nn.Module):
         """Project temporary rows back through their own receptive fields."""
         ids = torch.as_tensor(inputs, device=candidates.device, dtype=torch.long)
         valid = (ids >= 0) & (ids < self.nInput)
-        weights = self.candidate_weight.index_select(1, ids.clamp(0, self.nInput - 1))
+        weights = self.receptive_weights().index_select(1, ids.clamp(0, self.nInput - 1))
         weights = weights.to(candidates) * valid.to(candidates)
         readout = candidates.movedim(0, -1) * self.candidate_gain.to(candidates)
         return F.linear(readout, weights.T).movedim(-1, 0)
@@ -9699,7 +9725,7 @@ class OrderFieldPi(Layer):
         symbols = torch.where(active, permanent * field.any(-1), stated)
         if not self.n_candidates:
             return symbols, None
-        dense = product(field.unsqueeze(-2), self.candidate_weight.to(field)).movedim(-1, 0) * field.any(-1)
+        dense = product(field.unsqueeze(-2), self.receptive_weights().to(field)).movedim(-1, 0) * field.any(-1)
         if not hasattr(self, 'full_start'):
             return symbols, dense
         ids = self.candidate_indices() + self.full_start
@@ -16381,7 +16407,8 @@ class RadixLayer(Layer):
         # The ladder counts only delivered wholes. Neither path retains
         # proposed vectors or their graphs. Explicit imports may still
         # supply detached initializers through the legacy checkpoint API.
-        self.form_hits: Dict[bytes, int] = {}
+        self._form_hits: Dict[bytes, int] = {}
+        self._form_batches = []
         self._pending_promotions: Dict[bytes, torch.Tensor] = {}
         self.part_groups = {}
         self._canonical_group_cache = None
@@ -16867,6 +16894,20 @@ class RadixLayer(Layer):
         import Meronomy  # local: Meronomy imports Layers at module load
         return len(Meronomy.word_tiling(chunk_b)) <= 1
 
+    def observe_forms(self, lengths, units):
+        # Keep the fixed padded witness on device until close or serialization.
+        self._form_batches.append(torch.cat((lengths[:, None], units), 1).detach())
+
+    @property
+    def form_hits(self):
+        for batch in self._form_batches:
+            for n, *unit in batch.tolist():
+                if n:
+                    raw = bytes(unit[:n])
+                    self._form_hits[raw] = self._form_hits.get(raw, 0) + 1
+        self._form_batches.clear()
+        return self._form_hits
+
     def observe_chunk(self, chunk: bytes) -> None:
         """Count a complete delivered unit without changing its spelling."""
         raw = bytes(chunk)
@@ -17158,7 +17199,8 @@ class RadixLayer(Layer):
         self.inverse_table = [bytes(b) for b in extras["inverse_table"]]
         self.__dict__.pop('_byte_row_table', None)
         self.byte_fallback.extras_load(extras["byte_fallback_hits"])
-        self.form_hits = dict(extras.get("form_hits", {}))
+        self._form_batches.clear()
+        self._form_hits = dict(extras.get("form_hits", {}))
         self._chunk_hits = {
             bytes(k): int(v)
             for k, v in (extras.get("chunk_hits", {}) or {}).items()

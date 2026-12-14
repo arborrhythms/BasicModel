@@ -273,6 +273,57 @@ class SymbolTable:
         self.revision += 1
 
 
+# Keep the loop opaque to horizontal fusion in both AOT graphs. Only one
+# tile of seat-by-place products may be live, regardless of code width.
+@torch.library.custom_op("basicmodel::pool_field", mutates_args=())
+def _pool_field(a: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
+    return torch.cat([1 - (1 - a * part).prod(0) for part in c.split(32, -1)], -1)
+
+
+@_pool_field.register_fake
+def _field_shape(a, c):
+    return a.new_empty((*a.shape[1:-1], c.shape[-1]))
+
+
+@torch.library.custom_op("basicmodel::pool_field_grad", mutates_args=())
+def _pool_field_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    da, dc = torch.zeros_like(a), torch.empty_like(c)
+    # Reverse order matches the accumulation order of SplitBackward.
+    for start in reversed(range(0, c.size(-1), 32)):
+        part = c[..., start:start+32]
+        factors = 1 - a * part
+        grad = dy[..., start:start+32]
+        # ProdBackward uses exclusive products if any factor is zero.
+        # Never divide through a saturated coordinate, even on a masked lane.
+        zero = factors == 0
+        one = torch.ones_like(factors[:1])
+        left = torch.cat((one, factors[:-1])).cumprod(0)
+        right = torch.cat((one, factors[1:].flip(0))).cumprod(0).flip(0)
+        g = torch.where(zero.any(), grad * (left * right),
+                        grad * (factors.prod(0) / factors.masked_fill(zero, 1)))
+        del factors, zero, left, right
+        da.add_((g * part).sum_to_size(a.shape))
+        dc[..., start:start+32] = (g * a).sum_to_size(part.shape)
+        del g
+    return da, dc
+
+
+@_pool_field_grad.register_fake
+def _grad_shapes(a, c, dy):
+    return torch.empty_like(a), torch.empty_like(c)
+
+
+def _save_field(ctx, inputs, output):
+    ctx.save_for_backward(*inputs)
+
+
+def _backward_field(ctx, grad):
+    return _pool_field_grad(*ctx.saved_tensors, grad)
+
+
+_pool_field.register_autograd(_backward_field, setup_context=_save_field)
+
+
 class FieldPi(torch.nn.Module):
     """Π over one order's field. Rows are coordinate exponents.
 
@@ -296,13 +347,7 @@ class FieldPi(torch.nn.Module):
         coordinates = codes.to(lanes).clamp(0, 1).reshape(
             *codes.shape[:-1], *([1] * (lanes.ndim - codes.ndim + 1)), codes.size(-1))
         activity = lanes.clamp(0, 1).unsqueeze(-1)
-        # Avoid a full [seats, batch, places, lanes, width] temporary.
-        # Each tile reduces independently, including exact saturation at 1.
-        # A split's tuple length is a Dynamo guard. The compiled schedule
-        # must not change as the number of reading extents varies.
-        tile = 32 if torch.compiler.is_compiling() else max(1, 2**20 // max(1, lanes.numel()))
-        return torch.cat([1 - (1 - activity * part).prod(dim=0)
-                          for part in coordinates.split(tile, dim=-1)], dim=-1)
+        return _pool_field(activity, coordinates)
 
     def forward(self, codes, lanes):
         return self.product(self.field(codes, lanes), self.field_exponents)

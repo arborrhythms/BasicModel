@@ -7918,6 +7918,7 @@ class BasicModel(BaseModel):
             n_vectors=identity_owner.nVectors, field_width=caller_pool.field_width,
             match_part=caller_pool.match_part)
         temp_mtm._owner = weakref.ref(identity_owner)
+        temp_mtm.bind_links.forest_order = caller_pool.bind_links.forest_order
         self.mtm = temp_mtm
         for cs in self.conceptualSpaces:
             object.__setattr__(cs, '_mtm_ref', weakref.ref(temp_mtm))
@@ -18392,6 +18393,7 @@ class BasicModel(BaseModel):
             concept_dim=_mtm_host.concept_dim,
         )
         self.mtm._owner = weakref.ref(_mtm_host)
+        self.mtm.bind_links.forest_order = max(1, _mtm_host._order_limit)
         self.mtm.match_part = _mtm_host.concept_match_part
         for _cs_stage in self.conceptualSpaces:
             object.__setattr__(_cs_stage, '_mtm_ref', weakref.ref(self.mtm))

@@ -11396,10 +11396,7 @@ class PartSpace(Space):
         lengths = torch.where(visible, extent, 0).reshape(-1)
         form_rows = table.read(unit_bytes, lengths, admit=False, longest=top).reshape(batch, W)
         if admit:
-            for n, *unit in torch.cat((lengths[:, None], unit_bytes), 1).tolist():
-                if n:
-                    raw = bytes(unit[:n])
-                    ps.form_hits[raw] = ps.form_hits.get(raw, 0) + 1
+            ps.observe_forms(lengths, unit_bytes)
         self.subspace.whereEncoding.p = 0
         self.subspace.set_event(word_event)
         if getattr(self, "_mereology_raise", False):
@@ -13127,6 +13124,9 @@ class ConceptualSpace(Space):
                 section, "mtmHorizon")), n_vectors=self.nVectors, field_width=int(self.outputShape[0]),
                 streams=self.nStreams, concept_dim=concept_dim)
             self._local_mtm._owner = weakref.ref(self)
+        links = getattr(self.mtm, 'bind_links', None)
+        if links is not None:
+            links.forest_order = max(1, self._order_limit)
         # CSLang is the ConceptualSpace-owned language transaction lane,
         # exposed as a property over ``self.stm`` (owner handle).
 
@@ -17071,9 +17071,9 @@ class ConceptualSpace(Space):
                 rank = rank * (1 + score)
             _, topi = torch.topk(rank, min(int(caps[k]), count), dim=0)
             mask = torch.zeros_like(rank).scatter(0, topi, 1.) * ready
-            field = field.index_copy(0, rows, candidate * mask[:, :, None, None])
+            field = field.index_copy(0, rows, candidate.to(field) * mask.to(field)[:, :, None, None])
             if p_rel is not None:
-                p_rel = p_rel.index_copy(0, rows, score * mask)
+                p_rel = p_rel.index_copy(0, rows, (score * mask).to(p_rel))
             level_acts.append(field[start:end].detach().amax())
             sel_rows.append(rows[topi])
         return field, torch.stack(level_acts), tuple(r.detach() for r in sel_rows)

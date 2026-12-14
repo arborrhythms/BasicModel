@@ -618,7 +618,7 @@ def test_live_loop_novel_apply_lights_pass_through_symbol_without_base_quantizat
                     gate = torch.ones((stm_t[0].shape[0],), dtype=torch.bool, device=stm_t[0].device)
                     vec = novel_vec.expand(stm_t[0].shape[0], -1).to(device=stm_t[0].device, dtype=stm_t[STMChunks.BUFFER].dtype)
                     tr = novel_truth.expand(stm_t[0].shape[0], -1).to(device=stm_t[0].device, dtype=stm_t[STMChunks.TRUTH].dtype)
-                    stm_t, _ = STMChunks.deposit(stm_t, vec, gate, order=2, named=False, truth=tr)
+                    stm_t, _ = STMChunks.deposit(stm_t, vec, gate, named=False, truth=tr)
                     grammar = (*grammar[:2], (stm_t, *grammar[2][1:]), *grammar[3:])
                 return grammar, report
 
@@ -655,7 +655,10 @@ def test_live_loop_novel_apply_lights_pass_through_symbol_without_base_quantizat
         assert float(cog.bind_slice[0, 0, 0]) == pytest.approx(0.8, abs=1e-4)
         assert float(cog.bind_slice[0, 0, 1]) == pytest.approx(0.2, abs=1e-4)
         rec = owner.mtm.bind_links.concept_at(0, 0)
-        assert rec is not None and rec["kind"] == BindSymbolLinks.KIND_IDEA and rec["order"] == 2
+        # An unseated expression has no native order. Its temporary
+        # sentence symbol occupies the highest constructed order.
+        assert rec is not None and rec["kind"] == BindSymbolLinks.KIND_IDEA
+        assert rec["order"] == len(owner._order_caps()) - 1
         torch.testing.assert_close(rec["intension"].cpu(), novel_vec[0].to(rec["intension"].dtype).cpu(), atol=1e-4, rtol=1e-4)
     finally:
         model.End()

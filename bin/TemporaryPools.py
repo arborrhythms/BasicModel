@@ -161,6 +161,7 @@ class BindSymbolLinks(nn.Module):
         ww = max(1, int(where_wires))
         wn = max(1, int(when_wires))
 
+        self.forest_order = None  # set by the conceptual owner
         self.batch_size = B
         self.bind_slots = Kb
         self.max_members = M
@@ -179,6 +180,7 @@ class BindSymbolLinks(nn.Module):
         self.register_buffer("sigma_active", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
         self.register_buffer("sigma_order", torch.full((B, Kb), -1, device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_kind", torch.zeros((B, Kb), device=device, dtype=torch.long), persistent=False)
+        self.register_buffer("sigma_ledger", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
         self.register_buffer("sigma_presented", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
         self.register_buffer("sigma_refcount", torch.zeros((B, Kb), device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_scheduled_delete", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
@@ -238,6 +240,7 @@ class BindSymbolLinks(nn.Module):
         self.sigma_tick[s, slot].fill_(-1)
         self.sigma_predicates[s, slot].zero_()
         self.sigma_active[s, slot] = False
+        self.sigma_ledger[s, slot] = False
         self.sigma_presented[s, slot] = False
         self.sigma_order[s, slot] = -1
         self.sigma_kind[s, slot] = self.KIND_EMPTY
@@ -257,6 +260,52 @@ class BindSymbolLinks(nn.Module):
         reclaim = (~free.any(-1, keepdim=True) & self.sigma_scheduled_delete
                    & (self.sigma_refcount == 0))
         return self.first_slot(free | reclaim), reclaim
+
+    @torch.no_grad()
+    def bind_batch(self, gate, identities, occurrences, vectors, locations, ticks):
+        """One ledger edge per stream. Reject a full row atomically.
+
+        Member zero owns the identity. Other members are its occurrences.
+        One reference belongs to the ledger, independent of mention count.
+        """
+        ids = self.sigma_occ
+        active = self.sigma_active
+        known = active & self.sigma_ledger & (ids[..., 0] == identities[:, None])
+        free, _ = self.reservation_plan()
+        existing = self.first_slot(known)
+        slot = torch.where(existing >= 0, existing, free)
+        select = gate[:, None] & (torch.arange(self.bind_slots, device=ids.device) == slot[:, None])
+        fresh = select & ~known
+        self._clear_mask(fresh)
+        cols = torch.arange(self.max_members, device=ids.device)
+        held = self.sigma_weight > 0
+        same = held & (ids == occurrences[:, None, None]) & (cols > 0)
+        pos = self.first_slot(~held & (cols > 0))
+        add = select & ~same.any(-1) & (pos >= 0)
+        head = fresh[..., None] & (cols == 0)
+        tail = add[..., None] & (cols == pos[..., None])
+        write = head | tail
+        ids.copy_(torch.where(head, identities[:, None, None],
+                              torch.where(tail, occurrences[:, None, None], ids)))
+        self.sigma_weight.masked_fill_(write, 1)
+        self.sigma_evidence[..., 0].masked_fill_(write, 1)
+        self.sigma_tick.copy_(torch.where(write, ticks[:, None, None], self.sigma_tick))
+        self.sigma_intension.copy_(torch.where(write[..., None], vectors[:, None, None], self.sigma_intension))
+        self.sigma_where.copy_(torch.where(write[..., None], locations[:, None, None], self.sigma_where))
+        self.sigma_ledger.logical_or_(fresh)
+        active.logical_or_(fresh)
+        self.sigma_kind.masked_fill_(fresh, self.KIND_BIND)
+        self.sigma_order.masked_fill_(fresh, max(0, (self.forest_order or 1) - 1))
+        self.sigma_refcount.masked_fill_(fresh, 1)
+        self.sigma_scheduled_delete.masked_fill_(fresh, False)
+        return torch.where((add | (select & same.any(-1))).any(-1), slot, -1)
+
+    @torch.no_grad()
+    def release_identity(self, identity):
+        """Drop the ledger pin before a transient number may be reused."""
+        release = self.sigma_ledger & (self.sigma_occ[..., 0] == identity)
+        self.update_refs(-release.long())
+        self.sigma_ledger.logical_and_(~release)
 
     def _reserve_slot(self, stream):
         slots, reclaim = self.reservation_plan()
@@ -509,7 +558,8 @@ class BindSymbolLinks(nn.Module):
         if batch > self.batch_size:
             self.resize_streams(batch)
         mask = written.to(self.sigma_active)
-        self._clear_mask(mask)
+        expired = self.sigma_presented[:batch] & (self.sigma_refcount[:batch] == 1)
+        self._clear_mask(mask | expired)
         self.sigma_active[:batch].logical_or_(mask)
         self.sigma_presented[:batch].logical_or_(mask)
         self.sigma_kind[:batch].masked_fill_(mask, self.KIND_IDEA)
@@ -520,6 +570,8 @@ class BindSymbolLinks(nn.Module):
             dest.copy_(torch.where(select, src.to(dest), dest))
 
         width = min(self.width, vectors.shape[-1])
+        if self.forest_order is not None:
+            orders = torch.full_like(orders, self.forest_order)
         publish(self.sigma_order[:batch], orders, mask)
         publish(self.sigma_intension[:batch, :, 0, :width], vectors[..., :width], mask[..., None])
         publish(self.sigma_evidence[:batch, :, 0], tail, mask[..., None])

@@ -2859,3 +2859,70 @@ Replay updates the expectation reader without changing trust, activity or
 referents before ordinary sleep decay.
 
 The final combined doc-link and symbol-access check passed all 123 cases in 14.00 s.
+
+## Promotion retirement part 2
+
+2026-12-14, CPU, PyTorch 2.15.0, code base `38d09cbd84`. Two documentation
+commits through `d4225f41d` arrived during validation. All runs used
+`BASICMODEL_DEVICE=cpu`. Pytest used `RUN_SLOW=1 RUN_SLOW_FRACTION=1 RUN_LARGE=1`.
+
+The new priority regression exercises a bf16 field with a float32 priority
+spread. The old CPU autocast path widened the field. Both indexed writes now
+retain the destination dtype. Field pooling matched the 32-column reference
+bit for bit on outputs and both first derivatives at B=4 and B=8, including
+single and multiple saturated factors. Fullgraph AOT eager and a separate
+CPU Inductor check matched eager. The saved-tensor check bounds retention
+by twice the combined input size including clamps.
+
+For the RSS comparison each run used a fresh process, one CPU thread, a
+tiny forward/backward warmup, float32 codes [512, 401] and activity
+[512, B, 12, 2]. The reference concatenated 13 ordinary product reductions.
+The table gives the rise in process high-water RSS relative to the
+post-warmup high-water mark, measured with macOS getrusage in MiB.
+
+| B | Reference forward | New forward | Reference through backward | New through backward |
+|---|---:|---:|---:|---:|
+| 4 | 81.91 | 12.20 | 104.03 | 51.13 |
+| 8 | 163.45 | 24.39 | 212.77 | 104.50 |
+
+These are isolated operator measurements. They exclude first-use registration
+overhead. Cold B=4 process peaks were 325.02 MiB reference and 355.42 MiB
+new. Cold B=8 peaks were 432.03 and 415.64 MiB. Full sentence peak memory,
+throughput and MPS behavior remain unverified.
+
+The ledger owns a pin until its identity is released. External pins keep
+the old root alive across ID reuse. The high orders use the existing MTM
+tail, without consuming permanent dictionary seats. Replay starts with
+field Pi zero because the stored point is already conceptual. Unplaced
+rows use their Pi receptive fields until they have codes. The highest
+Sigma has no outgoing Pi. Explicit verified structural edges remain
+separate from the learned receptive fields.
+
+- 26 passed in 19.03 s for the nine new Item 1.0 cases, the six Part 1
+  boundaries, implicit sleep raising and the two tree operand reload cases.
+- 73 passed, 1 failed in 38.02 s across Item 1.35 consolidation, field Pi,
+  joint and implicit candidates, sparse candidates, Sigma4, Sigma4/Pi4,
+  Part 1 boundaries and sleep trust. The failed paired word/feeling lesson
+  also failed in isolation on `38d09cbd84` at the same assertion in
+  `test_item11_joint_candidates.py` line 71. The text side of the joined
+  scalar reading had no active what coordinates.
+- 125 passed in 17.48 s for symbol access and doc links together.
+- The monotonicity probe reported zero Pi4 and nonnegative Sigma4 decreases,
+  zero negative coefficients across orders 0–2, no collapse, zero reported
+  field Pi decreases and zero EM placement violations. The unconstrained
+  default Sigma4 comparison reported 1,131 decreases.
+- 134 passed in 17.71 s when order-contract tests were added to the
+  symbol-access and doc-link run. The live bind fixture now checks the exact
+  forest top for a temporary sentence symbol. An unseated operand has no
+  native order and the legacy deposit order argument was ignored.
+- Counting distinct storages retained by saved-tensor hooks, including
+  clamps, the same 512-seat geometry fell from 81,029,504 to 2,035,712
+  bytes at B=4 and from 160,416,512 to 2,428,928 bytes at B=8. Saved
+  tensor calls fell from 54 to 4. Shared and per-stream coordinate checks
+  also gave bitwise forward and gradient equality in float32 and bf16.
+- 49 passed in 32.05 s for Part 2, B=8, Part 1, implicit sleep raising,
+  Item 1.35 consolidation and sleep trust after adding the expectation-only
+  fallback for a space with no outgoing field Pi.
+- 84 passed in 378.51 s across Part 2, Item 1.0 B=8, CPU regions, STM
+  roots, Item 1.15 STM cognition binding, MTM reference values, MTM
+  referents and implicit sleep raising. Counts above overlap by suite.
