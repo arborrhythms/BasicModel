@@ -36,10 +36,12 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 
 ### Assigned to Claude (Testing, Verification & Small Targeted Fixes)
 
-1. **Open after the `f91e47f95a` sweep** ([findings](doc/Testing.md#item-11-full-checkout-cpu-sweeps)):
-   - Missing sentence program since `b6ee83f84e`: a training batch closes at depth 0 in `test_item55_mechanisms.py::test_surface_inverses` and `test_parts_of_speech.py::test_kept_readings_alone_supply_argument_views` (reused by `test_percept_transitivity.py` and `test_retire_mode.py`). Cause open.
-   - `test_intension_process.py::test_reduced_np_preorder_replay_without_stm_address` (both replays choose the same upper row).
-   - `test_item17_echo.py`: three of seven cases fail, one on a non-finite gradient for `attention_network.write.bias`.
+1. **Open after the `f91e47f95a` sweep** ([causes](doc/Testing.md#item-11-full-checkout-cpu-sweeps)):
+   - XOR stopping gate: fails under the default `collapseEveryOrder=no` (`7a23c593db`); passes with `yes`.
+   - Non-finite gradient in `Salience.above`'s log-domain update (`test_item17_echo.py`).
+   - No sentence program since `b6ee83f84e` (`test_surface_inverses`, `test_kept_readings_alone_supply_argument_views` and its two reuses).
+   - Eleven cases left of the `chunk_fixtures` cluster (`test_modal_timelines.py` 6, `test_reference_description.py` 3, `test_verb_learning.py` 1, `test_memory_consolidation.py` 1).
+   - Intension-only look: `test_attention_look_act.py`, `test_cognitive_state_and_attention_network.py`, and two cases of `test_item17_reading_memory.py`.
 2. **Bounded CPU verification sweeps:** Run default `BASICMODEL_DEVICE=cpu make test` on integrated commits (respecting [Testing](doc/Testing.md) memory caps) and track remaining failure counts against [Testing](doc/Testing.md).
 
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor)
