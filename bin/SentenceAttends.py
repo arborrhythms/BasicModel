@@ -1582,6 +1582,31 @@ class Attends:
         for turn in turns:
             record(turn + 1, pushed[turn], tree_map(lambda col: col[turn], receipts))
 
+    def emission_loss(self):
+        """Train the probability of a first stroke on supervised answers.
+
+        A silent path has no prefix improvement to reinforce. Credit the
+        first stroke against the entire menu while the canvas is empty.
+        Inference still draws from the unchanged menu.
+        """
+        if not self._motor_output or not self._round_count:
+            return None
+        from Proprioception import operator_slots
+        first_tree, _ = operator_slots(self.model, self.walk.chooser)
+        act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
+        logits = self.round_column('logits').float()
+        action = self.round_column('action')
+        finished = action.eq(1) | (action.eq(act) & ~self.round_column('failed'))
+        prefix = finished.long().cumsum(1) == finished.long()
+        emit, stop = logits[..., act], logits[..., 1]
+        eligible = prefix & torch.isfinite(emit) & torch.isfinite(stop) & (action >= 0)
+        answers = [self.model.inputSpace.data.what(q) for q in self.model._sentence_answer_questions]
+        targets = action.new_tensor([a.available and a.what is not None and
+            not (isinstance(a.what, str) and not a.what) for a in answers], dtype=torch.bool)
+        eligible &= (targets & self.present)[:, None]
+        loss = -torch.log_softmax(logits, dim=-1)[..., act]
+        return torch.where(eligible, loss, 0.).sum(1) / eligible.sum(1).clamp_min(1)
+
     @torch.no_grad()
     def _answer_returns(self, construction, charge):
         """Compare the final answer to the motor prefix before each draw.

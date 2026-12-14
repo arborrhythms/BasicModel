@@ -24,6 +24,12 @@ def open_field(model, field, *, bracket=None):
     """Capture the observed field once, before expect reads its basic block."""
     owner = model._concept_owner()
     knowing, rows = observed(owner, field)
+    source = getattr(model, "inputSpace", None)
+    if (getattr(model, '_sentence_training', False) and torch.is_grad_enabled()
+            and not getattr(owner, '_online_learning_frozen', False)
+            and (getattr(source, '_scenes', None) is not None
+                 or getattr(source, '_scalar_values', None) is not None)):
+        associate_opening(model, field)
     model._intuition_bracket = bracket
     with torch.no_grad():
         owner._observed_knowing[:len(knowing)].copy_(knowing.detach())
@@ -116,3 +122,82 @@ def complete(model, present, registry):
     rows = torch.tensor(sorted(r for r in called if r < len(present)), dtype=torch.long, device=present.device)
     active = torch.zeros_like(present).index_fill(0, rows, True) & present
     registry.error('intuition.field', error, 1., mask=active, category='output')
+
+
+@torch.no_grad()
+def associate_opening(model, field):
+    """Collect coincident sensory content before focused attention changes it.
+
+    Location is common to many objects. Keep it as a witness, outside the
+    content competing for one Order-0 receptive field.
+    """
+    from ConceptEvidence import coincidence, simultaneous
+    owner = model._concept_owner()
+    sigma = getattr(owner, 'order_zero', None)
+    perception = getattr(owner, '_percept_field', None)
+    if (not getattr(sigma, 'n_candidates', 0) or perception is None
+            or field.when is None or not perception.keys):
+        return
+    basic = owner.basic_percepts
+    columns = [key[1] for key in perception.keys]
+    device = field.evidence.device
+    content = torch.tensor([r not in basic.place_rows and r not in basic.where_seats
+                            for r in columns], device=device)
+    # The scalar join can append an extent outside the original bank.
+    values = perception.values[..., 0].detach().float()
+    scalar = getattr(model, '_scalar_present', None)
+    if scalar and field.where.shape[1] == values.shape[2] + 1:
+        extra = values.new_zeros(len(scalar), values.shape[1], 1)
+        for index, (stream, reading) in enumerate(scalar.items()):
+            columns.append(reading['percept'])
+            extra[index, stream, 0] = 1.
+        values = torch.cat((torch.nn.functional.pad(values, (0, 1)),
+                            torch.nn.functional.pad(extra, (values.shape[2], 0))))
+        content = torch.nn.functional.pad(content, (0, len(scalar)), value=True)
+    count = values.shape[2]
+    if not count:
+        return
+    start, end = field.where[:, :count].unbind(-1)
+    def inside(name):
+        lo, hi = model.where_registry.slices.get(name, (0, 0))
+        return (start >= lo) & (end <= hi) & (end > start)
+
+    times = coincidence(field.when[:, :count])
+    def response(mask):
+        support = times & mask[:, None]
+        return simultaneous(values[..., None], support)[..., 0].permute(1, 2, 0) * content
+
+    words, pixels = response(inside('text')), response(inside('scene') | inside('scalar'))
+    valid = words.any(-1) & pixels.any(-1)
+    pairs = torch.stack((words[valid], pixels[valid]), 1).unique(dim=0)
+    if len(pairs):
+        model._paired_openings.append((torch.tensor(columns, device=device), pairs))
+
+
+@torch.no_grad()
+def learn_pairs(owner, openings):
+    """Competitive Hebbian update of shared Sigma rows after a successful step.
+
+    Each modality supplies half the unit budget. An already tuned row
+    wins for a repeated pair. A row selective for a different pair has
+    less cosine support than a free row on unrelated inputs.
+    """
+    import torch.nn.functional as F
+    sigma = owner.order_zero
+    weights = sigma.candidate_weight
+    against = getattr(sigma, 'candidate_against', None)
+    frozen = owner._frozen_rows()
+    free = torch.tensor([sigma.candidate_start + i not in frozen
+                         for i in range(len(weights))], device=weights.device)
+    for columns, pairs in openings:
+        inputs = F.normalize(pairs.to(weights), p=1, dim=-1).mean(1)
+        patterns = weights.new_zeros(len(inputs), weights.shape[1])
+        patterns.scatter_add_(1, columns.expand_as(inputs), inputs)
+        aligned = F.normalize(weights, dim=1) @ F.normalize(patterns, dim=1).T
+        winners = aligned.masked_fill(~free[:, None], -torch.inf).argmax(0)
+        assigned = F.one_hot(winners, len(weights)).T.to(weights) * free[:, None]
+        centers = F.normalize(assigned, p=1, dim=1) @ patterns
+        rate = assigned.any(1, keepdim=True).to(weights) * .5
+        weights.lerp_(centers.to(weights), rate)
+        if against is not None:
+            against.mul_(1 - rate)

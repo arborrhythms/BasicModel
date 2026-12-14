@@ -2815,8 +2815,13 @@ class BaseModel(Mereology, nn.Module):
         """Apply one shared placement step after the successful training step."""
         from ConceptPlacement import apply_moves
         owner = self._concept_owner()
+        pairs = getattr(self, '_paired_openings', ())
+        if pairs and not getattr(owner, '_online_learning_frozen', False):
+            from IntuitionField import learn_pairs
+            learn_pairs(owner, pairs)
         moves = getattr(self, '_placement_openings', ())
         self._placement_openings = []
+        self._paired_openings = []
         if moves and not getattr(owner, '_online_learning_frozen', False):
             apply_moves(owner, moves)
 
@@ -15712,6 +15717,7 @@ class BasicModel(BaseModel):
         self._sentence_understandings = {}
         self._sentence_open_fields = {}
         self._placement_openings = []
+        self._paired_openings = []
         self._sentence_opening_costs = {}
         self._sentence_look_fields = {}
         self._sentence_done_fields = {}
@@ -23108,6 +23114,11 @@ class BasicModel(BaseModel):
                     looks._answer_charge = (parts[:, 2] if path.construction is not None
                                             and getattr(self, '_sentence_answer_questions', None) else None)
                     looks._answer_construction = path.construction
+                    if looks._answer_charge is not None and self.languageSpace.learned_legality:
+                        emission = looks.emission_loss()
+                        if emission is not None:
+                            path.registry.add('output.emission', emission, category='output',
+                                objective='chooser', side='A')
                     credited = looks.clause_credit(round_cost())
                     if credited is not None:
                         from SentenceCredit import segment_score_function

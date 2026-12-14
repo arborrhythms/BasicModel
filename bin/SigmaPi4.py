@@ -1409,6 +1409,14 @@ class SparseSigma4(SelectedSigma):
         free = ~occupied.index_select(0, ids.clamp(0, self.nInput))
         if support is not None:
             free = free & support
+        if not nonneg_pos_only:
+            # The undamped solve is invariant under a common change of
+            # units. With 0.5/nInput initialization the first squared
+            # normal-equation residual can otherwise fall below the
+            # solver floor even for a full-strength motor command.
+            scale = weights.detach().abs().amax().clamp(min=torch.finfo(weights.dtype).eps, max=1.)
+            weights = weights / scale
+            residual = residual / scale
         delta = cgls_solve_free(lambda x: F.linear(x, weights),
                                 lambda y: F.linear(y, weights.T), residual,
                                 steps=min(self.cgls_steps, self.n_candidates),
