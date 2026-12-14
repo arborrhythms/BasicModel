@@ -198,6 +198,13 @@ def _classify_cprofile_phases(prof: cProfile.Profile, brick_seconds: float) -> d
             ("SentenceCredit.py", "path_costs"),
             ("SentencePath.py", "finish"),
         ),
+        "grammar_round": (
+            ("Models.py", "packed_round"),
+            ("Models.py", "word_step"),
+            ("Language.py", "choose_operation"),
+            ("Language.py", "invoke_structural_face"),
+            ("Layers.py", "compose_blocks"),
+        ),
         "the_read": (
             ("SentenceAttends.py", "run"),
             ("Models.py", "_run_sentence_word_bricks"),
@@ -490,6 +497,8 @@ def main():
         choices=("all", "steady", "cprofile", "host_reads", "torch_profiler", "graph_breaks"),
         default="all",
     )
+    ap.add_argument("--fixed-schedule", action="store_true",
+                    help="Exercise the accelerator round schedule on CPU, including masked rounds.")
     ap.add_argument("--isolate-profiles", action="store_true")
     ap.add_argument("--skip-torch-profiler", action="store_true")
     ap.add_argument("--skip-graph-breaks", action="store_true")
@@ -535,6 +544,7 @@ def main():
     model, optimizer, device = _build_model_and_data(
         args.model, args.data, args.seed, cut_cache=args.cut_cache
     )
+    model._fixed_round_schedule = args.fixed_schedule
     _raw_bs = args.batch_size if args.batch_size is not None else model.cfg["architecture"]["training"]["batchSize"]
     if args.batch_size is not None:
         batch_size = int(args.batch_size)
@@ -694,7 +704,7 @@ def main():
             model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=1)
             current_profiler_mode = None
             mode_payload = {
-                "mode": args.mode,
+                "mode": args.mode, "fixed_schedule": args.fixed_schedule,
                 "bricks": brick_records,
                 "cprofile": cprofile_result,
                 "host_reads": host_read_result,
@@ -757,6 +767,8 @@ def main():
                 "--mode", m,
                 "--output", str(args.output),
             ]
+            if args.fixed_schedule:
+                cmd.append("--fixed-schedule")
             proc = subprocess.run(cmd, env=dict(os.environ))
             if proc.returncode != 0:
                 raise RuntimeError(f"isolated {m} subprocess failed with exit code {proc.returncode}")
@@ -821,6 +833,7 @@ def main():
         "compile_backend": util.TheCompileBackend,
         "batch_size": batch_size,
         "seed": args.seed,
+        "fixed_schedule": args.fixed_schedule,
         "steady_wall_seconds": steady_wall_seconds,
         "steady_throughput_lines": steady_throughput_lines,
         "throughput_lines": throughput_lines,

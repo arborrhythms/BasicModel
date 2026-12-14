@@ -2841,6 +2841,69 @@ Post-edit sequential CPU verification (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=eage
 - **Monotonicity probe (`bin/probe_concept_monotonicity.py --model data/MM_early.xml`):**
   `Pi4: 0`, `Sigma4_nonnegative: 0`, `placement.em.violations: 0`.
 
+## Item 1.0 packed operator loop and host reads, 2026-12-14
+
+Compared with `4fe3308b34` on CPU, B=4, math_chain, bf16. Each mode
+had its own process, one warmup and one measured brick. Run the three
+modes again with `--fixed-schedule` to exercise the accelerator's masked
+rounds on CPU. The baseline used an isolated copy with that one schedule
+predicate set to true. A wrapper read the baseline counts from pstats.
+The new cProfile JSON includes them under `phases.grammar_round.matched`.
+The timings below use separate steady runs with no profiler.
+
+```sh
+export BASICMODEL_DEVICE=cpu PYTHONPATH=bin MODEL_COMPILE=none
+export OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+for mode in host_reads cprofile steady; do
+  .venv/bin/python -u bin/bench_sentence_speed.py --model data/BasicModel_dev4096.xml \
+    --batch-size 4 --warmup-bricks 1 --measure-bricks 1 --mode "$mode" \
+    --output "/tmp/rounds-$mode"
+done
+```
+
+| Per measured brick | CPU eager before | CPU eager after | Fixed before | Fixed after |
+|---|---:|---:|---:|---:|
+| Sentences/s | 0.399370 | 0.399334 | 0.075535 | 0.086684 |
+| Host reads | 610 | 446 | 682 | 425 |
+| ChunkJournal.apply transpose reads | 9 | 0 | 104 | 0 |
+| Memory._record_host_scalar reads | 112 | 0 | 108 | 0 |
+| ThoughtRecord lazy float reads | 46 | 0 | 46 | 0 |
+| packed_round | 9 | 9 | 52 | 52 |
+| word_step including arrivals and final close | 12 | 12 | 157 | 105 |
+| choose_operation | 9 | 9 | 104 | 52 |
+| invoke_structural_face | 324 | 261 | 3,744 | 1,508 |
+| compose_blocks | 407 | 353 | 4,688 | 2,036 |
+
+Reconstruction costs matched within each schedule. Warmup was
+0.6616515517234802, steady was 0.7777023315429688 on CPU eager and
+0.7700330018997192 on the fixed schedule. The schedules themselves
+differed on the baseline. One brick cannot establish sustained throughput.
+The fixed path combines both closing states in one grammar decision.
+Seven witness predicates share a sum kernel while retaining their own
+form spans and order tests. Distinct parameterized marker networks and
+contextual operations still evaluate separately.
+
+The CPU census recorded no OrderContract scalar polls in either eager
+run. It cannot measure the previous compiled Metal loop. The new fullgraph
+test checks for absence of a while loop and covers a reversed chain
+spanning the entire node pool, a cycle and an unseated leaf. A direct
+CPU Inductor timing used three streams of the same shapes, 100 warm calls
+per size, one thread and two compile workers. The first size started a
+fresh cache for each revision. The second size followed in that process.
+
+| Nodes | Compile + first call before / after (s) | Warm before / after (ms) |
+|---|---:|---:|
+| 128 | 4.755 / 5.206 | 0.556 / 0.200 |
+| 512 | 1.823 / 3.115 | 6.510 / 2.195 |
+
+Static propagation improves the deep-chain timing at a cost to initial
+compilation. Eight-level compiled regions limit graph growth. No new
+MPS measurement is implied. At an ordinary packed close with multiple
+roots, the existing dispatcher already requests concurrent execution and
+settling. The integration test compares that result with serial execution
+at zero tolerance. The single-root path and explicit tick settings remain
+unchanged.
+
 ## Item 1.0 structural code reads on CPU
 
 See [production reads](CodeMereology.md#production-reads) for the

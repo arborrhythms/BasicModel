@@ -1975,7 +1975,15 @@ class Memory(MemoryStore, nn.Module):
                 return
             cached = self.__dict__.get(cache_name)
             # Match the stored precision on cache hits and after a reload.
-            val = float(torch.as_tensor(value, dtype=col.dtype, device='cpu'))
+            if torch.is_tensor(value) and value.device.type != 'cpu':
+                # A later host query can populate the versioned cache in bulk.
+                return
+            if col.dtype in (torch.float16, torch.float32, torch.float64):
+                import struct
+                fmt = {torch.float16: 'e', torch.float32: 'f', torch.float64: 'd'}[col.dtype]
+                val = struct.unpack(fmt, struct.pack(fmt, value))[0]
+            else:
+                val = float(torch.as_tensor(value, dtype=col.dtype, device='cpu'))
             if cached is not None and cached[0] is col and cached[1] == col._version:
                 cached[2][int(row)] = val
             else:

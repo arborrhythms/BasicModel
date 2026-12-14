@@ -22784,7 +22784,7 @@ class BasicModel(BaseModel):
                     # Its hard support selects that payload, not another pass
                     # through the perceptual reducer with an already resolved row.
                     raw_lanes = payload[11]
-                    if not closing and taken is None:
+                    if taken is None and not closing:
                         current = getattr(self, '_attention_words', None) if reading is None else reading
                         if current is not None:
                             w = index.clamp(0, current.accepted.shape[1]-1)
@@ -22801,7 +22801,7 @@ class BasicModel(BaseModel):
                     if taken is not None:
                         only_rule, column, turns_left = taken
                         rounds = dict(only_rule=only_rule, round_column=column, turns_left=turns_left,
-                                      round_closes=closing, **({} if closing else dict(deposit=False)))
+                                      round_closes=closing, deposit=False)
                     current_lang, current_stm, current_feedback = compose_word(
                         payload, index, None, current_lang, current_stm,
                         at_close=(closing if separate_closing else None), symbol_read=symbol_read,
@@ -22812,7 +22812,7 @@ class BasicModel(BaseModel):
                         # An arrival with no round still places its word; the
                         # close with none has nothing left to follow.
                         field.remember(index, payload[7].reshape(B), current_lang,
-                                       arrives=not closing and taken is None,
+                                       arrives=taken is None and not closing,
                                        column=None if taken is None else taken[1])
                     if taken is not None:
                         # A round with no word is no arrival: nothing is
@@ -22877,19 +22877,12 @@ class BasicModel(BaseModel):
                     # A closing round stands at the row's last source word,
                     # where the sentence's close writes its end.
                     last = torch.where(active, torch.arange(W, device=words.device), -1).amax(-1).clamp(0, W - 1)
-                    hint = None if looks is None else getattr(looks, '_round_branch_hint', None)
-                    run_word, run_close = (True, True) if hint is None else hint
-                    for at_close, gate, index, run_branch in (
-                            (False, rows & ~closing, word.clamp(0, W - 1), run_word),
-                            (True, rows & closing, last, run_close)):
-                        if not run_branch:
-                            continue
-                        path, latches = word_step(
-                            path, latches, index, null_payload(gate), closing=at_close,
-                            field=round_field,
-                            symbol_field=round_symbols, compound_field=round_compounds,
-                            round_log=(round_log_ref if use_scratch else None),
-                            taken=(only_rule, column, turns_left))
+                    index = torch.where(closing, last, word.clamp(0, W - 1))
+                    path, latches = word_step(
+                        path, latches, index, null_payload(rows), closing=closing,
+                        field=round_field, symbol_field=round_symbols, compound_field=round_compounds,
+                        round_log=(round_log_ref if use_scratch else None),
+                        taken=(only_rule, column, turns_left))
                     advanced = (sub, sym, path, latches, percept,
                             () if round_field is None else round_field.packed_state(sub[3:9] if native_support else ()),
                             (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)
@@ -24113,7 +24106,7 @@ class BasicModel(BaseModel):
             next_symbol_activations = self._tensor_write_word_column(
                 current_cs_lang[0], index, symbol_activation)
             write_word = row_gate
-            if at_close or not deposit:
+            if not deposit or at_close:
                 # A separate closing is not another read of its source word.
                 # Keep that word's published activation when the NULL closing
                 # supplies a zero payload to the grammar.
@@ -24127,7 +24120,7 @@ class BasicModel(BaseModel):
             intermediate_end = _gather_word(
                 sentence_end_mask if sentence_transactions else intermediate_end_mask, index).reshape(B) & row_gate.reshape(B)
             if at_close is not None:
-                intermediate_end = row_gate.reshape(B) if at_close else torch.zeros_like(intermediate_end)
+                intermediate_end = row_gate.reshape(B) & at_close
             if torch.compiler.is_compiling():
                 _wg_next_sym = next_symbol_activations.clone()
                 _wg_row_gate = row_gate.clone()
@@ -24139,8 +24132,13 @@ class BasicModel(BaseModel):
                 _wg_commit = commit
                 _wg_inter_end = intermediate_end
 
-            word_count = int(has_round and not round_closes)
-            closing_count = int(has_round and round_closes)
+            # A packed grammar round may contain both word and closing rows.
+            # Execute it once in the ordinary round body. The final standalone
+            # close still publishes roots without another grammar decision.
+            mixed = torch.is_tensor(round_closes)
+            word_count = int(has_round and (mixed or not round_closes))
+            closing_count = int(has_round and not mixed and round_closes)
+            close_rows = round_closes if mixed else torch.zeros_like(round_active)
             rule_options = {} if only_rule is None else {'only_rule': only_rule}
 
             def _apply_round_step(round_idx, slot, j_col_idx, carry, *,
@@ -24162,7 +24160,10 @@ class BasicModel(BaseModel):
                     working_operation_refs = ChunkJournal.record_refresh(
                         working_operation_refs, j_col, refresh, working_active)
                 before_stm = working_stm
-                if closing_flag:
+                if torch.is_tensor(closing_flag):
+                    op_slots = torch.where(closing_flag, scope.slots(working_clause_state, before_stm[1]), capacity)
+                    op_allow = op_slots
+                elif closing_flag:
                     op_slots = scope.slots(working_clause_state, before_stm[1])
                     op_allow = op_slots
                 else:
@@ -24172,7 +24173,7 @@ class BasicModel(BaseModel):
                     before_stm, working_active, slots=op_slots,
                     sample=False, allowance=op_allow,
                     rounds_left=rounds_left_val,
-                    **({'closing': True} if closing_flag else {}),
+                    closing=closing_flag,
                     op_prior=self._chunk_structural_prior(working_wholes, B, before_stm[0]),
                     reference_scope=working_clause_state if sentence_transactions else None,
                     form_spans=working_wholes,
@@ -24216,11 +24217,12 @@ class BasicModel(BaseModel):
                 working_wholes = self._transpose_provenance(working_wholes, choice)
                 binary = choice.applied & (choice.kind == 1) & (choice.stack_arity != 1 if choice.stack_arity is not None else True)
                 pair_choice = choice.applied & ((choice.kind == 1) | (choice.kind == 3))
-                if not closing_flag:
-                    unary_chosen = choice.applied & (choice.kind == 2)
-                    working_post_op = torch.where(pair_choice, choice.local_op, working_post_op)
+                if closing_flag is not True:
+                    unary_chosen = choice.applied & (choice.kind == 2) & ~close_rows
+                    post_choice = pair_choice & ~close_rows
+                    working_post_op = torch.where(post_choice, choice.local_op, working_post_op)
                     working_unary_op = torch.where(unary_chosen, choice.local_op, working_unary_op)
-                    working_post_valid = working_post_valid | pair_choice
+                    working_post_valid = working_post_valid | post_choice
                     working_unary_valid = working_unary_valid | unary_chosen
                 (working_wholes, phrase_row, working_chunk_slab, working_chunk_count) = self._chunk_reduce_provenance(
                     working_wholes, choice.local_op, binary, working_chunk_slab, working_chunk_count, table=chunk_table)
@@ -24297,7 +24299,7 @@ class BasicModel(BaseModel):
                     for _ri in range(word_count):
                         ri_t = index.new_full((), _ri)
                         nxt = _apply_round_step(
-                            ri_t, round_slot, journal_place, carry, closing_flag=False,
+                            ri_t, round_slot, journal_place, carry, closing_flag=round_closes,
                             rounds_left_val=round_turns)
                         active_flag = carry[0].any()
                         carry = tree_map(
@@ -24352,10 +24354,10 @@ class BasicModel(BaseModel):
                             journal_column,refresh,round_active)
                     before = final_stm
                     journal_slot = journal_place
+                    room = torch.where(close_rows, scope.slots(clause_state, before[1]), capacity)
                     proposal = choose_operation(
-                        before, round_active, slots=torch.full_like(before[1], capacity),
-                        sample=False,
-                        allowance=torch.full_like(before[1], capacity),
+                        before, round_active, slots=room, closing=round_closes,
+                        sample=False, allowance=room,
                         rounds_left=round_turns,
                         op_prior=self._chunk_structural_prior(wholes, B, before[0]),
                         reference_scope=clause_state if sentence_transactions else None,
@@ -24398,10 +24400,11 @@ class BasicModel(BaseModel):
                     wholes = self._transpose_provenance(wholes, choice)
                     binary = choice.applied & (choice.kind == 1) & (choice.stack_arity != 1 if choice.stack_arity is not None else True)
                     pair_choice = choice.applied & ((choice.kind == 1) | (choice.kind == 3))
-                    unary_chosen = choice.applied & (choice.kind == 2)
-                    post_op = torch.where(pair_choice, choice.local_op, post_op)
+                    unary_chosen = choice.applied & (choice.kind == 2) & ~close_rows
+                    post_choice = pair_choice & ~close_rows
+                    post_op = torch.where(post_choice, choice.local_op, post_op)
                     unary_op = torch.where(unary_chosen, choice.local_op, unary_op)
-                    post_valid = post_valid | pair_choice
+                    post_valid = post_valid | post_choice
                     unary_valid = unary_valid | unary_chosen
                     (wholes, phrase_row, chunk_slab, chunk_count) = self._chunk_reduce_provenance(
                         wholes, choice.local_op, binary, chunk_slab, chunk_count, table=chunk_table)

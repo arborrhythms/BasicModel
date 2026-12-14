@@ -599,10 +599,9 @@ class ChunkJournal(nn.Module):
             if swapped_node is None:
                 swapped_node = chunks.swap_node(state, selected.candidate)
             transpose = selected.applied.bool() & (selected.kind == 3) & (swapped_node >= 0)
-            if torch.compiler.is_compiling() or bool(transpose.any()):
-                stm_list = list(stm_out)
-                stm_list[chunks.BUFFER] = chunks.write(stm_list[chunks.BUFFER], swapped_node, swapped_value, transpose)
-                stm_out = tuple(stm_list)
+            stm_list = list(stm_out)
+            stm_list[chunks.BUFFER] = chunks.write(stm_list[chunks.BUFFER], swapped_node, swapped_value, transpose)
+            stm_out = tuple(stm_list)
         if has_cursor:
             return (stm_out, result[1], result[2], result[3], result[4])
         return (stm_out, result[1], result[2], result[3])
