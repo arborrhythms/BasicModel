@@ -171,13 +171,13 @@ specified and not yet run
 
 An argument from the design, not a measured outcome.
 
-| Large corporate language model | This architecture | Source |
+| Large language model | This architecture | Source |
 | --- | --- | --- |
 | Trained on a very large scrape of adult text | Taught a small curriculum in the order a child learns, advancing only when the assessment passes a stage | [ModelAge](../ModelAge.md#how-the-tasks-are-taught) |
 | Always produces fluent text | Speaks only from a thought it has concluded; otherwise it is silent | [ModelAge](../ModelAge.md#how-to-read-the-chart) |
 | Rules applied to the output after it is generated | Explicit truth values and inspectable reasoning inside the system | [Ethics](../../../doc/Ethics.md#architectural-ethics-vs-policy-ethics) |
 | Conversation histories can build a profile of the user | What a user says about their own feelings stays in the session; no personal history is stored unless the user opts in | [Freedom](../../../doc/Freedom.md#entanglement-policy) |
-| Runs on a company's servers | Small enough to run on a family's own computer | [Testing](../Testing.md#mental-age-and-sustained-speed-on-cpu-2026-12-14) |
+| Usually runs on remote servers | Small enough to run on a family's own computer | [Testing](../Testing.md#mental-age-and-sustained-speed-on-cpu-2026-12-14) |
 
 Limits to state on the poster: the model is at an early stage, none of
 these properties has been evaluated with children, and the left column
