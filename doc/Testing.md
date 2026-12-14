@@ -1888,6 +1888,13 @@ Integrated `origin/main` (`33479e5e5b`) and `antigravity/item10-static-memory-na
 - **Batch 2 CPU (`BASICMODEL_DEVICE=cpu`):** `152 passed in 23.45s` across `test_item10_host_reads.py`, `test_item10_part2.py`, `test_item11_field_pi.py`, `test_item135_symbol_access.py`, and `test_doc_links.py`. Separate spot-check of `test_item13_reciprocal_naming.py`: `1 passed, 2 failed` (both `[96]` and `[512]` passed replay and returned `''` for `two` at the open pixel-to-name check, matching `dbe7f54bf8`).
 - **Monotonicity probe (`bin/probe_concept_monotonicity.py`):** `Pi4=0`, `Sigma4_nonnegative=0`, negative weights `[0, 0, 0]`, `em.violations=0` (`Sigma4_default=1309`).
 - **24-case `BasicModel_dev4096.xml` training probe (CPU eager, 12 `one word` + 12 `echo_lesson`):** bounded `clause_credit` `delta` (`-59.22` on the stroke round, `0.34..0.45` on non-`act` rounds, `+222.03` on silent `done`); after 24 cases, eval did **not** collapse to `[act, done]` (`H=[3.737, 3.710, 3.710, 3.710]`, `p(look, done, act) = [(0.024, 0.019, 0.028), (0.029, 0.029, 0.022), ...]`).
+- **`ArborStudio.local` MPS `bf16` Inductor (`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.60`, `BasicModel_dev4096.xml`, `bench_sentence_speed.py --mode steady --warmup-bricks 1 --measure-bricks 2`, `conflicts=0`, `0` OOM):** eager MPS (`MODEL_COMPILE` unset, `BASICMODEL_CHECKPOINT_NARROW=0`) OOMed at `16.85 GiB` in Brick 0 (`choose_operation`); under `MODEL_COMPILE=inductor`:
+
+| Config | Brick 0 warmup (s / sent/s / graphs / compile) | Brick 1 steady | Brick 2 steady (`compile=0`) | Steady avg (`sent/s`) | Peak `mps_alloc` / `mps_driver` |
+|---|---:|---:|---:|---:|---:|
+| `B=4`, `CHECKPOINT_NARROW=1` | `176.34s` / `0.023` / `16` / `93.22s` | `108.73s` / `0.037` / `3` / `28.24s` | `71.95s` / `0.056` | `0.044` (`8` in `180.93s`) | `963.6 MB` / `6.55 GB` |
+| `B=4`, `CHECKPOINT_NARROW=0` | `101.33s` / `0.039` / `16` / `31.90s` | `80.81s` / `0.049` / `3` / `13.96s` | `59.88s` / `0.067` | `0.057` (`8` in `140.93s`) | `963.2 MB` / `11.24 GB` |
+| `B=8`, `CHECKPOINT_NARROW=1` | `230.45s` / `0.035` / `16` / `108.93s` | `178.60s` / `0.045` / `3` / `58.35s` | `116.53s` / `0.069` | `0.054` (`16` in `295.58s`) | `1.18 GB` / `11.55 GB` |
 
 ## Mental age and sustained speed on CPU, 2026-12-14
 

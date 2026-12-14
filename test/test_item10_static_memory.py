@@ -100,9 +100,13 @@ def test_checkpointed_narrow_gradient_parity(monkeypatch):
     from test_item11_joint_candidates import student
 
     rng_state = torch.get_rng_state()
+    has_mps = torch.backends.mps.is_available() and hasattr(torch, 'mps')
+    mps_rng_state = torch.mps.get_rng_state() if has_mps else None
     results = {}
     for mode in ('0', '1'):
         torch.set_rng_state(rng_state)
+        if has_mps:
+            torch.mps.set_rng_state(mps_rng_state)
         model = student()
         try:
             model.zero_grad(set_to_none=True)
