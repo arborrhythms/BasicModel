@@ -2682,3 +2682,63 @@ one-pass maximum and repeated closure can return different gradients.
 The [gradient cases](../test/test_code_projection_parity.py) check live
 credit on selected untied inputs and finite credit at a silent fractional
 factor. No general gradient equivalence at ties is claimed.
+
+## 2026-12-14 — Item 1.0 CPU batch and compiler checks
+
+Base `8fede29ed7`, branch `codex/item10-b8-compiler`. All runs used `BASICMODEL_DEVICE=cpu`. No accelerator setting or training threshold changed.
+
+### Reproduction and coverage
+
+* Replaying the former outer checkpoint around `Salience.reverse` after admitting another percept produced `CheckpointError` on CPU at B=8. The saved index shape was [1] and replay produced [2]. The base already checkpoints the pure transpose. A second failure reproduced on the base when the caller reused the requested-index tensor. The transpose now owns its compact index metadata. There is no sampling in this kernel. Forward values and request gradients matched the ordinary transpose exactly after another word and a weight change at B=1,4,8 under fp32 and bf16 autocast.
+* The base already stashes the opening, perception and seat map together. The historical shape exception did not reproduce. Two successive partial hard resets at B=4,8 now exercise the real stash commit and attribution with a narrower live observation, checking both input and output shapes through `CodeProjection.lower`. The fixture isolates vocabulary admission. The inventory reduction handles padding and repeated seats with a maximum across streams.
+* The compiled root executor gathers the two operand banks once per tick. Automatic concurrent execution remains enabled. The public cognitive-state wrapper retains its serial reference default. Shared operands, outputs, gradients, changing live root counts and invalid addresses are covered. MTM reservation prefers unused seats before reclaiming scheduled zero-refcount seats. The compiled reservation test sees one graph across four occupancy patterns.
+* The bounded regression run passed 65 tests with no skips or expected failures.
+
+```sh
+export BASICMODEL_DEVICE=cpu
+RUN_SLOW=1 RUN_SLOW_FRACTION=1 python -m pytest -q --tb=short \
+  test/test_item10_b8.py \
+  test/test_x15_repairs.py::test_occurrence_credit_replays_forward_sigma_after_new_word \
+  test/test_item10_cpu_regions.py \
+  test/test_refine_raise.py \
+  test/test_item10_root_execution.py \
+  test/test_item135_symbol_access.py \
+  test/test_predicate_storage.py \
+  test/test_item10_stm_roots.py::test_presentation_pool_cannot_wrap_over_a_binding_or_retained_symbol \
+  test/test_item10_stm_roots.py::test_batched_reference_release_retain_and_reclaim \
+  test/test_item115_stm_cognition_bind.py::test_unified_temporary_concepts_allocate_for_novel_apply_dequeue_without_quantizing \
+  test/test_item115_stm_cognition_bind.py::test_check3_box_bricks_move_transitive_bind_and_timeline \
+  test/test_item13_lamp_illumination.py \
+  test/test_item10_order_contract.py \
+  test/test_thought_infer.py::test_forward_identity_lanes_alternative_max_and_no_extra_chunk \
+  test/test_thought_infer.py::test_backward_writes_unknown_question_then_forward_uses_filled_premise \
+  test/test_thought_infer.py::test_question_thought_menu_offers_built_intuit
+python bin/probe_concept_monotonicity.py
+```
+
+### Speed
+
+`bench_sentence_speed.py` used `data/BasicModel_dev4096.xml`, math_chain, bf16 CPU autocast, one warmup and two measured bricks plus separate cProfile and host-read bricks. The benchmark used its built-in workload seed, independent of learning checks. The census includes CPU metadata and optimizer calls. Counts are per census brick, not accelerator synchronization measurements.
+
+```sh
+for b in 4 8; do
+  MODEL_COMPILE=none python -u bin/bench_sentence_speed.py --model data/BasicModel_dev4096.xml \
+    --batch-size "$b" --warmup-bricks 1 --measure-bricks 2 --skip-torch-profiler \
+    --skip-graph-breaks --output "/tmp/item10-b$b"
+done
+```
+
+A separate CPU Inductor pass used the same arguments at B=8 with `MODEL_COMPILE=inductor TORCHINDUCTOR_COMPILE_THREADS=2 TORCH_LOGS=recompiles`. This run preceded the final eager-only tree type reuse change. Warmup produced 16 graphs in 444.763 s wall time, including one specialization of `FieldReverse._reverse_core` for the gradient flag on `field.wires`. Both steady bricks, cProfile and the host-read brick logged zero new graphs and zero compilation seconds. The steady rate was **0.113 sentences/s** (16 sentences in 141.387 s including epoch overhead). This measures the 14 configured fullgraph regions. It does not establish an absence of Python boundaries in the entire sentence loop.
+
+The separate Inductor census recorded 11,513 host reads. The largest sites were CPU role-mask conversion (7,409), tree typing (1,684) and reachability (550). The final eager tree reader reuses one fixed point per thread only while the exact five structural tensors and their version counters match. It bypasses inference tensors and compiler capture. Changing a seat to -1 or changing an edge invalidates the read. A remaining eager dispatch transfer selects the active grammar operations each round. Sparse-table mutation still needs host records, and the ambiguous free-column count in the eager inverse still reads a scalar. Zero host reads and 10 sentences/s remain open.
+
+| Eager batch | Base sent/s | Branch sent/s | Base host reads | Branch host reads |
+|---|---:|---:|---:|---:|
+| 4 | 1.0444 | 1.0476 | 526 | 403 |
+| 8 | 0.6207 | 0.6327 | 3681 | 1941 |
+
+The change in throughput is small relative to the variation between bricks. At B=8 eager tree typing fell from 850 boolean reads to 295. The host-read brick still made 1,042 list conversions and 64 scalar item calls including the optimizer.
+
+The default assembly-01 corpus was absent. For a bounded smoke measurement, a temporary manifest mapped each sentence in `data/math/grade-00.jsonl` to stage 15, preserving splits. `Assessment.py --model data/BasicModel_dev4096.xml --sentences 0 --sustained-speed --duration 10 --corpus-manifest /tmp/b8manifest.json` under eager CPU measured 9 unique sentences and zero repeats on each run, 0.88 sent/s before and 0.89 after. The ten-minute assembled curriculum remains unmeasured.
+
+The MM_early monotonicity probe reported zero negative coordinates at orders 0–2, collapse false throughout and zero EM placement violations. Pi4 and nonnegative Sigma4 reported zero. The separate default signed Sigma4 comparison reported 625.

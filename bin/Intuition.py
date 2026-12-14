@@ -257,8 +257,9 @@ def execute(owner, meaning, frames, *, row, work, premise):
     model = getattr(owner, '_model', None)
     entries = getattr(getattr(model, 'inputSpace', None), 'symbol_entries', None)
     if entries is not None:
-        for column in range(entries.prepend):
-            identity = int(entries.concept_ids[row, column])
+        # The work meter still charges each accepted premise in order.
+        identities = entries.concept_ids[row, :entries.prepend].tolist()
+        for column, identity in enumerate(identities):
             if identity == -1 or _without_concept(owner, ('sym',identity)):
                 continue
             work.require('payload')

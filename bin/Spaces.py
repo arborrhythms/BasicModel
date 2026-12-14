@@ -17501,29 +17501,26 @@ class ConceptualSpace(Space):
         both = field.amin(-1)
         residual = both.amax(-1) if both.shape[-1] else both.new_zeros(both.shape[:2])
         ready = torch.zeros(store.nOutput, field.shape[1], dtype=torch.bool, device='cpu')
-        current = torch.zeros_like(ready)
         step = int(getattr(getattr(self, '_model', None), '_training_step_count', 0))
         # One observation per definition per completed optimizer step. Batch
         # subjects contribute to the same worst unresolved local reading.
-        by_row = {}
-        for batch in range(field.shape[1]):
-            bound = addresses[:, batch] if addresses.ndim == 2 else addresses
-            for slot, row in enumerate(bound.tolist()):
-                if row >= 0:
-                    val = float(residual[slot, batch])
-                    by_row[row] = max(by_row.get(row, 0.), val)
-                    current[row, batch] = val > 0
-        for row, error in by_row.items():
-            if error == 0:
-                store.refinement_best[row] = float('inf')
-                store.refinement_stale[row] = 0
-                store.refinement_step[row] = step
-            elif step != int(store.refinement_step[row]):
-                improved = error < float(store.refinement_best[row])
-                store.refinement_stale[row] = (0 if improved else
-                    int(store.refinement_stale[row]) + int(step > 0))
-                store.refinement_best[row] = min(error, float(store.refinement_best[row]))
-                store.refinement_step[row] = step
+        # Reduce every stream together. A spare seat absorbs padding.
+        # Unseen definitions retain their history, observed zeros reset it.
+        seats = addresses[:, None] if addresses.ndim == 1 else addresses
+        seats = seats.expand_as(residual)
+        seats = torch.where(seats >= 0, seats, store.nOutput)
+        maxima = residual.new_full((store.nOutput + 1, field.shape[1]), -1.)
+        maxima.scatter_reduce_(0, seats, residual, 'amax')
+        maxima = maxima[:-1]
+        current = (maxima > 0).cpu()
+        best, stale, last = store.refinement_best, store.refinement_stale, store.refinement_step
+        error = maxima.amax(1).to(best)
+        clear = error == 0
+        update = (error > 0) & (last != step)
+        restart = clear | (update & (error < best))
+        stale.copy_(torch.where(restart, 0, stale + (update & (step > 0)).long()))
+        best.copy_(torch.where(clear, float('inf'), torch.where(update, torch.minimum(best, error), best)))
+        last.masked_fill_(clear | update, step)
         requests = []
         # The way back is asked of what the concepts read, their own field:
         # the refinement field is a measure, at nothing at order zero.
@@ -20828,15 +20825,21 @@ class WholeSpace(Space):
         vals = byte_idx.tolist()
         slab, columns = slab
         atom_on, discard_on = (mask[columns] for mask in self._predicate_masks_host_cached())
-        atom_host = atom_on.tolist()
-        discard_host = discard_on.tolist()
-        candidates = [(("current",), current)]
-        for local, column in enumerate(columns.tolist()):
-            if discard_host[local] or atom_host[local]:
-                continue
-            a_ = atom_on.clone()
-            a_[local] = True
-            candidates.append((("atom", column), _predicate_unit_spans(slab, a_, discard_on)))
+        # Compute the common predicate once. Each proposed column
+        # contributes just its own mask, with fixed byte-width padding.
+        from Meronomy import span_table
+        live = ~(slab & discard_on).any(-1)
+        base = (slab & atom_on).any(-1)
+        selected = (~(atom_on | discard_on)).nonzero().flatten()
+        atoms = base | slab.index_select(-1, selected).movedim(-1, 0)
+        boundary = atoms | ~live
+        starts = live & (atoms | torch.nn.functional.pad(boundary[..., :-1], (1, 0), value=True))
+        ends = live & (atoms | torch.nn.functional.pad(boundary[..., 1:], (0, 1), value=True))
+        packed = span_table(starts.flatten(0, 1), ends.flatten(0, 1), padded=True)
+        proposed = packed.unflatten(0, (len(selected), len(vals))).tolist()
+        candidates = [(("current",), current.tolist())]
+        candidates.extend((("atom", col), spans) for col, spans in
+                          zip(columns[selected].tolist(), proposed, strict=True))
         # A column missing from a batch would have left its tiling
         # unchanged. Count those presentations too, including the ones
         # before a candidate's first occurrence. Otherwise the learner
@@ -20847,7 +20850,7 @@ class WholeSpace(Space):
             if key not in tab:
                 tab[key] = dict(baseline, surfaces=baseline["surfaces"].copy())
             counts = {}
-            for b, row_spans in enumerate(spans.tolist()):
+            for b, row_spans in enumerate(spans):
                 for a0, z0 in row_spans:
                     if z0 > a0:
                         sk = bytes(vals[b][a0:z0])
