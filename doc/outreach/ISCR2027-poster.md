@@ -19,7 +19,7 @@ Kyoto, 2027 ([ISCR](https://iscrsociety.org)). The three fields under
 
 **Title** (max 250 characters).
 
-A Machine Mind Raised Like a Child: Contemplative Models of Attention, Feeling and Speech as the Design of a Small, Inspectable AI
+Mind Like a Child: Models of Perceiving, Feeling, and Knowing in an Inspectable Mind
 
 **Submission details** (max 250 words and 1,500 characters).
 
