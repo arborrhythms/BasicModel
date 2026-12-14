@@ -1583,11 +1583,27 @@ class Attends:
         for turn in turns:
             record(turn + 1, pushed[turn], tree_map(lambda col: col[turn], receipts))
 
+    def _unread_text(self, action):
+        """At the start of each round, has any live text reached STM yet?
+
+        The final done has no decision row. Use the recorded receipt, not
+        the action requested or the final accepted mask of the sentence.
+        """
+        live = getattr(getattr(self, '_walk_state', None), 'live', None)
+        if live is None:
+            return torch.zeros_like(action, dtype=torch.bool)
+        text = live.any(-1, keepdim=True)
+        pushed = self.decision_column('pushed')
+        if pushed is None:
+            return text.expand_as(action)
+        prior = F.pad(pushed.long().cumsum(1), (1, 0))
+        return text & prior[:, :action.shape[1]].eq(0)
+
     def silent_emission_loss(self):
         """Credit a first attempt on non-silent supervised answers.
 
-        Blind text responses teach looking. A successful look or wordless
-        cue allows emission credit. If a stroke failed to improve on
+        Blind text responses teach looking, then enqueue. A push or a
+        wordless cue allows emission credit. If a stroke failed to improve on
         silence, spread that credit among the other legal options instead.
         No target or correction enters inference.
         """
@@ -1609,13 +1625,19 @@ class Attends:
         values = [a.what if a.available else None for a in answers]
         non_silent = action.new_tensor(
             [v is not None and not (isinstance(v, str) and not v) for v in values], dtype=torch.bool)
-        walk_state = getattr(self, '_walk_state', None)
-        has_words = (walk_state.live.any(-1)[:, None]
-                     if walk_state is not None and getattr(walk_state, 'live', None) is not None
-                     else torch.zeros_like(done))
-        observed = action.eq(0) & ~failed
-        unseen = has_words & (observed.long().cumsum(1) == observed.long())
-        premature = unseen & (done | painted) & torch.isfinite(logits[..., 0])
+        unseen = Attends._unread_text(self, action)
+        looked = action.eq(0) & ~failed
+        pending = looked.long().cumsum(1) > looked.long()
+        push = first_tree - 1  # enqueue immediately precedes the tree menu
+        push_column = getattr(self.walk.chooser, '_push_menu_column', None)
+        can_push = push_column is not None and push_column.numel() > 0
+        need_push = unseen & pending & torch.isfinite(logits[..., push]) & can_push
+        premature = unseen & (done | painted) & (need_push | torch.isfinite(logits[..., 0]))
+        # A second look can overwrite the current unit without ever
+        # attempting speech. Credit the missed opportunity just after
+        # acquisition, including when the path runs out of rounds.
+        after_look = F.pad(looked[:, :-1], (1, 0))
+        premature = premature | (need_push & after_look & action.ne(push))
         ready = ~unseen | premature
         eligible = eligible & (non_silent & self.present)[:, None] & (before == 0) & ready
         if not bool(eligible.any()):
@@ -1625,7 +1647,8 @@ class Attends:
         max_l = logits.masked_fill(~legal, -1e30).amax(-1, keepdim=True)
         shifted = torch.where(legal, logits - max_l, 0.)
         log_z = torch.where(legal, shifted.exp(), 0.).sum(-1, keepdim=True).clamp_min(1e-30).log()
-        logp_target = torch.where(premature, shifted[..., 0], shifted[..., act]) - log_z[..., 0]
+        missing = torch.where(need_push, shifted[..., push], shifted[..., 0])
+        logp_target = torch.where(premature, missing, shifted[..., act]) - log_z[..., 0]
         # A sampled stroke no better than silence supplies no positive
         # evidence for repeating that action. Keep exploring legal choices.
         charge = getattr(self, '_answer_charge', None)
@@ -1682,14 +1705,9 @@ class Attends:
         # Illegal no-ops pay their round cost. They cannot earn the
         # improvement from later operators that actually ran.
         sampled = (self.round_column('proposal') > 0) & ~failed
-        # Before the first successful look, even an unrelated stroke
-        # replaces the untouched canvas's noise. Reward improvement over
-        # emitted silence there, not the magnitude of the noise floor.
-        walk_state = getattr(self, '_walk_state', None)
-        if walk_state is not None and getattr(walk_state, 'live', None) is not None:
-            unobserved = walk_state.live.any(-1, keepdim=True) & ((action.eq(0) & ~failed).cumsum(1) == 0)
-        else:
-            unobserved = torch.zeros_like(painted)
+        # Until a push publishes the reading, a stroke can replace
+        # untouched noise without using a single input word.
+        unobserved = Attends._unread_text(self, action)
         for length in range(int(total.max())):
             used = (before == length) & (total > length) & available[:, None] & sampled
             if not bool(used.any()):
@@ -2173,6 +2191,8 @@ class Attends:
             rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
             encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         scores = attention.scores
+        if s.has_act and chooser._push_menu_column.numel():
+            scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
         if self.articulation is not None and buffer.painted is not None:
             scores = self.articulation.menu(chooser, scores, buffer.painted, left, buffer.unit >= 0)
         rounds, operator, rows, rule, push, tree = rounds.choose(

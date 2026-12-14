@@ -74,47 +74,100 @@ def test_blind_stroke_gets_no_reward_for_replacing_noise(monkeypatch):
     from SentenceAttends import Attends
     from Understanding import MotorCortex
 
-    # Equal final cost on both paths. The second stream looked first.
-    actions = torch.tensor([[2, 1], [0, 2]])
+    # Same cost after a blind stroke, a look alone and an actual push.
+    actions = torch.tensor([[3, 1, 1], [0, 3, 1], [0, 2, 3]])
     columns = dict(action=actions, failed=torch.zeros_like(actions, dtype=torch.bool),
                    proposal=torch.ones_like(actions))
     data = NS(what=lambda q: NS(available=True, what=q))
     language = NS(not_trying_cost=8., TREE_OPERATORS=('act',))
     model = NS(languageSpace=language, inputSpace=NS(data=data),
-               _sentence_answer_questions=('a', 'b'),
-               _output_target_cost=lambda *_: torch.full((2,), 2.5))
-    chooser = NS(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
+               _sentence_answer_questions=('a', 'b', 'c'),
+               _output_target_cost=lambda *_: torch.full((3,), 2.5))
+    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
     path = NS(model=model, walk=NS(chooser=chooser), round_column=columns.get,
-              _walk_state=NS(live=torch.ones(2, 1, dtype=torch.bool)),
-              _painted=(None, None, None, torch.ones(2)))
-    field = MotorCortex(torch.tensor([0]), torch.ones(1, 2, 1, 2), torch.zeros(2, 1, 2),
-                        torch.zeros(2, 1, 2), None, motor_activity=torch.ones(1, 2, 1))
+              decision_column=lambda key: actions[:, :-1].eq(2),
+              _walk_state=NS(live=torch.ones(3, 1, dtype=torch.bool)),
+              _painted=(None, None, None, torch.ones(3)))
+    field = MotorCortex(torch.tensor([0]), torch.ones(1, 3, 1, 2), torch.zeros(3, 1, 2),
+                        torch.zeros(3, 1, 2), None, motor_activity=torch.ones(1, 3, 1))
     construction = Output.AnswerConstruction(actual=None, derivation=None, answer_field=field,
-                                              byte_amounts=torch.zeros(2, 1, 256))
+                                              byte_amounts=torch.zeros(3, 1, 256))
     monkeypatch.setattr(Output, 'single_output', lambda *_: construction)
-    delta = Attends._answer_returns(path, construction, torch.full((2,), 8.))
-    torch.testing.assert_close(delta, torch.tensor([[0., 0.], [0., -12.]]))
+    delta = Attends._answer_returns(path, construction, torch.full((3,), 8.))
+    torch.testing.assert_close(delta, torch.tensor([[0., 0., 0.], [0., 0., 0.], [0., 0., -12.]]))
 
 
 def test_failed_or_missing_read_does_not_earn_a_blind_stroke():
     from SentenceAttends import Attends
 
-    # Failed look then act, successful look then poor act, successful
-    # look then useful act. Only the last stroke should earn repetition.
-    actions = torch.tensor([[0, 2, 1]] * 3)
-    logits = torch.zeros(3, 3, 4, requires_grad=True)
-    columns = dict(logits=logits, action=actions, eligible=actions.ge(0),
-                   failed=torch.tensor([[True, False, False], [False]*3, [False]*3]))
+    # Failed look, skipped push, failed push, poor act after a push and
+    # useful act after a push. Only the last stroke earns repetition.
+    actions = torch.tensor([[0, 3, 1, 1], [0, 3, 1, 1], *([[0, 2, 3, 1]] * 3)])
+    logits = torch.zeros(5, 4, 4, requires_grad=True)
+    failed = torch.zeros_like(actions, dtype=torch.bool)
+    failed[0, 0] = failed[2, 1] = True
+    columns = dict(logits=logits, action=actions, eligible=actions.ge(0), failed=failed)
     language = NS(TREE_OPERATORS=('act',), not_trying_cost=8.)
     data = NS(what=lambda q: NS(available=True, what=q))
     model = NS(languageSpace=language, round_reverse_rules=False,
-               _sentence_answer_questions=('a', 'b', 'c'), inputSpace=NS(data=data))
-    chooser = NS(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
+               _sentence_answer_questions=tuple('abcde'), inputSpace=NS(data=data))
+    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
     path = NS(model=model, walk=NS(chooser=chooser), round_column=columns.get,
-              _walk_state=NS(live=torch.ones(3, 1, dtype=torch.bool)),
-              _motor_output=True, _painted=(), _round_count=3, present=actions[:, 0].eq(0),
-              _answer_charge=torch.tensor([8., 9., 4.]))
+              decision_column=lambda key: (actions.eq(2) & ~failed)[:, :-1],
+              _walk_state=NS(live=torch.ones(5, 1, dtype=torch.bool)),
+              _motor_output=True, _painted=(), _round_count=4, present=actions[:, 0].eq(0),
+              _answer_charge=torch.tensor([8., 8., 8., 9., 4.]))
     Attends.silent_emission_loss(path).sum().backward()
-    assert not logits.grad[:, (0, 2)].any()
-    assert logits.grad[0, 1, 0] < 0 < logits.grad[0, 1, 2]
-    assert logits.grad[1, 1, 2] > 0 > logits.grad[2, 1, 2]
+    assert not logits.grad[actions.ne(3)].any()
+    assert logits.grad[0, 1, 0] < 0 < logits.grad[0, 1, 3]
+    assert logits.grad[1, 1, 2] < 0 < logits.grad[1, 1, 3]
+    assert logits.grad[2, 2, 2] < 0 < logits.grad[2, 2, 3]
+    assert logits.grad[3, 2, 3] > 0 > logits.grad[4, 2, 3]
+
+
+def test_a_look_that_would_overwrite_the_pending_word_teaches_enqueue():
+    from SentenceAttends import Attends
+    # No stroke, no voluntary stop and no push. The look at the first
+    # round has no pending word. Each later look would displace one.
+    actions = torch.zeros(1, 3, dtype=torch.long)
+    logits = torch.zeros(1, 3, 4, requires_grad=True)
+    columns = dict(logits=logits, action=actions, eligible=actions.ge(0), failed=actions.bool())
+    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
+    model = NS(languageSpace=NS(TREE_OPERATORS=('act',)), round_reverse_rules=False,
+               _sentence_answer_questions=('a',), inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))))
+    path = NS(model=model, walk=NS(chooser=chooser), round_column=columns.get,
+              decision_column=lambda key: actions[:, :-1].bool(), _walk_state=NS(live=actions.ge(0)),
+              _motor_output=True, _painted=(), _round_count=3, present=torch.tensor([True]))
+    Attends.silent_emission_loss(path).sum().backward()
+    assert not logits.grad[0, 0].any()
+    assert (logits.grad[0, 1:, 2] < 0).all()
+    assert (logits.grad[0, 1:, [0, 1, 3]] > 0).all()
+
+
+def test_pending_gain_learns_only_on_buffered_units():
+    from AttentionNetwork import AttentionNetwork
+    attention = NS(pending_gain=torch.nn.Parameter(torch.zeros(())))
+    scores = torch.zeros(2, 4)
+    pending = torch.tensor([True, False])
+    column = torch.tensor([2])
+    def read():
+        return AttentionNetwork.pending_scores(attention, scores, column, pending)
+    assert torch.equal(read(), scores)
+    loss = -read().log_softmax(-1)[0, 2]
+    loss.backward()
+    assert attention.pending_gain.grad < 0
+    torch.optim.SGD([attention.pending_gain], lr=1e-7).step()
+    assert read()[0, 2] > 0
+    assert read().count_nonzero() == 1
+
+
+def test_single_sleep_claim_cannot_consume_two_sentence_streams():
+    from Models import BasicModel
+    claim = torch.rand(1, 1, 8)
+    owner = NS(answer_attention=NS(consume=lambda idea, content, **kw: idea + content[:, None]),
+               perceptualSpace=NS(subspace=None), _answer_attention_step=lambda *args, **kw: None,
+               _answer_attention_obs={'content': torch.ones(2, 8)})
+    assert BasicModel._generation_read(owner, claim) is claim
+    assert owner._answer_attention_obs is None
+    owner._answer_attention_obs = {'content': torch.ones(1, 8)}
+    assert torch.equal(BasicModel._generation_read(owner, claim), claim + 1)

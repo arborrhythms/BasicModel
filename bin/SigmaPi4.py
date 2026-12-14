@@ -498,6 +498,69 @@ def _make_orthogonal(dim: int, mode: str, n_reflections: int, n_sweeps: int) -> 
     raise ValueError(f"Unknown orthogonal mode {mode!r}; expected auto|householder|givens|butterfly")
 
 
+class WeightNoise(nn.Module):
+    """A parameter draw held fixed until the next optimizer boundary.
+
+    Count informative updates per output channel, not calls to forward.
+    The sampling state is local to a training run, outside model weights.
+    """
+    def __init__(self, weight, scale, *, certainty, channel=-1):
+        super().__init__()
+        self.scale = scale
+        self.channel = channel % weight.ndim
+        self.certainty = certainty
+        shape = [1] * weight.ndim
+        shape[self.channel] = weight.size(self.channel)
+        self.register_buffer('observations', weight.new_zeros(shape), persistent=False)
+        self.register_buffer('draw', torch.randn_like(weight), persistent=False)
+        self.register_buffer('offset', torch.empty_like(weight), persistent=False)
+        self.set_sigma(.5)
+
+    @torch.no_grad()
+    def set_sigma(self, sigma):
+        self.sigma = float(sigma)
+        self.offset.copy_(self.draw * (self.scale * self.sigma) * (1 + self.observations).rsqrt())
+
+    @torch.no_grad()
+    def update(self, weight):
+        if not self.training or self.sigma == 0:
+            return
+        if self.certainty and weight.grad is not None:
+            grad = weight.grad.detach()
+            seen = (grad.isfinite() & grad.ne(0)).movedim(self.channel, 0)
+            self.observations.add_(seen.reshape(seen.size(0), -1).any(1).reshape_as(self.observations))
+        self.draw.normal_()
+        self.set_sigma(self.sigma)
+
+    def forward(self, weight):
+        return weight + self.offset if self.training else weight
+
+
+class ExploringLinear(nn.Linear):
+    """Optional exploration on the first shared-state projection."""
+    def __init__(self, *args, certainty, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.noise = WeightNoise(self.weight, 1 / math.sqrt(self.in_features),
+                                 certainty=certainty, channel=0)
+
+    def forward(self, value):
+        return F.linear(value, self.noise(self.weight), self.bias)
+
+    def set_sigma(self, sigma):
+        self.noise.set_sigma(sigma)
+
+    def paramUpdate(self):
+        self.noise.update(self.weight)
+
+
+def input_projection(*args, **kwargs):
+    from util import TheXMLConfig
+    if not TheXMLConfig.get('architecture.ergodic', default=False):
+        return nn.Linear(*args, **kwargs)
+    return ExploringLinear(*args, certainty=TheXMLConfig.get('architecture.training.certainty', default=False),
+                           **kwargs)
+
+
 class OrthogonalSVDLinear(nn.Module):
     """Rectangular SVD linear operator ``W = Q_in @ Sigma @ Q_out^T``.
 
@@ -541,10 +604,11 @@ class OrthogonalSVDLinear(nn.Module):
             self.raw_sigma = nn.Parameter(torch.full((self.rank,), init_val))
 
     def singular_values(self) -> torch.Tensor:
+        raw = self.noise(self.raw_sigma) if hasattr(self, 'noise') else self.raw_sigma
         if self.zero:
-            s = self.raw_sigma
+            s = raw
         else:
-            s = self.s_min + F.softplus(self.raw_sigma)
+            s = self.s_min + F.softplus(raw)
             if self.s_max is not None:
                 s = s.clamp_max(self.s_max)
         return s
@@ -661,7 +725,8 @@ class Pi4(Layer):
     def weights(self) -> torch.Tensor:
         """Effective non-negative exponent matrices."""
         if self.free:
-            return self.raw.abs()
+            raw = self.noise(self.raw) if hasattr(self, 'noise') else self.raw
+            return raw.abs()
         L, d, U, _ = self._factors()
         D_embed = torch.zeros(L.shape[0], self._m_in, self._m_out, device=d.device, dtype=d.dtype)
         idx = torch.arange(self._rank, device=d.device)
@@ -703,7 +768,7 @@ class Pi4(Layer):
         m_kn = self._to_lane_second_last(m)
         logs = membership_log(m_kn)
         if self.free:
-            out = torch.exp(torch.einsum("...ki,kio->...ko", logs, self.raw.abs()))
+            out = torch.exp(torch.einsum("...ki,kio->...ko", logs, self.weights()))
             return self._from_lane_second_last(out)
         L, d, U, b = self._factors()
         lead = logs.shape[:-2]
@@ -728,7 +793,7 @@ class Pi4(Layer):
         logs = torch.log(z_kn.clamp(tiny, 1.0))
         lead = logs.shape[:-2]
         if self.free:
-            W = self.raw.abs()  # [K, I, O]
+            W = self.weights()  # [K, I, O]
             flat = logs.reshape(-1, self.lanes, self.nOutput)
             if self.naive:
                 x_flat = torch.stack(
@@ -876,7 +941,8 @@ class Sigma4(Layer):
         eye_out = torch.eye(self._out2, device=dev, dtype=dt)
         L = torch.tril(F.softplus(self.raw_L), diagonal=-1) + eye_in
         U = torch.triu(F.softplus(self.raw_U), diagonal=1) + eye_out
-        d = self.d.abs() if self.zero else F.softplus(self.d).clamp_min(1e-4)
+        raw = self.noise(self.d) if hasattr(self, 'noise') else self.d
+        d = raw.abs() if self.zero else F.softplus(raw).clamp_min(1e-4)
         return L, d, U
 
     def _nonneg_forward_linear(self, flat: torch.Tensor, L: torch.Tensor,
@@ -973,7 +1039,8 @@ class SigmaPi4Layer(Layer):
 
     def __init__(self, nInput: int, nHidden: int, nOutput: int, *,
                  zero: bool = False, mode: str = "auto", nonneg_sigma: bool = False,
-                 n_reflections: int = 4, reduce_output: bool = False, naive: bool = False):
+                 n_reflections: int = 4, reduce_output: bool = False, naive: bool = False,
+                 ergodic=None, certainty=None):
         super().__init__(int(nInput), int(nOutput))
         self.nHidden = int(nHidden)
         self.reduce_output = bool(reduce_output)
@@ -983,6 +1050,34 @@ class SigmaPi4Layer(Layer):
             n_reflections=n_reflections,
             nonneg=nonneg_sigma, zero=zero, naive=naive)
         self.layers.extend((self.pi, self.sigma))
+        from util import TheXMLConfig
+        self.ergodic = TheXMLConfig.get('architecture.ergodic', default=False) if ergodic is None else ergodic
+        if self.ergodic:
+            if certainty is None:
+                certainty = TheXMLConfig.get('architecture.training.certainty', default=False)
+            self.enable_exploration(certainty)
+
+    def enable_exploration(self, certainty):
+        self.ergodic = True
+        self.pi.noise = WeightNoise(self.pi.raw, 1 / max(1, self.pi.nInput), certainty=certainty)
+        owner, weight = self._diagonal()
+        owner.noise = WeightNoise(weight, 1 / math.sqrt(max(1, weight.numel())), certainty=certainty)
+
+    def _diagonal(self):
+        if self.sigma.nonneg:
+            return self.sigma, self.sigma.d
+        return self.sigma.svd, self.sigma.svd.raw_sigma
+
+    def set_sigma(self, sigma):
+        if self.ergodic:
+            self.pi.noise.set_sigma(sigma)
+            self._diagonal()[0].noise.set_sigma(sigma)
+
+    def paramUpdate(self):
+        if self.ergodic:
+            self.pi.noise.update(self.pi.raw)
+            owner, weight = self._diagonal()
+            owner.noise.update(weight)
 
     def forward(self, lanes: torch.Tensor) -> torch.Tensor:
         rows = self.pi(lanes)
@@ -1027,7 +1122,7 @@ class SigmaPi4Stack(nn.Module):
                 self.stages.append(
                     SigmaPi4Layer(
                         source, middle, target,
-                        zero=is_last,
+                        zero=is_last, ergodic=False,
                         mode=mode,
                         n_reflections=n_reflections,
                         nonneg_sigma=nonneg_sigma,
@@ -1043,6 +1138,11 @@ class SigmaPi4Stack(nn.Module):
                     start = torch.zeros_like(raw).transpose(-1, -2)
                     start.scatter_(-1, keep, torch.rand(raw.shape[0], hidden, count) / count)
                     raw.copy_(start.transpose(-1, -2))
+        # Draw outside the stack's deterministic structural initializer.
+        from util import TheXMLConfig
+        if TheXMLConfig.get('architecture.ergodic', default=False):
+            for stage in self.stages:
+                stage.enable_exploration(TheXMLConfig.get('architecture.training.certainty', default=False))
 
     def forward(self, lanes: torch.Tensor) -> torch.Tensor:
         if lanes.shape[-2:] != (2, self.inputs):

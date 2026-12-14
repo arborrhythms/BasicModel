@@ -22,6 +22,7 @@ Attention to either: they read what it wrote on its percepts.
 from __future__ import annotations
 
 import copy
+import math
 import weakref
 from typing import NamedTuple
 
@@ -74,18 +75,28 @@ class AttentionNetwork(nn.Module):
             layer = nn.Linear(inputs, self.width, bias=False)
             nn.init.zeros_(layer.weight)
             return layer
-        self.first = nn.Linear(encoding.fields_width, self.width)
+        from SigmaPi4 import input_projection
+        self.first = input_projection(encoding.fields_width, self.width)
         self.tail_proj = silent(8)
         self.proprio_proj = silent(encoding.proprio_width)
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
         self.op_bias = nn.Parameter(torch.zeros(menu_size))
+        # A direct, initially indifferent connection from unit_pending.
+        self.pending_gain = nn.Parameter(torch.zeros(()))
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
         self.write = nn.Linear(self.width, own)
         nn.init.zeros_(self.write.weight)
         nn.init.constant_(self.write.bias, float(TheXMLConfig.get('architecture.requestReadStart')))
+
+    def pending_scores(self, scores, column, pending):
+        """Learn whether to enqueue a buffered unit, in lexical menu units."""
+        from Articulation import SELECTION_SCALE
+        gain = torch.tanh(self.pending_gain / SELECTION_SCALE)
+        boost = pending[:, None] * (gain * (2 * math.log(scores.shape[1])))
+        return scores.index_add(1, column, boost.to(scores))
 
     @property
     def own(self):

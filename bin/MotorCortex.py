@@ -76,7 +76,8 @@ class MotorNetwork(nn.Module):
     the network. The cursor places the stroke on the output grid.
     """
 
-    def __init__(self, rows, width, *, encoding, concept_dim=0, codebook=None, device=None, dtype=None):
+    def __init__(self, rows, width, *, encoding, concept_dim=0, codebook=None, device=None, dtype=None,
+                 ergodic=None, certainty=None):
         super().__init__()
         from util import TheXMLConfig
         #: Whether ``act``'s losses train the shared STM embedding.
@@ -101,7 +102,8 @@ class MotorNetwork(nn.Module):
             outputs = self.query_width + WHERE_WIRES if last else self.width
             if self.four_lane:
                 from SigmaPi4 import SigmaPi4Layer
-                layer = SigmaPi4Layer(inputs, self.width, outputs, reduce_output=last)
+                layer = SigmaPi4Layer(inputs, self.width, outputs, reduce_output=last,
+                                      ergodic=ergodic, certainty=certainty)
             else:
                 from Layers import SigmaPiLayer
                 layer = SigmaPiLayer(inputs, self.width, outputs)
@@ -121,6 +123,14 @@ class MotorNetwork(nn.Module):
         self.where_scale = nn.Parameter(torch.zeros(WHERE_WIRES))
         self.where_bias = nn.Parameter(torch.zeros(WHERE_WIRES))
         self.to(device=device, dtype=dtype)
+
+    def set_sigma(self, sigma):
+        for stage in self.stages:
+            stage.set_sigma(sigma)
+
+    def paramUpdate(self):
+        for stage in self.stages:
+            stage.paramUpdate()
 
     def clear_caches(self):
         """Release cached codebook weights and inverse norms."""
