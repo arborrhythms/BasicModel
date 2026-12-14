@@ -1,9 +1,12 @@
 """Read native sentence trees without retaining any effect of the probe."""
 
 from ReadingIndex import steps as recorded_steps
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import json
+import re
+import resource
+import sys
 import time
 
 import torch
@@ -15,6 +18,9 @@ SPEED_PROBE_SENTENCES = (
     'a red ball.',
     'one plus one is two.',
 )
+
+DEFAULT_CURRICULUM_MANIFEST = Path(__file__).resolve().parents[1] / 'data/corpus/assembly-01/manifest.json'
+SUSTAINED_SPEED_SECONDS = 600.0
 
 
 def _model_device(model):
@@ -36,7 +42,175 @@ def _sync_device(model):
 def format_speed(speed):
     if not speed or not speed.get('sentences'):
         return 'unavailable'
+    if speed.get('unique_sentences') is not None:
+        stages = (f"stages {speed['first_stage']}..{speed['last_stage']}"
+                  if speed.get('first_stage') is not None else 'stages none')
+        return (f"{speed['sentences_per_second']:.2f} sentences/s "
+                f"({speed['sentences']} unique sentences in {speed['seconds']:.2f}s, "
+                f"{stages}, {int(speed.get('repeated', 0))} repeats)")
     return f"{speed['sentences_per_second']:.2f} sentences/s ({speed['sentences']} sentences in {speed['seconds']:.2f}s)"
+
+
+def _stage_for_age(min_age):
+    if min_age is None or float(min_age) < 1.25:
+        return 15
+    age = float(min_age)
+    if age < 3.0:
+        return max(15, int(round(age * 12.0)))
+    return 100
+
+
+def curriculum_speed_sentences(manifest_path=None, *, min_age=None, min_stage=None,
+                               max_stage=105, split='train', limit=None, max_bytes=None):
+    """Stream unique age-appropriate curriculum sentences in chronological order."""
+    path = DEFAULT_CURRICULUM_MANIFEST if manifest_path is None else Path(manifest_path)
+    manifest = json.loads(path.read_text())
+    start_stage = _stage_for_age(min_age) if min_stage is None else int(min_stage)
+    seen = set()
+    emitted = 0
+    for shard in manifest.get('shards', ()):
+        name = Path(shard['path']).name
+        match = re.search(r'stage-(\d+)\.jsonl$', name)
+        if match:
+            shard_stage = int(match.group(1))
+            if shard_stage < start_stage or (max_stage is not None and shard_stage > int(max_stage)):
+                continue
+        shard_path = path.parent / shard['path']
+        with shard_path.open() as source:
+            for line in source:
+                row = json.loads(line)
+                if split is not None and row.get('split') != split:
+                    continue
+                stage = int(row['stage'])
+                if stage < start_stage or (max_stage is not None and stage > int(max_stage)):
+                    continue
+                text = str(row.get('text', '')).strip()
+                if not text:
+                    continue
+                if max_bytes is not None and len(text.encode('utf-8')) > int(max_bytes):
+                    continue
+                if text in seen:
+                    continue
+                seen.add(text)
+                yield stage, text
+                emitted += 1
+                if limit is not None and emitted >= int(limit):
+                    return
+
+
+def _rss_bytes():
+    rss = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    return rss if sys.platform == 'darwin' else rss * 1024
+
+
+def measure_sustained_speed(model, *, duration_seconds=SUSTAINED_SPEED_SECONDS, warmup=1,
+                            manifest_path=None, min_age=None, min_stage=None, max_stage=105,
+                            split='train', max_sentences=None, progress_every=None, preserve=True):
+    """Measure non-mutating throughput over unique age-appropriate curriculum sentences."""
+    if float(duration_seconds) < 0:
+        raise ValueError('duration_seconds must be non-negative')
+    if int(warmup) < 0:
+        raise ValueError('warmup must be non-negative')
+    from Spaces import SentenceTooLong
+    warmup_count = int(warmup)
+    target_seconds = float(duration_seconds)
+    start_stage = _stage_for_age(min_age) if min_stage is None else int(min_stage)
+    input_shape = getattr(getattr(model, 'inputSpace', None), 'inputShape', None)
+    max_bytes = int(input_shape[0]) if input_shape and int(input_shape[0]) > 0 else None
+    stream = curriculum_speed_sentences(
+        manifest_path, min_age=min_age, min_stage=start_stage, max_stage=max_stage,
+        split=split, max_bytes=max_bytes)
+    device = str(_model_device(model))
+    stages_visited = set()
+    first_stage = None
+    last_stage = None
+    skipped_too_long = 0
+    exhausted = False
+    count = 0
+    warmup_done = 0
+
+    def _step_sentence(text):
+        model.understand(model.inputSpace.prepInput([text]))
+        model.End()
+        model.flush_word_buffers()
+        model.dispatch_soft_reset()
+        model.post_tick_compact()
+
+    ctx = preserved(model) if preserve else nullcontext()
+    with ctx:
+        t_warm0 = time.perf_counter()
+        while warmup_done < warmup_count:
+            try:
+                _, text = next(stream)
+            except StopIteration:
+                exhausted = True
+                break
+            try:
+                _step_sentence(text)
+                warmup_done += 1
+            except SentenceTooLong:
+                skipped_too_long += 1
+        _sync_device(model)
+        warmup_seconds = time.perf_counter() - t_warm0
+        t0 = time.perf_counter()
+        next_progress = float(progress_every) if progress_every and float(progress_every) > 0 else None
+        while not exhausted:
+            if max_sentences is not None and count >= int(max_sentences):
+                break
+            if count > 0 and (time.perf_counter() - t0) >= target_seconds:
+                break
+            try:
+                stage, text = next(stream)
+            except StopIteration:
+                exhausted = True
+                break
+            try:
+                _step_sentence(text)
+            except SentenceTooLong:
+                skipped_too_long += 1
+                continue
+            count += 1
+            stages_visited.add(stage)
+            if first_stage is None:
+                first_stage = stage
+            last_stage = stage
+            now = time.perf_counter() - t0
+            if next_progress is not None and now >= next_progress:
+                print(
+                    f"[sustained_speed] {count} unique sentences in {now:.1f}s "
+                    f"({count / max(now, 1e-9):.2f} sent/s, stage {stage})",
+                    flush=True,
+                )
+                while next_progress <= now:
+                    next_progress += float(progress_every)
+            if target_seconds <= 0 or now >= target_seconds:
+                break
+        _sync_device(model)
+        elapsed = max(time.perf_counter() - t0, 1e-9)
+
+    result = dict(
+        sentences=count,
+        unique_sentences=count,
+        repeated=0,
+        seconds=elapsed if count else 0.0,
+        sentences_per_second=(count / elapsed) if count else 0.0,
+        duration_target_seconds=target_seconds,
+        warmup=warmup_done,
+        warmup_seconds=warmup_seconds,
+        min_age=min_age,
+        min_stage=start_stage,
+        max_stage=max_stage,
+        first_stage=first_stage,
+        last_stage=last_stage,
+        stages_visited=sorted(stages_visited),
+        skipped_too_long=skipped_too_long,
+        exhausted=exhausted,
+        device=device,
+        peak_rss_bytes=_rss_bytes(),
+    )
+    if device.startswith('mps') and torch.backends.mps.is_available():
+        result['mps_alloc_bytes'] = int(torch.mps.current_allocated_memory())
+    return result
 
 
 def measure_speed(model, sentences=None, *, warmup=1):
@@ -676,7 +850,8 @@ def _attained_age(rows):
 # The chart presents its own batch sizes on a model whose training bricks
 # may already have a fixed compiled width.
 @torch.compiler.set_stance('force_eager')
-def assess_age(model, *, all_rows=True, synthetic_seed=None):
+def assess_age(model, *, all_rows=True, synthetic_seed=None, sustained_speed=False,
+               sustained_duration=SUSTAINED_SPEED_SECONDS, corpus_manifest=None):
     """Assess this instance without training. Only this function awards an age.
 
     The full report measures higher abilities even after a lower row fails.
@@ -721,7 +896,15 @@ def assess_age(model, *, all_rows=True, synthetic_seed=None):
         if total_sentences > 0 and total_seconds > 0.0
         else None
     )
-    return dict(age=earned, rows=rows, operators_raised=(), unlocked_operators=unlocked, speed=speed)
+    report = dict(age=earned, rows=rows, operators_raised=(), unlocked_operators=unlocked, speed=speed)
+    if sustained_speed and text_model:
+        report['sustained_speed'] = measure_sustained_speed(
+            model,
+            duration_seconds=sustained_duration,
+            min_age=earned,
+            manifest_path=corpus_manifest,
+        )
+    return report
 
 
 def qualification(age, years):
@@ -777,9 +960,21 @@ def main(argv=None):
                         help='Score bare echo, both directions of grounding and spoken instructions independently.')
     parser.add_argument('--teacher-exam', action='store_true',
                         help='Give the held-out generated math course exam without training.')
+    parser.add_argument('--sustained-speed', action='store_true',
+                        help='Run the 10-minute age-appropriate non-repeating curriculum speed test.')
+    parser.add_argument('--duration', type=float, default=SUSTAINED_SPEED_SECONDS,
+                        help='Duration in seconds for --sustained-speed (default: 600).')
+    parser.add_argument('--corpus-manifest', type=Path, default=None,
+                        help='Override curriculum manifest.json for --sustained-speed.')
+    parser.add_argument('--min-age', type=float, default=None,
+                        help='Starting developmental age in years for --sustained-speed.')
+    parser.add_argument('--progress-every', type=float, default=60.0,
+                        help='Progress interval in seconds during --sustained-speed (0 disables).')
     args = parser.parse_args(argv)
     if args.examples < 1:
         parser.error('--examples must be positive')
+    if args.duration <= 0:
+        parser.error('--duration must be positive')
     if args.speed_only and (args.abilities or args.math or args.teacher_exam or args.synthetic_seed is not None):
         parser.error('--speed-only conflicts with synthetic or math assessment')
     cfg_path = str(args.model.resolve())
@@ -791,7 +986,7 @@ def main(argv=None):
         probes = SPEED_PROBE_SENTENCES if args.sentences is None else [
             SPEED_PROBE_SENTENCES[i % len(SPEED_PROBE_SENTENCES)] for i in range(max(0, int(args.sentences)))
         ]
-        if model.inputSpace.model_type == 'embedding':
+        if model.inputSpace.model_type == 'embedding' and not (args.sustained_speed and args.sentences == 0):
             speed = measure_speed(model, sentences=probes, warmup=args.warmup)
             print('speed:', format_speed(speed))
         if args.synthetic_seed is not None:
@@ -811,9 +1006,25 @@ def main(argv=None):
         if args.math:
             from AssessmentMath import assess_math
             print(json.dumps(assess_math(model, args.synthetic_seed or 0, args.examples)))
+        report = None
         if args.age and args.synthetic_seed is None and not args.speed_only:
             report = assess_age(model, all_rows=False)
             print('age:', report['age'], 'chart_speed:', format_speed(report.get('speed')))
+        if args.sustained_speed:
+            if model.inputSpace.model_type != 'embedding':
+                raise ValueError('--sustained-speed requires an embedding text model')
+            min_age = args.min_age if args.min_age is not None else (
+                report['age'] if report is not None else float(model.age.detach().cpu().item()))
+            sustained = measure_sustained_speed(
+                model,
+                duration_seconds=args.duration,
+                warmup=args.warmup,
+                manifest_path=args.corpus_manifest,
+                min_age=min_age,
+                progress_every=args.progress_every,
+            )
+            print('sustained_speed:', format_speed(sustained))
+            print('sustained_speed_json:', json.dumps(sustained))
     finally:
         model.End()
 

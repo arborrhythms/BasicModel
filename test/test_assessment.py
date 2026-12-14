@@ -363,3 +363,132 @@ def test_begin_echo_lesson_include_act_and_scalar_modalities(tmp_path, monkeypat
         assert len(rows) == 6
     finally:
         mm_model.End()
+
+
+def _write_test_manifest(tmp_path):
+    import json
+    shards = []
+    entries = {
+        'stage-0015.jsonl': [
+            dict(split='train', stage=15, text='ball'),
+            dict(split='train', stage=15, text='ball'),
+            dict(split='validation', stage=15, text='skip val'),
+            dict(split='train', stage=15, text='cat'),
+        ],
+        'stage-0024.jsonl': [
+            dict(split='train', stage=24, text='red ball'),
+            dict(split='train', stage=24, text='this sentence is far too long for byte cap'),
+            dict(split='train', stage=24, text='blue hat'),
+        ],
+        'stage-0100.jsonl': [
+            dict(split='train', stage=100, text='see the cat.'),
+            dict(split='train', stage=100, text='cat'),
+            dict(split='train', stage=100, text='look at it.'),
+        ],
+        'stage-1000.jsonl': [
+            dict(split='train', stage=1000, text='adult text skipped'),
+        ],
+    }
+    for name, rows in entries.items():
+        (tmp_path / name).write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        shards.append(dict(path=name, rows=len(rows)))
+    manifest = tmp_path / 'manifest.json'
+    manifest.write_text(json.dumps(dict(version=1, shards=shards)))
+    return manifest
+
+
+def test_curriculum_speed_sentences_are_age_ordered_and_unique(tmp_path, monkeypatch):
+    from Assessment import DEFAULT_CURRICULUM_MANIFEST, curriculum_speed_sentences
+    manifest = _write_test_manifest(tmp_path)
+    original_open = type(manifest).open
+
+    def guarded_open(self, *args, **kwargs):
+        assert self.name != 'stage-1000.jsonl'
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(manifest), 'open', guarded_open)
+    rows = list(curriculum_speed_sentences(manifest, min_age=0.7, max_bytes=20))
+    assert rows == [
+        (15, 'ball'),
+        (15, 'cat'),
+        (24, 'red ball'),
+        (24, 'blue hat'),
+        (100, 'see the cat.'),
+        (100, 'look at it.'),
+    ]
+    assert list(curriculum_speed_sentences(manifest, min_age=2.0, max_bytes=20)) == [
+        (24, 'red ball'),
+        (24, 'blue hat'),
+        (100, 'see the cat.'),
+        (100, 'cat'),
+        (100, 'look at it.'),
+    ]
+    assert list(curriculum_speed_sentences(manifest, min_age=3.0, max_bytes=20)) == [
+        (100, 'see the cat.'),
+        (100, 'cat'),
+        (100, 'look at it.'),
+    ]
+    if DEFAULT_CURRICULUM_MANIFEST.is_file():
+        real_sample = list(curriculum_speed_sentences(limit=50, max_bytes=64))
+        assert len(real_sample) == 50
+        assert len({text for _, text in real_sample}) == 50
+        stages = [stage for stage, _ in real_sample]
+        assert stages[0] >= 15 and stages == sorted(stages)
+
+
+def test_measure_sustained_speed_uses_unique_sentences_and_stops_on_duration(tmp_path):
+    import torch.nn as nn
+    from types import SimpleNamespace
+    from Assessment import format_speed, measure_sustained_speed
+    from Spaces import SentenceTooLong
+
+    manifest = _write_test_manifest(tmp_path)
+    seen = []
+
+    class DummyModel(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = nn.Parameter(torch.zeros(1))
+            self.inputSpace = SimpleNamespace(
+                model_type='embedding',
+                inputShape=(32, 1),
+                prepInput=lambda batch: batch[0],
+            )
+
+        def understand(self, item):
+            if item == 'blue hat':
+                raise SentenceTooLong('too long')
+            seen.append(item)
+
+        def End(self):
+            pass
+
+        def flush_word_buffers(self):
+            pass
+
+        def dispatch_soft_reset(self):
+            pass
+
+        def post_tick_compact(self):
+            pass
+
+    model = DummyModel()
+    result = measure_sustained_speed(
+        model,
+        duration_seconds=60.0,
+        warmup=1,
+        manifest_path=manifest,
+        min_age=0.7,
+        max_sentences=3,
+        preserve=False,
+    )
+    assert seen == ['ball', 'cat', 'red ball', 'see the cat.']
+    assert len(set(seen)) == len(seen)
+    assert result['warmup'] == 1
+    assert result['sentences'] == result['unique_sentences'] == 3
+    assert result['repeated'] == 0
+    assert result['skipped_too_long'] == 1
+    assert result['stages_visited'] == [15, 24, 100]
+    assert result['first_stage'] == 15 and result['last_stage'] == 100
+    assert '3 unique sentences' in format_speed(result)
+    assert 'stages 15..100, 0 repeats' in format_speed(result)
