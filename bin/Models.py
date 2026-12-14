@@ -7379,14 +7379,13 @@ class BasicModel(BaseModel):
         # owners. Reconstruct the exact form through its native definition
         # reference, while retaining the object's code for conceptual reads.
         book = owner.similarity_codebook
-        pool = getattr(owner, 'word_pool', None)
+        identity = getattr(owner, 'form_identity', None)
         percepts = getattr(self.perceptualSpace, '_forward_input', None) or {}
-        if pool is not None and pool.stored_spellings and 'pool_word_ids' in percepts:
-            from WordConceptPool import candidate_bytes
+        if identity is not None and identity.stored_spellings and 'pool_word_ids' in percepts:
             from WordSurfaces import primitive_support
             spelling = owner.interpret.spelling_seats(selected)
-            longest = max(pool.longest_spelling, percepts['unit_longest'])
-            data, byte_valid = candidate_bytes(pool, self.perceptualSpace.form_links,
+            longest = max(identity.longest_spelling, percepts['unit_longest'])
+            data, byte_valid = identity.candidate_bytes(self.perceptualSpace.form_links,
                 spelling, valid, self.word_surface_capacity, longest)
             present = byte_valid.any(-1)
             support = primitive_support(data, byte_valid)
@@ -9364,8 +9363,9 @@ class BasicModel(BaseModel):
             seat(delivery[1])
             self._delivery_seated = delivery[0]
             self._delivery_longest = self._longest_unit(delivery[1])
-            from WordConceptPool import prepare as prepare_word_pool
-            prepare_word_pool(self)
+            identity = getattr(self.perceptualSpace.percept_store, 'identity', None)
+            if identity is not None:
+                identity.prepare_forms(self)
 
     def _longest_unit(self, surfaces):
         """The longest stretch between two cuts of the delivered surfaces (a unit or a gap), to a power of two.
@@ -12907,7 +12907,7 @@ class BasicModel(BaseModel):
 
     def _legacy_serial_word_rows(self, owner, ws, basic, parts, admitted, word_texts, anchors):
         """Resolve non-pool lexical units supplied by the older text interface."""
-        from WordConceptPool import raw_part_ids
+        from WordIdentity import raw_part_ids
         from WordSurfaces import is_lexical_form
         metadata = torch.cat((admitted[..., None], parts), -1).tolist()
         batch, width = admitted.shape
@@ -13060,7 +13060,7 @@ class BasicModel(BaseModel):
             rows, ids, orders, object_rows, object_ids, object_orders = columns
         else:
             from ModelAttention import canonical_word_parts
-            from WordConceptPool import basic_word_rows, supported_parts, word_membership
+            from WordIdentity import basic_word_rows, supported_parts, word_membership
             witnesses = torch.stack((pool_readings, ps_fwd['pool_concept_rows'],
                                      ps_fwd['pool_properties']), -1)
             witnesses = F.pad(witnesses[:, :W], (0, 0, 0, max(0, W - witnesses.shape[1])), value=-1)
@@ -13314,13 +13314,12 @@ class BasicModel(BaseModel):
             isp._ar_bank_valid = None
             return
         owner = self._concept_owner()
-        pool = getattr(owner, 'word_pool', None)
+        identity = getattr(owner, 'form_identity', None)
         native = getattr(getattr(self, 'perceptualSpace', None), '_forward_input', None) or {}
-        if pool is not None and 'pool_word_ids' in native and pool.stored_spellings:
-            from WordConceptPool import candidate_bytes
+        if identity is not None and 'pool_word_ids' in native and identity.stored_spellings:
             words = owner.interpret.spelling_seats(bank)
-            longest = max(pool.longest_spelling, native['unit_longest'])
-            isp._ar_bank_bytes, isp._ar_bank_valid = candidate_bytes(pool, self.perceptualSpace.form_links,
+            longest = max(identity.longest_spelling, native['unit_longest'])
+            isp._ar_bank_bytes, isp._ar_bank_valid = identity.candidate_bytes(self.perceptualSpace.form_links,
                 words, bank >= 0, self.word_surface_capacity, longest)
             return
         # A model without native word forms still owns its stored definitions.
@@ -13353,8 +13352,7 @@ class BasicModel(BaseModel):
         owner = self._concept_owner()
         percepts = getattr(self.perceptualSpace, '_forward_input', None) or {}
         if 'pool_word_ids' in percepts:
-            from WordConceptPool import candidate_bytes
-            data, valid = candidate_bytes(owner.word_pool, self.perceptualSpace.form_links,
+            data, valid = owner.form_identity.candidate_bytes(self.perceptualSpace.form_links,
                 rows, active, self.word_surface_capacity, percepts['unit_longest'])
         else:
             # Models without a form table retain the definition's spelling.
@@ -15117,13 +15115,9 @@ class BasicModel(BaseModel):
             if getattr(self, '_delivery_seated', None) is None and hasattr(ps, 'seat_bytes'):
                 # No delivery was seated before the sentence; its surfaces were read here.
                 ps.seat_bytes(getattr(self.inputSpace, '_analyse_surfaces', None) or ())
-                # A word pool already made nominates seats from the free
-                # rows of order zero as they stand now: rows taken since the
-                # last delivery (a place's concept, say) are no longer
-                # offered. A model with no pool is not given one here.
-                if getattr(self._concept_owner(), 'word_pool', None) is not None:
-                    from WordConceptPool import prepare as prepare_word_pool
-                    prepare_word_pool(self)
+                identity = self._concept_owner().form_identity
+                if identity is not None:
+                    identity.prepare_forms(self)
             ps._staged_unit_longest = (getattr(self, '_delivery_longest', None)
                                        if getattr(self, '_delivery_seated', None) is not None else None)
             self._delivery_seated = None
@@ -15158,9 +15152,8 @@ class BasicModel(BaseModel):
         from ModelAttention import stage_input
         fi = getattr(self.perceptualSpace, '_forward_input', None)
         if isinstance(fi, dict) and 'word_texts' not in fi and torch.is_tensor(fi.get('sentence_bytes')):
-            # The word-major stem hands its forms to MTM inside the sentence.
-            from WordConceptPool import stage as stage_word_pool
-            if not stage_word_pool(self, fi):
+            identity = self._concept_owner().form_identity
+            if identity is None or not identity.stage_forms(self, fi):
                 from WordSurfaces import unit_texts
                 fi['word_texts'], fi['word_intervals'] = unit_texts(fi['sentence_bytes'], fi['unit_spans'])
             isp = self.inputSpace
@@ -22208,7 +22201,7 @@ class BasicModel(BaseModel):
                 unchanged = (prior.role_refs == value.role_refs and prior.polarity == value.polarity
                     and prior.scope == value.scope and evidence_pair(prior) == evidence_pair(value)
                     and open_slots(prior) == open_slots(value)
-                    and torch.equal(prior.role_mask, value.role_mask)
+                    and prior.role_mask_flags() == value.role_mask_flags()
                     and torch.equal(prior.roles, value.roles))
                 if unchanged:
                     # The input writer now owns the same unchanged meaning's
@@ -22225,7 +22218,7 @@ class BasicModel(BaseModel):
             if result.records:
                 commit_thought(self, result, row=row)
             closed_thoughts.append((row, result))
-            if result.records and accepted(result.meaning) and int(result.meaning.role_mask.sum()) in (1, 3):
+            if result.records and accepted(result.meaning) and sum(result.meaning.role_mask_flags()) in (1, 3):
                 _bound, view = bound_view(state, view, sid, row, result.meaning)
                 self._last_sentence_understanding = view['record']
                 self._sentence_understandings[sid] = view['record']
@@ -22445,7 +22438,7 @@ class BasicModel(BaseModel):
                         if ('referent', role) in opened and isinstance(index, int):
                             identity = slot_key(store.row_name(index), role)
                             entries.append((identity, current.roles[role].detach().to(like), False, -1))
-                        elif current.role_refs[role] is not None and bool(current.role_mask[role]):
+                        elif current.role_refs[role] is not None and current.role_mask_flags()[role]:
                             reference = current.role_refs[role]
                             target = store.location(reference)
                             identity = (int(reference[1]) if reference[0] == 'sym' else
@@ -22878,37 +22871,18 @@ class BasicModel(BaseModel):
                     # where the sentence's close writes its end.
                     last = torch.where(active, torch.arange(W, device=words.device), -1).amax(-1).clamp(0, W - 1)
                     hint = None if looks is None else getattr(looks, '_round_branch_hint', None)
-                    if hint is None:
-                        run_word, run_close, word_ops, close_ops = True, True, None, None
-                    elif len(hint) == 2:
-                        run_word, run_close = hint
-                        word_ops = close_ops = None
-                    else:
-                        run_word, run_close, word_ops, close_ops = hint
-                    op_layer = self.languageSpace.language_layer.operation_layer
-                    for at_close, gate, index, run_branch, active_ops in (
-                            (False, rows & ~closing, word.clamp(0, W - 1), run_word, word_ops),
-                            (True, rows & closing, last, run_close, close_ops)):
+                    run_word, run_close = (True, True) if hint is None else hint
+                    for at_close, gate, index, run_branch in (
+                            (False, rows & ~closing, word.clamp(0, W - 1), run_word),
+                            (True, rows & closing, last, run_close)):
                         if not run_branch:
                             continue
-                        if not torch.compiler.is_compiling() and active_ops is not None:
-                            op_layer._active_only_rules = active_ops
-                            try:
-                                path, latches = word_step(
-                                    path, latches, index, null_payload(gate), closing=at_close,
-                                    field=round_field,
-                                    symbol_field=round_symbols, compound_field=round_compounds,
-                                    round_log=(round_log_ref if use_scratch else None),
-                                    taken=(only_rule, column, turns_left))
-                            finally:
-                                op_layer._active_only_rules = None
-                        else:
-                            path, latches = word_step(
-                                path, latches, index, null_payload(gate), closing=at_close,
-                                field=round_field,
-                                symbol_field=round_symbols, compound_field=round_compounds,
-                                round_log=(round_log_ref if use_scratch else None),
-                                taken=(only_rule, column, turns_left))
+                        path, latches = word_step(
+                            path, latches, index, null_payload(gate), closing=at_close,
+                            field=round_field,
+                            symbol_field=round_symbols, compound_field=round_compounds,
+                            round_log=(round_log_ref if use_scratch else None),
+                            taken=(only_rule, column, turns_left))
                     advanced = (sub, sym, path, latches, percept,
                             () if round_field is None else round_field.packed_state(sub[3:9] if native_support else ()),
                             (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)

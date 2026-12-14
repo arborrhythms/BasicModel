@@ -248,9 +248,29 @@ def _resolve_tree_types(state):
     if torch.compiler.is_compiling():
         known, _ = torch.while_loop(lambda current, changed: changed.clone(), step, (known, valid.any()))
     else:
-        changed = valid.any()
-        while bool(changed):
-            known, changed = step(known, changed)
+        # Specialize the small type table once per node. The eager
+        # while_loop interpreter would extract a boolean on every level.
+        width = table.shape[-1]
+        grid = torch.arange(width, device=rows.device)
+        a, b = grid[:, None], grid[None, :]
+        def column(x):
+            return x[..., None, None]
+
+        choices = table.index_select(0, ids.flatten()).view(*ids.shape, width, width)
+        binding = column((rules == _names['bind']) & unary)
+        seat = column(seated)
+        choices = torch.where(binding, torch.where(seat > 0, seat, a), choices)
+        fixed = column(primitive | ((rules == _names['interpret']) & (seated > 0)))
+        choices = torch.where(fixed, seat, choices)
+        # Column zero is a missing second operand only for unary rules.
+        ready = column(valid) & (a > 0) & ((b > 0) | column(unary))
+        choices = torch.where(ready & projected(choices, ends), choices, column(known))
+        choices = choices.flatten(2)
+        # Acyclic paths contain at most N-1 edges. Cycles cannot start.
+        right_scale = (~unary).long()
+        for _ in range(N - 1):
+            index = known.gather(1, left_at) * width + known.gather(1, right_at) * right_scale
+            known = choices.gather(2, index.unsqueeze(-1)).squeeze(-1)
     return torch.where(known > 0, (known - 1) % limit, -1), torch.where(
         known > limit, 2, torch.where(known > 0, 1, 0))
 

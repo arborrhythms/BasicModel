@@ -507,18 +507,18 @@ class ForecastTrial:
 
 
 def withheld_names(owner, targets, extent):
-    """MTM word-pool names for omitted occurrences inside this look, with -1 elsewhere."""
+    """Defined word names for omitted occurrences inside this look, with -1 elsewhere."""
     if targets is None or extent is None or 'word_bytes' not in targets:
         return None
     forms = targets.get('withheld_form_rows')
-    pool = getattr(owner, 'word_pool', None)
-    if forms is None or pool is None:
+    identity = getattr(owner, 'form_identity', None)
+    if forms is None or identity is None:
         return None
     hidden = targets['draw'].forms.any(-1)
     width = min(extent.shape[1], hidden.shape[1], forms.shape[1])
     forms = forms[:, :width]
     return torch.where(extent[:, :width] & hidden[:, :width] & (forms >= 0),
-                       pool.words[forms.clamp_min(0)], -1)
+                       identity.form_names[forms.clamp_min(0)], -1)
 
 
 @torch.no_grad()

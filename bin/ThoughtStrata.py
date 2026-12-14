@@ -178,8 +178,9 @@ def write(store, meaning, *, key):
         for child in value.constituents: visit(child)
         nodes.append(value)
     visit(meaning)
-    count = sum(sum(value.role_mask_flags()) if hasattr(value, 'role_mask_flags')
-                else int(value.role_mask.sum()) for value in nodes)
+    flags = {id(value): (value.role_mask_flags() if hasattr(value, 'role_mask_flags')
+                         else tuple(bool(x) for x in value.role_mask.tolist())) for value in nodes}
+    count = sum(sum(flags[id(value)]) for value in nodes)
     branches = count-1
     if count > store._thought_capacity_bound:
         raise OverflowError('thought structure exceeds the declared sentence bound')
@@ -204,7 +205,7 @@ def write(store, meaning, *, key):
         metadata = {name:quote(item) for name,item in data.items()}
         from EpisodicMemory import tree_entry
         entry = tree_entry(store, value.extension) if value.extension else None
-        role_flags = value.role_mask_flags() if hasattr(value, 'role_mask_flags') else tuple(bool(x) for x in value.role_mask.tolist())
+        role_flags = flags[id(value)]
         first, *remaining = [i for i, v in enumerate(role_flags) if v]
         raw_order = getattr(value, 'order', -1)
         item_order = -1 if raw_order is None else int(raw_order)

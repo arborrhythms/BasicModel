@@ -873,7 +873,7 @@ class InterpretLayer(UnaryOperation):
     def sentence_objects(self, words):
         """Each word's object, its row and its order; ``-1`` in all three
         where the word has none (a word is never its own object)."""
-        from WordConceptPool import basic_word_rows
+        from WordIdentity import basic_word_rows
         cs = self.owner
         alloc = cs._concept_allocator
         if self.mandatory:

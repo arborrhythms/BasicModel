@@ -147,7 +147,7 @@ def validate_retained(owner):
         for row in range(len(store)):
             meaning = store.raw_meaning_of(row)
             if meaning is not None:
-                coordinates(owner, meaning.roles[meaning.role_mask])
+                coordinates(owner, meaning.roles[[i for i, live in enumerate(meaning.role_mask_flags()) if live]])
     for row in cache_rows(owner):
         coordinates(owner, owner.similarity_codebook.W[row])
 

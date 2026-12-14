@@ -12708,9 +12708,6 @@ class ConceptualSpace(Space):
         if name == "mtm":
             ConceptualSpace.mtm.fset(self, value)
             return
-        if name == "word_pool":
-            ConceptualSpace.word_pool.fset(self, value)
-            return
         if name == "word_ties":
             ConceptualSpace.word_ties.fset(self, value)
             return
@@ -12810,18 +12807,17 @@ class ConceptualSpace(Space):
     def _lexicon(self):
         lex = self.__dict__.get("_word_lexicon")
         if lex is None:
-            from WordConceptPool import WordLexicon
+            from WordIdentity import WordLexicon
             lex = WordLexicon()
             self.__dict__["_word_lexicon"] = lex
         return lex
 
     @property
-    def word_pool(self):
-        return self._lexicon().word_pool
-
-    @word_pool.setter
-    def word_pool(self, value):
-        self._lexicon().word_pool = value
+    def form_identity(self):
+        """The native form index belongs to the perceptual store."""
+        ps = getattr(getattr(self, '_model', None), 'perceptualSpace', None)
+        identity = getattr(getattr(ps, 'percept_store', None), 'identity', None)
+        return identity if identity is not None and identity.form_names.numel() else None
 
     @property
     def word_ties(self):
@@ -12845,6 +12841,9 @@ class ConceptualSpace(Space):
 
     def restore_word_lexicon_state(self, state, *, device=None):
         self._lexicon().restore(state, device=device)
+        identity = self.form_identity
+        if identity is not None:
+            identity._definitions_stamp = None
 
     @property
     def _mtm_placement_contexts(self):

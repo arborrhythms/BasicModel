@@ -52,7 +52,7 @@ def test_candidate_forms_survive_delay_without_any_explicit_nomination(monkeypat
     from Assessment import present_context
     from AgeChart import early_lessons
     from pretrain_to_age import teach
-    from WordConceptPool import WordConceptPool
+    from WordIdentity import WordIdentity
 
     config = Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml'
     model, _ = BaseModel.from_config(str(config), data=Data())
@@ -63,13 +63,13 @@ def test_candidate_forms_survive_delay_without_any_explicit_nomination(monkeypat
     monkeypatch.setattr(ReferenceLedger, 'promote', forbidden)
     assert not hasattr(owner.interpret, 'install_nomination')
     monkeypatch.setattr(owner, 'bring_concept', forbidden)
-    original = WordConceptPool.read
+    original = WordIdentity.read_forms
     def observe(pool, forms):
-        before = pool.words.clone()
+        before = pool.form_names.clone()
         out = original(pool, forms)
-        assert torch.equal(before, pool.words)
+        assert torch.equal(before, pool.form_names)
         return out
-    monkeypatch.setattr(WordConceptPool, 'read', observe)
+    monkeypatch.setattr(WordIdentity, 'read_forms', observe)
     try:
         assert not hasattr(owner, "concept_mint_count")
         case = early_lessons('train')['one word'][0]
@@ -88,8 +88,8 @@ def test_candidate_forms_survive_delay_without_any_explicit_nomination(monkeypat
         assert gradient.abs().sum() > 0
         model.dispatch_per_row_reset([True])
         teach(model, [case], model.getOptimizer(), previous_input=True)
-        assert owner.word_pool.words.eq(-1).all()
-        assert not hasattr(owner.word_pool, 'counts')
+        assert owner.form_identity.form_names.eq(-1).all()
+        assert not hasattr(owner.form_identity, 'counts')
         assert not owner._concept_allocator.word_descriptions
     finally:
         model.End()

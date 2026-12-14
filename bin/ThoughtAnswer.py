@@ -16,10 +16,11 @@ def bound_view(state, observation, sentence, row, meaning):
     language = list(state[1])
     for index in (6, 10, 11):
         language[index] = language[index].clone()
-    count = int(meaning.role_mask.sum())
+    flags = meaning.role_mask_flags()
+    count = sum(flags)
     if count not in (1, 3) or not accepted(meaning):
         raise ValueError('the answer reader requires a completed one- or three-role meaning')
-    slots = meaning.roles[meaning.role_mask]
+    slots = meaning.roles if count == 3 else meaning.roles[flags.index(True)].unsqueeze(0)
     packed = torch.zeros_like(meaning.roles)
     packed[:count] = slots
     language[6][row,sentence] = slots[-1]

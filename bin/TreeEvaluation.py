@@ -164,14 +164,14 @@ def swapped_root_value(language, tree, root):
         if layer.pair_rewrites[i] or layer.bind_rules[i] or rule.method_name == 'compound':
             continue
         match = (root >= 0) & (operator >= 0) & (operator == concepts[i])
-        if torch.compiler.is_compiling() or bool(match.any()):
-            impl = getattr(adapter, 'gl', adapter)
-            content = getattr(impl, 'content_operand', None)
-            right_child, left_child = children[:, 1:2], children[:, :1]
-            if callable(content):
-                right_child, left_child = content(right_child), content(left_child)
-            swapped = adapter(right_child, left_child)[:, 0]
-            result = torch.where(match[:, None], swapped.to(result), result)
+        impl = getattr(adapter, 'gl', adapter)
+        content = getattr(impl, 'content_operand', None)
+        operands = torch.where(match[:, None, None], children, .5)
+        right_child, left_child = operands[:, 1:2], operands[:, :1]
+        if callable(content):
+            right_child, left_child = content(right_child), content(left_child)
+        swapped = adapter(right_child, left_child)[:, 0]
+        result = torch.where(match[:, None], swapped.to(result), result)
     return result
 
 

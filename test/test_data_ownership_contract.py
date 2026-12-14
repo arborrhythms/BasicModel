@@ -420,19 +420,16 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert mtm.bind_links.release_ref(0, slot) == 0
     assert bool(mtm.bind_links.sigma_scheduled_delete[0, slot])
 
-    # 3. WordLexicon (owned by ConceptualSpace) holds sightings and placement contexts.
+    # 3. WordLexicon (owned by ConceptualSpace) holds placement contexts, without a candidate index.
     bp_tok = mtm.open(("bp", 4), kind=5, when=2, value=torch.ones(4, device="cpu"))
     assert bp_tok in mtm.entries
     mtm.forget(("bp", 4))
     assert ("bp", 4) not in mtm.names
 
-    from WordConceptPool import WordLexicon
+    from WordIdentity import WordLexicon
     lex = WordLexicon()
-    assert lex.sight(42, 9) == 1
-    lex.sightings[42].add(10)
-    assert lex.sightings[42] == {9, 10}
-    lex.sightings[42].discard(9)
-    assert lex.sightings[42] == {10}
+    assert not hasattr(lex, 'sightings') and not hasattr(lex, 'word_pool')
+    assert 'word_pool' not in lex.state() and 'sightings' not in lex.state()
     ctx_obj = object()
     lex.record_placement_context(0, ctx_obj, 13)
     assert lex.placement_contexts[0] == (ctx_obj, 13)
@@ -456,7 +453,6 @@ def test_memory_hierarchy_and_m0_m1_representations():
     # Verify forget/restore keep entries/names consistent.
     mtm.forget(occ)
     mtm.pending.clear()
-    lex.sightings.clear()
     lex.placement_contexts.clear()
     tok = mtm.open(occ, kind=5, when=1, value=torch.ones(4, device="cpu"))
     mtm.promote(tok, 7)

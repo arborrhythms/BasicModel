@@ -136,10 +136,13 @@ class BindSymbolLinks(nn.Module):
         if torch.compiler.is_compiling():
             return torch.while_loop(lambda seen, frontier: frontier.any(), step,
                                     (starts.contiguous(), starts.clone().contiguous()))[0]
-        seen = frontier = starts
-        while bool(frontier.any()):
-            seen, frontier = step(seen, frontier)
-        return seen
+        # Keep an absorbing column for absent children. Include the
+        # previous set in each reduction so a shared child stays live.
+        seen = torch.nn.functional.pad(starts, (0, 1))
+        for _ in range(N - 1):
+            take = seen[:, :N, None].expand(-1, -1, 2).reshape(B, -1)
+            seen = seen.scatter_reduce(1, target, take, reduce='amax')
+        return seen[:, :N].contiguous()
 
     def __init__(
         self,

@@ -368,7 +368,7 @@ def _meaning_checkpoint(meaning):
         meta = dict(meta, bindings=_freeze_metadata(b))
     return {
         "roles": meaning.roles.detach().cpu().clone(),
-        "role_mask": meaning.role_mask.detach().cpu().clone(),
+        "role_mask": torch.tensor(meaning.role_mask_flags(), dtype=torch.bool, device="cpu"),
         **meta,
     }
 

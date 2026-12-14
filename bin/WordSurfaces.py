@@ -351,7 +351,7 @@ class WitnessedForms(Mapping):
 def mixing_reference_rows(owner, words, active, witnessed):
     """Place word and referent identities in their witnessed grammar columns."""
     from Meaning import require_sentence_tensor
-    from WordConceptPool import basic_word_rows
+    from WordIdentity import basic_word_rows
     width = active.shape[1]
     names = words.names
     objects, object_seats, orders = owner.interpret.sentence_objects(names)
@@ -384,7 +384,7 @@ def mixing_reference_rows(owner, words, active, witnessed):
     # A grammar leaf's historical lexical form is the witnessed alias. Keep
     # the last occurrence for each physical WORD seat, as in the host writer.
     forms = WitnessedForms(word_seats, words.forms, valid & word_live, owner.nVectors,
-                           owner.word_pool.form_labels)
+                           owner.form_identity.form_labels)
     return ((placed(basic, valid), word_ids, word_rows, placed(word_order, word_live),
              placed(object_seats, object_live), referents.clone(), referents, placed(orders, object_live)), forms)
 

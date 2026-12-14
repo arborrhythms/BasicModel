@@ -1581,13 +1581,10 @@ class SparseSigma4(SelectedSigma):
                 t0 = a[..., 0].narrow(0, self.full_start, self.n_candidates).movedim(0, -1)
                 t1 = a[..., 1].narrow(0, self.full_start, self.n_candidates).movedim(0, -1)
                 target = torch.cat((t0, t1), dim=-1).to(solve_dtype)
-                if support is not None:
-                    determined = True
-                elif torch.compiler.is_compiling():
-                    determined = len(inputs) <= 2 * self.n_candidates
-                else:
-                    n_free = int(free.sum(-1).max().item()) if free.ndim > 1 else int(free.sum().item())
-                    determined = n_free <= 2 * self.n_candidates
+                determined = support is not None or ids.numel() <= 2 * self.n_candidates
+                # With more columns than equations, occupancy (including
+                # repeated IDs) decides which solve applies on device.
+                ambiguous = not determined
             else:
                 w_fn = self._full_weights
                 target = a.narrow(0, self.full_start, self.n_candidates).movedim(0, -1).to(solve_dtype)
@@ -1598,7 +1595,7 @@ class SparseSigma4(SelectedSigma):
             weights = w_fn(inputs).to(solve_dtype)
             residual = target - F.linear(sparse.movedim(0, -1).to(solve_dtype), weights)
             eps = torch.finfo(solve_dtype).eps
-            if nonneg_both_lanes and determined:
+            if nonneg_both_lanes and (determined or ambiguous):
                 # Two Ruiz equilibration passes on stacked (w⁺, w⁻) equations keep
                 # over/well-determined candidate solves exact with minimal stabilization.
                 wn = weights
@@ -1621,7 +1618,9 @@ class SparseSigma4(SelectedSigma):
                 )
                 final_col_live = weights.detach().pow(2).sum(0) > 0
                 delta = torch.where(final_col_live, delta / total_col_scale.clamp_min(eps), 0.)
-                return sparse + delta.movedim(-1, 0).to(sparse)
+                if determined:
+                    return sparse + delta.movedim(-1, 0).to(sparse)
+                exact = delta
             # Normalize weights to max-abs <= 1 so damping=1e-3 acts relative to active weights.
             scale = weights.detach().abs().amax().clamp(min=eps, max=1.)
             weights = weights / scale
@@ -1632,6 +1631,8 @@ class SparseSigma4(SelectedSigma):
                 damping=1e-3 if nonneg_both_lanes else 0.0,
                 x_mask=free,
             )
+            if nonneg_both_lanes and ambiguous:
+                delta = torch.where(free.sum(-1).amax() <= 2 * self.n_candidates, exact, delta)
             return sparse + delta.movedim(-1, 0).to(sparse)
 
     def forward(self, values, inputs, rows, *, include_candidates=False,

@@ -2,13 +2,16 @@
 from dataclasses import fields, is_dataclass, replace
 from types import MappingProxyType
 import torch
-from Meaning import frozen_metadata
+from Meaning import ConceptualMeaning, frozen_metadata
 
 
 def detached(value):
     from Understanding import ConceptualField
     if torch.is_tensor(value):
         return value.detach()
+    if isinstance(value, ConceptualMeaning):
+        # Ordinary tensor.detach drops occupancy metadata on the mask.
+        return value.detached()
     if isinstance(value, ConceptualField):
         return value.detached()
     if hasattr(value, 'mapped'):

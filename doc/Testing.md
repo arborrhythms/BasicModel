@@ -2926,3 +2926,112 @@ separate from the learned receptive fields.
 - 84 passed in 378.51 s across Part 2, Item 1.0 B=8, CPU regions, STM
   roots, Item 1.15 STM cognition binding, MTM reference values, MTM
   referents and implicit sleep raising. Counts above overlap by suite.
+
+## Item 1.0 host reads and native word identities
+
+2026-12-14. The baseline is an archive of `cfc87d9069`. The updated checkout
+also includes the concurrent Part 3 commit `a102376b4`. Both used CPU bf16,
+math_chain, the same local cut cache, one warmup and two steady bricks, then
+separate cProfile and host-read bricks. Each invocation drew a fresh workload
+seed. There was no training seed selection. Small throughput changes in these
+short runs can reflect different draws, machine load and Part 3.
+
+```sh
+export BASICMODEL_DEVICE=cpu
+for b in 4 8; do
+  MODEL_COMPILE=none python -u bin/bench_sentence_speed.py --seed "$RANDOM" \
+    --model data/BasicModel_dev4096.xml --batch-size "$b" --warmup-bricks 1 \
+    --measure-bricks 2 --skip-torch-profiler --skip-graph-breaks \
+    --output "/tmp/item10-reads-$b"
+done
+```
+
+The census counts Tensor `tolist`, `item`, `__bool__`, `__int__` and
+`__float__` calls. It includes CPU metadata and optimizer work. It does
+not count dynamic CPU queue lengths or measure accelerator stalls. The
+compiled loop and eager accelerator fallback use fixed-size masks. CPU
+eager retains an outer scheduler for nonempty look, push, grammar and tree
+queues. Running every inactive branch in a CPU prototype reduced the first
+B=4 steady brick to 0.081 sent/s and exposed an invalid operand to an
+unselected operator. The grammar now masks operands by requested rule
+before evaluating variants. No Python set of active grammar IDs is needed.
+
+The role-mask regression covers construction, snapshot, annotation, dataclass
+replacement, comprehension and sentence detachment. Separate checks exercise
+a shared cyclic reachability graph, invalidation on unseating, and a paired
+inverse whose occupied columns change without a host count. Word names and
+inverse seats are derived on WordIdentity. A v1/v2 checkpoint's word index
+can supply a name only if the owner still has its definition.
+
+### CPU coverage
+
+The suites overlap. All used `RUN_SLOW=1 RUN_SLOW_FRACTION=1 RUN_LARGE=1`
+with `BASICMODEL_DEVICE=cpu`. No learning gate was seeded.
+
+- 266 passed, 2 failed in 621.18 s across the new host-read tests, order
+  contracts, CPU regions, B=8, both promotion parts, symbol access, doc
+  links, retention, memory ownership, attention host work, deferred LTM
+  writes, cognition binding, STM roots, sentence boundaries and Sigma4.
+  Both failures reproduced individually on the original base. The delayed
+  form test observed zero initial activation and the deferred-write test
+  expected two flushes but recorded one.
+- 78 passed, 5 failed in 622.81 s for word store, admission, native form
+  indexing and sparse candidates. CPU selection excluded 18 Metal
+  parametrizations. Word store alone on the base gave 21 passed and the
+  same five failures. They cover batch splitting, one-to-one recognition,
+  cross-batch graph state and two surface reassociation checks.
+- 38 passed, 3 failed in 288.87 s including tree evaluation, order contracts,
+  host reads, B=8 and promotion tests. The same three tree-evaluation
+  comparisons failed on the base (2 passed, 3 failed in that file).
+- 29 passed in 240.71 s across sentence boundaries, live cognition binding
+  and STM roots. An earlier development run of the forward-train boundary
+  hit a missing change extension contract. It passed on the subsequent
+  broad run and on this focused run.
+- The monotonicity probe returned zero Pi4 and nonnegative Sigma4 decreases,
+  no negative coefficients or collapse across orders 0–2, zero reported
+  field Pi decreases and zero EM placement violations. The separate
+  unconstrained Sigma4 comparison recorded 1,006 decreases.
+
+### Separate CPU Inductor census
+
+An intermediate `MODEL_COMPILE=inductor TORCHINDUCTOR_COMPILE_THREADS=2
+TORCH_LOGS=recompiles` B=8 run used `--mode host_reads` immediately after
+one warmup brick. It included the cached mask, bounded tree and inverse
+changes and preceded the final grammar operand and swap masking changes.
+It reported 5,278 reads, including 3,270 compiler graph-rewriting scalar
+reads and 331 boolean reads in generated code. Warmup created 17 graphs
+(244.95 s compilation, 377.693 s brick). The census created another 10
+(255.92 s compilation, 414.827 s brick). Guards included dtype, gradient
+status and a prepared form extent changing from 0 to 64. The historical
+11,513-read census followed steady bricks, so these runs have different
+compilation exposure. Do not infer steady Inductor speed from this run.
+
+### Eager before and after
+
+| Batch | Reads before | Reads after | Difference per brick | Before sent/s | After sent/s | Difference sent/s |
+|---|---:|---:|---:|---:|---:|---:|
+| 4 | 5,613 | 457 | −5,156 (−91.86%) | 0.704305 | 0.704828 | +0.000523 |
+| 8 | 8,095 | 1,929 | −6,166 (−76.17%) | 0.556717 | 0.433171 | −0.123546 |
+
+The rates use the benchmark summary's steady seconds. B=4 took 11.358721
+and 11.350290 s for eight sentences. B=8 took 28.739904 and 36.936879 s
+for sixteen. The recorded workload draws were 1188 and 31521 at B=4,
+14246 and 13309 at B=8, in before/after order.
+
+At B=8 the original role layout, typing, reachability, round packet and
+inverse count contributed 5,373, 851, 556, 53 and 46 calls. None of those
+sites appeared in the updated top 50. Four query evidence sites now
+accounted for 924 reads (336 + 336 + 168 + 84). The B=8 cProfile brick
+recorded 7,058,265 Python calls before and 11,960,846 after, including
+3,303 and 9,536 linear calls. The measured read reduction did not
+translate into a B=8 speedup in this run.
+
+A steady-only B=8 repeat reversed the run order and used fresh draws.
+The updated checkout ran first (10136, 28.031232 s, 0.570792 sent/s)
+and the original base ran second (7117, 29.457470 s, 0.543156 sent/s).
+The delta changed sign to +0.027636 sent/s. These short trials establish
+no consistent B=8 throughput gain.
+
+The final staged-code rerun gave 266 passed and 2 failed in 84.49 s
+for the broad suite, and 78 passed and 5 failed in 46.87 s for the
+word suites. The same seven cases failed. No skips or xfails were added.

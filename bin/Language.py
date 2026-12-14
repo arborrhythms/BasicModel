@@ -7192,7 +7192,6 @@ class OperationSelectionLayer(nn.Module):
             self.symbol_out = nn.Linear(sym_rank, self.d_model, bias=False) if sym_rank < self.d_model else None
             self.state_proj = nn.Linear(STATE_WIRES, self.d_model, bias=False)
         nn.init.zeros_(self.state_proj.weight)
-        self._active_only_rules = None
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
@@ -7703,14 +7702,25 @@ class OperationSelectionLayer(nn.Module):
         positions = torch.arange(N, device=x.device)[None, :]
         live = positions < depth[:, None]
         x = torch.where(live[..., None], x, 0.)
-        binary = self._stacked_reduced(x, grammar_context, reference_data, operand_activations)
-        unary = self._stacked_applied(x, grammar_context, reference_data)
         binary_ops = (tuple(range(self.r_reduce)) if reference_data is None
                       else reference_data.get('binary_ops', tuple(range(self.r_reduce))))
         unary_ops = (tuple(range(self.r_apply)) if reference_data is None
                      else reference_data.get('unary_ops', tuple(range(self.r_apply))))
         bi = self.variant_rules(self._binary_rule_index, binary_ops)
         ui = self.variant_rules(self._unary_rule_index, unary_ops)
+        # A replayed rule sees only its own operand columns. Supply a
+        # neutral in-domain value to other implementations before they
+        # evaluate, even when an entire stream has no active rule.
+        if only_rule is not None and reference_data is not None:
+            requested, local_rule = (v.to(x.device) for v in only_rule)
+            def operands(key, kind, indices):
+                matches = (requested[:, None] == kind) & (local_rule[:, None] == indices.to(x.device)[None])
+                selected = active[:, None] & ((requested[:, None] == 0) | matches)
+                return torch.where(selected[:, None, :, None], reference_data[key], .5)
+            reference_data = dict(reference_data, left=operands('left', 1, bi),
+                                  right=operands('right', 1, bi), unary=operands('unary', 2, ui))
+        binary = self._stacked_reduced(x, grammar_context, reference_data, operand_activations)
+        unary = self._stacked_applied(x, grammar_context, reference_data)
         r_reduce, r_apply = len(binary_ops), len(unary_ops)
         swaps = self._pair_rewrite_rules.index_select(0, bi)
         rewrites = any(self.pair_rewrites[i] for i in binary_ops)
@@ -8059,16 +8069,12 @@ class OperationSelectionLayer(nn.Module):
         """Candidate operators consume their own resolved operands."""
         operations = (tuple(range(self.r_reduce)) if reference_data is None
                       else reference_data.get('binary_ops', tuple(range(self.r_reduce))))
-        active_only = None if torch.compiler.is_compiling() else getattr(self, '_active_only_rules', None)
-        active_bin = None if active_only is None else active_only[0]
-        if x.shape[1] < 2 or not operations or (active_bin is not None and not active_bin):
+        if x.shape[1] < 2 or not operations:
             return x.new_zeros(x.shape[0], max(0, x.shape[1] - 1), len(operations), x.shape[-1])
         if reference_data is not None and len(set(operations)) < len(operations):
             B, P, R, D = reference_data['left'].shape
             result = x.new_zeros(B, P, R, D)
             for local in dict.fromkeys(operations):
-                if active_bin is not None and local not in active_bin:
-                    continue
                 columns = self._variant_columns(operations, local, x.device)
                 count = len(columns)
                 implementation = getattr(self.ops[local], 'gl', self.ops[local])
@@ -8098,9 +8104,6 @@ class OperationSelectionLayer(nn.Module):
             return result
         result = []
         for i, local in enumerate(operations):
-            if active_bin is not None and local not in active_bin:
-                result.append(x.new_zeros(x.shape[0], x.shape[1] - 1, x.shape[-1]))
-                continue
             op = self.ops[local]
             left = x[:, :-1] if reference_data is None else reference_data['left'][:, :, i]
             right = x[:, 1:] if reference_data is None else reference_data['right'][:, :, i]
@@ -8159,17 +8162,13 @@ class OperationSelectionLayer(nn.Module):
         """[B, N, R_apply, D] each unary op applied to every position."""
         operations = (tuple(range(self.r_apply)) if reference_data is None
                       else reference_data.get('unary_ops', tuple(range(self.r_apply))))
-        active_only = None if torch.compiler.is_compiling() else getattr(self, '_active_only_rules', None)
-        active_un = None if active_only is None else active_only[1]
-        if not operations or (active_un is not None and not active_un):
+        if not operations:
             B, N, D = x.shape
             return x.new_zeros(B, N, len(operations), D)
         if reference_data is not None and len(set(operations)) < len(operations):
             B, N, R, D = reference_data['unary'].shape
             result = x.new_zeros(B,N,R,D)
             for local in dict.fromkeys(operations):
-                if active_un is not None and local not in active_un:
-                    continue
                 columns = self._variant_columns(operations, local, x.device)
                 implementation = getattr(self.unary_ops[local], 'gl', self.unary_ops[local])
                 if grammar_context is not None and getattr(implementation, 'case_head_role', 0):
@@ -8185,10 +8184,8 @@ class OperationSelectionLayer(nn.Module):
                 result = result.index_copy(2,columns,values.reshape(B,N,len(columns),D))
             return result
         per_op = [
-            (x.new_zeros(x.shape[0], x.shape[1], x.shape[-1])
-             if active_un is not None and local not in active_un
-             else self._apply_op(self.unary_ops[local], x if reference_data is None else reference_data['unary'][:, :, i],
-                                 grammar_context=grammar_context))
+            self._apply_op(self.unary_ops[local], x if reference_data is None else reference_data['unary'][:, :, i],
+                           grammar_context=grammar_context)
             for i, local in enumerate(operations)]
         return torch.stack(per_op, dim=2)
 
@@ -13168,9 +13165,10 @@ class LanguageSpace(nn.Module):
         # STMParse.apply), so that the reading replays it (ReadingIndex).
         from Memory import RELATION
         swapped = STMChunks.swap_node(chunks, choice.candidate)
-        if torch.compiler.is_compiling() or bool(((choice.kind == 3) & choice.applied).any()):
+        if any(self.language_layer.operation_layer.pair_rewrites):
             from TreeEvaluation import swapped_root_value
-            choice = choice._replace(swapped_value=swapped_root_value(self, original, swapped), swapped_node=swapped)
+            root = torch.where((choice.kind == 3) & choice.applied, swapped, -1)
+            choice = choice._replace(swapped_value=swapped_root_value(self, original, root), swapped_node=swapped)
         made = STMChunks.gather(chunks[STMChunks.HEADS], swapped.clamp_min(0)[:, None])[:, 0]
         made_column = torch.where((swapped >= 0) & (made[:, 0] == RELATION), (made[:, 1] - 1).div(2, rounding_mode='floor'), -1)
         choice = choice._replace(position=torch.where(choice.kind == 3, made_column, choice.position))

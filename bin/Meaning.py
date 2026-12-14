@@ -149,11 +149,13 @@ def _role_layout(payload, depth, layout, role_mask, concept_dim=None):
     else:
         if not torch.is_tensor(role_mask) and hasattr(role_mask, "__len__") and len(role_mask) == 3:
             host_flags = tuple(bool(x) for x in role_mask)
-        elif torch.is_tensor(role_mask) and role_mask.device.type == "cpu" and role_mask.shape == (3,):
-            host_flags = tuple(bool(x) for x in role_mask.tolist())
         elif torch.is_tensor(role_mask) and not torch.compiler.is_compiling():
             cached_flags = getattr(role_mask, "_role_mask_host", None)
             host_flags = cached_flags if isinstance(cached_flags, tuple) and len(cached_flags) == 3 else None
+            # Only read an uncached caller mask once. Carry flags on the
+            # owned clone so from_payload, replace and detach reuse them.
+            if host_flags is None and role_mask.device.type == "cpu" and role_mask.shape == (3,):
+                host_flags = tuple(bool(x) for x in role_mask.tolist())
         else:
             host_flags = None
         occupied = torch.as_tensor(role_mask, device=value.device, dtype=torch.bool).clone()

@@ -75,9 +75,9 @@ def object_identity(owner, reference):
         if location is None:
             return None
         meaning = store.meaning_of(location)
-        if int(meaning.role_mask.sum()) != 1:
+        if sum(meaning.role_mask_flags()) != 1:
             return None
-        reference = meaning.role_refs[int(meaning.role_mask.nonzero()[0])]
+        reference = meaning.role_refs[meaning.role_mask_flags().index(True)]
     return None
 
 

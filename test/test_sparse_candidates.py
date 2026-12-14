@@ -1,4 +1,4 @@
-"""Tests for read-only WordConceptPool and SparsePi4/SparseSigma4 candidate neurons."""
+"""Tests for read-only native form index and SparsePi4/SparseSigma4 candidate neurons."""
 import sys
 from pathlib import Path
 import torch
@@ -9,12 +9,12 @@ if str(ROOT / "bin") not in sys.path:
 
 
 def test_word_index_has_no_staged_candidate_symbols():
-    from WordConceptPool import WordConceptPool
-    pool = WordConceptPool(64)
-    assert set(pool.state_dict()) == {'words'}
+    from test_word_concept_pool import form_index
+    pool = form_index(64, device=torch.device('cpu'))
+    assert 'form_names' not in pool.state_dict()
     assert not hasattr(pool, 'initial_places')
     for _ in range(10):
-        words, seats = pool.read(torch.arange(64))
+        words, seats = pool.read_forms(torch.arange(64))
         assert words.eq(-1).all() and seats.eq(-1).all()
 
 

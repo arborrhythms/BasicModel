@@ -56,7 +56,6 @@ HELD = {
     'ScalarPercepts.py': 4,
     'StructureRead.py': 2,
     'SymbolCone.py': 2,
-    'WordConceptPool.py': 1,
 }
 
 

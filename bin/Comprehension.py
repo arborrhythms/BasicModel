@@ -20,8 +20,11 @@ def detached(value, memo=None):
     if torch.is_tensor(value):
         result = value.detach().clone()
     elif is_dataclass(value):
+        # ConceptualMeaning already clones its mask. Keep the cached host
+        # occupancy while detaching every graph-carrying field with the memo.
         result = replace(value, **{field.name: detached(getattr(value, field.name), memo)
-                                   for field in fields(value)})
+                                   for field in fields(value)
+                                   if not (isinstance(value, ConceptualMeaning) and field.name == 'role_mask')})
     elif isinstance(value, dict):
         result = {key: detached(item, memo) for key, item in value.items()}
     elif isinstance(value, (tuple, list)):
