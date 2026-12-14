@@ -219,7 +219,10 @@ def test_scattered_reading_does_not_allocate_a_class(run):
     # link to that predicate instead of relearning its already-known absence.
     weigh(cs, cs.concept_entries(felix, 0)[0], 0.)
     optimizer = torch.optim.Adam(store_parameters(store), lr=.03)
-    native, extents = binary_features(cs, torch.tensor([[49], [48], [65]]))
+    # Preserve the two distinct primitive readers installed by field_case.
+    # Re-adding both properties to row zero aliases the training examples.
+    readers = store.concept_rows(torch.tensor([100, 110])).tolist()
+    native, extents = binary_features(cs, torch.tensor([[49], [48], [65]]), property_rows=readers)
     dictionary = torch.rand(cs.nVectors, cs.nDim)  # no selected initialization
     target = torch.tensor([[1., 0.], [0., 1.], [0., 0.]])
     initial = None
@@ -234,7 +237,7 @@ def test_scattered_reading_does_not_allocate_a_class(run):
         optimizer.step()
         cs._model._training_step_count += 1
     assert initial > .1
-    native, extents = binary_features(cs, torch.tensor([[49, 49]]))
+    native, extents = binary_features(cs, torch.tensor([[49, 49]]), property_rows=readers)
     read = cs.cs_read_memberships(native, extents)
     field = cs.cs_forward_content(read)
     # The particular is read for, and not against: a pure reading.
@@ -243,7 +246,7 @@ def test_scattered_reading_does_not_allocate_a_class(run):
     before = cs._concept_allocator.next_id
     # The same learned property over separated particulars cannot become
     # pure by further fitting this definition: both supports remain witnessed.
-    native, extents = binary_features(cs, torch.tensor([[49, 65, 48]]))
+    native, extents = binary_features(cs, torch.tensor([[49, 65, 48]]), property_rows=readers)
     for step in range(33, 37):
         optimizer.zero_grad()
         read = cs.cs_read_memberships(native, extents)

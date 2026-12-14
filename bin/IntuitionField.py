@@ -50,20 +50,35 @@ def intuited(owner, observed):
     return signed_lanes(owner.intuit_map(observed.transpose(-1, -2)))
 
 
-def read(owner, *, row, work):
-    """Deposit the intuited field in the open basic field, marked as
-    intuition, and propagate; no operand."""
+def read(owner, *, row, work, operand=None):
+    """Predict from a selected premise, or the open observation for field reads."""
+    from Meaning import ConceptualMeaning
     from SentenceField import knowing, publish
-    from FieldProjection import close, inventory
+    from FieldProjection import close, inventory, parts
     from Understanding import ConceptualField
     work.require('field')
     model = getattr(owner, '_model', None)
     if model is None:
         return
-    if not getattr(owner, '_concept_prediction_open', False):
+    opened = getattr(owner, '_concept_prediction_open', False)
+    if operand is None and not opened:
         return
     width = owner._order_caps()[0]
-    prediction = intuited(owner, owner._observed_knowing[row:row + 1, :width].detach())
+    if operand is None:
+        premise = owner._observed_knowing[row:row + 1, :width]
+    else:
+        points = [operand]
+        if isinstance(operand, ConceptualMeaning):
+            points = [ref[1] if ref and ref[0] == 'sym' else value
+                      for value, ref, active in zip(operand.roles, operand.role_refs, operand.role_mask)
+                      if active]
+        if not points:
+            return
+        premise = torch.stack([observed(owner, parts(owner, point))[0][:, :width]
+                               for point in points]).amax(0)
+    prediction = intuited(owner, premise.detach())
+    if not opened:
+        return prediction
     model._intuited = dict(model.__dict__.get('_intuited') or {})
     model._intuited[row] = prediction
     field = knowing(model)
@@ -93,6 +108,7 @@ def read(owner, *, row, work):
     # Closure writes only the active stream; another stream's field is held.
     evidence[:,row:row+1] = close(owner, rows, evidence[:,row:row+1].clone())
     publish(model, ConceptualField(ids, evidence, field.where, field.when, field.percepts))
+    return prediction
 
 
 def complete(model, present, registry):

@@ -45,7 +45,7 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor)
 
-- GPU/MPS Inductor `bf16` fullgraph gates (`B=8`, `conflicts=0`, `0` OOM, `sent/s` tracking), Sleep/WikiOracle trust-set consolidation integration, and `Teacher`/`Assessment` end-to-end training runs on MPS.
+- GPU/MPS Inductor `bf16` fullgraph gates (`B=8`, `conflicts=0`, `0` OOM, `sent/s` tracking), Sleep/WikiOracle trust-set consolidation verification on MPS, and `Teacher`/`Assessment` end-to-end training runs on MPS.
 
 ## Open issues
 
@@ -53,8 +53,8 @@ Defects not yet closed on `main` (remove each line when its regression passes on
 
 - **Mental age ceiling at `0.70` / voluntary `act()` echo & reciprocal naming open:** Voluntary `act()` emission (`age 1.00`) and word↔intensity reciprocal naming (`age 1.50`) remain below threshold (`probe_word_object.py` Order-0 matched vs. unmatched `0.7745 vs. 0.7774` normalized).
 - **MPS `B=8` `bf16` Inductor `LookForecast` checkpoint & `refine_over_collected` reset errors (`9f9e496fd3` / `b9ec2c6d30`):** Under `B>4`, checkpointed `reverse(owner, focused, bank_rows)` in `LookForecast.py` raises `CheckpointError`; at `B=4`, `bench_sentence_speed.py` cleared all 6 bricks (`1.796 sent/s` steady `graphs=0`, `0` OOM, `conflicts=0`) and hit `ValueError: the observed field must match the requested field` in `dispatch_per_row_reset -> _commit_autobind_from_stash -> refine_over_collected -> _reverse_presence`.
-- **In-place autograd & `while_loop` aliasing:** `test/test_sentence_path.py` (`GradientProjection.py` / `similarity_codebook.lookup_rows`) and `test/test_peer_pipeline.py::test_functional_stm_state_is_fullgraph_while_loop_safe` (`STMChunks.deposit`).
-- **Lattice/thought gaps:** `exist`/`part`/`is-a`/`has-a` in thought lack LTM/taxonomy reads; `intuit` ignores its operand; `Residual into Attention` (`Attends._choose_round` open-field input); legacy `.forward` grammar cleanup in `data/model.xml` / `XOR_grammar.xml` / `MM_*.xml`.
+- **Arithmetic isolation** — Both slow `test_numeric_and_renamed_sentence_paths_keep_oracles_out` cases encounter an absent sentence state on CPU at `f91e47f95a`. See the [baseline comparison](doc/plans/2026-12-13-item1-residual-closure.md).
+- **Grammar cleanup** — legacy `.forward` grammar cleanup in `data/model.xml` / `XOR_grammar.xml` / `MM_*.xml`.
 - **Historical full-sweep CPU baseline:** `8,270 passed, 2 failed` at `e541a15dc1` ([Testing](doc/Testing.md#item-11-full-checkout-cpu-sweeps)); fresh full CPU sweep pending after latest `b9ec2c6d30` fixes.
 
 ## Countdown to the full training session
@@ -105,7 +105,7 @@ Standing rules:
 
 ### Active Items
 
-- **1.1. Synthetic multimodal math corpus & `Teacher()`/`Assessment()` (`0.70 → 2.00`):** Build staged curriculum from single words / intensities / pixels to sentences with delimiters ([brief](doc/plans/2026-11-28-item1-1-math-corpus.md), [age-chart.json](data/lessons/age-chart.json)); close voluntary `act()` echo (`age 1.00`), reciprocal naming (`age 1.50`), and parthood discovery ([Teacher.py](bin/Teacher.py), [Assessment.py](bin/Assessment.py), [SyntheticMath.py](bin/SyntheticMath.py)); integrate Sleep/trust consolidation and luminous conceptual space.
+- **1.1. Synthetic multimodal math corpus & `Teacher()`/`Assessment()` (`0.70 → 2.00`):** Build staged curriculum from single words / intensities / pixels to sentences with delimiters ([brief](doc/plans/2026-11-28-item1-1-math-corpus.md), [age-chart.json](data/lessons/age-chart.json)); close voluntary `act()` echo (`age 1.00`), reciprocal naming (`age 1.50`), and parthood discovery ([Teacher.py](bin/Teacher.py), [Assessment.py](bin/Assessment.py), [SyntheticMath.py](bin/SyntheticMath.py)). See the [CPU consolidation and luminosity checks](doc/plans/2026-12-13-item1-residual-closure.md).
 - **1.0. Compiler, Speed & Concurrent Roots (target `≥ 10 sent/s` MPS `B=8` `bf16`):**
   - **Eliminate Inductor recompiles (`graphs → 0` after warmup) & optimize hot paths:** Replace dynamic-shape guards causing 93% compile overhead in `B=4`; make MTM promotion/demotion/conditionals explicit tensor operations; eliminate graph walks via monotonic `[0, 1]^d` codebook mereology (`CodeMereology`) + Option A `cross_order_codes`.
   - **STM as an array of roots & parallel tree execution in cognition:** Run verbal & recalled LTM subtrees concurrently (`concurrent=True` in [RootExecution.py](bin/RootExecution.py), [recalled trees spec](doc/plans/2026-12-12-item10-recalled-trees.md)) with serial parity and retire `STMChunks.STACK`.

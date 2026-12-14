@@ -160,6 +160,10 @@ class CognitiveState(NamedTuple):
             rows = activity[..., None] * (state[:, None] if state.ndim == 2 else state)
         return self._lit(rows)
 
+    def for_attention(self):
+        """Hide the opening residual while retaining occurrence seats for Look."""
+        return self.with_opened(torch.zeros_like(self.opened[:, :self.effective_base]))
+
     def with_opened(self, opened: torch.Tensor) -> "CognitiveState":
         """The state with the base rows of the opening replaced."""
         base = self.effective_base

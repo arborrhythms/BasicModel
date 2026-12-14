@@ -34,7 +34,7 @@ def reverse_bind(result, leaves):
     return leaves[list(indices)]
 
 
-def part(context, arguments):
+def part(context, arguments, *, reverse=False):
     from Queries import _vector
     from Layers import Ops
     from ValueOps import visualize_part
@@ -43,12 +43,45 @@ def part(context, arguments):
     support = float(Ops.part(left, right, scalar=True))
     res = pair(residual, support, result_kind='concept', evidence_kind='meronymy')
     res['visualization'] = visualize_part(left.detach(), right.detach())
+    refs = dict(context.operand_references)
+    a, b = refs.get('argin1'), refs.get('argin2')
+    if reverse:
+        a, b = b, a
+    if a and b and a[0] in ('sym', 'ltm') and b[0] in ('sym', 'ltm'):
+        read = getattr(context.ltm, 'relation_evidence', None)
+        if read is not None:
+            found = read('part', a, b, max_records=context.max_records, work=context.work)
+            incomplete = found.get('incomplete', ())
+            if found['support_true'] or found['support_false'] or (incomplete and 'unavailable_ltm' not in incomplete):
+                return dict(found, value=res['value'], result_kind='concept', evidence_kind='meronymy',
+                            visualization=res['visualization'])
+        taxonomy = getattr(context.taxonomy, 'evidence', None)
+        if taxonomy is not None and a[0] == b[0] == 'sym':
+            found = taxonomy(a, b, max_nodes=context.max_nodes, max_records=context.max_records,
+                max_steps=context.max_steps, max_expansions=context.max_expansions, work=context.work)
+            if found.get('incomplete'):
+                # A bounded search without witnesses leaves the direct
+                # geometric reading available, marked as incomplete.
+                res['incomplete'] = found['incomplete']
+            if found['support_true'] or found['support_false']:
+                paths = (*found.get('path', ()), *found.get('against_path', ()))
+                # A taxonomy path bounds graded containment. Even a
+                # certain edge need not cover the entire operand. An
+                # explicit counter-witness retains its independent lane.
+                return dict(found, support_true=min(support, found['support_true']),
+                            witnesses=tuple(edge.owner for edge in paths),
+                            value=res['value'], result_kind='concept', evidence_kind='taxonomy',
+                            visualization=res['visualization'])
+    coverage = getattr(context.conceptual_space, 'containment', None)
+    lanes = None if coverage is None else coverage(left, right)
+    if lanes is not None:
+        res['support_true'], res['support_false'] = lanes
     return res
 
 
 def has_a(context, arguments):
     # Surface order is whole, member. The evidence face reads member, whole.
-    return part(context, {'argin1': arguments['argin2'], 'argin2': arguments['argin1']})
+    return part(context, {'argin1': arguments['argin2'], 'argin2': arguments['argin1']}, reverse=True)
 
 
 def is_part(context, arguments):
@@ -115,8 +148,13 @@ def infer(context, arguments):
 
 
 def intuit(context, arguments):
-    context.conceptual_space.intuition(row=context.row, work=context.work)
-    return pair(None, knowing_written=True, learned_field=True, evidence_kind='intuition')
+    ref = dict(context.operand_references).get('argin1')
+    operand = ref[1] if ref and ref[0] == 'sym' else arguments['argin1']
+    result, written = context.conceptual_space.intuition(operand, row=context.row, work=context.work)
+    if result is None:
+        return pair(None, knowing_written=False, learned_field=False, evidence_kind='intuition')
+    positive, negative = result.detach().reshape(-1, 2).amax(0).tolist()
+    return pair(None, positive, negative, knowing_written=written, learned_field=True, evidence_kind='intuition')
 
 
 def is_true(context, arguments):
@@ -132,6 +170,22 @@ def is_true(context, arguments):
 def exist(context, arguments):
     from Queries import _vector
     value = _vector(context, arguments['argin1'])
+    reference = dict(context.operand_references).get('argin1')
+    if reference and reference[0] == 'ltm' and hasattr(context.ltm, 'end_evidence'):
+        found = context.ltm.end_evidence(reference, max_records=context.max_records, work=context.work)
+        return dict(found, value=value.detach(), result_kind='concept', evidence_kind='existence')
+    if hasattr(context.ltm, 'existence_evidence'):
+        from Meaning import ConceptualMeaning
+        if reference and reference[0] == 'sym':
+            from Extension import ConceptSet, Node
+            ids = value.new_tensor([reference[1]], dtype=torch.long)
+            node = Node(ConceptSet(ids, value.new_tensor([[1., 0.]])))
+            description = ConceptualMeaning.from_description(
+                value, extension=(node,), role_refs=(reference, None, None))
+        else:
+            description = ConceptualMeaning.from_description(value)
+        found = context.ltm.existence_evidence(description, max_records=context.max_records, work=context.work)
+        return dict(found, value=value.detach(), result_kind='concept', evidence_kind='existence')
     extent = context.conceptual_space.extent(value)
     return dict(extent, result_kind='concept', evidence_kind='conceptual-presence', witnesses=())
 

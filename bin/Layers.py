@@ -7820,7 +7820,11 @@ class SelectedSigma(Layer):
         elif float(self.value[place]) < 0:
             raise ValueError('the products at that place exceed the weight: it cannot be written at or above zero')
         if self.four_routes is not None:
-            self.four_routes.data[place, 0, 0] = self.value.data[place]
+            # set_w writes one signed coefficient. An explicit twin
+            # exchanges the evidence lanes in the independent route table.
+            weight = self.value.detach()[place]
+            lanes = torch.eye(2, device=weight.device, dtype=weight.dtype) * weight
+            self.four_routes[place].copy_(torch.where(self.place_negated[place], lanes.flip(-1), lanes))
         after = self._scales(self._factors(True), False)
         moved = (after != scales) & (after != 0)
         moved[place] = False

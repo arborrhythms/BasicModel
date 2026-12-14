@@ -52,11 +52,11 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `act` | A and S2. Map live symbols (`CognitiveState`) via `MotorNetwork` into a `MotorCortex` brush stroke accumulating until close; in thought, record an emission. | [test_act_reads_live_symbols_without_popping_stm](../test/test_item14_tree_operators.py) |
 | `done` | A. End the operator loop for the current sentence. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
 | `recall` | S2. Recall the best match for the top of STM. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
-| `exist` | S2. The evidence the description itself carries. | [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py) |
-| `is-a`, `has-a` | S2. Graded containment; written as a Π or a Σ relation. | [test_directed_definition_keeps_one_edge_for_sleep](../test/test_item18_operators_a.py) |
+| `exist` | S2. Signed occurrence evidence or the strongest trusted matches to the requested extension on each lane. | [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py) |
+| `is-a`, `has-a` | S2. The same signed relation read as thought `part`, with member first for `is-a` and whole first for `has-a`. | [test_directed_definition_keeps_one_edge_for_sleep](../test/test_item18_operators_a.py) |
 | `define` | S2. Equality of the two codes; both directions written. | [test_74_define_writes_two_parts_and_counts_their_witnesses](../test/test_item18_operators_a.py) |
 | `infer`, `inferBackward` | S2. A rule applied to a premise; a rule's antecedent sought as a subgoal. | [test_backward_writes_unknown_question_then_forward_uses_filled_premise](../test/test_thought_infer.py) |
-| `intuit` | S2. The learned intuition deposits into the knowing field. | [test_intuit_deposits_its_intuited_basic_block_then_closes](../test/test_item18_shared_expectation.py) |
+| `intuit` | S2. The premise selects the basic concepts for the learned map. Both predicted lanes are returned and an open knowing field receives the prediction. | [test_intuit_deposits_its_intuited_basic_block_then_closes](../test/test_item18_shared_expectation.py) |
 | `boundary` | S2 and percept cover. The least whole holding both with no third part between. | [test_boundary_thought_finds_contiguous_whole_and_rejects_intruder](../test/test_item125_state_and_personalities.py) |
 | `synthesize` | Percept cover. Two parts added; analysis recovers them. | [test_synthesis_analysis_recomposes_the_percept](../test/test_operator_catalogue.py) |
 
@@ -65,9 +65,8 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 1. **`swap` has no generate operator.** Generate drops rules that keep their pair.
 2. **Control declarations:** `parts` and `wholes` dispatch through `LanguageSpace`; the sixteen delimiters share one learned mixture without distinct per-delimiter effects.
 3. **`PartSpace` rules** (`boundary`) are parsed without a dedicated layer.
-4. **`exist` reads the operand's lanes directly** rather than querying LTM; `part`, `is-a`, and `has-a` in thought return only positive evidence without LTM/taxonomy reads; `intuit` ignores its operand and returns `(0, 0)`.
-5. **Unpenalized / silent no-ops:** `visualize`, `parts`, `wholes`, and `cognize` carry no precondition failure charge; `act` pops even when no stroke is painted; `look`/`visualize` overwrite an unenqueued unit silently; `apply` removes its STM root while its field contribution clears on the next `look`.
-6. **Overloaded names / semantics:** `act` names the loop op, thought op, and generate terminal; `boundary` names the percept rule, least-whole thought, `Ops` asymmetry score, and legacy controller hook; `non` clears both lanes on the tree vs. clearing all roles in thought; `infer` vs. `inferBackward` differ only in operand permutation; arithmetic subtraction/division clip or zero rather than commuting.
+4. **Unpenalized / silent no-ops:** `visualize`, `parts`, `wholes`, and `cognize` carry no precondition failure charge; `act` pops even when no stroke is painted; `look`/`visualize` overwrite an unenqueued unit silently; `apply` removes its STM root while its field contribution clears on the next `look`.
+5. **Overloaded names / semantics:** `act` names the loop op, thought op, and generate terminal; `boundary` names the percept rule, least-whole thought, `Ops` asymmetry score, and legacy controller hook; `non` clears both lanes on the tree vs. clearing all roles in thought; `infer` vs. `inferBackward` differ only in operand permutation; arithmetic subtraction/division clip or zero rather than commuting.
 
 ## Retired from the complete grammar
 

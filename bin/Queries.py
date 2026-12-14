@@ -715,6 +715,18 @@ class ThoughtConceptualCapability:
             form = min(width, int(TheXMLConfig.space('PartSpace', 'nDim')))
         object.__setattr__(self, '_ThoughtConceptualCapability__form_width', form)
 
+    def containment(self, left, right):
+        """Coverage and explicit opposition on the same structural basis."""
+        from CodeMereology import degree
+        start = object.__getattribute__(self, '_ThoughtConceptualCapability__form_width')
+        if start == self.width:
+            return None
+        member, _ = left[start:].chunk(2)
+        support, against = right[start:].chunk(2)
+        if not bool(member.any()):
+            return None
+        return float(degree(member, support)), float(degree(member, against))
+
     def extent(self, value):
         """Independent lane magnitudes; form directions carry no negative pole."""
         form = object.__getattribute__(self, '_ThoughtConceptualCapability__form_width')
@@ -782,10 +794,11 @@ class ThoughtConceptualCapability:
     def quantize(self, *args, **kwargs):
         raise ValueError('quantize thought is retired; all-concept symbolization is future work')
 
-    def intuition(self, *, row, work):
+    def intuition(self, operand, *, row, work):
         from IntuitionField import read
-        return read(object.__getattribute__(self, '_ThoughtConceptualCapability__space'),
-                    row=row, work=work)
+        owner = object.__getattribute__(self, '_ThoughtConceptualCapability__space')
+        prediction = read(owner, row=row, work=work, operand=operand)
+        return prediction, bool(getattr(owner, '_concept_prediction_open', False))
 
     def implication(self, meaning, frames, *, row, work, premise):
         from Intuition import execute
@@ -1809,15 +1822,17 @@ _thought_executors = (
         relation_directions=((0, 2), (2, 0)),
         method_grants=(('conceptual_space', ('payload', 'equal')),)),
     *(ThoughtExecutorDescriptor(name, 'directed-definition', ('concept', 'concept'), Mind.SERIAL,
-        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.BUDGET), (Mind.SERIAL,),
+        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.LTM, Mind.TAXONOMY, Mind.BUDGET), (Mind.SERIAL,),
         'containment', _has_a if name == 'has-a' else _conceptual_part, evidence_pair=True, predicate_name='operation:' + name,
-        relation_directions=((0, 2),), method_grants=(('conceptual_space', ('payload',)),))
+        relation_directions=((0, 2),), method_grants=(('conceptual_space', ('payload', 'containment')),
+                       ('ltm', ('relation_evidence',)), ('taxonomy', ('evidence',))))
       for name in ('is-a', 'has-a')),
     ThoughtExecutorDescriptor('part', 'conceptual-containment', ('concept', 'concept'), Mind.SERIAL,
-        (Mind.KNOWING, Mind.SYMBOLIC, Mind.SERIAL, Mind.MERONYMY, Mind.BUDGET),
+        (Mind.KNOWING, Mind.SYMBOLIC, Mind.SERIAL, Mind.MERONYMY, Mind.LTM, Mind.TAXONOMY, Mind.BUDGET),
         (Mind.SERIAL, Mind.SYMBOLIC, Mind.KNOWING), 'meronymy', _conceptual_part,
         evidence_pair=True, predicate_name='part', relation_directions=((0, 2),),
-        method_grants=(('conceptual_space', ('payload',)),)),
+        method_grants=(('conceptual_space', ('payload', 'containment')),
+                       ('ltm', ('relation_evidence',)), ('taxonomy', ('evidence',)))),
     ThoughtExecutorDescriptor('isPart', 'conceptual-taxonomy', ('reference', 'reference'), Mind.SERIAL,
         (Mind.KNOWING, Mind.SYMBOLIC, Mind.SERIAL, Mind.TAXONOMY, Mind.LTM, Mind.BUDGET), (Mind.SERIAL,),
         'taxonomy', _symbolic_part, evidence_pair=True, open_operands=True,
@@ -1861,8 +1876,9 @@ _thought_executors = (
         (Mind.SERIAL, Mind.LTM, Mind.BUDGET), (Mind.SERIAL,), 'truth', _is_true, evidence_pair=True,
         method_grants=(('ltm', ('end_evidence', 'truth_evidence', 'resolve_description')),)),
     ThoughtExecutorDescriptor('exist', 'conceptual-presence', ('concept',), Mind.SERIAL,
-        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.BUDGET), (Mind.SERIAL,), 'presence', _exist,
-        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'extent', 'negate')),)),
+        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.LTM, Mind.BUDGET), (Mind.SERIAL,), 'presence', _exist,
+        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'extent', 'negate')),
+                        ('ltm', ('existence_evidence', 'end_evidence')))),
     ThoughtExecutorDescriptor('recall', 'conceptual-lookup', ('description',), Mind.SERIAL,
         (Mind.SERIAL, Mind.LTM, Mind.PRIMING, Mind.BUDGET), (Mind.SERIAL,), 'retrieval', _recall,
         evidence_pair=True, content_kind='set', effect_kind='recall', method_grants=(('ltm', ('recall', 'resolve_description')),)),
@@ -1893,9 +1909,9 @@ def _descriptor_context(context, descriptor):
     fallback = {'conceptual_space': set(), 'ltm': set(), 'taxonomy': set()}
     methods = {
         Mind.SERIAL: ('ltm', ('recall', 'resolve_held_description')),
-        Mind.LTM: ('ltm', ('retrieve', 'resolve_description', 'best_match', 'end_evidence', 'truth_evidence', 'relation_evidence', 'premise_evidence', 'bind_reference', 'implication_rules')),
+        Mind.LTM: ('ltm', ('existence_evidence', 'retrieve', 'resolve_description', 'best_match', 'end_evidence', 'truth_evidence', 'relation_evidence', 'premise_evidence', 'bind_reference', 'implication_rules')),
         Mind.EXPECTATION: ('ltm', ('expectation',)),
-        Mind.KNOWING: ('conceptual_space', ('payload', 'equal', 'extent', 'negate', 'order', 'intuition', 'implication', 'intuition_selection', 'boundary_whole', 'raw_space')),
+        Mind.KNOWING: ('conceptual_space', ('containment', 'payload', 'equal', 'extent', 'negate', 'order', 'intuition', 'implication', 'intuition_selection', 'boundary_whole', 'raw_space')),
         Mind.SYMBOLIC: ('conceptual_space', ('payload', 'equal', 'extent', 'negate', 'order', 'boundary_whole', 'raw_space')),
         Mind.TAXONOMY: ('taxonomy', ('evidence', 'neighbors')),
     }
