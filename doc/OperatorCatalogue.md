@@ -60,44 +60,14 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `boundary` | S2 and percept cover. The least whole holding both with no third part between. | [test_boundary_thought_finds_contiguous_whole_and_rejects_intruder](../test/test_item125_state_and_personalities.py) |
 | `synthesize` | Percept cover. Two parts added; analysis recovers them. | [test_synthesis_analysis_recomposes_the_percept](../test/test_operator_catalogue.py) |
 
-## Review: where the code and the grammar disagree
+## Review: active code vs. grammar gaps
 
-Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff` (the shared attention encoding, the `close` alias) touch none of these. Each is a place where [The Model Loop](ModelLoop.md) could not follow the grammar file.
-
-**Declared and not run**
-
-1. **Resolved (2026-12-10).** The compose grammar declares `not` as a unary STM field operation. Its menu entry follows the existing unary rules.
-2. **`swap` has no generate operator.** The generate catalogue drops rules that keep their pair.
-3. **Control declarations** are checked against the loop inventory. Both `parts` and `wholes` are graph controls under `compose`. The runtime still fixes their dispatch in `LanguageSpace`.
-4. **The Delimiters are not choices** and take no round, though they are listed as loop controls. All sixteen are one learned mixture; none has an effect of its own.
-5. **Resolved (2026-12-10):** `intersection` and `union` on graph activations (`CognitiveState`) moved to canonical loop controls in [complete.grammar](../data/complete.grammar) alongside `extend` and `intend`, while idea-level lattice rules on intensions use `conjunction` and `disjunction`.
-6. **The `PartSpace` rules are parsed and read by nothing**; `boundary` there has no layer.
-
-**Does something other than what is declared**
-
-7. **Resolved (2026-12-10).** Both evidence scoring and consolidation read *bicycle has wheel* as wheel-in-bicycle.
-8. **`exist` reads no memory.** The grammar says it looks up evidence in LTM. It returns the size of the description's own lanes. An LTM reader for existence is written and granted to no thought.
-9. **`part`, `is-a` and `has-a` in thought never give evidence against**, and read neither LTM nor the taxonomy. The reader of stored part rows belongs to the retired `isPart`.
-10. **Root transposition (2026-12-10).** The execution and legality checks both look for a binary root on the STM vine. The chosen root exchanges its children and recomputes its value when its operator has a child-only kernel. Context-dependent values follow the same retained-value convention as tree evaluation.
-11. **`whole` is the converse of `part` only in flat mode.** Laid out, both are headed by I1 with separate learned maps, and `permutation` reaches neither compose nor generate.
-12. **The eight mereological relations are one operation on the tree** (the mean). `stm="field"` only admits them to the menu; no layer reads a field because of it.
-13. **`intuit` ignores its operand**, and reports an evidence pair that is always (0, 0).
-14. **`non` differs by face**: on the tree it keeps the form; in thought it clears every role.
-15. **`inferBackward` is told apart from `infer` only by having a permutation**; both receive premise and rule in the same places.
-
-**Says nothing when it does nothing**
-
-16. `visualize`, `parts`, `wholes` and `cognize` have no precondition and no cost: a chooser can spend the whole budget on them unpenalised.
-17. `act` removes the root even when nothing is painted (no column left, or the way back lights nothing; under a captured loop, an entry held only by value).
-18. `look` and `visualize` overwrite a unit that was not enqueued; the word stays unread and nothing reports it.
-19. `apply` removes its entry for good, while what it added to the field lasts only until the next look for that sentence replaces the field.
-
-**Naming**
-
-20. `act` is one name for three things with one running flag: the loop's operator, a thought, and the generate walk's terminal.
-21. *Boundary* is the percept-cover rule, the least-whole thought, an asymmetry measure in `Ops`, and a dispatch point in the legacy thought controller. The loop permits thought as soon as its operands are available.
-22. Subtraction clips at zero and division by zero gives zero, so neither is invertible there; the arithmetic layers' shared docstring calls them commutative.
-23. The grammar's header says a structural rule "also supplies one checked thought operator"; its thought list, and the code, say a structural declaration never authorizes thought.
+1. **`swap` has no generate operator.** Generate drops rules that keep their pair.
+2. **Control declarations:** `parts` and `wholes` dispatch through `LanguageSpace`; the sixteen delimiters share one learned mixture without distinct per-delimiter effects.
+3. **`PartSpace` rules** (`boundary`) are parsed without a dedicated layer.
+4. **`exist` reads the operand's lanes directly** rather than querying LTM; `part`, `is-a`, and `has-a` in thought return only positive evidence without LTM/taxonomy reads; `intuit` ignores its operand and returns `(0, 0)`.
+5. **Unpenalized / silent no-ops:** `visualize`, `parts`, `wholes`, and `cognize` carry no precondition failure charge; `act` pops even when no stroke is painted; `look`/`visualize` overwrite an unenqueued unit silently; `apply` removes its STM root while its field contribution clears on the next `look`.
+6. **Overloaded names / semantics:** `act` names the loop op, thought op, and generate terminal; `boundary` names the percept rule, least-whole thought, `Ops` asymmetry score, and legacy controller hook; `non` clears both lanes on the tree vs. clearing all roles in thought; `infer` vs. `inferBackward` differ only in operand permutation; arithmetic subtraction/division clip or zero rather than commuting.
 
 ## Retired from the complete grammar
 

@@ -5,7 +5,7 @@ A round of the sentence loop runs three networks. Attention chooses the round's 
 | Network | Class | Reads | Gives |
 | --- | --- | --- | --- |
 | Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` and its own percepts `[B, own]` |
-| `look` | [LookNetwork](../bin/LookNetwork.py) | the shared encoding, on whose proprioceptive rows the place of its own last look lies | the request `[V + 2*WHERE_WIRES + WHEN_WIRES, B, 2]` |
+| `look` | [LookNetwork](../bin/LookNetwork.py) | the shared encoding (last look's place via proprioception) and percept rows | two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` → concept request `[V, B, 2]` |
 | `act` | [MotorNetwork](../bin/MotorCortex.py) | the shared encoding, on whose proprioceptive rows the place of its own last stroke lies, and the symbols of the cognitive state, which it weighs | concept activations `[B, V, 2]` and the stroke's `.where` |
 
 ## The shared encoding
@@ -59,11 +59,10 @@ percepts = sigmoid(write · h + write_bias)
 
 ## `look`
 
-`look` is the request network, owned by the operator. `LookNetwork.look(encoded, rows)` runs its own first layer over the shared encoding, then the request layers: `ask` and `ask_against` (the sought and avoided lanes over concepts, a sigmoid of normalized codebook inner products), and `where`, `where_end` and `when` (the place).
+`LookNetwork` owns the `look` query. It projects the shared encoding (`first`, `tail_proj`, `proprio_proj`, `percept_proj`, and optional `stm_proj`) into `requestReadWidth` ReLU units, masking inactive streams to zero (`rows`). Only `look` reads `encoded.percepts`; its last look's `.where` and `.when` arrive on proprioception (`where`, `now`), and all four secondary projections start at zero.
 
-The request is formed only for the rows that chose `look` or a fragment operator (`rows`). The units and the request of every other row are zero, and nothing those rows hold reaches the request.
-
-`look` alone reads the percept rows of the state (`percept_proj`). The place of its own last look and the present reach it on proprioception's `where` and `now` rows. Its projections of the tail, the proprioceptive rows, the percept rows and STM start at zero.
+- **Intension-only query (no spatial/temporal bypass heads):** `ask` and `ask_against` emit one two-lane intension `[B, concept_dim, 2]` in `ConceptualSpace`. No separate `where`, `where_end`, or `when` heads exist.
+- **Cognition inversion:** Normalized codebook inner products plus `ask_bias` / `ask_against_bias` produce the concept request `[V, B, 2]`, while `Salience.event_band_asked` and `Salience.reverse_lanes` invert that two-lane intension downward through cognition to illuminate `.what`, `.where`, `.when`, and `.state` (`(sought, avoided)`).
 
 ## `act`
 

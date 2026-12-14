@@ -105,39 +105,19 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
 
 ### `look` and `act`
 
-- **`look`** — Reads the shared encoding; the place of its own last look reaches it on proprioception's rows. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for sentences for which attention chose `look` or a fragment.
-- **`act`** — Reads the shared encoding, where the place of its own last stroke lies on proprioception's rows, and weighs the symbols of the cognitive state. Gives the stroke's concepts and its `.where`.
-
-Attention evaluates its hidden layer once per round. Canvas fill and the
-last stroke's location reach it through proprioception. The same hidden
-state supplies both operator scores and Attention's own percepts.
-
-One or two Sigma-Pi layers in `act` form a concept query and a displacement.
-The query weighs live symbols. Each stroke goes onto the motor canvas,
-which the model dispatches to the modalities at the end of the round.
-Reading and speech learn through ordinary reconstruction, expectation and
-output costs. The chooser receives no target stroke count.
+- **`look`** — Reads the shared encoding (last look's place via proprioception) and emits only the two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` over conceptual space (no separate `.where`/`.when` heads), which `Salience` inverts through cognition to illuminate `.what`, `.where`, `.when`, and `.state`. Formed only for streams choosing `look` or a fragment.
+- **`act`** — Reads the shared encoding (last stroke's place via proprioception) and weighs live symbols of the cognitive state via one or two Sigma-Pi layers to write strokes onto motor cortex, dispatched at close.
 
 ## State
 
 `.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept meets the observer, that is at `look`. `look` attends to `.state` as it does to `.where` and `.when`.
 
-- **Presence** — An unsigned scalar on the percept, on the way up and on the way back. A percept is never negative.
-- **Sign** — Belongs to the edge. One presence counts for a concept that reads it by a positive weight and against a concept that reads it by a negative one.
-- **`.state`** — A pair in 0..1 that attention writes on a percept: how open the look is to its counting for, and how open to its counting against.
-  - `[0, 0]` — not looked at.
-  - `[1, 0]` — open only to its counting for.
-  - `[0, 1]` — open only to its counting against.
-  - `[1, 1]` — open to how it is.
-- **Request** — `look` gives two learned lanes on every concept: openness to evidence for it, and to evidence against it.
-- **The way back** — Salience is the inverse of the way up, also called imagination or visualization: each lane of the request goes down by the Sigmas' own inverse, and each percept row gives every occurrence it reads its value times its read of that occurrence. Each lane goes down alone, and a percept is as open on a lane as the request on that lane depends on it, whichever way: the sign of a weight is applied by the way up, which sends the percept's presence to a concept's for pile or against pile, not by the way back. An occurrence's value on a lane is the greatest over its rows. The two lanes are not netted.
-- **Filter** — The percept's presence reaches a concept's for pile capped by the first value (`min(s₀, x)`) and its against pile capped by the second (`min(s₁, x)`). Attention adds no evidence and reweighs none: it selects which percepts enter and, for each, which way of counting may pass.
-- **Admission** — A percept enters the sensory cortex by the mean of its two values, so evidence for and evidence against both count, each in proportion.
-- **Open attention** — The open round is the unfiltered case, `[1, 1]` everywhere, and a request of `1` on everything reproduces it. A focussed look is charged for failing to reconstruct the open-attention field, so a one-sided look is possible and costs something.
-- **Collapse** — `measure` applied to a concept's lanes. What the two share is cancelled, and the remainder is certainty. Focus builds certainty by choosing which evidence to admit; the open round is the reference that shows what was left out.
-- **Memory** — `remember` neither writes `.state` nor strips it. The pair is written on the percept at `look`, passes into the concepts with everything else, and is transformed as the concepts combine. `remember` stores the idea as it stands.
-- **One `.state`** — There is no label that names a reading. Two readings differ in `.state` only where they were reached by different looks.
-- **`architecture.openStateAttention`** — On by default. Off, every percept is read at `[1, 1]`; the pairs are still written.
+- **Presence** — Unsigned scalar on each percept, both bottom-up and top-down.
+- **Two-channel non-negative Σ (`collapseEveryOrder=no`)** — Strictly non-negative `(w⁺, w⁻)` weights route presence into separate `for` and `against` piles (`F_C = tanh(w⁺·f + w⁻·a)`, `A_C = tanh(w⁺·a + w⁻·f)`); there are zero negative weights and zero `for - against` collapse between orders.
+- **`.state`** — `(sought, avoided)` pair in `0..1` written at `look`: `[0, 0]` (unattended), `[1, 0]` (for only), `[0, 1]` (against only), `[1, 1]` (open).
+- **The way back** — `look` emits `(ask, ask_against)` intensions mapped to `[V, B, 2]` concept demands and inverted per lane through Σ's contractive lane-swap transpose (`w⁺ᵀ` keeps lane, `w⁻ᵀ` swaps lanes) onto percepts and `.where`/`.when` event bands (`Salience.event_band_asked`), never netted.
+- **Filter & Admission** — Percept presence enters `for`/`against` capped by `(min(s₀, x), min(s₁, x))`; admission to sensory cortex uses the unclamped mean `0.5 * (s₀ + s₁)`.
+- **Collapse & Memory** — Open-attention leaves `[1, 1]` everywhere. `measure` cancels shared `(for, against)` evidence; `remember` stores the WFF's concepts as they stand without writing or stripping `.state`. (`architecture.openStateAttention` defaults on.)
 
 Determinacy arises only where an expectation meets evidence. Evidence alone does not collapse, and expectation alone is hallucination.
 

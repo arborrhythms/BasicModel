@@ -133,97 +133,26 @@ cover. Their ages are estimates.
 
 ## Metal Baby's age today
 
-The model is named Metal Baby. Measured on 2026-11-22, on the branch
-`item17-r6d11` at `49fe80b064`:
+Assessed age tracks the highest row in [age-chart.json](../data/lessons/age-chart.json) with all lower measured rows passing (default target for `Teacher` + `Assessment` Stage 1 is advancing from `0.70` to `2.00`).
 
-**Its age is 1.00.** A word is said back by the answer the model returns.
-"thats reasonable; if the assessment changes to be more
-accurate, the age is adjusted." The two rows below 1.00 were measured inside
-the model and not through its answer, and the next row, a thing named by one
-word, is not yet measured through the answer.
-
-| Row | Result today |
-| --- | --- |
-| 0.70, object permanence | Passed in 3 of the 4 test models that have text; failed in 1 ("unknown word"). The ladder's eight higher rungs were not reached: no test model declares the vocabulary they need. |
-| 0.75, a word recognised by its form | Passed. |
-| 1.00, a word said back | **Failed**, by the model's own output, on `main`. Each of 19 words presented alone for 30 rounds, three starts: 0 of 19 in every round; 19 of 19 in every round; 19 then 0. The word's own concept is exact where the word is read. But the input is reproduced from the sentence's composed root, and "This." is a composition of the word and its mark by whichever rule the grammar took; some rules pass the word through and others do not. Given the word's own concept, the way back does give the word (19 of 19). A closing mark is never said back, since it is never made a word. Measured again on the branch `item17-r6d11` at `9d2fc4751a`, with a mark made a word and each leaf put back through the perceptual inverse: 0 of 19 in three starts, taught or not. Whatever leaf the output is given is spelled exactly and at its place, but the walk stops at the root and gives one leaf (the word, the mark, another word or nothing), and "This." is the word and its mark together. The root has to be taken apart by the inverse of what composed it; that is not yet built. Measured again at `11b916f86c`, with the root taken apart by the inverse of each rule that composed it, and that the only reconstruction: every word in some starts and none in others (19, 19, 19, 19, 18 and 0 of 19 over three starts, untaught and after 3 rounds; in an earlier run 19, 16, 5, 17, 19 and 1). Which rule the grammar took for the word and its mark decides it: some rules give the word back, four have no inverse and give nothing, and one gives back another word. Where a word is said back, the idea gives one of the two leaves; the other, and the place of both, are read from what the model kept of the way up. Where the reading applied no rule, the word is put back from its own basic-level concept. Measured again at `f396314f9e`, with nothing read from what was kept of the way up ("The idea is what does the reconstruction"): 0 of 19 in every start and round. The best case, the rule `part`, gives back the word and not its mark ("This." is put back as "This"); the other rules give nothing. No rule gives back both of its operands from the idea alone, and an untaught grammar draws any rule. The grammar's rules are next made available one at a time, each taught until it can be undone. *By the answer the model returns,* which is this row's measure: empty. In Codex's trial at `23a594e537` (the lesson model given only "Felix", with no mark, and taught the pair Felix, Felix three times) the returned answer was the empty string before and after, 0 of 4, with no meaning in the answer and no word from the output walk, while the reading's own reconstruction said "Felix". The echo test is now in the suite (`test/test_item17_echo.py`) and agrees: at `10d4810cb7` the answer is empty for every one of the 19 words, with no mark and with its mark, in three starts, untaught and after 30 rounds. The reading holds the word and gives the sentence a meaning; the sentence's closing does not hand that meaning to the answer. On `item17-r6d11` at `49fe80b064`, with a grammar of no thought rule (the answer says the words the model perceived): **passed**. Each of 19 words alone is returned exactly before any teaching and after three rounds, in 5 runs of 5; the six two-word sentences with their marks likewise, 6 of 6 in 5 runs of 5. The word with its mark is 19 of 19 before teaching in 6 runs of 6, and after teaching failed 2 runs of 6: once one word lost its letters, once the teaching step gave a gradient that is not a number. At `b2d42ea39b`, taught at the model's own rate (`learningRate` in `data/model.xml`, 0.001; the test had taught at .01): the word alone, the word with its mark and the two-word sentences each passed 6 runs of 6. |
-| 1.75, two words taken in order and said back | Failed. After the reading lesson, 0 of 6 two-word sentences are read in order in each of three starts, though the first word is taken first in 6 of 6. Every word of a sentence is found (64 of 64), but not in order, and "is" is never taken. At `11b916f86c`, by the one reconstruction: 0, 6 and 6 of 6 untaught, and 0, 0 and 1 of 6 after 3 rounds of the words alone, when a reading leaves a word or the mark out of what it composes, and what is left out is not put back. |
-| 2.25 to 5.00, with the words handed to the model in order | The curriculum's stages `reading_two`, `reading_four`, `identities`, `noun_verb` and `relations` pass when the model does not have to take the words itself. They do not count toward the age, since taking the words in order is the row that fails. |
-| 6.00, exclusive or | Passed (the standing gate). |
-
-So the model is uneven: it has learned things a child learns late (exclusive
-or, relations between named things) while it cannot yet say back what it
-read as a sentence it understood. The age reports the first row not passed,
-not the best result.
-
-What the echo shows and does not show: the model answers with the words its
-reader recognized, in order, and spells them by its own way back. The words
-were learned when they were named; the echo's own teaching adds nothing, and
-a model with no thought rule says back whatever it reads.
-
-In a toy outside the model, the method now being built reads untaught
-lengths in order, stops at the end and counts to "4" exactly. That is the
-toy's result and not the model's.
+| Age / Stage | Status (2026-12-13) | Notes |
+| --- | --- | --- |
+| `0.70` (object permanence) | **Pass** (current ceiling) | Passed when vocabulary/rungs are declared |
+| `0.75` (recognise a form) | **Pass** | Verified by [test_item17_forms.py](../test/test_item17_forms.py) |
+| `1.00` (single-word echo via `act()`) | **Open** | Voluntary `act()` emission after `dequeue` not yet reliable on untaught/math words |
+| `1.50` (reciprocal naming: word ↔ intensity/pixel) | **Open** | Activation-only basic Π + L1-ball budget + non-negative Σ eliminate Order-1/2 saturation; matched vs. unmatched pair separation still improving |
+| `1.75–5.00` (reading order / grammar) | **Partial** | `test_reading_pretraining.py` passes with held-out reading order; sentence-level `act()` emission remains open |
+| `6.00` (exclusive or) | **Pass** | Standing XOR gate ([test_mm_xor.py](../test/test_mm_xor.py)) |
 
 ## How the tasks are taught
 
-The tasks are taught in the chart's order, in these stages. A stage is left when its measure passes, not after a fixed
-number of presentations.
+`Teacher.py` teaches tasks in chart order (`age-chart.json`), advancing only when a row's answer-level measure passes:
 
-1. *The echo test* (age 1.00): a word is given, and the same word is the
-   answer. It is the stage being built now.
-2. *A sequence of two words, with no understanding* (age 1.50): two words are
-   given and said back in order.
-3. *Reading* (age 1.75 and on): a sentence of two words, then longer ones,
-   taken in order and said back. Reading comes before counting.
-4. *The counting test* (age 3.00 and on): one counting word for each word of
-   a sentence.
-5. *Singing* (age 3.50): a counted sequence with a number left out is said
-   whole. It is still to be talked through.
+1. **Echo & naming (`1.00–1.50`):** say single words back and bind word ↔ sensory intensity/pixel symmetrically.
+2. **Sequences & reading (`1.50–3.00`):** hold word order, read sentences, answer simple *what/where/who* questions, and stop at sentence end.
+3. **Counting & relations (`2.75–5.00`):** count words once, compare magnitudes, and apply mereological/logical operators.
 
-After scoring the chart, the assessment enables the operators listed in
-the earned rows of `data/lessons/age-chart.json` that the model's grammar
-declares. Passing 1.00 opens output and the surface rule for sequences.
-In the complete generate grammar, choosing `act` emits the terminal
-at the top of the stack. When another operand remains, the chooser runs
-again and can emit the next terminal. The two choices appear separately
-in the action trace.
-Passing 1.50 opens `symbolize` and `interpret`. For an object reference,
-`symbolize` replaces the reference on the stack with its symbol, and
-`interpret` then replaces the symbol with the object's witnessed word; each
-keeps the concept activation. A subsequent `act` emits the word. An object
-with no unique spelling has no symbol to take. Passing 1.75 opens binding, and 2.75 opens addition for counting. The assessment reports which flags it raised.
-
-The chart's `opens` are the order in which the operators are learned
-(`Assessment.operator_order`): each operator of the grammar is opened by one
-row, so the grammar is introduced gradually. Negation and `ask` open after
-the first sentences are read. A model given every operator before it can
-read repeats them, as a child babbles; that is learned away and not
-forbidden. The default configuration still starts with every operator but
-`done` running, so the order acts only on a model whose `rulesAvailable`
-starts with fewer. A test of named operators as a unit names what runs and
-need not follow the order.
-
-The complete grammar declares sixteen delimiter roles. When a look lands on
-a single byte that the learned cut treats as a delimiter, its learned
-weights over the available roles update the context for the next compose
-choice. Each role has its own effect on that choice. No character is assigned
-a role in the grammar file.
-
-Counting needs internal representations: what is said is not in the input, so
-it has to be something the model holds. The echo test is the first place
-where the answer is said from what the model holds of a word, and that is why
-it comes first.
-
-Reading and counting are two outputs over the same input sentences, on the
-same model and the same weights. All content of the input is a word for both:
-a closing mark is read, said back and counted as a word is. No concept's activation is set from outside
-to choose a task: every activation comes from the input or from the output.
-
-Counting on request differs from both. The input does not change while the
-count goes on, so nothing in the input can say what comes next. Each counting
-word said is stored as an episode of long-term memory, and the next is
-recalled from it: a loop of several steps that runs in long-term memory.
+Each passed row unlocks its declared `opens` operators (`enqueue`, `act`, `surface` at `1.00`; `symbolize`, `interpret` at `1.50`; `bind`, `noun`, `verb`, `swap`, `compound` at `1.75`; `ask`, `not`, `recall`, `imagine` at `2.00`; `part`, `whole` at `2.50`; `add`, lattice/graph ops, `dequeue`, `remember`, `apply`, `cognize` at `2.75`). Reading and counting share one weights/delimiter mechanism where every non-padding byte is a candidate unit ([ModelLoop](ModelLoop.md#attention)).
 
 ## Status
 

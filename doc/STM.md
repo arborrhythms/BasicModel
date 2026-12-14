@@ -46,78 +46,17 @@ untyped context vectors.
 
 ## Overview
 
-ConceptualSpace is an STM container plus a grammatical CPU; it owns no atomic
-forward fold (see [Spaces.md](Spaces.md#shorttermmemory)). The **short-term
-memory (STM)** is the structure CS manages: a per-batch working set of
-unquantized CS "ideas" that the model accumulates across a sentence and
-reduces at the sentence boundary. This chapter is the single reference for
-what the STM is, how it fills, what reads it, and how its end-states chain
-into long-term memory.
+ConceptualSpace manages **STM** as a per-batch working set of unquantized ideas accumulated across a sentence and reduced at close (`Spaces.md#shorttermmemory`, [Memory.py](../bin/Memory.py)).
 
 ![Memory: in focus, familiar, known, and the long-term strata](diagrams/memory_strata.svg)
 
-The stores are named by stratum. `Ideas` is the occurrence
-store, one idea per entry; `Relations` is its relation stratum, one pair of
-references per row; and `LTM2` names relations over relations, an `Relations` row
-that references another row. `Ideas` and `Relations` are their short-lived
-counterparts, and MTM (`MediumTermMemory`) holds the identities in play
-between working memory and the durable stores. All of them live in
-[Memory.py](../bin/Memory.py), and each has one role: STM is the working set
-of the sentence being read, position-addressed and live to the gradient; MTM
-holds identities, and what a written row left pending, for as long as they
-are in play; LTM is the one durable history of ideas and relations, read by
-content, with each idea named by its time.
+| Store | Role |
+| --- | --- |
+| **STM** (`ShortTermMemory`) | Per-sentence working array of up to `stmCapacity` (default 8) root indices, gradient-live |
+| **MTM** (`BindSymbolLinks` / `ReferenceLedger`) | Manages explicit temporary binding/novel-`dequeue` concepts and live reference counts |
+| **LTM** (`Ideas`, `Relations`) | Durable history of time-stamped closed ideas and relations, queried by content |
 
-All state is in one of these memories. STM is the state within a sentence:
-the state of `look` and of everything that changes from word to word. Its
-default eight root positions index the sentence's working fragments.
-An `enqueue` brings a symbol into the working set and a reduction builds a
-new application over its operands. LTM is the state between sentences: it is written
-at a sentence's end and is cold, so what is wanted from it is brought into
-STM before it is used. The one exception is the unit delay
-([Architecture](Architecture.md), "The look cycle"), whose kept activations
-stay on the conceptual space as a delay on the wires and not as a memory.
-In each memory tier 0 holds ideas and tier 1 the relations over them.
-
-During a sentence, STM's `proprioception.look_history` holds the active path's
-look records in tensor columns indexed by turn. A narrowed look records its
-concept IDs and evidence, its extent, the streams that looked, and its forecast
-surprise. The interpretation decision records the request, scores and choice
-probabilities used to inspect or train the grammar. The occurrence columns in the same STM record identify the
-selected word, whether it had alternatives, and the probabilities of its
-selection and proposal. Its place and code are read from the sentence bank. The chunk for the look holds the returned percepts and their
-activity. The concept and percept forecast
-errors accumulate in two totals per stream, and the sentence's path supplies the
-totals charged at sentence close.
-
-A temporal sequence has one head. A single look can leave one idea.
-With two looks the head is an ordered pair of occurrences. Each further
-look extends the right end. For example, three arrivals A, B, C leave
-`(A, (B, C))`, with three occurrence rows and two links. A repeated word
-has a fresh occurrence and its own place. The grammar-free text reader
-follows these links in attention order. Reconstruction places the
-percepts using the stored spatial coordinates. The LTM commit closes
-the round and advances MTM once for the stream.
-
-Grammar can also take two subexpressions as operands. The selected
-semantic operator may keep their relation or produce a single idea.
-The recorded syntax keeps its head handle, so following it requires no
-search through other relations written during the close. A thought's
-first occupied role carries its metadata and serves as its head.
-
-Two cadences write the STM, selected by `<serial>` (legacy configs derive
-it from `symbolicOrder > 0`; see
-[Architecture.md](Architecture.md)):
-
-```
-SERIAL    one idea per word (push)
-PARALLEL  one whole-slab pass (set all slots)
-```
-
-The trainable target configuration is `MentalModel.xml`: serial,
-`<data><dataType>embedding</dataType>`, `<attention>` unset (which resolves to
-`"off"`; see [Section 4](#4-attentional-filtering)), sentence prediction on
-and FineWeb data.
+Only the unit delay ([Architecture](Architecture.md)) stays directly on conceptual wires across ticks rather than in memory. `proprioception.look_history` tracks per-turn fixations, candidates, and forecast surprise in fixed-shape tensor columns. Two cadences (`<serial>`): `SERIAL` (push per look/enqueue) and `PARALLEL` (whole-slab pass).
 
 ---
 
