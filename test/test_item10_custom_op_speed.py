@@ -90,9 +90,9 @@ def test_dense_tile_boundaries_and_zero_factors(width):
     ref = tuple(
         t.to(device=field.device, dtype=field.dtype)
         for t in dense_reference(
-            field.detach().to('cpu', torch.float64),
-            weight.detach().to('cpu', torch.float64),
-            dy.detach().to('cpu', torch.float64),
+            field.detach().cpu().double(),
+            weight.detach().cpu().double(),
+            dy.detach().cpu().double(),
         )
     )
     actual = torch.ops.basicmodel.order_field_pi_dense(field, weight)
