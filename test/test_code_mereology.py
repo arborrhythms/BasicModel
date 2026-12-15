@@ -125,3 +125,61 @@ def test_structural_projection_without_graph_access(monkeypatch):
     assert torch.equal(projected[:4], evidence.expand(4, 2, 2))
     projected.sum().backward()
     assert evidence.grad.eq(4).all()
+
+
+def test_inclusion_audit_checks_both_implications_and_every_order_pair():
+    orders = torch.arange(4).repeat_interleave(2)
+    index = torch.arange(len(orders))
+    truth = (orders[:, None] <= orders) & (index[:, None] % 2 == index % 2)
+    exact = truth.T.float()
+    assert not m.inclusion_errors(exact, orders, truth, tile=2).any()
+    # Independent order coordinates forget the links. Joining both branches
+    # preserves every inclusion but invents cross-branch comparisons.
+    lost, extra = m.inclusion_errors(torch.eye(8), orders, truth)
+    assert torch.equal(lost, torch.triu(torch.full((4, 4), 2), 1)) and not extra.any()
+    lost, extra = m.inclusion_errors(exact.reshape(8, 4, 2).amax(-1), orders, truth)
+    assert not lost.any() and torch.equal(extra, torch.triu(torch.full((4, 4), 2)))
+
+
+def learned_lifts():
+    from test_cs_sparse_weights import _cs, _mint_row
+    from test_open_attend import _order_zero
+    from symbol_fixtures import readable, weigh
+    from ConceptPlacement import embed_opening, positions
+
+    cs = _cs(nS=128, order=4)
+    orders = torch.arange(4).repeat_interleave(2)
+    rows = [_mint_row(cs, k, cs.new_concept()) for k in orders.tolist()]
+    readable(cs, *rows)
+    _order_zero(cs, (rows[0], 0, 1.), (rows[1], 1, 1.))
+    for i in range(2, len(rows)):
+        weigh(cs, cs.add_concept_edge(rows[i], rows[i-2]), 1.)
+    column = torch.arange(8) % 2
+    truth = (orders[:, None] <= orders) & (column[:, None] == column)
+    activity = torch.zeros(cs.nVectors, 2, 1, 2)
+    activity[rows, column, 0, 0] = 1
+    for _ in range(8):
+        embed_opening(cs, activity, torch.ones(2, dtype=torch.bool))
+    return orders, truth, dict(similarity=cs.similarity_codebook.W[rows],
+                               placement=positions(cs)[rows],
+                               decoded=m.cross_order_codes(cs, rows, percept_rows=[0, 1]))
+
+
+def test_published_lift_geometry():
+    orders, truth, tables = learned_lifts()
+    for label, table in tables.items():
+        lost, extra = m.inclusion_errors(table, orders, truth, tile=2)
+        print(label, lost.tolist(), extra.tolist())
+        # Independent scalar pair enumeration also catches swapped order axes.
+        expected = torch.zeros(2, 4, 4, dtype=torch.long)
+        for i, a in enumerate(table):
+            for j, b in enumerate(table):
+                actual = all(x <= y for x, y in zip(a.tolist(), b.tolist(), strict=True))
+                if actual != bool(truth[i, j]):
+                    expected[int(actual), orders[i], orders[j]] += 1
+        assert torch.equal(expected, torch.stack((lost, extra)))
+    # A unary lift has the same percept support as its child. This is
+    # a concrete counterexample to inferring both directions from support.
+    lost, extra = m.inclusion_errors(tables['decoded'], orders, truth)
+    assert not lost.any()
+    assert torch.equal(extra, torch.tril(torch.full((4, 4), 2), -1))
