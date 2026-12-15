@@ -71,5 +71,6 @@ def reading_pressure(heads, unread, pending, active, push, act):
         return torch.where(usable, loss, 0.).sum(1) / usable.sum(1).clamp_min(1)
 
     return (pressure(percept, 0, live & ~pending)
+            + pressure(concept, -1, live & ~pending)
             + pressure(concept, push, live & pending)
             + pressure(motor, -1, live & motor[..., act].isfinite()))

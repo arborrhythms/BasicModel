@@ -1330,17 +1330,23 @@ class Attends:
                     )
                 stm, lang, feedback = grammar[2]
                 if stm is not None:
+                    active_trees = None if fixed_schedule else set(tree[tree >= 0].tolist())
                     rooted = STMChunks.root(stm) >= 0
                     # ``apply`` uses and pops the STM root; ``dequeue`` transfers the head concept back to cognition.
-                    leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue')))
+                    need_apply_deq = ({'apply', 'dequeue'} & enabled_tree) and (
+                        active_trees is None or names.index('apply') in active_trees or names.index('dequeue') in active_trees)
+                    leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue'))) if need_apply_deq else None
                     for name in self.model.languageSpace.FIELD_OPERATORS:
                         if name not in enabled_tree:
                             continue
-                        selected = tree == names.index(name)
+                        op_idx = names.index(name)
+                        if active_trees is not None and op_idx not in active_trees:
+                            continue
+                        selected = tree == op_idx
                         inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)
                         if name == 'cognize':
                             stm = STMChunks.tick_decay(stm, selected, decay=0.125)
-                    if {'apply', 'dequeue'} & enabled_tree:
+                    if need_apply_deq:
                         applying = (tree == names.index('apply')) & rooted
                         dequeuing = (tree == names.index('dequeue')) & rooted
                         activating = applying | dequeuing
@@ -1383,9 +1389,10 @@ class Attends:
                         else:
                             composed_deq = dequeuing & ~known_base
                             inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
-                    if {'apply', 'dequeue'} & enabled_tree:
                         stm = STMChunks.dequeue(stm, leaving)
-                    if rem_carry is not None and ('remember' in enabled_tree):
+                    need_remember = (rem_carry is not None and ('remember' in enabled_tree)
+                                     and (active_trees is None or names.index('remember') in active_trees))
+                    if need_remember:
                         rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_cover = rem_carry
                         # remember requires a closed root that it has not
                         # recorded as it stands, and room in the records.
@@ -1496,14 +1503,18 @@ class Attends:
                 rows, rules, push, tree, reverse = (scheduled[i] for i in (3, 4, 5, 6, 8))
                 pending = ((self.present & ~scheduled[0].closed) | rows | push |
                            (rules >= 0) | (tree >= 0) | (reverse >= 0))
-                if not len(pending.nonzero()):
+                stroke_mask = ((scheduled[10] if scheduled[10] is not None
+                                else tree == self.model.languageSpace.TREE_OPERATORS.index('act'))
+                               if s.has_act else rows.new_zeros(rows.shape))
+                has_pending, has_look, has_push, has_rule, has_tree, has_reverse, has_stroke = torch.stack((
+                    pending.any(), rows.any(), push.any(), (rules >= 0).any(),
+                    (tree >= 0).any(), (reverse >= 0).any(), stroke_mask.any(),
+                )).tolist()
+                if not has_pending:
                     break
                 loop_out = _body_step(
-                    loop_out, has_look=len(rows.nonzero()), has_push=len(push.nonzero()),
-                    has_rule=len((rules >= 0).nonzero()),
-                    has_tree=len((tree >= 0).nonzero()), has_reverse=len((reverse >= 0).nonzero()),
-                    has_stroke=s.has_act and len((scheduled[10] if scheduled[10] is not None else
-                                                  tree == self.model.languageSpace.TREE_OPERATORS.index('act')).nonzero()))
+                    loop_out, has_look=has_look, has_push=has_push, has_rule=has_rule,
+                    has_tree=has_tree, has_reverse=has_reverse, has_stroke=bool(s.has_act and has_stroke))
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry = loop_out
         # The row is charged the loss of its whole WFF once: ``ℓ_K``, and
         # ``ℓ_0`` (the cover is zero) where nothing was remembered.
@@ -1626,12 +1637,17 @@ class Attends:
         from Proprioception import operator_slots
         first_tree, _ = operator_slots(self.model, self.walk.chooser)
         act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
+        stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
         logits = self.round_column('logits').float()
         action = self.round_column('action')
         failed = self.round_column('failed')
         done = action.eq(1)
         live = done.long().cumsum(1) == done.long()
-        painted = action.eq(act) & ~failed
+        if stages is not None:
+            painted = (stages.actions[:self._round_count, :, 2].eq(act)
+                       & ~stages.failed[:self._round_count, :, 2]).transpose(0, 1)
+        else:
+            painted = action.eq(act) & ~failed
         before = painted.long().cumsum(1) - painted.long()
         emit = logits[..., act]
         eligible = live & torch.isfinite(emit) & (action >= 0) & self.round_column('eligible')
@@ -1640,7 +1656,6 @@ class Attends:
         non_silent = action.new_tensor(
             [v is not None and not (isinstance(v, str) and not v) for v in values], dtype=torch.bool)
         unseen = Attends._unread_text(self, action)
-        stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
         looked = action.eq(0) & ~failed
         if stages is not None:
             heads = stages.logits[:self._round_count].transpose(0, 1)
@@ -1651,7 +1666,7 @@ class Attends:
         can_push = push_column is not None and push_column.numel() > 0
         push = getattr(self.walk.chooser, '_push_index', None)
         if push is None:
-            push = int(push_column[0]) if can_push else 0
+            push = (first_tree - 1) if can_push else 0
         need_push = unseen & pending & torch.isfinite(logits[..., push]) & can_push
         premature = unseen & (done | painted) & (need_push | torch.isfinite(logits[..., 0]))
         # A second look can overwrite the current unit without ever
@@ -1684,14 +1699,17 @@ class Attends:
         if charge is not None:
             missed = painted.any(1) & (charge.detach() >= self.model.languageSpace.not_trying_cost)
             explore = missed[:, None] & ~premature
-            alternatives = legal.clone()
-            alternatives[..., act] = False
-            explore = explore & alternatives.any(-1)
-            alt_max = shifted.masked_fill(~alternatives, -1e30).amax(-1, keepdim=True)
-            alt_log_z = (torch.where(alternatives, (shifted - alt_max).exp(), 0.)
-                         .sum(-1, keepdim=True).clamp_min(1e-30).log() + alt_max)
-            not_act_logp = alt_log_z[..., 0] - log_z[..., 0]
-            logp_target = torch.where(explore, not_act_logp, logp_target)
+            if stages is not None:
+                eligible = eligible & ~explore
+            else:
+                alternatives = legal.clone()
+                alternatives[..., act] = False
+                explore = explore & alternatives.any(-1)
+                alt_max = shifted.masked_fill(~alternatives, -1e30).amax(-1, keepdim=True)
+                alt_log_z = (torch.where(alternatives, (shifted - alt_max).exp(), 0.)
+                             .sum(-1, keepdim=True).clamp_min(1e-30).log() + alt_max)
+                not_act_logp = alt_log_z[..., 0] - log_z[..., 0]
+                logp_target = torch.where(explore, not_act_logp, logp_target)
         loss = -torch.where(eligible, logp_target, 0.).sum(1) / eligible.sum(1).clamp_min(1)
         return loss if stages is None else loss + pressure
 
@@ -1717,9 +1735,14 @@ class Attends:
         act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
         action = self.round_column('action')
         failed = self.round_column('failed')
+        stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
         done = action.eq(1)
         first_done = done & (done.long().cumsum(1) == 1) & ~failed
-        painted = action.eq(act) & ~failed
+        if stages is not None:
+            painted = (stages.actions[:self._round_count, :, 2].eq(act)
+                       & ~stages.failed[:self._round_count, :, 2]).transpose(0, 1)
+        else:
+            painted = action.eq(act) & ~failed
         before = painted.long().cumsum(1) - painted.long()
         total = self._painted[3][:, None]
         # Use the actual unpainted charge as the first baseline too.
@@ -1734,7 +1757,6 @@ class Attends:
         slots = torch.arange(field.motor_activity.shape[-1], device=charge.device)
         # Illegal no-ops pay their round cost. They cannot earn the
         # improvement from later operators that actually ran.
-        stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
         if stages is None:
             sampled = (self.round_column('proposal') > 0) & ~failed
         else:
@@ -1755,7 +1777,21 @@ class Attends:
             if length == 0 and spells:
                 base = torch.where(painted & ~unobserved, base, base.clamp_max(float(scale)))
             delta = torch.where(used, charge.float()[:, None] - base, delta)
-        silent_done = (total == 0) & first_done & available[:, None] & sampled
+        if stages is not None:
+            motor_logits = stages.logits[:self._round_count, :, 2].transpose(0, 1)
+            motor_actions = stages.actions[:self._round_count, :, 2].transpose(0, 1)
+            motor_eligible = motor_logits.isfinite().sum(-1) > 1
+            live_r = action.ge(0) & (done.long().cumsum(1) == done.long())
+            voluntary_done = first_done & motor_eligible
+            last_eligible = (motor_eligible & live_r) & (
+                (motor_eligible & live_r).long().flip(1).cumsum(1).flip(1) == 1)
+            idle_col = motor_logits.shape[-1] - 1
+            silent_idle = (~unobserved) & motor_eligible & live_r & motor_actions.eq(idle_col)
+            silent_done = ((total == 0)
+                           & (voluntary_done | silent_idle | (~voluntary_done.any(1, keepdim=True) & last_eligible))
+                           & available[:, None] & sampled)
+        else:
+            silent_done = (total == 0) & first_done & available[:, None] & sampled
         delta = torch.where(silent_done, charge.float()[:, None], delta)
         return delta
 
@@ -1789,7 +1825,7 @@ class Attends:
             if answer is None:
                 answer = torch.zeros_like(difference)
             concept = difference - answer
-            cost = float(round_cost) * self._stage_remaining
+            cost = float(round_cost) * (self._stage_remaining - 1).clamp_min(0)
             delta = torch.stack((concept, concept, answer + cost), -1)
             failures = stages.failed[:self._round_count].transpose(0, 1)
             penalty = self.model.languageSpace.illegal_operator_cost
@@ -2258,7 +2294,19 @@ class Attends:
             scores = self.articulation.menu(chooser, scores, buffer.painted, left, buffer.unit >= 0)
         options = {}
         if rounds.stages is not None:
-            options['pipeline'] = (attention.idle, buffer.unit >= 0, language.TREE_OPERATORS.index('act'))
+            idle = attention.idle
+            if s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
+                unseen = words_left & ~state.accepted.any(-1)
+                pending_buf = buffer.unit >= 0
+                painted = buffer.painted[3] > 0
+                idle = s.attention_network.progress_idle_scores(
+                    idle, scores.shape[1],
+                    unseen & ~pending_buf & ~painted,
+                    unseen & pending_buf & ~painted,
+                    ~unseen & ~painted,
+                    painted)
+            act_idx = language.TREE_OPERATORS.index('act') if 'act' in language.TREE_OPERATORS else -1
+            options['pipeline'] = (idle, buffer.unit >= 0, act_idx)
         rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,

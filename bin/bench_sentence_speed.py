@@ -740,18 +740,62 @@ def main():
     BasicModel.runBatch = timed_run_batch
     steady_wall_seconds = 0.0
     profile_bricks = []
+    brick_multiplier = int(getattr(model, 'sentences_per_brick', 1) or 1)
     try:
         # 1. Warmup pass (compile graphs before measurement)
         phase_tag = "warmup"
         if args.warmup_bricks > 0:
-            model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=args.warmup_bricks)
+            model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train",
+                           max_batches=args.warmup_bricks * brick_multiplier)
             _clear_device_cache(device)
 
         if args.mode in ("cprofile", "host_reads", "torch_profiler"):
             phase_tag = args.mode
-            current_profiler_mode = args.mode
-            model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=1)
-            current_profiler_mode = None
+            if brick_multiplier > 1 and args.mode in ("cprofile", "host_reads"):
+                start_idx = len(brick_records)
+                if args.mode == "cprofile":
+                    prof = cProfile.Profile()
+                    submissions = Counter()
+                    engine = torch.autograd._engine_run_backward
+                    def counted(*a, **kw):
+                        frame = sys._getframe(2)
+                        submissions[f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}:{frame.f_code.co_name}"] += 1
+                        return engine(*a, **kw)
+                    torch.autograd._engine_run_backward = counted
+                    _sync(device)
+                    t0 = time.perf_counter()
+                    try:
+                        prof.enable()
+                        model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train",
+                                       max_batches=brick_multiplier)
+                        _sync(device)
+                    finally:
+                        prof.disable()
+                        torch.autograd._engine_run_backward = engine
+                    elapsed = time.perf_counter() - t0
+                    sents = sum(r["sentences"] for r in brick_records[start_idx:])
+                    cprofile_result = _classify_cprofile_phases(prof, elapsed)
+                    cprofile_result["sentences"] = sents
+                    cprofile_result["engine_submissions"] = dict(submissions)
+                    cprofile_result["run_backward_per_sentence"] = sum(submissions.values()) / max(1, sents)
+                    cprofile_result["python_calls_per_sentence"] = cprofile_result["total_python_calls"] / max(1, sents)
+                    cprofile_result["torch_calls_per_sentence"] = cprofile_result["torch_calls"] / max(1, sents)
+                else:
+                    _, brick_host_reads = _run_host_read_census(
+                        lambda: model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train",
+                                               max_batches=brick_multiplier))
+                    _sync(device)
+                    sents = sum(r["sentences"] for r in brick_records[start_idx:])
+                    host_read_result = {
+                        **brick_host_reads,
+                        "sentences": sents,
+                        "per_sentence": brick_host_reads["total"] / max(1, sents),
+                    }
+            else:
+                current_profiler_mode = args.mode
+                model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train",
+                               max_batches=brick_multiplier)
+                current_profiler_mode = None
             mode_payload = {
                 "mode": args.mode, "fixed_schedule": args.fixed_schedule,
                 "bricks": brick_records,
@@ -765,7 +809,8 @@ def main():
         # 2. Uninstrumented steady-state pass
         phase_tag = "steady"
         t_steady0 = time.perf_counter()
-        model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=args.measure_bricks)
+        model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train",
+                       max_batches=args.measure_bricks * brick_multiplier)
         _sync(device)
         steady_wall_seconds = time.perf_counter() - t_steady0
         _clear_device_cache(device)
@@ -774,18 +819,18 @@ def main():
         if args.mode == "all" and not args.isolate_profiles:
             phase_tag = "cprofile"
             current_profiler_mode = "cprofile"
-            model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=1)
+            model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=brick_multiplier)
             _clear_device_cache(device)
 
             phase_tag = "host_reads"
             current_profiler_mode = "host_reads"
-            model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=1)
+            model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=brick_multiplier)
             _clear_device_cache(device)
 
             if not args.skip_torch_profiler:
                 phase_tag = "torch_profiler"
                 current_profiler_mode = "torch_profiler"
-                model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=1)
+                model.runEpoch(optimizer=optimizer, batchSize=batch_size, split="train", max_batches=brick_multiplier)
                 _clear_device_cache(device)
             current_profiler_mode = None
     finally:

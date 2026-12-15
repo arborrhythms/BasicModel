@@ -30,14 +30,23 @@ def test_parameter_draw_escapes_zero_symmetry_and_learns_clean_target(motor):
                 param.zero_()
         opt = torch.optim.Adam(network.parameters(), lr=.025)
         # Opposite labels cancel for any input-independent output. At zero
-        # the absolute exponents also have zero derivative on the clean path.
+        # the clean exponents have zero derivative; verify symmetry breaks
+        # within the opening redraws (a single redraw can land entirely <= 0).
+        saw_pi_grad = False
+        saw_asym = False
         for step in range(80):
             opt.zero_grad()
             value = read()
             (value - target).square().mean().backward()
-            if step == 0:
-                assert bool(stage.pi.raw.grad.ne(0).any()) == enabled
-                assert bool(value[:, 0].ne(value[:, 1]).any()) == enabled
+            if step < 4:
+                saw_pi_grad = saw_pi_grad or bool(stage.pi.raw.grad.ne(0).any())
+                saw_asym = saw_asym or bool(value[:, 0].ne(value[:, 1]).any())
+                if step == 3:
+                    assert saw_pi_grad == enabled
+                    assert saw_asym == enabled
+            if not enabled:
+                assert not stage.pi.raw.grad.ne(0).any()
+                assert not value[:, 0].ne(value[:, 1]).any()
             network.paramUpdate()
             opt.step()
         network.eval()

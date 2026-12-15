@@ -4049,3 +4049,49 @@ The serial M=4 eager timing pass recorded no operation selection on its
 measured brick. Different sampled actions change the CPU queues. The
 fixed schedule still calls the grammar on all 52 ticks. None of these
 runs supports enabling either option by default.
+
+### Pipelined credit, fixed-B bricks, and boundary fixes (follow-up)
+
+- **Pipelined opening probe recovery (CPU, `BasicModel_dev4096.xml`, `B=1`, `OMP_NUM_THREADS=1`, `MODEL_COMPILE=none`, certainty on, unseeded):**
+  Adding `idle_bias` and 4-phase mutually exclusive `progress_idle` scores in
+  `AttentionNetwork`, adding Concept idle credit (`live & ~pending`) in
+  `reading_pressure`, fixing the packed `push` slot (`first_tree - 1`),
+  closing post-read `motor_idle` and budget-cap forced-`done` loopholes in
+  `_answer_returns`, and using `(remaining - 1).clamp_min(0)` for painted
+  motor termination recovered full voluntary emission and voluntary stopping:
+
+| Stages | Ergodic | Train pushes | Rounds/sent | Failed/sent | `look` | `enq` | `act` | `done` | `vol_done` | Held-out chart (`one word`, `form`, `echo`) | Eval `sent/s` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| off | off | 59/59 | 4.000 | 0.000 | 60 | 60 | 60 | 60 | 60/60 | 8/8, 8/8, 19/19 | 1.584 |
+| on | off | 125/125 | 4.000 | 0.000 | 60 | 60 | 60 | 60 | 60/60 | 8/8, 8/8, 19/19 | 1.179 |
+| on | on | 88/88 | 4.000 | 0.000 | 60 | 60 | 60 | 60 | 60/60 | 8/8, 8/8, 19/19 | 1.109 |
+
+- **Fixed-`B` multi-sentence bricks and eager inactive-stage skipping (`bench_sentence_speed.py`, `BasicModel_dev4096.xml`, `math_chain`, `B=4`, `CPU bf16`, `MODEL_COMPILE=none`, `OMP_NUM_THREADS=1`):**
+  Replaced `B * M` batch inflation with sequential `B`-lane tick accumulation
+  (`1/K` gradient scaling, one optimizer step/housekeeping pass per brick,
+  LTM `write_wff` skipped when `K > 1`), batched eager per-round work flags into
+  one host read, and gated inactive `FIELD_OPERATORS`, `apply`/`dequeue`, and
+  `remember` calls by active tree ops on eager CPU:
+
+| M | Stages | Schedule | Steady `sent/s` | Reads/sent | Warmup recon | Peak GiB |
+|---:|---|---|---:|---:|---:|---:|
+| 1 | off | eager | 0.387 | 112.50 | 0.66159 | 2.42 |
+| 1 | off | fixed | 0.109 | 126.50 | 0.66159 | 4.57 |
+| 1 | on | eager | 0.402 | 152.75 | 0.66159 | 3.37 |
+| 1 | on | fixed | 0.107 | 163.75 | 0.66159 | 4.57 |
+| 2 | on | eager | 0.617 | 147.50 | 0.66159 | 3.57 |
+| 2 | on | fixed | 0.112 | 210.25 | 0.66159 | 4.30 |
+| 4 | on | eager | 0.313 | 187.25 | 0.66159 | 3.22 |
+
+  Every configuration ran all 4-sentence bricks at constant `O(B)` RSS and zero
+  reconstruction loss dilution (`0.66159` at warmup). Fixed `_resolved_query_rows`
+  so `resolveAnswer` grants boundary permission to recalled `WhatRelation.PAST`
+  rows when current `sentence_states[b]` is `None`, resolving the `brick 3`
+  `serial_m1_eager` crash cleanly.
+
+- **Targeted CPU verification:**
+  `test/test_item10_sentence_bricks.py`, `test/test_item11_ergodic.py`,
+  `test/test_item11_opening_credit.py`, and `test/test_item10_host_reads.py`
+  passed (51/51); `test/test_math_chain_repair.py -k "does_not_reopen or past_recall_row"`
+  passed (2/2). Default XML/XSD switches remain at `pipelinedRounds=false` and
+  `sentencesPerBrick=1` ahead of MPS/GPU kernel and multi-round scaling work.

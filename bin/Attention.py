@@ -217,9 +217,10 @@ class ComposeRounds(NamedTuple):
             reverse = torch.where((raw_rev >= 0) & reverse_open.gather(1, taken_r)[:, 0], raw_rev, none)
         stages = self.stages
         if stages is not None:
-            ends = ~open_rows | choice['action'].eq(1)
+            row_open = torch.ones_like(rows) if open_rows is None else open_rows
+            ends = ~row_open | choice['action'].eq(1)
             stroke = choice['stroke']
-            if tree_open is not None:
+            if tree_open is not None and options['pipeline'][2] >= 0:
                 stroke = stroke & tree_open[:, options['pipeline'][2]]
             choice['acting'] = stroke
             failed = (rule_failed | (choice['push'] & ~push) | ((choice['tree'] >= 0) & (tree < 0))

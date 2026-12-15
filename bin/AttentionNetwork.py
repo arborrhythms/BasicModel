@@ -80,8 +80,14 @@ class AttentionNetwork(nn.Module):
         self.tail_proj = silent(8)
         self.proprio_proj = silent(encoding.proprio_width)
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
-        self.register_parameter('idle_head', nn.Parameter(torch.zeros(3, self.width))
-                                if TheXMLConfig.get('architecture.pipelinedRounds', default=False) else None)
+        if TheXMLConfig.get('architecture.pipelinedRounds', default=False):
+            self.idle_head = nn.Parameter(torch.zeros(3, self.width))
+            self.idle_bias = nn.Parameter(torch.zeros(3))
+            self.progress_idle = nn.Parameter(torch.zeros(4, 3))
+        else:
+            self.register_parameter('idle_head', None)
+            self.register_parameter('idle_bias', None)
+            self.register_parameter('progress_idle', None)
         self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
         self.op_bias = nn.Parameter(torch.zeros(menu_size))
         # A direct, initially indifferent connection from unit_pending.
@@ -109,6 +115,14 @@ class AttentionNetwork(nn.Module):
         weights = self.progress_menu[:, :width]
         bias = torch.tanh(weights / .05) * (2 * math.log(width))
         return scores + F.pad(progress.to(scores) @ bias.to(scores), (0, width - bias.shape[1]))
+
+    def progress_idle_scores(self, idle, width, unread_empty, unread_pending, ready, painted):
+        """Stage-specific idle preferences across empty, pending, ready, and painted phases."""
+        if self.progress_idle is None:
+            return idle
+        progress = torch.stack((unread_empty, unread_pending, ready, painted), -1)
+        bias = torch.tanh(self.progress_idle / .05) * (2 * math.log(width))
+        return idle + progress.to(idle) @ bias.to(idle)
 
     @property
     def own(self):
@@ -160,7 +174,8 @@ class AttentionNetwork(nn.Module):
         # A menu of another size: the rows it does not give start as built.
         current = self.state_dict()
         if self.idle_head is None:
-            state_dict.pop(prefix + 'idle_head', None)
+            for key in ('idle_head', 'idle_bias', 'progress_idle'):
+                state_dict.pop(prefix + key, None)
         # Older checkpoints also scored the menu from private sensory inputs.
         for retired in ('stroke_feedback', 'canvas_feedback', 'painted_op_head',
                         'field_feedback', 'opening_feedback'):
@@ -263,7 +278,7 @@ class AttentionNetwork(nn.Module):
         shared encoding it read (:class:`AttentionRound`)."""
         encoded = self.encoding(cognitive_state, stm)
         h = self.units(encoded)
-        idle = None if self.idle_head is None else h @ self.idle_head.T
+        idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
         return AttentionRound(self.scores(h, stm), self.percepts(h), encoded, idle)
 
 

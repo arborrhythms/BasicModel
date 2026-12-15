@@ -2821,8 +2821,9 @@ class BaseModel(Mereology, nn.Module):
             from IntuitionField import learn_pairs
             learn_pairs(owner, pairs)
         moves = getattr(self, '_placement_openings', ())
-        self._placement_openings = []
-        self._paired_openings = []
+        if not (getattr(self, '_brick_grad_accum', False) and not getattr(self, '_brick_grad_first', True)):
+            self._placement_openings = []
+            self._paired_openings = []
         if moves and not getattr(owner, '_online_learning_frozen', False):
             apply_moves(owner, moves)
 
@@ -2947,7 +2948,8 @@ class BaseModel(Mereology, nn.Module):
         drawn = strength(self, total_loss) if drawn is None else drawn
         measure(self, costs, optimizer, reconstruction_strength=drawn)
         from GradientProjection import backward
-        scale = 1. if amp_scaler is None else amp_scaler.get_scale()
+        brick_scale = float(getattr(self, '_brick_grad_scale', 1.0)) if sentence else 1.0
+        scale = (1. if amp_scaler is None else amp_scaler.get_scale()) * brick_scale
         backward(self, costs, optimizer, drawn, scale=scale)
         if getattr(getattr(getattr(self, 'inputSpace', None), 'data', None), 'has_supervised_outputs', False):
             # A motor inverse scales gradients reciprocally with the input
@@ -6183,6 +6185,30 @@ class BasicModel(BaseModel):
         """Read completed field ownership, independent of sentence staging."""
         return tuple(row for row, field in enumerate(understanding.sentence_states)
                      if field is not None and any(field.meaning.role_mask_flags()))
+
+    def _resolved_query_rows(self, understanding, questions):
+        """Completed current or recalled fields permitted at this answer boundary."""
+        current_fields = understanding.sentence_states
+        if not current_fields:
+            return ()
+        B = len(current_fields)
+        per_row = [questions[min(b, len(questions) - 1)] for b in range(B)]
+        history_map = None
+        ready = []
+        for b, q in enumerate(per_row):
+            entry = current_fields[b]
+            if q.relation is WhatRelation.PAST:
+                if history_map is None:
+                    history_map = self._recall_sentence_history(batch=B)
+                k = abs(int(q.offset))
+                history = history_map.get(b)
+                entry = (history[-k] if history is not None
+                         and k >= 1 and len(history) >= k else None)
+            elif q.relation is WhatRelation.FUTURE:
+                entry = None
+            if entry is not None and any(entry.meaning.role_mask_flags()):
+                ready.append(b)
+        return tuple(ready)
 
     @staticmethod
     def _selected_thought_context(root, active=None, candidate=None, *, level,
@@ -10085,7 +10111,7 @@ class BasicModel(BaseModel):
             raise ValueError("answer resolution requires at least one question")
         if self.reconstruct_in_loop and understanding.input_reconstruction is None:
             raise RuntimeError("query boundary requires completed input reconstruction")
-        with self._query_boundary_scope(self._completed_query_rows(understanding)):
+        with self._query_boundary_scope(self._resolved_query_rows(understanding, questions)):
             try:
                 return self._resolve_answer(understanding, questions)
             finally:
@@ -15766,8 +15792,9 @@ class BasicModel(BaseModel):
         self._kept_path_output = None
         self._sentence_understandings = {}
         self._sentence_open_fields = {}
-        self._placement_openings = []
-        self._paired_openings = []
+        if not (getattr(self, '_brick_grad_accum', False) and not getattr(self, '_brick_grad_first', True)):
+            self._placement_openings = []
+            self._paired_openings = []
         self._sentence_opening_costs = {}
         self._sentence_look_fields = {}
         self._sentence_done_fields = {}
@@ -16006,7 +16033,7 @@ class BasicModel(BaseModel):
             if B_pre is not None:
                 ss.ensure_microbatch(B_pre, 1)
 
-        if train:
+        if train and (not getattr(self, '_brick_grad_accum', False) or getattr(self, '_brick_grad_first', True)):
             optimizer.zero_grad()
         with torch.set_grad_enabled(bool(train)):
             self._stage_attention_meters(training=bool(train))
@@ -16755,28 +16782,32 @@ class BasicModel(BaseModel):
                     self.paramUpdate()
                 optimizer.step()
                 _fineweb_step_performed = True
-            self._project_sentence_parameters(optimizer)
-            if _fineweb_step_performed and getattr(self, '_placement_openings', None):
-                self._place_observations()
-            from ActionLearning import record as record_steps
-            record_steps(self, step_before)
-            self._assert_finite_train_state("after optimizer.step")
+            brick_step_ready = (not getattr(self, '_brick_grad_accum', False)
+                                or getattr(self, '_brick_grad_last', True))
+            if brick_step_ready:
+                self._project_sentence_parameters(optimizer)
+                if _fineweb_step_performed and getattr(self, '_placement_openings', None):
+                    self._place_observations()
+                from ActionLearning import record as record_steps
+                record_steps(self, step_before)
+                self._assert_finite_train_state("after optimizer.step")
             # The episode credit boundary (spec 8.2): durable LTM detaches
             # here, after the one optimizer step of the episode.
             self._end_what_episodes()
-            self._flush_partspace_promotions(optimizer=optimizer)
-            self._clamp_symbolic_codebook()
-            # 2026-05-28: enforce the |W| <= 1 invariant on the
-            # Embedding (Lexicon) by re-projecting rows onto the unit
-            # ball after each optimizer step. Matches the SBOW
-            # pre-training pattern at bin/embed.py:1976. Without this,
-            # JOINT training drifts Embedding rows beyond [-1, 1]
-            # (measured: |W|.max ~ 1.54 after 200 epochs on XOR_exact),
-            # which breaks the nearest-Embedding reverse decode -- the
-            # bounded recon vector from pi.reverse cannot reach the
-            # unbounded target rows.
-            self._normalize_perceptual_embedding()
-            self._advance_codebook_parameter_versions()
+            if brick_step_ready:
+                self._flush_partspace_promotions(optimizer=optimizer)
+                self._clamp_symbolic_codebook()
+                # 2026-05-28: enforce the |W| <= 1 invariant on the
+                # Embedding (Lexicon) by re-projecting rows onto the unit
+                # ball after each optimizer step. Matches the SBOW
+                # pre-training pattern at bin/embed.py:1976. Without this,
+                # JOINT training drifts Embedding rows beyond [-1, 1]
+                # (measured: |W|.max ~ 1.54 after 200 epochs on XOR_exact),
+                # which breaks the nearest-Embedding reverse decode -- the
+                # bounded recon vector from pi.reverse cannot reach the
+                # unbounded target rows.
+                self._normalize_perceptual_embedding()
+                self._advance_codebook_parameter_versions()
             # Sentence updates never advance this public batch counter.
             self._training_step_count = (
                 int(getattr(self, "_training_step_count", 0) or 0) + 1
@@ -17555,6 +17586,7 @@ class BasicModel(BaseModel):
         B_eff = ds.num_streams
 
         sentence_next = None
+        brick_sentences = 1
         if use_sentence_cursor:
             if getattr(self.inputSpace.data,
                        "has_supervised_outputs", False):
@@ -17562,14 +17594,11 @@ class BasicModel(BaseModel):
                     "complete-sentence streaming currently requires a "
                     "self-supervised text corpus")
             self._install_unit_span_fn()
-            count = getattr(self, 'sentences_per_brick', 1)
-            B_eff *= count
-            if count not in (1, 2, 4, 8):
+            brick_sentences = int(getattr(self, 'sentences_per_brick', 1) or 1)
+            if brick_sentences not in (1, 2, 4, 8):
                 raise ValueError("sentencesPerBrick must be 1, 2, 4 or 8")
-            if count > 1:
-                self.resize_streams(B_eff, storage_only=True)
             sentence_next = partial(
-                ds.next_tick if count == 1 else partial(ds.sentence_brick, count),
+                ds.next_tick,
                 max_words=int(self.occurrence_capacity),
                 word_counter=self.inputSpace.sentence_unit_count,
                 max_bytes=int(self.inputSpace.data.inputLength),
@@ -17605,9 +17634,12 @@ class BasicModel(BaseModel):
         # Async tick prefetch. ``<numWorkers>`` becomes the in-flight
         # tick budget (1 tick consumed by main + N-1 buffered). 0
         # preserves the legacy synchronous path.
+        queue_depth = (max(num_workers, brick_sentences)
+                       if (use_sentence_cursor and training and split == "train" and brick_sentences > 1)
+                       else num_workers)
         prefetcher = (
             BasicModel._TickPrefetcher(
-                ds, queue_size=num_workers,
+                ds, queue_size=queue_depth,
                 next_fn=sentence_next if use_sentence_cursor else None,
                 done_fn=ds.all_done)
             if num_workers > 0 else None)
@@ -17648,6 +17680,41 @@ class BasicModel(BaseModel):
             max_brick_w = 0
             self.reset_word_unit_stats()
             epoch_started = time.monotonic()
+            pending_tick = None
+
+            def _pull_tick():
+                nonlocal pending_tick
+                if pending_tick is not None:
+                    item = pending_tick
+                    pending_tick = None
+                    return item
+                if prefetcher is not None:
+                    queued_tick = prefetcher.next()
+                    if queued_tick is None:
+                        return None
+                    tick, src = queued_tick
+                    return tick[0], tick[1], tick[2], src, prefetcher.last_cursor_state
+                if ds.all_done():
+                    return None
+                if use_sentence_cursor:
+                    items, outs, ends = sentence_next()
+                else:
+                    items, outs, ends = ds.next_tick()
+                src = copy.deepcopy(getattr(ds, "last_source_indices", None))
+                cur = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
+                return items, outs, ends, src, cur
+
+            def _tick_stage(src):
+                windows = getattr(ds, '_stage_windows', None)
+                if not windows or not src:
+                    return None
+                rows = [i for stream in src
+                        for i in (stream if isinstance(stream, (list, tuple)) else (() if stream is None else (stream,)))]
+                for idx_s, (lo, hi, _) in enumerate(windows):
+                    if any(lo <= i < hi for i in rows):
+                        return idx_s
+                return None
+
             while True:
                 deadline = getattr(
                     self, "_training_deadline_monotonic", None)
@@ -17675,165 +17742,198 @@ class BasicModel(BaseModel):
                         f"early ({batches_run} batches this epoch, "
                         f"{self._train_batches_seen} total).")
                     break
-                if prefetcher is not None:
-                    queued_tick = prefetcher.next()
-                    if queued_tick is None:
-                        break
-                    tick, source_rows = queued_tick
-                    inp_items, out_items, hard_eos = tick
-                    consumed_cursor = prefetcher.last_cursor_state
-                else:
-                    if ds.all_done():
-                        break
-                    if use_sentence_cursor:
-                        inp_items, out_items, hard_eos = sentence_next()
-                    else:
-                        inp_items, out_items, hard_eos = ds.next_tick()
-                    source_rows = copy.deepcopy(getattr(
-                        ds, "last_source_indices", None))
-                    consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
+                first_tick = _pull_tick()
+                if first_tick is None:
+                    break
                 if resume_skip > 0:
+                    consumed_cursor = first_tick[4]
                     resume_skip -= 1
                     self._resume_batches_to_skip = resume_skip
                     continue
-                if training and split == 'train' and source_rows is not None:
-                    from Corpus import admit_stage
-                    admit_stage(self,ds,source_rows)
-                batch_sentences = 0
-                if use_byte_cursor:
-                    # Byte slab: convert uint8 -> int8 [B, 1, slab_bytes]
-                    # to match prepInput's expected shape downstream.
-                    # Synchronous H2D: correct + race-free (non_blocking
-                    # on an ephemeral pinned buffer corrupts data when
-                    # freed pre-transfer -- the NaN source).
-                    inputTensor = inp_items.to(
-                        device=TheDevice.get(), dtype=torch.int8
-                    ).unsqueeze(1)
-                    # Hand the *host* slab to the lexer (consumed once in
-                    # InputSpace._lex_batch). `inputTensor` is exactly
-                    # `inp_items.to(device,int8).unsqueeze(1)`, so the
-                    # bytes are identical (_to_text masks `& 0xFF`, so
-                    # int8/uint8 agree); lexing the host copy makes
-                    # `_to_text`'s `.tolist()` a CPU op instead of a
-                    # cudaMemcpyDtoH (residual A, doc/BrickHostSyncStatus
-                    # .md). Device path stays the fallback for non-cursor
-                    # callers.
-                    self.inputSpace._host_input_slab = inp_items
-                    outputTensor = byte_stub_output
-                    B_step = B_eff
-                elif use_sentence_cursor:
-                    batch_sentences = sum(
-                        1 for item in inp_items
-                        if isinstance(item, str) and item.strip())
-                    if batch_sentences < 1:
-                        raise RuntimeError(
-                            "sentence cursor emitted no live sentences")
-                    inputTensor = self.inputSpace.prepInput(inp_items)
-                    outputTensor = (
-                        sentence_stub_output if out_items is None or count > 1
-                        else self.outputSpace.prepOutput(out_items))
-                    B_step = B_eff
-                else:
-                    # Trial mode: caller supplies raw inputs/outputs;
-                    # prepInput / prepOutput stage them onto device.
-                    B_step = (inp_items.shape[0]
-                              if isinstance(inp_items, torch.Tensor)
-                              else len(inp_items))
-                    inputTensor = self.inputSpace.prepInput(inp_items)
-                    outputTensor = self.outputSpace.prepOutput(out_items)
-
-                teacher = getattr(self, "teacher", None)
-                if teacher is not None:
-                    teacher.stage_batch_sources(split, source_rows)
-
-                # Unified path: AR modes drive their outer pos loop
-                # inside BasicModel.forward() via the sliding-window
-                # buffer on InputSpace; non-AR modes run one pass. See
-                # basicmodel/doc/specs/2026-04-20-streaming-ar-training-loop-design.md
-                #
-                # ``progress`` (cursor's doc-fraction completed) lets
-                # ``runBatch`` print a percent next to its ``batch =``
-                # line so long runs report visible progress. Cap at the
-                # ``max_batches`` slice when set so a capped pass shows
-                # 100% at its own completion rather than the underlying
-                # cursor's fraction.
-                if max_batches is not None and max_batches > 0:
-                    cap_frac = (batches_run + 1) / float(max_batches)
-                    progress_frac = min(1.0, cap_frac)
-                else:
-                    progress_frac = ds.progress() if hasattr(ds, 'progress') else None
-                # Trial-split: a deterministic fraction of TRAINING batches run
-                # as pure next-idea PREDICTION trials (recon terms zeroed); the
-                # rest reconstruct. Bresenham-style ratio (no RNG -> no test
-                # flakiness); ratio 0 -> always "reconstruct" -> byte-identical.
-                # Decided ONCE per sentence so both two-pass passes agree.
-                _ptr = float(getattr(self, 'prediction_trial_ratio', 0.0) or 0.0)
-                _trial_mode = ("predict"
-                               if (training and _ptr > 0.0
-                                   and int((step + 1) * _ptr) != int(step * _ptr))
-                               else "reconstruct")
-                # What curriculum (Step 9): a deterministic fraction of
-                # training batches ask past/future (temporal) or inference
-                # questions instead of the default family; distance grows
-                # with <whatCurriculumDistance>. "none" -> byte-identical.
-                _cur_questions = self._curriculum_questions(
-                    step, split=split, batch_size=B_step,
-                    sentence_index=step, source_rows=source_rows,
-                    training=training)
-                self._thought_document_ends = tuple(hard_eos)
-                self._curriculum_generated_questions = _cur_questions is not None
+                multi_brick = (use_sentence_cursor and training and split == "train"
+                               and brick_sentences > 1)
+                brick_ticks = [first_tick]
+                if multi_brick:
+                    brick_limit = brick_sentences
+                    if max_batches is not None:
+                        brick_limit = min(brick_limit, max(1, int(max_batches) - batches_run))
+                    if global_max is not None:
+                        brick_limit = min(brick_limit, max(1, int(global_max) - self._train_batches_seen))
+                    first_stage = _tick_stage(first_tick[3])
+                    while len(brick_ticks) < brick_limit:
+                        nxt = _pull_tick()
+                        if nxt is None:
+                            break
+                        if first_stage is not None and _tick_stage(nxt[3]) != first_stage:
+                            pending_tick = nxt
+                            break
+                        brick_ticks.append(nxt)
+                K = len(brick_ticks)
                 try:
-                    result, _ = self.runBatch(
-                        train=training, batchNum=step,
-                        batchSize=B_step, split=split,
-                        optimizer=optimizer,
-                        batch_override=(inputTensor, outputTensor),
-                        progress=progress_frac,
-                        questions=_cur_questions,
-                        trial_mode=_trial_mode,
-                        source_rows=source_rows,
-                    )
+                    for brick_idx, (inp_items, out_items, hard_eos, source_rows, tick_cursor) in enumerate(brick_ticks):
+                        consumed_cursor = tick_cursor
+                        if K > 1:
+                            self._brick_grad_accum = True
+                            self._brick_grad_first = (brick_idx == 0)
+                            self._brick_grad_last = (brick_idx == K - 1)
+                            self._brick_grad_scale = 1.0 / float(K)
+                            self._drop_brick_ltm = True
+                        else:
+                            self._brick_grad_accum = False
+                            self._brick_grad_first = True
+                            self._brick_grad_last = True
+                            self._brick_grad_scale = 1.0
+                            self._drop_brick_ltm = False
+                        if training and split == 'train' and source_rows is not None:
+                            from Corpus import admit_stage
+                            admit_stage(self,ds,source_rows)
+                        batch_sentences = 0
+                        if use_byte_cursor:
+                            # Byte slab: convert uint8 -> int8 [B, 1, slab_bytes]
+                            # to match prepInput's expected shape downstream.
+                            # Synchronous H2D: correct + race-free (non_blocking
+                            # on an ephemeral pinned buffer corrupts data when
+                            # freed pre-transfer -- the NaN source).
+                            inputTensor = inp_items.to(
+                                device=TheDevice.get(), dtype=torch.int8
+                            ).unsqueeze(1)
+                            # Hand the *host* slab to the lexer (consumed once in
+                            # InputSpace._lex_batch). `inputTensor` is exactly
+                            # `inp_items.to(device,int8).unsqueeze(1)`, so the
+                            # bytes are identical (_to_text masks `& 0xFF`, so
+                            # int8/uint8 agree); lexing the host copy makes
+                            # `_to_text`'s `.tolist()` a CPU op instead of a
+                            # cudaMemcpyDtoH (residual A, doc/BrickHostSyncStatus
+                            # .md). Device path stays the fallback for non-cursor
+                            # callers.
+                            self.inputSpace._host_input_slab = inp_items
+                            outputTensor = byte_stub_output
+                            B_step = B_eff
+                        elif use_sentence_cursor:
+                            batch_sentences = sum(
+                                1 for item in inp_items
+                                if isinstance(item, str) and item.strip())
+                            if batch_sentences < 1:
+                                raise RuntimeError(
+                                    "sentence cursor emitted no live sentences")
+                            inputTensor = self.inputSpace.prepInput(inp_items)
+                            outputTensor = (
+                                sentence_stub_output if out_items is None
+                                else self.outputSpace.prepOutput(out_items))
+                            B_step = B_eff
+                        else:
+                            # Trial mode: caller supplies raw inputs/outputs;
+                            # prepInput / prepOutput stage them onto device.
+                            B_step = (inp_items.shape[0]
+                                      if isinstance(inp_items, torch.Tensor)
+                                      else len(inp_items))
+                            inputTensor = self.inputSpace.prepInput(inp_items)
+                            outputTensor = self.outputSpace.prepOutput(out_items)
+
+                        teacher = getattr(self, "teacher", None)
+                        if teacher is not None:
+                            teacher.stage_batch_sources(split, source_rows)
+
+                        # Unified path: AR modes drive their outer pos loop
+                        # inside BasicModel.forward() via the sliding-window
+                        # buffer on InputSpace; non-AR modes run one pass. See
+                        # basicmodel/doc/specs/2026-04-20-streaming-ar-training-loop-design.md
+                        #
+                        # ``progress`` (cursor's doc-fraction completed) lets
+                        # ``runBatch`` print a percent next to its ``batch =``
+                        # line so long runs report visible progress. Cap at the
+                        # ``max_batches`` slice when set so a capped pass shows
+                        # 100% at its own completion rather than the underlying
+                        # cursor's fraction.
+                        if max_batches is not None and max_batches > 0:
+                            cap_frac = (batches_run + 1) / float(max_batches)
+                            progress_frac = min(1.0, cap_frac)
+                        else:
+                            progress_frac = ds.progress() if hasattr(ds, 'progress') else None
+                        # Trial-split: a deterministic fraction of TRAINING batches run
+                        # as pure next-idea PREDICTION trials (recon terms zeroed); the
+                        # rest reconstruct. Bresenham-style ratio (no RNG -> no test
+                        # flakiness); ratio 0 -> always "reconstruct" -> byte-identical.
+                        # Decided ONCE per sentence so both two-pass passes agree.
+                        _ptr = float(getattr(self, 'prediction_trial_ratio', 0.0) or 0.0)
+                        _trial_mode = ("predict"
+                                       if (training and _ptr > 0.0
+                                           and int((step + 1) * _ptr) != int(step * _ptr))
+                                       else "reconstruct")
+                        # What curriculum (Step 9): a deterministic fraction of
+                        # training batches ask past/future (temporal) or inference
+                        # questions instead of the default family; distance grows
+                        # with <whatCurriculumDistance>. "none" -> byte-identical.
+                        _cur_questions = self._curriculum_questions(
+                            step, split=split, batch_size=B_step,
+                            sentence_index=step, source_rows=source_rows,
+                            training=training)
+                        self._thought_document_ends = tuple(hard_eos)
+                        self._curriculum_generated_questions = _cur_questions is not None
+                        try:
+                            result, _ = self.runBatch(
+                                train=training, batchNum=step,
+                                batchSize=B_step, split=split,
+                                optimizer=optimizer,
+                                batch_override=(inputTensor, outputTensor),
+                                progress=progress_frac,
+                                questions=_cur_questions,
+                                trial_mode=_trial_mode,
+                                source_rows=source_rows,
+                            )
+                        finally:
+                            self._curriculum_generated_questions = False
+                        if result is not None:
+                            record(result)
+                        self._thought_document_ends = ()
+                        # Training record() retains no BatchResult tensors. Release
+                        # the graph-attached outputs before the next brick so the
+                        # preceding forward tape cannot overlap the next forward's
+                        # while-loop allocation. The benchmark already enforced this
+                        # boundary explicitly; the production cursor must match it.
+                        del result
+                        # Tail dispatch: word-buffer flush (§6c Path B), per-row
+                        # hard reset, soft reset, then the truth-layer compact
+                        # -- all live outside runBatch under the rolling-cursor
+                        # compute-brick contract. When accumulating across K ticks
+                        # of a brick, run per-sentence resets every tick and defer
+                        # buffer flush, compaction, and checkpointing to the end.
+                        at_brick_end = (brick_idx == K - 1)
+                        if at_brick_end:
+                            self.flush_word_buffers()
+                        if not use_byte_cursor:
+                            self.dispatch_sentence_soft_reset(hard_eos)
+                        self.dispatch_per_row_reset(hard_eos)
+                        self.dispatch_soft_reset()
+                        if at_brick_end:
+                            self.post_tick_compact()
+                        else:
+                            self._detach_persistent_state()
+                        step += B_step
+                        batches_run += 1
+                        sentences_run += batch_sentences
+                        max_brick_w = max(
+                            max_brick_w,
+                            int(getattr(self.inputSpace, "_occurrence_width", 0) or 0))
+                        if (training and split == "train"
+                                and not getattr(self, "_preflight_active", False)):
+                            self._train_batches_seen += 1
+                            self._epoch_batches_seen = int(getattr(
+                                self, "_epoch_batches_seen", 0) or 0) + 1
+                            self._checkpoint_batch_size = int(batchSize)
+                            self._checkpoint_corpus_cursor = copy.deepcopy(consumed_cursor)
+                            if at_brick_end:
+                                __import__('IntervalLog').observe_interval(self, training=training, split=split)
+                                # Save after the outer cursor count advances so a resumed
+                                # checkpoint's progress metadata describes the update it
+                                # actually contains, not the preceding batch.
+                                self._maybe_save_periodic_checkpoint()
                 finally:
-                    self._curriculum_generated_questions = False
-                if result is not None:
-                    record(result)
-                self._thought_document_ends = ()
-                # Training record() retains no BatchResult tensors. Release
-                # the graph-attached outputs before the next brick so the
-                # preceding forward tape cannot overlap the next forward's
-                # while-loop allocation. The benchmark already enforced this
-                # boundary explicitly; the production cursor must match it.
-                del result
-                # Tail dispatch: word-buffer flush (§6c Path B), per-row
-                # hard reset, soft reset, then the truth-layer compact
-                # -- all live outside runBatch under the rolling-cursor
-                # compute-brick contract. Flush runs first so the
-                # materialized ``subspace.word`` is available to any
-                # post-tick consumer the Reset path might touch.
-                self.flush_word_buffers()
-                if not use_byte_cursor:
-                    self.dispatch_sentence_soft_reset(hard_eos)
-                self.dispatch_per_row_reset(hard_eos)
-                self.dispatch_soft_reset()
-                self.post_tick_compact()
-                step += B_step
-                batches_run += 1
-                sentences_run += batch_sentences
-                max_brick_w = max(
-                    max_brick_w,
-                    int(getattr(self.inputSpace, "_occurrence_width", 0) or 0))
-                if (training and split == "train"
-                        and not getattr(self, "_preflight_active", False)):
-                    self._train_batches_seen += 1
-                    self._epoch_batches_seen = int(getattr(
-                        self, "_epoch_batches_seen", 0) or 0) + 1
-                    self._checkpoint_batch_size = int(batchSize)
-                    self._checkpoint_corpus_cursor = copy.deepcopy(consumed_cursor)
-                    __import__('IntervalLog').observe_interval(self, training=training, split=split)
-                    # Save after the outer cursor count advances so a resumed
-                    # checkpoint's progress metadata describes the update it
-                    # actually contains, not the preceding batch.
-                    self._maybe_save_periodic_checkpoint()
+                    self._brick_grad_accum = False
+                    self._brick_grad_first = True
+                    self._brick_grad_last = True
+                    self._brick_grad_scale = 1.0
+                    self._drop_brick_ltm = False
 
         # Stop the prefetch worker now that the loop is done. The
         # thread is daemon=True so an exception unwinding past this
@@ -21359,8 +21459,12 @@ class BasicModel(BaseModel):
         optimizer = self._sentence_optimizer
         if optimizer is None:
             raise RuntimeError('sentence training requires the live optimizer')
-        self._adopt_fresh_parameters(optimizer)
-        optimizer.zero_grad()
+        accum = getattr(self, '_brick_grad_accum', False)
+        first = getattr(self, '_brick_grad_first', True)
+        last = getattr(self, '_brick_grad_last', True)
+        if not accum or first:
+            self._adopt_fresh_parameters(optimizer)
+            optimizer.zero_grad()
         from GradientProjection import _without_autocast
         sample_param = next((p for g in optimizer.param_groups for p in g['params']), None)
         self._sentence_backward = True
@@ -21370,6 +21474,12 @@ class BasicModel(BaseModel):
         finally:
             self._sentence_backward = False
         self._assert_finite_train_state('after sentence backward')
+        if accum and not last:
+            self._sentence_backward_done = True
+            registry = self.__dict__.get('_sentence_cost_registry')
+            if hasattr(registry, 'release'):
+                registry.release()
+            return
         # The same proximal regularizer belongs to each actual smooth update.
         # Input-only batches may have no additional batch-end backward at all.
         from ActionLearning import snapshot as snapshot_steps
@@ -22158,7 +22268,7 @@ class BasicModel(BaseModel):
                         symbols=written_clauses[b].get(('symbols', id(clause)), ()),
                         activations=written_clauses[b].get(('activations', id(clause)), ()))
         pending_rem = self.__dict__.pop('_pending_direct_remembers', None)
-        if store is not None and pending_rem is not None:
+        if store is not None and pending_rem is not None and not getattr(self, '_drop_brick_ltm', False):
             # Each successful remember supplies its own root. LTM joins nothing.
             from SentenceAttends import staged_clauses
             for b, clauses in enumerate(staged_clauses(pending_rem)):
@@ -23375,7 +23485,8 @@ class BasicModel(BaseModel):
                     else:
                         self._sentence_train_step(sentence_loss)
                         self._single_sentence_steps += 1
-                        self._place_observations()
+                        if not getattr(self, '_brick_grad_accum', False) or getattr(self, '_brick_grad_last', True):
+                            self._place_observations()
                         if looks is not None:
                             looks.release_training_path()
                     self._single_sentence_objectives = None

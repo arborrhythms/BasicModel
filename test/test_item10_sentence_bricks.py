@@ -14,14 +14,16 @@ def test_contiguous_slots(count):
     expected = [[x for x in texts[i:i+8] if x.strip()] for i in range(0, 32, 8)]
     result = [[] for _ in expected]
     while not ds.all_done():
-        rows, _, ends = ds.sentence_brick(count, max_words=2, word_counter=lambda s: len(s.split()))
-        assert len(rows) == len(ends) == 4 * count
-        for i, (text, source) in enumerate(zip(rows, ds.last_source_indices, strict=True)):
-            if text:
-                assert text == texts[source[0]]
-                result[i // count].append(text)
-            else:
-                assert source == []
+        ticks = ds.sentence_brick(count, max_words=2, word_counter=lambda s: len(s.split()))
+        assert 1 <= len(ticks) <= count
+        for rows, _, ends, sources in ticks:
+            assert len(rows) == len(ends) == len(sources) == 4
+            for lane, (text, source) in enumerate(zip(rows, sources, strict=True)):
+                if text:
+                    assert text == texts[source[0]]
+                    result[lane].append(text)
+                else:
+                    assert source == []
     assert result == expected
 
 
@@ -78,11 +80,14 @@ def test_stage_boundary_pads_then_resumes():
     from Corpus import CurriculumStreamDataset
     ds = CurriculumStreamDataset(['a', 'b', 'c', 'd'], 2, stages=[0, 0, 1, 1],
                                  document_ids=list(range(4)))
-    assert ds.sentence_brick(2, max_bytes=2)[0] == ['a', '', 'b', '']
+    ticks0 = ds.sentence_brick(2, max_bytes=2)
+    assert len(ticks0) == 1 and ticks0[0][0] == ['a', 'b']
     checkpoint = ds.cursor_state()
-    assert ds.sentence_brick(2, max_bytes=2)[0] == ['c', '', 'd', '']
+    ticks1 = ds.sentence_brick(2, max_bytes=2)
+    assert len(ticks1) == 1 and ticks1[0][0] == ['c', 'd']
     ds.restore_cursor(checkpoint)
-    assert ds.sentence_brick(2, max_bytes=2)[0] == ['c', '', 'd', '']
+    ticks2 = ds.sentence_brick(2, max_bytes=2)
+    assert len(ticks2) == 1 and ticks2[0][0] == ['c', 'd']
 
 
 def test_snapshot_consumes_previous_unit_and_keeps_replacement(monkeypatch):
@@ -101,7 +106,12 @@ def test_snapshot_consumes_previous_unit_and_keeps_replacement(monkeypatch):
         monkeypatch.setattr(model.wholeSpace, 'delimiter_values',
                             lambda device=None: torch.arange(256, device=device).ne(0))
         net = model.attention_network
-        net.idle_head = torch.nn.Parameter(torch.zeros(3, net.width))
+        if net.idle_head is None:
+            net.idle_head = torch.nn.Parameter(torch.zeros(3, net.width))
+        if getattr(net, 'idle_bias', None) is None:
+            net.idle_bias = torch.nn.Parameter(torch.zeros(3))
+        if getattr(net, 'progress_idle', None) is None:
+            net.progress_idle = torch.nn.Parameter(torch.zeros(4, 3))
         original = Attention.stage_choices
         pushed, seen, strokes, incoming = [], [], [], []
         enqueue, step, act = Attends._enqueue, Attends._step_round, Attends._act
@@ -167,6 +177,7 @@ def test_blind_stroke_does_not_disable_later_enqueue_credit():
     loss = reading_pressure(heads, unread, pending, torch.ones_like(unread), 3, 4)
     grad, = torch.autograd.grad(loss.sum(), heads)
     assert grad[0, 0, 0, 0] < 0
+    assert grad[0, 0, 1, -1] < 0 and grad[0, 0, 1, 3] > 0
     assert grad[0, 1, 1, 3] < 0
     assert grad[0, :2, 2, 4].gt(0).all()
     assert grad[0, :2, 2, -1].lt(0).all()
@@ -211,9 +222,9 @@ def test_one_slot_preserves_forward_and_gradients():
     original = ds.next_tick(max_bytes=4)
     ds.reset_cursor()
     packed = ds.sentence_brick(1, max_bytes=4)
-    assert packed == original
+    assert len(packed) == 1 and packed[0][:3] == original
     first, grads = read(original)
-    second, actual = read(packed)
+    second, actual = read(packed[0][:3])
     assert grads and torch.equal(first, second)
     torch.testing.assert_close(actual, grads, atol=0, rtol=0)
 
@@ -239,22 +250,267 @@ def test_serial_checkpoint_loads_with_zero_idle_heads(monkeypatch):
 
     monkeypatch.setattr(TheXMLConfig, 'get', setting)
     serial = AttentionNetwork(encoding, menu, width=8, own=2)
-    assert 'idle_head' not in serial.state_dict()
+    for name in ('idle_head', 'idle_bias', 'progress_idle'):
+        assert name not in serial.state_dict()
     enabled = True
     staged = AttentionNetwork(encoding, menu, width=8, own=2)
     staged.load_state_dict(serial.state_dict(), strict=True)
     assert not staged.idle_head.count_nonzero()
+    assert not staged.idle_bias.count_nonzero()
+    assert not staged.progress_idle.count_nonzero()
     serial.load_state_dict(staged.state_dict(), strict=True)
 
 
-def test_dependent_documents_keep_their_lane_while_peers_fill_slots():
+def test_dependent_documents_keep_full_occupancy_across_ticks():
     ds = SentenceStreamDataset(list('abcdefgh'), 2, document_ids=[0, 0, 1, 2, 3, 4, 5, 6])
-    rows, _, ends = ds.sentence_brick(4, max_bytes=1)
-    assert rows == ['a', '', '', '', 'e', 'f', 'g', 'h']
-    assert ends == [False] + [True] * 7
-    assert ds.sentence_brick(4, max_bytes=1)[0] == ['b', 'c', 'd', '', '', '', '', '']
+    ticks = ds.sentence_brick(4, max_bytes=1)
+    assert [t[0] for t in ticks] == [['a', 'e'], ['b', 'f'], ['c', 'g'], ['d', 'h']]
+    assert [t[2] for t in ticks] == [[False, True], [True, True], [True, True], [True, True]]
     assert ds.all_done()
     ds = SentenceStreamDataset(list('abcd'), 1, document_ids=[0, 1, 1, 2])
-    assert ds.sentence_brick(2, max_bytes=1)[0] == ['a', '']
-    assert ds.sentence_brick(2, max_bytes=1)[0] == ['b', '']
-    assert ds.sentence_brick(2, max_bytes=1)[0] == ['c', 'd']
+    ticks = ds.sentence_brick(4, max_bytes=1)
+    assert [t[0] for t in ticks] == [['a'], ['b'], ['c'], ['d']]
+    assert [t[2] for t in ticks] == [[True], [False], [True], [True]]
+
+
+def test_pipelined_silent_timeout_charges_motor_idle():
+    from types import SimpleNamespace as NS
+    import Output
+    from SentenceAttends import Attends
+    from Understanding import MotorCortex
+
+    # Row 0: silent done at round 1.
+    # Row 1: unread timeout with forced done at round 2 (motor_logits finite count == 1 on round 2) -> charges round 1 (last_eligible).
+    # Row 2: post-read silence on motor_idle at rounds 1 and 2 -> charges both post-read motor_idle rounds.
+    actions = torch.tensor([[[0, 6, 6], [6, 6, 1], [-1, -1, -1]],
+                            [[0, 6, 6], [6, 2, 6], [6, 6, 1]],
+                            [[0, 6, 6], [6, 2, 6], [6, 6, 6]]])
+    logits = torch.zeros(3, 3, 3, 7)
+    logits[1, 2, 2, :] = -torch.inf
+    logits[1, 2, 2, 1] = 0.
+    proposal = torch.ones(3, 3, 3)
+    failed = torch.zeros(3, 3, 3, dtype=torch.bool)
+    round_actions = torch.tensor([[0, 1, -1], [0, 2, 1], [0, 2, 6]])
+    columns = dict(action=round_actions, failed=torch.zeros_like(round_actions, dtype=torch.bool),
+                   proposal=torch.ones_like(round_actions))
+    pushed = torch.tensor([[False, False], [False, False], [False, True]])
+    data = NS(what=lambda q: NS(available=True, what=q))
+    language = NS(not_trying_cost=8., TREE_OPERATORS=('act',))
+    model = NS(languageSpace=language, inputSpace=NS(data=data),
+               _sentence_answer_questions=('a', 'b', 'c'),
+               _output_target_cost=lambda *_: torch.full((3,), 2.5))
+    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
+    stages = NS(actions=actions.transpose(0, 1), logits=logits.transpose(0, 1),
+                proposal=proposal.transpose(0, 1), failed=failed.transpose(0, 1))
+    path = NS(model=model, walk=NS(chooser=chooser), round_column=columns.get,
+              decision_column=lambda key: pushed,
+              _walk_state=NS(live=torch.ones(3, 1, dtype=torch.bool)),
+              _painted=(None, None, None, torch.zeros(3, dtype=torch.long)),
+              _round_count=3, _compose_rounds=NS(stages=stages))
+    field = MotorCortex(torch.tensor([0]), torch.ones(1, 3, 1, 2), torch.zeros(3, 1, 2),
+                        torch.zeros(3, 1, 2), None, motor_activity=torch.zeros(1, 3, 1))
+    construction = Output.AnswerConstruction(actual=None, derivation=None, answer_field=field,
+                                              byte_amounts=torch.zeros(3, 1, 256))
+    delta = Attends._answer_returns(path, construction, torch.full((3,), 8.))
+    torch.testing.assert_close(delta, torch.tensor([[0., 8., 0.], [0., 8., 0.], [0., 0., 8.]]))
+
+
+def test_pipelined_clause_credit_gives_done_zero_remaining_cost():
+    from types import SimpleNamespace as NS
+    from SentenceAttends import Attends
+
+    # Round 0: paint stroke (remaining=3), Round 1: motor_idle after painting (remaining=2), Round 2: done (remaining=1).
+    actions = torch.tensor([[[0, 6, 3], [6, 6, 6], [6, 6, 1]]])
+    logits = torch.zeros(1, 3, 3, 7)
+    proposal = torch.ones(1, 3, 3)
+    failed = torch.zeros(1, 3, 3, dtype=torch.bool)
+    round_actions = torch.tensor([[3, 6, 1]])
+    columns = dict(action=round_actions, failed=torch.zeros_like(round_actions, dtype=torch.bool),
+                   eligible=torch.ones_like(round_actions, dtype=torch.bool),
+                   proposal=torch.ones_like(round_actions))
+    language = NS(not_trying_cost=8., illegal_operator_cost=1., TREE_OPERATORS=('act',), learned_legality=True)
+    model = NS(languageSpace=language)
+    stages = NS(actions=actions.transpose(0, 1), logits=logits.transpose(0, 1),
+                proposal=proposal.transpose(0, 1), failed=failed.transpose(0, 1))
+    path = NS(model=model, round_column=columns.get, _motor_output=False, _round_count=3,
+              _compose_rounds=NS(stages=stages), present=torch.ones(1, dtype=torch.bool),
+              clause_credit=lambda rc, normalize_answer=False: Attends.clause_credit(path, rc, normalize_answer=normalize_answer),
+              _clause_returns=lambda rc, normalize_answer=False: Attends._clause_returns(path, rc, normalize_answer=normalize_answer))
+    delta, mask = Attends.clause_credit(path, 0.25)
+    # 3 rounds * 3 stages: [r0_p, r0_c, r0_m, r1_p, r1_c, r1_m, r2_p, r2_c, r2_m]
+    motor_delta = delta[0, 2::3]
+    torch.testing.assert_close(motor_delta, torch.tensor([0.5, 0.25, 0.0]))
+    assert mask[0, 8].item() is True
+
+
+def test_pipelined_stage_selection_and_progress_idle_aot_fullgraph():
+    from AttentionNetwork import AttentionNetwork
+    from SentenceCredit import reading_pressure
+    net = AttentionNetwork(
+        type('E', (), dict(fields_width=4, proprio_width=4, stm_width=4))(),
+        type('M', (), dict(_menu_rows=torch.arange(6)))(),
+        width=4, own=2,
+    )
+    net.idle_head = torch.nn.Parameter(torch.zeros(3, 4))
+    net.idle_bias = torch.nn.Parameter(torch.zeros(3))
+    net.progress_idle = torch.nn.Parameter(torch.zeros(4, 3))
+    scores = torch.tensor([[4., -1., -1., 2., 1., -1.],
+                           [4., 8., -1., 2., 1., -1.]], requires_grad=True)
+    h = torch.ones(2, 4, requires_grad=True)
+    def run(s, hidden):
+        idle = torch.nn.functional.linear(hidden, net.idle_head, net.idle_bias)
+        unseen_empty = s[:, 0] > 0
+        unseen_pending = s[:, 0] <= 0
+        zeros = torch.zeros(2, dtype=torch.bool)
+        idle = net.progress_idle_scores(idle, s.shape[1], unseen_empty, unseen_pending, zeros, zeros)
+        st = choose(s, idle, s[:, 0] > 0)['stages']
+        loss = reading_pressure(st.logits[:, None], torch.ones(2, 1, dtype=torch.bool),
+                                torch.zeros(2, 1, dtype=torch.bool), torch.ones(2, 1, dtype=torch.bool), 3, 4)
+        return st.actions, loss.sum()
+    ref = run(scores, h)
+    compiled = torch.compile(run, backend='aot_eager', fullgraph=True)(scores, h)
+    torch.testing.assert_close(compiled, ref, rtol=0, atol=0)
+    params = (scores, h, net.idle_head, net.idle_bias, net.progress_idle)
+    torch.testing.assert_close(torch.autograd.grad(compiled[1], params, allow_unused=True),
+                               torch.autograd.grad(ref[1], params, allow_unused=True), rtol=0, atol=0)
+
+
+def test_eager_compose_skips_inactive_field_operators_with_fixed_parity(monkeypatch):
+    from Assessment import begin_echo_lesson
+    from Attention import ComposeRounds
+    from SentenceAttends import Attends
+    from test_item11_joint_candidates import student
+
+    rng = torch.get_rng_state()
+
+    def build():
+        torch.set_rng_state(rng)
+        m = student()
+        begin_echo_lesson(m, include_act=True)
+        m.languageSpace.make_available('cognize')
+        m.eval()
+        m._install_unit_span_fn()
+        return m
+
+    field_calls = []
+    orig_field_step = Attends._field_step
+    def traced_field_step(self, name, selected, stm, inputs, buffer):
+        field_calls.append(name)
+        return orig_field_step(self, name, selected, stm, inputs, buffer)
+
+    m_eager = build()
+    m_fixed = build()
+    try:
+        cognize_idx = m_eager.languageSpace.TREE_OPERATORS.index('cognize')
+        orig_choose = ComposeRounds.choose
+
+        def deterministic_choose(self, chooser, scores, left, *args, **kwargs):
+            turn = int(self.turn)
+            forced = scores.new_full(scores.shape, -20.)
+            if turn == 0:
+                forced[:, chooser._look_menu_columns[0]] = 10.
+            elif turn == 1:
+                forced[:, chooser._tree_menu_columns[cognize_idx]] = 10.
+            else:
+                forced[:, chooser._look_menu_columns[1]] = 10.
+            if 'pipeline' in kwargs:
+                idle, pending, act_col = kwargs['pipeline']
+                kwargs['pipeline'] = (idle.new_full(idle.shape, -20.), pending, act_col)
+            return orig_choose(self, chooser, forced, left, *args, **kwargs)
+
+        monkeypatch.setattr(ComposeRounds, 'choose', deterministic_choose)
+        monkeypatch.setattr(Attends, '_field_step', traced_field_step)
+        m_fixed._fixed_round_schedule = True
+
+        run_rng = torch.get_rng_state()
+        with torch.no_grad():
+            torch.set_rng_state(run_rng)
+            r_eager = m_eager.understand(m_eager.inputSpace.prepInput(['hi']))
+            eager_calls = list(field_calls)
+            field_calls.clear()
+            torch.set_rng_state(run_rng)
+            r_fixed = m_fixed.understand(m_fixed.inputSpace.prepInput(['hi']))
+            fixed_calls = list(field_calls)
+
+        assert eager_calls == ['cognize']
+        assert len(fixed_calls) > len(eager_calls)
+        torch.testing.assert_close(r_eager.input_reconstruction.sentence_costs,
+                                   r_fixed.input_reconstruction.sentence_costs, atol=1e-5, rtol=1e-5)
+    finally:
+        m_eager.End()
+        m_fixed.End()
+
+
+def test_multi_sentence_brick_accumulates_gradients_and_skips_ltm(monkeypatch):
+    from Assessment import begin_echo_lesson
+    from test_item11_joint_candidates import student
+    from data import TheData
+    rng = torch.get_rng_state()
+
+    def build():
+        torch.set_rng_state(rng)
+        m = student()
+        begin_echo_lesson(m, include_act=True)
+        m.teacher = None
+        m.train()
+        m.ergodic = False
+        m._install_unit_span_fn()
+        m._stm_reducer().chooser.temperature = 0.0
+        m.inputSpace.data.train_input = list(texts)
+        return m
+
+    texts = ['a', 'b', 'c', 'd']
+    # Reference: two single-sentence ticks via runEpoch, capturing each tick's
+    # gradient at identical weights (zeroing without stepping after tick 0).
+    m1 = build()
+    try:
+        ds1 = SentenceStreamDataset(texts, 1)
+        m1.sentences_per_brick = 1
+        opt1 = m1.getOptimizer()
+        grads_each = []
+        def capture_step1(*a, **kw):
+            grads_each.append({n: p.grad.detach().clone() for n, p in m1.named_parameters() if p.grad is not None})
+            return None
+        monkeypatch.setattr(opt1, 'step', capture_step1)
+        monkeypatch.setattr(m1, 'getOptimizer', lambda *a, **kw: opt1)
+        monkeypatch.setattr(m1, '_place_observations', lambda *a, **kw: None)
+        monkeypatch.setattr(m1, '_flush_partspace_promotions', lambda *a, **kw: None)
+        monkeypatch.setattr(m1, '_project_sentence_parameters', lambda *a, **kw: None)
+        if m1.symbolSpace.ltm_store is not None:
+            monkeypatch.setattr(m1.symbolSpace.ltm_store, 'write_wff', lambda *a, **kw: None)
+        monkeypatch.setattr(m1.inputSpace.data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(m1.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds1})())
+        m1.runEpoch(optimizer=opt1, batchSize=1, split='train', max_batches=2)
+        assert len(grads_each) == 2
+    finally:
+        m1.End()
+
+    # Accumulated: M=2 brick over the same two ticks via runEpoch, constant B=1, LTM write_wff skipped.
+    m2 = build()
+    try:
+        ds2 = SentenceStreamDataset(texts, 1)
+        m2.sentences_per_brick = 2
+        opt2 = m2.getOptimizer()
+        writes = []
+        store = m2.symbolSpace.ltm_store
+        if store is not None:
+            monkeypatch.setattr(store, 'write_wff', lambda *a, **kw: writes.append(1))
+        steps2 = []
+        def capture_step2(*a, **kw):
+            steps2.append({n: p.grad.detach().clone() for n, p in m2.named_parameters() if p.grad is not None})
+            return None
+        monkeypatch.setattr(opt2, 'step', capture_step2)
+        monkeypatch.setattr(m2, 'getOptimizer', lambda *a, **kw: opt2)
+        monkeypatch.setattr(m2, '_place_observations', lambda *a, **kw: None)
+        monkeypatch.setattr(m2.inputSpace.data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(m2.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds2})())
+        m2.runEpoch(optimizer=opt2, batchSize=1, split='train', max_batches=2)
+        assert m2._concept_owner().nStreams == 1
+        assert len(steps2) == 1
+        assert not writes
+        for name, g in steps2[0].items():
+            g0 = grads_each[0].get(name, torch.zeros_like(g))
+            g1 = grads_each[1].get(name, torch.zeros_like(g))
+            torch.testing.assert_close(g, 0.5 * (g0 + g1), atol=1e-5, rtol=1e-5)
+    finally:
+        m2.End()

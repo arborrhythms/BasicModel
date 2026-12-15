@@ -8,6 +8,7 @@ FineWeb-EDU streaming downloads and reads parquet shards from HuggingFace,
 shared by both embed.py (embedding training) and BasicModel.py (model training).
 """
 
+import copy
 import hashlib
 import json
 import os
@@ -374,46 +375,18 @@ class SentenceStreamDataset(IterableDataset):
         return False
 
     def sentence_brick(self, count, **bounds):
-        """Fold [stream, sentence] into independent execution rows.
-
-        The cursor still owns B streams. Keep drained slots as padding and
-        publish all source addresses together for prefetch and resume.
-        Slot zero carries document state between ticks. Never open a
-        dependent successor before the predecessor has committed. Other
-        lanes can still fill their remaining independent slots.
-        """
+        """Collect up to ``count`` chronological ``B``-lane ticks for one brick."""
         if count not in (1, 2, 4, 8):
             raise ValueError("sentencesPerBrick must be 1, 2, 4 or 8")
-        if count == 1:
-            return self.next_tick(**bounds)
-        rows = [''] * (self.num_streams * count)
-        sources = [[] for _ in rows]
-        outputs = None
-        ends = [True] * len(rows)
-        blocked = [False] * self.num_streams
+        ticks = []
         for slot in range(count):
             # Do not admit the next curriculum stage in a partial brick.
-            if self.all_done() or all(blocked) or (slot and self._brick_boundary()):
+            if self.all_done() or (slot and self._brick_boundary()):
                 break
-            previous = list(self._stream_steps) if slot else None
             items, output, hard = self.next_tick(**bounds)
-            if output is not None and outputs is None:
-                outputs = [None] * len(rows)
-            for lane, item in enumerate(items):
-                if slot and (blocked[lane] or not hard[lane]):
-                    # A multi-sentence document must start in slot zero.
-                    self._stream_steps[lane] = previous[lane]
-                    blocked[lane] = True
-                    continue
-                index = lane * count + slot
-                rows[index] = item
-                sources[index] = self.last_source_indices[lane]
-                ends[index] = hard[lane]
-                blocked[lane] = not hard[lane] or not sources[index]
-                if output is not None:
-                    outputs[index] = output[lane]
-        self.last_source_indices = sources
-        return rows, outputs, ends
+            sources = copy.deepcopy(getattr(self, "last_source_indices", None))
+            ticks.append((items, output, hard, sources))
+        return ticks
 
     def _sentence_next_tick(
             self, *, max_words=None, word_counter=None, max_bytes=None,
