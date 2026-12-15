@@ -959,10 +959,17 @@ class Attends:
                 tail_seats=pool_tail if tail_active else None,
                 bind_slots=s.bind_slots if tail_active else 0,
             )
+            opening_before = getattr(self, 'opening_before', None)
+            if opening_before is not None:
+                prev_sent = opening_before.to(cog.symbols)
+                tail_cols = int(cog.previous.shape[1]) - int(prev_sent.shape[1])
+                if tail_cols > 0:
+                    prev_sent = F.pad(prev_sent, (0, 0, 0, tail_cols))
+                cog = cog._replace(previous=prev_sent[:, :cog.previous.shape[1]])
 
         # The motor network reads exactly the live state and the shared
         # encoding. Only the canvas placement uses the cursor and grid.
-        articulation = self.articulation
+        articulation = getattr(self, 'articulation', None)
         if articulation is not None:
             # An admitted word can be selected only once read into STM.
             # The visual cue already occupies its native sensory row.
@@ -972,10 +979,11 @@ class Attends:
             if cur_live is not None:
                 taken_words = taken_words & cur_live
             articulation = articulation.with_reading(taken_words)
+        stroke_kw = {'articulation': articulation} if articulation is not None else {}
         stroke = s.motor_network.stroke(
             owner, cog, encoded=encoded, count=painted[3], capacity=painted[0].shape[1],
             acting=acting, text_grid=s.motor_text_grid,
-            articulation=articulation,
+            **stroke_kw,
         )
         return paint_canvas(painted, stroke)
 
@@ -1805,7 +1813,7 @@ class Attends:
         missing = action.shape[1] - prior.shape[1]
         if missing > 0:
             prior = torch.cat((prior, prior[:, -1:].expand(-1, missing)), 1)
-        return text & prior[:, :action.shape[1]].eq(0)
+        return text & (prior[:, :action.shape[1]] == 0)
 
     def silent_emission_loss(self):
         """Credit a first attempt on non-silent supervised answers.
@@ -1839,12 +1847,26 @@ class Attends:
         non_silent = action.new_tensor(
             [v is not None and not (isinstance(v, str) and not v) for v in values], dtype=torch.bool)
         unseen = Attends._unread_text(self, action)
+        painted_ready = painted & ~unseen
+        before_ready = painted_ready.long().cumsum(1) - painted_ready.long()
+        first_stroke = torch.where(unseen, before == 0, before_ready == 0)
         looked = action.eq(0) & ~failed
         if stages is not None:
             heads = stages.logits[:self._round_count].transpose(0, 1)
             choices = stages.actions[:self._round_count].transpose(0, 1)
             looked = choices[..., 0].eq(0)
-        pending = looked.long().cumsum(1) > looked.long()
+        T = action.shape[1]
+        idx = torch.arange(1, T + 1, device=action.device)[None, :]
+        last_look = F.pad(torch.where(looked, idx, 0).cummax(1).values[:, :-1], (1, 0))
+        pushed_col = self.decision_column('pushed')
+        if pushed_col is not None:
+            pushed_t = pushed_col[:, :T].bool()
+            if pushed_t.shape[1] < T:
+                pushed_t = F.pad(pushed_t, (0, T - pushed_t.shape[1]), value=False)
+            last_push = F.pad(torch.where(pushed_t, idx, 0).cummax(1).values[:, :-1], (1, 0))
+            pending = (last_look >= last_push) & (last_look > 0)
+        else:
+            pending = last_look > 0
         push_column = getattr(self.walk.chooser, '_push_menu_column', None)
         can_push = push_column is not None and push_column.numel() > 0
         push = getattr(self.walk.chooser, '_push_index', None)
@@ -1866,12 +1888,13 @@ class Attends:
             premature = torch.zeros_like(unseen)
             eligible = live & logits[..., act].isfinite() & action.ge(0)
         ready = ~unseen | premature
-        eligible = eligible & (non_silent & self.present)[:, None] & (before == 0) & ready
+        eligible = eligible & (non_silent & self.present)[:, None] & first_stroke & ready
         if stages is None and not bool(eligible.any()):
             return None
         # NaN-safe log_softmax over finite legal actions only.
         legal = torch.isfinite(logits)
-        max_l = logits.masked_fill(~legal, -1e30).amax(-1, keepdim=True)
+        has_legal = legal.any(-1, keepdim=True)
+        max_l = torch.where(has_legal, logits.masked_fill(~legal, -1e30).amax(-1, keepdim=True), 0.)
         shifted = torch.where(legal, logits - max_l, 0.)
         log_z = torch.where(legal, shifted.exp(), 0.).sum(-1, keepdim=True).clamp_min(1e-30).log()
         missing = torch.where(need_push, shifted[..., push], shifted[..., 0])
@@ -1887,12 +1910,18 @@ class Attends:
             else:
                 alternatives = legal.clone()
                 alternatives[..., act] = False
-                explore = explore & alternatives.any(-1)
-                alt_max = shifted.masked_fill(~alternatives, -1e30).amax(-1, keepdim=True)
-                alt_log_z = (torch.where(alternatives, (shifted - alt_max).exp(), 0.)
+                alternatives[..., 1] = False
+                if can_push:
+                    alternatives[..., push] = alternatives[..., push] & pending
+                has_alt = alternatives.any(-1, keepdim=True)
+                eligible = eligible & ~(explore & ~has_alt[..., 0])
+                explore = explore & has_alt[..., 0]
+                alt_max = torch.where(has_alt, shifted.masked_fill(~alternatives, -1e30).amax(-1, keepdim=True), 0.)
+                alt_diff = torch.where(alternatives, shifted - alt_max, 0.)
+                alt_log_z = (torch.where(alternatives, alt_diff.exp(), 0.)
                              .sum(-1, keepdim=True).clamp_min(1e-30).log() + alt_max)
-                not_act_logp = alt_log_z[..., 0] - log_z[..., 0]
-                logp_target = torch.where(explore, not_act_logp, logp_target)
+                not_act_prob = torch.where(has_alt[..., 0], (alt_log_z[..., 0] - log_z[..., 0]).exp(), 0.)
+                logp_target = torch.where(explore, not_act_prob, logp_target)
         loss = -torch.where(eligible, logp_target, 0.).sum(1) / eligible.sum(1).clamp_min(1)
         return loss if stages is None else loss + pressure
 
@@ -1959,6 +1988,7 @@ class Attends:
             base = (scale * error)[:, None]
             if length == 0 and spells:
                 base = torch.where(painted & ~unobserved, base, base.clamp_max(float(scale)))
+                used = used & ~(painted & unobserved)
             delta = torch.where(used, charge.float()[:, None] - base, delta)
         if stages is not None:
             motor_logits = stages.logits[:self._round_count, :, 2].transpose(0, 1)
@@ -2000,7 +2030,8 @@ class Attends:
         ``round_cost`` or ``illegal_operator_cost``.
         A menu without remember still pays for its rounds. With no answer
         either, compare the cost to the other active streams."""
-        credit = self._clause_returns(round_cost, normalize_answer=normalize_answer)
+        credit = (self._clause_returns(round_cost, normalize_answer=True) if normalize_answer
+                  else self._clause_returns(round_cost))
         stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
         if stages is not None and credit is not None:
             difference, eligible = credit
@@ -2277,15 +2308,16 @@ class Attends:
         percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)
         self.open_look = (percepts, kept, where, open_reading)
         observation.last_where = where
+        opened_contrast = primed[0] if primed is not None else held
         self._look_inputs = LookInputs.of(cur_own, memory, None if primed is None else primed[0], held, where,
                                           None if forecasts is None else forecasts.observations, self.opening_before,
-                                          observation.look_history, opened=held)
+                                          observation.look_history, opened=opened_contrast)
         # The open look's percepts stand lit until the first look.
         self._look_inputs = self._look_inputs._replace(state=self._look_inputs.state.everything())
         init_tail = (bind_links.tail_activations(B, device=own.device, dtype=own.dtype)
                      if bind_links is not None and bind_slots > 0 else None)
         observation.set_cognitive_state(self._look_inputs.cognitive_state(
-            held, tail_seats=init_tail,
+            opened_contrast, tail_seats=init_tail,
             bind_slots=(bind_slots if init_tail is not None else 0),
         ))
         # The percepts the last sentence's pushes kept in STM go: they are
@@ -2498,8 +2530,9 @@ class Attends:
         if s.has_act and chooser._push_menu_column.numel():
             scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
             if buffer.painted is not None:
+                unseen = words_left & ~(live & state.accepted).any(-1)
                 scores = s.attention_network.progress_scores(
-                    scores, words_left & (buffer.unit < 0), (live & state.accepted).any(-1), buffer.painted[3] > 0)
+                    scores, unseen & (buffer.unit < 0), ~unseen & (buffer.unit < 0), buffer.painted[3] > 0)
         if self.articulation is not None and buffer.painted is not None:
             scores = self.articulation.menu(chooser, scores, buffer.painted, left, buffer.unit >= 0)
         options = {}

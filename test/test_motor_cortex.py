@@ -196,12 +196,12 @@ def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_st
         orig_act = Attends._act
         injected = []
 
-        def act_with_omitted_detail(self, inputs, acting, painted, *, pool_tail=None, encoded=None):
+        def act_with_omitted_detail(self, inputs, acting, painted, *, pool_tail=None, encoded=None, **kwargs):
             boost = torch.zeros_like(inputs.current)
             boost[0, row_b, 0] = 1.0
             boosted = inputs.with_cognitive(inputs.cognitive_state().with_symbols(inputs.current + boost))
             injected.append(float(boosted.current[0, row_b, 0].detach()))
-            return orig_act(self, boosted, acting, painted, pool_tail=pool_tail, encoded=encoded)
+            return orig_act(self, boosted, acting, painted, pool_tail=pool_tail, encoded=encoded, **kwargs)
 
         monkeypatch.setattr(chooser, "choose_look", scripted_choice)
         monkeypatch.setattr(Attends, "_act", act_with_omitted_detail)

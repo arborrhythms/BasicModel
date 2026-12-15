@@ -129,9 +129,26 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     room = store._room
     pi = store.symbol_table.pi
     log_dtype = torch.float32 if values.dtype in (torch.float16, torch.bfloat16) else values.dtype
-    tiny = EPS_LOG
+    # Log-domain floor strictly below low-request Order-0 activations (~3.6e-7)
+    # so clamp_min never severs gradients on active Order-0 reads, while
+    # remaining safe in fp32 (and using EPS_LOG for upper-order differences).
+    tiny = 1e-8
     compiling = torch.compiler.is_compiling()
     delayed_trace = values.new_zeros(N + 1, *values.shape[1:]) if return_delayed else None
+    has_field_pi = hasattr(store, 'field_pi') and hasattr(owner, '_field_pi_columns')
+    bands = support = None
+    if has_field_pi:
+        pf = getattr(owner, '_percept_field', None)
+        expected_span = (*values.shape[1:3], 2)
+        if (pf is not None and getattr(pf, 'values', None) is not None
+                and pf.values.shape[1:3] == values.shape[1:3]
+                and getattr(pf, 'where', None) is not None
+                and getattr(pf, 'when', None) is not None
+                and pf.where.shape == expected_span
+                and pf.when.shape == expected_span):
+            from ConceptEvidence import placement, coincidence
+            bands = placement(owner, pf, values)
+            support = coincidence(pf.when)
     for order, sigma in reversed(list(zip(store._order_of_sigma, store.orders))):
         full = hasattr(sigma, 'full_start')
         if not compiling and not sigma.nnz and not full:
@@ -148,7 +165,27 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         cols = index_range(store.nInput, device=device) if full else layout['act_uniq_owners']
         delayed_cur = (_get_delayed() if (has_delayed and (full or layout['act_has_delayed']))
                        else previous)
-        lanes_sub = columns(cols, delayed_cur)
+        if full and has_field_pi:
+            if geometry is not None:
+                addr = geometry.rows.to(device)[:, None].expand(-1, B)
+                lanes_sub, _ = owner._field_pi_columns(
+                    store, values, addr, delayed_cur, target_order=order,
+                    bands=bands, support=support)
+            elif compiling:
+                addr = index_range(N, device=device)[:, None].expand(-1, B)
+                lanes_sub, _ = owner._field_pi_columns(
+                    store, values, addr, delayed_cur, target_order=order,
+                    bands=bands, support=support)
+            else:
+                nz = (values[:lo].detach().amax(dim=(1, 2, 3)) > 0).nonzero().flatten()
+                if nz.numel():
+                    lanes_sub, _ = owner._field_pi_columns(
+                        store, values.index_select(0, nz), nz[:, None].expand(-1, B),
+                        delayed_cur, target_order=order, bands=bands, support=support)
+                else:
+                    lanes_sub = columns(cols, delayed_cur)
+        else:
+            lanes_sub = columns(cols, delayed_cur)
         use_four_route = (not sigma.negation.scale) or (getattr(sigma, 'four_routes', None) is not None)
         if use_four_route:
             stand = sigma.sums(lanes_sub, cols, act_rows, piles=True)
@@ -215,13 +252,13 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 moved_full = values.new_zeros(width + 1, *values.shape[1:], dtype=log_dtype).index_add(
                     0, torch.where(valid, local, width), moved_sub.to(log_dtype))[:width]
                 own = values[:width]
-                updated = torch.exp((torch.log(own.to(log_dtype).clamp_min(tiny)) + moved_full).clamp(-88.0, 40.0)).to(own.dtype)
+                updated = torch.exp((torch.log(own.to(log_dtype).clamp_min(tiny)) + moved_full).clamp(-88.0, 12.0)).to(own.dtype)
                 updated = torch.where(moved_full == 0, own, updated)
                 values = updated if geometry is not None else torch.cat((updated, values[room:]))
             else:
                 own_sub = values.index_select(0, in_rows)
                 moved_log = moved_sub.to(log_dtype)
-                upd_sub = torch.exp((torch.log(own_sub.to(log_dtype).clamp_min(tiny)) + moved_log).clamp(-88.0, 40.0)).to(own_sub.dtype)
+                upd_sub = torch.exp((torch.log(own_sub.to(log_dtype).clamp_min(tiny)) + moved_log).clamp(-88.0, 12.0)).to(own_sub.dtype)
                 upd_sub = torch.where(moved_log == 0, own_sub, upd_sub)
                 values = values.index_put((in_rows,), upd_sub)
     if delayed_trace is not None:

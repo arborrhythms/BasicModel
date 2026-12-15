@@ -2951,13 +2951,19 @@ class BaseModel(Mereology, nn.Module):
         brick_scale = float(getattr(self, '_brick_grad_scale', 1.0)) if sentence else 1.0
         scale = (1. if amp_scaler is None else amp_scaler.get_scale()) * brick_scale
         backward(self, costs, optimizer, drawn, scale=scale)
-        if getattr(getattr(getattr(self, 'inputSpace', None), 'data', None), 'has_supervised_outputs', False):
-            # A motor inverse scales gradients reciprocally with the input
-            # weights. Keep an early answer from replacing the entire
-            # receptive field with its own few spelling columns.
-            sigma = getattr(self._concept_owner(), 'order_zero', None)
-            if hasattr(sigma, 'bound_motor_gradients'):
-                sigma.bound_motor_gradients(scale)
+        # An inverse through order_zero scales gradients reciprocally with input
+        # weights on both supervised motor steps and unsupervised reconstruction.
+        # Keep early observations from blowing up seen columns and blinding
+        # cross_weight_gate on unseen percepts.
+        owner = self._concept_owner()
+        if owner is not None:
+            alloc = getattr(owner, '_concept_allocator', None)
+            layer0 = None if alloc is None else alloc.layer(0)
+            sigmas = (getattr(owner, 'order_zero', None),
+                      *(getattr(layer0, 'orders', ()) if layer0 is not None else ()))
+            for sigma in sigmas:
+                if hasattr(sigma, 'bound_motor_gradients'):
+                    sigma.bound_motor_gradients(scale)
         self._single_backward_calls = getattr(self, '_single_backward_calls', 0) + 1
 
     def getOptimizer(self, lr=None):
@@ -16322,7 +16328,10 @@ class BasicModel(BaseModel):
                     lossOut=None, lossIn=None,
                     inputPred=None, forwardInput=forwardInput,
                 )
-                self._flush_partspace_promotions()
+                brick_step_ready = (not getattr(self, '_brick_grad_accum', False)
+                                    or getattr(self, '_brick_grad_last', True))
+                if brick_step_ready:
+                    self._flush_partspace_promotions()
                 self.End()
                 return result, batchNum
 
@@ -16822,9 +16831,12 @@ class BasicModel(BaseModel):
                 record_fineweb_training(self, split=split, source_rows=source_rows)
         else:
             # The eager lexical stem may discover promotions during no-grad
-            # inference too. The completed forward is its graph-safe boundary;
+            # inference too. The completed brick is its graph-safe boundary;
             # install now so the next request can use the promoted row.
-            self._flush_partspace_promotions(optimizer=None)
+            brick_step_ready = (not getattr(self, '_brick_grad_accum', False)
+                                or getattr(self, '_brick_grad_last', True))
+            if brick_step_ready:
+                self._flush_partspace_promotions(optimizer=None)
 
         result = self.BatchResult(
             outputPred=outputDataPred,

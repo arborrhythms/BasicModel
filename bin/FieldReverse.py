@@ -205,8 +205,9 @@ def _spelling_inventory(basic):
     if held is not None and held[0] == key:
         return held[1]
     rows, definitions = [], []
+    retired = getattr(basic, '_retired_ephemeral_rows', ())
     for row in range(len(basic.index)):
-        if row in basic.place_rows or row in basic.conjunctions or basic.is_value(row):
+        if row in basic.place_rows or row in basic.conjunctions or row in retired or basic.is_value(row):
             continue
         width, raw, children = _spelling_definition(basic, row)
         if width:

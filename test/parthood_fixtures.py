@@ -71,9 +71,11 @@ def world_model(tmp_path, monkeypatch):
 
 def word_rows(model):
     """The basic-percept row of each word read, in the order read: the rows
-    whose key is a word's own bytes (a place's row is not a word's)."""
+    nominated as words (excluding single-byte leaves and place rows)."""
     basic = model._concept_owner().basic_percepts
-    return [row for key, row in sorted(basic.index.items(), key=lambda kv: kv[1]) if key[0] != 'place']
+    words = set(basic.words.values())
+    return [row for key, row in sorted(basic.index.items(), key=lambda kv: kv[1])
+            if key[0] != 'place' and (row in words if words else len(key[0]) > 1)]
 
 
 def entry(rows, width):

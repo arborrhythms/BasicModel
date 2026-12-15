@@ -680,6 +680,8 @@ def present_context(model, texts):
             model.flush_word_buffers()
             model.dispatch_soft_reset()
             model.post_tick_compact()
+            if hasattr(model, '_flush_partspace_promotions'):
+                model._flush_partspace_promotions()
 
 
 def _answer(model, case, index, answers, inputs, state, *, timing=None, previous_input=False):
