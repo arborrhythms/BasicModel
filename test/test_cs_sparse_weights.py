@@ -153,6 +153,7 @@ def test_source_code_activation_is_nonneg_presence_by_default():
     assert torch.allclose(act, ref, atol=1e-5)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_membership_read_is_input_dependent_and_differentiable():
     from test_concept_memberships import binary_features
     # The basic percepts have a property half, so a property and its Not
@@ -284,6 +285,7 @@ def test_forward_content_kernels_agree():
     torch.testing.assert_close(a1, a2)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_forward_content_reads_a_not_entry_and_holds_no_code():
     cs = _cs(nS=16, order=1)
     a0 = _evidence(torch.rand(8, 1), torch.rand(8, 1))
@@ -298,6 +300,7 @@ def test_forward_content_reads_a_not_entry_and_holds_no_code():
     torch.testing.assert_close(a[row, 0, 0], signed_lanes(torch.tanh(a0[0, 0, 0, 1] - a0[0, 0, 0, 0])))
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_forward_content_differentiable():
     cs = _cs(nS=16, order=2)
     r1, r2 = _mint_row(cs, 1, 101), _mint_row(cs, 2, 102)

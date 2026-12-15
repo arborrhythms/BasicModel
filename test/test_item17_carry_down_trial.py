@@ -129,11 +129,13 @@ def test_b_a_sentence_of_more_than_256_occurrences(lesson, monkeypatch):
     import SentenceAttends
     from Salience import salience
     from test_item17_looks import held_banks, word_rows
+    from test_item17_places import nominate
     from test_item18_expect import read
     model = lesson
     # A sentence holds 32 readings at most (the lesson's serial word bucket),
     # so it cannot hold 256 occurrences; the table is made a quarter of the
     # sentence's occurrences instead (as certificate 63 halves it).
+    nominate(model, ('is',))            # reading counts make no word
     text = ' '.join(['There is Felix', 'Here is Ciao', 'That is Felix', 'There is Ciao', 'Here is Felix']) + '.'
     banks = held_banks(monkeypatch)
     with torch.no_grad():
@@ -146,6 +148,7 @@ def test_b_a_sentence_of_more_than_256_occurrences(lesson, monkeypatch):
     monkeypatch.setattr(BasicPercepts, 'attended_capacity', lambda: capacity)
     model.perceptualSpace.set_sentence_bank(bank)
     concept, = word_rows(model, 'is')
+    assert concept is not None
     request = owner.similarity_codebook.W.new_zeros(int(owner.nVectors), 1, 2)
     request[concept, 0, 0] = 1.
     spans = bank.span[0].tolist()

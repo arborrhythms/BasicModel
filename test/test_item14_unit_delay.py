@@ -21,6 +21,7 @@ from symbol_fixtures import joined_grad, store_parameters, weigh
 PIXEL, OTHER = [3, 2, 0, 50], [5, 5, 0, 200]
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_gained_lost_and_kept_are_each_learned_one_order_up_on_a_row_and_its_delayed_input():
     """The concept of one row now and the concept of its input one step
     back, values of order zero (presences, nothing against). Three concepts
@@ -299,6 +300,7 @@ def test_opening_uses_present_concepts_and_close_can_read_one_step_back(monkeypa
     assert closed == [0., now, now, 0.]
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma(monkeypatch):
     """A kind given an entry on ``x`` and one on ``x`` one step back, both at
     zero as MTM writes a link, is taught "x now and not before": the

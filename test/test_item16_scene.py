@@ -25,14 +25,16 @@ _SCENE = os.path.join("scene", "BasicModel_scene.xml")
 # The configuration the scene's was copied from.
 _SOURCE = "BasicModel.xml"
 # The configurations added after item 1.6 besides the scene's: the education
-# curriculum's and the personality models.
+# curriculum's and the personality models, the early lesson's and the two
+# development sizes.
 _PERSONALITIES = ("Animus.xml", "Basho.xml", "Basic.xml", "Cloud.xml", "Erasmus.xml",
-                  "Heraclitus.xml", "Shankar.xml")
-_ADDED = ("MM_education.xml", *_PERSONALITIES)
+                  "Heraclitus.xml", "Paradox.xml", "Shankar.xml")
+_ADDED = ("BasicModel_dev4096.xml", "BasicModel_dev8192.xml", "MM_early.xml", "MM_education.xml",
+          *_PERSONALITIES)
 # The configurations that declare the box an image is laid in: the scene's,
-# the curriculum's two (464c9e95ff, 671f3c4895) and the personality models
-# (ee3cee7bc9).
-_DECLARING = ("MM_corpus_lessons.xml", "MM_education.xml", _SCENE, *_PERSONALITIES)
+# the curriculum's two (464c9e95ff, 671f3c4895), the early lesson's and the
+# personality models (ee3cee7bc9).
+_DECLARING = ("MM_corpus_lessons.xml", "MM_early.xml", "MM_education.xml", _SCENE, *_PERSONALITIES)
 # Every configuration's ranges on the source before the scene's box, each
 # with its addresses, its box and a digest of its wires
 # (tmp/item1-6/scene_ranges.py, run on the frozen copy).

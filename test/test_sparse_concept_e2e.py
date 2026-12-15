@@ -255,6 +255,7 @@ def test_distributional_code_cost_is_off_in_reconstruction_round():
     assert m.conceptual_sbow_loss() is None
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_csw_weights_update_under_optimizer_step():
     """Edge values train under the optimizer (dual-towers rev 2: grads reach
     the store only through ALLOCATED+selected rung rows -- mint first)."""

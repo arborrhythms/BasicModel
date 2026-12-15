@@ -161,6 +161,7 @@ class Order0:
         return self.sigma(lanes[..., 0], inputs, rows)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_the_sigma_reads_each_rows_presence_and_an_absent_row_changes_nothing():
     """A concept reads each row it has an entry on, its presence, by its
     signed weight, ``tanh(sum w p)``, from -1 to 1: a present row read by
@@ -312,6 +313,7 @@ def test_the_sigma_is_held_in_tensors_allocated_beforehand():
     assert restored.entries(2) == sigma.entries(2) and restored.rows_reading(1) == [2]
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_word_reads_its_rows_entry():
     """The word step reads its basic percept by the Pi of its two members
     and its concept by its entry on the row: the same value the field read

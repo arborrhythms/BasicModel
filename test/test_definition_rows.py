@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import torch
 from definition_fixtures import witness_object
-from nomination_fixtures import recurrent_interpretation, readings_before_nomination
+from nomination_fixtures import nominated_forms, recurrent_interpretation
 
 
 def model():
@@ -166,9 +166,10 @@ def test_31_read_forms_wait_for_object_testimony_without_changing_the_configurat
     path = Path(_PROJECT) / 'data' / configuration
     before = path.read_bytes()
     m = _fresh_model(str(path))[0]
-    inputs = m.inputSpace.prepInput(['hi no', 'hi go', 'we no', 'we go'])
-    # A form is a word from the reading in which MTM nominates it.
-    readings_before_nomination(m, lambda: m(inputs))
+    texts = ['hi no', 'hi go', 'we no', 'we go']
+    # Reading counts make no word: the vocabulary is declared.
+    nominated_forms(m, texts)
+    inputs = m.inputSpace.prepInput(texts)
     with torch.no_grad():
         m(inputs)
     cs, store = m._concept_owner(), m.symbolSpace.ltm_store

@@ -236,6 +236,7 @@ def _kind():
     return cs, (x, y, A)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_stated_relation_is_read_at_once_and_gives_no_weight_by_rule():
     """A stated pair is first in the concept's list, its slot's diagonal,
     begun near one; the rest of the list is the nearest columns of the order
@@ -301,6 +302,7 @@ def _concept(store, order, name):
     return row
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_member_two_orders_below_is_raised_a_row_at_a_time():
     """A concept of order 2 states a member of order 0: the member's column
     is given a row at order 1 whose list is its slot's diagonal alone, the
@@ -372,6 +374,7 @@ def _full_class(store, members, order=1, name=500):
     return A
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_full_concept_is_extended_by_a_tied_concept():
     """Nine members stated on a class of order 1 (``sigmaInputs`` is 8): the
     ninth goes to a second concept of order 1, B, tied to A: B's rung at
@@ -562,6 +565,7 @@ def mutual_parthood_lesson(steps=256, rate=2. ** -4):
                 rows=dict(A=A, B=B, A2=A2, B2=B2))
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_mutual_parthood_is_learned_by_repeated_reads():
     """The proof of concept (:func:`mutual_parthood_lesson`): the lesson's
     loss goes down; the joining entries are printed, not asserted."""
@@ -570,6 +574,7 @@ def test_mutual_parthood_is_learned_by_repeated_reads():
     assert found['losses'][1] < found['losses'][0]
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_statement_gives_neither_a_weight_nor_a_side():
     """A stated pair's number is a start (a diagonal's near one, another
     entry's small, on a side the wiring draws); the statement takes no
@@ -611,6 +616,7 @@ def test_a_brought_concept_reads_its_row_first_and_nothing_else_moves():
     assert torch.equal(sigma.value.detach(), after)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_brought_concept_begun_small_and_one_begun_near_one_come_to_the_same_weight():
     """The start of a brought concept's own place does not decide where it
     ends. Concept x is left at the random start it is brought at; concept
@@ -651,6 +657,7 @@ def test_a_brought_concept_begun_small_and_one_begun_near_one_come_to_the_same_w
     assert float((ended[0] - ended[1]).abs()) < 1e-5
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_pair_read_by_its_value_and_by_its_not_value():
     """Row 1 states column 5 (its diagonal) and column 3 (lanes .8 for, .2
     against, its value .6): read by a weight w on the value it gives
@@ -694,6 +701,7 @@ def _learn(store, steps, optimizer, lanes, target):
         optimizer.step()
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_evidence_against_admits_the_not_value():
     """Row 1 states column 5 (its diagonal) and column 3, which is shown
     against alone, and its read is taught toward one, the lists selected
@@ -838,6 +846,7 @@ def test_an_order_zero_concept_reads_presences_by_weights_on_their_values(monkey
     assert torch.equal(alone, p_alone)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_an_order_zero_concept_reads_tanh_w_from_one_percept_alone_and_its_other_weights_learn():
     """With p's weight written by hand at one (the model begins it at the
     random start), the concept reads exactly tanh(1) with p alone present,
@@ -869,6 +878,7 @@ def test_an_order_zero_concept_reads_tanh_w_from_one_percept_alone_and_its_other
     assert float(grad[q_at]) == pytest.approx(derivative * .5) and float(grad[p_at]) == pytest.approx(derivative)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_the_way_back_to_order_zero_is_one_signed_number_for_each_presence(monkeypatch):
     """Concept 1, whose slot holds p (its diagonal, written at one), reads
     q at .5: the way back gives p what the concept is asked and q, held by
@@ -985,6 +995,7 @@ def test_an_older_checkpoint_is_refused():
         sigma.load_state_dict({'order_zero_wiring.stated': torch.zeros(1)})
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_the_not_gives_the_value_and_the_not_value_and_has_no_parameter():
     """(d) The Not holds no parameter and no buffer. From each thing's value
     it gives the value and the not-value, the value with its sign changed
@@ -1027,6 +1038,7 @@ def _order_one(store, lanes, row):
     return sigma(values, torch.arange(store.nInput), torch.tensor([local]))[0, 0]
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
     """(a) With p's weight at one and .5 on q's not-value (written by
     hand), the concept reads tanh(1) with p alone, less with p and q, and
@@ -1090,6 +1102,7 @@ def _reader_of_second(cs, first, second):
     return B
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_not_value_at_order_one_of_a_present_concept_gives_a_value_below_zero():
     """(b) A of order one reads the column of the order-zero concept x:
     with x's percept present, x is above zero; read by a weight of one on

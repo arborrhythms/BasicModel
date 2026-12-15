@@ -175,6 +175,7 @@ def _floating(owners, nOutput, lists):
     return sigma
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_51c_a_concept_of_presence_and_one_of_absence_over_one_concept():
     """Two concepts of order one over one concept of order zero: one reads
     it by a weight of one on its value, one by a weight of one on its
@@ -192,6 +193,7 @@ def test_51c_a_concept_of_presence_and_one_of_absence_over_one_concept():
     assert sigma.rows_reading(0) == [0, 1, 2]
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_51d_the_gradient_brings_in_the_not_value():
     """(d), one order up: a concept on its own symbol (input 1, its slot's
     diagonal, never present here) and on a symbol 0, its weight begun at
@@ -449,6 +451,7 @@ def _present_forward(sigma, signed, inputs, rows):
 
 
 @pytest.mark.parametrize('denied', (0, .4))
+@pytest.mark.usefixtures('reduced_evidence')
 def test_the_sparse_sigma_reads_and_learns_as_the_read_it_replaced(denied):
     """Random lists (with a share ``denied`` of reads on not-values), random
     rows read and asked: the read by the lists (scatters over
@@ -1004,6 +1007,7 @@ def _member_lanes(cs, rows, member, lanes):
     return seats
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_cert_4_the_next_sigma_reads_one_combined_input_for_each_symbol():
     """Certificate 4: the kind reads one input for its symbol, for less
     against (.7 - .2), by its weight, through tanh; the bound view has one
@@ -1021,6 +1025,7 @@ def test_cert_4_the_next_sigma_reads_one_combined_input_for_each_symbol():
     assert all(store.symbol_table.members(t[1]) for t in view._things)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
     """Each order's own Sigma (:meth:`Layers.SelectedSigma.forward`) reads
     every page from its own seats as the bound store of that page reads it,
@@ -1239,6 +1244,7 @@ def _covered_read(cs, store, rows, weight):
     return value, field, entry
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_another():
     """A symbol's lanes are the product of its members' lanes, each raised
     to its weight in the Pi: at one, the plain product (.8 * .5, .1 * .2);
@@ -1273,6 +1279,7 @@ def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_ano
     assert any(p is table.pi.value for p in store.parameters())
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_kind_reads_its_members_own_symbol_to_the_field_it_read_before():
     """The kind on green reads cats through the symbol of cats' row: one
     member at one, whose lanes are cats' own, so the field is the Sigma of

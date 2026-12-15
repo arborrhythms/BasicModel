@@ -3,6 +3,7 @@ attention from concepts; the open pass"): the request is over concepts and
 goes down by the model's way back (:func:`Salience.reverse`), which the
 reconstruction takes too (:func:`FieldReverse._reverse_core`); the first
 top-down step of a sentence is ``look`` with attention fully open."""
+import pytest
 import torch
 
 import Salience
@@ -177,6 +178,7 @@ def test_open_priming_with_a_learned_delayed_edge_uses_only_current_evidence(mon
             torch.testing.assert_close(prime(cs, present, prepared=graph), reference, rtol=0, atol=0)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_request_on_a_concept_above_order_zero_returns_the_rows_it_reads():
     """A request for ``A`` goes down its Sigma's way back: through its
     slot's diagonal, its first symbol, ``x``'s, at .5 (1 / .5 = 2); ``y``'s

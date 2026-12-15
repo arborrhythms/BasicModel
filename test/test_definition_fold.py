@@ -1,6 +1,7 @@
 """Independent signed witnesses teach sparse sigma, never the codebook."""
 from basic_fixtures import feature as basic_feature
 from types import SimpleNamespace
+import pytest
 import torch
 from test_familiar_tier import placed_fixture
 from definition_fixtures import declared_parent
@@ -22,6 +23,7 @@ def fixture():
     return cs,cb,alloc,cid,row,a,witness,field
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_witnessed_lanes_merge_by_max_without_absence_as_a_label():
     cs,cb,alloc,cid,row,a,witness,field=fixture()
     staged=prepare(cs,field)
@@ -90,6 +92,7 @@ def test_named_and_unnamed_classes_share_the_teacher_and_opposite_edges_keep_ada
     assert all(e.concept!=word for e in examples(cs,field))
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_existing_stronger_pole_is_not_erased_and_missing_lane_has_no_gradient():
     cs,cb,alloc,cid,row,a,witness,field=fixture()
     alloc.parts.truth_minus[witness]=0
