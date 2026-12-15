@@ -261,10 +261,15 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             return (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
 
         if full and compiling:
-            def unchanged():
-                return (values.clone(), delayed_trace.clone()) if (return_delayed and has_delayed) else (values.clone(),)
+            # Both branches must return one memory layout, whatever layout the request has.
+            def changed():
+                return tuple(part.contiguous() for part in descend())
 
-            result = torch.cond(active_act.any(), descend, unchanged, ())
+            def unchanged():
+                kept = (values, delayed_trace) if (return_delayed and has_delayed) else (values,)
+                return tuple(part.clone(memory_format=torch.contiguous_format) for part in kept)
+
+            result = torch.cond(active_act.any(), changed, unchanged, ())
         else:
             result = descend()
         values = result[0]
