@@ -92,7 +92,10 @@ Expected activation separately primes selection. It is never added to
 comprehension, so top-down expectation reaches perception only through
 attention, biasing where the reading looks, never as content: a hallucination
 here is a concept conceived without perceptual evidence, not a percept
-predicted into existence. The shipped defaults are two zero gains
+predicted into existence. One exception is proposed: an image made
+deliberately by `imagine()` leaves a faint trace in perception through a
+[semi-permeable filter](plans/2026-12-15-imagination-and-expectation.md#the-filter-between-imagination-and-perception),
+which cannot reverse clear evidence (Alec, 2026-12-15). The shipped defaults are two zero gains
 (`perceptExpectationGain`, `symbolExpectationGain`), and `expectationPrime=true` (Alec). The
 selection prime is separate from the gains, and
 a nonzero gain must first pass the zero-gain

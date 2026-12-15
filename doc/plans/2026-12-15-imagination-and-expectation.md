@@ -2,7 +2,9 @@
 
 **Proposed architecture for Items 1.0 and 1.1, 2026-12-15.** The
 [accumulator](../../bin/SensoryField.py) and its [tests](../../test/test_sensory_field.py)
-implement the sensory write rule in isolation. [Attention](../Attention.md)
+implement an earlier write rule in isolation, which blends the sources as
+it stores them. They must change to the rule of
+[section 4](#4-sensory-accumulation-and-blink). [Attention](../Attention.md)
 and [Expectation retention](../ExpectationRetention.md) describe the existing
 reader. This proposal changes the order of decisions and the interpretation
 of expectation. It does not enable a new training objective.
@@ -35,8 +37,15 @@ including the conceptual implications available after opening.
 | Action ([MotorNetwork](../../bin/MotorCortex.py)) | When `act()` runs, determine what to express and where to place the stroke. |
 
 Keep the [separation of choice, request and stroke](2026-12-10-attention-look-act.md).
-Each has its own hidden layers. Sensation and Action can read Attention's
-previously committed working memory. Neither consumes Attention's hidden vector.
+Each has its own hidden layers. Neither Sensation nor Action consumes
+Attention's hidden vector. In four-way execution, both read the working
+memory Attention committed on the previous tick. This supersedes the same-round
+reading of that plan (its ruling 10 and acceptance items 6 and 12), because
+pipelining is necessary (Alec, 2026-12-15). The serial mode and the existing
+`pipelinedRounds` mode keep the same-round contract and its tests until they
+are retired. Four-way execution needs its own tests
+that a value written on one tick is read by all three networks on the next,
+and that a loss on a look's request reaches the write head through it.
 Shared inputs and working memory can still carry gradients. Keep the
 request head entirely in Sensation.
 
@@ -141,35 +150,90 @@ accumulated sensory field distinguishable. The first is the authority for
 observation, reconstruction targets, admission and assessment. The second
 can include a voluntary counterfactual. The third is a working field for
 perception and further thought. Blending cannot turn imagination into
-external testimony. Do not apply a second expectation gain to a contribution
+external testimony. Derive the blend when it is read and never store it in
+place of its sources. Do not apply a second expectation gain to a contribution
 already blended into this field.
 
-For each batch lane and stable sensory address, retain an integer write
-count and an fp32 mean with separate For and Against values. Align writes
+For each batch lane and stable sensory address, retain two records, one
+observed and one imagined. Each holds an integer write count and an fp32
+mean with separate For and Against values. Align writes
 by percept identity and relevant spatial and temporal extent. A position in
 a ranked list is not a stable address. Clear the count when ownership
 changes. Resolve duplicate references to the same occurrence within a
 source before committing a write.
 
-1. Apply `blink()` to the selected lanes, clearing their sensory means and
-   counts. A blink invalidates stale sensory results. It preserves STM,
+1. Apply `blink()` to the selected lanes, clearing the means and counts of
+   both records. A blink invalidates stale sensory results. It preserves STM,
    the pending word receipt, delayed cognition, attention memory and the
    motor canvas. Sentence `reset()` retains its broader responsibilities.
-2. For each addressed cell, add the incoming values to the previous mean
-   multiplied by its count. Divide by the previous count plus the number
-   of incoming writes. Advance the count by that number. A write of zero
-   counts. An unexamined address retains its value and count.
-3. Commit both lanes together. The first write has full strength. Two
-   simultaneous first writes each have half strength. An imagined 0.8
-   followed by three observations of 0.2 leaves 0.35 after four writes.
-   Repetition changes the mean but supplies no additional external trust.
+2. For each addressed cell, update only the record of the source that wrote.
+   Add the incoming value to that record's mean multiplied by its count,
+   divide by the new count, and store both. A write of zero counts. An
+   unexamined address retains its value and count.
+3. Commit both lanes and both records together. A simultaneous look and
+   imagination write to different records, so neither displaces the other.
+
+### The filter between imagination and perception
+
+Imagination and observation should not directly contradict each other, yet
+we sometimes see things in clouds, and that reading must be preserved. Our
+perception of reality contains at least some trace of our imagination
+(Alec, 2026-12-15). Treat the boundary as a semi-permeable filter. It is
+nearly closed in ordinary waking perception, where imagination works below
+notice. It opens wider in hallucination or under drugs.
+
+Let $O$ be the observed mean, $n$ its count, $I$ the imagined mean and
+$\pi$ the permeability, with $0 < \pi \le 1$. For each evidence lane, the
+experienced value at an examined address is
+
+$$
+E = \frac{n\,O + \pi\,I}{n + \pi}.
+$$
+
+An address with no imagined write gives $E = O$. An address never examined
+gives $E = \pi I$, a faint image marked as imagined.
+
+- **Repetition gains nothing.** The imagined count does not appear in $E$.
+  Imagining 0.8 once or nine times before one look at 0.2 gives the same
+  0.255 at $\pi = 0.1$. After three looks it is 0.219. The former rule gave
+  0.5 and 0.74 for one and nine imaginings before one look.
+- **Clear evidence cannot be reversed.** Compare the two sources by For minus
+  Against. Imagination can change the sign of the experienced value only
+  where $n\,|O_{net}| < \pi\,|I_{net}|$.
+- **Ambiguous evidence can be tipped.** Where For and Against nearly balance,
+  a faint image decides the reading. This is the face in the cloud. Each
+  further look narrows the opening.
+- **The reading keeps its sources.** Seeing a face in a cloud leaves an
+  observed cloud, an imagined face and an experience of both. Cognition can
+  report the face while still reporting that it is looking at a cloud.
+
+Proposals (Claude) for building this:
+
+- Make $\pi$ one configured value per model, starting at 0.1 in waking.
+  Zero is for ablation only, since some trace always remains. Do not learn
+  it at first, because a loss could open the filter to make its own
+  expectations come true.
+- Let `cognize()` examine the imagined record at full strength when
+  Attention chooses to. The filter governs what imagination adds to
+  perception. It does not weaken deliberate thought about an image.
+- Raise $\pi$ deliberately for the dreaming experiment and for a study of
+  hallucination. Record its value with every result.
+- Report how often imagination changes the sign of an experienced value, and
+  how often a later look reverses it.
+
+This is a deliberate exception to
+[Expectation retention](../ExpectationRetention.md), under which expected
+activation is never added to comprehension. Automatic expectation still
+reaches perception only through attention. Only an image made by `imagine()`
+passes this filter.
 
 Keep a separate receipt for the pending unit, its percepts, its activity
 and any part of the input read with it. An imagined reading cannot admit a word, mark it accepted,
-satisfy an STM push, overwrite the receipt or reinforce LTM. Test repeated
-imagination followed by contrary evidence for self-reinforcement. Keep
-the observed and implied contributions distinguishable through subsequent
-cognition even if the accumulated means are identical.
+satisfy an STM push, overwrite the receipt or reinforce LTM. This holds at
+every permeability. Test repeated imagination followed by contrary evidence
+for self-reinforcement. Keep the observed and imagined contributions
+distinguishable through subsequent cognition even if the experienced values
+are identical.
 
 ## 5. Pipeline parallelism
 
@@ -189,7 +253,7 @@ tick. The other three networks can start without waiting for Attention.
 | Action | Committed command, shared encoding, confirmed pushes and cursor | Stroke, canvas and proprioceptive feedback |
 
 A simultaneous look and imagination can contribute to the same sensory
-commit. The look cannot use an image still being computed on that tick.
+commit, each to its own record. The look cannot use an image still being computed on that tick.
 A stroke cannot claim a simultaneous push. Attention sees the new
 conceptual field on its next decision. Advance the neural delay once
 per tick. Do not add a second delay to an existing recurrent edge.
@@ -223,11 +287,13 @@ hardware overlap separately because one accelerator may serialize kernels.
   the existing open-attention boundary.
 - Reserve destinations per lane. At execution, check that the required
   operand is present and belongs to the expected episode and item.
-  Hold a blocked command without overwriting it or issuing it twice.
+  Hold a blocked command without overwriting it or issuing it twice, but
+  only while its producer is still working (see [NOP](#when-a-command-cannot-run)).
   Allow independent stages to advance. Credit each outcome once to the
   decision that issued the command, including across stalls.
 - Enqueue consumes the prior receipt. A simultaneous refill can replace it
-  only when released. If no replacement is found, leave it empty. A stalled
+  only when released. If no replacement is found, leave it empty and commit
+  an explicit empty result for that item. A stalled
   consumer blocks replacement only in that lane. Initially make blink
   exclusive with look, allowing an independent new image after the clear.
 - Readiness depends on operands and destinations. A previous committed
@@ -240,6 +306,32 @@ hardware overlap separately because one accelerator may serialize kernels.
   `done` cancels new work and carries the existing incomplete-answer cost.
   Rollover clears only ending lanes. Reject stale completions and detach
   the retired history without cutting gradients in continuing lanes.
+
+### When a command cannot run
+
+A command whose input can no longer arrive becomes a `NOP()`. Without this,
+a look that finds nothing leaves its consumer holding Cognition's only place
+in that lane, and normal completion cannot drain. `NOP()` is an outcome of
+execution. Attention does not choose it, so it adds no operator to the menu
+and moves no operator index. Idle remains the choice to do nothing.
+
+Convert a held command to a `NOP()` in its own lane when:
+
+- its producer commits an empty or failed result for the expected item;
+- its episode or item has ended; or
+- no stage in the lane can advance and no work is in flight, as when two
+  commands wait on each other or a destination can never be released.
+
+Otherwise keep holding it. A `NOP()` changes no sensory record, receipt, STM,
+canvas or delay, and frees its stage for the next tick. A command that depends
+on its result becomes a `NOP()` in turn. Record it with the issuing tick and
+its reason, and show it to Attention through proprioception on the next
+decision.
+
+Proposal (Claude): a `NOP()` pays the ordinary round cost and earns no
+credit for success. It pays no illegal-operator cost, because the command was
+legal when issued. Report its rate, since a policy that schedules consumers
+carelessly would otherwise look busy.
 
 ## 6. Relationship to reconstruction
 
@@ -368,6 +460,8 @@ exact parent for every comparison.
 
 **Serialize live integration.** Rebase after the changes to salience,
 field reversal, Sigma/Pi, motor read and sentence credit are integrated.
+Pipelining is the intended design, so the first gate below sets the order of
+work and the expected gain. It does not decide whether to pipeline.
 Use three-way execution with Attention running first as an intermediate
 step. Target four-way execution with registered commands behind a separate
 disabled-by-default extension of `pipelinedRounds`.
@@ -375,6 +469,12 @@ Preserve checkpoint loading, operator indices and bit-identical default
 behavior. Persist address ownership, counts, pending work and any source
 information required to resume an active episode.
 
+0. **Measure the opportunity first.** The live `pipelinedRounds` mode already
+   chooses percept, concept and motor work in one round, so the main new
+   overlap is Attention itself. Before building registered commands, report
+   the share of round time spent in each network at B=4 and B=8, and whether
+   MPS overlaps their kernels at all. State the gain expected from four-way
+   execution and the latency added by issue and drain.
 1. **Verify network ownership.** Hold the shared encoding and explicit
    working memory fixed. Force `look()` and vary Attention’s choice head.
    The sensory request must stay identical. Vary the sensory request head
@@ -396,15 +496,21 @@ information required to resume an active episode.
    issued command cannot affect execution until the next tick.
    Require output, gradient, delay, receipt and credit parity. Include
    simultaneous look and imagine, enqueue and refill, blink, a stalled
-   lane, early done and mid-pipeline resume. A new observation cannot
+   lane, early done and mid-pipeline resume. Schedule a consumer for a look
+   that finds nothing and check that it becomes a `NOP()`, that the lane
+   continues and that completion drains. Check the same for two commands
+   that wait on each other. A new observation cannot
    alter this tick's motor stroke or imagined contribution.
 5. **Learning and performance.** Compare baseline, conceptual selection,
    optional visualization and accumulation independently. Run unseeded
    opening and naming lessons. Report held-out accuracy, useful rounds,
    coverage, blink and stop rates and failures. Check whether Attention
    learns to schedule independent work from readiness signals. Track
-   stalls, duplicate commands and useful work per network. Preserve existing gates.
+   stalls, `NOP()`s, duplicate commands and useful work per network. Preserve existing gates.
    Reject speedups obtained by seeing less or stopping prematurely.
+   Test the filter at several permeabilities. Clear evidence must keep its
+   sign however often its contrary is imagined, ambiguous evidence may be
+   tipped, and a report of what was observed must not change.
 6. **Hardware verification.** Measure fixed schedules at B=4 and B=8 with
    one warmup and at least four measured bricks. Compare serial, three-way
    and four-way throughput, latency and measured overlap. Report inverse calls,
