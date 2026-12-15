@@ -53,3 +53,23 @@ def chooser_entropy(logits, mask):
     entropy = -(p * log_p).sum(-1)
     used = mask & (legal.sum(-1) > 1)
     return torch.where(used, entropy, 0.).sum(-1) / used.sum(-1).clamp_min(1)
+
+
+def reading_pressure(heads, unread, pending, active, push, act):
+    """Credit the next missing read and defer motor emission until a receipt.
+
+    The motor sees the incoming state, even on the tick of a successful
+    push. Its idle target is independent of whether a past stroke was blind.
+    The closing choice can cancel a head, leaving just its idle column.
+    """
+    percept, concept, motor = heads.float().unbind(2)
+    live = active & unread
+
+    def pressure(logits, index, mask):
+        usable = mask & logits[..., index].isfinite()
+        loss = -logits.log_softmax(-1)[..., index]
+        return torch.where(usable, loss, 0.).sum(1) / usable.sum(1).clamp_min(1)
+
+    return (pressure(percept, 0, live & ~pending)
+            + pressure(concept, push, live & pending)
+            + pressure(motor, -1, live & motor[..., act].isfinite()))

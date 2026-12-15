@@ -79,6 +79,82 @@ class RoundHistory(NamedTuple):
         return dict(values, look=action == 0, looks=(action == 0) | (values['fragment'] >= 0))
 
 
+class StageHistory(NamedTuple):
+    """Policy columns in percept, concept, motor order. Last logit is idle."""
+    actions: torch.Tensor
+    logits: torch.Tensor
+    probability: torch.Tensor
+    proposal: torch.Tensor
+    failed: torch.Tensor
+
+    @classmethod
+    def empty(cls, keys, budget, operators):
+        shape = (budget + 1, len(keys), 3)
+        return cls(keys.new_full(shape, -1, dtype=torch.long),
+                   keys.new_zeros((*shape, operators + 1)), keys.new_zeros(shape),
+                   keys.new_zeros(shape), keys.new_zeros(shape, dtype=torch.bool))
+
+    def record(self, turn, values):
+        return StageHistory(*(col.to(v).index_copy(0, turn.reshape(1), v[None])
+                              for col, v in zip(self, values)))
+
+
+def stage_choices(scores, legal, idle, pending, available, opened, push_open,
+                  looks, pushes, trees, reverses, act, temperature):
+    """Arbitrate the latches before running any stage. Done cancels work.
+    Reserve the departing unit even if the new look produces no replacement.
+    Tree operators retain sole access to the cognitive field.
+    """
+    width = scores.size(-1)
+    col = torch.arange(width, device=scores.device)
+    percept = (col == 0) | ((col >= 2) & (col < looks))
+    motor = (col == 1) | (col == act)
+
+    def draw(mask, i, enabled):
+        valid = legal & mask & enabled[:, None]
+        idle_score = idle[:, i:i+1].to(scores)
+        if i == 2:
+            idle_score = idle_score.masked_fill(~opened[:, None], -torch.inf)
+        logits = torch.cat((scores.masked_fill(~valid, -torch.inf), idle_score), -1).float()
+        sampling = logits
+        if temperature > 0:
+            sampling = logits / temperature
+            noise = torch.empty_like(sampling).exponential_().clamp_min(torch.finfo(sampling.dtype).tiny).log()
+            action = (sampling - noise).argmax(-1)
+        else:
+            action = logits.argmax(-1)
+        def selected(x):
+            return x.softmax(-1).gather(1, action[:, None])[:, 0]
+        prob = selected(logits)
+        proposal = (selected(sampling.detach()).clamp_min(torch.finfo(logits.dtype).tiny).reciprocal()
+                    if temperature > 0 else torch.zeros_like(prob))
+        return action, logits, prob, proposal
+
+    m = draw(motor, 2, torch.ones_like(opened))
+    live = opened & m[0].ne(1)
+    c = draw(~(motor | percept), 1, live)
+    push = c[0].eq(pushes) & (trees > pushes)
+    release = push & push_open
+    field_busy = (c[0] >= trees) & (c[0] < reverses)
+    p = draw(percept, 0, live & available & ~field_busy & (~pending | release))
+    actions, logits, prob, proposal = (torch.stack(cols, 1) for cols in zip(p, c, m))
+    stages = StageHistory(actions, logits, prob, proposal, torch.zeros_like(actions, dtype=torch.bool))
+    # A single diagnostic action for serial consumers. Execution and credit
+    # use the independent choices, including a simultaneous stroke.
+    primary = torch.where(m[0] != width, 2, torch.where(c[0] != width, 1, 0))
+    def pick(column):
+        return column.gather(1, primary[:, None])[:, 0]
+    return dict(stages=stages, action=pick(actions), look=p[0].eq(0), looks=p[0].ne(width),
+                fragment=torch.where((p[0] >= 2) & (p[0] < looks), p[0]-2, -1),
+                push=push, stroke=m[0].eq(act),
+                tree=torch.where((c[0] >= trees) & (c[0] < reverses), c[0]-trees, -1),
+                reverse=torch.where((c[0] >= reverses) & (c[0] < width), c[0]-reverses, -1),
+                rule=torch.where((c[0] >= looks) & (c[0] < pushes), c[0]-looks, -1),
+                eligible=(torch.isfinite(logits).sum(-1) > 1).any(-1),
+                probability=pick(prob), proposal=pick(proposal),
+                logits=scores.masked_fill(~legal, -torch.inf), scores=scores)
+
+
 class ComposeRounds(NamedTuple):
     """Operator history and the streams that have already taken done."""
     turn: torch.Tensor
@@ -89,12 +165,14 @@ class ComposeRounds(NamedTuple):
     #: rows (``AttentionNetwork.own`` of them), Attention's own percepts as
     #: it last wrote them. Silent before a row's first round.
     seats: torch.Tensor
+    stages: StageHistory | None = None
 
     @classmethod
-    def empty(cls, keys, budget, operators):
+    def empty(cls, keys, budget, operators, pipeline=False):
         from Proprioception import SEATS
         return cls(keys.new_zeros((), dtype=torch.long), keys.new_zeros(len(keys), dtype=torch.bool),
-                   RoundHistory.empty(keys, budget, operators), keys.new_zeros((len(keys), SEATS)))
+                   RoundHistory.empty(keys, budget, operators), keys.new_zeros((len(keys), SEATS)),
+                   StageHistory.empty(keys, budget, operators) if pipeline else None)
 
     def choose(self, chooser, scores, left, *, open_rows=None, push_open=None, tree_open=None,
                reverse_open=None, learned_legality=False, rule_exec=None, **options):
@@ -118,7 +196,7 @@ class ComposeRounds(NamedTuple):
             scores, left, push_open=push_open, tree_open=tree_open, reverse_open=reverse_open,
             open_rows=open_rows, learned_legality=learned_legality, draw=True, **options)
         rows = left & choice['looks']
-        rule = torch.where(rows, -1, choice['rule'])
+        rule = choice['rule'] if self.stages is not None else torch.where(rows, -1, choice['rule'])
         if open_rows is not None:
             rule = torch.where(open_rows, rule, -1)
         none = torch.full_like(rule, -1)
@@ -137,7 +215,20 @@ class ComposeRounds(NamedTuple):
         if reverse_open is not None:
             taken_r = raw_rev.clamp_min(0)[:, None]
             reverse = torch.where((raw_rev >= 0) & reverse_open.gather(1, taken_r)[:, 0], raw_rev, none)
-        if learned_legality:
+        stages = self.stages
+        if stages is not None:
+            ends = ~open_rows | choice['action'].eq(1)
+            stroke = choice['stroke']
+            if tree_open is not None:
+                stroke = stroke & tree_open[:, options['pipeline'][2]]
+            choice['acting'] = stroke
+            failed = (rule_failed | (choice['push'] & ~push) | ((choice['tree'] >= 0) & (tree < 0))
+                      | ((raw_rev >= 0) & (reverse < 0)))
+            failures = torch.stack((choice['looks'] & ~rows, failed, choice['stroke'] & ~stroke), -1)
+            stages = stages.record(self.turn, choice['stages']._replace(failed=failures))
+            failed = torch.where(choice['stroke'], failures[:, 2], failed)
+            choice['penalties'] = failures.long().sum(-1)
+        elif learned_legality:
             row_open = torch.ones_like(rows) if open_rows is None else open_rows
             ends = ~row_open | choice['action'].eq(1)
             failed = row_open & ~ends & ((choice['looks'] & ~rows) | rule_failed | (choice['push'] & ~push)
@@ -150,7 +241,7 @@ class ComposeRounds(NamedTuple):
                       looks=choice['looks'] & ~ends, fragment=torch.where(ends, none, choice['fragment']),
                       rule=rule, push=push, tree=tree, reverse=reverse, failed=failed)
         history = self.history.record(self.turn, choice)
-        return ComposeRounds(self.turn + 1, self.closed | ends, history, self.seats), choice, rows, rule, push, tree
+        return ComposeRounds(self.turn + 1, self.closed | ends, history, self.seats, stages), choice, rows, rule, push, tree
 
 
 class SentenceReading:

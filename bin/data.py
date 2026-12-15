@@ -370,6 +370,51 @@ class SentenceStreamDataset(IterableDataset):
     def _stream_window(self, stream):
         return stream * self.stream_length, (stream + 1) * self.stream_length
 
+    def _brick_boundary(self):
+        return False
+
+    def sentence_brick(self, count, **bounds):
+        """Fold [stream, sentence] into independent execution rows.
+
+        The cursor still owns B streams. Keep drained slots as padding and
+        publish all source addresses together for prefetch and resume.
+        Slot zero carries document state between ticks. Never open a
+        dependent successor before the predecessor has committed. Other
+        lanes can still fill their remaining independent slots.
+        """
+        if count not in (1, 2, 4, 8):
+            raise ValueError("sentencesPerBrick must be 1, 2, 4 or 8")
+        if count == 1:
+            return self.next_tick(**bounds)
+        rows = [''] * (self.num_streams * count)
+        sources = [[] for _ in rows]
+        outputs = None
+        ends = [True] * len(rows)
+        blocked = [False] * self.num_streams
+        for slot in range(count):
+            # Do not admit the next curriculum stage in a partial brick.
+            if self.all_done() or all(blocked) or (slot and self._brick_boundary()):
+                break
+            previous = list(self._stream_steps) if slot else None
+            items, output, hard = self.next_tick(**bounds)
+            if output is not None and outputs is None:
+                outputs = [None] * len(rows)
+            for lane, item in enumerate(items):
+                if slot and (blocked[lane] or not hard[lane]):
+                    # A multi-sentence document must start in slot zero.
+                    self._stream_steps[lane] = previous[lane]
+                    blocked[lane] = True
+                    continue
+                index = lane * count + slot
+                rows[index] = item
+                sources[index] = self.last_source_indices[lane]
+                ends[index] = hard[lane]
+                blocked[lane] = not hard[lane] or not sources[index]
+                if output is not None:
+                    outputs[index] = output[lane]
+        self.last_source_indices = sources
+        return rows, outputs, ends
+
     def _sentence_next_tick(
             self, *, max_words=None, word_counter=None, max_bytes=None,
             byte_counter=None):

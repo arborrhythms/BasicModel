@@ -103,6 +103,7 @@
            should set it explicitly. -->
       <!-- Sampling temperature shared by exploit/explore; zero is argmax.
            Evaluation is always argmax. Gradient credit is untempered. -->
+      <xs:element name="pipelinedRounds" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="composeTemperature" minOccurs="0" default="0">
         <xs:simpleType><xs:restriction base="xs:double">
           <xs:minInclusive value="0"/>
@@ -862,6 +863,12 @@
        ═══════════════════════════════════════════════════════════════════ -->
   <xs:complexType name="trainingType">
     <xs:all>
+      <xs:element name="sentencesPerBrick" minOccurs="0" default="1">
+        <xs:simpleType><xs:restriction base="xs:positiveInteger">
+          <xs:enumeration value="1"/><xs:enumeration value="2"/>
+          <xs:enumeration value="4"/><xs:enumeration value="8"/>
+        </xs:restriction></xs:simpleType>
+      </xs:element>
       <xs:element name="numTrials" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="numEpochs" type="xs:nonNegativeInteger" minOccurs="0"/>
       <!-- RNG seed for the whole run (torch/python/numpy). Pins

@@ -7080,12 +7080,14 @@ class BasicModel(BaseModel):
         return result
 
     @torch.no_grad()
-    def resize_streams(self, batch):
+    def resize_streams(self, batch, *, storage_only=False):
         """Resize all stream-allocated spaces, STM, SentenceStrata, and config for ``batch``."""
         batch = int(batch)
         if batch < 1:
             raise ValueError(f'batchSize must be positive (got {batch})')
         owner = self._concept_owner()
+        if storage_only and int(owner.nStreams) == batch:
+            return
         if (hasattr(owner, 'nStreams') and int(owner.nStreams) == batch
                 and int(self.cfg['architecture']['training']['batchSize']) == batch):
             self._resolved_batch_size = batch
@@ -7130,6 +7132,8 @@ class BasicModel(BaseModel):
         self._answer_silence_mask = torch.zeros(owner.nStreams, dtype=torch.bool, device=dev)
         if hasattr(self, '_clear_recall_history'):
             self._clear_recall_history()
+        if storage_only:
+            return
         self.cfg['architecture']['training']['batchSize'] = batch
         self._resolved_batch_size = batch
         if isinstance(TheXMLConfig.data, dict) and 'architecture' in TheXMLConfig.data:
@@ -17558,8 +17562,14 @@ class BasicModel(BaseModel):
                     "complete-sentence streaming currently requires a "
                     "self-supervised text corpus")
             self._install_unit_span_fn()
+            count = getattr(self, 'sentences_per_brick', 1)
+            B_eff *= count
+            if count not in (1, 2, 4, 8):
+                raise ValueError("sentencesPerBrick must be 1, 2, 4 or 8")
+            if count > 1:
+                self.resize_streams(B_eff, storage_only=True)
             sentence_next = partial(
-                ds.next_tick,
+                ds.next_tick if count == 1 else partial(ds.sentence_brick, count),
                 max_words=int(self.occurrence_capacity),
                 word_counter=self.inputSpace.sentence_unit_count,
                 max_bytes=int(self.inputSpace.data.inputLength),
@@ -17720,7 +17730,7 @@ class BasicModel(BaseModel):
                             "sentence cursor emitted no live sentences")
                     inputTensor = self.inputSpace.prepInput(inp_items)
                     outputTensor = (
-                        sentence_stub_output if out_items is None
+                        sentence_stub_output if out_items is None or count > 1
                         else self.outputSpace.prepOutput(out_items))
                     B_step = B_eff
                 else:
@@ -17945,6 +17955,7 @@ class BasicModel(BaseModel):
         # (lexing is analytic cutting); IS-side <lexer> rejected loudly.
         from Spaces import resolve_lexer as _resolve_lexer
         self.lexer = _resolve_lexer()
+        self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.ergodic = TheXMLConfig.get("architecture.ergodic")
         self.processSymbols = TheXMLConfig.get("architecture.processSymbols")
         self.certainty = TheXMLConfig.get("architecture.training.certainty")
@@ -23160,8 +23171,11 @@ class BasicModel(BaseModel):
                         # that drew nothing (temperature zero, or a supplied
                         # choice) is no sample and is not credited.
                         chance = looks.round_column('probability')
-                        taken = chance.detach()
-                        drawn = looks.round_column('proposal').to(taken)
+                        drawn = looks.round_column('proposal').to(chance)
+                        stages = getattr(looks._compose_rounds, 'stages', None)
+                        if stages is not None:
+                            chance = stages.probability[:looks._round_count].transpose(0, 1).flatten(1)
+                            drawn = stages.proposal[:looks._round_count].transpose(0, 1).flatten(1)
                         correction = torch.where(drawn > 0, drawn, torch.zeros_like(drawn))
                         policy, details = segment_score_function(
                             chance, correction, credited[1], credited[0])
@@ -23177,7 +23191,12 @@ class BasicModel(BaseModel):
                         done = action.eq(1)
                         taken_rounds = looks.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
                         eligible_rounds = taken_rounds & looks.round_column('eligible')
-                        entropy = chooser_entropy(looks.round_column('logits'), eligible_rounds)
+                        stages = getattr(looks._compose_rounds, 'stages', None)
+                        if stages is None:
+                            entropy = chooser_entropy(looks.round_column('logits'), eligible_rounds)
+                        else:
+                            heads = stages.logits[:looks._round_count].permute(1, 2, 0, 3)
+                            entropy = chooser_entropy(heads, taken_rounds[:, None]).sum(-1)
                         if entropy.requires_grad:
                             path.registry.add(
                                 'output.chooser_entropy', -entropy_weight * entropy, category='output',

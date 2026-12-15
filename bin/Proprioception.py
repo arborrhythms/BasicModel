@@ -172,6 +172,11 @@ def last_round(rounds, *, words_left, unit_pending, motor_room, now, where=None,
     action = torch.where(began, history.action.index_select(0, last)[0], -1)
     failed = history.failed.index_select(0, last)[0] & began
     drawn = torch.arange(operators, device=action.device)[None] == action[:, None]
+    stages = getattr(rounds, 'stages', None)
+    if stages is not None:
+        actions = stages.actions.index_select(0, last)[0]
+        drawn = (torch.arange(operators, device=action.device) == actions[..., None]).any(1) & began
+        failed = stages.failed.index_select(0, last)[0].any(-1) & began
     return record(drawn, failed, words_left=words_left, unit_pending=unit_pending, motor_room=motor_room,
                   now=now.to(history.probability.dtype), where=where, stroke=stroke, looked=looked,
                   motor_fill=motor_fill)

@@ -5,6 +5,7 @@
        Preserve BasicModel feature widths with smaller storage limits. Start with
        2048 active concept rows and grow to 4096 within this checkpoint. -->
   <architecture>
+    <pipelinedRounds>false</pipelinedRounds>
     <!-- Keep traversal separate from the symbolic iteration budget. -->
 
     <bindingDepth>4</bindingDepth>
@@ -74,6 +75,7 @@
     </data>
 
     <training>
+      <sentencesPerBrick>1</sentencesPerBrick>
       <numEpochs>1</numEpochs>
       <!-- Each contiguous corpus stream reads one complete sentence per row
            into a brick, and row-local soft reset closes each sentence boundary. -->

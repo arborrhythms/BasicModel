@@ -40,6 +40,7 @@ class AttentionRound(NamedTuple):
     #: The round's shared encoding (:class:`LookNetwork.Encoded`), as
     #: Attention read it: ``look`` and ``act`` read the same.
     encoded: tuple
+    idle: torch.Tensor | None = None
 
 
 class AttentionNetwork(nn.Module):
@@ -79,6 +80,8 @@ class AttentionNetwork(nn.Module):
         self.tail_proj = silent(8)
         self.proprio_proj = silent(encoding.proprio_width)
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
+        self.register_parameter('idle_head', nn.Parameter(torch.zeros(3, self.width))
+                                if TheXMLConfig.get('architecture.pipelinedRounds', default=False) else None)
         self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
         self.op_bias = nn.Parameter(torch.zeros(menu_size))
         # A direct, initially indifferent connection from unit_pending.
@@ -156,6 +159,8 @@ class AttentionNetwork(nn.Module):
     ):
         # A menu of another size: the rows it does not give start as built.
         current = self.state_dict()
+        if self.idle_head is None:
+            state_dict.pop(prefix + 'idle_head', None)
         # Older checkpoints also scored the menu from private sensory inputs.
         for retired in ('stroke_feedback', 'canvas_feedback', 'painted_op_head',
                         'field_feedback', 'opening_feedback'):
@@ -258,7 +263,8 @@ class AttentionNetwork(nn.Module):
         shared encoding it read (:class:`AttentionRound`)."""
         encoded = self.encoding(cognitive_state, stm)
         h = self.units(encoded)
-        return AttentionRound(self.scores(h, stm), self.percepts(h), encoded)
+        idle = None if self.idle_head is None else h @ self.idle_head.T
+        return AttentionRound(self.scores(h, stm), self.percepts(h), encoded, idle)
 
 
 def install(model):

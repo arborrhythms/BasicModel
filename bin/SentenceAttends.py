@@ -1217,6 +1217,9 @@ class Attends:
 
             def pack(state):
                 values = spec.flatten_up_to(state)
+                # Only the higher-order loop requires disjoint storage.
+                if not capturing:
+                    return tuple(values[i] for i in slots)
                 return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
 
             def condition(*tensors):
@@ -1242,15 +1245,20 @@ class Attends:
         def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
                        has_tree=True, has_reverse=True, has_stroke=True):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry = loop_state
-            rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded = scheduled
+            rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
             state.history = inputs.history.occurrences
             state.taken = state.history.turn
             turn = state.taken.reshape(1)
-            # A row that pushes puts the unit its last look took on the
-            # tree. It makes no look at this round.
+            # All reads use the incoming encoding and STM. Motor commits
+            # only its canvas. Reserve the departing words before replacing
+            # the percept latch, including any fragment companions.
+            previous_stm = grammar[2][0]
+            if acting_now is not None and has_stroke and buffer.painted is not None and 'act' in enabled_tree:
+                buffer = buffer._replace(painted=self._act(
+                    inputs, acting_now, buffer.painted, pool_tail=_pool_tail_of(pool_carry), encoded=encoded))
             if has_push:
                 own, buffer, grammar, receipt, pushing, word, pushed = self._enqueue(
                     state, inputs, buffer, pushing, grammar, arrive)
@@ -1263,7 +1271,9 @@ class Attends:
                 pushing, word, pushed = self._no_push(state, buffer)
             if has_look:
                 before_look = inputs
-                _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows),
+                _, inputs, result = self._step_round(state, rounds, inputs,
+                                                     previous_stm if acting_now is not None else grammar[2][0],
+                                                     (left, kind, rows),
                                                      dict(pushed, pushed=pushing, word=word),
                                                      attended=buffer.percepts, encoded=encoded,
                                                      in_place=not fixed_schedule)
@@ -1312,7 +1322,7 @@ class Attends:
                 word_at = torch.where(pushing, word, word_at)
             if has_tree:
                 names = self.model.languageSpace.TREE_OPERATORS
-                if has_stroke and buffer.painted is not None and ('act' in enabled_tree):
+                if acting_now is None and has_stroke and buffer.painted is not None and ('act' in enabled_tree):
                     acting = tree == names.index('act')
                     buffer = buffer._replace(
                         painted=self._act(inputs, acting, buffer.painted,
@@ -1492,7 +1502,8 @@ class Attends:
                     loop_out, has_look=len(rows.nonzero()), has_push=len(push.nonzero()),
                     has_rule=len((rules >= 0).nonzero()),
                     has_tree=len((tree >= 0).nonzero()), has_reverse=len((reverse >= 0).nonzero()),
-                    has_stroke=s.has_act and len((tree == self.model.languageSpace.TREE_OPERATORS.index('act')).nonzero()))
+                    has_stroke=s.has_act and len((scheduled[10] if scheduled[10] is not None else
+                                                  tree == self.model.languageSpace.TREE_OPERATORS.index('act')).nonzero()))
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry = loop_out
         # The row is charged the loss of its whole WFF once: ``ℓ_K``, and
         # ``ℓ_0`` (the cover is zero) where nothing was remembered.
@@ -1629,7 +1640,12 @@ class Attends:
         non_silent = action.new_tensor(
             [v is not None and not (isinstance(v, str) and not v) for v in values], dtype=torch.bool)
         unseen = Attends._unread_text(self, action)
+        stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
         looked = action.eq(0) & ~failed
+        if stages is not None:
+            heads = stages.logits[:self._round_count].transpose(0, 1)
+            choices = stages.actions[:self._round_count].transpose(0, 1)
+            looked = choices[..., 0].eq(0)
         pending = looked.long().cumsum(1) > looked.long()
         push_column = getattr(self.walk.chooser, '_push_menu_column', None)
         can_push = push_column is not None and push_column.numel() > 0
@@ -1643,9 +1659,17 @@ class Attends:
         # acquisition, including when the path runs out of rounds.
         after_look = F.pad(looked[:, :-1], (1, 0))
         premature = premature | (need_push & after_look & action.ne(push))
+        pressure = 0.
+        if stages is not None:
+            from SentenceCredit import reading_pressure
+            pressure = reading_pressure(heads, unseen, pending, live & (non_silent & self.present)[:, None],
+                                        push, act)
+            logits = heads[..., 2, :]
+            premature = torch.zeros_like(unseen)
+            eligible = live & logits[..., act].isfinite() & action.ge(0)
         ready = ~unseen | premature
         eligible = eligible & (non_silent & self.present)[:, None] & (before == 0) & ready
-        if not bool(eligible.any()):
+        if stages is None and not bool(eligible.any()):
             return None
         # NaN-safe log_softmax over finite legal actions only.
         legal = torch.isfinite(logits)
@@ -1668,7 +1692,8 @@ class Attends:
                          .sum(-1, keepdim=True).clamp_min(1e-30).log() + alt_max)
             not_act_logp = alt_log_z[..., 0] - log_z[..., 0]
             logp_target = torch.where(explore, not_act_logp, logp_target)
-        return -torch.where(eligible, logp_target, 0.).sum(1) / eligible.sum(1).clamp_min(1)
+        loss = -torch.where(eligible, logp_target, 0.).sum(1) / eligible.sum(1).clamp_min(1)
+        return loss if stages is None else loss + pressure
 
     @torch.no_grad()
     def _answer_returns(self, construction, charge):
@@ -1709,7 +1734,12 @@ class Attends:
         slots = torch.arange(field.motor_activity.shape[-1], device=charge.device)
         # Illegal no-ops pay their round cost. They cannot earn the
         # improvement from later operators that actually ran.
-        sampled = (self.round_column('proposal') > 0) & ~failed
+        stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
+        if stages is None:
+            sampled = (self.round_column('proposal') > 0) & ~failed
+        else:
+            sampled = ((stages.proposal[:self._round_count, :, 2] > 0)
+                       & ~stages.failed[:self._round_count, :, 2]).transpose(0, 1)
         # Until a push publishes the reading, a stroke can replace
         # untouched noise without using a single input word.
         unobserved = Attends._unread_text(self, action)
@@ -1752,6 +1782,20 @@ class Attends:
         A menu without remember still pays for its rounds. With no answer
         either, compare the cost to the other active streams."""
         credit = self._clause_returns(round_cost, normalize_answer=normalize_answer)
+        stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
+        if stages is not None and credit is not None:
+            difference, eligible = credit
+            answer = getattr(self, '_stage_answer', None)
+            if answer is None:
+                answer = torch.zeros_like(difference)
+            concept = difference - answer
+            cost = float(round_cost) * self._stage_remaining
+            delta = torch.stack((concept, concept, answer + cost), -1)
+            failures = stages.failed[:self._round_count].transpose(0, 1)
+            penalty = self.model.languageSpace.illegal_operator_cost
+            delta = torch.where(failures, cost[..., None] + penalty, delta)
+            mask = eligible[..., None] & (stages.logits[:self._round_count].transpose(0, 1).isfinite().sum(-1) > 1)
+            return delta.flatten(1), mask.flatten(1)
         if credit is None or not getattr(self.model.languageSpace, 'learned_legality', False):
             return credit
         # SentencePath charges the integer failure count. Route each charge
@@ -1773,6 +1817,9 @@ class Attends:
         done = action.eq(1)
         taken = self.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
         eligible = taken & self.round_column('eligible')
+        if getattr(self._compose_rounds, 'stages', None) is not None:
+            self._stage_remaining = taken.long().flip(1).cumsum(1).flip(1)
+            self._stage_answer = None
         if records is None and answer is None:
             if not round_cost:
                 return None
@@ -1787,6 +1834,8 @@ class Attends:
             delta = self._answer_returns(construction, answer.detach())
             if normalize_answer:
                 delta = delta * (2.0 / float(self.model.languageSpace.not_trying_cost))
+            if getattr(self._compose_rounds, 'stages', None) is not None:
+                self._stage_answer = delta
             if records is None:
                 remaining = taken.long().flip(1).cumsum(1).flip(1)
                 return delta + float(round_cost) * remaining, eligible
@@ -1833,7 +1882,9 @@ class Attends:
         history = self._compose_rounds.history
         rounds = ((history.action >= 0) & (history.action != 1)).sum(0)
         dones = ((history.action == 1).any(0) & self.present).long()
-        first = history.logits[0].softmax(-1)[:, 1]
+        stages = getattr(self._compose_rounds, 'stages', None)
+        first_logits = history.logits[0] if stages is None else stages.logits[0, :, 2]
+        first = first_logits.softmax(-1)[:, 1]
         answer = (None if self._painted is None else
                   (self._painted[3], int(self._painted[0].shape[1])))
         return LoopOperators(rounds, dones, torch.where(history.eligible[0], first, 0.),
@@ -1884,7 +1935,9 @@ class Attends:
         # tree's operators.
         from Proprioception import operator_slots
         _, operators = operator_slots(model, state.chooser)
-        self._compose_rounds = ComposeRounds.empty(state.keys, state.history.actions.shape[1], operators)
+        self._compose_rounds = ComposeRounds.empty(
+            state.keys, state.history.actions.shape[1], operators,
+            pipeline=getattr(getattr(model, 'attention_network', None), 'idle_head', None) is not None)
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -2203,11 +2256,15 @@ class Attends:
                     scores, words_left & (buffer.unit < 0), state.accepted.any(-1), buffer.painted[3] > 0)
         if self.articulation is not None and buffer.painted is not None:
             scores = self.articulation.menu(chooser, scores, buffer.painted, left, buffer.unit >= 0)
+        options = {}
+        if rounds.stages is not None:
+            options['pipeline'] = (attention.idle, buffer.unit >= 0, language.TREE_OPERATORS.index('act'))
         rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
-            reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec)
-        return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse'], encoded
+            reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec, **options)
+        return (rounds, left, operator['fragment'], rows, rule, push, tree,
+                operator.get('penalties', operator['failed']), operator['reverse'], encoded, operator.get('acting'))
 
     @staticmethod
     def _checkpointed_narrow(narrow_field, model, bank, request, own, concepts, known, unread, current,

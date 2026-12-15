@@ -15,6 +15,7 @@
 <model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:noNamespaceSchemaLocation="model.xsd">
   <architecture>
+    <pipelinedRounds>false</pipelinedRounds>
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>
     <!-- Keep proprioception's record of the last round for Attention to
@@ -415,6 +416,7 @@
     </data>
 
     <training>
+      <sentencesPerBrick>1</sentencesPerBrick>
       <!-- Order-one sparse components; admission requires four witnesses. -->
       <independenceWeight>0.1</independenceWeight>
       <independencePriorScale>0.05</independencePriorScale>

@@ -269,6 +269,9 @@ class CurriculumStreamDataset(SentenceStreamDataset):
             step == end - start for step, (start, end) in
             zip(self._stream_steps, self._stage_windows[self._stage_index][2]))
 
+    def _brick_boundary(self):
+        return self._stage_done()
+
     def next_tick(self, *args, **kwargs):
         if self._stage_done() and self._stage_index + 1 < len(self._stage_windows):
             self._stage_index += 1

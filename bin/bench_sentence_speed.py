@@ -203,6 +203,7 @@ def _classify_cprofile_phases(prof: cProfile.Profile, brick_seconds: float) -> d
             ("Models.py", "stage_cs_lang"),
             ("Models.py", "word_step"),
             ("Language.py", "choose_operation"),
+            ("SentenceAttends.py", "_body_step"),
             ("Language.py", "invoke_structural_face"),
             ("Layers.py", "compose_blocks"),
         ),
@@ -503,6 +504,7 @@ def main():
     ap.add_argument("--batch-size", type=int, default=None)
     ap.add_argument("--warmup-bricks", type=int, default=2)
     ap.add_argument("--measure-bricks", type=int, default=3)
+    ap.add_argument("--sentences-per-brick", type=int, choices=(1, 2, 4, 8))
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--cut-cache", type=Path, default=ROOT / "output/item1-2/cut_state.pt")
     ap.add_argument("--output", type=Path, default=None)
@@ -559,6 +561,8 @@ def main():
     model, optimizer, device = _build_model_and_data(
         args.model, args.data, args.seed, cut_cache=args.cut_cache
     )
+    if args.sentences_per_brick:
+        model.sentences_per_brick = args.sentences_per_brick
     model._fixed_round_schedule = args.fixed_schedule
     _raw_bs = args.batch_size if args.batch_size is not None else model.cfg["architecture"]["training"]["batchSize"]
     if args.batch_size is not None:
@@ -630,8 +634,20 @@ def main():
         timers = ("_compile.compile_inner", "backward._backward_impl")
         offsets = [len(compilation_time_metrics.get(name, ())) for name in timers]
 
+        active_rounds = []
         def invoke():
-            return orig_run_batch(self, *a, **kw)
+            from SentenceAttends import Attends
+            operators = Attends.operators
+            def observe(reader):
+                result = operators(reader)
+                if result is not None:
+                    active_rounds.append(result.rounds.detach())
+                return result
+            Attends.operators = observe
+            try:
+                return orig_run_batch(self, *a, **kw)
+            finally:
+                Attends.operators = operators
 
         brick_prof = None
         brick_torch_prof = None
@@ -688,6 +704,9 @@ def main():
         }
         mem = _memory_snapshot(device)
         rec = {
+            "sentences_per_brick": model.sentences_per_brick,
+            "peak_rss_bytes": mem["rss_bytes"] * (1 if sys.platform == 'darwin' else 1024),
+            "rounds_per_sentence": None if not active_rounds else sum(int(r.sum()) for r in active_rounds) / max(1, sentences),
             "brick": idx,
             "phase": phase_tag,
             "seconds": elapsed,
@@ -797,6 +816,8 @@ def main():
                 "--mode", m,
                 "--output", str(args.output),
             ]
+            if args.sentences_per_brick:
+                cmd.extend(["--sentences-per-brick", str(args.sentences_per_brick)])
             if args.fixed_schedule:
                 cmd.append("--fixed-schedule")
             proc = subprocess.run(cmd, env=dict(os.environ))
@@ -828,6 +849,8 @@ def main():
                 "--warmup-bricks", str(gb_warmup),
                 "--cut-cache", str(args.cut_cache),
                 "--seed", str(args.seed),
+                *(["--sentences-per-brick", str(args.sentences_per_brick)] if args.sentences_per_brick else []),
+                *(["--fixed-schedule"] if args.fixed_schedule else []),
                 "--mode", "graph_breaks",
                 "--output", str(args.output / "_gb_tmp"),
             ],
