@@ -469,7 +469,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         the last look and the present and nothing else, and Attention's
         own percepts are what it writes at this look."""
         can = left.any(-1) & allowed
-        scores, percepts, encoded = attention(CognitiveState(looked, memory, None, None, opened), None)
+        scores, percepts, encoded, _ = attention(CognitiveState(looked, memory, None, None, opened), None)
         if getattr(chooser, 'use_proprioception', False):
             still = torch.zeros_like(can)
             rows = record(torch.zeros_like(scores, dtype=torch.bool), still, words_left=left.any(-1),

@@ -98,8 +98,8 @@ def capture(model, path):
 
 
 def cosine(x):
-    x = normalize(x.double())
-    return float((x @ x.T)[~torch.eye(len(x), dtype=torch.bool)].mean())
+    x = normalize(x.detach().cpu().double())
+    return float((x @ x.T)[~torch.eye(len(x), dtype=torch.bool, device=x.device)].mean())
 
 
 @torch.no_grad()
@@ -132,11 +132,11 @@ def replay(model, initial, records):
 
         def update(offset, balanced, scaled):
             evidence = torch.maximum(pair[..., 0], pair[..., 1].roll(offset, 0))
-            c = interaction(evidence.double(), balanced)
+            c = interaction(evidence.detach().cpu().double(), balanced)
             if scaled:
                 # A shared gain for this order preserves relative row strength.
                 c = c / c.abs().sum(1).max().clamp_min(torch.finfo(c.dtype).tiny)
-            return move(initial[ids].double(), c, rate, len(records))
+            return move(initial[ids].detach().cpu().double(), c, rate, len(records))
 
         for name, table in variants.items():
             info = {}
@@ -146,11 +146,11 @@ def replay(model, initial, records):
                     continue
                 lo, _ = owner.order_slice(order)
                 evidence = torch.stack([r[2][order][ids - lo] for r in records])
-                c = interaction(evidence.double(), balanced=name == 'pi_scaled')
+                c = interaction(evidence.detach().cpu().double(), balanced=name == 'pi_scaled')
                 info.update(positive=int((c > 0).sum()), negative=int((c < 0).sum()))
                 if name == 'pi_scaled':
                     c = c / c.abs().sum(1).max().clamp_min(torch.finfo(c.dtype).tiny)
-                table[ids] = move(initial[ids].double(), c, rate, len(records)).to(table)
+                table[ids] = move(initial[ids].detach().cpu().double(), c, rate, len(records)).to(table)
             elif name in ('centered', 'balanced', 'sigma_scaled'):
                 shifted = [update(k, name != 'centered', name == 'sigma_scaled') for k in range(len(records))]
                 correct = shifted[0]
@@ -169,12 +169,12 @@ def replay(model, initial, records):
         values = [opening(model, state, dict(text='', scalar=25*i/255)) for i in range(11)]
         report = {}
         for key in ('pi', 'sigma'):
-            a, b = [normalize(torch.stack([r[key].amax(2).flatten().double() for r in group]))
+            a, b = [normalize(torch.stack([r[key].amax(2).flatten().detach().cpu().double() for r in group]))
                     for group in (names, values)]
             scores = a @ b.T
-            mask = torch.eye(11, dtype=torch.bool)
+            mask = torch.eye(11, dtype=torch.bool, device=scores.device)
             report[key] = dict(gap=float(scores.diag().mean() - scores[~mask].mean()),
-                               nearest=int((scores.argmax(1) == torch.arange(11)).sum()))
+                               nearest=int((scores.argmax(1) == torch.arange(11, device=scores.device)).sum()))
         print(json.dumps({name: report}), flush=True)
     geometry.placement.copy_(actual)
     geometry.placement_dirty.fill_(True)

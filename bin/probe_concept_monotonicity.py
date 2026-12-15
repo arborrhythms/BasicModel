@@ -82,7 +82,7 @@ def audit(owner):
     # The first head starts below the second in the coordinate order.
     # The second is constant while the first tracks a third and opposes
     # a fourth. Neither the movement nor the input invokes negate().
-    initial = torch.tensor([[1., 1.], [1., 2.], [2., 0.], [0., 2.]], dtype=torch.double)
+    initial = torch.tensor([[1., 1.], [1., 2.], [2., 0.], [0., 2.]], device='cpu', dtype=torch.double)
     activity = initial.new_tensor([[1., .5, 1., 0.], [0., .5, 0., 1.]])
     result['placement'] = {'before': initial[:2].tolist()}
     for name, balanced in [('centered', False), ('balanced', True)]:

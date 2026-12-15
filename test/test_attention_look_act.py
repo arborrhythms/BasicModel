@@ -121,7 +121,7 @@ def test_1_attentions_forward_takes_the_cognitive_state_and_the_stm_state_and_no
     assert list(inspect.signature(AttentionNetwork.forward).parameters) == ['self', 'cognitive_state', 'stm']
     net = _networks()
     state, tree = _state(), _tree()
-    scores, percepts, encoded = net.attention(state, tree)
+    scores, percepts, encoded, _ = net.attention(state, tree)
     assert scores.shape == (B, MENU) and percepts.shape == (B, net.attention.own)
     # The scores are a function of the two alone: read again they are the
     # same, and they move with either.
@@ -140,7 +140,7 @@ def test_2_no_networks_parameters_reach_anothers_output():
     canvas = _canvas()
 
     def outputs():
-        scores, _, encoded = net.attention(state, tree)
+        scores, _, encoded, _ = net.attention(state, tree)
         concepts, where = _stroke(net, state, encoded, canvas)
         return scores, net.look.look(encoded), concepts, where
 

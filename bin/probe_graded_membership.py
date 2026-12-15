@@ -115,7 +115,7 @@ def snapshot(owner, initial):
     result = []
     for order, sigma in enumerate(layers(owner)):
         columns = torch.arange(sigma.nInput, device=table.device)[inputs(sigma)]
-        w = sigma.candidate_weight[:, columns].double()
+        w = sigma.candidate_weight[:, columns].detach().cpu().double()
         ids = sigma.candidate_seats
         p = normalize(w.abs(), p=1)
         dominant = p.argmax(1).bincount()
@@ -128,7 +128,7 @@ def snapshot(owner, initial):
             kind = ('current' if column < sigma._bias_column else
                     'bias' if column == sigma._bias_column else 'delay')
         pi = owner._concept_allocator.layer(0).field_pi[order]
-        powers = pi.candidate_weight.double().relu() if hasattr(pi, 'full_start') else None
+        powers = pi.candidate_weight.detach().cpu().double().relu() if hasattr(pi, 'full_start') else None
         result.append(dict(dominant_column=column, dominant_kind=kind,
                            distinct_winners=int(dominant.count_nonzero()),
                            max_budget_error=float((w.abs().sum(1) - 1).abs().max()),

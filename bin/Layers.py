@@ -6435,9 +6435,10 @@ class SparseLDULayer(Layer):
             value = value.clone()
         if held is not None:
             value = torch.where(held[:n].to(value.device), value.detach(), value)
-        d = torch.cat((self._slot_d(value), value.new_ones(1)))
+        slot_d = self._slot_d(value)
+        S = slot_d.numel()
+        d = torch.cat((slot_d, value.new_ones(1)))
         kind = self.entry_kind[:n].to(value.device)
-        S = self.slot_diagonal.numel() if torch.compiler.is_compiling() else self._slots
         source = torch.where(self.entry_source[:n] >= 0, self.entry_source[:n], S).to(value.device)
         target = torch.where(self.entry_target[:n] >= 0, self.entry_target[:n], S).to(value.device)
         scale = torch.where(kind == self.UPPER, d.index_select(0, source),
@@ -6872,6 +6873,19 @@ class SparsePiLDU(SparseLDULayer):
     def back(self, y):
         flat = y.movedim(-1, 1).flatten(0, 1)
         return super().back(flat).unflatten(0, (y.shape[0], 2)).movedim(1, -1)
+
+    def occupied_products(self, values, read_rows, read_products, covered):
+        """Gather only occupied outputs. The store supplies member and row lookups."""
+        room = self.nOutput
+        size = (min(self.slot_output.numel(), getattr(self, '_bucket_slots', self.slot_output.numel()))
+                if torch.compiler.is_compiling() else self._slots)
+        outputs = self.slot_output[:size].to(values.device)
+        ids = outputs.clamp_min(0)
+        held = read_products(outputs) if covered else read_rows(ids, room)
+        valid = outputs >= 0
+        held = torch.where(valid[:, None, None, None], held, 0.)
+        return values.new_zeros(room + 1, *values.shape[1:]).index_add(
+            0, torch.where(valid, ids, room), held)[:room]
 
     def transpose_logs(self, y):
         """Apply U-transpose, D, L-transpose to both log-membership lanes."""
@@ -8838,6 +8852,48 @@ class SelectedSigma(Layer):
         terms = (read * coefficients[..., 0, :] if filtered_presence
                  else (read[..., None] * coefficients).sum(-2))
         return symbols.new_zeros(len(slots), *symbols.shape[1:]).index_add(0, target, terms.to(symbols))
+
+    def active_targets(self, targets):
+        """Test each order after higher orders have moved its targets."""
+        active = targets.detach().amax(-1) > 0
+        if (hasattr(self, 'full_start') and not torch.compiler.is_compiling()
+                and targets.device.type == 'cpu' and not active.any()):
+            return None
+        return active
+
+    def uses_lane_routes(self):
+        return not self.negation.scale or getattr(self, 'four_routes', None) is not None
+
+    def back_targets(self, lanes_sub, cols, act_rows, target_act, active_act, *,
+                     charted, transpose, log_dtype):
+        """Read the active targets and project the masked residual to input columns."""
+        full = hasattr(self, 'full_start')
+        if self.uses_lane_routes():
+            reuse = full and getattr(self, 'sums_with_routes', None) is not None
+            if reuse:
+                stand, routes = self.sums_with_routes(lanes_sub, cols, act_rows)
+            else:
+                stand = self.sums(lanes_sub, cols, act_rows, piles=True)
+            target = bounded_atanh(target_act.to(log_dtype), EPS_LOG) if charted else target_act.to(log_dtype)
+            residual = torch.where(active_act[..., None], target - stand.to(log_dtype), 0.).to(lanes_sub.dtype)
+            if reuse:
+                return self.back_lanes(residual, act_rows, full_routes=routes)
+            return self.back_lanes(residual, act_rows)
+        stand = self.sums(lanes_sub, cols, act_rows, reduce_lanes=True)
+        wanted = target_act[..., 0] - target_act[..., 1]
+        if charted and self.nonlinear:
+            difference = bounded_atanh(wanted.to(log_dtype), EPS_LOG) - bounded_atanh(
+                torch.tanh(stand.to(log_dtype)), EPS_LOG)
+        elif charted:
+            difference = wanted.to(log_dtype) - stand.to(log_dtype).clamp(-1., 1.)
+        else:
+            difference = wanted.to(log_dtype) - stand.to(log_dtype)
+        difference = difference.to(lanes_sub.dtype)
+        if full or transpose:
+            # Pivot-free Sigma, explicit transpose mode, or missing held pivots falls back to normalized transpose.
+            return self.back_lanes(signed_lanes(torch.where(active_act, difference, 0.)), act_rows)
+        changed_cols, signed = self.back_sparse(torch.where(active_act, difference, 0.))
+        return changed_cols, signed_lanes(signed)
 
     def back_lanes(self, sums, active_rows, known=None):
         """Transpose a concept's two residuals onto the lower-order input lanes.
@@ -11207,6 +11263,38 @@ class ConceptStore(Layer):
                 cols.shape[0], *trailing)
             out = torch.where(valid.reshape(cols.shape[0], *ones), d_val, out)
         return out
+
+    def product_columns(self, values, read_rows, delayed=None):
+        """Place only occupied symbol products, bias, and delayed columns in Sigma input order."""
+        room = self._room
+        self._symbol_members(values.device)
+        covered = (self.__dict__['_symbol_covered']
+                   if torch.compiler.is_compiling() and '_symbol_covered' in self.__dict__
+                   else self.symbol_table.covered)
+        symbols = self.symbol_table.pi.occupied_products(
+            values, read_rows,
+            lambda ids: self._columns_from_rows(ids, values, read_rows),
+            covered,
+        )
+        bias = values.new_zeros(1, *values.shape[1:])
+        bias[..., 0] = 1.
+        width = self.nInput - room - 1
+        if not width:
+            return torch.cat((symbols, bias))
+        if self.__dict__.get('_delayed_columns') and delayed is not None and delayed.shape[0]:
+            count = min(width, delayed.shape[0])
+            past = delayed[:count].to(values).reshape(
+                count, delayed.shape[1], *((1,) * (values.ndim - 3)), 2).expand(count, *values.shape[1:])
+            if count < width:
+                past = torch.cat((past, values.new_zeros(width - count, *values.shape[1:])))
+        else:
+            past = values.new_zeros(width, *values.shape[1:])
+        return torch.cat((symbols, bias, past))
+
+    def full_column_lanes_at(self, field, addresses, delayed=None):
+        """Upward full symbol read gathering only occupied products."""
+        return self.product_columns(
+            field, lambda rows, room: self._gather_field_rows(field, addresses, rows, room), delayed)
 
     def column_lanes_at(self, cols, field, addresses, delayed=None):
         """Compute exact column lanes ``[len(cols), B, L, 2]`` only for ``cols``."""

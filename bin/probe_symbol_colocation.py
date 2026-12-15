@@ -67,7 +67,7 @@ def compare(records):
     for key in stages:
         def matrix(group):
             # All valid readings in these single-tick probes share an instant.
-            return torch.stack([row[group][key].amax(2).flatten().double().cpu() for row in records])
+            return torch.stack([row[group][key].amax(2).flatten().detach().cpu().double() for row in records])
         # Word lengths can differ across cases. Compare each word to
         # itself with the other intensity before reducing across cases.
         change = torch.stack([

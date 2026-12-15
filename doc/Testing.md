@@ -4139,7 +4139,6 @@ runs supports enabling either option by default.
   - `BASICMODEL_DEVICE=cpu .venv/bin/python -m pytest test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py -q`: **54 passed in 60.27s** (24/24 in `test/test_item10_sentence_bricks.py`, including packing/rewind, `B=2` ragged lane recycling + first-lane-done stop + cursor rewind, and `aot_eager` `fullgraph=True` parity).
   - Broader regression run (prior to final test/budget polish, with core streaming logic intact): `test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py test/test_item10_operator_loop.py test/test_corpus_checkpoint.py test/test_one_backward.py test/test_item135_symbol_access.py`: **77 passed, 2 skipped** (`large_memory`/device skips).
 
-<<<<<<< HEAD
 ### 2026-12-15: Item 1.1 Age 1.00 Voluntary Echo & Form Recognition (No Reading Bypass)
 
 - **Branch `item11-age100-echo-and-forms` fixes (`origin/main` baseline `1ae2aae0d8`):**
@@ -4287,4 +4286,28 @@ time (1.63 GiB worker peak), including both 96 and 512 rows. These were
 the six requested suites, `test_reciprocal_field.py` and both
 `test_item10_part2.py::test_sleep_trains_seated_layers` cases. The
 documentation worker passed 125/125 in 17.55 s (0.43 GiB peak).
->>>>>>> origin/item11-reciprocal-naming
+
+
+### 2026-12-15: Main Integration, Code Review & Encapsulated Salience Optimizations
+
+- **Integrated branches on `main` (`origin/main` `05b865e69c`):**
+  - `item11-age100-echo-and-forms` (`dbf68a71b9`): age 1.00 voluntary echo & form recognition without reading bypass.
+  - `origin/codex/item10-stream-resume` (`30f6613fee`): plain sentence brick checkpoint resume from per-lane offsets.
+  - `origin/item11-reciprocal-naming` (`3823675a57`): weaker-modality cosine competition, `candidate_against` reload, and `event_band_asked` copy (merged preserving `Salience.above` `tiny = 1e-8` and `.clamp(-88.0, 12.0)`).
+- **Selective interface-encapsulated integration of `origin/codex/item10-salience-look` (`b7f2eb8284`):**
+  - **Kept behind class boundaries:** `OccurrenceCredit` eval/idle skip and batched uncharted `Salience.above` (`bin/LookForecast.py`, `bin/SentenceAttends.py`); `SelectedSigma.back_targets` + `SparseSigma4.sums_with_routes` (`bin/Layers.py`, `bin/SigmaPi4.py`); `sigma.active_targets` + compiled `torch.cond` empty-order skip (`bin/Salience.py`, `bin/Layers.py`); upward `ConceptStore.full_column_lanes_at` / `SparsePiLDU.occupied_products` (`bin/Layers.py`, `bin/Spaces.py`) plus the `SparseLDULayer.w` `S = slot_d.numel()` bucketed-width fix (`bin/Layers.py:6438`).
+  - **Dropped:** `df0bdd5c23`'s downward `ProductPlan`, `SparsePi4.prepare_products`/`back_products`, `SparsePiLDU.back_column_changes`, shared LDU factors, and dual `if compact:` branches in `Salience.above` (added ~220+ lines of duplicated log-domain algebra for <5% net gain while conflicting with `tiny = 1e-8` / `.clamp(-88.0, 12.0)` overflow hardening).
+- **Code review & MPS/wordless fixes applied before commit:**
+  - `bin/ReadingMemory.py:472`: unpacked all 4 fields of `AttentionRound` (`scores, percepts, encoded, _ = attention(...)`) alongside the 3 matching test unpacks in `test/test_cognitive_state_and_attention_network.py:185` and `test/test_attention_look_act.py:124,143`.
+  - MPS probes (`bin/probe_graded_membership.py`, `bin/probe_concept_monotonicity.py`, `bin/probe_concept_movement.py`, `bin/probe_symbol_colocation.py`, `bin/probe_word_object.py`): moved probe metric tensors via `.detach().cpu().double()` and added explicit `device=` arguments to avoid `torch.set_default_device('mps')` `float64`/device mismatches.
+  - Wordless `O=0` scalar cues (`bin/SentenceAttends.py`, `bin/Attention.py`): added `LookInputs.has_own` (so empty `[B, 0]` `own` stays `[B, 0]` rather than `None`), 0-size `.amax` guards in `word_activity` and `_read_round`, and `probabilities.shape[-1] == 0` guard in `select_occurrence`.
+- **CPU verification (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off`):**
+  - Targeted regression suite 1 (11 files, prior to fixing `SparseLDULayer.w` bucketed size + test unpacks): **109 passed, 1 failed, 1 skipped** (`test_occupied_upward_products_match_all_columns[True]` failed then and subsequently passed 3/3 in `test/test_salience_upward.py` after the `SparseLDULayer.w` fix).
+  - Targeted regression suite 2 (`test_item135_parthood_loop.py`, `test_item11_opening_credit.py`, `test_item11_articulation.py`, `test_item11_retention.py`, `test_item11_ergodic.py`): **41 passed in 243.97s**.
+  - `test/test_item17_reading_memory.py` (`bin/ReadingMemory.py:472` fix): **15 passed in 214.66s** (an earlier unseeded run hit 1 noisy draw `'What is this?his' != 'What is this?'`).
+  - Final post-edit targeted CPU suite (`test/test_salience_upward.py`, `test/test_cognitive_state_and_attention_network.py`, `test/test_attention_look_act.py`, `test/test_salience_work.py`): **35 passed in 215.57s**.
+- **MPS `inductor` `bf16` verification (`ArborBook.local`, `BASICMODEL_DEVICE=mps MODEL_COMPILE=inductor MODEL_AMP=bf16`):**
+  - `bin/probe_concept_monotonicity.py --model data/MM_early.xml`: **passed (exit 0)** (`Pi4: 0`, `Sigma4_nonnegative: 0`, `Sigma4_default: 1434`, orders 0–2 negative: `0`, `field_pi_decreases: 0`, placement em violations: `0`).
+  - `Salience.above` compiled fullgraph via `util.compile(..., fullgraph=True, backend='inductor')` on `mps:0` (`MM_early.xml` student, active & empty fields, forward + backward grad): **passed (`MPS_INDUCTOR_SALIENCE_ABOVE_OK`)**.
+  - `bin/probe_word_object.py --model data/MM_early.xml --paired-rounds 1`: **passed (exit 0, 10m39s)** — all 4 `normalize x placement` cells reported `restored: true`, Order-0 `word_to_object: 11/11`, `object_to_word: 11/11`, `matched: 0.6570` vs `unmatched: 0.1901` (`+0.4668` margin).
+  - `bin/verify_number_naming.py --model data/MM_early.xml --rounds 1` (post final `O=0` guards, 9m18s): completed end-to-end across training, checkpoint save/reload, and wordless scalar evaluation without `TypeError`/`IndexError`; exited `1` (`initial: number names 0/11, feelings 1/11`; `trained/restored: number names 0/11, feelings 0/11`, `trained_age: 0.0`, `age: 0.0`, `passed: false`).

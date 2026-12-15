@@ -21,8 +21,8 @@ from SyntheticMath import ECHO_LEARNING_RATE
 
 def compare(words, objects):
     """Count strict matches only. Tied maxima provide no identification."""
-    similarity = normalize(words.double()) @ normalize(objects.double()).T
-    others = similarity.masked_fill(torch.eye(len(words), dtype=torch.bool, device=words.device), -torch.inf)
+    similarity = normalize(words.detach().cpu().double()) @ normalize(objects.detach().cpu().double()).T
+    others = similarity.masked_fill(torch.eye(len(words), dtype=torch.bool, device=similarity.device), -torch.inf)
     paired = similarity.diag()
     return dict(distinct_words=len(words.unique(dim=0)), distinct_objects=len(objects.unique(dim=0)),
                 word_to_object=int((paired > others.amax(1)).sum()),

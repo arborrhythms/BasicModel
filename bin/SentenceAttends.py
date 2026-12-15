@@ -278,8 +278,8 @@ def word_activity(field, concepts, known, extent, own, bank, general=False, elig
     value = (evidence[..., 0] - evidence[..., 1])                         # [S, B, W]
     match = (ids[:, :, None] == concepts[None]) & (concepts[None] >= 0)    # [S, B, W]
     has_match = match.any(0)
-    concept = torch.where(match, value.to(torch.float32), 0.).amax(0)
-    presence = torch.where(reading_scope(bank, W), own[:, None], 0.).amax(-1)
+    concept = torch.where(match, value.to(torch.float32), 0.).amax(0) if value.shape[0] else own.new_zeros((B, W), dtype=torch.float32)
+    presence = torch.where(reading_scope(bank, W), own[:, None], 0.).amax(-1) if own.shape[-1] else own.new_zeros((B, W))
     width = min(W, extent.shape[1])
     inside = F.pad(extent[:, :width], (0, W - width))
     word = torch.where(known & inside & has_match & (concept > 0), concept, -torch.inf)
@@ -368,6 +368,8 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
 def lower(own, bank, index, rows):
     """The done mark: a word pushed is lowered in the bank's own
     activity over its extent (the occurrences of its reading)."""
+    if own is None:
+        return None
     gone = (bank.token == index[:, None]) & rows[:, None] & (index[:, None] >= 0)
     return torch.where(gone, 0., own)
 
@@ -501,6 +503,7 @@ class LookInputs(NamedTuple):
     where: torch.Tensor
     observations: torch.Tensor | None
     history: STMAttendHistory
+    has_own: bool = False
 
     @classmethod
     def of(cls, own, memory, observed, current, where, observations, previous, history,
@@ -512,11 +515,12 @@ class LookInputs(NamedTuple):
         from CognitiveState import CognitiveState
         state = CognitiveState(symbols=current, primed=memory, observed=observed, previous=previous,
                                opened=current if opened is None else opened)
-        return cls(state if own is None else state.with_percepts(own), where, observations, history)
+        return cls(state if own is None else state.with_percepts(own),
+                   where, observations, history, own is not None)
 
     @property
     def own(self):
-        return self.state.percept_own if self.state.percept_slots else None
+        return self.state.percept_own if (self.has_own or self.state.percept_slots) else None
 
     @property
     def current(self):
@@ -535,7 +539,7 @@ class LookInputs(NamedTuple):
         return self.state.base(self.state.previous)
 
     def with_own(self, own):
-        return self._replace(state=self.state.with_own(own))
+        return self if own is None else self._replace(state=self.state.with_own(own))
 
     def cognitive_state(self, opened=None, *, tail_seats=None, bind_slots=0):
         """The :class:`CognitiveState` of this round: the carried state,
@@ -2232,7 +2236,8 @@ class Attends:
         if primed is not None:
             # The opening is look zero: the first look reads its trace.
             memory = primed[1]
-        if self.supplied is None:
+        self.look_credit = None
+        if self.supplied is None and model.training and model._sentence_training:
             from LookForecast import OccurrenceCredit
             self.look_credit = OccurrenceCredit(owner, bank, choose_extent=False)
         reg = getattr(bank, 'registry', None)
@@ -2674,7 +2679,9 @@ class Attends:
         own_rows = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
         if regions and own_rows is not None:
             own_rows = own_rows.contiguous()
-        anticipated = (None if self.look_credit is None else
+        # Inactive lanes have no fixation window to grade; keep accelerator and captured paths free of scalar polls.
+        idle = not torch.compiler.is_compiling() and rows.device.type == 'cpu' and not rows.any()
+        anticipated = (None if self.look_credit is None or idle else
                        self.look_credit.forecast(request, current, previous, attended=attended,
                                                  activity=own, intension=intension))
         unread = live & ~state.accepted & rows[:, None]
@@ -2730,13 +2737,14 @@ class Attends:
             # look returned beside it (:func:`word_activity` reads such a
             # unit only where the look returned no word).
             width = words.shape[1]
-            presence = torch.where(reading_scope(bank, width), own[:, None], 0.).amax(-1)
+            presence = torch.where(reading_scope(bank, width), own[:, None], 0.).amax(-1) if own.shape[-1] else own.new_zeros((len(rows), width))
             named = (word_slots[:, :width] == target[:, None]) & unread & ~state.known
             words = torch.where(named & ~torch.isfinite(words) & (presence > 0), presence.to(words), words)
         probabilities = occurrence_probabilities(words)
         index = select_occurrence(probabilities, sample=model.training, replay=replay)
         others = (probabilities.detach().gt(0).sum(-1) - 1).clamp_min(0)
-        probability = probabilities.gather(1, index.clamp_min(0)[:, None])[:, 0]
+        probability = (probabilities.gather(1, index.clamp_min(0)[:, None])[:, 0]
+                       if probabilities.shape[1] else probabilities.new_zeros(len(rows)))
         index = torch.where(rows, index, -1)
         # Score and forecast the whole look, then carry the chosen reading
         # into cognition. Pooling over readings here makes the same strongest
@@ -2757,6 +2765,10 @@ class Attends:
         state.history = occurrences
         state.taken = state.taken + 1
         found = index >= 0
+        if idle and self.look_credit is not None and bank.surface_width and self.look_credit.observed.shape[-1]:
+            # The fixed walk carries the same history schema on every tick.
+            measurements.update(error=own.new_zeros(rows.shape), mass=own.new_zeros(rows.shape),
+                                scored=torch.zeros_like(rows))
         if anticipated is not None:
             term = self.look_credit.measure(
                 anticipated, torch.where(found[:, None], where, -1),

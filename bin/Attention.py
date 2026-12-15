@@ -304,6 +304,8 @@ def occurrence_probabilities(scores):
 
 def select_occurrence(probabilities, *, sample, replay=None):
     """Sample the policy in training, take its mode in evaluation, and draw equal modes fairly."""
+    if probabilities.shape[-1] == 0:
+        return torch.full((probabilities.shape[0],), -1, dtype=torch.long, device=probabilities.device)
     weights = probabilities.detach()
     live = weights.any(-1, keepdim=True)
     if not sample:

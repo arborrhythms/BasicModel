@@ -93,7 +93,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     When ``return_delayed`` is true, also returns ``delayed_trace``
     ``[V, B, readings, 2]`` holding the inverse contributions targeted at
     delayed concept columns without Python loops or host synchronization."""
-    from Layers import NotLayer, bounded_atanh, signed_lanes, EPS_LOG
+    from Layers import EPS_LOG
     store = owner._concept_allocator.layer(0)
     values = torch.where(concepts >= 0, concepts, 0.)
     if not len(values) or not getattr(store, '_thing_columns', False) or not len(store.orders):
@@ -161,106 +161,102 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             continue
         lo = store.order_start(order)
         target_act = read_rows(lo + act_rows, N)
-        active_act = target_act.detach().amax(-1) > 0
+        active_act = sigma.active_targets(target_act)
+        if active_act is None:
+            continue
         cols = index_range(store.nInput, device=device) if full else layout['act_uniq_owners']
         delayed_cur = (_get_delayed() if (has_delayed and (full or layout['act_has_delayed']))
                        else previous)
-        if full and has_field_pi:
-            if geometry is not None:
-                addr = geometry.rows.to(device)[:, None].expand(-1, B)
-                lanes_sub, _ = owner._field_pi_columns(
-                    store, values, addr, delayed_cur, target_order=order,
-                    bands=bands, support=support)
-            elif compiling:
-                addr = index_range(N, device=device)[:, None].expand(-1, B)
-                lanes_sub, _ = owner._field_pi_columns(
-                    store, values, addr, delayed_cur, target_order=order,
-                    bands=bands, support=support)
-            else:
-                nz = (values[:lo].detach().amax(dim=(1, 2, 3)) > 0).nonzero().flatten()
-                if nz.numel():
+        transpose_path = transpose or sigma.uses_lane_routes() or not layout['held_uniq_owners'].shape[0]
+
+        def descend():
+            next_values, next_trace = values, delayed_trace
+            if full and has_field_pi:
+                if geometry is not None:
+                    addr = geometry.rows.to(device)[:, None].expand(-1, B)
                     lanes_sub, _ = owner._field_pi_columns(
-                        store, values.index_select(0, nz), nz[:, None].expand(-1, B),
-                        delayed_cur, target_order=order, bands=bands, support=support)
+                        store, values, addr, delayed_cur, target_order=order,
+                        bands=bands, support=support)
+                elif compiling:
+                    addr = index_range(N, device=device)[:, None].expand(-1, B)
+                    lanes_sub, _ = owner._field_pi_columns(
+                        store, values, addr, delayed_cur, target_order=order,
+                        bands=bands, support=support)
                 else:
-                    lanes_sub = columns(cols, delayed_cur)
-        else:
-            lanes_sub = columns(cols, delayed_cur)
-        use_four_route = (not sigma.negation.scale) or (getattr(sigma, 'four_routes', None) is not None)
-        if use_four_route:
-            stand = sigma.sums(lanes_sub, cols, act_rows, piles=True)
-            target = bounded_atanh(target_act.to(log_dtype), EPS_LOG) if charted else target_act.to(log_dtype)
-            residual = torch.where(active_act[..., None], target - stand.to(log_dtype), 0.).to(values.dtype)
-            changed_cols, changed_vals = sigma.back_lanes(residual, act_rows)
-        else:
-            stand = sigma.sums(lanes_sub, cols, act_rows, reduce_lanes=True)
-            wanted = target_act[..., 0] - target_act[..., 1]
-            if charted and sigma.nonlinear:
-                difference = bounded_atanh(wanted.to(log_dtype), EPS_LOG) - bounded_atanh(
-                    torch.tanh(stand.to(log_dtype)), EPS_LOG
-                )
-            elif charted:
-                difference = wanted.to(log_dtype) - stand.to(log_dtype).clamp(-1., 1.)
+                    nz = (values[:lo].detach().amax(dim=(1, 2, 3)) > 0).nonzero().flatten()
+                    if nz.numel():
+                        lanes_sub, _ = owner._field_pi_columns(
+                            store, values.index_select(0, nz), nz[:, None].expand(-1, B),
+                            delayed_cur, target_order=order, bands=bands, support=support)
+                    else:
+                        lanes_sub = store.product_columns(values, read_rows, delayed_cur)
+            elif full:
+                lanes_sub = store.product_columns(values, read_rows, delayed_cur)
             else:
-                difference = wanted.to(log_dtype) - stand.to(log_dtype)
-            difference = difference.to(values.dtype)
-            if full or transpose or not layout['held_uniq_owners'].shape[0]:
-                # Pivot-free Sigma, explicit transpose mode, or missing held pivots falls back to normalized transpose.
-                changed_cols, changed_vals = sigma.back_lanes(
-                    signed_lanes(torch.where(active_act, difference, 0.)), act_rows)
+                lanes_sub = columns(cols, delayed_cur)
+            changed_cols, changed_vals = sigma.back_targets(
+                lanes_sub, cols, act_rows, target_act, active_act,
+                charted=charted, transpose=transpose_path, log_dtype=log_dtype)
+            if next_trace is not None and has_delayed:
+                d_src = changed_cols - room - 1
+                d_mask = (changed_cols > room) & (d_src >= 0) & (d_src < N)
+                d_idx = torch.where(d_mask, d_src, N)
+                d_vals = torch.where(d_mask.reshape(-1, *([1] * (changed_vals.ndim - 1))),
+                                     changed_vals, 0.)
+                next_trace = next_trace.index_add(0, d_idx, d_vals.to(next_trace))
+            mask = changed_cols < room
+            mask_cols = mask.reshape(-1, *([1] * (changed_vals.ndim - 1)))
+            c_cols = torch.where(mask, changed_cols, store.bias_column())
+            c_vals = torch.where(mask_cols, changed_vals, 0.)
+            # Reuse `lanes_sub` for columns present in `act_uniq_owners` so `held_sub`
+            # shares the exact autograd path with `stand` (avoiding float32 cancellation).
+            if cols.shape[0]:
+                pos = torch.searchsorted(cols, c_cols).clamp_max(cols.shape[0] - 1)
+                held_sub = lanes_sub.index_select(0, pos)
             else:
-                changed_cols, signed = sigma.back_sparse(torch.where(active_act, difference, 0.))
-                changed_vals = signed_lanes(signed)
-        if delayed_trace is not None and has_delayed:
-            d_src = changed_cols - room - 1
-            d_mask = (changed_cols > room) & (d_src >= 0) & (d_src < N)
-            d_idx = torch.where(d_mask, d_src, N)
-            d_vals = torch.where(d_mask.reshape(-1, *([1] * (changed_vals.ndim - 1))),
-                                 changed_vals, 0.)
-            delayed_trace = delayed_trace.index_add(0, d_idx, d_vals.to(delayed_trace))
-        mask = changed_cols < room
-        mask_cols = mask.reshape(-1, *([1] * (changed_vals.ndim - 1)))
-        c_cols = torch.where(mask, changed_cols, store.bias_column())
-        c_vals = torch.where(mask_cols, changed_vals, 0.)
-        # The change of each active column's value given to its lanes.
-        # Reuse `lanes_sub` for columns present in `act_uniq_owners` so `held_sub`
-        # shares the exact autograd path with `stand` (avoiding float32 cancellation).
-        if cols.shape[0]:
-            pos = torch.searchsorted(cols, c_cols).clamp_max(cols.shape[0] - 1)
-            held_sub = lanes_sub.index_select(0, pos)
+                held_sub = columns(c_cols, None)
+            given_sub = (held_sub + c_vals).clamp_min(0.)
+            # Undo Pi in the log domain from held to given lanes.
+            logs_sub = torch.where(
+                mask.reshape(-1, *([1] * (held_sub.ndim - 1))),
+                torch.log(given_sub.to(log_dtype).clamp_min(tiny)) - torch.log(held_sub.to(log_dtype).clamp_min(tiny)),
+                0.,
+            )
+            in_rows, moved_sub = pi.back_logs_at(
+                torch.where(mask, changed_cols, -1),
+                logs_sub,
+                transpose=transpose_path,
+            )
+            if in_rows.shape[0]:
+                if compiling or geometry is not None:
+                    valid = (in_rows >= 0) & (in_rows < room)
+                    width = room if geometry is None else V
+                    local = (in_rows if geometry is None else
+                             geometry.inverse.index_select(0, in_rows.clamp(0, N - 1)))
+                    moved_full = values.new_zeros(width + 1, *values.shape[1:], dtype=log_dtype).index_add(
+                        0, torch.where(valid, local, width), moved_sub.to(log_dtype))[:width]
+                    own = values[:width]
+                    updated = torch.exp((torch.log(own.to(log_dtype).clamp_min(tiny)) + moved_full).clamp(-88.0, 12.0)).to(own.dtype)
+                    updated = torch.where(moved_full == 0, own, updated)
+                    next_values = updated if geometry is not None else torch.cat((updated, values[room:]))
+                else:
+                    own_sub = values.index_select(0, in_rows)
+                    moved_log = moved_sub.to(log_dtype)
+                    upd_sub = torch.exp((torch.log(own_sub.to(log_dtype).clamp_min(tiny)) + moved_log).clamp(-88.0, 12.0)).to(own_sub.dtype)
+                    upd_sub = torch.where(moved_log == 0, own_sub, upd_sub)
+                    next_values = values.index_put((in_rows,), upd_sub)
+            return (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
+
+        if full and compiling:
+            def unchanged():
+                return (values.clone(), delayed_trace.clone()) if (return_delayed and has_delayed) else (values.clone(),)
+
+            result = torch.cond(active_act.any(), descend, unchanged, ())
         else:
-            held_sub = columns(c_cols, None)
-        given_sub = (held_sub + c_vals).clamp_min(0.)
-        # The symbols' Pi undone in the log domain, from each active symbol's
-        # lanes as they stand to the lanes given (in float32 for reduced precision).
-        logs_sub = torch.where(
-            mask.reshape(-1, *([1] * (held_sub.ndim - 1))),
-            torch.log(given_sub.to(log_dtype).clamp_min(tiny)) - torch.log(held_sub.to(log_dtype).clamp_min(tiny)),
-            0.,
-        )
-        in_rows, moved_sub = pi.back_logs_at(
-            torch.where(mask, changed_cols, -1),
-            logs_sub,
-            transpose=transpose or use_four_route or (not layout['held_uniq_owners'].shape[0]),
-        )
-        if in_rows.shape[0]:
-            if compiling or geometry is not None:
-                valid = (in_rows >= 0) & (in_rows < room)
-                width = room if geometry is None else V
-                local = (in_rows if geometry is None else
-                         geometry.inverse.index_select(0, in_rows.clamp(0, N - 1)))
-                moved_full = values.new_zeros(width + 1, *values.shape[1:], dtype=log_dtype).index_add(
-                    0, torch.where(valid, local, width), moved_sub.to(log_dtype))[:width]
-                own = values[:width]
-                updated = torch.exp((torch.log(own.to(log_dtype).clamp_min(tiny)) + moved_full).clamp(-88.0, 12.0)).to(own.dtype)
-                updated = torch.where(moved_full == 0, own, updated)
-                values = updated if geometry is not None else torch.cat((updated, values[room:]))
-            else:
-                own_sub = values.index_select(0, in_rows)
-                moved_log = moved_sub.to(log_dtype)
-                upd_sub = torch.exp((torch.log(own_sub.to(log_dtype).clamp_min(tiny)) + moved_log).clamp(-88.0, 12.0)).to(own_sub.dtype)
-                upd_sub = torch.where(moved_log == 0, own_sub, upd_sub)
-                values = values.index_put((in_rows,), upd_sub)
+            result = descend()
+        values = result[0]
+        if return_delayed and has_delayed:
+            delayed_trace = result[1]
     if delayed_trace is not None:
         return values, delayed_trace[:N]
     return values

@@ -394,7 +394,7 @@ class OccurrenceCredit:
         """Reverse the focused concept field onto the attended percept rows,
         then locate the prediction with the cognition-inverted event band."""
         from LookNetwork import spatial_match
-        from Salience import event_band_asked, reverse
+        from Salience import above, event_band_asked, reverse, rows_asked
         rows = self.owner.nVectors
         # Predict the percept content before accepting the fixation. The
         # current activated field is already charted by the forward read.
@@ -410,7 +410,6 @@ class OccurrenceCredit:
             prev_d = None if previous is None else previous.detach()
             with torch.no_grad():
                 actual = reverse(self.owner, field_d, self.bank.rows, charted=True, previous=prev_d)
-                support = reverse(self.owner, field_d, self.bank.rows)
             focused = field_d * request[:rows, :, None, :1]
             ckpt_flag = getattr(self.owner, '_checkpoint_occurrence_credit', None)
             use_ckpt = (focused.shape[1] > 4) if ckpt_flag is None else bool(ckpt_flag)
@@ -418,7 +417,15 @@ class OccurrenceCredit:
             # transpose. Later looks can change the live Sigma's sparse layout.
             checkpointed = (use_ckpt and torch.is_grad_enabled() and focused.requires_grad
                             and not torch.compiler.is_compiling())
-            selected = reverse(self.owner, focused, self.bank.rows, checkpointed=checkpointed)
+            # Both uncharted queries use the same delayed columns. Fold
+            # independent readings together only above order zero, leaving
+            # the support solve detached and the checkpoint width unchanged.
+            pair = above(self.owner, torch.cat((field_d, focused), dim=2))
+            base, query = pair.chunk(2, dim=2)
+            with torch.no_grad():
+                support = rows_asked(self.owner.order_zero, self.bank.rows, base.detach())
+            selected = rows_asked(self.owner.order_zero, self.bank.rows, query,
+                                  checkpointed=checkpointed)
             positive = support > 0
             gain = torch.where(positive, selected / torch.where(positive, support, 1.), 0.)
             what = (actual.clamp(0., 1.) * gain.clamp(0., 1.)).amax(-1).T
