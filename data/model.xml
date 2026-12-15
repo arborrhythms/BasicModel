@@ -16,6 +16,9 @@
        xsi:noNamespaceSchemaLocation="model.xsd">
   <architecture>
     <pipelinedRounds>false</pipelinedRounds>
+    <!-- Demand-driven intersentence chunk manufacture from unexplained (ignoto) residual. -->
+    <ignotoChunkManufacture>false</ignotoChunkManufacture>
+    <ignotoThreshold>0.25</ignotoThreshold>
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>
     <!-- Keep proprioception's record of the last round for Attention to

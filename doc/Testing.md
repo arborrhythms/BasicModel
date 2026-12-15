@@ -4325,3 +4325,13 @@ documentation worker passed 125/125 in 17.55 s (0.43 GiB peak).
     - `test/test_sensory_field.py`, `test/test_salience_work.py`, `test/test_salience_upward.py`, `test/test_item10_sentence_bricks.py`, `test/test_item11_motor_credit.py`, `test/test_item11_age100_echo_forms.py`: **72 passed in 46.84s**.
     - `test/test_doc_links.py`: **126 passed** (verified after final `todo.md` / `doc/Testing.md` edits).
   - **MPS `inductor` `bf16` (`ArborBook.local`):** `util.compile(..., fullgraph=True, backend='inductor')` passed on `mps:0` (`MPS_IMAGINATION_FIXES_OK` in `26s`) for `Salience.above(..., queries=2)` parity/isolation with 2 coincident placed readings and `SensoryField.integrate`.
+
+
+### 2026-12-15: `Ignoto` Residual & Demand-Driven Intersentence Chunk Manufacture (`gemini/ignoto-chunk-manufacture`)
+
+- **Isolated branch `gemini/ignoto-chunk-manufacture` (from `fb9173b024`):**
+  - Added [`bin/Ignoto.py`](../bin/Ignoto.py): branchless, `fullgraph=True`-compatible `ignoto_residual`, `SensoryField` `surface_ignoto` adapter, multi-part `part_cover_ignoto` helper, and `ChunkDemandQueue` (with delimiter retirement and `state_dict`/`load_state_dict` persistence).
+  - Wired opt-in XML flags (`architecture.ignotoChunkManufacture=false`, `architecture.ignotoThreshold=0.25` in `data/model.xsd` and `data/model.xml`) and minimal `PartSpace` intersentence gating (`bin/Spaces.py`: `record_chunk_need`, `admit_counted_forms`, `retire_delimiter_ephemerals`), leaving `FormLinks` part-collection matching, `BasicPercepts._occurrence_what`, and `WholeSpace.compute_stage0_carrier` matmul lookups untouched and preserving bit-identical default promotion when off.
+- **Verification receipts:**
+  - **CPU pytest (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off`):** `test/test_ignoto_chunk_manufacture.py`, `test/test_item10_promotion_boundary.py`, `test/test_item135_symbol_access.py`: **14 passed in 26.49s** (including `aot_eager` and `inductor` `fullgraph=True` checks on `ignoto_residual` + `part_cover_ignoto`, demand-gated intersentence manufacture ignoring passive frequency / delimiter runs / low ignoto, default passive promotion parity, and `ChunkDemandQueue` checkpoint round-trip).
+  - **MPS `inductor` `bf16`:** `util.compile(..., fullgraph=True, backend='inductor')` passed on `mps:0` (`MPS_IGNOTO_INDUCTOR_OK` in `12s`) for `ignoto_residual` and `part_cover_ignoto`.

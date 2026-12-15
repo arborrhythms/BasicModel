@@ -10846,6 +10846,12 @@ class PartSpace(Space):
             # NUL's radix row pads the stem's part grid from the first sentence.
             self.percept_store.ensure_atomic_bytes([b'\x00'], owner_space=self)
             self.byte_store_rows[0] = self.percept_store.hash_map[b'\x00']
+        from Ignoto import ChunkDemandQueue
+        self.chunk_demand = ChunkDemandQueue(
+            threshold=int(getattr(self, 'chunk_promotion_threshold', 3)),
+            min_ignoto=float(TheXMLConfig.get('architecture.ignotoThreshold', default=0.25)),
+            enabled=bool(TheXMLConfig.get('architecture.ignotoChunkManufacture', default=False)),
+        )
         # Numeric carriers have no lexical dictionary. Native text prototype
         # storage has one optimizer owner; admission preserves its moments.
         self._optimize_radix_codebook = self.percept_store is not None
@@ -11076,6 +11082,9 @@ class PartSpace(Space):
                         and raw not in identity.basic.form_rows
                         and any(b in delim_bytes for b in raw)):
                     del counts[raw]
+        demand = getattr(self, 'chunk_demand', None)
+        if demand is not None:
+            demand.retire_delimiters(delim_bytes)
         stale = [raw for raw in tuple(identity.basic._ephemeral_runs)
                  if len(raw) > 1 and any(b in delim_bytes for b in raw)]
         if not stale:
@@ -11098,6 +11107,13 @@ class PartSpace(Space):
                                 _clear_opt_col(param, ret_c)
         return len(stale)
 
+    def record_chunk_need(self, raw: bytes, ignoto: float) -> bool:
+        """Record cognitive/unexplained-residual need for deferred chunk manufacture."""
+        demand = getattr(self, 'chunk_demand', None)
+        if demand is None or getattr(self, "_online_learning_frozen", False):
+            return False
+        return demand.record_need(raw, ignoto)
+
     def admit_counted_forms(self):
         """Publish word and part seats at reset for forms that reached the threshold."""
         table = self.form_links
@@ -11111,10 +11127,19 @@ class PartSpace(Space):
         self.retire_delimiter_ephemerals()
         owners, _oz_module, _cols_for, _clear_opt_col = self._order_zero_cleanup_helpers(model=model)
         counts = self.percept_store.form_hits
+        demand = getattr(self, 'chunk_demand', None)
+        demand_gated = demand is not None and demand.enabled
         # A first sighting occupies no link or candidate seat. Only a
         # recurring whole pays for the substrings needed to represent it.
-        publish = [raw for raw, count in counts.items()
-                   if count >= table.threshold or raw in identity.word_rows]
+        if demand_gated:
+            publish = [
+                raw for raw, count in counts.items()
+                if raw in identity.word_rows
+                or (count >= table.threshold and demand.is_due(raw, threshold=table.threshold))
+            ]
+        else:
+            publish = [raw for raw, count in counts.items()
+                       if count >= table.threshold or raw in identity.word_rows]
         if publish:
             width = max(map(len, publish))
             data = table.left.new_tensor([list(raw.ljust(width, b'\0')) for raw in publish])
@@ -11123,6 +11148,8 @@ class PartSpace(Space):
             table.count.index_add_(0, roots, table.count.new_tensor([counts[raw] for raw in publish]))
             for raw in publish:
                 del counts[raw]
+            if demand is not None:
+                demand.consume(publish)
             table.recentre_rows(roots)
         promoted_updates = {}
         due = (table.count >= table.threshold) & (self.form_word_rows < 0)
@@ -11178,6 +11205,8 @@ class PartSpace(Space):
         ephemeral_new = {}
         for raw in tuple(counts):
             if len(raw) < 2 or raw in identity.word_rows or raw in identity.basic.form_rows:
+                continue
+            if demand_gated and not demand.has_need(raw):
                 continue
             byte_atoms = [identity.atoms.get(('part', text_of(bytes([b])))) for b in raw]
             if any(atom_row is None for atom_row in byte_atoms):
