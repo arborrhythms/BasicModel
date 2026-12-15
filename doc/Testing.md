@@ -4325,3 +4325,19 @@ documentation worker passed 125/125 in 17.55 s (0.43 GiB peak).
     - `test/test_sensory_field.py`, `test/test_salience_work.py`, `test/test_salience_upward.py`, `test/test_item10_sentence_bricks.py`, `test/test_item11_motor_credit.py`, `test/test_item11_age100_echo_forms.py`: **72 passed in 46.84s**.
     - `test/test_doc_links.py`: **126 passed** (verified after final `todo.md` / `doc/Testing.md` edits).
   - **MPS `inductor` `bf16` (`ArborBook.local`):** `util.compile(..., fullgraph=True, backend='inductor')` passed on `mps:0` (`MPS_IMAGINATION_FIXES_OK` in `26s`) for `Salience.above(..., queries=2)` parity/isolation with 2 coincident placed readings and `SensoryField.integrate`.
+
+
+### 2026-12-15: Steady-State Inductor Guards, First-Pi Topology Publish & `Salience.above` Stride Fix
+
+- **Merged `claude/item10-graph-breaks` (`58221147aa`) + `bin/Salience.py` `torch.cond` `.contiguous()` fix onto `main`:**
+  - `FieldReverse.general_inventory` (`bin/FieldReverse.py`): pads optional `said`, substring `pull`, and `table` columns below width 2 so Dynamo stays in the general regime when vocabularies start with single-byte forms or absent said/witness rows.
+  - `SparsePositiveSVDLayer.write_rows` + `SparsePositivePi.refresh_members` (`bin/Layers.py`, `bin/OrderZero.py`): builds and uploads the first-Pi topology in bulk on the host (0 device reads in `test_first_pi_topology_publishes_without_device_reads`).
+  - `SentenceField.prepare_charge_forms` (`bin/SentenceField.py`): buckets even empty form inventories (`fn >= 0 -> max(64, ...)`, width `>= 8`) so the sentence before the first observed form compiles the same graph as subsequent sentences.
+  - `ConceptualSpace._mark_percept_field_dynamic` (`bin/Spaces.py`, `bin/SentenceAttends.py`): marks published `PerceptField` row/reading axes dynamic before look/narrow region entry.
+  - `Salience.above` (`bin/Salience.py`): ensures both `torch.cond(active_act.any(), descend, unchanged)` branches return contiguous `values` tensors when `full and compiling` (`test_sentence_regions_compile_without_graph_breaks`).
+- **Observed MPS `inductor` `bf16` results (`output/gb/` on `ArborBook.local`, `BasicModel_dev4096.xml`, `--fixed-schedule`):**
+  - **Before (`B=4`, `before_mps_steady_b4`):** `brick 2 (steady)` triggered `_percept_field.values` recompiles (`graphs=2, compile=98.57s`, `0.008 sent/s` steady across 2 bricks).
+  - **After (`B=4`, `after1_mps_all_b4`):** **`graphs=0, compile=0.00s`** across `brick 2 (steady)`, `brick 3 (cprofile)`, and `brick 4 (host_reads)` (`0.012 sent/s` steady across 2 bricks).
+  - **After (`B=8`, `after1_mps_all_b8`):** `conflicts=0`, **`graphs=0, compile=0.00s`** across all four post-warmup bricks (`brick 1 (steady): 0.015 sent/s`, `brick 2 (steady): 0.015 sent/s`, `brick 3 (cprofile): 0.017 sent/s`, `brick 4 (host_reads): 0.016 sent/s`).
+- **Targeted CPU verification on `main` (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off`):**
+  - `test/test_item10_steady_guards.py` (3), `test/test_item10_host_reads.py` (8), `test/test_salience_work.py` (8), `test/test_sentence_fullgraph_regions.py::test_sentence_regions_compile_without_graph_breaks` (1), and `test/test_doc_links.py` (126): **146 passed (0 failed)**.

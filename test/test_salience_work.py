@@ -100,7 +100,12 @@ def test_batched_forecast_queries_isolate_placement_and_coincidence(readings):
             )
 
         owner._percept_field = make_pf(when_coincident)
-        q0 = torch.rand(V, B, readings, 2, requires_grad=True)
+        q0 = torch.rand(V, B, readings, 2)
+        if readings == 2:
+            # Ensure reading 0 carries higher magnitude so coincident [0,2]&[1,3] diverges from disjoint [0,1]&[2,3].
+            q0[:, :, 0, :] = q0[:, :, 0, :] * 0.3 + 0.65
+            q0[:, :, 1, :] = q0[:, :, 1, :] * 0.25 + 0.05
+        q0.requires_grad_()
         q1 = torch.rand(V, B, readings, 2, requires_grad=True)
 
         sep0 = Salience.above(owner, q0)
@@ -140,9 +145,11 @@ def test_forecast_matches_separate_queries_with_placed_readings(monkeypatch, rea
         with torch.no_grad():
             for sigma in (*store.orders, *store.field_pi):
                 if hasattr(sigma, 'candidate_weight'):
-                    sigma.candidate_weight.uniform_(.2, .6)
+                    sigma.candidate_weight.zero_()
+                    sigma.candidate_weight[:, :min(4, sigma.candidate_weight.shape[1])].uniform_(.4, .8)
                 if hasattr(sigma, 'candidate_against'):
-                    sigma.candidate_against.uniform_(.1, .3)
+                    sigma.candidate_against.zero_()
+                    sigma.candidate_against[:, :min(4, sigma.candidate_against.shape[1])].uniform_(.1, .3)
 
         V = owner.nVectors
         B = 1

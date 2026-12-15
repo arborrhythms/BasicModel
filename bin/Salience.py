@@ -258,11 +258,13 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     upd_sub = torch.exp((torch.log(own_sub.to(log_dtype).clamp_min(tiny)) + moved_log).clamp(-88.0, 12.0)).to(own_sub.dtype)
                     upd_sub = torch.where(moved_log == 0, own_sub, upd_sub)
                     next_values = values.index_put((in_rows,), upd_sub)
+            if full and compiling:
+                next_values = next_values.contiguous()
             return (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
 
         if full and compiling:
             def unchanged():
-                return (values.clone(), delayed_trace.clone()) if (return_delayed and has_delayed) else (values.clone(),)
+                return (values.contiguous().clone(), delayed_trace.clone()) if (return_delayed and has_delayed) else (values.contiguous().clone(),)
 
             result = torch.cond(active_act.any(), descend, unchanged, ())
         else:
