@@ -15,6 +15,8 @@
 <model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:noNamespaceSchemaLocation="model.xsd">
   <architecture>
+    <!-- Synchronous fixed schedules may skip unused sensory projections. -->
+    <projectOnDemand>false</projectOnDemand>
     <pipelinedRounds>false</pipelinedRounds>
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>

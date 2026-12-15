@@ -578,6 +578,20 @@ class LookInputs(NamedTuple):
                              opening_before=kept(before.opening_before, self.opening_before))
 
 
+def _projection_demand(scheduled, names):
+    """One host packet at the synchronous dispatch boundary, outside capture.
+
+    Only omit whole operators. Mixed batches keep the original lane masks.
+    A staged motor choice is independent of the primary tree operation.
+    """
+    look, tree, stroke = scheduled[3], scheduled[6], scheduled[10]
+    if stroke is None:
+        stroke = tree == names.index('act') if 'act' in names else torch.zeros_like(look)
+    flags = torch.stack((look.any(), stroke.any())).to(tree.dtype)
+    read, paint, *operators = torch.cat((flags, tree)).tolist()
+    return bool(read), bool(paint), set(operators)
+
+
 class LoopOperators(NamedTuple):
     """A path's compose loop as its cost reads it (:meth:`Attends.operators`)."""
     rounds: torch.Tensor
@@ -1385,7 +1399,11 @@ class Attends:
                         | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0) | (rounds[8] >= 0)).any()
 
             def body(*tensors):
-                return pack(_body_step(unpack(tensors)))
+                step = unpack(tensors)
+                if not capturing and getattr(self.model, 'project_on_demand', False):
+                    look, stroke, fields = _projection_demand(step[0], self.model.languageSpace.TREE_OPERATORS)
+                    return pack(_body_step(step, has_look=look, has_stroke=stroke, fields=fields))
+                return pack(_body_step(step))
 
         def _write_receipt(turn, column, value):
             # Under autocast an arrival may hand a half-width value to a
@@ -1398,7 +1416,7 @@ class Attends:
             return column.index_copy(0, turn, value[None])
 
         def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
-                       has_tree=True, has_reverse=True, has_stroke=True):
+                       has_tree=True, has_reverse=True, has_stroke=True, fields=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, stream_carry = loop_state
             cur_live = (
                 stream_active_live(s.full_live, s.word_slots, stream_plan, stream_carry[0])
@@ -1459,6 +1477,10 @@ class Attends:
                     grammar = (*grammar[:2], (stm_l, *grammar[2][1:]), *grammar[3:])
             else:
                 B_rows = len(rows)
+                if fixed_schedule and self.supplied is None and state.known.shape[1]:
+                    # The masked reference still draws one dummy occurrence.
+                    # Preserve the RNG position for the next voluntary choice.
+                    torch.multinomial(torch.ones_like(state.known, dtype=torch.float32), 1)
                 history = inputs.history
                 neg_one = history.occurrences.actions.new_full((B_rows,), -1)
                 no_alt = torch.zeros_like(rows)
@@ -1496,11 +1518,12 @@ class Attends:
                     need_apply_deq = ({'apply', 'dequeue'} & enabled_tree) and (
                         active_trees is None or names.index('apply') in active_trees or names.index('dequeue') in active_trees)
                     leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue'))) if need_apply_deq else None
+                    field_ops = active_trees if fields is None else fields
                     for name in self.model.languageSpace.FIELD_OPERATORS:
                         if name not in enabled_tree:
                             continue
                         op_idx = names.index(name)
-                        if active_trees is not None and op_idx not in active_trees:
+                        if field_ops is not None and op_idx not in field_ops:
                             continue
                         selected = tree == op_idx
                         inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)

@@ -103,6 +103,7 @@
            should set it explicitly. -->
       <!-- Sampling temperature shared by exploit/explore; zero is argmax.
            Evaluation is always argmax. Gradient credit is untempered. -->
+      <xs:element name="projectOnDemand" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="pipelinedRounds" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="composeTemperature" minOccurs="0" default="0">
         <xs:simpleType><xs:restriction base="xs:double">
