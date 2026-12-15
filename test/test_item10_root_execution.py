@@ -49,7 +49,7 @@ def test_real_grammar_kernel_and_shared_roles():
         parts_of_speech=SimpleNamespace(_operation_symbols=torch.tensor([101])),
         _parse_binary_operators=torch.tensor([0]), _parse_unary_operators=torch.empty(0, dtype=torch.long),
         _compose_binary_rules=(SimpleNamespace(method_name='surface'),), _compose_unary_rules=())
-    executor = RootExecutor.from_language(language)
+    executor = RootExecutor.from_language(language, batch_trainable=True)
     tree = roots()
     field = CognitiveState.from_open(torch.zeros(3, 12, 2))
     calls = []
@@ -91,7 +91,7 @@ def test_real_grammar_kernel_and_shared_roles():
 def test_one_fullgraph_is_independent_of_root_count(concurrent):
     from torch._dynamo.testing import CompileCounter
     table = [(101, 2, surface(), 'surface')]
-    executor = RootExecutor(table)
+    executor = RootExecutor(table, batch_trainable=True)
     tree = roots()
     field = CognitiveState.from_open(torch.zeros(3, 12, 2))
     counter = CompileCounter()
@@ -126,7 +126,7 @@ def test_recurrence_reads_previous_and_publishes_once_per_tick():
     assert (refused.costs[0, :2] == strict.illegal_cost).all()
     assert_same(refused.field.symbols[0, :4], source[0, :4])
     recurring = open_(field, tree, dependencies=delayed, ticks=2, concurrent=True)
-    assert_same(recurring, open_(field, tree, dependencies=delayed, ticks=2))
+    assert_same(recurring, open_(field, tree, dependencies=delayed, ticks=2, concurrent=False))
     compiled = torch.compile(open_, backend='eager', fullgraph=True)
     assert_same(compiled(field, tree, dependencies=delayed, ticks=2, concurrent=True), recurring)
     assert not recurring.failed.any()
@@ -227,7 +227,8 @@ def test_sigma_pi_dispatch_and_gradients_over_one_shared_bank():
 
     tree = roots()
     pair = Pair()
-    executor = RootExecutor([(101, 2, pair, 'surface')])
+    table = [(101, 2, pair, 'surface')]
+    executor = RootExecutor(table, batch_trainable=True)
     field = CognitiveState.from_open(torch.zeros(3, 12, 2))
     results = []
     for concurrent, calls in ((False, 5), (True, 2)):
@@ -249,3 +250,67 @@ def test_sigma_pi_dispatch_and_gradients_over_one_shared_bank():
         print(f'concurrent={concurrent} ticks=3 nodes={advances} pi={len(pi)} sigma={len(sigma)} '
               f'active_streams_per_second={2 * repeats / elapsed:.1f}')
     torch.testing.assert_close(*results)
+    exact = RootExecutor(table)(field, tree, ticks=3, concurrent=True)
+    grads = torch.autograd.grad(exact.history[-1].values.sum(), leaf_and_weights)
+    assert_same((exact, grads), results[0])
+
+
+def mixed_bank(batch):
+    """Two reversed LTM clauses, a working reference and a competing local write."""
+    from Language import PartLayer
+    from test_item10_direct_recall import reversed_roots
+
+    owner, store, mtm, names = reversed_roots(orders=(1, 2))
+    tree = C.empty(1, 4, owner.nDim, nodes=8, order_caps=owner._order_caps())
+    tree = store.recall_into(tree, mtm, owner=owner, occurrences=names)
+    first, second = C.vine(tree)[0, :2]
+    child = tree[C.CHILDREN][0, first, 0]
+    assert child == tree[C.CHILDREN][0, second, 1]
+    tree = C.with_roots(tree, torch.tensor([[first, second, child, -1]]))
+    seat = tree[C.ROWS][0, child]
+    tree, _ = C.deposit(tree, torch.eye(owner.nDim)[3:4], torch.tensor([True]),
+                        row=seat[None], activation=torch.tensor([.75]))
+    # Replicate the admitted bank, never alias stream storage.
+    tree = tuple(t.repeat(batch, *([1] * (t.ndim - 1))) if torch.is_tensor(t) and t.ndim else t
+                 for t in tree)
+    tree[C.BUFFER].requires_grad_()
+    tree[C.TRUTH].requires_grad_()
+    field = CognitiveState.from_open(torch.zeros(batch, owner.nVectors, 2, requires_grad=True),
+                                     previous=torch.rand(batch, owner.nVectors, 2, requires_grad=True))
+    deps = torch.full_like(tree[C.ROWS], -1)
+    deps[:, child] = seat
+    executor = RootExecutor([(17, 2, _BinaryGrammarOpAdapter(PartLayer()), 'part')],
+                            ramsified_orders=False)
+    return field, tree, deps, executor, store, mtm, names
+
+
+def test_mixed_bank_exact_ticks_and_backward():
+    field, tree, deps, execute, store, mtm, names = mixed_bank(4)
+    assert not execute.ordered  # AOT exercises the concurrent kernel path.
+    before = [x.clone() for x in store.buffers()]
+    held = [mtm.pin_count(name[2]) for name in names]
+    compiled = torch.compile(execute, backend='aot_eager', fullgraph=True)
+    selected = torch.arange(4)[None] < torch.tensor([[0], [1], [2], [4]])
+
+    def run(fn, concurrent):
+        out = fn(field, tree, selected, dependencies=deps, ticks=2, concurrent=concurrent)
+        objective = sum(t.values.sum() + t.symbols.sum() for t in out.history)
+        grads = torch.autograd.grad(objective, (tree[C.BUFFER], tree[C.TRUTH], field.symbols, field.previous))
+        assert grads[0].any() and grads[3].any() and not grads[0][0].any()
+        assert_same(before, list(store.buffers()))
+        assert held == [mtm.pin_count(name[2]) for name in names]
+        return out, grads
+
+    reference = run(execute, False)
+    assert_same(reference[0].ready, selected)
+    assert not reference[0].failed.any()
+    for fn, concurrent in ((execute, True), (compiled, False), (compiled, True)):
+        assert_same(run(fn, concurrent), reference)
+
+    # A broken edge on one recalled application must not poison its sibling.
+    tree[C.OPERATOR][2, C.vine(tree)[2, 0]] = 712
+    broken = run(execute, False)
+    assert broken[0].failed.sum() == 1 and broken[0].failed[2, 0]
+    assert broken[0].costs[2, 0] == execute.illegal_cost
+    assert broken[0].ready[2, 1]
+    assert_same(run(compiled, True), broken)

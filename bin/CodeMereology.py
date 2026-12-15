@@ -165,3 +165,29 @@ class CodeDomain:
         same = self.orders[indices][..., None] == self.orders
         return torch.where(same, compare(self.native[indices], self.native),
                            compare(self.decoded[indices], self.decoded))
+
+
+@torch.no_grad()
+def inclusion_errors(codes, orders, included, *, tile=64):
+    """Audit a proposed common embedding against an independent inclusion oracle.
+
+    Both matrices use [part, whole]. Count lost and invented inclusions by
+    source/target order, including reverse comparisons and distinct identities
+    with equal coordinates. Never treat an empty code as the universal part.
+    """
+    n = len(orders)
+    if (not n or codes.ndim != 2 or len(codes) != n or orders.shape != (n,)
+            or included.shape != (n, n) or included.dtype != torch.bool or tile < 1):
+        raise ValueError('expected aligned codes, orders and boolean inclusion matrix')
+    if not ((codes >= 0) & (codes <= 1)).all() or not codes.any(-1).all() or (orders < 0).any():
+        raise ValueError('expected nonempty cube codes and seated orders')
+    levels = int(orders.max()) + 1
+    totals = orders.new_zeros(2, levels * levels, dtype=torch.long)
+    for start in range(0, n, tile):
+        block = slice(start, start + tile)
+        actual = part(codes[block, None], codes)
+        group = orders[block, None].long() * levels + orders.long()
+        expected = included[block]
+        errors = torch.stack((expected & ~actual, actual & ~expected))
+        totals.scatter_add_(1, group.flatten().expand(2, -1), errors.flatten(1).long())
+    return totals.view(2, levels, levels)
