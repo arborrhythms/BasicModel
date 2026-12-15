@@ -11,6 +11,8 @@
 
 The pair is named (for, against). The names "sought" and "avoided" belong to the reading this one replaces ([Why not the rule as built](#why-not-the-rule-as-built)).
 
+**Reconciliation (Alec, 2026-12-15):** Decision 2's same-lane rule (`s₀` through `w⁺`, `s₁` through `w⁻`) stands at Order 0 for `look()`'s `.state` attention gate so wide comprehension sees co-present objects together and one-sided `[1, 0]` / `[0, 1]` looks do not cross-leak or block their own evidence. Above order zero (`Salience.above`), concepts hold `(for, against)` truth lanes and `w⁻ᵀ` swaps lanes; likewise `imagine()` painting `SensoryField.imagined` keeps `w⁻ᵀ` lane-swapping at all orders (preserving top-down *apoha*, painting opposing percepts as expected-absent `[0, 1]`).
+
 ## Notation
 
 | Symbol | Shape | Meaning | In the source |
