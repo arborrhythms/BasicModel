@@ -8,7 +8,7 @@ A round of the sentence loop runs three networks. Attention chooses the round's 
 | `look` | [LookNetwork](../bin/LookNetwork.py) | the shared encoding (last look's place via proprioception) and percept rows | two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` → concept request `[V, B, 2]` |
 | `act` | [MotorNetwork](../bin/MotorCortex.py) | the shared encoding, on whose proprioceptive rows the place of its own last stroke lies, and the symbols of the cognitive state, which it weighs | concept activations `[B, V, 2]` and the stroke's `.where` |
 
-The [imagination and expectation proposal](plans/2026-12-15-imagination-and-expectation.md) describes an experimental sensory accumulator and the checks required before replacing any forecast. The sections below describe the live reader.
+The [imagination and expectation proposal](plans/2026-12-15-imagination-and-expectation.md) places conceptual expectation before operator selection and renders selected implications in sensory space on demand. The sections below describe the live reader.
 
 ## The shared encoding
 
