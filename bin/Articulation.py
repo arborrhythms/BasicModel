@@ -10,6 +10,7 @@ from torch.nn import functional as F
 # The readout starts at indifference. Express the two learned gains in
 # units of the small motor updates, independently of vocabulary size.
 SELECTION_SCALE = 5e-4
+PRELEXICAL = -2
 
 
 class Articulation(NamedTuple):
@@ -66,6 +67,10 @@ class Articulation(NamedTuple):
         support = broad.T.new_zeros(broad.T.shape).scatter_reduce(
             1, address.clamp_min(0), strength.flatten(1).to(broad) * (address >= 0), 'amax')
         confidence = support.amax(1, keepdim=True)
+        # A prelexical pair has no independent lexical inverse. Preserve
+        # equal strengths on its two native addresses once activated.
+        paired = ((self.symbols == PRELEXICAL) & self.live).any(1, keepdim=True)
+        confidence = torch.where(paired & (confidence > 0), 1., confidence)
         return (support + broad.T * (1 - confidence) /
                 (1 + confidence * broad.T.detach().amax(1, keepdim=True))).T
 
@@ -84,7 +89,14 @@ class Articulation(NamedTuple):
                 word = owner.interpret.word_for_form(text)
                 wanted.append(-2 if word is None else word)
         labels = self.symbols.new_tensor(wanted)
-        positive = self.symbols == labels[:, None]
+        positive = (self.symbols == labels[:, None]) & labels[:, None].ge(0)
+        basic = owner.basic_percepts
+        if getattr(basic, 'form_rows', None):
+            # A prelexical response is graded by its actual native form.
+            for i, answer in enumerate(answers):
+                if answer.available and isinstance(answer.what, str) and answer.what:
+                    for row in basic.form_rows.get(answer.what.encode(), ()):
+                        positive[i] |= (self.symbols[i] == PRELEXICAL) & (self.percepts[i, :, 0] == row)
         mask = self.live & ((positive & self.live).any(-1) | labels.eq(-1))[:, None]
         loss = F.binary_cross_entropy_with_logits(self.scores.float(), positive.float(), reduction='none')
         return (loss * mask).sum(-1) / mask.sum(-1).clamp_min(1)
@@ -116,7 +128,7 @@ def opening(model, concepts, live):
                 value = peer
         table.append((word, seat, atom, value))
     if not table:
-        return None
+        return _paired(model, concepts, live)
     catalog = concepts.new_tensor(table)
     labels = catalog[:, 0].contiguous()
     ids = concepts.masked_fill(~live, -1)
@@ -137,4 +149,88 @@ def opening(model, concepts, live):
     context = context * valid
     peers = (valid.sum(-1, keepdim=True) - 1).clamp_min(1)
     scores = direct + (context.sum(-1, keepdim=True) - context) / peers
-    return Articulation(selected[..., 0], selected[..., 2:], scores / SELECTION_SCALE, valid, sensory)
+    lexical = Articulation(selected[..., 0], selected[..., 2:], scores / SELECTION_SCALE, valid, sensory)
+    # Admission of an unrelated word must not disable a learned pair.
+    # Keep the entire lexical path when any symbol in that lane resolved.
+    pair = _paired(model, concepts, live)
+    if pair is None:
+        return lexical
+    use = ~valid.any(1, keepdim=True) & pair.live
+    return Articulation(*(torch.where(use[..., None] if a.ndim == 3 else use, a, b)
+                          for a, b in zip(pair, lexical)))
+
+
+def scalar_atoms(basic):
+    """The scalar chart and the image alphabet have different inverses."""
+    levels = set(basic.level_seats.tolist())
+    return [r for r in sorted(basic.promoted_rows)
+            if basic.is_value(r) and basic.occurrences[r][0][0] not in levels]
+
+
+def partners(owner):
+    """Return mutually supported native pairs and their reliability mask."""
+    from ScalarPercepts import scalar_place
+    sigma = getattr(owner, 'order_zero', None)
+    if not getattr(sigma, 'n_candidates', 0):
+        return None
+    basic = owner.basic_percepts
+    forms = sorted({row for group in getattr(basic, 'form_rows', {}).values() for row in group})
+    if not forms:
+        return None
+    values = scalar_atoms(basic)
+    place = scalar_place(owner)
+    if place is not None:
+        values.append(place)
+    if not values:
+        return None
+    weights = sigma.candidate_weight.detach().clamp_min(0.)
+    peak = weights.amax(1)
+    def partner(rows):
+        ids = torch.tensor(rows, device=weights.device)
+        columns = weights.index_select(1, ids)
+        strength, pick = columns.max(1)
+        mutual = (columns == strength[:, None]).sum(1).eq(1)
+        best = columns.amax(0)
+        mutual &= strength.eq(best[pick]) & (columns == best).sum(0)[pick].eq(1)
+        return ids[pick], strength, mutual
+    form, f, unique_f = partner(forms)
+    value, v, unique_v = partner(values)
+    # The scalar owns half the paired mass. Demand dominance over
+    # residual diffuse connections and actual support on the spelling.
+    reliable = unique_f & unique_v & (v == peak) & (v * 4 > weights.sum(1)) & (f * 16 > v)
+    return form, value, reliable, values, place
+
+
+def _paired(model, concepts, live):
+    """Read a learned two-modality receptive field before lexical admission.
+
+    Both native addresses must choose the same candidate in return. Weak
+    diffuse weights and ambiguous partners cannot license articulation.
+    Never create a word, percept, definition or symbol during this read.
+    """
+    owner = model._concept_owner()
+    from ScalarPercepts import observed_atoms
+    pairs = partners(owner)
+    if pairs is None or not live.shape[1]:
+        return None
+    form, value, reliable, _, _ = pairs
+    sigma = owner.order_zero
+    present = observed_atoms(model)
+    scalar = concepts.new_tensor([present.get(i, -1) for i in range(len(live))])
+    heard = torch.zeros((len(live), len(form)), dtype=torch.bool, device=live.device)
+    observation = getattr(owner, '_percept_field', None)
+    if observation is not None and observation.keys:
+        ids = concepts.new_tensor([k[1] for k in observation.keys])
+        active = observation.values[..., 0].detach().amax(-1).T > 0
+        heard = (active[:, :, None] & ids[None, :, None].eq(form)).any(1)
+    sensory = ~live.any(1)
+    matched = torch.where(sensory[:, None], scalar[:, None].eq(value), heard) & reliable
+    match = matched.sum(1).eq(1) & (live.sum(1) <= 1)
+    index = matched.long().argmax(1)
+    seats = sigma.candidate_seats[index]
+    scores = model.motor_network.selection[seats, 0] / SELECTION_SCALE
+    slots = torch.arange(live.shape[1], device=live.device)
+    valid = match[:, None] & torch.where(sensory[:, None], slots == 0, live)
+    addresses = torch.stack((form[index], value[index]), -1)
+    return Articulation(torch.full_like(concepts, PRELEXICAL), addresses[:, None].expand(-1, live.size(1), -1),
+                        scores[:, None].expand_as(live), valid, sensory[:, None] & valid)

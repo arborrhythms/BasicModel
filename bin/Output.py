@@ -177,6 +177,25 @@ def intensity(model, construction):
         # A motor stroke can paint the native atom of an intensity as
         # well as a word. Its learned centroid is the scalar it emits.
         basic = owner.basic_percepts
+        if (getattr(model, 'answers_intensity', False) and values.numel() == len(values)
+                and len(activity) and activity.shape[2] and getattr(basic, 'form_rows', None)):
+            from Articulation import partners
+            from NumericPercepts import number
+            pairs = partners(owner)
+            if pairs is not None:
+                form, value, reliable, atoms, place = pairs
+                # Decode only a jointly painted learned pair. A painted
+                # scalar place with no what has intensity zero (rule 55).
+                peak = activity.amax(0)
+                joint = ((peak > 0) & (activity[form] == peak) & (activity[value] == peak)
+                         & reliable[:, None, None])
+                levels = values.new_zeros(len(activity))
+                native = [atom for atom in atoms if atom != place]
+                if native:
+                    levels[native] = number(basic.felt(native)).to(values)
+                use = joint.sum((0, 2)) == 1
+                level = torch.where(joint, levels[value, None, None], 0.).sum((0, 2))
+                values = torch.where(use.reshape_as(values), level.reshape_as(values), values)
         grounded = [source == 'grounded' for source in getattr(construction.derivation, 'row_sources', ())]
         if (getattr(model, 'answers_intensity', False) and len(grounded) == len(values) and any(grounded)
                 and values[0].numel() == 1 and len(activity) and basic._value_count_host()):

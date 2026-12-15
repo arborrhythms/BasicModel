@@ -94,3 +94,101 @@ def test_event_band_backward_uses_the_coordinates_seen_at_forecast():
     codes.zero_()
     grad, = torch.autograd.grad(band.sum(), down)
     torch.testing.assert_close(grad, expected)
+
+
+def test_two_lifts_reuse_source_columns_without_touching_frozen_rows():
+    from Layers import OrderFieldPi
+    from IntuitionField import _lift_pair
+    def sigma(start, lo):
+        return SimpleNamespace(candidate_start=start, source_range=(lo, lo+4),
+                               candidate_weight=torch.full((4, 16), 1/64),
+                               candidate_against=torch.full((4, 16), 1/64))
+    first, second = sigma(4, 0), sigma(8, 4)
+    layers = [OrderFieldPi(8, 4, 4) for _ in range(2)]
+    for i, pi in enumerate(layers):
+        pi.seat_candidates(i, 4*i)
+        pi.full_start = 0
+    store = SimpleNamespace(field_pi=layers, orders=[first, second])
+    owner = SimpleNamespace(_concept_allocator=SimpleNamespace(layer=lambda _: store))
+    with torch.no_grad():
+        for _ in range(4):
+            for source in (0, 1):
+                _lift_pair(owner, torch.tensor([source]), {4, 8}, torch.tensor([[.5]]))
+    for layer in (first, second):
+        assert torch.equal(layer.candidate_weight[0], torch.full((16,), 1/64))
+        assert layer.candidate_weight.ge(0).all() and layer.candidate_against.ge(0).all()
+        assert (layer.candidate_weight.amax(1) > .5).sum() == 2
+    field = torch.full((2, 1, 2, 8), .125)
+    stated = torch.zeros(4, 2, 1, 2)
+    stated[0, 0, 0, 0] = stated[1, 1, 0, 0] = 1.
+    result = layers[0](field, stated)[0]
+    assert result[0, 0, 0, 0] > result[0, 1, 0, 0]
+    assert result[1, 1, 0, 0] > result[1, 0, 0, 0]
+
+
+def test_prelexical_motor_pair_needs_both_addresses_and_a_read():
+    from Articulation import opening
+    basic = SimpleNamespace(form_rows={b'elm': [0], b'ash': [1]},
+                            promoted_rows={2, 3, 4}, level_seats=torch.tensor([-9]),
+                            occurrences=[None, None, ((-7,), ()), ((-8,), ()), ((-9,), ())],
+                            is_value=lambda i: i >= 2)
+    weights = torch.tensor([[.5, 0., .5, 0., 0.], [0., .5, 0., .5, 0.]])
+    sigma = SimpleNamespace(n_candidates=2, candidate_weight=weights,
+                            candidate_seats=torch.tensor([0, 1]))
+    observed = SimpleNamespace(keys=[('bp', 1)], values=torch.ones(1, 2, 1, 2))
+    owner = SimpleNamespace(order_zero=sigma, basic_percepts=basic, _percept_field=observed,
+                            _word_definition_ids=lambda: (), _concept_allocator=SimpleNamespace(brought={}))
+    model = SimpleNamespace(_concept_owner=lambda: owner, _scalar_present={1: {'percept': 2}},
+                            motor_network=SimpleNamespace(selection=torch.full((2, 2), .001)))
+    live = torch.tensor([[True], [False]])
+    path = opening(model, torch.full((2, 1), -1), live)
+    assert path.percepts[:, 0].tolist() == [[1, 3], [0, 2]]
+    assert path.with_reading(~live).live.tolist() == [[False], [True]]
+    broad = torch.zeros(5, 2)
+    made = path.with_reading(live).activity(broad)
+    assert (made > 0).T.tolist() == [[False, True, False, True, False],
+                                    [True, False, True, False, False]]
+    # A known lexical symbol wins its own lane without disabling the
+    # scalar response in another lane.
+    model.inputSpace = SimpleNamespace()
+    model.motor_network.rows = 2
+    owner._concept_allocator.brought[0] = 0
+    owner._word_definition_ids = lambda: (11,)
+    owner.symbol_seat = lambda word: 0
+    owner.definitions = SimpleNamespace(objects=lambda word: ())
+    mixed = opening(model, torch.tensor([[11], [-1]]), live)
+    assert mixed.symbols[0, 0] == 11
+    assert mixed.percepts[:, 0].tolist() == [[0, -1], [0, 2]]
+    assert mixed.live.all()
+    # Tied competitors and a pixel level cannot stand in for a known scalar.
+    weights[0] = weights[1]
+    model._scalar_present[1]['percept'] = 4
+    assert not opening(model, torch.full((2, 1), -1), live).live.any()
+
+
+def test_observed_empty_scalar_is_distinct_from_absence_and_unpaired_motor_noise():
+    from Articulation import opening
+    from Output import intensity
+    from Places import definition_keys
+    from Understanding import MotorCortex
+
+    grid = torch.eye(2)
+    key, = definition_keys(grid[:1], 1 - grid[:1], None)
+    basic = SimpleNamespace(form_rows={b'elm': [0]}, promoted_rows=set(),
+                            index={key: 1}, level_seats=torch.empty(0))
+    sigma = SimpleNamespace(n_candidates=1, candidate_weight=torch.tensor([[.5, .5, 0.]]),
+                            candidate_seats=torch.tensor([0]))
+    owner = SimpleNamespace(order_zero=sigma, basic_percepts=basic,
+                            where_registry=SimpleNamespace(grid=grid, slices={'scalar': (0, 1)}),
+                            _word_definition_ids=lambda: (), _concept_allocator=SimpleNamespace(brought={}))
+    model = SimpleNamespace(_concept_owner=lambda: owner, _empty_scalar_places={0: 1},
+                            answers_intensity=True, motor_network=SimpleNamespace(selection=torch.ones(1, 2)),
+                            outputSpace=SimpleNamespace(read_field=lambda *_: torch.full((2, 1), .25)))
+    path = opening(model, torch.full((2, 1), -1), torch.zeros(2, 1, dtype=torch.bool))
+    assert path.live.tolist() == [[True], [False]]
+    activity = path.activity(torch.zeros(3, 2))
+    # The second lane has an unrelated pair of equally strong addresses.
+    activity[[0, 2], 1] = 1.
+    field = MotorCortex(None, None, None, None, None, motor_activity=activity[..., None])
+    answer = SimpleNamespace(answer_field=field, derivation=SimpleNamespace())
+    assert intensity(model, answer).tolist() == [[0.], [.25]]

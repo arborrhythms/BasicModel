@@ -157,7 +157,24 @@ def decode(owner, field, percepts=()):
     return tuple(result)
 
 
+def observed_atoms(model):
+    """Only an explicitly observed empty place can stand for a zero reading."""
+    return {**getattr(model, '_empty_scalar_places', {}),
+            **{b: entry['percept'] for b, entry in getattr(model, '_scalar_present', {}).items()}}
+
+
+def scalar_place(owner):
+    """Look up the scalar address without admitting a new row."""
+    from Places import definition_keys
+    registry = getattr(owner, 'where_registry', None)
+    if registry is not None and 'scalar' in registry.slices:
+        where = registry.grid[registry.slices['scalar'][0]][None].float()
+        key, = definition_keys(where, 1 - where, None)
+        return owner.basic_percepts.index.get(key)
+
+
 def join(model, sid, field):
+    model.__dict__.pop('_empty_scalar_places', None)
     model.__dict__.pop('_scalar_present', None)
     values = getattr(model.inputSpace, '_scalar_values', None)
     if values is None or sid != 0 or all(value is None for value in values):
@@ -196,6 +213,7 @@ def join(model, sid, field):
     rows = sorted({item['percept'] for item in (present or {}).values()})
     if place is not None:
         rows.append(place)
+        model._empty_scalar_places = {i: place for i, v in enumerate(values) if v == 0}
     lanes = points.new_zeros(len(rows), B, 1, 2)
     index = {row: i for i, row in enumerate(rows)}
     for batch, item in (present or {}).items():

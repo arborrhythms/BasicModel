@@ -10056,7 +10056,13 @@ class OrderFieldPi(Layer):
         if not hasattr(self, 'full_start'):
             return symbols, dense
         ids = self.candidate_indices() + self.full_start
-        return symbols.index_copy(0, ids, dense.to(symbols)), None
+        # A repeated paired witness specializes the full-field product
+        # toward the principal symbol of its seat. The fractional product
+        # alone has a common floor even for arbitrarily faint fields.
+        gain = self.candidate_gain.detach().clamp(0, 1).to(symbols)
+        dense = torch.lerp(dense.to(symbols), stated.index_select(0, ids),
+                           gain.reshape(-1, *([1] * (dense.ndim - 1))))
+        return symbols.index_copy(0, ids, dense), None
 
     def _load_from_state_dict(self, state_dict, prefix, *args):
         # Pre-field checkpoints contain no coordinate weights. Start with
