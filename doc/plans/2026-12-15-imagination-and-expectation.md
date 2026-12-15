@@ -288,6 +288,53 @@ ability to select useful evidence with cognition frozen and the graph's
 ability to reconstruct with a fixed request. A policy that avoids looking
 must not improve its score by avoiding disagreement.
 
+### Watching imagination and dreaming
+
+A proposed Transparent AI display would let us watch the model imagine.
+Render five synchronized views for each round, using the same sensory
+coordinates for the first three so we can see what each source contributed.
+
+| View | What to show |
+|---|---|
+| Observation | External percepts and the places actually examined by `look()` |
+| Imagination | The sensory contribution of `imagine()` before averaging |
+| Experience | The accumulated sensory field since `blink()` |
+| Thought | Active concepts, their relations and the operation Attention chose |
+| Action | The stroke and resulting motor canvas |
+
+[Sleep](../../bin/Sleep.py) already supports memory replay. We propose a
+dreaming experiment in which a recalled episode stimulates Cognition.
+Let `imagine()` give it sensory expression, then let `cognize()` examine
+the result. A newly salient detail might call up another memory and carry
+the scene forward without external input. Leave the observation view empty
+during such a sequence. Mark recalled and imagined contributions separately
+so we can follow where the dream departs from the remembered episode.
+
+### Shankar and Golden Rule learning in dreams
+
+Could [Shankar](../Personalities.md) learn the Golden Rule while dreaming?
+Try reversing time in a remembered encounter. Start from what happened
+to the person acted upon and trace the learned action backward to the
+conditions that made it possible. Then let that person act on the original
+subject in an imagined continuation.
+
+For example, Alec helps Bea cross a stream. Begin with Bea safe on the
+far bank and trace her arrival back to Alec offering a hand. From Bea’s
+position, imagine her reaching back to help Alec across. The object of
+the first action becomes the subject of the next. In this reading of
+[dependent co-origination](../Buddhism.md), Bea reclaims her agency.
+Alec’s help puts Bea in a position to help him, and her response changes
+what he can do.
+
+Reversing the order of events alone leaves the participants’ roles intact.
+Test whether backward replay helps Shankar discover the exchange of roles
+by comparing ordinary replay, backward replay, explicit perspective
+exchange and their combination. On unfamiliar encounters, check whether
+Shankar can consider a reciprocal action while still reporting who
+actually helped whom. Keep imagined actions out of the historical record
+and give them no additional evidential trust. Whether coherent dreams
+emerge or improve learning remains an open question.
+
 ## 7. Review of existing expectation mechanisms
 
 | Existing mechanism | Proposed role | Condition for changing the live path |
@@ -372,6 +419,10 @@ cite tests for demonstrated behavior.
   Explain why neither a pipeline delay nor voluntary rehearsal requires
   continuous prediction of the next input. Record which existing expectation
   mechanisms remain and what each contributes.
+- [Personalities](../Personalities.md) and [Buddhism](../Buddhism.md).
+  Connect the [dreaming experiment](#watching-imagination-and-dreaming)
+  to Shankar’s perspective exchange. Distinguish the proposed learning
+  experiment from the interpretation in terms of agency.
 
 Check terminology, diagrams and cross-links together. Record the reviewed
 documents, outstanding discrepancies and `test/test_doc_links.py` result
