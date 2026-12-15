@@ -392,6 +392,8 @@ must not improve its score by avoiding disagreement.
 
 ### Watching imagination and dreaming
 
+*Post-Item 1.0 research (does not gate Item 1.0 closure).*
+
 A proposed Transparent AI display would let us watch the model imagine.
 Render five synchronized views for each round, using the same sensory
 coordinates for the first three so we can see what each source contributed.
@@ -460,11 +462,33 @@ exact parent for every comparison.
 
 **Serialize live integration.** Rebase after the changes to salience,
 field reversal, Sigma/Pi, motor read and sentence credit are integrated.
-Pipelining is the intended design, so the first gate below sets the order of
-work and the expected gain. It does not decide whether to pipeline.
-Use three-way execution with Attention running first as an intermediate
-step. Target four-way execution with registered commands behind a separate
-disabled-by-default extension of `pipelinedRounds`.
+Staged rollout order:
+1. **Synchronous conceptual selection + on-demand projection:** keep round
+   execution synchronous while verifying four-network ownership, conceptual
+   selection before menu scoring, and skipped downward traversals on
+   non-sensory ticks.
+2. **Paintable static `SensoryField` + semi-permeable filter + `blink()`:**
+   materialize the fixed-shape sensory surface written by percepts from below
+   (`look()`) and concepts from above (`imagine()`), keeping separate
+   `observed` and `imagined` records until `blink()`, exposing `(observed,
+   imagined, surprise)` after the OA pass, and blending on read via the filter
+   parameter $\pi$.
+3. **Pipelined execution & fallback:** fix three-way execution
+   (`{Attention}` followed by `{Cognition, Sensation, Action}` under
+   `pipelinedRounds`) and measure per-network runtime share and hardware overlap
+   at `B=4` and `B=8` first. Then evaluate four-way lagged execution with
+   registered commands behind a separate disabled-by-default extension of
+   `pipelinedRounds`. **Fallback:** if four-way execution does not outperform
+   three-way on throughput, latency, or credit (e.g., on single-queue MPS or
+   short episodes), retain **`{Attention}` followed by `{Cognition, Sensation,
+   Action}`** rather than `{Cognition}` followed by `{Attention, Sensation,
+   Action}`, because Attention is lightweight, avoids issuing-lag on Sensation
+   and Action, and lets the three heavy networks execute or fuse together from
+   one committed snapshot.
+4. **Incremental expectation audit & documentation pass:** retire redundant
+   expectation mechanisms one at a time only after parity receipts, then
+   complete the documentation pass.
+
 Preserve checkpoint loading, operator indices and bit-identical default
 behavior. Persist address ownership, counts, pending work and any source
 information required to resume an active episode.
