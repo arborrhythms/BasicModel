@@ -74,7 +74,7 @@ def candidate_state(owner):
     return tuple(t.detach().cpu().clone() for t in (
         owner.similarity_codebook.mereology.placement,
         *(getattr(layer, name, None) for layer in layers
-          for name in ('candidate_weight', 'candidate_against'))) if t is not None)
+          for name in ('candidate_weight', 'candidate_against', 'candidate_gain'))) if t is not None)
 
 
 def paired_trial(config, checkpoint, directory, orders, *, norm, place):

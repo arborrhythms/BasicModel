@@ -4506,3 +4506,31 @@ and failed the four gates above in 156.49 s. Peak sampled RSS was
 delay suite. The documentation suite passed 126 tests. No skips,
 expected failures or relaxed tolerances. The Stage 2 export checks
 are separate from the branch totals.
+
+## Indexed placement and Order 0–2 paired contrast (2026-12-15)
+
+Integrated clean commits from `origin/codex/item11-age150-and-indexed-placement` (`37b7f24e41`, Order 0–2 `_lift_pair` / `OrderFieldPi` lerp from `8191978774`, and `ef10a77bd3` `MotorCortex._combine_evidence`); the `PRELEXICAL` side-path (`Articulation._paired`, `Output.intensity`, `atomic` branch) was intentionally excluded from `main`.
+
+### Placement after indexing
+
+Same [placement fixture](#placement-cost), one fresh process per size (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`, 2 threads).
+
+| Rows | Earlier ms | Indexed ms | Rows/s | Earlier MiB | Indexed MiB |
+|---:|---:|---:|---:|---:|---:|
+| 512 | 19.7984 | 2.0680 | 247,580 | 219.0 | 202.0 |
+| 2,048 | 365.2959 | 10.2897 | 199,035 | 444.0 | 217.6 |
+| 4,096 | 1,444.1451 | 33.0610 | 123,892 | 1,296.1 | 268.7 |
+| 8,192 | — | 121.6805 | 67,324 | — | 464.6 |
+
+### Order 0–2 paired contrast (`probe_word_object.py`)
+
+`OrderFieldPi` lerps from the fractional full-field product toward the principal symbol via `candidate_gain` under `_lift_pair`, lifting Orders 1 and 2 from `2/11` and `1/11` (zero margin at 6 decimals) to **11/11 in both directions at every order**:
+
+| Normalize | Placement | Order 0 | Order 1 | Order 2 |
+|---|---|---:|---:|---:|
+| off | off | +0.535290 | +0.422116 | +0.306962 |
+| off | on | +0.535290 | +0.422116 | +0.306962 |
+| on | off | +0.535290 | +0.390708 | +0.256572 |
+| on | on | +0.535290 | +0.390707 | +0.256572 |
+
+Monotonicity (`probe_concept_monotonicity.py`): zero Pi4 or nonnegative Sigma4 decreases, zero negative coefficients at orders 0–2, zero field Pi decreases, zero EM violations (`1,070` decreases on the signed Sigma4 control). Motor repeat-band overlap (`MotorCortex._combine_evidence`) restores `8/8` forms alongside `8/8` recall and `19/19` echo on reload.
