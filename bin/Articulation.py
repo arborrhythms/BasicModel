@@ -195,9 +195,11 @@ def partners(owner):
         return ids[pick], strength, mutual
     form, f, unique_f = partner(forms)
     value, v, unique_v = partner(values)
-    # The scalar owns half the paired mass. Demand dominance over
-    # residual diffuse connections and actual support on the spelling.
-    reliable = unique_f & unique_v & (v == peak) & (v * 4 > weights.sum(1)) & (f * 16 > v)
+    # Require both links above the diffuse background. Older paired
+    # rows assigned half their budget to the scalar and shared the rest.
+    strong = torch.minimum(v, f) >= 4 / weights.shape[1]
+    concentrated = (v == peak) & (v * 4 > weights.sum(1)) & (f * 16 > v)
+    reliable = unique_f & unique_v & (strong | concentrated)
     return form, value, reliable, values, place
 
 

@@ -75,6 +75,13 @@ def run(config, resume, save, rounds, *, review=False, novel=False):
                 teach(model, supervised, optimizer)
                 if review:
                     review_batch(model, earlier, ('recognise a form', 'one word'), optimizer, 4 * (len(draws)-1))
+        if review:
+            # The last association can move the shared inverse after an
+            # earlier review group has already run. Revisit every training
+            # group once on the final inventory before measuring retention.
+            stages = ('one word', 'recognise a form')
+            for offset in range(0, max(len(earlier[s]) for s in stages), 4):
+                review_batch(model, earlier, stages, optimizer, offset)
         trained = measure(model)
         trained_age = assess_age(model, all_rows=False)['age']
         save_checkpoint(model, save)
