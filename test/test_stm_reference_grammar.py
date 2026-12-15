@@ -13,10 +13,14 @@ def state():
 
 
 def choice(kind, position=0):
+    # A node's order is derived from its rule: the greater of a compound's
+    # two operands, and the operand's own for non.
+    from OrderContract import rule_id
+    rule = {0: -1, 1: rule_id('compound'), 2: rule_id('non')}[kind]
     return LanguageOperationChoice(torch.tensor([[7.]]), torch.tensor([kind]),
         torch.tensor([position]), torch.tensor([0]), torch.tensor([kind != 0]),
         torch.tensor([.5]), torch.tensor([0]), torch.tensor([True]),
-        order=torch.tensor([2]) if kind == 1 else None)
+        order=torch.tensor([2]) if kind == 1 else None)._replace(rule_id=torch.tensor([rule]))
 
 
 @pytest.mark.parametrize('position', [0, 1])

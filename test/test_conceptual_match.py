@@ -81,12 +81,13 @@ def word_case(paired):
     candidate[:2] = .8
     if paired:
         candidate[10:] = .8
-    state = C.empty(1, 8, width)
-    state, seat = C.deposit(state, candidate[None], torch.tensor([True]), identity=7, order=1, named=True)
+    # Orders are read from seats: row 0 is of order zero and row 1 of order one.
+    state = C.empty(1, 8, width, order_caps=(1, 1))
+    state, seat = C.deposit(state, candidate[None], torch.tensor([True]), identity=7, order=1, row=1, named=True)
     word = candidate.clone()
     word[:2] = torch.tensor([.9, .1])
     state, physical = C.deposit(state, word[None], torch.tensor([True]),
-        identity=11, order=0, activation=torch.ones(1))
+        identity=11, order=0, row=0, activation=torch.ones(1))
     state = list(state)
     state[C.TRUTH][0, physical] = 1
     state = tuple(state)

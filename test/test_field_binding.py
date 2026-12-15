@@ -160,6 +160,7 @@ def test_padding_does_not_create_observed_complements():
 
 
 @pytest.mark.parametrize('source_serial', [False, True])
+@pytest.mark.usefixtures('reduced_evidence')
 def test_native_learning_updates_one_definition_for_both_modes(source_serial):
     cs = _cs(nS=64, order=3)
     cs._serial = source_serial

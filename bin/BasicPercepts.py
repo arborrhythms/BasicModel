@@ -704,6 +704,10 @@ class PlaceRows(nn.Module):
         return (self[row] for row in self.seats)
 
 
+# The most first-sight runs held at once (no number of intensity levels).
+EPHEMERAL_RUN_LIMIT = 256
+
+
 class BasicPercepts(nn.Module):
     #: Entries of the first Pi allocated for each row, on average.
     ENTRIES_PER_ROW = 16
@@ -816,7 +820,7 @@ class BasicPercepts(nn.Module):
         # Bounded FIFO ring of first-sight unseen multi-byte runs created at end of brick,
         # kept separate from durable identity.word_rows / form_links / basic.form_rows.
         self._ephemeral_runs = {}
-        self._ephemeral_cap = min(256, max(32, self.capacity // 8))
+        self._ephemeral_cap = min(EPHEMERAL_RUN_LIMIT, max(32, self.capacity // 8))
         self._retired_ephemeral_rows = set()
         self._free_ephemeral_rows = []
         # A place's row: its kept where wires, on their two lanes

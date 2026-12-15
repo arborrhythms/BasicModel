@@ -42,6 +42,7 @@ def test_union_holds_one_present_part_across_orders():
 
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_unwritten_alternative_receives_credit_from_present_witness():
     """A stated entry is given no weight by its statement: the first a
     concept states is its slot's diagonal and begins at one plus a small

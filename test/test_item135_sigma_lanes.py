@@ -1,9 +1,11 @@
 """The signed LDU coefficient routes each input onto one of two piles."""
+import pytest
 import torch
 
 from Layers import NotLayer, SelectedSigma, signed_lanes
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_the_reduction_uses_unsquashed_sums():
     sums = torch.tensor([[20., 19.], [19., 20.], [20., 20.], [0., 0.], [.5, 0.]])
     assert torch.equal(sums[:3].tanh(), torch.ones(3, 2))
@@ -12,6 +14,7 @@ def test_the_reduction_uses_unsquashed_sums():
     assert torch.equal(reduction.from_sums(sums, nonlinear=False)[-1], sums[-1])
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_both_lanes_pass_through_the_full_ldu_and_stream_selection():
     sigma = SelectedSigma(4, 3, 4)
     # Both triangles, a diagonal twin, duplicate reads, and an unheld symbol.

@@ -96,6 +96,7 @@ def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other
     assert all(abs(value) > 1e-3 for value in across)
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_link_is_learned_below_zero_at_order_zero():
     """What tells against a concept is learned on the link (§12.1): taught
     that a place's concept is absent where the conjunction is found, the
@@ -134,6 +135,7 @@ def test_a_link_is_learned_below_zero_at_order_zero():
     assert float(read[0]) > .5 and float(read[1]) < 2. ** -8
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_a_link_is_learned_by_a_weight_below_zero_one_order_up():
     """What tells against a concept is learned one order up (§12.1): a
     concept of order one reads a place's concept of order zero and the

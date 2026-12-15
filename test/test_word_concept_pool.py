@@ -424,6 +424,8 @@ def test_counted_forms_reuse_seats_only_at_reset(monkeypatch):
     space = SimpleNamespace(form_links=table, percept_store=store,
                             form_word_rows=torch.full((table.capacity,), -1),
                             form_part_rows=torch.full((table.capacity,), -1))
+    for name in ('retire_delimiter_ephemerals', '_order_zero_cleanup_helpers'):
+        setattr(space, name, getattr(PartSpace, name).__get__(space))
     table.count.zero_()
     table.count[rows[:2]] = table.threshold
     table.count[rows[2]] = table.threshold - 1

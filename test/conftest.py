@@ -58,6 +58,18 @@ def eager_reading(monkeypatch):
 
 
 @pytest.fixture
+def reduced_evidence(monkeypatch):
+    """Each order reduces its for and against sums to one signed value
+    (``collapseEveryOrder`` ``yes``, as Basic.xml sets it). The default
+    carries both piles, so a case about the signed chart or a Sigma's value
+    parameter names the policy it checks."""
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        'yes' if key == 'architecture.collapseEveryOrder' else get(key, *args, **kwargs)))
+
+
+@pytest.fixture
 def taught_models():
     """Every model built from a configuration meanwhile reads with the cut
     taught by the lesson of words first (``taught_cut``): for a case whose

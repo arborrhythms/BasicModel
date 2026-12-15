@@ -126,6 +126,7 @@ def test_06_higher_order_pair_values(value,expected):
 
 
 @pytest.mark.parametrize('value',[.6,-.6,0.])
+@pytest.mark.usefixtures('reduced_evidence')
 def test_06_higher_order_pair_gradients(value):
     # The weight's gradient is the symbol's value (for less against)
     # through the squash, at every weight, zero included.

@@ -153,7 +153,7 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
     seen_cog = []
     orig_act = Attends._act
 
-    def wrapped_act(self, inputs, acting, painted_buf, *, pool_tail=None, encoded=None):
+    def wrapped_act(self, inputs, acting, painted_buf, *, pool_tail=None, encoded=None, cur_live=None):
         s = self._walk_state
         tail_active = pool_tail is not None and s.bind_slots > 0
         cog = inputs if isinstance(inputs, CognitiveState) else inputs.cognitive_state(
@@ -162,7 +162,7 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
             bind_slots=s.bind_slots if tail_active else 0,
         )
         seen_cog.append(cog.symbols.detach().clone())
-        return orig_act(self, inputs, acting, painted_buf, pool_tail=pool_tail, encoded=encoded)
+        return orig_act(self, inputs, acting, painted_buf, pool_tail=pool_tail, encoded=encoded, cur_live=cur_live)
 
     monkeypatch.setattr(Attends, '_act', wrapped_act)
     trees = read(tmp_path, monkeypatch, ['act'])
@@ -185,9 +185,10 @@ def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path
     last_concepts = []
 
     def projected(self, cognitive_state, **kwargs):
-        motor_concepts, stroke_where = orig_proj(self, cognitive_state, **kwargs)
+        # The stroke's concepts come first; what follows them is passed on.
+        motor_concepts, *rest = orig_proj(self, cognitive_state, **kwargs)
         last_concepts.append(motor_concepts.detach().clone())
-        return motor_concepts, stroke_where
+        return (motor_concepts, *rest)
 
     def recorded(owner, concepts, rows, **kwargs):
         values = reverse(owner, concepts, rows, **kwargs)

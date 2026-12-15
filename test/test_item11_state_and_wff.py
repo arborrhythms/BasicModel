@@ -512,13 +512,13 @@ def _script_tree_ops(model, monkeypatch, plan):
     orig_choose_round = Attends._choose_round
 
     def spy_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                  pool_carry=None, rem_carry=None):
+                  pool_carry=None, rem_carry=None, cur_live=None):
         if rem_carry is not None:
             seen.append((int(rem_carry[0][0]), tuple(t.clone() for t in held_stack),
                          rem_carry[-1].clone(), int(slots[2][0])))
         return orig_choose_round(
             self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-            pool_carry=pool_carry, rem_carry=rem_carry,
+            pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
         )
 
     monkeypatch.setattr(chooser, "choose_look", scripted)
@@ -624,8 +624,8 @@ def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path,
         kept = []
         orig = Attends.clause_credit
 
-        def spy(self, round_cost):
-            out = orig(self, round_cost)
+        def spy(self, round_cost, **options):
+            out = orig(self, round_cost, **options)
             kept.append((self, round_cost, out))
             return out
 
@@ -993,7 +993,7 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
             token=torch.tensor([[0]], dtype=torch.long),
             time=torch.tensor([[0]], dtype=torch.long),
             where=torch.tensor([[[0, 1]]], dtype=torch.long),
-            when=torch.tensor([[0]], dtype=torch.long),
+            when=torch.tensor([[[0, 1]]], dtype=torch.long),
             activity=torch.ones(1, 1),
         )
         req = torch.zeros(int(owner.nVectors), 1, 2)
@@ -1119,8 +1119,8 @@ def test_a_row_that_remembers_nothing_is_credited_against_the_batch(tmp_path, mo
         kept = []
         orig = Attends.clause_credit
 
-        def spy(self, round_cost):
-            out = orig(self, round_cost)
+        def spy(self, round_cost, **options):
+            out = orig(self, round_cost, **options)
             kept.append((self, round_cost, out))
             return out
 

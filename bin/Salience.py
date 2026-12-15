@@ -258,15 +258,18 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     upd_sub = torch.exp((torch.log(own_sub.to(log_dtype).clamp_min(tiny)) + moved_log).clamp(-88.0, 12.0)).to(own_sub.dtype)
                     upd_sub = torch.where(moved_log == 0, own_sub, upd_sub)
                     next_values = values.index_put((in_rows,), upd_sub)
-            if full and compiling:
-                next_values = next_values.contiguous()
             return (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
 
         if full and compiling:
-            def unchanged():
-                return (values.contiguous().clone(), delayed_trace.clone()) if (return_delayed and has_delayed) else (values.contiguous().clone(),)
+            # Both branches must return one memory layout, whatever layout the request has.
+            def changed():
+                return tuple(part.contiguous() for part in descend())
 
-            result = torch.cond(active_act.any(), descend, unchanged, ())
+            def unchanged():
+                kept = (values, delayed_trace) if (return_delayed and has_delayed) else (values,)
+                return tuple(part.clone(memory_format=torch.contiguous_format) for part in kept)
+
+            result = torch.cond(active_act.any(), changed, unchanged, ())
         else:
             result = descend()
         values = result[0]

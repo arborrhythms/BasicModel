@@ -164,6 +164,15 @@ def test_ordinary_recall_reads_both_wff_clauses_and_keeps_their_evidence(agree, 
         [alec, object_, verb, other, object_, verb, joint],
         [(-1, -1), (-1, -1), (0, 1), (-1, -1), (-1, -1), (3, 4), (2, 5)],
         vine=[6]))
+    from OrderContract import rule_id
+    # Each leaf is a seated concept: two subjects and the one object.
+    subject, rival, object_id, _ = w.objects
+    leaves = {0: subject, 1: object_id, 3: subject if agree else rival, 4: object_id}
+    for slot, concept in leaves.items():
+        clause['rows'][slot], = w.owner.concept_rows_for_ids((concept,))
+    # Two judgments and their conjunction, each naming its rule.
+    for slot, name in ((2, 'part'), (5, 'part'), (6, 'conjunction')):
+        clause['rule'][slot], clause['operator'][slot] = rule_id(name), 17
     clause['truth'][2, 0] = .75
     clause['truth'][5, 0] = .25
     head, = w.store.write_wff([clause])['roots']
