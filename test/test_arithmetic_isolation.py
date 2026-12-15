@@ -113,6 +113,9 @@ def test_numeric_and_renamed_sentence_paths_keep_oracles_out(tmp_path, monkeypat
     model = _native_answer_model(tmp_path, True)
     # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
     from nomination_fixtures import nominated_sentences; nominated_sentences(model, list(texts))
+    # Supply the source-order reading: an unlearned reader can close with no clause.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
     _poison_oracles(monkeypatch)
     model.eval()
     _stop(model)
@@ -124,7 +127,11 @@ def test_numeric_and_renamed_sentence_paths_keep_oracles_out(tmp_path, monkeypat
             answer = model.reverseOutput(understood, resolved)
         assert all(p is not None for p in understood.sentence_states)
         assert bool(torch.isfinite(answer.actual).all())
-        assert not torch.equal(answer.concepts[0], answer.concepts[1])
+        # This grammar has no ``act``, so nothing is emitted to compare. The
+        # resolved concepts are what an output would say: each row keeps its own.
+        concepts = resolved.conceptual_answer
+        assert bool(concepts.flatten(1).ne(0).any(1).all())
+        assert not torch.equal(concepts[0], concepts[1])
         assert reconstructed is not None
     finally:
         model.End()
