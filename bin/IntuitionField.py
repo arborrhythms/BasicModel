@@ -195,9 +195,9 @@ def associate_opening(model, field):
 def learn_pairs(owner, openings):
     """Competitive Hebbian update of shared Sigma rows after a successful step.
 
-    Each modality supplies half the unit budget. An already tuned row
-    wins for a repeated pair. A row selective for a different pair has
-    less cosine support than a free row on unrelated inputs.
+    Each modality supplies half the unit budget. Rank by the weaker
+    cosine so shared letters cannot win without object evidence.
+    Update between pairs, including within a single batched opening.
     """
     import torch.nn.functional as F
     sigma = owner.order_zero
@@ -207,14 +207,15 @@ def learn_pairs(owner, openings):
     free = torch.tensor([sigma.candidate_start + i not in frozen
                          for i in range(len(weights))], device=weights.device)
     for columns, pairs in openings:
-        inputs = F.normalize(pairs.to(weights), p=1, dim=-1).mean(1)
-        patterns = weights.new_zeros(len(inputs), weights.shape[1])
-        patterns.scatter_add_(1, columns.expand_as(inputs), inputs)
-        aligned = F.normalize(weights, dim=1) @ F.normalize(patterns, dim=1).T
-        winners = aligned.masked_fill(~free[:, None], -torch.inf).argmax(0)
-        assigned = F.one_hot(winners, len(weights)).T.to(weights) * free[:, None]
-        centers = F.normalize(assigned, p=1, dim=1) @ patterns
-        rate = assigned.any(1, keepdim=True).to(weights) * .5
-        weights.lerp_(centers.to(weights), rate)
-        if against is not None:
-            against.mul_(1 - rate)
+        inputs = F.normalize(pairs.to(weights), p=1, dim=-1)
+        patterns = weights.new_zeros(len(inputs), 2, weights.shape[1])
+        patterns.scatter_add_(2, columns.expand_as(inputs), inputs)
+        for pattern in patterns:
+            support = F.normalize(weights, dim=1) @ F.normalize(pattern, dim=1).T
+            score = support.amin(1).masked_fill(~free, -torch.inf)
+            winner = score.argmax().reshape(1)
+            rate = free.index_select(0, winner)[:, None].to(weights) * .5
+            row = weights.index_select(0, winner)
+            weights.index_copy_(0, winner, row.lerp(pattern.mean(0, keepdim=True), rate))
+            if against is not None:
+                against.index_copy_(0, winner, against.index_select(0, winner) * (1 - rate))

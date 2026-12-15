@@ -495,7 +495,7 @@ class Consolidation:
     @staticmethod
     @torch.inference_mode(False)
     @torch.no_grad()
-    def present_ltm(cs, ltm, batch_size):
+    def present_ltm(cs, ltm, batch_size, *, normalize_candidates=False):
         """One offline pass over primitive ideas and ordered relation pairs.
 
         Present a point as context and ask for its own activation (S0) or
@@ -583,7 +583,8 @@ class Consolidation:
                     sigma.candidate_weight.clamp_min_(0)
                     if getattr(sigma, 'candidate_against', None) is not None:
                         sigma.candidate_against.clamp_min_(0)
-            CandidateBudget.project(cs)
+            if normalize_candidates:
+                CandidateBudget.project(cs)
             for kind in kinds:
                 counts[kind] += 1
         return counts

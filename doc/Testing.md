@@ -4139,6 +4139,7 @@ runs supports enabling either option by default.
   - `BASICMODEL_DEVICE=cpu .venv/bin/python -m pytest test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py -q`: **54 passed in 60.27s** (24/24 in `test/test_item10_sentence_bricks.py`, including packing/rewind, `B=2` ragged lane recycling + first-lane-done stop + cursor rewind, and `aot_eager` `fullgraph=True` parity).
   - Broader regression run (prior to final test/budget polish, with core streaming logic intact): `test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py test/test_item10_operator_loop.py test/test_corpus_checkpoint.py test/test_one_backward.py test/test_item135_symbol_access.py`: **77 passed, 2 skipped** (`large_memory`/device skips).
 
+<<<<<<< HEAD
 ### 2026-12-15: Item 1.1 Age 1.00 Voluntary Echo & Form Recognition (No Reading Bypass)
 
 - **Branch `item11-age100-echo-and-forms` fixes (`origin/main` baseline `1ae2aae0d8`):**
@@ -4184,3 +4185,106 @@ lane recycling, empty source rows, invalid layouts, curriculum and prefetch.
 An additional FineWeb checkpoint test failed before saving in
 `ReadingMemory.choose` on both the parent and the branch. It unpacks
 three fields from the four-field attention result.
+
+## Reciprocal naming and saved candidate state, 2026-12-15
+
+Branch `item11-reciprocal-naming` from `05b865e69`. CPU only, no autocast,
+compilation or autoload, one thread per library. The paired probe drew
+four shuffled rounds shared by the four cells. Each started from the
+same fresh `MM_early.xml` checkpoint. Practice had no answer target.
+Scores compare isolated cues after reload. A tie loses in both directions.
+Each count is out of eleven. Placement on uses rate 0.1.
+
+| Budget | Placement | Exact reload | Order | Matched | Unmatched | Difference | Word → pixel | Pixel → word |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| False | False | True | 0 | 0.4470493611797943 | 0.1359411588890765 | +0.311108 | 11 | 11 |
+| False | False | True | 1 | 0.9999545690537587 | 0.9999564273658434 | -1.85831e-06 | 1 | 1 |
+| False | False | True | 2 | 0.9999999999996887 | 0.9999999999996912 | -2.55351e-15 | 3 | 1 |
+| False | True | True | 0 | 0.4454977379315052 | 0.1259977309078989 | +0.3195 | 8 | 9 |
+| False | True | True | 1 | 0.9999614623402806 | 0.9999686478847154 | -7.18554e-06 | 0 | 0 |
+| False | True | True | 2 | 0.999999999996943 | 0.999999999997889 | -9.46021e-13 | 0 | 0 |
+| True | False | True | 0 | 0.3970009678188998 | 0.1485734389632146 | +0.248428 | 10 | 9 |
+| True | False | True | 1 | 0.9999750452409694 | 0.9999754414113338 | -3.9617e-07 | 1 | 1 |
+| True | False | True | 2 | 0.9999999999834369 | 0.9999999999861575 | -2.7206e-12 | 1 | 2 |
+| True | True | True | 0 | 0.4250345793779948 | 0.1149208054956345 | +0.310114 | 10 | 8 |
+| True | True | True | 1 | 0.999996680468088 | 0.9999965330412204 | +1.47427e-07 | 1 | 1 |
+| True | True | True | 2 | 0.9999999999774359 | 0.9999999999775536 | -1.17684e-13 | 0 | 1 |
+
+The initial scale `0.5 / nInput` sets the width of a random distribution
+in SparseSigma4. Exact uniformity is unnecessary for collapse. A row
+trained on one pair could win on shared letters alone, and simultaneous
+pairs competed against the same stale weights. The updated competition
+uses the smaller of two modality cosines and updates after each pair.
+The center still assigns half its L1 mass to each modality. Location,
+noncoincident evidence and frozen rows remain excluded. A separate
+two-pass trace found eleven distinct winners, each reused on pass two.
+
+Saving runs sleep. Comparing to pre-sleep statistics confounded learning
+with restoration. Comparing actual tensors after saving also exposed
+missing `candidate_against` in upper-order snapshots. In a diagnostic
+run all 958,656 entries differed in each of those two tensors. The probe
+now checks placement, both Sigma poles and field Pi weights after saving.
+The reload flag covers those tensors, not the whole optimizer or every
+runtime cache. Sleep applies budget projection only when configured.
+
+The fractional Pi factor for exponent p below one is
+`1 - p + p*x`. The exact empty field is masked to zero. As soon as any
+coordinate is present, small nonzero cues share a baseline close to
+the product of the `1 - p` terms. This compresses the directional
+differences available to upper Sigma rows. The [opening interval fix](#one-opening-interval-for-words-and-pixels)
+permits temporal overlap but does not remove this baseline. No change
+was made to Pi semantics or the threshold for a correct match.
+
+On the reloaded three-round naming student, the two field Pi layers with
+candidates had 64 rows over 176 coordinates. Probing the dense products
+at zero and at one coordinate of 1/1024 gave means of 0 and 0.26356849
+for the first layer and 0 and 0.30060565 for the second. Moving that
+small cue to the next coordinate changed any product by at most
+0.00001610 and 0.00001907 respectively. This is evidence of poor
+contrast. It does not isolate Pi as the only cause of the upper-order
+retrieval failures.
+
+### Voluntary answers and generalization
+
+Three rounds of `verify_number_naming.py` started from the same fresh
+checkpoint. The process returned 1. Initially the student scored 0/11
+for intensity → word and 1/11 for word → intensity by always returning
+zero. After teaching and again after reload it scored 0/11 each way,
+with assessed age 0.00 both times. The only words emitted were “nine”
+and “four”. The optional `--novel` check found no admitted identities
+for dax, wug, kiv or zef. For unseen intensities 12, 87, 162 and 237
+divided by 255, it scored 0/4 each way. These arbitrary associations
+are a negative control. There is no evidence here of voluntary naming
+generalization or certification at age 1.50.
+
+The nonnegative monotonicity probe reported zero decreases for Pi4,
+nonnegative Sigma4 and the field Pi layers, zero negative candidate
+weights at all three orders and zero placement violations. The separate
+unconstrained signed Sigma4 control reported 974 decreases.
+
+### CPU reproduction
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 PYTHONPATH=bin
+work=$(mktemp -d)
+.venv/bin/python -u bin/probe_word_object.py --model data/MM_early.xml --paired-rounds 4 "$work/student.ckpt"
+.venv/bin/python -u bin/verify_number_naming.py --model data/MM_early.xml --resume "$work/student.ckpt" --save "$work/naming.ckpt" --rounds 3 --novel
+.venv/bin/python bin/probe_concept_monotonicity.py --model data/MM_early.xml
+```
+
+The comparison and naming runs preceded a backward-only fix found by
+the 512-row regression. The event-band projection had saved a detached
+view into a mutable codebook. Later looks published derived rows before
+backward. A differentiable request now saves the event slice it actually
+read. The sleep replay test that asserts unit budgets now enables them
+explicitly. A separate regression exercises both settings.
+
+See the [Claude handoff and ArborStudio commands](plans/handoff/2026-12-15-item11-for-claude.md).
+
+The final bounded CPU worker passed 44/44 cases in 68.07 s of pytest
+time (1.63 GiB worker peak), including both 96 and 512 rows. These were
+the six requested suites, `test_reciprocal_field.py` and both
+`test_item10_part2.py::test_sleep_trains_seated_layers` cases. The
+documentation worker passed 125/125 in 17.55 s (0.43 GiB peak).
+>>>>>>> origin/item11-reciprocal-naming
