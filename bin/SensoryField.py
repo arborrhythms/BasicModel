@@ -1,25 +1,141 @@
-"""Experimental aligned sensory writes. No sentence-loop state or dispatch."""
+"""Synchronous sensory records. Only a read combines the two sources."""
 from typing import NamedTuple
 
 import torch
+from torch.nn import functional as F
+
+
+def permeability(value):
+    """Validate once at model construction. Zero is reserved for filter ablations."""
+    value = float(value)
+    if not 0 < value <= 1:
+        raise ValueError("sensoryPermeability must be in (0, 1]")
+    return value
+
+
+class Readout(NamedTuple):
+    observed: torch.Tensor
+    imagined: torch.Tensor
+    surprise: torch.Tensor
+    experience: torch.Tensor
+
+
+def _write(mean, count, value, covered):
+    total = count + covered.to(count.dtype)
+    next_mean = (mean * count[..., None] + value.float()) / total.clamp_min(1)[..., None]
+    return torch.where(covered[..., None], next_mean, mean), total
 
 
 class SensoryField(NamedTuple):
-    mean: torch.Tensor   # [batch, address, for/against], fp32
-    count: torch.Tensor  # [batch, address], integer
+    """Source means [batch, address..., For/Against] and coverage counts."""
+    obs_mean: torch.Tensor
+    obs_count: torch.Tensor
+    img_mean: torch.Tensor
+    img_count: torch.Tensor
+
+    @classmethod
+    def empty(cls, shape, device):
+        mean = torch.zeros((*shape, 2), dtype=torch.float32, device=device)
+        count = torch.zeros(shape, dtype=torch.int32, device=device)
+        return cls(mean, count, torch.zeros_like(mean), torch.zeros_like(count))
+
+    def blink(self, lanes):
+        def clear(t):
+            mask = lanes.reshape(-1, *([1] * (t.ndim - 1)))
+            return torch.where(mask, 0, t)
+        return SensoryField(*(clear(t) for t in self))
+
+    def read(self, pi=0.1):
+        """Signed surprise per pole before blending. Missing sources make no comparison."""
+        n = self.obs_count[..., None].float()
+        examined = n > 0
+        pictured = self.img_count[..., None] > 0
+        surprise = torch.where(examined & pictured, self.obs_mean - self.img_mean, 0.)
+        image = pi * self.img_mean
+        mixed = (n * self.obs_mean + image) / (n.clamp_min(1) + pi)
+        experience = torch.where(pictured, torch.where(examined, mixed, image), self.obs_mean)
+        return Readout(self.obs_mean, self.img_mean, surprise, experience)
 
 
-def integrate(prior: SensoryField, look, observed, imagine, imagined, blink):
-    """Blink selected lanes, then commit at most one write per source and address.
+def integrate(prior, look, observed, imagine, imagined, blink):
+    """Blink first. Coverage counts an examined zero and excludes padding."""
+    field = prior.blink(blink)
+    return SensoryField(*_write(field.obs_mean, field.obs_count, look, observed),
+                        *_write(field.img_mean, field.img_count, imagine, imagined))
 
-    The caller aligns both fields to the same stable percept addresses.
-    Boolean masks denote coverage, including explicitly observed zeros.
+
+class Surface(NamedTuple):
+    """One sentence bank. Each page has a fixed physical basic-percept axis.
+
+    Coincident copies of (where, when) share the first matching page.
+    Page zero is reserved for imagination without a located reading.
+    The page map is immutable for the lifetime of the bank.
     """
-    count = torch.where(blink[:, None], 0, prior.count)
-    mean = torch.where(blink[:, None, None], 0., prior.mean)
-    writes = observed.to(count.dtype) + imagined.to(count.dtype)
-    total = count + writes
-    incoming = (torch.where(observed[..., None], look.to(mean), 0.) +
-                torch.where(imagined[..., None], imagine.to(mean), 0.))
-    updated = (mean * count[..., None] + incoming) / total.clamp_min(1)[..., None]
-    return SensoryField(torch.where((writes > 0)[..., None], updated, mean), total)
+    field: SensoryField
+    pages: torch.Tensor
+    focus: torch.Tensor
+
+    @classmethod
+    def open(cls, where, when, capacity, percepts):
+        batch, width = where.shape[:2]
+        if width > capacity:
+            raise ValueError("sensory readings exceed occurrenceCapacity")
+        device = where.device
+        coordinates = F.pad(torch.cat((where, when), -1), (0, 0, 0, capacity - width), value=-1)
+        same = (coordinates[:, :, None] == coordinates[:, None]).all(-1)
+        slots = torch.arange(1, capacity + 1, device=device)
+        first = torch.where(same, slots, capacity + 1).amin(-1)
+        valid = (coordinates[..., 0] >= 0) & (coordinates[..., 1] > coordinates[..., 0])
+        pages = torch.where(valid, first, 0)
+        field = SensoryField.empty((batch, capacity + 1, percepts), device)
+        return cls(field, pages, torch.zeros(batch, dtype=torch.long, device=device))
+
+    def blink(self, lanes):
+        return Surface(self.field.blink(lanes), self.pages, torch.where(lanes, 0, self.focus))
+
+    def observe(self, row_ids, values, examined, selected):
+        """Write native [percept, batch, reading, pole] values before ranking.
+
+        Duplicate addresses contribute one lane-wise maximum per look.
+        The selected reading locates subsequent imagination. A sole examined
+        page also supplies an unambiguous location at the opening.
+        """
+        field = self.field
+        batch, pages, width = field.obs_count.shape
+        addresses = self.pages[:, :values.shape[2]]
+        valid = examined & (addresses > 0)
+        rows = row_ids.to(device=values.device, dtype=torch.long)
+        covered = valid[..., None] & (rows >= 0) & (rows < width)
+        size = pages * width
+        index = torch.where(covered, addresses[..., None] * width + rows, size).flatten(1)
+        source = values.permute(1, 2, 0, 3).flatten(1, 2).float()
+        painted = source.new_zeros(batch, size + 1, 2).scatter_reduce(
+            1, index[..., None].expand_as(source), source, 'amax', include_self=False)
+        mask = torch.zeros_like(painted[..., 0], dtype=torch.int32).scatter(1, index, 1)
+        mean, count = _write(field.obs_mean, field.obs_count,
+                             painted[:, :size].reshape_as(field.obs_mean),
+                             mask[:, :size].reshape_as(field.obs_count).bool())
+        available = torch.where(valid, addresses, 0)
+        padded = F.pad(available, (1, 0))
+        chosen = padded.gather(1, (selected + 1).clamp(0, available.shape[1])[:, None])[:, 0]
+        last = padded.amax(1)
+        unique = ((available == 0) | (available == last[:, None])).all(1)
+        focus = torch.where(chosen > 0, chosen, torch.where(unique, last, 0))
+        return Surface(SensoryField(mean, count, field.img_mean, field.img_count),
+                       self.pages, torch.where(last > 0, focus, self.focus))
+
+    def imagine(self, values, lanes):
+        """Paint dense physical rows [percept, batch, pole] only at the held address."""
+        field = self.field
+        batch, _, width = field.img_count.shape
+        n = values.shape[0]
+        if n > width:
+            raise ValueError("imagined rows exceed basicPerceptCapacity")
+        index = self.focus[:, None, None].expand(batch, 1, width)
+        poles = index[..., None].expand(batch, 1, width, 2)
+        mean, count = _write(field.img_mean.gather(1, poles), field.img_count.gather(1, index),
+                             F.pad(values.transpose(0, 1), (0, 0, 0, width - n))[:, None],
+                             lanes[:, None, None] & (torch.arange(width, device=values.device) < n))
+        return Surface(SensoryField(field.obs_mean, field.obs_count,
+                                    field.img_mean.scatter(1, poles, mean),
+                                    field.img_count.scatter(1, index, count)), self.pages, self.focus)

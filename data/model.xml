@@ -17,6 +17,9 @@
   <architecture>
     <!-- Synchronous fixed schedules may skip unused sensory projections. -->
     <projectOnDemand>false</projectOnDemand>
+    <!-- Separate observed and imagined sensory evidence. Blend only on read. -->
+    <sensoryField>false</sensoryField>
+    <sensoryPermeability>0.1</sensoryPermeability>
     <pipelinedRounds>false</pipelinedRounds>
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>

@@ -1478,7 +1478,10 @@ class Grammar:
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('look', 'done', 'enqueue', *LanguageSpace.TREE_OPERATORS)
+        operators = LanguageSpace.TREE_OPERATORS
+        if TheXMLConfig.get('architecture.sensoryField', default=False):
+            operators = (*operators, 'blink')
+        unknown = [name for name in names if name not in ('look', 'done', 'enqueue', *operators)
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<{list_name}> declares operators the loop does not have: {unknown}')
@@ -12146,6 +12149,10 @@ class LanguageSpace(nn.Module):
         # A path's answer is charged on its length (answer_length_cost); a
         # ``minimalWFF`` it cannot read is refused here, not at a path.
         configured_minimal_wff()
+        self.sensory_field_enabled = TheXMLConfig.get('architecture.sensoryField', default=False)
+        if self.sensory_field_enabled:
+            self.FIELD_OPERATORS = (*self.FIELD_OPERATORS, 'blink')
+            self.TREE_OPERATORS = (*self.TREE_OPERATORS, 'blink')
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
         self.illegal_operator_cost = illegal_operator_cost()
         self.not_trying_cost = configured_not_trying_cost()
@@ -12448,6 +12455,9 @@ class LanguageSpace(nn.Module):
         base = grammar_names + common
         names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.ENQUEUE_OPERATOR, *delimiters,
                                      *self.generate_operators, *kinds)))
+        if self.sensory_field_enabled:
+            # Keep every existing named menu column in place.
+            names = tuple(name for name in names if name != 'blink') + ('blink',)
         # Positional checkpoints from before operator names were saved.
         historical_base = tuple(name for name in base if name not in self.DIRECTED_RELATIONS)
         self._post_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds, *delimiters, *self.generate_operators)))
@@ -12569,9 +12579,7 @@ class LanguageSpace(nn.Module):
                 declare(i, PUSH_WRITES)
             if name in ('act', 'apply', 'dequeue', 'remember'):
                 declare(i, TREE_WRITES)
-            if name == 'imagine':
-                declare(i, LOOK_WRITES)
-            if name == 'visualize':
+            if name == 'visualize' or (name == 'imagine' and not self.sensory_field_enabled):
                 declare(i, LOOK_WRITES)
             elif name in self.FIELD_OPERATORS:
                 declare(i, (STORE_ACTIVATION,))
