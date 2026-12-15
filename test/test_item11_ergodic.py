@@ -75,7 +75,7 @@ def test_disabled_zero_sigma_and_eval_are_bit_exact_including_gradients(motor):
 @pytest.mark.parametrize('certainty', [False, True])
 def test_certainty_anneals_only_updated_channels(certainty):
     layer = SigmaPi4Layer(4, 3, 2, ergodic=True, certainty=certainty, nonneg_sigma=True)
-    layer.pi.raw.grad = torch.zeros_like(layer.pi.raw)
+    layer.pi.raw.grad = torch.full_like(layer.pi.raw, 1e-9)
     layer.pi.raw.grad[:, :, 1] = 1
     layer.set_sigma(1.)
     for _ in range(3):
@@ -108,9 +108,9 @@ def test_compiled_draw_is_reusable_without_retracing(enabled):
     assert count.frame_count == 1
 
 
-def test_xml_and_model_step_reach_motor_and_projection_once(monkeypatch):
+def test_xml_and_cached_model_step_reach_motor_and_stack_once(monkeypatch):
     from Models import BaseModel
-    from SigmaPi4 import input_projection
+    from SigmaPi4 import SigmaPi4Stack
     from util import TheXMLConfig
 
     values = {'architecture.ergodic': True, 'architecture.training.certainty': True,
@@ -122,13 +122,14 @@ def test_xml_and_model_step_reach_motor_and_projection_once(monkeypatch):
     owner.spaces = ()
     owner.ergodic = True
     owner.motor = MotorNetwork(4, 12, encoding=NS(fields_width=2, proprio_width=1, stm_width=1))
-    owner.first = input_projection(2, 4)
+    owner.stack = SigmaPi4Stack(2, 4)
     stage = owner.motor.stages[0]
-    first, pi = owner.first.noise, stage.pi.noise
+    first, pi = owner.stack.stages[0].pi.noise, stage.pi.noise
     BaseModel.set_sigma(owner, 0)
     assert not first.offset.any() and not pi.offset.any()
     BaseModel.set_sigma(owner, .5)
-    owner.first.weight.grad = torch.ones_like(owner.first.weight)
+    owner.stack.stages[0].pi.raw.grad = torch.ones_like(owner.stack.stages[0].pi.raw)
+    monkeypatch.setattr(owner, "modules", lambda: pytest.fail("rescanned module tree"))
     stage.pi.raw.grad = torch.ones_like(stage.pi.raw)
     BaseModel.paramUpdate(owner)
     assert first.observations.eq(1).all() and pi.observations.eq(1).all()
@@ -145,3 +146,24 @@ def test_motor_query_fullgraph_keeps_parameter_gradients():
         torch.testing.assert_close(torch.autograd.grad(actual.sum(), params),
                                    torch.autograd.grad(expected.sum(), params), rtol=0, atol=0)
         network.paramUpdate()
+
+
+def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
+    layer = SigmaPi4Layer(128, 32, 16, ergodic=True, nonneg_sigma=True, zero=True)
+    pi = layer.pi
+    with torch.no_grad():
+        pi.raw.zero_()
+    optimizer = torch.optim.Adam(layer.parameters(), lr=5e-4)
+    x = torch.full((2, 2, 128), .9)
+    for _ in range(10):
+        optimizer.zero_grad()
+        diag = layer.sigma._nonneg_factors()[1]
+        loss = pi(x).mean() - diag.mean()
+        loss.backward()
+        for p in (pi.raw, layer.sigma.d):
+            assert p.grad.max() <= 0 and p.grad.min() < 0
+        optimizer.step()
+        layer.paramUpdate()
+    layer.eval()
+    assert pi(x).mean() < 1
+    assert layer.sigma._nonneg_factors()[1].mean() > 0

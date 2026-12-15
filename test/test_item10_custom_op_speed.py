@@ -199,3 +199,20 @@ def test_custom_ops_inductor_noncontiguous_strides(active_rows):
 
     torch.testing.assert_close(out, ref_out, rtol=1e-4, atol=1e-5)
     torch.testing.assert_close(got_grads, ref_grads, rtol=1e-4, atol=1e-5)
+
+
+def test_empty_cpu_routes_are_invalidated_by_assignment_and_replacement():
+    layer = OrderFieldPi(3, 2, 0)
+    field = torch.full((1, 1, 2, 3), .5, requires_grad=True)
+    stated = torch.zeros(2, 1, 1, 2, requires_grad=True)
+    for _ in range(2):
+        out, _ = layer(field, stated)
+        assert torch.equal(out, stated)
+        dx, dw, ds = torch.autograd.grad(out.sum(), (field, layer.exponents, stated))
+        assert not dx.any() and not dw.any() and ds.eq(1).all()
+    layer.coordinates[0, 0] = 0
+    with torch.no_grad():
+        layer.exponents[0, 0] = 1
+    assert layer(field, stated)[0][0].eq(.5).all()
+    layer.coordinates = torch.full_like(layer.coordinates, -1)
+    assert torch.equal(layer(field, stated)[0], stated)

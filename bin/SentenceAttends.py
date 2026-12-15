@@ -1597,6 +1597,9 @@ class Attends:
         if pushed is None:
             return text.expand_as(action)
         prior = F.pad(pushed.long().cumsum(1), (1, 0))
+        missing = action.shape[1] - prior.shape[1]
+        if missing > 0:
+            prior = torch.cat((prior, prior[:, -1:].expand(-1, missing)), 1)
         return text & prior[:, :action.shape[1]].eq(0)
 
     def silent_emission_loss(self):
@@ -1628,9 +1631,11 @@ class Attends:
         unseen = Attends._unread_text(self, action)
         looked = action.eq(0) & ~failed
         pending = looked.long().cumsum(1) > looked.long()
-        push = first_tree - 1  # enqueue immediately precedes the tree menu
         push_column = getattr(self.walk.chooser, '_push_menu_column', None)
         can_push = push_column is not None and push_column.numel() > 0
+        push = getattr(self.walk.chooser, '_push_index', None)
+        if push is None:
+            push = int(push_column[0]) if can_push else 0
         need_push = unseen & pending & torch.isfinite(logits[..., push]) & can_push
         premature = unseen & (done | painted) & (need_push | torch.isfinite(logits[..., 0]))
         # A second look can overwrite the current unit without ever

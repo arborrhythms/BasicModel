@@ -75,8 +75,7 @@ class AttentionNetwork(nn.Module):
             layer = nn.Linear(inputs, self.width, bias=False)
             nn.init.zeros_(layer.weight)
             return layer
-        from SigmaPi4 import input_projection
-        self.first = input_projection(encoding.fields_width, self.width)
+        self.first = nn.Linear(encoding.fields_width, self.width)
         self.tail_proj = silent(8)
         self.proprio_proj = silent(encoding.proprio_width)
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
@@ -93,8 +92,7 @@ class AttentionNetwork(nn.Module):
 
     def pending_scores(self, scores, column, pending):
         """Learn whether to enqueue a buffered unit, in lexical menu units."""
-        from Articulation import SELECTION_SCALE
-        gain = torch.tanh(self.pending_gain / SELECTION_SCALE)
+        gain = torch.tanh(self.pending_gain)
         boost = pending[:, None] * (gain * (2 * math.log(scores.shape[1])))
         return scores.index_add(1, column, boost.to(scores))
 

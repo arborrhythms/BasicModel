@@ -156,8 +156,8 @@ def test_pending_gain_learns_only_on_buffered_units():
     loss = -read().log_softmax(-1)[0, 2]
     loss.backward()
     assert attention.pending_gain.grad < 0
-    torch.optim.SGD([attention.pending_gain], lr=1e-7).step()
-    assert read()[0, 2] > 0
+    torch.optim.Adam([attention.pending_gain], lr=5e-4).step()
+    assert 0 < read()[0, 2] < .005
     assert read().count_nonzero() == 1
 
 
@@ -171,3 +171,11 @@ def test_single_sleep_claim_cannot_consume_two_sentence_streams():
     assert owner._answer_attention_obs is None
     owner._answer_attention_obs = {'content': torch.ones(1, 8)}
     assert torch.equal(BasicModel._generation_read(owner, claim), claim + 1)
+
+
+def test_short_decision_history_keeps_last_receipt():
+    from SentenceAttends import Attends
+    path = NS(_walk_state=NS(live=torch.ones(2, 1, dtype=torch.bool)),
+              decision_column=lambda name: torch.tensor([[True], [False]]))
+    assert Attends._unread_text(path, torch.zeros(2, 4)).tolist() == [
+        [True, False, False, False], [True, True, True, True]]

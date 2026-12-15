@@ -481,8 +481,7 @@ class LookNetwork(_CodebookBank, nn.Module):
         #: Whether ``look``'s losses train the shared STM embedding.
         self.shared_gradient = bool(TheXMLConfig.get('architecture.sharedEncodingGradient', default=True))
 
-        from SigmaPi4 import input_projection
-        self.first = input_projection(encoding.fields_width, self.width, device=device)
+        self.first = nn.Linear(encoding.fields_width, self.width, device=device)
         if self.concept_dim > 0:
             self.ask = nn.Linear(self.width, self.concept_dim, bias=True, device=device)
             self.ask_bias = nn.Parameter(self.first.weight.new_zeros(1))

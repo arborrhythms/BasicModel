@@ -527,7 +527,7 @@ class WeightNoise(nn.Module):
             return
         if self.certainty and weight.grad is not None:
             grad = weight.grad.detach()
-            seen = (grad.isfinite() & grad.ne(0)).movedim(self.channel, 0)
+            seen = (grad.isfinite() & grad.abs().gt(1e-8)).movedim(self.channel, 0)
             self.observations.add_(seen.reshape(seen.size(0), -1).any(1).reshape_as(self.observations))
         self.draw.normal_()
         self.set_sigma(self.sigma)
@@ -535,30 +535,14 @@ class WeightNoise(nn.Module):
     def forward(self, weight):
         return weight + self.offset if self.training else weight
 
-
-class ExploringLinear(nn.Linear):
-    """Optional exploration on the first shared-state projection."""
-    def __init__(self, *args, certainty, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.noise = WeightNoise(self.weight, 1 / math.sqrt(self.in_features),
-                                 certainty=certainty, channel=0)
-
-    def forward(self, value):
-        return F.linear(value, self.noise(self.weight), self.bias)
-
-    def set_sigma(self, sigma):
-        self.noise.set_sigma(sigma)
-
-    def paramUpdate(self):
-        self.noise.update(self.weight)
-
-
-def input_projection(*args, **kwargs):
-    from util import TheXMLConfig
-    if not TheXMLConfig.get('architecture.ergodic', default=False):
-        return nn.Linear(*args, **kwargs)
-    return ExploringLinear(*args, certainty=TheXMLConfig.get('architecture.training.certainty', default=False),
-                           **kwargs)
+    def magnitude(self, weight):
+        # Preserve the clean magnitude of signed checkpoint parameters.
+        # A draw can close the gate but cannot reverse its derivative.
+        # At exactly zero use the positive branch for an opening draw.
+        if not self.training:
+            return weight.abs()
+        magnitude = torch.where(weight < 0, -weight, weight)
+        return F.relu(magnitude + self.offset)
 
 
 class OrthogonalSVDLinear(nn.Module):
@@ -725,8 +709,7 @@ class Pi4(Layer):
     def weights(self) -> torch.Tensor:
         """Effective non-negative exponent matrices."""
         if self.free:
-            raw = self.noise(self.raw) if hasattr(self, 'noise') else self.raw
-            return raw.abs()
+            return self.noise.magnitude(self.raw) if hasattr(self, 'noise') else self.raw.abs()
         L, d, U, _ = self._factors()
         D_embed = torch.zeros(L.shape[0], self._m_in, self._m_out, device=d.device, dtype=d.dtype)
         idx = torch.arange(self._rank, device=d.device)
@@ -941,8 +924,11 @@ class Sigma4(Layer):
         eye_out = torch.eye(self._out2, device=dev, dtype=dt)
         L = torch.tril(F.softplus(self.raw_L), diagonal=-1) + eye_in
         U = torch.triu(F.softplus(self.raw_U), diagonal=1) + eye_out
-        raw = self.noise(self.d) if hasattr(self, 'noise') else self.d
-        d = raw.abs() if self.zero else F.softplus(raw).clamp_min(1e-4)
+        if self.zero:
+            d = self.noise.magnitude(self.d) if hasattr(self, 'noise') else self.d.abs()
+        else:
+            raw = self.noise(self.d) if hasattr(self, 'noise') else self.d
+            d = F.softplus(raw).clamp_min(1e-4)
         return L, d, U
 
     def _nonneg_forward_linear(self, flat: torch.Tensor, L: torch.Tensor,
@@ -1091,6 +1077,47 @@ class SigmaPi4Layer(Layer):
         return self.pi.reverse(self.sigma.reverse(lanes))
 
 
+def batched_marker_stacks(stacks, value):
+    """Leading axis indexes independent free-Pi / Householder stacks."""
+    def reflect(x, maps, reverse):
+        vectors = torch.stack([q.vs for q in maps])
+        norm = vectors.square().sum(-1, keepdim=True)
+        scale = torch.where(norm > 1e-12, 2 / norm.clamp_min(1e-12), 0.)
+        steps = range(maps[0].k)
+        for i in reversed(steps) if reverse else steps:
+            v = vectors[:, i, None]
+            # CPU bmm changes the reduction order of the original mv
+            # (and autocast can lower its precision). Keep each CPU dot
+            # in that order while batching the other stack contractions.
+            if x.device.type == 'cpu':
+                dot = torch.stack([x[j] @ vectors[j, i] for j in range(len(maps))])[..., None]
+            else:
+                dot = (x * v).sum(-1, keepdim=True)
+            x = x - (scale[:, i, None] * dot) * v
+        return x
+
+    for i in range(len(stacks[0].stages)):
+        stages = [stack.stages[i] for stack in stacks]
+        weights = torch.stack([stage.pi.weights() for stage in stages])
+        pi = torch.exp(torch.einsum('r...ki,rkio->r...ko', membership_log(value), weights))
+        x = pi.transpose(-1, -2).flatten(-2).flatten(1, -2)
+        maps = [stage.sigma.svd for stage in stages]
+        x = reflect(x, [m.q_in for m in maps], False)
+        diagonal = torch.stack([m.singular_values() for m in maps])
+        x = x[..., :maps[0].rank] * diagonal[:, None]
+        if maps[0].n_out > maps[0].rank:
+            x = F.pad(x, (0, maps[0].n_out - maps[0].rank))
+        x = reflect(x, [m.q_out for m in maps], True)
+        if stages[0].sigma.bias is not None:
+            x = x + torch.stack([stage.sigma.bias for stage in stages])[:, None]
+        if stages[0].sigma.nonlinear:
+            x = torch.tanh(x)
+        value = x.reshape(*pi.shape[:-2], -1, 2).transpose(-1, -2)
+        if stages[0].reduce_output:
+            value = clamp_activation(value[..., 0, :] - value[..., 1, :], -1., 1.)
+    return value
+
+
 class SigmaPi4Stack(nn.Module):
     """Multi-stage :class:`SigmaPi4Layer` stack carrying unsigned pairs throughout.
 
@@ -1143,6 +1170,14 @@ class SigmaPi4Stack(nn.Module):
         if TheXMLConfig.get('architecture.ergodic', default=False):
             for stage in self.stages:
                 stage.enable_exploration(TheXMLConfig.get('architecture.training.certainty', default=False))
+
+    def set_sigma(self, sigma):
+        for stage in self.stages:
+            stage.set_sigma(sigma)
+
+    def paramUpdate(self):
+        for stage in self.stages:
+            stage.paramUpdate()
 
     def forward(self, lanes: torch.Tensor) -> torch.Tensor:
         if lanes.shape[-2:] != (2, self.inputs):
