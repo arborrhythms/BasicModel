@@ -467,14 +467,14 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         orig_choose = Attends._choose_round
 
         def spy_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                      pool_carry=None, rem_carry=None):
+                      pool_carry=None, rem_carry=None, cur_live=None):
             if held_stack is not None and int(held_stack[0].shape[0]) > 0:
                 from Memory import STMChunks
                 if len(held_stack) > STMChunks.RECENCY:
                     seen_recency.append(float(held_stack[STMChunks.RECENCY][0].max().item()))
             return orig_choose(
                 self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                pool_carry=pool_carry, rem_carry=rem_carry,
+                pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
             )
 
         def scripted(key, can_look, **options):

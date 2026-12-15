@@ -183,6 +183,7 @@ def test_model_parameter_ownership_and_backward_dispatch():
     owner = torch.nn.Module()
     owner.outputSpace, owner.synthesis_parameters, owner.errors = reader, lambda: (), Error()
     owner.conceptualSpaces = []
+    owner._concept_owner = lambda: None
     owner.objective_parameter_groups = lambda opt: BaseModel.objective_parameter_groups(owner, opt)
     optimizer = torch.optim.SGD([p, w, c, head], lr=.1)
     selected = owner.objective_parameter_groups(optimizer)['reconstruction']
