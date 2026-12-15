@@ -1402,6 +1402,49 @@ class SparsePositiveSVDLayer(Layer):
             return ext, 0
 
     @torch.no_grad()
+    def write_rows(self, rows):
+        """Replace the table with ``rows``, each base row's distinct
+        ``(input, weight)`` entries in order, as successive :meth:`admit`
+        calls on an empty table would place them: a full row continues on a
+        new tied extension row. The layout is packed on the host and
+        published with one upload per buffer, never a read of the device.
+        Returns ``(extensions, base rows)`` for the extension rows used."""
+        at_rows, at_slots, inputs, values, links, bases = [], [], [], [], [], []
+        active = self.nOutput
+        for row, entries in enumerate(rows):
+            cur, slot = row, 0
+            for inp, weight in entries:
+                if slot == self.max_k:
+                    if active >= self.max_out:
+                        raise RuntimeError("SparsePositiveSVDLayer tied extension capacity exhausted")
+                    links.append((cur, active))
+                    bases.append(row)
+                    cur, slot, active = active, 0, active + 1
+                at_rows.append(cur)
+                at_slots.append(slot)
+                inputs.append(int(inp))
+                values.append(max(0.0, float(weight)))
+                slot += 1
+        shape = (self.max_out, self.max_k)
+        where = (torch.tensor(at_rows, dtype=torch.long), torch.tensor(at_slots, dtype=torch.long))
+        indices = torch.full(shape, -1, dtype=torch.long).index_put_(where, torch.tensor(inputs, dtype=torch.long))
+        mask = torch.zeros(shape, dtype=torch.bool).index_put_(where, torch.ones(len(inputs), dtype=torch.bool))
+        weights = torch.zeros(shape, dtype=self.raw_values.dtype).index_put_(
+            where, torch.tensor(values, dtype=self.raw_values.dtype))
+        tied = torch.full((self.max_out,), -1, dtype=torch.long)
+        if links:
+            source, target = zip(*links)
+            tied[list(source)] = torch.tensor(target, dtype=torch.long)
+        self.indices.copy_(indices)
+        self.mask.copy_(mask)
+        self.raw_values.data.copy_(weights)
+        self.tied_next.copy_(tied)
+        self.active_out = active
+        self._active_out_buf.fill_(active)
+        extensions = range(self.nOutput, active)
+        return extensions, bases
+
+    @torch.no_grad()
     def forget_zeroed(self, *, min_weight=2.0 ** -10):
         """Remove entries below ``min_weight`` and compact each row's slots."""
         removed = 0

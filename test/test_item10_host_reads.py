@@ -162,3 +162,25 @@ def test_round_constants_survive_eval_and_refresh_after_layout_change():
     values = torch.rand(4, requires_grad=True)
     values[positions][old].sum().backward()
     assert torch.equal(values.grad, torch.tensor([1., 1., 0., 0.]))
+
+
+def test_first_pi_topology_publishes_without_device_reads():
+    from OrderZero import SparsePositivePi
+    rows = [['ab', 'a', 'b'], ['c'], ['abcde', 'a', 'b', 'c', 'd', 'e', 'a'], [], ['de', 'd', 'e']]
+    published, appended = SparsePositivePi(6, 18), SparsePositivePi(6, 18)
+    for layer in (published, appended):
+        layer.append(['stale', 'x'])
+    appended.clear()
+    for keys in rows:
+        appended.append(keys)
+    _, reads = _run_host_read_census(lambda: published.refresh_members(rows))
+    assert reads['total'] == 0, reads
+    # A row longer than three seats continues on a tied extension row.
+    assert published.active_out == appended.active_out == 7
+    for name in ('indices', 'mask', 'raw_values', 'tied_next', 'row_owner', '_active_out_buf'):
+        assert torch.equal(getattr(published, name), getattr(appended, name)), name
+    assert (published.keys, published.members, published.n_rows, published.nnz) == \
+        (appended.keys, appended.members, appended.n_rows, appended.nnz)
+    published._row_member_keys = []
+    assert [published.row_members(r) for r in range(len(rows))] == [list(dict.fromkeys(k)) for k in rows]
+    assert published.rows_reading('a') == appended.rows_reading('a') == [0, 2]

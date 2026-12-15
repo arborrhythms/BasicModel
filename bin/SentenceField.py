@@ -686,29 +686,28 @@ def prepare_charge_forms(model, field, *, hidden=True, text_width=None):
         out = F.pad(bytes_hidden, (0, max(0, scope.shape[1] - bytes_hidden.shape[1])))[:, :scope.shape[1]]
         asked = scope & ~out
     rows_of, spellings, found, cover = sentence_forms(radix, raw.clamp(0, 255), asked, with_cover=True)
-    if len(rows_of):
-        kept = found.nonzero(as_tuple=False).flatten()
-        rows_of = rows_of[kept]
-        spellings = spellings[kept]
-        found = found[kept]
-        cover = cover[:, :, kept]
-        Fn = int(len(rows_of))
-        if Fn > 0:
-            actual_L = max(1, int((spellings >= 0).sum(-1).max()))
-            L_bucket = max(8, 1 << (actual_L - 1).bit_length())
-            if spellings.shape[1] >= L_bucket:
-                spellings = spellings[:, :L_bucket]
-            else:
-                spellings = F.pad(spellings, (0, L_bucket - spellings.shape[1]), value=-1)
-            F_bucket = max(64, 1 << (Fn - 1).bit_length())
-            if F_bucket > Fn:
-                pad_n = F_bucket - Fn
-                rows_of = F.pad(rows_of, (0, pad_n), value=0)
-                spellings = F.pad(spellings, (0, 0, 0, pad_n), value=-1)
-                found = F.pad(found, (0, pad_n), value=False)
-                cover = F.pad(cover, (0, pad_n), value=0)
-        else:
-            spellings = spellings[:, :0]
+    kept = found.nonzero(as_tuple=False).flatten()
+    rows_of = rows_of[kept]
+    spellings = spellings[kept]
+    found = found[kept]
+    cover = cover[:, :, kept]
+    # Bucket even an empty inventory: an absent form (no bytes, no code,
+    # no cover) adds nothing, and the sentence before the first observed
+    # form compiles the same graph as the one after it.
+    Fn = int(len(rows_of))
+    actual_L = max(1, int((spellings >= 0).sum(-1).max())) if Fn else 1
+    L_bucket = max(8, 1 << (actual_L - 1).bit_length())
+    if spellings.shape[1] >= L_bucket:
+        spellings = spellings[:, :L_bucket]
+    else:
+        spellings = F.pad(spellings, (0, L_bucket - spellings.shape[1]), value=-1)
+    F_bucket = max(64, 1 << max(0, Fn - 1).bit_length())
+    if F_bucket > Fn:
+        pad_n = F_bucket - Fn
+        rows_of = F.pad(rows_of, (0, pad_n), value=0)
+        spellings = F.pad(spellings, (0, 0, 0, pad_n), value=-1)
+        found = F.pad(found, (0, pad_n), value=False)
+        cover = F.pad(cover, (0, pad_n), value=0)
     return byte_rows(radix).to(dev), (rows_of, spellings, found, cover), True
 
 

@@ -120,8 +120,16 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         if len(deduped) > self.nOutput or total > self.entry_capacity:
             raise OverflowError('the first Pi has no room for the refreshed topology')
         self.clear()
-        for ks in deduped:
-            self.append(ks)
+        # Publish the whole topology at once, as appending each row would.
+        extensions, bases = self.write_rows([[(self.member(k), 1.0) for k in ks] for ks in deduped])
+        if bases:
+            owner = torch.arange(self.max_out, dtype=torch.long)
+            owner[list(extensions)] = torch.tensor(bases, dtype=torch.long)
+            self.row_owner.copy_(owner)
+        self.n_rows = len(deduped)
+        self._nnz = total
+        self._row_member_keys = deduped
+        self._columns_stale = True
 
     def row_members(self, row):
         """A row's entries across its base and tied extension rows."""
