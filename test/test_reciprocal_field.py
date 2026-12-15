@@ -214,3 +214,16 @@ def test_atomic_association_retains_unrelated_columns_and_reuses_the_same_row():
     assert torch.equal(weights != original, changed)
     assert torch.equal(opposite, contrary)
     assert (weights.sum(1) + opposite.sum(1) <= 1.).all()
+
+
+def test_motor_repeat_counts_once_and_distinct_readings_keep_union():
+    from MotorCortex import _combine_evidence
+    x = torch.tensor([[[.25, .5]], [[.25, .5]], [[.25, .5]]], requires_grad=True)
+    y = torch.tensor([[[.25, .5]], [[.5, .25]], [[0., 0.]]], requires_grad=True)
+    overlap = torch.tensor([1., 0., 0.])[:, None, None]
+    result = _combine_evidence(x, y, overlap)
+    assert torch.equal(result[0], x[0])
+    assert torch.equal(result[1], x[1] + y[1] - x[1] * y[1])
+    assert torch.equal(result[2], x[2])
+    for grad in torch.autograd.grad(result.sum(), (x, y)):
+        assert torch.equal(grad[0], torch.full_like(grad[0], .5))
