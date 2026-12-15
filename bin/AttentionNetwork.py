@@ -113,7 +113,8 @@ class AttentionNetwork(nn.Module):
         progress = torch.stack((unread & ~painted, accepted & ~painted, painted), -1)
         width = scores.shape[1]
         weights = self.progress_menu[:, :width]
-        bias = torch.tanh(weights / .05) * (2 * math.log(width))
+        effective = weights * (1 + (weights / .002).square())
+        bias = torch.asinh(effective / .05) * math.log(width)
         return scores + F.pad(progress.to(scores) @ bias.to(scores), (0, width - bias.shape[1]))
 
     def progress_idle_scores(self, idle, width, unread_empty, unread_pending, ready, painted):

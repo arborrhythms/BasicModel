@@ -4138,3 +4138,30 @@ runs supports enabling either option by default.
 - **Targeted CPU verification (post-final-edit):**
   - `BASICMODEL_DEVICE=cpu .venv/bin/python -m pytest test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py -q`: **54 passed in 60.27s** (24/24 in `test/test_item10_sentence_bricks.py`, including packing/rewind, `B=2` ragged lane recycling + first-lane-done stop + cursor rewind, and `aot_eager` `fullgraph=True` parity).
   - Broader regression run (prior to final test/budget polish, with core streaming logic intact): `test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py test/test_item10_operator_loop.py test/test_corpus_checkpoint.py test/test_one_backward.py test/test_item135_symbol_access.py`: **77 passed, 2 skipped** (`large_memory`/device skips).
+
+### 2026-12-15: Item 1.1 Age 1.00 Voluntary Echo & Form Recognition (No Reading Bypass)
+
+- **Branch `item11-age100-echo-and-forms` fixes (`origin/main` baseline `1ae2aae0d8`):**
+  - Closed the `[60, 1]` (`[act, done]`) reading bypass in `SentenceAttends.Attends._answer_returns` (`used = used & ~(painted & unobserved)`) and replaced saturated `tanh` scaling in `AttentionNetwork.progress_scores` with `torch.asinh(effective / .05) * math.log(width)`.
+  - Fixed `SentenceAttends.Attends.silent_emission_loss` so non-silent `explore` excludes `done` (`col 1`), handles empty `alternatives` without `0 * exp(+1e30) = NaN`, and optimizes bounded probability `not_act_prob` rather than unbounded `-log(p_alt)` (which previously destabilized converged `[look, enqueue, act, done]` policies on unlearned echo words).
+  - Fixed delimiter-crossing ephemeral retirement (`Spaces.PartSpace.retire_delimiter_ephemerals`), recycled ephemeral `order_zero` column initialization (`|N(0, 1)| * scale` matching `_init_candidate_lanes`), `Salience.above` overflow (`tiny = 1e-8`, upper log clamp `12.0`), `SigmaPi4` `_safe_l2_scale` CGLS normalization, and echo/form support across `BasicPercepts.py`, `MotorCortex.py`, `Models.py`, `Assessment.py`, and `FieldReverse.py`.
+- **Clean end-to-end age 1.00 certification (`mm_early_age100_v18_cpu`, `data/MM_early.xml`, CPU `fp32`, `MODEL_COMPILE=none`, `MODEL_AMP=off`, `--target 1.00 --epochs 5 --review`, 9m49s):**
+  - Certified and reload-verified **`age 1.00`** (`status: "passed"`) in **1 epoch per stage** (`attempts: {'one word': 1, 'recognise a form': 1, 'test_echo_a_word_with_its_own_look': 1}`; checkpoints `age-0.70.ckpt`, `age-0.75.ckpt`, `age-1.00.ckpt`):
+    - `one word`: **8/8**
+    - `recognise a form`: **8/8**
+    - `test_echo_a_word_with_its_own_look`: **19/19** (0/19 initial → 6/19 after age 0.75 → 19/19 after echo Epoch 1)
+    - `Felix`: **10/11** (`This is Felix.` → `'This'`, age 1.50 stage not trained)
+- **Operator traces, generalization, and non-durability (`v18_cpu/age-1.00.ckpt`):**
+  - **Operator traces (`SentenceAttends.Attends.run` across all `assess_age` cases and `echo_lesson()[:5]`):** `ACTS_SEEN = [(0, 59, 60, 1)]` (`[look, enqueue, act, done]`) on every episode — **zero** `[60, 1]` bypasses and **zero** `[0, 59, 1]` silence loops (`echo_lesson()[:5]` multi-word placement scored `2/5` after 1 echo epoch).
+  - **Unseen generalization:** delayed recall on novel words `('Quartz', 'Cobalt', 'Jasper', 'Onyx')` scored **5/8** (`What did you see?` **4/4**, `What was there?` **1/4** on `'Onyx'`, returning `''` on the other 3); unseen-suffix `'z'` form recognition scored **7/8** (positive `4/4`, negative `3/4`, missing `'Quartzz'` → `'Quartz'`).
+  - **First/second-sight non-durability:** presenting `'Zircon'` once and twice (`count < 3`) left durable counts unchanged (`identity.word_rows: 57`, `basic.form_rows: 57`, `b'Zircon'` in `_ephemeral_runs` only).
+- **MPS verification on `ArborBook.local`:**
+  - **Reload parity (`BASICMODEL_DEVICE=mps MODEL_COMPILE=none MODEL_AMP=off`):** loading `v18_cpu/age-1.00.ckpt` onto `mps:0` matched CPU identically (`AGE: 1.0`, `ACTS_SEEN: [(0, 59, 60, 1)]`, `one word 8/8`, `recognise a form 8/8`, `test_echo_a_word_with_its_own_look 19/19`, `Felix 10/11`).
+  - **Direct `mps` `inductor` `bf16` training (`v16_b`, `data/MM_early.xml`, `batch_size=1`):** evaluated at `0.152–0.162 sent/s` and remained at `0/8` on `one word` (`0.0` age) after 2 epochs before cancellation (recorded honestly; `bf16` `batch_size=1` stalls early recall training under `MM_early.xml`).
+- **`SyntheticMath.py` (`--model data/Basic.xml --facts 4 --rounds 3 --through 'number names'`, CPU `fp32`, 1m31s):**
+  - `word_boundaries`: **57/57** (`before=0`), `practiced_echo`: **3/4 → 2/4 → 3/4** (`so`, `na`, `ki`; `lo` → `'l'`), `test_echo_a_word_with_its_own_look`: **0/19 → 6/19 → 6/19 → 6/19** (digits `1..6`), `status="learning"`, `first_unmet="single-word echo"`, `corpus_draw=4361651382882845358`.
+- **Targeted CPU pytest suites (post-final-edit):**
+  - **Group A (8 files):** `test/test_item11_age100_echo_forms.py` (`22` tests), `test/test_item135_parthood_loop.py` (`3/3`), `test/test_item11_retention.py`, `test/test_item11_ergodic.py`, `test/test_item11_opening_credit.py`, `test/test_item11_articulation.py`, `test/test_item11_field_pi.py`, `test/test_item11_joint_candidates.py` — **80 passed in 305.47s (0 failed)**.
+  - **Group B (9 files):** `test/test_predicate_storage.py`, `test/test_item10_promotion_boundary.py`, `test/test_item10_host_reads.py`, `test/test_item10_operator_loop.py`, `test/test_item10_sentence_bricks.py`, `test/test_motor_cortex.py`, `test/test_concept_geometry.py`, `test/test_item135_symbol_access.py`, `test/test_mm_xor.py` — **81 passed in 67.35s (0 failed)**.
+  - **Group C (`test/test_item11_state_and_wff.py -k test_open_state_attention`):** **2 passed, 1 pre-existing `origin/main` failure** (`test_open_state_attention_gradient_request_start_and_param_off` at `bin/ConceptEvidence.py:134`, `ValueError` unpacking 1-wide `reading.when`).
+

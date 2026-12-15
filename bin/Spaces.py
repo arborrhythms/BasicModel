@@ -11015,12 +11015,101 @@ class PartSpace(Space):
         return store.flush_pending_promotions(
             optimizer=optimizer, owner_space=self)
 
+    def _order_zero_cleanup_helpers(self, model=None):
+        """Return ``(owners, oz_module, cols_for, clear_opt_col)`` for clearing Order-0 candidate columns."""
+        if model is None:
+            model = getattr(self, '_form_model', None)
+        opt = None if model is None else getattr(model, '_optimizer', None)
+
+        def _unique_owners():
+            if model is None:
+                return ()
+            spaces = getattr(model, 'conceptualSpaces', None) or (
+                (model._concept_owner(),) if hasattr(model, '_concept_owner') else ())
+            unique, seen_ids = [], set()
+            for sp in spaces:
+                if sp is not None and id(sp) not in seen_ids:
+                    seen_ids.add(id(sp))
+                    unique.append(sp)
+            return unique
+
+        def _oz_module(sp):
+            oz = sp.__dict__.get('_modules', {}).get('order_zero')
+            return oz if (oz is not None and hasattr(oz, 'candidate_weight')) else None
+
+        def _cols_for(sp, oz, row):
+            width = int(oz.candidate_weight.shape[1])
+            cap = int(sp.basic_percepts.capacity)
+            return [c for c in (int(row), cap + int(row)) if 0 <= c < width]
+
+        def _clear_opt_col(param, col):
+            if opt is None:
+                return
+            st = opt.state.get(param)
+            if not isinstance(st, dict):
+                return
+            for val in st.values():
+                if torch.is_tensor(val) and val.shape == param.shape:
+                    val[:, col].zero_()
+
+        return _unique_owners(), _oz_module, _cols_for, _clear_opt_col
+
+    def retire_delimiter_ephemerals(self, whole_space=None):
+        """Retire unpromoted ephemeral runs crossing active delimiters without touching durable seats."""
+        identity = getattr(getattr(self, 'percept_store', None), 'identity', None)
+        if identity is None or getattr(self, '_online_learning_frozen', False):
+            return 0
+        model = getattr(self, '_form_model', None)
+        whole_space = whole_space if whole_space is not None else (
+            None if model is None else getattr(model, 'wholeSpace', None))
+        if whole_space is None or not hasattr(whole_space, 'delimiter_values'):
+            return 0
+        delim_mask = whole_space.delimiter_values(device='cpu')
+        delim_bytes = set(delim_mask.nonzero(as_tuple=False).view(-1).tolist())
+        if not delim_bytes:
+            return 0
+        counts = getattr(self.percept_store, 'form_hits', None)
+        if counts:
+            for raw in tuple(counts):
+                if (len(raw) > 1
+                        and raw not in identity.word_rows
+                        and raw not in identity.basic.form_rows
+                        and any(b in delim_bytes for b in raw)):
+                    del counts[raw]
+        stale = [raw for raw in tuple(identity.basic._ephemeral_runs)
+                 if len(raw) > 1 and any(b in delim_bytes for b in raw)]
+        if not stale:
+            return 0
+        owners, _oz_module, _cols_for, _clear_opt_col = self._order_zero_cleanup_helpers(model=model)
+        for raw in stale:
+            retired_row = identity.basic.retire_ephemeral_run(raw)
+            if retired_row is not None and owners:
+                with torch.no_grad():
+                    for oz_owner in owners:
+                        oz = _oz_module(oz_owner)
+                        if oz is None:
+                            continue
+                        ret_cols = _cols_for(oz_owner, oz, retired_row)
+                        for param in (oz.candidate_weight, getattr(oz, 'candidate_against', None)):
+                            if param is None:
+                                continue
+                            for ret_c in ret_cols:
+                                param[:, ret_c].zero_()
+                                _clear_opt_col(param, ret_c)
+        return len(stale)
+
     def admit_counted_forms(self):
         """Publish word and part seats at reset for forms that reached the threshold."""
         table = self.form_links
         identity = getattr(self.percept_store, 'identity', None)
+        last_tensor = self.__dict__.pop('_last_brick_unit_tensor', None)
+        cleared_streams = self.__dict__.pop('_cleared_brick_streams', None) or set()
         if table is None or identity is None or getattr(self, "_online_learning_frozen", False):
             return
+        from WordIdentity import text_of
+        model = getattr(self, '_form_model', None)
+        self.retire_delimiter_ephemerals()
+        owners, _oz_module, _cols_for, _clear_opt_col = self._order_zero_cleanup_helpers(model=model)
         counts = self.percept_store.form_hits
         # A first sighting occupies no link or candidate seat. Only a
         # recurring whole pays for the substrings needed to represent it.
@@ -11035,36 +11124,165 @@ class PartSpace(Space):
             for raw in publish:
                 del counts[raw]
             table.recentre_rows(roots)
+        promoted_updates = {}
         due = (table.count >= table.threshold) & (self.form_word_rows < 0)
         found = due.nonzero()[:, 0]
-        if not found.numel():
-            return
-        from WordIdentity import text_of
-        roots, word_seats, part_seats, _ = identity.registered_form_seats()
-        at = torch.searchsorted(roots, found)
-        matched = F.pad(roots, (0, 1), value=-1)[at] == found
-        words = F.pad(word_seats, (0, 1), value=-1)[at]
-        parts = F.pad(part_seats, (0, 1), value=-1)[at]
-        missing = (~matched | (parts < 0)).nonzero()[:, 0]
-        if len(missing):
-            incoming = found[missing]
-            longest = max(table.longest, int(table.length[incoming].amax()))
-            spelled, lengths = table.spell(incoming, longest=longest)
-            new_words, new_parts = [], []
-            for spelling, n in zip(spelled.tolist(), lengths.tolist(), strict=True):
-                raw = bytes(spelling[:n])
-                native = identity.admit(raw)
-                model = getattr(self, '_form_model', None)
-                if model is not None and getattr(model, 'wholeSpace', None) is not None:
-                    owner = model._concept_owner()
-                    owner.interpret._sync_identity(identity)
-                    identity.basic.reserve(native, model.wholeSpace.property_rows_for_bytes(raw))
-                new_words.append(identity.word_rows[raw])
-                new_parts.append(identity.atoms[('part', text_of(raw))])
-            words.index_copy_(0, missing, words.new_tensor(new_words))
-            parts.index_copy_(0, missing, parts.new_tensor(new_parts))
-        self.form_word_rows.index_copy_(0, found, words)
-        self.form_part_rows.index_copy_(0, found, parts)
+        if found.numel():
+            roots, word_seats, part_seats, _ = identity.registered_form_seats()
+            at = torch.searchsorted(roots, found)
+            matched = F.pad(roots, (0, 1), value=-1)[at] == found
+            words = F.pad(word_seats, (0, 1), value=-1)[at]
+            parts = F.pad(part_seats, (0, 1), value=-1)[at]
+            missing = (~matched | (parts < 0)).nonzero()[:, 0]
+            if len(missing):
+                incoming = found[missing]
+                longest = max(table.longest, int(table.length[incoming].amax()))
+                spelled, lengths = table.spell(incoming, longest=longest)
+                new_words, new_parts = [], []
+                for spelling, n in zip(spelled.tolist(), lengths.tolist(), strict=True):
+                    raw = bytes(spelling[:n])
+                    native = identity.admit(raw)
+                    dur_row = None
+                    if model is not None and getattr(model, 'wholeSpace', None) is not None:
+                        owner = model._concept_owner()
+                        owner.interpret._sync_identity(identity)
+                        dur_row = identity.basic.reserve(native, model.wholeSpace.property_rows_for_bytes(raw))
+                    retired_row = identity.basic.retire_ephemeral_run(raw)
+                    if retired_row is not None and owners:
+                        with torch.no_grad():
+                            for oz_owner in owners:
+                                oz = _oz_module(oz_owner)
+                                if oz is None:
+                                    continue
+                                ret_cols = _cols_for(oz_owner, oz, retired_row)
+                                dur_cols = _cols_for(oz_owner, oz, dur_row) if dur_row is not None else ()
+                                for param in (oz.candidate_weight, getattr(oz, 'candidate_against', None)):
+                                    if param is None:
+                                        continue
+                                    if dur_row is not None and len(ret_cols) == len(dur_cols):
+                                        for ret_c, dur_c in zip(ret_cols, dur_cols):
+                                            param[:, dur_c].copy_(param[:, ret_c])
+                                    for ret_c in ret_cols:
+                                        param[:, ret_c].zero_()
+                                        _clear_opt_col(param, ret_c)
+                    promoted_updates[raw] = (dur_row, retired_row)
+                    new_words.append(identity.word_rows[raw])
+                    new_parts.append(identity.atoms[('part', text_of(raw))])
+                words.index_copy_(0, missing, words.new_tensor(new_words))
+                parts.index_copy_(0, missing, parts.new_tensor(new_parts))
+            self.form_word_rows.index_copy_(0, found, words)
+            self.form_part_rows.index_copy_(0, found, parts)
+        # First-sight unseen multi-byte runs wait until end of brick without
+        # touching durable word_rows / form_links / form_hits / form_rows.
+        whole_space = None if model is None else getattr(model, 'wholeSpace', None)
+        ephemeral_new = {}
+        for raw in tuple(counts):
+            if len(raw) < 2 or raw in identity.word_rows or raw in identity.basic.form_rows:
+                continue
+            byte_atoms = [identity.atoms.get(('part', text_of(bytes([b])))) for b in raw]
+            if any(atom_row is None for atom_row in byte_atoms):
+                continue
+            wholes = whole_space.property_rows_for_bytes(raw) if whole_space is not None else ()
+            prev_key = identity.basic.index.get(
+                (tuple(map(int, byte_atoms)), tuple(dict.fromkeys(map(int, wholes))))
+            )
+            is_new = raw not in identity.basic._ephemeral_runs
+            will_recycle = is_new and (
+                bool(identity.basic._free_ephemeral_rows)
+                or len(identity.basic._ephemeral_runs) >= identity.basic._ephemeral_cap
+            )
+            row = identity.basic.reserve_ephemeral_run(raw, byte_atoms, wholes)
+            if is_new and row is not None:
+                ephemeral_new[raw] = int(row)
+                if prev_key is None and will_recycle and owners:
+                    with torch.no_grad():
+                        for oz_owner in owners:
+                            oz = _oz_module(oz_owner)
+                            if oz is None:
+                                continue
+                            scale = oz._candidate_init_scale()
+                            for param in (oz.candidate_weight, getattr(oz, 'candidate_against', None)):
+                                if param is None:
+                                    continue
+                                for c in _cols_for(oz_owner, oz, int(row)):
+                                    param[:, c].normal_().abs_().mul_(scale)
+                                    _clear_opt_col(param, c)
+        if last_tensor is not None and model is not None and (promoted_updates or ephemeral_new):
+            batch, W, _width, slab = last_tensor
+            entries = slab.tolist()
+            seen_by_stream = [set() for _ in range(batch)]
+            for b_idx in range(batch):
+                if b_idx in cleared_streams:
+                    continue
+                for n, *unit in entries[b_idx * W:(b_idx + 1) * W]:
+                    if n > 1:
+                        seen_by_stream[b_idx].add(bytes(unit[:n]))
+            if any(seen_by_stream):
+                spaces = getattr(model, 'conceptualSpaces', None) or (
+                    (model._concept_owner(),) if hasattr(model, '_concept_owner') else ())
+                seen_ids = set()
+                for owner in spaces:
+                    if owner is None or id(owner) in seen_ids:
+                        continue
+                    seen_ids.add(id(owner))
+                    for b_idx, raws in enumerate(seen_by_stream):
+                        if not raws:
+                            continue
+                        rows_to_add, rows_to_clear = [], []
+                        for raw in raws:
+                            if raw in promoted_updates:
+                                dur_row, retired_row = promoted_updates[raw]
+                                if dur_row is not None:
+                                    rows_to_add.append(int(dur_row))
+                                if retired_row is not None:
+                                    rows_to_clear.append(int(retired_row))
+                            elif raw in ephemeral_new:
+                                rows_to_add.append(ephemeral_new[raw])
+                        if not rows_to_add and not rows_to_clear:
+                            continue
+                        p_state = owner._delay_state('percept') if hasattr(owner, '_delay_state') else None
+                        if p_state is not None:
+                            p_cur = p_state[0]
+                            if b_idx < p_cur.shape[1] and bool(p_cur[:, b_idx].ne(0).any()):
+                                p_pair = owner._percept_delay_buf('_percept_pair_current')
+                                with torch.no_grad():
+                                    for r in rows_to_clear:
+                                        p_cur[r, b_idx].zero_()
+                                        if p_pair is not None and b_idx < p_pair.shape[1]:
+                                            p_pair[r, b_idx].zero_()
+                                    for r in rows_to_add:
+                                        p_cur[r, b_idx, 0] = 1.0
+                                        p_cur[r, b_idx, 1] = 0.0
+                                        if p_pair is not None and b_idx < p_pair.shape[1]:
+                                            p_pair[r, b_idx, 0] = 1.0
+                                            p_pair[r, b_idx, 1] = 0.0
+                        c_state = owner._delay_state('concept') if hasattr(owner, '_delay_state') else None
+                        oz = owner.__dict__.get('_modules', {}).get('order_zero')
+                        if c_state is not None and oz is not None and (rows_to_add or rows_to_clear):
+                            c_cur = c_state[0]
+                            if b_idx < c_cur.shape[1] and bool(c_cur[:, b_idx].ne(0).any()):
+                                n_out = min(int(oz.nOutput), int(c_cur.shape[0]))
+                                with torch.no_grad():
+                                    if p_state is not None and b_idx < p_state[0].shape[1] and bool(p_state[0][:, b_idx].ne(0).any()):
+                                        n_basic = len(owner.basic_percepts.index)
+                                        rebuilt = owner.order_zero_field(
+                                            p_state[0][:n_basic, b_idx:b_idx + 1].unsqueeze(2),
+                                            range(n_basic), range(n_out))[:, 0, 0]
+                                        c_cur[:n_out, b_idx].copy_(rebuilt.to(c_cur))
+                                        for buf_name in ('_concept_delay_opening', '_concept_delay_post'):
+                                            buf = getattr(owner, buf_name, None)
+                                            if buf is not None and b_idx < buf.shape[1] and bool(buf[:, b_idx].ne(0).any()):
+                                                buf[:n_out, b_idx].copy_(rebuilt.to(buf))
+                                    elif rows_to_add:
+                                        unit = c_cur.new_ones((len(rows_to_add), 1, 1))
+                                        unit_lanes = torch.stack((unit, torch.zeros_like(unit)), dim=-1)
+                                        proj = owner.order_zero_field(
+                                            unit_lanes, rows_to_add, range(n_out))[:, 0, 0]
+                                        c_cur[:n_out, b_idx].add_(proj.to(c_cur)).clamp_(0., 1.)
+                                        for buf_name in ('_concept_delay_opening', '_concept_delay_post'):
+                                            buf = getattr(owner, buf_name, None)
+                                            if buf is not None and b_idx < buf.shape[1] and bool(buf[:, b_idx].ne(0).any()):
+                                                buf[:n_out, b_idx].add_(proj.to(buf)).clamp_(0., 1.)
 
     def seat_bytes(self, surfaces):
         """Give each byte of the delivered surfaces its store rows, at the host boundary before the sentence.
@@ -11400,6 +11618,11 @@ class PartSpace(Space):
         form_rows = table.read(unit_bytes, lengths, admit=False, longest=top).reshape(batch, W)
         if admit:
             ps.observe_forms(lengths, unit_bytes)
+            if not torch.compiler.is_compiling():
+                self._last_brick_unit_tensor = (
+                    batch, W, width,
+                    torch.cat((lengths[:, None], unit_bytes), 1).detach(),
+                )
         self.subspace.whereEncoding.p = 0
         self.subspace.set_event(word_event)
         if getattr(self, "_mereology_raise", False):
@@ -11754,6 +11977,15 @@ class PartSpace(Space):
         sub = getattr(self, 'subspace', None)
         if sub is not None and getattr(sub, 'event', None) is not None:
             sub.event.setW(None)
+        if batch is None:
+            self._last_brick_unit_tensor = None
+            self._cleared_brick_streams = None
+        elif self.__dict__.get('_last_brick_unit_tensor') is not None:
+            cleared = self.__dict__.get('_cleared_brick_streams')
+            if cleared is None:
+                cleared = set()
+                self._cleared_brick_streams = cleared
+            cleared.add(int(batch))
 
     def _make_perceptual_codebook_learnable(self):
         """Phase 1A.1 scoping hook.
@@ -15130,6 +15362,12 @@ class ConceptualSpace(Space):
         sigma.enable_stated()
         if not sigma.negation.scale:
             sigma.enable_four_route()
+        if self.proprioceptive_rows and hasattr(sigma, 'candidate_weight'):
+            first_proprio = self.proprioceptive_input(0)
+            with torch.no_grad():
+                sigma.candidate_weight[:, first_proprio:].zero_()
+                if getattr(sigma, 'candidate_against', None) is not None:
+                    sigma.candidate_against[:, first_proprio:].zero_()
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.
@@ -17027,6 +17265,19 @@ class ConceptualSpace(Space):
             self.keep_concept_activations(field, inventory)
             with torch.no_grad():
                 self._concept_delay_opening.copy_(self._concept_delay_current)
+                oz = self.__dict__.get('_modules', {}).get('order_zero')
+                if field.shape[2] > 1 and reading is not None and oz is not None:
+                    B_cur = int(field.shape[1])
+                    n_out = min(int(oz.nOutput), int(self._concept_delay_opening.shape[0]))
+                    if n_out > 0 and B_cur <= int(self._concept_delay_opening.shape[1]):
+                        pooled_percepts = reading.values.detach().amax(2, keepdim=True)
+                        inputs = (reading.row_tensor if getattr(reading, 'row_tensor', None) is not None
+                                  else pooled_percepts.new_tensor([k[1] for k in reading.keys], dtype=torch.long))
+                        if inputs.numel():
+                            rows_oz = torch.arange(n_out, device=pooled_percepts.device)
+                            pooled_oz = self.order_zero_field(pooled_percepts, inputs, rows_oz)[:, :, 0]
+                            self._concept_delay_opening[:n_out, :B_cur].copy_(
+                                pooled_oz.to(self._concept_delay_opening))
         return field
 
     def _publish_levels(self, acts, selected):
@@ -20903,6 +21154,25 @@ class WholeSpace(Space):
             rec["units"] += sum(counts.values())
             for surface, count in counts.items():
                 rec["surfaces"][surface] = rec["surfaces"].get(surface, 0) + count
+        window_cap = max(int(getattr(self, "boundary_update_every", 32) or 32), 32)
+        distinct = self.__dict__.setdefault("_boundary_distinct", {})
+        for b in range(len(vals)):
+            row_key = bytes(v for v in vals[b] if v != 0)
+            if not row_key:
+                continue
+            row_entry = {}
+            for key, spans in candidates:
+                row_counts = {}
+                for a0, z0 in spans[b]:
+                    if z0 > a0:
+                        sk = bytes(vals[b][a0:z0])
+                        row_counts[sk] = row_counts.get(sk, 0) + 1
+                row_entry[key] = (row_counts, sum(row_counts.values()))
+            if row_key in distinct:
+                distinct.pop(row_key)
+            distinct[row_key] = row_entry
+            while len(distinct) > window_cap:
+                distinct.pop(next(iter(distinct)))
 
     def _update_boundary_predicates(self):
         """Score update of the boundary weights (contract 3): a tiling's
@@ -20922,7 +21192,25 @@ class WholeSpace(Space):
         every = int(getattr(self, "boundary_update_every", 32) or 32)
         if base_rec is None or base_rec["presentations"] < every:
             return
-        self.__dict__.pop("_boundary_evidence", None)
+        distinct = self.__dict__.get("_boundary_distinct")
+        if distinct:
+            self.__dict__.pop("_boundary_evidence", None)
+            all_keys = set()
+            for row_d in distinct.values():
+                all_keys.update(row_d.keys())
+            score_tab = {}
+            for key in all_keys:
+                surfs = {}
+                units = 0
+                for row_d in distinct.values():
+                    row_counts, row_units = row_d.get(key, row_d[("current",)])
+                    units += row_units
+                    for sk, cnt in row_counts.items():
+                        surfs[sk] = surfs.get(sk, 0) + cnt
+                score_tab[key] = dict(surfaces=surfs, units=units)
+        else:
+            self.__dict__.pop("_boundary_evidence", None)
+            score_tab = tab
         least = int(self.boundary_recurrence)
         def score(rec):
             read = sum(len(sk) * c for sk, c in rec["surfaces"].items())
@@ -20937,13 +21225,13 @@ class WholeSpace(Space):
             address_bits = (read - 1).bit_length()
             savings = 8 * reused - address_bits * rec["units"]
             return savings, reused / float(read)
-        base = tab.get(("current",))
+        base = score_tab.get(("current",))
         baseline = score(base) if base else None
         if baseline is None:
             return
         w = self.atom_level
         scored = []
-        for key, rec in tab.items():
+        for key, rec in score_tab.items():
             if key == ("current",):
                 continue
             if rec["units"] == base["units"]:
@@ -20961,11 +21249,19 @@ class WholeSpace(Space):
             return
         # Every candidate at the best score moves toward on; a tie is not broken.
         best = max(sc for sc, _ in scored)
+        before_on = (w.detach().sigmoid() > 0.5).clone()
         with torch.no_grad():
             for sc, (_move, c) in scored:
                 if sc == best or sc < 0:
                     w[int(c)] += rate * sc
             w.clamp_(-8.0, 8.0)
+        after_on = w.detach().sigmoid() > 0.5
+        if not torch.equal(before_on, after_on):
+            self._predicate_masks()
+            self.__dict__.pop("_boundary_distinct", None)
+            ps = getattr(getattr(self, "_model", None), "perceptualSpace", None)
+            if ps is not None and callable(getattr(ps, "retire_delimiter_ephemerals", None)):
+                ps.retire_delimiter_ephemerals(whole_space=self)
 
 
     def _build_member_cut(self):

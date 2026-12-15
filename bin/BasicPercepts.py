@@ -813,6 +813,12 @@ class BasicPercepts(nn.Module):
         # The run of characters of each row that spells no stored form and
         # whose parts are in order (:meth:`_run_of`).
         self.runs = {}
+        # Bounded FIFO ring of first-sight unseen multi-byte runs created at end of brick,
+        # kept separate from durable identity.word_rows / form_links / basic.form_rows.
+        self._ephemeral_runs = {}
+        self._ephemeral_cap = min(256, max(32, self.capacity // 8))
+        self._retired_ephemeral_rows = set()
+        self._free_ephemeral_rows = []
         # A place's row: its kept where wires, on their two lanes
         # (:mod:`Places`); the cones met at each band.
         self.place_rows = PlaceRows(self.capacity)
@@ -1864,8 +1870,10 @@ class BasicPercepts(nn.Module):
                 continue
             p, w = members
             if (row in self.place_rows or row in self.runs or row in self.conjunctions
+                    or row in self._retired_ephemeral_rows
                     or min((*p, *w), default=0) < -self.identity_width):
-                codes[n] = self.code(row)
+                codes[n] = (self.value_codes.new_zeros(self.width)
+                            if row in self._retired_ephemeral_rows else self.code(row))
             else:
                 ordinary.append(n)
                 parts.append(p)
@@ -1917,12 +1925,12 @@ class BasicPercepts(nn.Module):
     def forms(self):
         return {row: self.form_of(row) for row in self._form_roots}
 
-    def _run_of(self, row):
+    def _run_of(self, row, *, admit_part=True):
         """A row of two or more parts in order that spells no stored form:
         the run of their characters is a part of its own in the part map
-        (``WordIdentity.admit_part``), carried by every stored form and every
-        occurrence that holds that run, so that the order of the parts is
-        kept in the code."""
+        (``WordIdentity.admit_part``) unless ephemeral, carried by every
+        stored form and every occurrence that holds that run, so that the
+        order of the parts is kept in the code."""
         identity = self._identity()
         parts = self.occurrences[row][0]
         if identity is None or len(parts) < 2 or min(parts) < -self.identity_width:
@@ -1938,9 +1946,102 @@ class BasicPercepts(nn.Module):
         from WordIdentity import base_atoms
         for atom in base_atoms(run):
             identity._atom(atom)
-        if text_of(run) not in identity.added:
+        if admit_part and text_of(run) not in identity.added:
             identity.admit_part(run)
         return run
+
+    @torch.no_grad()
+    def reserve_ephemeral_run(self, raw, part_ids, whole_ids):
+        """Represent an unseen multi-byte form until promotion or FIFO eviction."""
+        raw = bytes(raw)
+        if len(raw) < 2:
+            raise ValueError('ephemeral run requires at least two bytes')
+        if raw in self.form_rows:
+            self.retire_ephemeral_run(raw)
+            return self.form_rows[raw][0]
+        if raw in self._ephemeral_runs:
+            row = self._ephemeral_runs.pop(raw)
+            self._ephemeral_runs[raw] = row
+            return row
+        parts = tuple(map(int, part_ids))
+        wholes = tuple(dict.fromkeys(map(int, whole_ids)))
+        if not parts:
+            raise ValueError('a basic percept needs identity parts')
+        key = (parts, wholes)
+        existing = self.index.get(key)
+        if existing is not None:
+            return existing
+        row = None
+        if self._free_ephemeral_rows:
+            row = self._free_ephemeral_rows.pop(0)
+            self._retired_ephemeral_rows.discard(row)
+        elif len(self._ephemeral_runs) >= self._ephemeral_cap:
+            old_raw = next(iter(self._ephemeral_runs))
+            row = self._ephemeral_runs.pop(old_raw)
+        if row is not None:
+            old_key = self._keys.get(row)
+            if old_key is not None and self.index.get(old_key) == row:
+                del self.index[old_key]
+            self.index.pop(('retired', row), None)
+            self.runs.pop(row, None)
+            self._form_roots.pop(row, None)
+            self.index[key] = row
+            self._keys[row] = key
+            self.occurrences[row] = parts, wholes
+            self._form_roots[row] = None
+            self._run_of(row, admit_part=False)
+            if self.full:
+                if hasattr(self.whole, 'refresh_changed_property_codes'):
+                    self.whole.refresh_changed_property_codes()
+                self.entries.begin('what_entries', row, self.code(row).detach().clamp(0., 1.))
+            self._ephemeral_runs[raw] = row
+            self.revision += 1
+            self._pi_stamp = None
+            self._refresh_pi()
+            return row
+        if len(self.index) >= self.capacity:
+            return None
+        row = len(self.index)
+        self.index[key] = row
+        self._keys[row] = key
+        self.occurrences[row] = parts, wholes
+        self._form_roots[row] = None
+        self._run_of(row, admit_part=False)
+        if self.pi.append(self.member_keys(row)) != row:
+            raise RuntimeError('the first Pi disagrees with the basic percept rows')
+        if self.value_pi.append(self.value_keys(row)) != row:
+            raise RuntimeError('the Pi of the value space disagrees with the basic percept rows')
+        if self.full:
+            if hasattr(self.whole, 'refresh_changed_property_codes'):
+                self.whole.refresh_changed_property_codes()
+            self.entries.begin('what_entries', row, self.code(row).detach().clamp(0., 1.))
+        self._ephemeral_runs[raw] = row
+        self.revision += 1
+        return row
+
+    @torch.no_grad()
+    def retire_ephemeral_run(self, raw):
+        """Retire an ephemeral run slot after durable promotion so it can be recycled."""
+        raw = bytes(raw)
+        row = self._ephemeral_runs.pop(raw, None)
+        if row is None:
+            return None
+        self.runs.pop(row, None)
+        old_key = self._keys.get(row)
+        if old_key is not None and self.index.get(old_key) == row:
+            del self.index[old_key]
+        # Keep len(self.index) equal to the monotonic row count while freeing key.
+        self.index[('retired', row)] = row
+        self._keys[row] = ('retired', row)
+        self._retired_ephemeral_rows.add(row)
+        if row not in self._free_ephemeral_rows:
+            self._free_ephemeral_rows.append(row)
+        if self.full and self.entries.what_entries is not None:
+            self.entries.begin('what_entries', row, torch.zeros_like(self.entries.what_entries[row].detach()))
+        self.revision += 1
+        self._pi_stamp = None
+        self._refresh_pi()
+        return row
 
     def _extend(self, row, parts):
         """A row of a form takes the parts its form has gained, after its
@@ -2085,7 +2186,7 @@ class BasicPercepts(nn.Module):
                 begun = self.entries.what_begun
                 entries = self.entries.what_entries
                 for row in range(len(self.index)):
-                    if row in self.place_rows or row in self.conjunctions:
+                    if row in self.place_rows or row in self.conjunctions or row in self._retired_ephemeral_rows:
                         continue
                     new_code = self.code(row).detach().clamp(0., 1.).to(begun)
                     old_begun = begun[row]
@@ -2104,6 +2205,8 @@ class BasicPercepts(nn.Module):
     def code(self, row):
         if not 0 <= int(row) < len(self.index):
             raise ValueError('unavailable basic percept reference')
+        if int(row) in getattr(self, '_retired_ephemeral_rows', ()):
+            return self.value_codes.new_zeros(self.width)
         if int(row) in self.place_rows:
             # A place has no part and no whole: it is read on the where wires.
             return self.value_codes.new_zeros(self.width)
@@ -2196,6 +2299,8 @@ class BasicPercepts(nn.Module):
     def member_keys(self, row):
         """The keys of a basic percept's members in the percept tower: its
         run of parts and each of its wholes. A value percept has none."""
+        if int(row) in self._retired_ephemeral_rows:
+            return []
         if int(row) in self.conjunctions:
             # Place conjunctions under ``basicFullMatrices`` use ``read_where``;
             # content conjunctions always combine member activations via Pi.
@@ -2237,7 +2342,7 @@ class BasicPercepts(nn.Module):
         """
         edges = []
         for index, row in enumerate(rows):
-            if row not in self.conjunctions and row not in self.place_rows:
+            if row not in self.conjunctions and row not in self.place_rows and row not in self._retired_ephemeral_rows:
                 members = identity._row_atoms(self.occurrences[row][0])
                 if members:
                     edges.extend((index, identity.atoms[member]) for member in members)
@@ -2411,8 +2516,9 @@ class BasicPercepts(nn.Module):
         from FieldReverse import index_spellings
         # In the order of ``rows``: a form's rank orders the spans read.
         nominated = tuple(dict.fromkeys(
-            form for form in (self.form_of(row) for row in rows
-                              if row not in self.place_rows and row not in self.conjunctions)
+            form for form in ((self.form_of(row) or self.runs.get(row)) for row in rows
+                              if row not in self.place_rows and row not in self.conjunctions
+                              and row not in self._retired_ephemeral_rows)
             if form is not None and len(form) > 1))
         words = () if identity is None else identity.words
         # Learned multibyte parts may overlap and can be present at several
@@ -3252,6 +3358,10 @@ class BasicPercepts(nn.Module):
                                 observations=tuple(self._observations.items()),
                                 conjunctions=tuple(self.conjunctions.items()),
                                 things=tuple(self.things.items()),
+                                runs=tuple(self.runs.items()),
+                                ephemeral_runs=tuple(self._ephemeral_runs.items()),
+                                retired_ephemeral=tuple(sorted(self._retired_ephemeral_rows)),
+                                free_ephemeral=tuple(self._free_ephemeral_rows),
                                 forms=tuple((row, raw) for row, raw in self.forms.items() if raw is not None),
                                 place_rows=tuple((row, (plus.tolist(), minus.tolist()))
                                                  for row, (plus, minus) in self.place_rows.items())))
@@ -3273,6 +3383,11 @@ class BasicPercepts(nn.Module):
         self.things = {}
         self._form_roots, self.form_rows, self._keys = {}, {}, {}
         self.runs = {}
+        self._ephemeral_runs = dict((bytes(raw), int(row)) for raw, row in state.get('ephemeral_runs', ()))
+        self._retired_ephemeral_rows = set(map(int, state.get('retired_ephemeral', ())))
+        self._free_ephemeral_rows = list(map(int, state.get('free_ephemeral', ())))
+        saved_runs = dict((int(row), bytes(raw)) for row, raw in state.get('runs', ()))
+        ephemeral_rows = set(self._ephemeral_runs.values())
         for row, raw in state.get('forms', ()):
             self._form_roots[int(row)] = bytes(raw)
             self.form_rows.setdefault(bytes(raw), []).append(int(row))
@@ -3299,6 +3414,29 @@ class BasicPercepts(nn.Module):
             if row in place_rows:
                 plus, minus = place_rows[row]
                 self.reserve_place(plus, minus)
+                continue
+            if row in self._retired_ephemeral_rows:
+                tombstone = ('retired', row)
+                self.index[tombstone] = row
+                self._keys[row] = tombstone
+                self.occurrences[row] = tuple(map(int, parts)), tuple(map(int, wholes))
+                self._form_roots[row] = None
+                self.pi.append([])
+                self.value_pi.append([])
+                continue
+            if row in ephemeral_rows:
+                parts_t, wholes_t = tuple(map(int, parts)), tuple(map(int, wholes))
+                key = (parts_t, wholes_t)
+                self.index[key] = row
+                self._keys[row] = key
+                self.occurrences[row] = parts_t, wholes_t
+                self._form_roots[row] = None
+                if row in saved_runs:
+                    self.runs[row] = saved_runs[row]
+                self._run_of(row, admit_part=False)
+                self.pi.append(self.member_keys(row))
+                self.value_pi.append(self.value_keys(row))
+                self.revision += 1
                 continue
             self.reserve(parts, wholes, members=conjunctions.get(row), thing=things.get(row))
         with torch.no_grad():

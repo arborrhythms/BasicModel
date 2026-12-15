@@ -118,8 +118,12 @@ class MotorNetwork(nn.Module):
         self.selection = nn.Parameter(torch.zeros(self.rows, 2))
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
+        # Temporal contrast across opening/delayed frames on unit-normalized coordinates.
+        self.pressure = nn.Parameter(torch.zeros(32, self.query_width))
         self.previous_gain = nn.Parameter(torch.zeros(self.query_width))
         self.current_gain = nn.Parameter(torch.zeros(self.query_width))
+        self.previous_band = nn.Parameter(torch.zeros(32, self.query_width))
+        self.current_band = nn.Parameter(torch.zeros(32, self.query_width))
         self.where_scale = nn.Parameter(torch.zeros(WHERE_WIRES))
         self.where_bias = nn.Parameter(torch.zeros(WHERE_WIRES))
         self.to(device=device, dtype=dtype)
@@ -212,19 +216,46 @@ class MotorNetwork(nn.Module):
         evidence = sym_base[:, :V].to(logits)
         previous = getattr(cognitive_state, 'previous', None)
         drive = F.normalize(q, dim=-1) * math.sqrt(self.query_width)
-        strength = torch.tanh(F.linear(drive, self.previous_gain[None])).to(logits)
+        has_prior = None
+        profile = None
+        if previous is not None:
+            prior = previous[:, :V].to(logits)
+            has_prior = prior.ne(0).any(-1).any(-1, keepdim=True)
+            contrast_width = min(V, len(native_unit)) if (native_unit is not None and len(native_unit) > 0) else V
+            opened = getattr(cognitive_state, 'opened', None)
+            if opened is not None:
+                opened_c = opened[:, :contrast_width].to(logits)
+                has_opened = opened_c.ne(0).any(-1, keepdim=True).any(-2, keepdim=True)
+                now_c = torch.where(has_opened, opened_c, sym_base[:, :contrast_width].to(logits))
+            else:
+                now_c = sym_base[:, :contrast_width].to(logits)
+            prev_c = previous[:, :contrast_width].to(logits)
+            denom = torch.maximum(
+                now_c.flatten(1).norm(dim=-1, keepdim=True),
+                prev_c.flatten(1).norm(dim=-1, keepdim=True),
+            ).clamp_min(1e-8)
+            change = (now_c - prev_c).flatten(1).norm(dim=-1, keepdim=True) / denom
+            bands = torch.arange(self.pressure.shape[0], device=q.device, dtype=q.dtype)
+            location = (change * (0.5 * (len(bands) - 1))).clamp_max(len(bands) - 1)
+            profile = (1 - (location - bands).abs()).clamp_min(0)
+        prev_logit = F.linear(drive, self.previous_gain[None])
+        if profile is not None:
+            prev_logit = prev_logit + (profile * F.linear(drive, self.previous_band)).sum(-1, keepdim=True)
+        strength = torch.tanh(prev_logit).to(logits)
         previous_gain = torch.where(strength >= 0, strength, -strength)
         if previous is not None:
             # A vivid current observation can obscure a faint retained one.
             # The same cognitive state controls the two sources independently.
             # A source gain measures strength, never a sign change of a
-            # two-lane symbol. A negative first update used to send every
-            # retained-only row below the clamp and destroy its gradient.
-            # Choose the right derivative of magnitude at the silent start.
-            prior = previous[:, :V].to(logits)
-            shift = torch.tanh(F.linear(drive, self.current_gain[None])).to(logits)
-            current_gain = 1 + shift * prior.ne(0).any(-1).any(-1, keepdim=True)
-            evidence = current_gain[..., None] * evidence + previous_gain[..., None] * prior
+            # two-lane symbol. Combine clamped sources smoothly via probabilistic
+            # union so a large current signal does not hit a hard clamp wall.
+            cur_logit = (F.linear(drive, self.current_gain[None])
+                         + (profile * F.linear(drive, self.current_band)).sum(-1, keepdim=True))
+            shift = torch.tanh(cur_logit).to(logits)
+            current_gain = 1 + shift * has_prior
+            cur_ev = (current_gain[..., None] * evidence.clamp(0.0, 1.0)).clamp_max(1.0)
+            prev_ev = (previous_gain[..., None] * prior.clamp(0.0, 1.0)).clamp_max(1.0)
+            evidence = cur_ev + prev_ev - cur_ev * prev_ev
         sym_for, sym_against = evidence.clamp(0.0, 1.0).unbind(-1)
         selected = torch.stack((sym_for * select_w, sym_against * select_w), dim=-1)
         proposed = torch.stack((emit_w, torch.zeros_like(emit_w)), dim=-1)
@@ -264,6 +295,16 @@ class MotorNetwork(nn.Module):
             offset = offset.to(grid_fallback) * pitch
         stroke_where = grid_fallback + offset
         pressure = q.new_ones(B, 1)
+        if profile is not None:
+            adjustment = 1.5 * torch.tanh((profile * F.linear(drive, self.pressure)).sum(-1, keepdim=True))
+            raw_pressure = 1 + adjustment
+            # Keep a tiny 1e-4 floor during training so spelling_scores preserves the
+            # stroke's word direction (avoiding the uniform-1/P sign-flip trap at exact 0),
+            # while emitting exact 0.0 silence at eval when raw_pressure <= 0.
+            floor = 1e-4 if self.training else 0.0
+            clamped = raw_pressure.clamp_min(floor)
+            leaky = clamped + 0.05 * ((raw_pressure - clamped) - (raw_pressure - clamped).detach())
+            pressure = torch.where(has_prior, leaky, pressure)
         if return_pressure:
             return motor_concepts, stroke_where, pressure
         return motor_concepts, stroke_where

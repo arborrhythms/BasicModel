@@ -166,6 +166,16 @@ def cgls_solve_free(matvec, rmatvec, b: torch.Tensor, *,
     return x
 
 
+def _safe_l2_scale(v: torch.Tensor, threshold: float):
+    """Return ``(has_nonzero, safe_scale)`` for L2 normalization without squaring overflow."""
+    v_max = v.abs().amax(dim=-1, keepdim=True)
+    has_v = v_max > threshold
+    safe_m = torch.where(has_v, v_max, torch.ones_like(v_max))
+    v_unit = torch.where(has_v, v / safe_m, torch.zeros_like(v))
+    v_norm = safe_m * (v_unit * v_unit).sum(dim=-1, keepdim=True).sqrt()
+    return has_v, torch.where(has_v, v_norm, torch.ones_like(v_norm))
+
+
 def _cgls_linear_no_grad(W: torch.Tensor, b: torch.Tensor, *,
                          steps: int, damping: float, x_mask=None) -> torch.Tensor:
     """Solve ``(W^T W + damping I) x = W^T b`` in forward without autograd tracking."""
@@ -174,9 +184,7 @@ def _cgls_linear_no_grad(W: torch.Tensor, b: torch.Tensor, *,
     s0 = F.linear(b, W.T)
     if x_mask is not None:
         s0 = torch.where(x_mask, s0, torch.zeros_like(s0))
-    s_norm = (s0 * s0).sum(dim=-1, keepdim=True).sqrt()
-    has_rhs = s_norm > rhs_eps
-    safe_scale = torch.where(has_rhs, s_norm, torch.ones_like(s_norm))
+    has_rhs, safe_scale = _safe_l2_scale(s0, rhs_eps)
     r = torch.where(has_rhs, b / safe_scale, torch.zeros_like(b))
     s = torch.where(has_rhs, s0 / safe_scale, torch.zeros_like(s0))
     x = torch.zeros_like(s)
@@ -219,9 +227,7 @@ def _cg_spd_linear_no_grad(W: torch.Tensor, g: torch.Tensor, *,
     rhs_eps = 1e-30 if g.dtype == torch.float64 else 1e-15
     if x_mask is not None:
         g = torch.where(x_mask, g, torch.zeros_like(g))
-    g_norm = (g * g).sum(dim=-1, keepdim=True).sqrt()
-    has_g = g_norm > rhs_eps
-    safe_scale = torch.where(has_g, g_norm, torch.ones_like(g_norm))
+    has_g, safe_scale = _safe_l2_scale(g, rhs_eps)
     r = torch.where(has_g, g / safe_scale, torch.zeros_like(g))
     v = torch.zeros_like(r)
     p = r
@@ -1596,7 +1602,11 @@ class SparseSigma4(SelectedSigma):
         if piles:
             w_pos, w_neg = self._full_weights_lanes(inputs)
             w_pos, w_neg = w_pos.to(values), w_neg.to(values)
-            dense = project(values, w_pos) + project(values.flip(-1), w_neg)
+            if filtered_presence:
+                dense = torch.stack((project(values[..., 0], w_pos),
+                                     project(values[..., 1], w_neg)), dim=-1)
+            else:
+                dense = project(values, w_pos) + project(values.flip(-1), w_neg)
         else:
             w = self._full_weights(inputs).to(values)
             x = values[..., 0] - values[..., 1] if reduce_lanes else values
@@ -1667,7 +1677,9 @@ class SparseSigma4(SelectedSigma):
                 dense = (dense - contrib).clamp_min(0.)
             projected = (F.linear(dense.movedim(0, -1), w_pos.T)
                          + F.linear(dense.flip(-1).movedim(0, -1), w_neg.T)).movedim(-1, 0)
-            col_norm = (w_pos.sum(0) + w_neg.sum(0)).clamp_min(1.0)
+            norm_floor = 2.0 ** -44 if projected.dtype != torch.float16 else 2.0 ** -6
+            col_mass = w_pos.sum(0) + w_neg.sum(0)
+            col_norm = torch.where(col_mass > norm_floor, col_mass, 1.0)
             projected = projected / col_norm.reshape(-1, *([1] * (projected.ndim - 1)))
             out = out + projected.to(out)
         return out
