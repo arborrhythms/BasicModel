@@ -73,7 +73,7 @@ def _at_concepts(owner, request):
     return own[:, :, None]
 
 
-def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None):
+def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -102,16 +102,23 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             hasattr(layer, 'full_start') for layer in store.orders):
         return (values, torch.zeros_like(values)) if return_delayed else values
     V, B = values.shape[:2]
+    queries = int(queries)
+    if queries < 1 or B % queries != 0:
+        raise ValueError('queries must divide the stream batch width')
+    B_stream = B // queries
     device = values.device
     N = store.nOutput
     if geometry is None and V != N:
         raise ValueError('the way down reads every concept row of the store')
     has_delayed = True if store.__dict__.get('_delayed_columns') else False
+    if previous is not None and queries > 1 and previous.shape[1] == B_stream:
+        previous = previous.repeat(1, queries, 1)
     delayed_holder = [previous]
 
     def _get_delayed():
         if delayed_holder[0] is None and has_delayed:
-            delayed_holder[0] = owner.delayed_concepts(index_range(N, device=device), B, device)
+            delayed = owner.delayed_concepts(index_range(N, device=device), B_stream, device)
+            delayed_holder[0] = delayed.repeat(1, queries, 1) if queries > 1 else delayed
         return delayed_holder[0]
 
     def read_rows(ids, room):
@@ -139,9 +146,9 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     bands = support = None
     if has_field_pi:
         pf = getattr(owner, '_percept_field', None)
-        expected_span = (*values.shape[1:3], 2)
+        expected_span = (B_stream, values.shape[2], 2)
         if (pf is not None and getattr(pf, 'values', None) is not None
-                and pf.values.shape[1:3] == values.shape[1:3]
+                and pf.values.shape[1:3] == (B_stream, values.shape[2])
                 and getattr(pf, 'where', None) is not None
                 and getattr(pf, 'when', None) is not None
                 and pf.where.shape == expected_span
@@ -149,6 +156,12 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             from ConceptEvidence import placement, coincidence
             bands = placement(owner, pf, values)
             support = coincidence(pf.when)
+            if queries > 1:
+                if bands is not None:
+                    native, loc = bands
+                    bands = (None if native is None else native.repeat(queries, 1, 1),
+                             loc.repeat(queries, 1, 1))
+                support = support.repeat(queries, 1, 1)
     for order, sigma in reversed(list(zip(store._order_of_sigma, store.orders))):
         full = hasattr(sigma, 'full_start')
         if not compiling and not sigma.nnz and not full:

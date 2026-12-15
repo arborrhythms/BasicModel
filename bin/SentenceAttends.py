@@ -504,10 +504,11 @@ class LookInputs(NamedTuple):
     observations: torch.Tensor | None
     history: STMAttendHistory
     has_own: bool = False
+    opening_before: torch.Tensor | None = None
 
     @classmethod
     def of(cls, own, memory, observed, current, where, observations, previous, history,
-           *, opened=None):
+           *, opened=None, opening_before=None):
         """The inputs from their parts: the occurrences' own activity
         ``own`` ``[B, O]`` (``None`` on a path with no bank), the trace
         ``memory``, the ``observed`` and ``previous`` fields and the
@@ -516,7 +517,8 @@ class LookInputs(NamedTuple):
         state = CognitiveState(symbols=current, primed=memory, observed=observed, previous=previous,
                                opened=current if opened is None else opened)
         return cls(state if own is None else state.with_percepts(own),
-                   where, observations, history, own is not None)
+                   where, observations, history, own is not None,
+                   previous if opening_before is None else opening_before)
 
     @property
     def own(self):
@@ -557,7 +559,10 @@ class LookInputs(NamedTuple):
 
     def next_round(self):
         """Freeze cognition including the opening, retaining this round's receipts."""
-        return self._replace(state=self.state.detached())
+        return self._replace(
+            state=self.state.detached(),
+            opening_before=None if self.opening_before is None else self.opening_before.detach(),
+        )
 
     def stands(self, before, rows):
         """A row that made no look at this round (``rows`` false) reads at
@@ -569,7 +574,8 @@ class LookInputs(NamedTuple):
             return torch.where(rows.reshape(-1, *([1] * (new.ndim - 1))), new, old)
         state = self.state._replace(**{name: kept(getattr(before.state, name), getattr(self.state, name))
                                        for name in ('symbols', 'primed', 'observed', 'previous', 'opened')})
-        return self._replace(state=state, where=kept(before.where, self.where))
+        return self._replace(state=state, where=kept(before.where, self.where),
+                             opening_before=kept(before.opening_before, self.opening_before))
 
 
 class LoopOperators(NamedTuple):
@@ -963,7 +969,7 @@ class Attends:
                 tail_seats=pool_tail if tail_active else None,
                 bind_slots=s.bind_slots if tail_active else 0,
             )
-            opening_before = getattr(self, 'opening_before', None)
+            opening_before = inputs.opening_before
             if opening_before is not None:
                 prev_sent = opening_before.to(cog.symbols)
                 tail_cols = int(cog.previous.shape[1]) - int(prev_sent.shape[1])
@@ -1221,7 +1227,11 @@ class Attends:
         if torch.is_tensor(where):
             lane = mask.reshape(B, *([1] * (where.ndim - 1)))
             where = torch.where(lane, where.new_zeros(()), where)
-        return inputs._replace(state=st, where=where)
+        opening_before = inputs.opening_before
+        if torch.is_tensor(opening_before):
+            lane = mask.reshape(B, *([1] * (opening_before.ndim - 1)))
+            opening_before = torch.where(lane, opening_before.new_zeros(()), opening_before)
+        return inputs._replace(state=st, where=where, opening_before=opening_before)
 
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
@@ -2832,7 +2842,8 @@ class Attends:
         lit_state = look_state if bool(getattr(owner, 'open_state_attention', False)) else None
         after = LookInputs.of(own, memory, None if primed is None else primed[0], next_field,
                               where, observations, before, history,
-                              opened=inputs.state.base(inputs.state.opened))
+                              opened=inputs.state.base(inputs.state.opened),
+                              opening_before=inputs.opening_before)
         after = after._replace(state=after.state.light(
             torch.where(rows[:, None], looked, 0.), lit_state))
         return rounds, after, (

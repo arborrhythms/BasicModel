@@ -53,3 +53,68 @@ def test_sentence_attends_lower_and_with_own_accept_none():
     empty_bank_inputs = LookInputs.of(torch.zeros(1, 0), state.primed, None, state.symbols,
                                       torch.zeros(1, 2), None, None, None)
     assert empty_bank_inputs.own is not None and empty_bank_inputs.own.shape == (1, 0)
+
+
+def test_action_respects_lane_rollover_opening_before():
+    from BasicPercepts import attended_capacity
+    from MotorCortex import empty_canvas
+    from SentenceAttends import Attends, LookInputs
+
+    model = student()
+    try:
+        with torch.no_grad():
+            model.understand(model.inputSpace.prepInput(['a']))
+        owner = model._concept_owner()
+        V = int(owner.nVectors)
+        B = 2
+        net = model.motor_network
+        with torch.no_grad():
+            owner.order_zero.candidate_weight.uniform_(.2, .6)
+            for param in (net.previous_gain, net.previous_band, net.current_gain, net.pressure):
+                param.normal_(std=0.25)
+            net.select_bias.fill_(2.0)
+            net.emit_bias.fill_(-2.0)
+
+        seen_previous = []
+        original_stroke = net.stroke
+
+        def capture_stroke(owner_arg, cognitive_state, **kwargs):
+            seen_previous.append(cognitive_state.previous[:, :V].detach().amax((-2, -1)).tolist())
+            return original_stroke(owner_arg, cognitive_state, **kwargs)
+
+        net.stroke = capture_stroke
+        try:
+            walker = object.__new__(Attends)
+            walker._walk_state = SimpleNamespace(
+                owner=owner, bind_slots=0, motor_network=net, motor_text_grid=None,
+            )
+
+            prev = torch.full((B, V, 2), 0.5, requires_grad=True)
+            current = torch.rand(B, V, 2) * 0.5
+            # Simulate brick-wide opening_before remaining active after lane 0 rolls over.
+            walker.opening_before = prev.detach().clone()
+            inputs = LookInputs.of(
+                None, torch.zeros(B, V, 2), torch.zeros(B, V, 2), current,
+                torch.zeros(B, 2), None, prev, None,
+            )
+            encoded = model.shared_encoding(inputs.cognitive_state(), None)
+            acting = torch.ones(B, dtype=torch.bool)
+            canvas = empty_canvas(B, 2, attended_capacity(), device=current.device, dtype=current.dtype)
+
+            base_painted = walker._act(inputs, acting, canvas, encoded=encoded)
+            grad_base, = torch.autograd.grad(base_painted[1].sum(), prev, retain_graph=True)
+
+            reset_inputs = Attends._reset_lane_inputs(inputs, torch.tensor([True, False]), None)
+            assert reset_inputs.opening_before.abs().amax((-2, -1)).tolist() == [0.0, 0.5]
+
+            reset_painted = walker._act(reset_inputs, acting, canvas, encoded=encoded)
+            grad_reset, = torch.autograd.grad(reset_painted[1].sum(), prev)
+
+            assert seen_previous[-1] == [0.0, 0.5]
+            assert torch.equal(grad_reset[0], torch.zeros_like(grad_reset[0]))
+            assert grad_base[1].abs().max().item() > 0
+            torch.testing.assert_close(grad_reset[1], grad_base[1], atol=1e-6, rtol=1e-5)
+        finally:
+            net.stroke = original_stroke
+    finally:
+        model.End()

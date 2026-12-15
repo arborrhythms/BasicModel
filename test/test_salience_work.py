@@ -1,6 +1,7 @@
 """Vertical inverse work and gradient parity."""
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 import Salience
@@ -46,12 +47,13 @@ def test_joint_uncharted_readings_match_separate_forecasts(monkeypatch):
     widths = []
 
     def reference(owner, values, **kwargs):
-        if values.size(2) == 2:
-            return torch.cat([above(owner, part, **kwargs) for part in values.chunk(2, 2)], 2)
+        if kwargs.get('queries', 1) == 2:
+            sub = dict(kwargs, queries=1)
+            return torch.cat([above(owner, part, **sub) for part in values.chunk(2, 1)], 1)
         return above(owner, values, **kwargs)
 
     def counted(owner, values, **kwargs):
-        widths.append(values.size(2))
+        widths.append((values.size(1), kwargs.get('queries', 1)))
         return above(owner, values, **kwargs)
 
     def read(fn):
@@ -61,9 +63,128 @@ def test_joint_uncharted_readings_match_separate_forecasts(monkeypatch):
 
     expected = read(reference)
     actual = read(counted)
-    assert widths == [1, 2]
+    assert widths == [(2, 1), (4, 2)]
     assert actual[1].any()
     torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize('readings', [1, 2])
+def test_batched_forecast_queries_isolate_placement_and_coincidence(readings):
+    from PerceptField import PerceptField
+
+    model = student()
+    try:
+        owner = model._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        assert hasattr(store, 'field_pi') and hasattr(owner, '_field_pi_columns')
+        with torch.no_grad():
+            for sigma in (*store.orders, *store.field_pi):
+                if hasattr(sigma, 'candidate_weight'):
+                    sigma.candidate_weight.uniform_(.2, .6)
+                if hasattr(sigma, 'candidate_against'):
+                    sigma.candidate_against.uniform_(.1, .3)
+
+        V = owner.nVectors
+        B = 1
+        P = int(owner.basic_percepts.width)
+        pf_vals = torch.rand(P, B, readings, 2)
+        codes = torch.rand(P, P)
+        where = torch.tensor([[[0, 2]] if readings == 1 else [[0, 2], [2, 4]]], dtype=torch.long)
+        when_coincident = torch.tensor([[[0, 2]] if readings == 1 else [[0, 2], [1, 3]]], dtype=torch.long)
+
+        def make_pf(when_tensor):
+            return PerceptField(
+                keys=(), values=pf_vals, events=torch.zeros(P, B, 0, 2),
+                spans=torch.zeros(B, 0, 2, dtype=torch.long),
+                where=where, when=when_tensor, codes=codes,
+            )
+
+        owner._percept_field = make_pf(when_coincident)
+        q0 = torch.rand(V, B, readings, 2, requires_grad=True)
+        q1 = torch.rand(V, B, readings, 2, requires_grad=True)
+
+        sep0 = Salience.above(owner, q0)
+        sep1 = Salience.above(owner, q1)
+        g_sep0, = torch.autograd.grad(sep0.sum(), q0)
+        g_sep1, = torch.autograd.grad(sep1.sum(), q1)
+
+        batched = Salience.above(owner, torch.cat((q0, q1), dim=1), queries=2)
+        b0, b1 = batched.chunk(2, dim=1)
+        torch.testing.assert_close(b0, sep0, atol=1e-6, rtol=1e-5)
+        torch.testing.assert_close(b1, sep1, atol=1e-6, rtol=1e-5)
+
+        gb0_q0, gb0_q1 = torch.autograd.grad(b0.sum(), (q0, q1), retain_graph=True, allow_unused=True)
+        gb1_q0, gb1_q1 = torch.autograd.grad(b1.sum(), (q0, q1), allow_unused=True)
+        torch.testing.assert_close(gb0_q0, g_sep0, atol=1e-6, rtol=1e-5)
+        torch.testing.assert_close(gb1_q1, g_sep1, atol=1e-6, rtol=1e-5)
+        assert gb0_q1 is None or torch.equal(gb0_q1, torch.zeros_like(q1))
+        assert gb1_q0 is None or torch.equal(gb1_q0, torch.zeros_like(q0))
+
+        # Preserve coincidence within each multi-reading query (disjoint vs coincident must differ).
+        if readings == 2:
+            owner._percept_field = make_pf(torch.tensor([[[0, 1], [2, 3]]], dtype=torch.long))
+            disjoint0 = Salience.above(owner, q0.detach())
+            assert (disjoint0 - sep0.detach()).abs().max().item() > 1e-6
+    finally:
+        model.End()
+
+
+@pytest.mark.parametrize('readings', [1, 2])
+def test_forecast_matches_separate_queries_with_placed_readings(monkeypatch, readings):
+    from PerceptField import PerceptField
+
+    model = student()
+    try:
+        owner = model._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        with torch.no_grad():
+            for sigma in (*store.orders, *store.field_pi):
+                if hasattr(sigma, 'candidate_weight'):
+                    sigma.candidate_weight.uniform_(.2, .6)
+                if hasattr(sigma, 'candidate_against'):
+                    sigma.candidate_against.uniform_(.1, .3)
+
+        V = owner.nVectors
+        B = 1
+        P = int(owner.basic_percepts.width)
+        where = torch.tensor([[[0, 2]] if readings == 1 else [[0, 2], [2, 4]]], dtype=torch.long)
+        when = torch.tensor([[[0, 2]] if readings == 1 else [[0, 2], [1, 3]]], dtype=torch.long)
+        owner._percept_field = PerceptField(
+            keys=(), values=torch.rand(P, B, readings, 2),
+            events=torch.zeros(P, B, 0, 2), spans=torch.zeros(B, 0, 2, dtype=torch.long),
+            where=where, when=when, codes=torch.rand(P, P),
+        )
+        field = torch.rand(V, B, readings, 2)
+        request = torch.rand(V, B, 2, requires_grad=True)
+
+        credit = OccurrenceCredit.__new__(OccurrenceCredit)
+        credit.owner, credit.choose_extent = owner, False
+        credit.bank = SimpleNamespace(
+            rows=(0,) if readings == 1 else (0, 1),
+            row_ids=torch.arange(readings),
+            span=torch.zeros(B, readings, 2),
+            registry=None, place_axes=None, table=None,
+        )
+
+        above_orig = Salience.above
+
+        def separate_above(owner_arg, values, *, queries=1, **kwargs):
+            if queries > 1:
+                sub = dict(kwargs, queries=1)
+                return torch.cat([above_orig(owner_arg, p, **sub) for p in values.chunk(queries, dim=1)], dim=1)
+            return above_orig(owner_arg, values, **kwargs)
+
+        actual = credit.forecast(request, field)
+        actual_grad, = torch.autograd.grad(actual.sum(), request, retain_graph=True)
+
+        monkeypatch.setattr(Salience, 'above', separate_above)
+        expected = credit.forecast(request, field)
+        expected_grad, = torch.autograd.grad(expected.sum(), request)
+
+        torch.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-5)
+        torch.testing.assert_close(actual_grad, expected_grad, atol=1e-6, rtol=1e-5)
+    finally:
+        model.End()
 
 
 def test_vertical_return_shares_gate_and_gradients(monkeypatch):

@@ -417,11 +417,11 @@ class OccurrenceCredit:
             # transpose. Later looks can change the live Sigma's sparse layout.
             checkpointed = (use_ckpt and torch.is_grad_enabled() and focused.requires_grad
                             and not torch.compiler.is_compiling())
-            # Both uncharted queries use the same delayed columns. Fold
-            # independent readings together only above order zero, leaving
-            # the support solve detached and the checkpoint width unchanged.
-            pair = above(self.owner, torch.cat((field_d, focused), dim=2))
-            base, query = pair.chunk(2, dim=2)
+            # Both uncharted queries share delayed columns and perceptual placement.
+            # Pack independent queries along the stream axis (dim=1), keeping the
+            # reading axis (dim=2) intact for placement and within-query coincidence.
+            pair = above(self.owner, torch.cat((field_d, focused), dim=1), queries=2)
+            base, query = pair.chunk(2, dim=1)
             with torch.no_grad():
                 support = rows_asked(self.owner.order_zero, self.bank.rows, base.detach())
             selected = rows_asked(self.owner.order_zero, self.bank.rows, query,
