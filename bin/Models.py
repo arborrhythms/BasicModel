@@ -3875,6 +3875,22 @@ class BaseModel(Mereology, nn.Module):
         np.savetxt(ProjectPaths.output_path(f"{self.name}.csv"), np.array(acc), delimiter=",")
         return acc
 
+    def _external_sigma_stages(self):
+        cached = self.__dict__.get('_sigma_stages')
+        if cached is None:
+            from SigmaPi4 import SigmaPi4Layer, SigmaPi4Stack
+            owned = set()
+            for space in self.spaces:
+                for part in (space, *(getattr(space, name, None)
+                                      for name in ('whatSpace', 'whereSpace', 'whenSpace'))):
+                    for layer in getattr(part, 'layers', ()):
+                        if isinstance(layer, (SigmaPi4Stack, SigmaPi4Layer)):
+                            owned.update(layer.modules())
+            cached = tuple(m for m in self.modules()
+                           if isinstance(m, SigmaPi4Layer) and m.ergodic and m not in owned)
+            self.__dict__['_sigma_stages'] = cached
+        return cached
+
     def paramUpdate(self):
         """Delegate ergodic in-place parameter updates to all spaces.
 
@@ -3884,12 +3900,10 @@ class BaseModel(Mereology, nn.Module):
         """
         for s in self.spaces:
             s.paramUpdate()
-        # Motor, attention, look and stack stages live outside Space.layers.
+        # Motor and other external stacks are outside the space walk.
         if getattr(self, 'ergodic', False):
-            from SigmaPi4 import ExploringLinear, SigmaPi4Layer
-            for stage in self.modules():
-                if isinstance(stage, (SigmaPi4Layer, ExploringLinear)):
-                    stage.paramUpdate()
+            for stage in BaseModel._external_sigma_stages(self):
+                stage.paramUpdate()
         # A4: each ConceptualCombine is registered in its ``cs.layers``, so the
         # space walk above already cascades ``paramUpdate()`` to it (the dense
         # full/last ergodic path anneals; the butterfly path is a no-op).
@@ -3924,12 +3938,10 @@ class BaseModel(Mereology, nn.Module):
         """
         for s in self.spaces:
             s.set_sigma(sigma)
-        # Motor, attention, look and stack stages live outside Space.layers.
+        # Motor and other external stacks are outside the space walk.
         if getattr(self, 'ergodic', False):
-            from SigmaPi4 import ExploringLinear, SigmaPi4Layer
-            for stage in self.modules():
-                if isinstance(stage, (SigmaPi4Layer, ExploringLinear)):
-                    stage.set_sigma(sigma)
+            for stage in BaseModel._external_sigma_stages(self):
+                stage.set_sigma(sigma)
         # A4: each ConceptualCombine is registered in its ``cs.layers``, so the
         # space walk above already cascades ``set_sigma()`` to it (no-op on the
         # butterfly path; the dense ergodic path uses it).
@@ -16713,13 +16725,13 @@ class BasicModel(BaseModel):
                 self._assert_finite_train_state("after backward")
                 from ActionLearning import snapshot as snapshot_steps
                 step_before = snapshot_steps(self)
-                if self.ergodic:
-                    self.paramUpdate()
                 # CUDA fp16 GradScaler owns its fused unscale/non-finite
                 # check. In auto mode the optimizer wrapper's guard is also
                 # disabled, preserving the brick's zero-D2H contract.
                 from LearningEvaluation import scaler_step_performed
                 _fineweb_step_performed = scaler_step_performed(amp_scaler, optimizer)
+                if self.ergodic and _fineweb_step_performed:
+                    self.paramUpdate()
             else:
                 self._backward_training_loss(
                     totalLoss, optimizer=optimizer)
@@ -21347,15 +21359,16 @@ class BasicModel(BaseModel):
         # Input-only batches may have no additional batch-end backward at all.
         from ActionLearning import snapshot as snapshot_steps
         step_before = snapshot_steps(self)
-        if self.ergodic:
-            self.paramUpdate()
         if self._sentence_amp_scaler is not None:
             from LearningEvaluation import scaler_step_performed
-            scaler_step_performed(self._sentence_amp_scaler, optimizer)
+            if scaler_step_performed(self._sentence_amp_scaler, optimizer) and self.ergodic:
+                self.paramUpdate()
         else:
             preflight_finite_gradients(optimizer, self.named_parameters(),
                 epoch_gradients=getattr(self, '_epoch_objective_gradients', None),
                 cache_for_step=hasattr(optimizer, '_step_without_finite_preflight'))
+            if self.ergodic:
+                self.paramUpdate()
             optimizer.step()
         self._project_sentence_parameters(optimizer)
         from ActionLearning import record as record_steps

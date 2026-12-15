@@ -148,6 +148,23 @@ def denoted_order(rule, operand_orders, operand_ids, alloc):
     return max(orders) if min(orders) >= 0 else -1
 
 
+def menu_orders(rules, operands, identities=()):
+    """Evaluate each distinct order expression once for this operand slab."""
+    from OrderContract import Contract
+    cache = {}
+    result = []
+    for rule in rules:
+        contract = getattr(rule, 'order_contract', None)
+        if type(contract) is Contract and contract.arity == len(operands):
+            key = (contract.variables, contract.source, contract.delta)
+            if key not in cache:
+                cache[key] = contract.result(operands)
+            result.append(cache[key])
+        else:
+            result.append(denoted_order(rule, operands, identities, None))
+    return result
+
+
 def composition_orders(orders, denotations, binary_rules, unary_rules, *, references=None,
                        bank=None, chunks=None):
     """Stage the orders of the compose menu from its typed operands.
@@ -163,8 +180,9 @@ def composition_orders(orders, denotations, binary_rules, unary_rules, *, refere
     binary_ids = (OrderReference(ids[:, :-1], timelines[:, :-1]),
                   OrderReference(ids[:, 1:], timelines[:, 1:]))
     binary = []
+    pair_orders = menu_orders(binary_rules, (orders[:, :-1], orders[:, 1:]), binary_ids)
     for variant, index in enumerate(binary_ops):
-        value = denoted_order(binary_rules[index], (orders[:, :-1], orders[:, 1:]), binary_ids, None)
+        value = pair_orders[index]
         if references is not None and getattr(binary_rules[index], 'method_name', None) == 'bind':
             # A referent's order is its menu column's (the discourse, else a
             # named node of the tree: STMChunks.bind_menu).
@@ -176,8 +194,9 @@ def composition_orders(orders, denotations, binary_rules, unary_rules, *, refere
             value = torch.where(chunk >= 0, bound, mention)
         binary.append(value)
     unary = []
+    single_orders = menu_orders(unary_rules, (orders,))
     for variant, index in enumerate(unary_ops):
-        value = denoted_order(unary_rules[index], (orders,), (), None)
+        value = single_orders[index]
         if references is not None and unary_rules[index].method_name == 'interpret':
             identity = references['unary_refs'][:, :, variant, 0]
             native = torch.full_like(value, -1)

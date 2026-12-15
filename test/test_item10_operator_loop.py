@@ -1,4 +1,5 @@
 """Mixed closing rows, batched grammar faces and static tree typing."""
+import pytest
 import torch
 
 from Language import (OperationSelectionLayer, OverlapLayer, UnderlapLayer,
@@ -169,3 +170,84 @@ def test_trust_cache_rounds_like_storage_without_tensor_roundtrip():
         val, reads = _run_host_read_census(record)
         assert reads['total'] == 0, reads
         assert val == float(column[0])
+
+
+@pytest.mark.parametrize('backend', ['aot_eager', 'inductor'])
+def test_marker_stack_batch_matches_independent_parameters_and_gradients(backend):
+    from Language import _MarkerKernel, _UnaryGrammarOpAdapter
+    markers = [_MarkerKernel((4, 12), i, 8, 2) for i in range(3)]
+    with torch.no_grad():
+        for marker in markers:
+            marker.stack.stages[-1].sigma.svd.raw_sigma.uniform_(.01, .2)
+    ops = [_UnaryGrammarOpAdapter(m) for m in markers]
+    layer = OperationSelectionLayer(d_model=12, ops=[], unary_ops=ops)
+    x = torch.rand(2, 3, 3, 12, requires_grad=True)
+    def run(v):
+        return layer._stacked_applied(v[:, :, 0], reference_data=dict(unary=v))
+    def independent(v):
+        return torch.stack([op(v[:, :, i]) for i, op in enumerate(ops)], 2)
+    # Compare the same arithmetic backend on both sides. Near log rails,
+    # small changes in compiled elementary functions can amplify gradients.
+    if backend == 'inductor':
+        independent = torch.compile(independent, backend=backend, fullgraph=True)
+    expected = independent(x)
+    params = (x, *(p for m in markers for p in m.parameters()))
+    dy = torch.randn_like(expected)
+    ref = torch.autograd.grad(expected, params, dy, allow_unused=True)
+    compiled = torch.compile(run, backend=backend, fullgraph=True)
+    for fn in ((run, compiled) if backend == 'aot_eager' else (compiled,)):
+        actual = fn(x)
+        torch.testing.assert_close(actual, expected)
+        assert torch.equal(actual[..., :4], x[..., :4])
+        torch.testing.assert_close(torch.autograd.grad(actual, params, dy, allow_unused=True), ref)
+
+
+def test_only_rule_cpu_never_calls_an_unrequested_face_or_scorer(monkeypatch):
+    from test_compose_operations import Add, Negate
+    layer = OperationSelectionLayer(d_model=4, ops=[Add()], unary_ops=[Negate()])
+    x = torch.rand(2, 3, 4, requires_grad=True)
+    kinds = torch.ones(2, dtype=torch.long)
+    def run(v):
+        _, path, route = layer(v, only_rule=(kinds, kinds - 1))
+        return path, route['probabilities'], route['action']
+    reference = torch.compile(run, backend='aot_eager', fullgraph=True)(x)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('a different operator or second chooser ran')
+    monkeypatch.setattr(layer.unary_ops[0], 'forward', forbidden)
+    monkeypatch.setattr(layer.chooser, 'score_binary', forbidden)
+    monkeypatch.setattr(layer.chooser, 'score_unary', forbidden)
+    actual = run(x)
+    torch.testing.assert_close(actual, reference, rtol=0, atol=0)
+    dy = torch.randn_like(x)
+    torch.testing.assert_close(torch.autograd.grad(actual[0], x, dy),
+                               torch.autograd.grad(reference[0], x, dy), rtol=0, atol=0)
+
+
+def test_replay_scores_both_variants_like_full_legal_menu():
+    from test_compose_operations import Add, Negate
+    layer = OperationSelectionLayer(d_model=4, ops=[Add()], unary_ops=[Negate()])
+    x = torch.rand(2, 2, 4, requires_grad=True)
+    left = torch.rand(2, 1, 2, 4, requires_grad=True)
+    cols = torch.zeros(2, 1, 2, 2, dtype=torch.long)
+    meta = {kind + '_' + name: value
+            for kind, value in [('binary', cols), ('unary', cols.transpose(1, 2))]
+            for name in ('refs', 'relations', 'resolved', 'requested_orders', 'choices')}
+    def run(v, operands, replay):
+        data = dict(meta, binary_ops=(0, 0), unary_ops=(0,), left=operands,
+                    right=operands.flip(-1), unary=v.unsqueeze(2),
+                    binary_valid=torch.ones(2, 1, 2, dtype=torch.bool),
+                    unary_valid=torch.zeros(2, 2, 1, dtype=torch.bool))
+        requested = (torch.ones(2, dtype=torch.long), torch.zeros(2, dtype=torch.long))
+        _, path, route = layer(v, reference_data=data, only_rule=requested if replay else None)
+        return path, route['probabilities']
+    expected = run(x, left, False)
+    dy = tuple(torch.randn_like(v) for v in expected)
+    params = (x, left, *layer.chooser.parameters())
+    grads = torch.autograd.grad(expected, params, dy, allow_unused=True)
+    for fn in (run, torch.compile(run, fullgraph=True, backend='aot_eager')):
+        actual = fn(x, left, True)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        got = torch.autograd.grad(actual, params, dy, allow_unused=True)
+        for p, a, b in zip(params, got, grads):
+            torch.testing.assert_close(torch.zeros_like(p) if a is None else a,
+                                       torch.zeros_like(p) if b is None else b, rtol=0, atol=0)

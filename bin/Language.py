@@ -7236,6 +7236,7 @@ class OperationSelectionLayer(nn.Module):
             () if tree_columns is None else tree_columns, dtype=torch.long, device=device), persistent=False)
         self.register_buffer('_reverse_menu_columns', torch.as_tensor(
             () if reverse_columns is None else reverse_columns, dtype=torch.long, device=device), persistent=False)
+        self._push_index = None if push_column is None else int(push_column)
         self.register_buffer('_push_menu_column', torch.as_tensor(
             [] if push_column is None else [push_column], dtype=torch.long, device=device), persistent=False)
         if rule_columns is None:
@@ -7726,11 +7727,42 @@ class OperationSelectionLayer(nn.Module):
                 return torch.where(selected[:, None, :, None], reference_data[key], .5)
             reference_data = dict(reference_data, left=operands('left', 1, bi),
                                   right=operands('right', 1, bi), unary=operands('unary', 2, ui))
-        binary = self._stacked_reduced(x, grammar_context, reference_data, operand_activations)
-        unary = self._stacked_applied(x, grammar_context, reference_data)
+        # A CPU replay can dispatch only the requested families. Retain
+        # original columns for legality masks, variant routing and journals.
+        replay = only_rule is not None
+        selected_ops = None
+        if replay and not torch.compiler.is_compiling() and x.device.type == 'cpu':
+            kind, local = only_rule
+            requests = torch.stack((kind, local, active.long()), -1).tolist()
+            replay = all(k or not live_row for k, _, live_row in requests)
+            if replay:
+                selected_ops = {(k, op) for k, op, live_row in requests if live_row}
+        if selected_ops is None:
+            binary = self._stacked_reduced(x, grammar_context, reference_data, operand_activations)
+            unary = self._stacked_applied(x, grammar_context, reference_data)
+        else:
+            def selected_faces(kind, ops, keys, activations=None):
+                cols = tuple(i for i, op in enumerate(ops) if (kind, op) in selected_ops)
+                out = x.new_zeros(B, N - (kind == 1), len(ops), D)
+                if not cols:
+                    return out
+                index = torch.tensor(cols, device=x.device)
+                layout = tuple(ops[i] for i in cols)
+                data = None
+                if reference_data is not None:
+                    data = dict(reference_data)
+                    for key in keys:
+                        if key in data and torch.is_tensor(data[key]):
+                            data[key] = data[key].index_select(2, index)
+                    data['binary_ops' if kind == 1 else 'unary_ops'] = layout
+                values = (self._stacked_reduced(x, grammar_context, data, activations, layout)
+                          if kind == 1 else self._stacked_applied(x, grammar_context, data, layout))
+                return out.index_copy(2, index, values)
+            binary_keys = ('left', 'right', 'binary_refs', 'binary_valid', 'case_weights')
+            binary = selected_faces(1, binary_ops, binary_keys, operand_activations)
+            unary = selected_faces(2, unary_ops, ('unary',))
         r_reduce, r_apply = len(binary_ops), len(unary_ops)
         swaps = self._pair_rewrite_rules.index_select(0, bi)
-        rewrites = any(self.pair_rewrites[i] for i in binary_ops)
         # Only a reference menu carries bind's variants; the first of a bind
         # rule's variants is its dummy (ReferenceContext.prepare_operands).
         binding = reference_data is not None and any(self.bind_rules[i] for i in binary_ops)
@@ -7745,14 +7777,16 @@ class OperationSelectionLayer(nn.Module):
         # probabilities are observations; their selected operators still train.
         # ``policy_grad`` may be the round's tensor flag (a departure is at
         # this round): the scores then keep their graph only where it holds.
-        single_only_rule = (
-            only_rule is not None and not binding and not rewrites
-            and r_reduce == self.r_reduce and r_apply == self.r_apply
-            and not (reference_data is not None and reference_data.get('binding_choices'))
-            and not (symbol_read is not None and symbol_read.strength > 0.)
-            and (torch.compiler.is_compiling()
-                 or bool(((only_rule[0].to(active.device) > 0) | ~active).all()))
-        )
+        # A unique end position has no alternative to rank. Only bind
+        # positions and repeated reference variants need learned logits.
+        narrow = replay
+        def ranked_columns(kind, ops):
+            return tuple(i for i, op in enumerate(ops)
+                         if (selected_ops is None or (kind, op) in selected_ops)
+                         and (ops.count(op) > 1 or (kind == 1 and binding and self.bind_rules[op])))
+        ranked_b = ranked_columns(1, binary_ops) if narrow else ()
+        ranked_u = ranked_columns(2, unary_ops) if narrow else ()
+        single_only_rule = narrow and not ranked_b and not ranked_u
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad is not False):
             reference_contexts = ({}, {})
             if (not single_only_rule and reference_data is not None and reference_data.get('binding_choices')
@@ -7778,12 +7812,28 @@ class OperationSelectionLayer(nn.Module):
             else:
                 budget = (None if rounds_left is None else
                           budget_code(self._budget_encoding, rounds_left, x.shape[0], device=x.device, dtype=x.dtype))
-                stop_scores, binary_scores = self.chooser.score_binary(
-                    content, binary[..., :self.d_model], what_ctx=score_context,
-                    op_indices=bi, budget=budget, **reference_contexts[0])
-                _, unary_scores = self.chooser.score_unary(
-                    content, unary[..., :self.d_model], what_ctx=score_context,
-                    op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
+                if narrow:
+                    stop_scores = content.new_zeros(B, N, 1)
+                    def rank(values, ids, columns, context, score, source=content, **kwargs):
+                        result = content.new_zeros(values.shape[:-1])
+                        if not columns:
+                            return result
+                        index = torch.tensor(columns, device=x.device)
+                        _, scores = score(source, values.index_select(2, index)[..., :self.d_model],
+                                          what_ctx=score_context, op_indices=ids.index_select(0, index),
+                                          budget=budget, **kwargs,
+                                          **{k: v.index_select(2, index) for k, v in context.items()})
+                        return result.index_copy(2, index, scores.to(result))
+                    binary_scores = rank(binary, bi, ranked_b, reference_contexts[0], self.chooser.score_binary)
+                    unary_scores = rank(unary, ui, ranked_u, reference_contexts[1], self.chooser.score_unary,
+                                        op_offset=self.r_reduce)
+                else:
+                    stop_scores, binary_scores = self.chooser.score_binary(
+                        content, binary[..., :self.d_model], what_ctx=score_context,
+                        op_indices=bi, budget=budget, **reference_contexts[0])
+                    _, unary_scores = self.chooser.score_unary(
+                        content, unary[..., :self.d_model], what_ctx=score_context,
+                        op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
                 score_delta = None
                 if symbol_read is not None and symbol_read.strength > 0.:
                     # Identify before attenuation. Composed operands have presence
@@ -7797,20 +7847,29 @@ class OperationSelectionLayer(nn.Module):
                     if content_activations is None:
                         raw_activation = x.ne(0).any(-1).to(x) if operand_activations is None else operand_activations
                         content_activations = raw_activation * operand_gain
-                    content_binary = self._stacked_reduced(x, grammar_context, reference_data,
-                                                           content_activations)
+                    content_binary = (self._stacked_reduced(x, grammar_context, reference_data, content_activations)
+                                      if selected_ops is None else selected_faces(1, binary_ops, binary_keys,
+                                                                                  content_activations))
                     split = binary.shape[1]*binary.shape[2]
                     binary_orders = None if candidate_orders is None else candidate_orders[:, :split]
                     unary_orders = None if candidate_orders is None else candidate_orders[:, split:-1]
                     binary_gain = symbol_read.gains(binary.flatten(1,2), orders=binary_orders).reshape(binary.shape[:-1])
                     unary_gain = symbol_read.gains(unary.flatten(1,2), orders=unary_orders).reshape(unary.shape[:-1])
                     dimmed = content * operand_gain.detach()[...,None]
-                    stop_content, binary_content = self.chooser.score_binary(dimmed,
-                        content_binary[..., :self.d_model]*binary_gain.detach()[...,None], what_ctx=score_context,
-                        op_indices=bi, budget=budget, **reference_contexts[0])
-                    _, unary_content = self.chooser.score_unary(dimmed,
-                        unary[..., :self.d_model]*unary_gain.detach()[...,None], what_ctx=score_context,
-                        op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
+                    if narrow:
+                        stop_content = stop_scores
+                        binary_content = rank(content_binary * binary_gain.detach()[..., None], bi, ranked_b,
+                                              reference_contexts[0], self.chooser.score_binary, dimmed)
+                        unary_content = rank(unary * unary_gain.detach()[..., None], ui, ranked_u,
+                                             reference_contexts[1], self.chooser.score_unary, dimmed,
+                                             op_offset=self.r_reduce)
+                    else:
+                        stop_content, binary_content = self.chooser.score_binary(dimmed,
+                            content_binary[..., :self.d_model]*binary_gain.detach()[...,None], what_ctx=score_context,
+                            op_indices=bi, budget=budget, **reference_contexts[0])
+                        _, unary_content = self.chooser.score_unary(dimmed,
+                            unary[..., :self.d_model]*unary_gain.detach()[...,None], what_ctx=score_context,
+                            op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
                     stop_delta = ((stop_content-stop_scores).squeeze(-1)*live).sum(-1)/depth.clamp_min(1)
                     score_delta = torch.cat(((binary_content-binary_scores).flatten(1),
                         (unary_content-unary_scores).flatten(1), stop_delta[:,None]), -1)
@@ -8077,7 +8136,7 @@ class OperationSelectionLayer(nn.Module):
 
         The menu layout is static. Each column still sees its own masked
         operands, even for mixed requests and repeated reference variants.
-        Distinct marker networks and contextual rules cannot share a kernel.
+        Marker networks are grouped separately on the unary side.
         """
         if data is None or context is None:
             return ()
@@ -8114,9 +8173,9 @@ class OperationSelectionLayer(nn.Module):
         values = layers[0].compose_blocks(None, left, right, counts=counts, whole=whole)
         return tuple(operations[i] for i in columns), indices, assert_cube(values)
 
-    def _stacked_reduced(self, x, grammar_context=None, reference_data=None, activations=None):
+    def _stacked_reduced(self, x, grammar_context=None, reference_data=None, activations=None, layout=None):
         """Candidate operators consume their own resolved operands."""
-        operations = (tuple(range(self.r_reduce)) if reference_data is None
+        operations = (layout if layout is not None else tuple(range(self.r_reduce)) if reference_data is None
                       else reference_data.get('binary_ops', tuple(range(self.r_reduce))))
         if x.shape[1] < 2 or not operations:
             return x.new_zeros(x.shape[0], max(0, x.shape[1] - 1), len(operations), x.shape[-1])
@@ -8212,13 +8271,52 @@ class OperationSelectionLayer(nn.Module):
 
 
 
-    def _stacked_applied(self, x, grammar_context=None, reference_data=None):
+    def _marker_batch(self, operations, x, data, context):
+        from SigmaPi4 import SigmaPi4Stack, SequentialHouseholder, batched_marker_stacks
+        from MeaningKernels import exact_initial
+        columns, layers = [], []
+        for i, local in enumerate(operations):
+            layer = getattr(self.unary_ops[local], 'gl', None)
+            if type(layer) is _MarkerKernel and isinstance(layer.stack, SigmaPi4Stack):
+                columns.append(i)
+                layers.append(layer)
+        if len(columns) < 2:
+            return ()
+        stacks = [layer.stack for layer in layers]
+        layout = layers[0].meaning_layout
+        if any(layer.meaning_layout != layout for layer in layers):
+            return ()
+        if any(stack.hidden != stacks[0].hidden or len(stack.stages) != len(stacks[0].stages)
+               or any(not isinstance(stage.sigma.svd.q_in, SequentialHouseholder)
+                      or not isinstance(stage.sigma.svd.q_out, SequentialHouseholder)
+                      for stage in stack.stages) for stack in stacks):
+            return ()
+        index = torch.tensor(columns, device=x.device)
+        values = (x.unsqueeze(0).expand(len(columns), -1, -1, -1) if data is None else
+                  data['unary'].index_select(2, index).movedim(2, 0))
+        if context is not None:
+            _structural_face_phase(layers[0], (values,), context=context, phase='compose')
+        form, meaning = values[..., :layout[0]], values[..., layout[0]:layout[1]]
+        shift = batched_marker_stacks(stacks, torch.stack((form, -form), -2))
+        shifted = exact_initial(meaning, cube_unchart(cube_chart(meaning) + shift), shift == 0)
+        result = torch.cat((form, shifted, values[..., layout[1]:]), -1)
+        return tuple(columns), index, result.movedim(0, 2)
+
+    def _stacked_applied(self, x, grammar_context=None, reference_data=None, layout=None):
         """[B, N, R_apply, D] each unary op applied to every position."""
-        operations = (tuple(range(self.r_apply)) if reference_data is None
+        operations = (layout if layout is not None else tuple(range(self.r_apply)) if reference_data is None
                       else reference_data.get('unary_ops', tuple(range(self.r_apply))))
         if not operations:
             B, N, D = x.shape
             return x.new_zeros(B, N, len(operations), D)
+        batch = self._marker_batch(operations, x, reference_data, grammar_context)
+        if batch:
+            result = x.new_zeros(*x.shape[:2], len(operations), x.shape[-1]).index_copy(2, batch[1], batch[2])
+            for i, local in enumerate(operations):
+                if i not in batch[0]:
+                    operand = x if reference_data is None else reference_data['unary'][:, :, i]
+                    result[:, :, i] = self._apply_op(self.unary_ops[local], operand, grammar_context)
+            return result
         if reference_data is not None and len(set(operations)) < len(operations):
             B, N, R, D = reference_data['unary'].shape
             result = x.new_zeros(B,N,R,D)
@@ -13123,14 +13221,14 @@ class LanguageSpace(nn.Module):
             stop_exact=stop_exact,
             operand_activations=window_activations,
             operand_content_activations=content_activations, operand_identities=state[4].gather(1, source),
-            operand_orders=state[2].gather(1, source), policy_grad=policy_grad,
+            operand_orders=window_orders, policy_grad=policy_grad,
             previous_unary=(None if previous_unary is None else previous_unary.gather(1, source)),
             op_prior=op_prior, grammar_context=structural_context, reference_data=references,
             swap_ready=STMChunks.binary_roots(chunks).any(-1),
             only_rule=only_rule)
         from ReferenceContext import composition_orders
         arguments['candidate_orders'] = composition_orders(
-            state[2].gather(1, source), denotations,
+            window_orders, denotations,
             self._compose_binary_rules, self._compose_unary_rules,
             references=references, bank=getattr(self, '_reference_bank', None), chunks=chunks)
         replay = getattr(self, '_kept_compose_actions', None)
@@ -13148,11 +13246,10 @@ class LanguageSpace(nn.Module):
             lesson.record(lesson_slot, window,
                 dict(arguments, what_ctx=getattr(layer, '_what_context', None)), route)
         position = (window_depth - 1 - route['position']).clamp_min(0)
-        from ReferenceContext import denoted_order
-        window_orders = state[2].gather(1, source)
+        from ReferenceContext import menu_orders
         selected_order = state[2].gather(1, position[:, None]).squeeze(1)
         def selected_stamp(rules, operands, identities=()):
-            stamps = [denoted_order(rule, operands, identities, None) for rule in rules]
+            stamps = menu_orders(rules, operands, identities)
             fallback = torch.stack(operands, -1)
             fallback = torch.where((fallback >= 0).all(-1), fallback.amax(-1), -1)
             table = torch.stack(stamps, -1) if stamps else fallback[:, None]

@@ -9951,6 +9951,17 @@ class OrderFieldPi(Layer):
         indices, exponents = self.coordinates, self.exponents
         if torch.compiler.is_compiling() and torch.is_grad_enabled():
             indices, exponents = _snapshot_field_pi(indices, exponents)
+        elif (not torch.compiler.is_compiling() and indices.device.type == 'cpu'
+              and not indices.is_inference() and indices.numel()):
+            # An empty room often survives hundreds of rounds. Invalidate
+            # the eager shortcut on either buffer replacement or mutation.
+            cache = self.__dict__.get('_empty_routes')
+            if cache is None or cache[0] is not indices or cache[1] != indices._version:
+                cache = (indices, indices._version, not bool(indices[:, 0].ge(0).any()))
+                self.__dict__['_empty_routes'] = cache
+            if cache[2]:
+                # Empty views still propagate explicit zero gradients.
+                indices, exponents = indices[:0], exponents[:0]
         symbols = torch.ops.basicmodel.order_field_pi_sparse(field, indices, exponents, stated)
         if not self.n_candidates:
             return symbols, None
