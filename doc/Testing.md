@@ -4136,3 +4136,63 @@ runs supports enabling either option by default.
 - **Targeted CPU verification (post-final-edit):**
   - `BASICMODEL_DEVICE=cpu .venv/bin/python -m pytest test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py -q`: **54 passed in 60.27s** (24/24 in `test/test_item10_sentence_bricks.py`, including packing/rewind, `B=2` ragged lane recycling + first-lane-done stop + cursor rewind, and `aot_eager` `fullgraph=True` parity).
   - Broader regression run (prior to final test/budget polish, with core streaming logic intact): `test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py test/test_item10_operator_loop.py test/test_corpus_checkpoint.py test/test_one_backward.py test/test_item135_symbol_access.py`: **77 passed, 2 skipped** (`large_memory`/device skips).
+
+## Upper-order salience and attention credit, 2026-12-14
+
+Based on `1ae2aae0d`. The loss `attention.next_observation` grades a
+request against its fixation. It needs no evaluation work. The separate
+look forecast still supplies prediction and surprise. The charted actual
+reading uses the preceding tick. The two uncharted readings share an
+upper descent along the readings axis, then separate before order zero.
+Support stays detached. The focused solve retains its original checkpoint
+width. No result is cached across changes of field, delay or routes.
+
+For a full order, the activity check uses the current targets after higher
+orders have descended. Eager CPU bypasses empty orders and idle fixation
+credit. Fullgraph uses `torch.cond` for empty orders. Eager accelerators
+keep the dense fallback to avoid Python scalar polls. Active four-route
+sums and returns share one gated weight calculation. An unused parameter
+can have an absent gradient where the dense path produced a zero gradient.
+
+### CPU measurements
+
+`bench_sentence_speed.py`, `BasicModel_dev4096.xml`, B=4, bf16, one CPU
+thread, `MODEL_COMPILE=none --fixed-schedule`, one warmup and one measured
+brick. A local wrapper counted calls and timed inclusive durations around
+the same functions on both versions. Each row covers four sentences.
+The last two runs ran sequentially with the four original modules loaded
+from the base commit for the baseline.
+
+| Run | Upper descents | Sigma returns | Weight preparations | Descent seconds | Brick seconds | sent/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Initial main | 261 | 1044 | 2838 | 6.506 | 35.398 | 0.113 |
+| Empty orders alone | 261 | 684 | 2118 | 4.923 | 37.616 | 0.106 |
+| Combined before compiled guard | 119 | 296 | 866 | 2.218 | 32.451 | 0.123 |
+| Final during concurrent tests | 119 | 296 | 866 | 2.814 | 42.075 | 0.095 |
+| Repeat main | 261 | 1044 | 2838 | 6.735 | 36.948 | 0.108 |
+| Repeat final | 119 | 296 | 866 | 2.402 | 33.392 | 0.120 |
+
+The seven live training looks needed two upper descents each. The other
+105 descents were outside occurrence credit. The fixed schedule previously
+graded all 52 rounds with three descents each. The reduction in calls
+includes idle work. Pairing alone still processes both readings.
+Timings varied with load. These runs do not measure Metal or establish a
+sustained throughput ratio.
+
+A separate CPU Inductor fullgraph probe of `Salience.above` on the
+`MM_early.xml` student, shape [7489, 2, 1, 2], compared random and empty
+targets with eager. Maximum output and input-gradient discrepancies were
+zero. Sixteen warm forward and backward iterations averaged 38.24 ms
+active and 0.69 ms empty. Backend conditional dispatch costs on MPS remain
+unmeasured.
+
+The bounded `make test TEST_ARGS='test/test_salience_work.py --timeout 128 --suite-timeout 256'`
+passed 4/4 with a 1.11 GiB worker peak. The focused pytest run passed
+170 cases including these four, checkpoint replay at B=1/4/8, geometry,
+static memory, single backward, B=8, host reads, symbol access and doc
+links. A wider exploratory run was interrupted at 270.68 seconds during
+the look-network suite with 47 passes, one existing MPS-only skip and
+three failures. All three reproduced with the original four modules
+loaded from main. They concerned the upper-order request returning 2
+instead of 4, the narrow checkpoint count of 12 instead of 0 and the
+recurrent delimiter returning three missing IDs.

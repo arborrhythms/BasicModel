@@ -1583,8 +1583,17 @@ class SparseSigma4(SelectedSigma):
         w_pos, w_neg = self._full_weights_lanes(inputs)
         return w_pos - w_neg
 
+    def sums_with_routes(self, values, inputs, rows):
+        """Return raw sums and the same gated weights for the return trip.
+
+        The vertical reader supplies the complete input range in seat order.
+        Both contributions then reach the shared weight graph in one VJP.
+        """
+        routes = self._full_weights_lanes(inputs)
+        return self._sums(values, inputs, rows, False, piles=True, full_routes=routes), routes
+
     def _sums(self, values, inputs, rows, stream_rows, *, piles=False,
-              reduce_lanes=False, signed_input=False, filtered_presence=False):
+              reduce_lanes=False, signed_input=False, filtered_presence=False, full_routes=None):
         sparse = super()._sums(values, inputs, rows, stream_rows, piles=piles,
                               reduce_lanes=reduce_lanes, signed_input=signed_input,
                               filtered_presence=filtered_presence)
@@ -1594,7 +1603,7 @@ class SparseSigma4(SelectedSigma):
         def project(x, weights):
             return F.linear(x.movedim(0, -1), weights).movedim(-1, 0)
         if piles:
-            w_pos, w_neg = self._full_weights_lanes(inputs)
+            w_pos, w_neg = self._full_weights_lanes(inputs) if full_routes is None else full_routes
             w_pos, w_neg = w_pos.to(values), w_neg.to(values)
             dense = project(values, w_pos) + project(values.flip(-1), w_neg)
         else:
@@ -1672,7 +1681,7 @@ class SparseSigma4(SelectedSigma):
             out = out + projected.to(out)
         return out
 
-    def back_lanes(self, sums, active_rows, known=None):
+    def back_lanes(self, sums, active_rows, known=None, *, full_routes=None):
         cols, result = super().back_lanes(sums, active_rows, known)
         if not hasattr(self, 'source_range'):
             return cols, result
@@ -1681,7 +1690,10 @@ class SparseSigma4(SelectedSigma):
         lo, hi = self.source_range
         ids = torch.cat((index_range(hi, sums.device, lo),
                          index_range(self.nInput, sums.device, self._bias_column + 1)))
-        w_pos, w_neg = self._full_weights_lanes(ids)
+        if full_routes is None:
+            w_pos, w_neg = self._full_weights_lanes(ids)
+        else:
+            w_pos, w_neg = (w.index_select(1, ids) for w in full_routes)
         w_pos, w_neg = w_pos.to(sums), w_neg.to(sums)
         if known is not None:
             supplied, held = known

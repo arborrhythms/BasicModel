@@ -2201,7 +2201,8 @@ class Attends:
         if primed is not None:
             # The opening is look zero: the first look reads its trace.
             memory = primed[1]
-        if self.supplied is None:
+        self.look_credit = None
+        if self.supplied is None and model.training and model._sentence_training:
             from LookForecast import OccurrenceCredit
             self.look_credit = OccurrenceCredit(owner, bank, choose_extent=False)
         reg = getattr(bank, 'registry', None)
@@ -2641,7 +2642,10 @@ class Attends:
         own_rows = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
         if regions and own_rows is not None:
             own_rows = own_rows.contiguous()
-        anticipated = (None if self.look_credit is None else
+        # Inactive lanes have no fixation window to grade. History slots
+        # for idle rounds start empty. Never poll an accelerator here.
+        idle = not torch.compiler.is_compiling() and rows.device.type == 'cpu' and not rows.any()
+        anticipated = (None if self.look_credit is None or idle else
                        self.look_credit.forecast(request, current, previous, attended=attended,
                                                  activity=own, intension=intension))
         unread = live & ~state.accepted & rows[:, None]
@@ -2724,6 +2728,10 @@ class Attends:
         state.history = occurrences
         state.taken = state.taken + 1
         found = index >= 0
+        if idle and self.look_credit is not None and bank.surface_width and self.look_credit.observed.shape[-1]:
+            # The fixed walk carries the same history schema on every tick.
+            measurements.update(error=own.new_zeros(rows.shape), mass=own.new_zeros(rows.shape),
+                                scored=torch.zeros_like(rows))
         if anticipated is not None:
             term = self.look_credit.measure(
                 anticipated, torch.where(found[:, None], where, -1),
