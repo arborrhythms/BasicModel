@@ -17609,11 +17609,8 @@ class BasicModel(BaseModel):
                 max_bytes=int(self.inputSpace.data.inputLength),
             )
 
-        # A mid-epoch checkpoint contains the update state *after* the saved
-        # number of cursor ticks. Recreate the deterministic cursor and skip
-        # those ticks before resuming updates. A different stream count would
-        # map rows to different ticks, so fail loudly instead of silently
-        # replaying or omitting training examples.
+        # Restore exact lane offsets before prefetch. Tick replay is only
+        # valid when each saved batch consumed one deterministic tick.
         resume_skip = 0
         if training and split == "train":
             resume_skip = max(int(getattr(self, "_resume_batches_to_skip", 0) or 0),
@@ -17627,8 +17624,8 @@ class BasicModel(BaseModel):
                     f"batch size (saved={saved_batch_size}, "
                     f"requested={batchSize})")
             if resuming_corpus:
-                if not hasattr(ds, 'restore_cursor'):
-                    raise ValueError('curriculum checkpoint requires its sentence corpus cursor')
+                if not use_sentence_cursor or not hasattr(ds, 'restore_cursor'):
+                    raise ValueError('sentence checkpoint requires its sentence corpus cursor')
                 ds.restore_cursor(resume_cursor)
                 resume_skip = 0
                 self._resume_batches_to_skip = 0
@@ -17640,6 +17637,10 @@ class BasicModel(BaseModel):
         use_stream_bricks = (
             use_sentence_cursor and training and split == "train" and brick_sentences > 1
             and can_split_stream_separator(getattr(self.inputSpace, "_unit_span_fn", None)))
+        if use_stream_bricks and resume_skip:
+            raise ValueError(
+                'Cannot resume multi-sentence training from a mid-epoch checkpoint '
+                'without lane positions. Restart from an epoch boundary.')
         prefetcher = (
             BasicModel._TickPrefetcher(
                 ds, queue_size=num_workers,
@@ -17745,7 +17746,7 @@ class BasicModel(BaseModel):
                         f"early ({batches_run} batches this epoch, "
                         f"{self._train_batches_seen} total).")
                     break
-                if use_stream_bricks and resume_skip == 0:
+                if use_stream_bricks:
                     from StreamBrick import build_lane_stream_plan, stream_round_budget
                     brick = ds.sentence_stream_brick(
                         brick_sentences,

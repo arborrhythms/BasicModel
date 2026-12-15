@@ -4138,3 +4138,23 @@ runs supports enabling either option by default.
 - **Targeted CPU verification (post-final-edit):**
   - `BASICMODEL_DEVICE=cpu .venv/bin/python -m pytest test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py -q`: **54 passed in 60.27s** (24/24 in `test/test_item10_sentence_bricks.py`, including packing/rewind, `B=2` ragged lane recycling + first-lane-done stop + cursor rewind, and `aot_eager` `fullgraph=True` parity).
   - Broader regression run (prior to final test/budget polish, with core streaming logic intact): `test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py test/test_item10_operator_loop.py test/test_corpus_checkpoint.py test/test_one_backward.py test/test_item135_symbol_access.py`: **77 passed, 2 skipped** (`large_memory`/device skips).
+
+## Plain sentence checkpoint resume, 2026-12-15
+
+On `05b865e69`, a saved continuous brick with two lanes completing four
+and one sentences resumed at offsets [1, 1] instead of [4, 1]. The first
+lane repeated three rows. The plain sentence dataset now supplies the
+cursor protocol already used by the epoch loop. Save the positions after
+rewinding unfinished work and restore them before prefetch. Continuous
+packing cannot reconstruct older mid-epoch checkpoints that lack offsets.
+Restart those runs at an epoch boundary. Byte and trial cursors retain
+tick replay.
+
+The bounded CPU run passed 24/24 in 21.04 seconds of pytest time with
+a 2.33 GiB worker peak. The new regression uses real checkpoint I/O
+and a controlled learner to compare source rows and batch numbers against
+uninterrupted execution for widths 1, 2 and 4. Separate checks cover
+lane recycling, empty source rows, invalid layouts, curriculum and prefetch.
+An additional FineWeb checkpoint test failed before saving in
+`ReadingMemory.choose` on both the parent and the branch. It unpacks
+three fields from the four-field attention result.

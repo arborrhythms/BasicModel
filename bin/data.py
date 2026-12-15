@@ -371,6 +371,30 @@ class SentenceStreamDataset(IterableDataset):
     def _stream_window(self, stream):
         return stream * self.stream_length, (stream + 1) * self.stream_length
 
+    def cursor_state(self):
+        """Snapshot completed source offsets for a plain sentence stream.
+
+        Trial and byte cursors retain their tick-based checkpoint protocol.
+        A continuous brick must be rewound to its completed counts first.
+        """
+        if self._stream_steps is None:
+            return None
+        return dict(kind='sentence', version=1, streams=self.num_streams,
+                    sentences=len(self.inputs), steps=list(self._stream_steps))
+
+    def restore_cursor(self, state):
+        if (self.slab_bytes is not None or state.get('kind') != 'sentence'
+                or state.get('version') != 1 or state.get('streams') != self.num_streams
+                or state.get('sentences') != len(self.inputs)):
+            raise ValueError('sentence resume source or stream layout differs')
+        steps = state.get('steps')
+        if (not isinstance(steps, list) or len(steps) != self.num_streams
+                or any(type(step) is not int or not 0 <= step <= self.stream_length
+                       for step in steps)):
+            raise ValueError('invalid sentence resume positions')
+        self._stream_steps = list(steps)
+        self.last_source_indices = None
+
     def _brick_boundary(self):
         return False
 
