@@ -3628,3 +3628,79 @@ CPU verification with slow and large cases enabled passed **184 tests in
 342.10 s** across motor cortex, opening credit, articulation, operator loop,
 motor credit, ergodic learning, reciprocal naming, word said back and
 documentation links. No tests were skipped.
+
+## SigmaPi exploration review and operator cost (2026-12-14)
+
+### Exploration and opening lessons
+
+The follow-up to `89a39755d5` restores the ordinary Attention and Look
+input projections. With exploration enabled, Pi and the zero-initialized
+nonnegative Sigma diagonal rectify a perturbed clean magnitude. The clean
+parameter sets the sign of its derivative, with the positive branch at
+zero. A negative draw can close the gate. It cannot reverse the gradient.
+At zero, rectification still gives positive mean exploration, as any
+nontrivial nonnegative draw must. The signed SVD diagonal stays linear.
+Evaluation and training with zero sigma retain the original magnitudes.
+
+Certainty counts a channel when a finite gradient exceeds `1e-8` in
+magnitude. Counts and draws are nonpersistent and restart on reload.
+AMP updates them only after a confirmed step. The pending-unit connection
+uses `tanh(gain)` directly. At learning rate 0.0005 its first Adam update
+on a 61-column menu is about 0.0041 logit units.
+
+The paired CPU eager probe used the prior unseeded initial parameters,
+certainty enabled, and the same 32 + 32 + 57 lessons and 60 evaluation
+sentences as above. It ran after the exploration and credit edits, before
+the operator performance edits.
+
+| Ergodic | Training pushes / requests | Final pending gain | Eval rounds/sent | Failed/sent | Look | Enqueue | Act | Done | One word | Recognise a form | Echo |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| off | 14/65 | 0.03009 | 12.000 | 0.000 | 720 | 0 | 0 | 60 | 0/8 | 4/8 | 0/19 |
+| on | 13/67 | 0.02611 | 12.000 | 0.000 | 720 | 0 | 0 | 60 | 0/8 | 4/8 | 0/19 |
+
+Neither run repeated action 46. Both spent the entire budget looking.
+The combined changes do not isolate the effect of either projection.
+The 515-case follow-up remains pending successful greedy reading.
+
+### Operator timing
+
+CPU bf16, `MODEL_COMPILE=none`, `BASICMODEL_DEVICE=cpu`, one thread,
+`bench_sentence_speed.py --model data/BasicModel_dev4096.xml --batch-size 4
+--warmup-bricks 1 --measure-bricks 1`, separate host_reads, cprofile and
+steady runs with and without `--fixed-schedule`. Same taught cut in both
+snapshots. The table reports the measured brick from each mode. Timings
+are single samples with concurrent CPU work. Fixed schedule here exercises
+the CPU dispatcher. Inductor fullgraph tests are separate.
+
+| Schedule | Revision | Steady sent/s | Host profile sent/s | Host reads | cProfile sent/s | choose_operation calls / cumulative s | invoke_structural_face | compose_blocks |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Eager | 89a39755d5 | 0.3821 | 0.4571 | 737 | 0.3921 | 9 / 0.723 | 261 | 353 |
+| Eager | review | 0.4718 | 0.5000 | 646 | 0.4376 | 9 / 0.180 | 5 | 158 |
+| Fixed | 89a39755d5 | 0.0964 | 0.0773 | 1,635 | 0.0918 | 52 / 3.981 | 1,508 | 2,036 |
+| Fixed | review | 0.1164 | 0.1099 | 1,127 | 0.1106 | 52 / 0.855 | 7 | 898 |
+
+CPU eager uses one request packet per round to dispatch selected rules.
+The compiled path keeps static shapes and groups Householder marker stacks.
+Both paths rank competing reference variants and bind positions. Reference
+preparation still serves the entire legality menu. Order expressions with
+matching variables, source and delta share results within each operand slab.
+Empty CPU sparse Pi routes reuse a versioned check. The fixed census still
+includes 550 CPU dense Pi tests, 90 CPU pooling checks and 52 CPU request
+packets. These three shortcuts do not poll an accelerator.
+
+The timing snapshot preceded the final CPU marker dot-product correction.
+A stress check caught an Inductor backward discrepancy with unbound
+matrix-vector operands. Explicit indexing retained the CPU reduction order.
+Eight fresh input/weight draws matched separately compiled marker operators
+for outputs and gradients at the default float32 check. Comparing Inductor
+against eager near the log rails can amplify elementary-function differences.
+The repeated-variant test requires exact eager and AOT parity. An additional
+CPU Inductor comparison of full and narrowed menus differed by up to
+`3.96e-9` in a parameter gradient in one trial. Cross-backend bit equality
+is not established.
+
+CPU verification of `8145aaa05a` passed **111 tests in 48.74 s** across
+ergodic learning, articulation, opening credit, operator loop, host reads,
+custom operations, order contracts, motor cortex, symbol access, compose
+operations, deadlines, compose review, markers and the sparse/dense static
+memory cases. No skipped or expected failures.

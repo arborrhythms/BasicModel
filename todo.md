@@ -88,12 +88,12 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 **Follow-up (2026-12-14, post-`5492c633ed`):** Raised `<composeTemperature>2</composeTemperature>` (`max_ratio=2.0`), limited `normalize_answer` `2 / not_trying_cost` scaling to answer `delta` alone (`illegal_operator_cost` stays `0.25`), replaced uniform `alternatives` with `log(1 - p(act))` in `silent_emission_loss`, exited outer `autocast` in `_sentence_train_step`, and merged `origin/codex/item10-operator-loop-and-stalls` (`00cce5fc3f`). A 515-case CPU diagnostic held `rounds/sent=2.000`, `failed/sent=0.000` (`[look, act, done]`, no `[act, done]` collapse or illegal-op thrashing; ad-hoc `motorTemperature` removed afterward in favor of optional `architecture.ergodic`).
 
-**[Ergodic exploration and enqueue credit](doc/Testing.md#ergodic-weights-and-enqueue-credit-2026-12-14).** SigmaPi4 and motor stages now support optional training noise and certainty annealing. Live text needs a successful STM push for full emission credit. In the 121-case CPU probe, evaluation pushed on 60/60 paths with exploration off and 0/60 with it on. **Open** — diagnose repeated failed actions after the first stroke (off) and before looking (on), then repeat the 515-case evaluation. Neither run earned one-word or echo credit.
-
 ## Open issues
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
+- **Opening chooser.** After [SigmaPi exploration review](doc/Testing.md#sigmapi-exploration-review-and-operator-cost-2026-12-14), both 121-case runs spent all 720 evaluation rounds looking. Recover voluntary enqueue, act and stopping before repeating 515 cases. One word and echo remain at zero.
+- **Compiled compose parity.** Investigate the [CPU Inductor variant gradient difference](doc/Testing.md#operator-timing) of `3.96e-9` and recheck the grouped marker path on ArborStudio.
 - **ArborStudio follow-up.** The [Metal recheck](doc/Testing.md#developmental-chooser-and-metal-recheck-2026-12-14) completed the two previously failing lessons in bf16 and AMP-off. Run the complete multi-epoch GPU assessment after the CPU chooser work.
 - **Mental age ceiling at `0.70` / voluntary `act()` echo & reciprocal naming open:** Voluntary `act()` emission (`age 1.00`) and word↔intensity reciprocal naming (`age 1.50`) remain below threshold (`probe_word_object.py` Order-0 matched vs. unmatched `0.7745 vs. 0.7774` normalized).
 - **Item 1.0 speed and remaining host reads** — [December 14 CPU checks](doc/Testing.md#2026-12-14--item-10-cpu-batch-and-compiler-checks) on `codex/item10-b8-compiler` from `8fede29ed7`: 65 passed. B=8 bf16 CPU Inductor completed both steady bricks with zero new graphs at 0.113 sent/s. Eager B=4 and B=8 measured 1.048 and 0.633 sent/s. B=8 eager host reads fell from 3,681 to 1,941. Remaining work includes role-mask conversions, eager dispatch and reachability, inverse solver selection, sparse publication and accelerator verification of checkpoint replay, multi-brick reset and the ≥10 sent/s target.
@@ -158,6 +158,8 @@ Standing rules:
 - **0. Full Training Session:** FineWeb long run once Items 1.1–1.0 and 0.5 exit ([DevelopmentHistory](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd)).
 
 ### Done
+
+- **SigmaPi exploration and compose dispatch** (`89a39755d5`, `8145aaa05a`). [CPU receipts](doc/Testing.md#sigmapi-exploration-review-and-operator-cost-2026-12-14) cover push-gated credit, certainty updates, selected-rule dispatch, grouped marker stacks and empty Pi route reuse.
 
 - **Intension Attention, Equal L1 Budgets, Two-Channel Non-Negative Σ, `[0, 1]^d` EM Mereology & `AutocastMPS` HOP Fix** (2026-12-13; `7a23c593db`..`b9ec2c6d30`): Activation-only basic Π + `simultaneous` before `OrderFieldPi`; intension-only `LookNetwork` (`ask`/`ask_against`, retired `where`/`where_end`/`when` heads, `bias=True`); `Salience.event_band_asked` + contractive lane-swap inverse; equal Euclidean L1-ball `CandidateBudget.l1_ball` on full & indexed rows; strictly non-negative `(w⁺, w⁻)` Σ (`collapseEveryOrder=no`, `0.5 / nInput` candidate init, `damping=1e-3` CGLS); monotone `colocate` across zero; `[0, 1]^d` codes with order-preserving `em_placement_step` + Option A `CodeMereology.cross_order_codes` (`test_reading_pretraining.py`, `test_item17_look_network.py`, `probe_concept_monotonicity.py` `0` violations); PyTorch `2.15.0` `DispatchKey.AutocastMPS` HOP fallthrough (`BasicModel_dev4096.xml` `B=4` `bf16` MPS Inductor cleared all 6 bricks with `0` OOM, `conflicts=0`, `1.796 sent/s` steady).
 
