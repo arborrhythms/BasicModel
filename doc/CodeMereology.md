@@ -55,6 +55,11 @@ may return a bounded path including the source assertions. The geometric
 `part` calculation cannot supply that provenance. Typed definition
 selection separately projects the symbolic incidence table over a bounded
 horizon. It does not use a learned similarity threshold as a proof.
+Under Alec's 2026-12-15 ruling on *knowing vs. hearing*, Sleep and explicit
+teaching train concept codes from the graph so codes determine parthood:
+`ThoughtFaces.part` bounds `support_true` by geometric containment even when a
+direct LTM relation exists, whereas `query()`, `recall()`, and `isPart` report
+whether LTM has *heard* an assertion and return raw stored testimony.
 
 [Projection tests](../test/test_code_projection_parity.py) compare live
 witnesses and their generation with the previous definition reader on

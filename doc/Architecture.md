@@ -1624,6 +1624,16 @@ queries](TaxonomyQueries.md).
 [query dispatch](../bin/reasoning.py#L586),
 [model entry](../bin/Models.py#L22259).
 
+**Knowing parthood vs. hearing testimony (Alec, 2026-12-15).** During Sleep or
+explicit teaching, LTM trains the cognitive graph and the graph trains concept
+placement codes so the codes themselves are sufficient to determine parthood.
+Accordingly, `ThoughtFaces.part` bounds `support_true` by geometric
+containment consistently for both direct stored relations and multi-hop
+taxonomy paths, keeping `support_false` on its independent lane. By contrast,
+STM's `query()` / `recall()` (and `is_part`) consults LTM to check whether a
+statement has been *heard* before — returning stored testimony and witnesses
+without claiming that concept codes already know it.
+
 ### Thought-operator contracts and shared grammatical VPs
 
 Grammar loading derives structural contracts from role-labelled compose/generate
@@ -2465,6 +2475,25 @@ the band is matched against every place of the out
 buffer by a softmax over the places, and what is put back at a place is the
 sum over the recreated percepts of what each is, times its weight there
 ([One attention](#one-attention)).
+
+**Order >= 1 vs. Order 0 `w⁻ᵀ` routing and top-down *apoha* (Alec, 2026-12-15).**
+Between concepts (Order >= 1, `Salience.above`), every concept already carries
+two truth lanes `(for, against)`, so `w⁻ᵀ` swaps lanes on the way back
+(negation of opposites). At the sensory cortex boundary (Order 0), `.state`
+gating for `look()` and expected presence/absence for `imagine()` follow
+different rules:
+- **`look()` (Order-0 attention gate):** `look()` stamps `.state = (s₀, s₁)`
+  using **same-lane routing** (`s₀` from `w⁺ᵀ·q_for`, `s₁` from
+  `w⁻ᵀ·q_against`). Wide `[1, 1]` attention comprehends co-present objects (for
+  example, a cat and a bird together) without cross-talk, while focused `[1, 0]`
+  and `[0, 1]` looks admit only the requested pole without pulling in
+  unrequested opposing evidence or blocking requested opposition.
+- **`imagine()` (Order-0 sensory expectation / *apoha*):** `imagine()` painting
+  `SensoryField.imagined` keeps **`w⁻ᵀ` lane-swapping** at all orders,
+  preserving top-down *apoha*: imagining a cat paints its supporting features
+  as expected-present (`[1, 0]`) and its opposing features (such as a beak) as
+  expected-absent (`[0, 1]`), so discrepancies against `observed` appear cleanly
+  on the sensory surface.
 
 ---
 

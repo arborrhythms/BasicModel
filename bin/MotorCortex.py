@@ -67,6 +67,12 @@ def paint_canvas(canvas, stroke):
     )
 
 
+def _combine_evidence(current, previous, repeat):
+    """An exact repeat supplies one observation shared across two readings."""
+    union = current + previous - current * previous
+    return torch.lerp(union, (current + previous) * .5, repeat.to(union))
+
+
 class MotorNetwork(nn.Module):
     """One or two Sigma-Pi layers over cognition and the shared STM read.
 
@@ -255,7 +261,11 @@ class MotorNetwork(nn.Module):
             current_gain = 1 + shift * has_prior
             cur_ev = (current_gain[..., None] * evidence.clamp(0.0, 1.0)).clamp_max(1.0)
             prev_ev = (previous_gain[..., None] * prior.clamp(0.0, 1.0)).clamp_max(1.0)
-            evidence = cur_ev + prev_ev - cur_ev * prev_ev
+            # Counting the same percept twice amplifies shared parts and
+            # can make a letter win over its whole. The existing first
+            # contrast band measures overlap. Other bands retain union.
+            repeat = profile[:, 0, None, None] * has_prior[..., None]
+            evidence = _combine_evidence(cur_ev, prev_ev, repeat)
         sym_for, sym_against = evidence.clamp(0.0, 1.0).unbind(-1)
         selected = torch.stack((sym_for * select_w, sym_against * select_w), dim=-1)
         proposed = torch.stack((emit_w, torch.zeros_like(emit_w)), dim=-1)

@@ -144,6 +144,21 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None)
     return delta / delta.norm(dim=1, keepdim=True).clamp_min(1)
 
 
+def _edge_bounds(values, relation, edges, *, lower):
+    """Reduce only present neighbors. Empty neighborhoods impose no constraint."""
+    neutral = 0. if lower else 1.
+    if edges is not None:
+        dst, src = edges if lower else edges[::-1]
+        out = torch.full_like(values, neutral)
+        return out.scatter_reduce_(0, dst[:, None].expand(-1, values.shape[1]),
+                                   values.index_select(0, src), 'amax' if lower else 'amin')
+    # Capture uses fixed tiles, including for dense neighborhoods.
+    rows = relation if lower else relation.T
+    reduce = torch.amax if lower else torch.amin
+    return torch.cat([reduce(torch.where(tile[..., None], values[None], neutral), 1)
+                      for tile in rows.split(32)])
+
+
 @torch.no_grad()
 def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
     """Order-preserving EM step in [0, 1]^d.
@@ -169,20 +184,37 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
         rel = rel & ~torch.eye(n, dtype=torch.bool, device=codes.device)
 
     target = codes if delta is None else (codes + float(rate) * delta)
+    edges = None
+    if rel is not None and not compiling and codes.device.type == 'cpu':
+        # Avoid a dense graph's potentially larger int64 edge list.
+        if torch.count_nonzero(rel) <= 8 * n:
+            edges = rel.nonzero(as_tuple=True)
+            if not len(edges[0]):
+                return target.clamp(0., 1.)
     # E-step: gentle neighborhood centroid blend over structural parts and wholes.
     if rel is not None:
-        adj = (rel | rel.T).to(codes)
-        deg = adj.sum(1, keepdim=True)
-        centroid = (adj @ codes) / deg.clamp_min(1.)
+        if edges is not None:
+            src = torch.cat(edges)
+            dst = torch.cat(edges[::-1])
+            counts = torch.bincount(dst, minlength=n)
+        if edges is not None and counts.max() <= 1:
+            # Disjoint pairs need neither an adjacency matrix nor a sum.
+            deg = counts[:, None]
+            centroid = torch.zeros_like(codes).index_copy_(0, dst, codes.index_select(0, src))
+        else:
+            # Preserve the original fp32 summation order for shared nodes.
+            adj = (rel | rel.T).to(codes)
+            deg = adj.sum(1, keepdim=True)
+            centroid = (adj @ codes) / deg.clamp_min(1.)
+            del adj
         target = torch.where(deg > 0, (1. - float(rate)) * target + float(rate) * centroid, target)
     target = target.clamp(0., 1.)
 
     # M-step: project into [lower, upper] defined by represented parts and wholes.
     if rel is None or (not compiling and not bool(rel.any())):
         return target
-    rel_t = rel.T
-    lower = torch.where(rel[..., None], codes[None], 0.).amax(1)
-    upper = torch.where(rel_t[..., None], codes[None], 1.).amin(1)
+    lower = _edge_bounds(codes, rel, edges, lower=True)
+    upper = _edge_bounds(codes, rel, edges, lower=False)
     feasible = lower <= upper
     clamped = target.clamp(lower, upper)
     midpoint = (0.5 * (lower + upper)).clamp(0., 1.)
@@ -192,8 +224,8 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
     # sweep upward so out[part] <= out[whole] holds to machine precision.
     passes = max(2, min(n, 8))
     for _ in range(passes):
-        max_part = torch.where(rel[..., None], out[None], 0.).amax(1)
-        min_whole = torch.where(rel_t[..., None], out[None], 1.).amin(1)
+        max_part = _edge_bounds(out, rel, edges, lower=True)
+        min_whole = _edge_bounds(out, rel, edges, lower=False)
         low_v = out < max_part - 1e-7
         high_v = out > min_whole + 1e-7
         if not compiling and not bool((low_v | high_v).any()):
@@ -201,7 +233,7 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
         out = torch.where(low_v, 0.5 * (out + max_part), out)
         out = torch.where(high_v, 0.5 * (out + min_whole), out)
     for _ in range(min(n, 8)):
-        max_part = torch.where(rel[..., None], out[None], 0.).amax(1)
+        max_part = _edge_bounds(out, rel, edges, lower=True)
         if not compiling and not bool((out < max_part).any()):
             break
         out = torch.maximum(out, max_part)

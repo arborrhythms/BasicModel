@@ -64,7 +64,7 @@ def _serial(table, masks, values, left, right):
     return torch.stack(results)
 
 
-def _batched(table, masks, values, left, right):
+def _batched(table, masks, values, left, right, ordered):
     """Each kernel has one grammar signature and a common node layout.
 
     Eager compacts the live rows. Capture uses the bounded stream x node
@@ -74,7 +74,7 @@ def _batched(table, masks, values, left, right):
     if torch.compiler.is_compiling():
         # Every variant reads the same incoming tick, even for shared children.
         first_bank, second_bank = C.gather(values, left), C.gather(values, right)
-    for (_, arity, kernel, _), mask in zip(table, masks):
+    for index, ((_, arity, kernel, _), mask) in enumerate(zip(table, masks)):
         if torch.compiler.is_compiling():
             first = torch.where(mask[..., None], first_bank, .5)
             if arity == 2:
@@ -88,10 +88,13 @@ def _batched(table, masks, values, left, right):
             if not len(b):
                 continue
             first = values[b, left[b, n]][:, None]
-            if arity == 2:
-                made = kernel(first, values[b, right[b, n]][:, None])
+            args = (first, values[b, right[b, n]][:, None]) if arity == 2 else (first,)
+            if index in ordered:
+                # nonzero enumerates stream then physical node, just like
+                # the reference. Keep parameter reductions in that order.
+                made = torch.cat([kernel(*point) for point in zip(*(x.split(1) for x in args))])
             else:
-                made = kernel(first)
+                made = kernel(*args)
             result = result.index_put((b, n), made[:, 0].to(result))
     return result
 
@@ -118,8 +121,12 @@ class RootExecutor:
     [B,N] dependency table of source concept rows (-1 for no dependency).
     They target seated kinds. Lower members read the frozen input, while
     recurrent members read only the previous tick.
+
+    Registered modules with parameters retain scalar application order.
+    Set batch_trainable=True only when reduction-order differences are
+    acceptable. Plain callables must be pure and parameter-free.
     """
-    def __init__(self, kernels, *, ramsified_orders=None, rule_ids=None):
+    def __init__(self, kernels, *, ramsified_orders=None, rule_ids=None, batch_trainable=False):
         from Language import illegal_operator_cost, round_cost
         from OrderContract import rule_id
         from OrderPolicy import ramsified
@@ -128,6 +135,13 @@ class RootExecutor:
         self.round_cost = round_cost()
         self.illegal_cost = illegal_operator_cost()
         self.table = tuple(kernels)
+        # Even pointwise learned maps can reduce shared parameter gradients
+        # in a different order across a batch. Resolve the policy once with
+        # the grammar, including frozen parameters that may later be thawed.
+        self.ordered = tuple(
+            i for i, (_, _, op, _) in enumerate(self.table)
+            if not batch_trainable and isinstance(op, torch.nn.Module)
+            and next(op.parameters(), None) is not None)
         ids = {} if rule_ids is None else rule_ids
         self.rules = tuple(ids.get(name, rule_id(name)) for _, _, _, name in self.table)
         if len({key for key, _, _, _ in self.table}) != len(self.table):
@@ -136,12 +150,12 @@ class RootExecutor:
             ids.get(name, rule_id(name)) for name in ('pending', 'compound', 'bind', 'marker'))
 
     @classmethod
-    def from_language(cls, language):
+    def from_language(cls, language, *, batch_trainable=False):
         from TreeEvaluation import kernels
         rules = (*language._compose_binary_rules, *language._compose_unary_rules)
         ids = {rule.method_name: rule.rule_id for rule in rules
                if getattr(rule, 'order_contract', None) is not None}
-        return cls(kernels(language), rule_ids=ids)
+        return cls(kernels(language), rule_ids=ids, batch_trainable=batch_trainable)
 
     def __call__(self, field, tree, selected=None, *, ticks=1, concurrent=True, dependencies=None, settle=False):
         if ticks < 1:
@@ -224,12 +238,16 @@ class RootExecutor:
         costs = failed.to(values) * self.illegal_cost
         history = []
         ready = torch.zeros_like(live)
-        dispatch = _batched if concurrent else _serial
+        # Static capture cannot split a data-dependent number of active
+        # nodes. A menu with learned kernels keeps the reference schedule
+        # there unless the caller explicitly accepts batched reductions.
+        batch = concurrent and not (self.ordered and torch.compiler.is_compiling())
         for _ in range(ticks):
             previous = field.symbols if field.previous is None else field.previous
             advance = under & ~known & ((left < 0) | known.gather(1, a)) & ((right < 0) | known.gather(1, b))
             masks = tuple(advance & match for match in matched)
-            values = dispatch(self.table, masks, values, a, b)
+            values = (_batched(self.table, masks, values, a, b, self.ordered) if batch
+                      else _serial(self.table, masks, values, a, b))
             known = known | advance
             complete = live & known.gather(1, index)
             writes = complete & ~ready

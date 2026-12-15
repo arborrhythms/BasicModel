@@ -4328,7 +4328,6 @@ documentation worker passed 125/125 in 17.55 s (0.43 GiB peak).
     - `test/test_doc_links.py`: **126 passed** (verified after final `todo.md` / `doc/Testing.md` edits).
   - **MPS `inductor` `bf16` (`ArborBook.local`):** `util.compile(..., fullgraph=True, backend='inductor')` passed on `mps:0` (`MPS_IMAGINATION_FIXES_OK` in `26s`) for `Salience.above(..., queries=2)` parity/isolation with 2 coincident placed readings and `SensoryField.integrate`.
 
-
 ### 2026-12-15: Steady-State Inductor Guards, First-Pi Topology Publish & `Salience.above` Stride Fix
 
 - **Merged `claude/item10-graph-breaks` (`58221147aa`) + `bin/Salience.py` `torch.cond` `.contiguous()` fix onto `main`:**
@@ -4343,3 +4342,195 @@ documentation worker passed 125/125 in 17.55 s (0.43 GiB peak).
   - **After (`B=8`, `after1_mps_all_b8`):** `conflicts=0`, **`graphs=0, compile=0.00s`** across all four post-warmup bricks (`brick 1 (steady): 0.015 sent/s`, `brick 2 (steady): 0.015 sent/s`, `brick 3 (cprofile): 0.017 sent/s`, `brick 4 (host_reads): 0.016 sent/s`).
 - **Targeted CPU verification on `main` (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off`):**
   - `test/test_item10_steady_guards.py` (3), `test/test_item10_host_reads.py` (8), `test/test_salience_work.py` (8), `test/test_sentence_fullgraph_regions.py::test_sentence_regions_compile_without_graph_breaks` (1), and `test/test_doc_links.py` (126): **146 passed (0 failed)**.
+
+## Mixed root execution and inclusion audit (2026-12-15)
+
+Base `fb9173b024`. CPU eager fp32, two OpenMP, MKL and OpenBLAS threads,
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`.
+Each worker has an 8 GiB RSS ceiling and a 30-minute limit. At most two
+workers ran together. No MPS run or default sweep.
+
+### Structural coordinates
+
+[The inclusion audit](../bin/CodeMereology.py) counts missing and invented
+ordered pairs by source and destination order. Both directions matter.
+It uses an independent boolean oracle and tiles the comparison axis.
+It refuses empty codes. No audit runs during ordinary reads.
+
+[The lift fixture](../test/test_code_mereology.py) seats two disjoint
+unary chains across orders 0 through 3, with unit links and two independent
+percept addresses. It presents both branches to the opening placement
+update eight times. There are 64 ordered pairs including eight self pairs,
+12 strict inclusions and 44 unrelated or reversed pairs. On this fixture
+all within-order comparisons agreed. Each cell below counts lost / invented
+inclusions, including the reverse comparison for each order pair.
+
+| Coordinates | 0–1 | 1–2 | 2–3 | 0–2 | 1–3 | 0–3 |
+|---|---:|---:|---:|---:|---:|---:|
+| Raw similarity W | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 |
+| Native placement | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 |
+| Decoded positive support | 0 / 2 | 0 / 2 | 0 / 2 | 0 / 2 | 0 / 2 | 0 / 2 |
+
+Independent order coordinates carry no cross-order inequality guarantee.
+A unary lift and its child have identical percept support. Downward decoding
+therefore admits the reverse relation too. This is a counterexample to
+retiring structural coordinates, even with exact arithmetic. It is a
+controlled inventory, not a prevalence estimate for trained checkpoints.
+Keep graded Pi/Sigma projection, referent identity, and structural proof
+and boundary operations. A monotone activation probe alone cannot prove
+order reflection.
+
+### Placement cost
+
+Fresh processes, one warmup then median of four full
+`ConceptPlacement.em_placement_step` calls, fp32 width 16, no gradients.
+The fixture contains N/2 disjoint feasible part/whole pairs. Both dense
+boolean relation orientations are supplied. Peak memory includes Python,
+PyTorch, inputs and temporary allocations. This isolates one order update
+and excludes inventory construction, retrieval and projection.
+
+| Rows | Median ms | Rows/s | Process peak MiB |
+|---:|---:|---:|---:|
+| 512 | 19.7984 | 25,861 | 219.0 |
+| 2,048 | 365.2959 | 5,606 | 444.0 |
+| 4,096 | 1,444.1451 | 2,836 | 1,296.1 |
+
+The dense feasibility reductions materialize an N by N by d field even
+for sparse pairs. At 4,096 rows one fp32 temporary alone takes 1 GiB.
+Use a tiled or indexed extremum before scaling that update to wide codes.
+
+```sh
+for n in 512 2048 4096; do
+  .venv/bin/python test/probe_item10_exit.py placement "$n"
+done
+for b in 1 4 8; do
+  for schedule in serial concurrent; do
+    .venv/bin/python test/probe_item10_exit.py "$schedule" "$b"
+  done
+done
+```
+
+### Stage 4 audit only
+
+[The intervention tests](../test/test_item10_expectation_audit.py) isolate
+the supervised quantity or its input one at a time. No live mechanism was
+deleted. A forward match by itself says nothing about credit assignment.
+
+| Mechanism | CPU intervention and result | Recommendation |
+|---|---|---|
+| OccurrenceCredit | Detaching the request preserved the measured window error exactly and removed its request gradient. | Keep the request objective. Reuse a projection only with matched chart, delay, support and gradients. |
+| LookForecast | Changing the concealed target left the estimate identical. Removing visible evidence zeroed both predictions. | Keep the outside mask and surprise accounting. An already blended image cannot supply a withheld target. |
+| ConceptExpectation | Two distinct prefixes recovered both omitted properties. Removing the reader shut off both S0 and S1 presentations through the current sleep guard. | Retain. Decouple replay admission before testing recurrent replacement. The guard alone does not prove that this particular network is necessary. |
+| PerceptExpectation | Cold and history-conditioned forecasts gave identical attended content, different residuals and a local parameter gradient. | The prediction term cancels on the immediate content path. Keep arrival history and local loss until an alternative preserves their effects. |
+| SymbolExpectation | With equal current input, two different prior fields learned two distinct answers. Removing the prior made both logits identical. | Retain contextual symbol activation and document resets. Audit future-symbol supervision separately. |
+| IdeaRead | Removing the stack removed the independent idea term. The live teacher trained the stack with both opening observation and semantic root detached. | Keep until intuition matches the teacher and gradient isolation. |
+
+The omitted-property and delayed-symbol checks are small supervised probes.
+They do not certify end-to-end language learning. The immediate percept
+content computation is the only demonstrated redundancy in this comparison.
+
+### Working and recalled roots
+
+The base already requests concurrent execution for automatic eager
+multi-root sentence close. `CognitiveState.execute_roots` still defaults
+to the serial reference. Pass `concurrent=True` explicitly for the mixed
+bank. The model hook is `model.enable_root_execution(concurrent=True, ticks=2)`
+for these depth-two fixtures. Choose a sufficient tick budget for other trees.
+
+[The root tests](../test/test_item10_root_execution.py) compare two
+recalled reversed clauses sharing operands, a working reference to one
+child and a local deposit at the same concept seat. The selection mixes
+0, 1, 2 and 4 roots in four lanes. Serial and concurrent CPU eager and
+AOT eager fullgraph results matched with zero tolerances for the entire
+run, including per-tick outputs, STM, delayed state, writes, costs and
+gradients into the node bank, truth lanes and both input fields. LTM
+buffers and MTM pins stayed unchanged. A corrupt operator on one root
+incurred one penalty while its sibling completed.
+
+[Benchmark](../test/probe_item10_exit.py) with four live roots per
+lane, two ticks, the Part grammar adapter, forward and backward,
+one warmup and 64 timed iterations per fresh process. The median
+excludes recall admission. Rates are completed roots per second.
+Peak RSS includes model construction and imports.
+
+| B | Serial ms | Concurrent ms | Serial roots/s | Concurrent roots/s | Serial MiB | Concurrent MiB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.0456 | 0.6342 | 3,826 | 6,307 | 460.0 | 495.2 |
+| 4 | 1.6415 | 0.6024 | 9,747 | 26,560 | 472.5 | 486.1 |
+| 8 | 2.6467 | 0.6795 | 12,090 | 47,091 | 503.2 | 504.6 |
+
+**Keep the default gate.** Unrestricted batching of a learned Sigma/Pi
+adapter reduced five calls of each layer to two over ten active nodes
+and three ticks. The leaf gradient matched in one float64 probe, but
+the largest parameter-gradient discrepancy was 7.105427357601002e−15.
+A joint parameter reduction changes summation order. By default eager
+execution batches pure operators and applies parameterized modules in
+stream and node order. Captured menus with such modules conservatively
+use serial dispatch. `batch_trainable=True` on RootExecutor is an
+explicit numerical experiment. Do not infer full-loop speed, arbitrary
+kernel parity or accelerator gains from this microbenchmark.
+
+### Exit gate limitations
+
+An isolated source export of Stage 2 (`2dfad2ca19`) with
+`projectOnDemand=true` and `sensoryField=true` passed 20 checks covering
+the new intervention tests, LookForecast, IdeaRead and the promotion
+boundary. A separate one-word training smoke test verified both settings,
+a materialized sensory readout, two LookForecast calls and one
+OccurrenceCredit call. This was a coexistence check. The small algebra
+probes do not depend on either setting. No stacked branch was merged.
+
+The MM_early monotonicity probe reported zero decreases for Pi4 and
+nonnegative Sigma4, zero negative candidate coefficients at orders
+0–2, zero field Pi decreases at orders 0 and 1, and zero EM violations.
+The unrestricted signed Sigma4 control had 739 decreases.
+
+Four existing gates failed independently with both edited runtime
+modules replaced by their exact `fb9173b024` sources. The parent runs
+used the same checkout, environment and test fixtures. Preserve these
+as open learning issues for the sweep owner.
+
+| File | Failure |
+|---|---|
+| `test_item18_expect.py` | The omitted native word fixture has an unassigned hidden concept row at line 84, before the 200 training presentations. |
+| `test_item14_unit_delay.py` | The gained/lost/kept Sigma exercise fails its effective sign check. |
+| `test_item14_unit_delay.py` | The learned delayed entry has no joined gradient at line 334. |
+| `test_item14_unit_delay.py` | The prior field at the second opening differs from the first opening at line 732. |
+
+These failures prevent certifying omitted-word or delayed-learning
+replacement. Retain all six mechanisms pending end-to-end parity.
+
+**Branch verification.** The combined 19-file CPU run passed 134 tests
+and failed the four gates above in 156.49 s. Peak sampled RSS was
+2,380,160 KiB. One existing tensor-to-scalar warning came from the
+delay suite. The documentation suite passed 126 tests. No skips,
+expected failures or relaxed tolerances. The Stage 2 export checks
+are separate from the branch totals.
+
+## Indexed placement and Order 0–2 paired contrast (2026-12-15)
+
+Integrated clean commits from `origin/codex/item11-age150-and-indexed-placement` (`37b7f24e41`, Order 0–2 `_lift_pair` / `OrderFieldPi` lerp from `8191978774`, and `ef10a77bd3` `MotorCortex._combine_evidence`); the `PRELEXICAL` side-path (`Articulation._paired`, `Output.intensity`, `atomic` branch) was intentionally excluded from `main`.
+
+### Placement after indexing
+
+Same [placement fixture](#placement-cost), one fresh process per size (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`, 2 threads).
+
+| Rows | Earlier ms | Indexed ms | Rows/s | Earlier MiB | Indexed MiB |
+|---:|---:|---:|---:|---:|---:|
+| 512 | 19.7984 | 2.0680 | 247,580 | 219.0 | 202.0 |
+| 2,048 | 365.2959 | 10.2897 | 199,035 | 444.0 | 217.6 |
+| 4,096 | 1,444.1451 | 33.0610 | 123,892 | 1,296.1 | 268.7 |
+| 8,192 | — | 121.6805 | 67,324 | — | 464.6 |
+
+### Order 0–2 paired contrast (`probe_word_object.py`)
+
+`OrderFieldPi` lerps from the fractional full-field product toward the principal symbol via `candidate_gain` under `_lift_pair`, lifting Orders 1 and 2 from `2/11` and `1/11` (zero margin at 6 decimals) to **11/11 in both directions at every order**:
+
+| Normalize | Placement | Order 0 | Order 1 | Order 2 |
+|---|---|---:|---:|---:|
+| off | off | +0.535290 | +0.422116 | +0.306962 |
+| off | on | +0.535290 | +0.422116 | +0.306962 |
+| on | off | +0.535290 | +0.390708 | +0.256572 |
+| on | on | +0.535290 | +0.390707 | +0.256572 |
+
+Monotonicity (`probe_concept_monotonicity.py`): zero Pi4 or nonnegative Sigma4 decreases, zero negative coefficients at orders 0–2, zero field Pi decreases, zero EM violations (`1,070` decreases on the signed Sigma4 control). Motor repeat-band overlap (`MotorCortex._combine_evidence`) restores `8/8` forms alongside `8/8` recall and `19/19` echo on reload.

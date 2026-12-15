@@ -219,3 +219,37 @@ def learn_pairs(owner, openings):
             weights.index_copy_(0, winner, row.lerp(pattern.mean(0, keepdim=True), rate))
             if against is not None:
                 against.index_copy_(0, winner, against.index_select(0, winner) * (1 - rate))
+            if hasattr(owner, '_concept_allocator'):
+                _lift_pair(owner, sigma.candidate_start + winner, frozen, rate)
+
+
+def _lift_pair(owner, source, frozen, rate):
+    """Follow one shared sensory winner up the current-order symbol columns.
+
+    Only the preceding order participates. Each competition reuses an
+    established input or specializes a diffuse row. Neither pole changes sign.
+    """
+    store = owner._concept_allocator.layer(0)
+    for pi, sigma in zip(getattr(store, 'field_pi', ()), getattr(store, 'orders', ())):
+        if (not hasattr(pi, 'full_start') or not hasattr(sigma, 'source_range')
+                or getattr(sigma, 'candidate_against', None) is None or not len(sigma.candidate_weight)):
+            break
+        index = source - pi.candidate_start
+        weights = sigma.candidate_weight
+        against = sigma.candidate_against
+        lo, hi = sigma.source_range
+        mass = weights[:, lo:hi].square().sum(1) + against[:, lo:hi].square().sum(1)
+        score = weights.index_select(1, source)[:, 0] / mass.sqrt().clamp_min(torch.finfo(weights.dtype).eps)
+        free = torch.tensor([sigma.candidate_start + i not in frozen
+                             for i in range(len(weights))], device=weights.device)
+        winner = score.masked_fill(~free, -torch.inf).argmax().reshape(1)
+        rate = rate * free.index_select(0, winner)[:, None]
+        gain = pi.candidate_gain
+        old = gain.index_select(0, index)
+        gain.index_copy_(0, index, torch.lerp(old, torch.ones_like(old), rate.flatten()))
+        for bank in (weights, against):
+            row = bank.index_select(0, winner) * (1 - rate)
+            if bank is weights:
+                row.scatter_add_(1, source[:, None], rate)
+            bank.index_copy_(0, winner, row)
+        source = sigma.candidate_start + winner

@@ -162,6 +162,16 @@ a ranked list is not a stable address. Clear the count when ownership
 changes. Resolve duplicate references to the same occurrence within a
 source before committing a write.
 
+*(Order-0 routing ruling — Alec, 2026-12-15:)* `imagine()` paints
+`SensoryField.imagined` using **`w⁻ᵀ` lane-swapping** at all orders (including
+Order 0), preserving top-down *apoha* so imagining a concept marks its
+opposing features as expected-absent (`[0, 1]`) for surprise comparison
+against `observed`. By contrast, `look()` stamps `.state` on observed
+percepts using **same-lane routing** at Order 0 (while keeping `w⁻ᵀ`
+lane-swapping at Order >= 1 in `Salience.above`), so wide `[1, 1]` attention
+comprehends co-present objects together and focused `[1, 0]` / `[0, 1]` looks
+do not cross-leak or block requested evidence.
+
 1. Apply `blink()` to the selected lanes, clearing the means and counts of
    both records. A blink invalidates stale sensory results. It preserves STM,
    the pending word receipt, delayed cognition, attention memory and the

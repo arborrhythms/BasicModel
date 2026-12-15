@@ -94,3 +94,46 @@ def test_event_band_backward_uses_the_coordinates_seen_at_forecast():
     codes.zero_()
     grad, = torch.autograd.grad(band.sum(), down)
     torch.testing.assert_close(grad, expected)
+
+
+def test_two_lifts_reuse_source_columns_without_touching_frozen_rows():
+    from Layers import OrderFieldPi
+    from IntuitionField import _lift_pair
+    def sigma(start, lo):
+        return SimpleNamespace(candidate_start=start, source_range=(lo, lo+4),
+                               candidate_weight=torch.full((4, 16), 1/64),
+                               candidate_against=torch.full((4, 16), 1/64))
+    first, second = sigma(4, 0), sigma(8, 4)
+    layers = [OrderFieldPi(8, 4, 4) for _ in range(2)]
+    for i, pi in enumerate(layers):
+        pi.seat_candidates(i, 4*i)
+        pi.full_start = 0
+    store = SimpleNamespace(field_pi=layers, orders=[first, second])
+    owner = SimpleNamespace(_concept_allocator=SimpleNamespace(layer=lambda _: store))
+    with torch.no_grad():
+        for _ in range(4):
+            for source in (0, 1):
+                _lift_pair(owner, torch.tensor([source]), {4, 8}, torch.tensor([[.5]]))
+    for layer in (first, second):
+        assert torch.equal(layer.candidate_weight[0], torch.full((16,), 1/64))
+        assert layer.candidate_weight.ge(0).all() and layer.candidate_against.ge(0).all()
+        assert (layer.candidate_weight.amax(1) > .5).sum() == 2
+    field = torch.full((2, 1, 2, 8), .125)
+    stated = torch.zeros(4, 2, 1, 2)
+    stated[0, 0, 0, 0] = stated[1, 1, 0, 0] = 1.
+    result = layers[0](field, stated)[0]
+    assert result[0, 0, 0, 0] > result[0, 1, 0, 0]
+    assert result[1, 1, 0, 0] > result[1, 0, 0, 0]
+
+
+def test_motor_repeat_counts_once_and_distinct_readings_keep_union():
+    from MotorCortex import _combine_evidence
+    x = torch.tensor([[[.25, .5]], [[.25, .5]], [[.25, .5]]], requires_grad=True)
+    y = torch.tensor([[[.25, .5]], [[.5, .25]], [[0., 0.]]], requires_grad=True)
+    overlap = torch.tensor([1., 0., 0.])[:, None, None]
+    result = _combine_evidence(x, y, overlap)
+    assert torch.equal(result[0], x[0])
+    assert torch.equal(result[1], x[1] + y[1] - x[1] * y[1])
+    assert torch.equal(result[2], x[2])
+    for grad in torch.autograd.grad(result.sum(), (x, y)):
+        assert torch.equal(grad[0], torch.full_like(grad[0], .5))

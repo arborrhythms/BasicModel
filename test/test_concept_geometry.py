@@ -139,3 +139,67 @@ def test_look_salience_over_physical_rows_and_an_upper_order():
     torch.testing.assert_close(actual, expected)
     torch.testing.assert_close(torch.autograd.grad(actual.sum(), values, retain_graph=True),
                                torch.autograd.grad(expected.sum(), values))
+
+
+def _dense_placement(x, delta, edges):
+    """Pre-indexing oracle, including simultaneous crossings and the final sweep."""
+    x = x.clamp(0., 1.)
+    edges = edges & ~torch.eye(len(x), dtype=torch.bool)
+    adjacency = (edges | edges.T).float()
+    degree = adjacency.sum(1, keepdim=True)
+    center = (adjacency @ x) / degree.clamp_min(1.)
+    target = x + .1 * delta
+    target = torch.where(degree > 0, .9 * target + .1 * center, target).clamp(0., 1.)
+
+    def bounds(value):
+        return (torch.where(edges[..., None], value[None], 0.).amax(1),
+                torch.where(edges.T[..., None], value[None], 1.).amin(1))
+
+    lo, hi = bounds(x)
+    result = torch.where(lo <= hi, target.clamp(lo, hi), .5 * (lo + hi))
+    for _ in range(8):
+        lo, hi = bounds(result)
+        below, above = result < lo - 1e-7, result > hi + 1e-7
+        result = torch.where(below, .5 * (result + lo), result)
+        result = torch.where(above, .5 * (result + hi), result)
+    for _ in range(8):
+        result = torch.maximum(result, bounds(result)[0])
+    return result
+
+
+def test_placement_indexed_and_static_tiles_match_dense():
+    from ConceptPlacement import em_placement_step
+    from torch._dynamo.testing import CompileCounter
+    counter = CompileCounter()
+    compiled = torch.compile(em_placement_step, fullgraph=True, backend=counter)
+    x = torch.rand(64, 16)
+    delta = torch.randn_like(x)
+    pairs = torch.zeros(64, 64, dtype=torch.bool)
+    pairs[32:, :32] = torch.eye(32, dtype=torch.bool)
+    for mask in (pairs, pairs | pairs.T, torch.rand(64, 64) < .0625,
+                 torch.rand(64, 64) < .5, torch.zeros_like(pairs)):
+        expected = _dense_placement(x, delta, mask)
+        for fn in (em_placement_step, compiled):
+            actual = fn(x, delta=delta, parts=mask, wholes=mask.T)
+            torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    assert counter.frame_count == 1
+
+
+def test_placement_sparse_chain_never_expands_the_relation_by_code_width():
+    from ConceptPlacement import em_placement_step
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    class Limit(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            result = func(*args, **(kwargs or {}))
+            for item in result if isinstance(result, tuple) else (result,):
+                if torch.is_tensor(item):
+                    assert item.numel() <= 512 ** 2, (func, item.shape)
+            return result
+
+    chain = torch.eye(512, dtype=torch.bool).roll(1, 0)
+    chain[0] = False
+    codes = torch.rand(512, 16).sort(0).values
+    with Limit():
+        out = em_placement_step(codes, parts=chain)
+    assert (out[1:] >= out[:-1]).all()
