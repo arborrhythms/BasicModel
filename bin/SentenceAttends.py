@@ -2820,6 +2820,8 @@ class Attends:
                         torch._dynamo.maybe_mark_dynamic(look_field.evidence, 2)
                     if torch.is_tensor(inventory_rows) and inventory_rows.ndim >= 1 and inventory_rows.shape[0] >= 2:
                         torch._dynamo.maybe_mark_dynamic(inventory_rows, 0)
+                    # The narrow just published this look's percept field.
+                    owner._mark_percept_field_dynamic()
                 unit, own, memory, primed, fragment_leaf = s.look_fn(
                     model, owner, bank, state, where,
                     look_field, inventory_rows, extent, words, rows, index, found,

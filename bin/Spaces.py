@@ -16547,8 +16547,34 @@ class ConceptualSpace(Space):
                 if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
                     torch._dynamo.maybe_mark_dynamic(t, 0)
 
+    # Axes of the published percept field that vary between sentences: the
+    # percept rows grow with the vocabulary, readings and attended
+    # occurrences follow the presentation. Batch and pole are fixed.
+    _PERCEPT_FIELD_AXES = (('values', (0, 2)), ('events', (0, 2)), ('spans', (1,)),
+                           ('where', (1,)), ('when', (1,)), ('when_band', (1,)),
+                           ('boundaries', (1, 3)), ('reading', (1,)), ('index', (1,)),
+                           ('codes', (0,)), ('row_tensor', (0,)))
+
+    def _mark_percept_field_dynamic(self):
+        """Admit the published percept field to compiled regions without
+        specializing on its row or reading counts. Compiled regions publish
+        a new field each look, so callers mark it again before each entry."""
+        field = self.__dict__.get('_percept_field')
+        if field is None or isinstance(field, tuple) or torch.compiler.is_compiling():
+            return
+        def _md(t, dims):
+            for d in dims:
+                if torch.is_tensor(t) and t.ndim > d and t.shape[d] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, d)
+        for name, dims in self._PERCEPT_FIELD_AXES:
+            _md(getattr(field, name, None), dims)
+        parts = getattr(field, 'parts', None)
+        if isinstance(parts, tuple) and len(parts) == 2:
+            _md(parts[1], (0, 2))
+
     def _mark_owner_sparse_dynamic(self, device=None):
         self._mark_sparse_sigma_dynamic(getattr(self, 'order_zero', None), device=device)
+        self._mark_percept_field_dynamic()
         oz_cached = self.__dict__.get('_cached_oz_keyed_rows')
         if isinstance(oz_cached, tuple) and len(oz_cached) >= 3:
             t = oz_cached[2]

@@ -712,6 +712,24 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     return recovered
 
 
+def general_inventory(said, pull, table, batch, device):
+    """Dynamo specializes zero and one even on dynamic axes. Keep the said
+    list, the substring pulls and the spelling width in the general regime
+    with entries that name nothing: no said row, no witness, no byte. A
+    table of single-byte spellings has one column until the first longer
+    form arrives; padded, both compile one graph."""
+    if said is None:
+        said = torch.full((batch, 2, 2), -1, dtype=torch.long, device=device)
+    elif said.shape[1] < 2:
+        said = F.pad(said, (0, 0, 0, 2 - said.shape[1]), value=-1)
+    if len(table) and len(pull[0]) < 2:
+        pad = (0, 2 - len(pull[0]))
+        pull = F.pad(pull[0], pad), F.pad(pull[1], pad, value=-1)
+    if table.shape[1] < 2:
+        table = F.pad(table, (0, 2 - table.shape[1]), value=-1)
+    return said, pull, table
+
+
 class _ReverseInput:
     """Unified carrier passed to compiled ``_reverse_core`` so Dynamo never guards on field subclass type."""
     __slots__ = ('where', 'when', 'wires', 'said', 'motor_activity', 'evidence', 'is_motor', 'is_held')
@@ -761,16 +779,7 @@ def reverse(model, sub, field, *, _core_fn=None):
     rand_what = torch.rand((B, E, P), device=dev) if P else None
     rand_where = torch.rand((B, E, t1 - t0), device=dev)
     motor_activity = getattr(field, 'motor_activity', None) if is_motor else None
-    said = getattr(field, 'said', None)
-    # Dynamo specializes zero and one even on dynamic axes. Keep both
-    # optional lists in the general regime, with no additional witnesses.
-    if said is None:
-        said = torch.full((B, 2, 2), -1, dtype=torch.long, device=dev)
-    elif said.shape[1] < 2:
-        said = F.pad(said, (0, 0, 0, 2 - said.shape[1]), value=-1)
-    if P and len(pull[0]) < 2:
-        pad = (0, 2 - len(pull[0]))
-        pull = F.pad(pull[0], pad), F.pad(pull[1], pad, value=-1)
+    said, pull, table = general_inventory(getattr(field, 'said', None), pull, table, B, dev)
     reverse_input = _ReverseInput(
         field.where, field.when, field.wires, said, motor_activity, field.evidence, is_motor, is_held)
     def _md(t, *dims):
