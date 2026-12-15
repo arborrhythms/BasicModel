@@ -10,46 +10,56 @@ of expectation. It does not enable a new training objective.
 ## 1. Decision
 
 **Cognition makes implications available in conceptual space. Attention
-selects among them. Imagination gives selected concepts a sensory expression
+uses them to choose operations. Imagination gives selected concepts a sensory expression
 when one is useful.** Attention must be able to choose an operation without
 first projecting the whole conceptual field into percepts.
 
 Consider a cube with three visible faces. The visible faces support the
 concept of a cube. Its other faces are implicit in that conception now.
-Attention might select a hidden face, examine the relationship between
-faces, turn the cube, or describe it. Only a choice requiring sensory
+Attention might choose to imagine a hidden face, examine the relationship
+between faces, turn the cube, or describe it. Only a choice requiring sensory
 expression needs to visualize that face. The model can understand that
 the cube has six faces without first drawing six faces.
 
 ## 2. The revised architecture
 
+**Four networks share the work.** Cognition is the bidirectional graph.
+The other three networks read a shared encoding of the current state,
+including the conceptual implications available after opening.
+
+| Network | Responsibility |
+|---|---|
+| Cognition | `cognize()` builds the conceptual field from percepts. Its present implications constitute conceptual expectation. `imagine()` projects relevant concepts through the same graph into sensory space on demand. |
+| Attention ([AttentionNetwork](../../bin/AttentionNetwork.py)) | Choose which operations to run and write its own working memory into proprioception. |
+| Sensory ([LookNetwork](../../bin/LookNetwork.py)) | When `look()` runs, form the entire conceptual request and use it to determine what to examine, where and when. Read the external evidence there. |
+| Motor ([MotorNetwork](../../bin/MotorCortex.py)) | When `act()` runs, determine what to express and where to place the stroke. |
+
+Keep the [separation of choice, request and stroke](2026-12-10-attention-look-act.md).
+Each has its own hidden layers. Sensory and Motor can read Attention's
+explicit working memory. Neither consumes Attention's hidden vector.
+Shared inputs and working memory can still carry gradients. Keep the
+request head entirely in Sensory.
+
 ```text
-              present external evidence
-                         │
-                      look()
-                         │
-                         ▼
-                   sensory space ◄───────────────┐
-                         │                        │
-                     cognize()                imagine()
-                         │                        ▲
-                         ▼                        │
-          conceptual field, including             │
-           what its activity implies              │
-                         │                        │
-                         ▼                        │
-                     Attention ── selected concepts
-                         │
-             ┌───────────┼───────────┬──────────────┐
-             ▼           ▼           ▼              ▼
-        examine      think or      express      clear sensory
-        via look()   use STM       via act()    history via blink()
+              Cognition's committed conceptual field
+                              │
+                       shared encoding
+                ┌─────────────┼─────────────┐
+                ▼             ▼             ▼
+            Attention      Sensory        Motor
+            operations     look()         act()
+            and memory        │             │
+                              ▼             ▼
+    Cognition.imagine() → sensory field   motor canvas
+                              │
+                              ▼
+                     Cognition.cognize()
 ```
 
-Arrows show dependencies. A chooser can select a new look directly.
-It can also imagine a detail, inspect the resulting sensory expression,
-and use it to guide a subsequent look. The opening observation has its
-own independent path. No cycle in this diagram must finish in one tick.
+The diagram shows information flow. Attention schedules the operations.
+The opening observation has its own independent path. A later look can
+use a committed image. No cycle must finish in one tick. Expectation
+requires no fifth network in this design.
 
 ### What the field contains
 
@@ -81,13 +91,13 @@ Verify that the encoding distinguishes hypotheses with different relevant
 parts. Add a selective conceptual read if pooled summaries lose that
 distinction. A summary that merely reports total activation is insufficient.
 
-The choice comprises an operation and the relevant conceptual scope.
-Keep the choice of a perceptual location distinct from belief about its
-content. Looking for a cat in a room thought empty is a valid choice.
+Attention chooses an operation. The operation reads its operands from
+committed state. Choosing `look()` leaves the request to Sensory.
+Keep the search goal distinct from belief about the content. Looking for a cat in a room thought empty is a valid choice.
 Changing the search goal can change the request without inserting a cat
 into the expected field.
 
-For a sensory expression, pass the selected two-lane conceptual activity
+For `imagine()`, pass the operand’s two-lane conceptual activity
 to the existing downward graph. Use the result before any intersection
 with external occurrences as the expected perceptual field. A look
 independently reads what is available at its selected place and time.
@@ -109,11 +119,12 @@ The scope of attention can change in two ways. **Mereological attention**
 selects a whole or some of its parts. **Referential attention** selects
 the level at which something is considered, such as a spoken word, its
 occurrence as a thought, or what it refers to. These distinctions cross
-the following four responsibilities of one chooser.
+the following four kinds of operation scheduled by Attention. Conceptual and
+structural operations both run in Cognition.
 
 | Responsibility | Choices | What makes the choice useful |
 |---|---|---|
-| Sensory | `look()`, fixation, fragment, `blink()`, idle | A relevant detail, missing evidence, distraction or a need to examine afresh |
+| Sensory | `look()`, `blink()`, idle | A relevant detail, missing evidence, distraction or a need to examine afresh |
 | Conceptual | `apply()`, `cognize()`, `extend()`, `intend()`, `imagine()` | An available implication, relation or operand |
 | Structural | `enqueue()`, grammar operations, `dequeue()`, `remember()` | Pending material, tree structure, completeness and capacity |
 | Motor | `act()`, idle, completion | What can be expressed from committed cognition and the remaining canvas |
@@ -154,8 +165,8 @@ source before committing a write.
    followed by three observations of 0.2 leaves 0.35 after four writes.
    Repetition changes the mean but supplies no additional external trust.
 
-The pending unit, its percepts, activity and fragment remain a separate
-receipt. An imagined reading cannot admit a word, mark it accepted,
+Keep a separate receipt for the pending unit, its percepts, its activity
+and any part of the input read with it. An imagined reading cannot admit a word, mark it accepted,
 satisfy an STM push, overwrite the receipt or reinforce LTM. Test repeated
 imagination followed by contrary evidence for self-reinforcement. Keep
 the observed and implied contributions distinguishable through subsequent
@@ -172,7 +183,7 @@ then publish results at the boundary.
 
 | Stage | Reads at the start of the tick | Available on the next tick |
 |---|---|---|
-| Sensory | Look request, external occurrences and sensory history | External reading, coverage, place and pending receipt |
+| Sensory | Shared encoding, external occurrences and sensory history | External reading, coverage, place and pending receipt |
 | Cognitive | Prior sensory field, pending receipt, STM, concepts and delay | Updated concepts and STM, optionally an imagined sensory contribution |
 | Motor | Prior selected concepts, confirmed pushes and cursor | Stroke, canvas and proprioceptive feedback |
 
@@ -184,7 +195,7 @@ per tick. Do not add a second delay to an existing recurrent edge.
 
 ### Example of continuous operation
 
-Assume the next fixation is independent, a single cognitive action
+Assume the next look is independent, a single cognitive action
 prepares each response and the motor is ready.
 
 | Tick | Sensory | Cognitive | Motor |
@@ -281,7 +292,7 @@ must not improve its score by avoiding disagreement.
 
 | Existing mechanism | Proposed role | Condition for changing the live path |
 |---|---|---|
-| [OccurrenceCredit](../../bin/LookForecast.py) | Grade the selected region as present reconstruction. Reuse a compatible downward read. | Preserve request and location gradients and fixation learning. Count actual descents. |
+| [OccurrenceCredit](../../bin/LookForecast.py) | Grade the selected region as present reconstruction. Reuse a compatible downward read. | Preserve request and location gradients and learning where to look. Count actual descents. |
 | [LookForecast](../../bin/LookForecast.py) | Retain present-context completion, withheld masks and surprise accounting. | Changing only a concealed target must leave the reconstruction from visible context unchanged. |
 | [ConceptExpectation](../../bin/Expectation.py) | Test whether recurrent conceptual activity supplies the implications used by Attention. | Preserve omitted-property learning, and unreinforced S0 and relational S1 [sleep replay](../../bin/Consolidation.py). |
 | [PerceptExpectation](../../bin/Expectation.py) | Express selected implications through imagination. Audit the existing history-based arrival objective. | Preserve present sensory reconstruction and legitimate temporal context without requiring next-arrival prediction. |
@@ -305,27 +316,32 @@ Preserve checkpoint loading, operator indices and bit-identical default
 behavior. Persist address ownership, counts, pending work and any source
 information required to resume an active episode.
 
-1. **Conceptual selection first.** Hold the observation constant and vary
+1. **Verify network ownership.** Hold the shared encoding and explicit
+   working memory fixed. Force `look()` and vary Attention’s choice head.
+   The sensory request must stay identical. Vary the sensory request head
+   and check that the same round’s operator scores stay identical.
+   Verify that request loss still trains Sensory.
+2. **Conceptual selection first.** Hold the observation constant and vary
    relevant implications or goals after opening. Show a change in choice
    without rendering the full sensory field. Hold the request constant and
    check the opening invariant separately. Verify that an unexpected
    external stimulus can redirect attention.
-2. **Projection on demand.** Count downward traversals by purpose. A
+3. **Projection on demand.** Count downward traversals by purpose. A
    thought-only choice must not trigger a sensory projection just to score
    the menu. Compare a requested detail, an implied detail and an observed
    detail that disagree. Verify no leakage from withheld evidence.
-3. **Registered execution.** Compare a serial reference using the same
+4. **Registered execution.** Compare a serial reference using the same
    snapshots with all six stage orders and then concurrent execution.
    Require output, gradient, delay, receipt and credit parity. Include
    simultaneous look and imagine, enqueue and refill, blink, a stalled
    lane, early done and mid-pipeline resume. A new observation cannot
    alter this tick's motor stroke or imagined contribution.
-4. **Learning and performance.** Compare baseline, conceptual selection,
+5. **Learning and performance.** Compare baseline, conceptual selection,
    optional visualization and accumulation independently. Run unseeded
    opening and naming lessons. Report held-out accuracy, useful rounds,
    coverage, blink and stop rates and failures. Preserve existing gates.
    Reject speedups obtained by seeing less or stopping prematurely.
-5. **Hardware verification.** Measure fixed schedules at B=4 and B=8 with
+6. **Hardware verification.** Measure fixed schedules at B=4 and B=8 with
    one warmup and at least four measured bricks. Report inverse calls,
    host reads, graph breaks, recompiles, memory, simultaneous looks and
    strokes, and throughput. Run eager CPU, fullgraph AOT and CPU Inductor
