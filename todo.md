@@ -163,6 +163,8 @@ Standing rules:
 
 ### Done
 
+- **Occupied Pi products and shared Sigma residuals** on `codex/item10-salience-look` following `0300bb51d`. [CPU verification and timings](doc/Testing.md#occupied-pi-products-and-sigma-residuals-2026-12-14).
+
 - **Opt-in independent sentence slots and three compose policies** (`d444ecbfb5`). [CPU receipts and remaining limits](doc/Testing.md#sentence-slots-and-registered-compose-stages-2026-12-14).
 
 - **Compose runtime and progress feedback** (`1332356e49`). [CPU checks and profiles](doc/Testing.md#compose-runtime-and-voluntary-reading-2026-12-14) cover Sigma cache invalidation, marker and variant parity, round tensor reuse, paired field pooling and voluntary reading. Compiled variant gradients passed native fp32 checks.

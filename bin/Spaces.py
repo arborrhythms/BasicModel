@@ -16857,7 +16857,7 @@ class ConceptualSpace(Space):
         from Symbols import FieldPi
         from RoundTensors import index_range
         ids = index_range(store.nInput, field.device)
-        columns = store.column_lanes_at(ids, field, addresses, delayed)
+        columns = store.full_column_lanes_at(field, addresses, delayed)
         codes = self._field_codes(rows=addresses).transpose(0, 1).to(field).clamp(0, 1)
         # A live field supplies its own magnitude. Read the same direction
         # for each occupied seat, independently of a durable trust radius.

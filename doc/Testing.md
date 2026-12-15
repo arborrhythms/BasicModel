@@ -4196,3 +4196,58 @@ three failures. All three reproduced with the original four modules
 loaded from main. They concerned the upper-order request returning 2
 instead of 4, the narrow checkpoint count of 12 instead of 0 and the
 recurrent delimiter returning three missing IDs.
+
+## Occupied Pi products and Sigma residuals, 2026-12-14
+
+Compared with `0300bb51d` on `codex/item10-salience-look`. A full four-route
+Sigma presents every column in physical order. Its symbol Pi now uses the
+occupied slots for the upward products and the downward log movements.
+Principal-only slots reuse the log of the held input to apply the movement.
+Linked slots share the diagonal and triangular factors within a single
+descent. Forward exponents hold the principal fixed, while the transpose
+retains its derivative. Products are recomputed when their inputs change.
+
+Eager CPU drops independent products with zero residuals. A linked product
+with a zero residual can still have a nonzero derivative through another
+product, so only the entirely empty linked return is dropped. Captured
+execution uses fixed slot buckets and a conditional for the empty return.
+No accelerator tensor is polled from Python. Sparse pivot solves retain their original algebra.
+
+The four-sentence `BasicModel_dev4096.xml` test used CPU bf16, one thread,
+B=4, fixed schedule, one warmup and one measured brick. The symbol Pi
+had 169 principal slots, with no links. The before and after runs used
+the same method timers with the original modules from the parent loaded
+for the baseline. The downward-only trial used fewer timers. All times
+are inclusive seconds and overlap.
+
+| Implementation | Above | Bound content | Narrow | Read round | Brick | sent/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Parent | 1.828 | 11.182 | 12.308 | 13.856 | 27.185 | 0.147 |
+| Downward only | 0.943 | unmeasured | 13.861 | 15.212 | 28.675 | 0.139 |
+| Both directions before refactor | 0.961 | 9.825 | 10.450 | 11.821 | 25.160 | 0.159 |
+| Both directions in Pi and Sigma | 0.920 | 9.478 | 10.073 | 11.385 | 24.276 | 0.165 |
+
+The measured saving was 2.909 s per four sentences (10.7% less wall
+time, 12.0% more sentences per second). Both versions made 119 descents
+and returned the same input reconstruction cost, 0.7700330018997192.
+The 296 dense-width Pi returns now use occupied slots directly. The
+downward change by itself was insufficient. The upward read had also
+been gathering members for delay and bias columns among 16,211 inputs.
+The whole-brick numbers are single observations, not sustained rates.
+
+Of the final 52 scheduled rounds, the 52 narrow calls took 10.073 s
+inside 11.385 s of reading. Enqueue took 3.671 s, choosing the round
+1.038 s over 53 calls and operation selection 0.687 s over 52 calls.
+The benchmark had pipelined rounds off and recorded no motor strokes.
+It cannot measure sensory and motor overlap. MPS was not tested.
+
+The targeted CPU run passed 186 tests with one existing scalar conversion
+warning in the Sigma4/Pi4 fullgraph test. Coverage included the symbol
+access guard, static memory, field Pi, B=8, geometry, host reads, single
+backward, occurrence replay and documentation links. The two salience
+files also passed 12/12 through `make test` with a 1.18 GiB worker peak.
+The new tests compare outputs and gradients for independent and linked
+products, including swapped lanes, partial residuals and delayed inputs.
+A separate CPU Inductor fullgraph check on the small student model
+([7489, 2, 1, 2]) measured zero maximum output and input-gradient
+difference from eager on active and empty fields.

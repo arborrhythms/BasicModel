@@ -24,6 +24,7 @@ Setting ``naive=True`` (or ``<naive>true</naive>`` in XML) retains the exact
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 from RoundTensors import index_range, as_index
 import torch
@@ -1222,6 +1223,14 @@ def dormant_reads(owners, weights, selected, threshold):
     return torch.zeros_like(dormant).scatter(1, order, hits.gather(1, groups) > 0)
 
 
+class ProductPlan(NamedTuple):
+    outputs: torch.Tensor
+    inputs: torch.Tensor
+    diagonal: torch.Tensor
+    factors: tuple | None
+    weights: torch.Tensor | None
+
+
 class SparsePi4(SparsePiLDU):
     """Solve-free 4-value drop-in replacement for :class:`Layers.SparsePiLDU`.
 
@@ -1322,6 +1331,61 @@ class SparsePi4(SparsePiLDU):
         slot = self.input_slot.to(device).index_select(0, ordered.clamp(0, self.nInput - 1))
         held = first & (ordered >= 0) & (ordered < self.nInput) & (slot >= 0)
         return torch.where(held, slot, S), by
+
+    def prepare_products(self, covered, dtype, device):
+        """One descent's occupied product slots and shared log-domain factors."""
+        factors = weights = None
+        if covered:
+            factors = self._factors(dtype, device)
+            diagonal = factors[-1][::2]
+            # Forward holds the principal fixed. The transpose must still
+            # differentiate it. Share the read, never the gradient policy.
+            held = self.entry_kind == self.DIAGONAL
+            weights = self.w(held=held, diagonal=diagonal.detach().to(self.value)).clamp_min(0)
+        else:
+            diagonal = self._slot_d(self.value.to(dtype))
+        size = diagonal.numel()
+        return ProductPlan(self.slot_output[:size].to(device).clone(), self.slot_input[:size].to(device).clone(),
+                           diagonal, factors, weights)
+
+    def back_products(self, plan, held, changes):
+        """Return updated principal values or linked products' log movements."""
+        outputs, inputs, diagonal, factors, _ = plan
+        dtype, tiny = diagonal.dtype, EPS_LOG
+        delta = changes.index_select(0, outputs.clamp_min(0))
+        delta = torch.where((outputs >= 0)[:, None, None, None], delta, 0.)
+        if not torch.compiler.is_compiling() and delta.device.type == 'cpu':
+            # A zero movement selects the unchanged value below. Only
+            # independent products may drop individual zero residuals, since
+            # a triangular edge can carry a derivative through a zero lane.
+            live = delta.detach().ne(0).flatten(1).any(1)
+            if not live.any():
+                return inputs[:0], delta[:0]
+            if factors is None:
+                take = live.nonzero().flatten()
+                inputs, diagonal, held, delta = (t.index_select(0, take)
+                                                  for t in (inputs, diagonal, held, delta))
+
+        def project():
+            given = (held + delta).clamp_min(0.)
+            base = held.to(dtype).clamp_min(tiny).log()
+            logs = given.to(dtype).clamp_min(tiny).log() - base
+            if factors is None:
+                # Each principal is its own input, so its log also anchors
+                # the update. Keep the zero-movement identity branch exact.
+                moved = logs * diagonal[:, None, None, None]
+                updated = (base + moved).clamp(-88., 40.).exp().to(held)
+                return torch.where(moved == 0, held, updated)
+            return self.transpose_logs(logs, factors=factors).contiguous()
+
+        if torch.compiler.is_compiling():
+            def unchanged():
+                return held.clone() if factors is None else delta.new_zeros(delta.shape, dtype=dtype)
+
+            moved = torch.cond(delta.detach().ne(0).any(), project, unchanged, ())
+        else:
+            moved = project()
+        return inputs, moved
 
     def _slot_d(self, value=None):
         value = self.value if value is None else value
@@ -1582,6 +1646,9 @@ class SparseSigma4(SelectedSigma):
     def _full_weights(self, inputs):
         w_pos, w_neg = self._full_weights_lanes(inputs)
         return w_pos - w_neg
+
+    def returns_all_columns(self):
+        return hasattr(self, 'full_start') and hasattr(self, 'source_range') and self.uses_lane_routes()
 
     def sums_with_routes(self, values, inputs, rows):
         """Return raw sums and the same gated weights for the return trip.
