@@ -4165,3 +4165,22 @@ runs supports enabling either option by default.
   - **Group B (9 files):** `test/test_predicate_storage.py`, `test/test_item10_promotion_boundary.py`, `test/test_item10_host_reads.py`, `test/test_item10_operator_loop.py`, `test/test_item10_sentence_bricks.py`, `test/test_motor_cortex.py`, `test/test_concept_geometry.py`, `test/test_item135_symbol_access.py`, `test/test_mm_xor.py` — **81 passed in 67.35s (0 failed)**.
   - **Group C (`test/test_item11_state_and_wff.py -k test_open_state_attention`):** **2 passed, 1 pre-existing `origin/main` failure** (`test_open_state_attention_gradient_request_start_and_param_off` at `bin/ConceptEvidence.py:134`, `ValueError` unpacking 1-wide `reading.when`).
 
+## Plain sentence checkpoint resume, 2026-12-15
+
+On `05b865e69`, a saved continuous brick with two lanes completing four
+and one sentences resumed at offsets [1, 1] instead of [4, 1]. The first
+lane repeated three rows. The plain sentence dataset now supplies the
+cursor protocol already used by the epoch loop. Save the positions after
+rewinding unfinished work and restore them before prefetch. Continuous
+packing cannot reconstruct older mid-epoch checkpoints that lack offsets.
+Restart those runs at an epoch boundary. Byte and trial cursors retain
+tick replay.
+
+The bounded CPU run passed 24/24 in 21.04 seconds of pytest time with
+a 2.33 GiB worker peak. The new regression uses real checkpoint I/O
+and a controlled learner to compare source rows and batch numbers against
+uninterrupted execution for widths 1, 2 and 4. Separate checks cover
+lane recycling, empty source rows, invalid layouts, curriculum and prefetch.
+An additional FineWeb checkpoint test failed before saving in
+`ReadingMemory.choose` on both the parent and the branch. It unpacks
+three fields from the four-field attention result.
