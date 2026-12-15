@@ -53,7 +53,8 @@ def part(context, arguments, *, reverse=False):
             found = read('part', a, b, max_records=context.max_records, work=context.work)
             incomplete = found.get('incomplete', ())
             if found['support_true'] or found['support_false'] or (incomplete and 'unavailable_ltm' not in incomplete):
-                return dict(found, value=res['value'], result_kind='concept', evidence_kind='meronymy',
+                return dict(found, support_true=min(support, found['support_true']),
+                            value=res['value'], result_kind='concept', evidence_kind='meronymy',
                             visualization=res['visualization'])
         taxonomy = getattr(context.taxonomy, 'evidence', None)
         if taxonomy is not None and a[0] == b[0] == 'sym':

@@ -16,6 +16,10 @@ def execute(model, registry, name, *refs):
 def test_signed_containment(op):
     from test_item6_2_thinking import world
     model, registry, store, (a, b, _) = world()
+    cs = model.conceptualSpace
+    with torch.no_grad():
+        for ref in (a, b):
+            cs.similarity_codebook.W[cs.symbol_seat(ref[1])].fill_(.5)
     store.append_relation(a[1], b[1], truth_plus=.6, truth_minus=.4)
     out = execute(model, registry, op, *((b, a) if op == 'has-a' else (a, b)))
     assert (out['support_true'], out['support_false']) == pytest.approx((.6, .4))
@@ -146,3 +150,27 @@ def test_lookup_does_not_invalidate_geometry_saved_for_backward():
     with torch.no_grad():
         Codebook.lookup_rows(book, 0)
     assert weights[0].eq(1).all()
+
+def test_direct_part_is_bounded_but_is_part_reports_the_witness():
+    from Layers import Ops
+    from test_item6_2_thinking import world
+    model, registry, store, (a, b, _) = world()
+    cs = model.conceptualSpace
+    with torch.no_grad():
+        for i, ref in enumerate((a, b)):
+            code = cs.similarity_codebook.W[cs.symbol_seat(ref[1])]
+            code.zero_()
+            code[i] = 1.
+    store.append_relation(a[1], b[1], truth_plus=.75, truth_minus=.25)
+    cap = float(Ops.part(registry._payload(a), registry._payload(b), scalar=True))
+    assert cap < .75
+    known = execute(model, registry, 'part', a, b)
+    from ThoughtFaces import is_part
+    from QueryWork import QueryWorkBudget
+    with model._query_boundary_scope((0,)):
+        context = model._thought_grammar_context(registry.form('part', a, b), row=0,
+                                                 work=QueryWorkBudget(256), continuation=None)
+        heard = is_part(context, dict(argin1=a, argin2=b))
+    assert (known['support_true'], known['support_false']) == pytest.approx((cap, .25))
+    assert (heard['support_true'], heard['support_false']) == pytest.approx((.75, .25))
+    assert known['witnesses'] == heard['witnesses'] and heard['witnesses']
