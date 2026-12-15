@@ -93,6 +93,11 @@ class Surface(NamedTuple):
     def blink(self, lanes):
         return Surface(self.field.blink(lanes), self.pages, torch.where(lanes, 0, self.focus))
 
+    def commit_image(self, projected):
+        """An independent look owns the observation records and the new focus."""
+        image = projected.field
+        return self._replace(field=self.field._replace(img_mean=image.img_mean, img_count=image.img_count))
+
     def observe(self, row_ids, values, examined, selected):
         """Write native [percept, batch, reading, pole] values before ranking.
 

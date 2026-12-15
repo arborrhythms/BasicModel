@@ -549,7 +549,8 @@ def test_sentence_stream_brick_packing_capacity_and_rewind():
     assert b1_again.lane_texts == [['b0'], ['b1']]
 
 
-def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp_path):
+@pytest.mark.parametrize('policy', ['serial', 'three', 'four'])
+def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp_path, policy):
     from pathlib import Path
     from Assessment import begin_echo_lesson
     import Attention
@@ -565,6 +566,11 @@ def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp
     ]
     cfg_path = tmp_path / 'mm_early_b2.xml'
     base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    if policy != 'serial':
+        stages = '<pipelinedRounds>true</pipelinedRounds>'
+        if policy == 'four':
+            stages += '<laggedRounds>true</laggedRounds>'
+        base_xml = base_xml.replace('<architecture>', '<architecture>' + stages)
     cfg_path.write_text(
         base_xml
         .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')

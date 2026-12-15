@@ -4560,3 +4560,140 @@ off and on at B=4 and B=8 using matched menus, then check a motor-enabled
 look, imagine, blink and enqueue sequence, peak allocation, graph guards
 and int32 scatter support. Keep the feature off by default and leave
 Stage 3 pending until device verification.
+
+## Registered sentence execution (2026-12-15)
+
+The default remains synchronous. Set `architecture.pipelinedRounds` for
+three-way reads after Attention. Set `laggedRounds` as well to issue the
+next command while executing its predecessor. Both flags default to false.
+The registered path shares the committed encoding, with the previous
+Attention memory. The motor cursor, prior receipt and STM are read before
+commit. A simultaneous image uses the old address even when a look moves
+the focus. Only a real arrival updates reading history.
+
+The register carries lane, sentence and issuing turn. Write reservations
+exclude competing commands. A pending look may supply the next enqueue.
+An empty result retires that enqueue at its original policy column. A
+stale episode cannot execute. The optional CPU eager `RoundCheckpoint`
+requires the same pre-sentence model, optimizer, random state and input.
+Attach it to `model.round_checkpoint` for one sentence, save its
+`state_dict()` and supply that dictionary on restart. Replay checks the
+entire tensor carry at the recorded boundary and rebuilds the gradient
+graph. The regular training checkpoint writer still operates at brick
+boundaries.
+
+### Fixed CPU comparison
+
+A single untrained BasicModel_dev4096 with the echo menu read `one` on
+each lane in eval mode under Assessment.preserved. The same weights ran
+serial, three-way and registered schedules in that order. Each menu was
+forced to look, enqueue, act and finish. Twelve fixed body calls included
+padding. Each trial executed three live body ticks, one batched look and
+one batched stroke, zero failed commands and zero simultaneous strokes.
+On-demand dispatch was on. The other CPU jobs varied across trials.
+Latency covers preparation through soft reset and compaction. Shares
+are percentages of the RoundProfile interval. Shared encoding moves
+from Attention into the body residual in the registered case.
+
+| B | Choice timing | Batch s | sent/s | Round s | Cognition | Attention | Sensation | Action |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 | Serial | 10.283 | 0.3890 | 5.498 | 61.52 | 9.54 | 7.47 | 21.47 |
+| 4 | Three-way | 11.111 | 0.3600 | 5.747 | 63.74 | 10.03 | 4.35 | 21.88 |
+| 4 | Registered | 10.148 | 0.3941 | 5.838 | 60.98 | 4.05 | 8.58 | 26.39 |
+| 8 | Serial | 18.910 | 0.4231 | 8.142 | 56.72 | 8.37 | 5.61 | 29.31 |
+| 8 | Three-way | 25.302 | 0.3162 | 13.105 | 60.07 | 8.76 | 6.82 | 24.35 |
+| 8 | Registered | 20.435 | 0.3915 | 8.906 | 62.55 | 4.05 | 5.42 | 27.98 |
+
+These are single CPU observations. The original B=4 math_chain training
+warmup took 269.761 seconds under contention and was stopped before the
+measured brick. With free greedy choices at initialization the serial
+run used all 12 ticks and both staged variants stopped immediately at
+both widths. Comparing those rates would reward doing less work.
+
+OccurrenceCredit already batches uncharted support and the focused
+query. Its charted actual response and prior-subtracted field have
+different inputs and gradient ownership from an image at the committed
+address. Reusing that response would expose evidence to the prediction.
+Keep these paths separate pending an identical pre-evidence query.
+
+### Stage 3 hardware handoff
+
+Antigravity on ArborStudio or ArborBook can run the following in BasicModel.
+Use the same fresh draw per width. Inspect int32 scatter, scatter_reduce,
+peak allocation and idle kernels. Use the steady Metal trace to judge
+overlap. RoundProfile synchronizes the stage boundaries.
+
+```sh
+out=$(mktemp -d)
+for b in 4 8; do
+  draw=$(.venv/bin/python -c 'import secrets; print(secrets.randbits(32))')
+  for mode in serial three four; do
+    staged=true
+    lag=false
+    if [ "$mode" = serial ]; then staged=false; fi
+    if [ "$mode" = four ]; then lag=true; fi
+    cfg="$out/$mode.xml"
+    sed "s@<pipelinedRounds>false</pipelinedRounds>@<pipelinedRounds>$staged</pipelinedRounds><laggedRounds>$lag</laggedRounds><sensoryField>true</sensoryField>@" data/BasicModel_dev4096.xml > "$cfg"
+    set -- /usr/bin/env BASICMODEL_DEVICE=mps MODEL_COMPILE=inductor MODEL_AMP=bf16 BASIC_AUTOLOAD=0 \
+      PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.60 PYTHONPATH=bin \
+      "$PWD/.venv/bin/python" bin/bench_sentence_speed.py --model "$cfg" \
+      --batch-size "$b" --seed "$draw" --echo-menu --fixed-schedule --project-on-demand --warmup-bricks 1
+    "$@" --mode rounds --measure-bricks 1 --output "$out/rounds-$mode-$b"
+    xcrun xctrace record --template 'Metal System Trace' --output "$out/$mode-$b.trace" \
+      --launch -- "$@" --mode steady --measure-bricks 4 --output "$out/steady-$mode-$b"
+  done
+done
+```
+
+### Voluntary opening and echo
+
+Independent unseeded CPU runs used BasicModel_dev4096 at B=1, certainty on,
+one OpenMP thread, eager fp32, no autoload and the echo menu. The sensory
+surface was off for this timing comparison. Each learner practiced 32
+delayed one-word cases, 32 form cases and 57 echo cases in sequence.
+The probe read the first 60 unique training texts from the assembled
+curriculum in stage order, with no warmup. A first attempt completed
+training but failed to find the manifest locally. The successful runs
+read the existing assembly from the other WikiOracle checkout.
+`assess_word_echo` then graded 19 answers independently.
+
+| Policy | Body ticks | Looks | Confirmed pushes | Act choices | Voluntary done | Look + act | Eval s | sent/s | Echo |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Serial | 180 | 60 | 60 | 60 | 60 | 0 | 46.471 | 1.2911 | 2/19 |
+| Three-way | 180 | 60 | 60 | 60 | 60 | 0 | 183.800 | 0.3264 | 3/19 |
+| Registered | 300 | 70 | 60 | 60 | 60 | 10 | 72.225 | 0.8307 | 1/19 |
+
+Counted successful pushes from the receipt column. Look + act counts
+same-lane, same-tick choices. It establishes opportunity for concurrent
+execution. The probe did not time kernel overlap or count nonempty ink.
+The ticks exclude the final done choice. A voluntary stop had another
+available choice. These runs used different random initializations and
+encountered different CPU loads. There is no evidence here for a sustained
+speedup. The old silent timeout did not recur. That failure preceded the
+phase-specific idle scores, reading pressure and motor timeout penalties
+already present on the Stage 2 base. No chooser bias was retuned.
+All three echo scores remain poor, including the serial control. The
+earlier 19/19 opening result did not reproduce with this lesson sequence.
+
+### What the parity checks cover
+
+The four callbacks ran in all 24 orders on held random draws at each
+scripted tick, including a simultaneous look, image and stroke, enqueue
+with refill, idle and blink. The test compares returned tensors and the
+gradients of Attention's first projection and idle bias. Separate tests
+compare committed receipts, canvas, delay, failure counts, reconstruction
+and parameter gradients on an identical serial and three-way script,
+and across a registered checkpoint replay. They check stale tags,
+failed-enqueue credit, the episode boundary and physical recycling in
+all three modes. The registered lane test initially completed only two
+of three sentences. Resetting a done lane before issuing its next command
+removed the stale issue tick. The register retirement kernel passed CPU
+AOT fullgraph capture. Full-loop device capture remains a hardware gate.
+
+**Final CPU receipts.** With `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none
+MODEL_AMP=off BASIC_AUTOLOAD=0`, 169 tests passed across the 16 targeted
+suites in 430.30 s, peak sampled worker RSS 6,502,096 KiB. The only
+warning was the existing scalar conversion in
+`test_item11_age100_echo_forms.py` line 211. The separate documentation
+suite passed 126 tests. Total 295 passed, no skips or expected failures.
+No full sweep or accelerator run.

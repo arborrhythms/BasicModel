@@ -640,6 +640,50 @@ class AttendBuffer(NamedTuple):
         return self if self.surface is None else self._replace(surface=self.surface.blink(lanes))
 
 
+class RoundCheckpoint:
+    """CPU eager restart at a registered tick, given the same pre-sentence state.
+
+    Attach to model.round_checkpoint for one sentence. Save state_dict() alongside
+    the pre-sentence model, optimizer, input and RNG. Replay reconstructs autograd
+    links before continuing, without applying a second loss or optimizer update.
+    """
+    def __init__(self, tick, saved=None):
+        if tick < 1:
+            raise ValueError("checkpoint requires a completed tick")
+        self.tick = tick
+        self.saved = saved
+        self.verified = False
+
+    def start(self):
+        self.verified = False
+        if self.saved is not None:
+            if self.saved['tick'] != self.tick:
+                raise ValueError("wrong registered tick")
+            torch.set_rng_state(self.saved['opening'])
+        self.opening = torch.get_rng_state()
+
+    def commit(self, carry):
+        from torch.utils._pytree import tree_leaves
+        if int(carry[0][0].turn) != self.tick + 1:
+            return
+        tensors = [t.detach() for t in tree_leaves(carry) if torch.is_tensor(t)]
+        if self.saved is None:
+            self.saved = dict(tick=self.tick, opening=self.opening, rng=torch.get_rng_state(),
+                              carry=[t.clone() for t in tensors])
+        else:
+            torch.testing.assert_close(tensors, self.saved['carry'], rtol=0, atol=0, equal_nan=True)
+            torch.set_rng_state(self.saved['rng'])
+        self.verified = True
+
+    def finish(self):
+        if not self.verified:
+            raise RuntimeError("sentence ended before registered checkpoint")
+
+    def state_dict(self):
+        self.finish()
+        return self.saved
+
+
 class Attends:
     """One path's looks and grammar decisions; words arrive on demand."""
 
@@ -885,7 +929,7 @@ class Attends:
         return AttendBuffer(none, percepts, kept, fragment, None,
                             kept.new_zeros((len(self.present), 2)), self.surface)
 
-    def _enqueue(self, state, inputs, buffer, pushing, grammar, arrive):
+    def _enqueue(self, state, inputs, buffer, pushing, grammar, arrive, reservation=None):
         """``enqueue``: in the rows ``pushing`` the unit the buffer holds is
         put on the tree as a leaf (the grammar's arrival), with the percepts
         its look returned in the leaf's chunk; the unit is marked read and
@@ -937,6 +981,15 @@ class Attends:
         if buffer.state is not None and stm is not None:
             stm = STMChunks.set_slot_state(stm, self._held_slot(stm, pushing, word), buffer.state, pushing)
         grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
+        if reservation is None:
+            reservation = self._release_unit(state, inputs, buffer, pushing, word)
+        own, buffer, record = reservation
+        return own, buffer, grammar, receipt, pushing, word, record
+
+    def _release_unit(self, state, inputs, buffer, pushing, word):
+        """Reserve the unit and any fragment companions before a simultaneous refill."""
+        s = self._walk_state
+        unit, fragment = buffer.unit, buffer.fragment
         own = lower(inputs.own, s.bank, word, pushing)
         record = {}
         if fragment is not None:
@@ -956,7 +1009,7 @@ class Attends:
         elif s.fragments:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
         buffer = buffer._replace(unit=torch.where(pushing, -1, unit), fragment=fragment)
-        return own, buffer, grammar, receipt, pushing, word, record
+        return own, buffer, record
 
     def _no_push(self, state, buffer):
         """What :meth:`_enqueue` returns of a round where no row pushes: the
@@ -1277,6 +1330,11 @@ class Attends:
         with ctx:
             return self._run_compose_loop_body()
 
+    @staticmethod
+    def _stage_reads(attention, action, cognition, sensation):
+        """Independent reads. Commit after all results are available."""
+        return attention(), action(), cognition(), sensation()
+
     def _run_compose_loop_body(self):
         """Inner compose loop executed with LTM held read-only during the sentence."""
         from Attention import SentenceReading
@@ -1383,8 +1441,17 @@ class Attends:
         else:
             stream_carry = None
             init_cur_live = None
+        from Attention import RegisteredRound
+        lagged = getattr(s.attention_network, 'lagged_rounds', False)
+        checkpoint = (getattr(self.model, 'round_checkpoint', None)
+                      if lagged and not fixed_schedule and inputs.current.device.type == 'cpu' else None)
+        if checkpoint is not None:
+            checkpoint.start()
         rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer,
                                     pool_carry=pool_carry, rem_carry=rem_carry, cur_live=init_cur_live)
+        if lagged:
+            episode = stream_carry[0] if stream_carry is not None else self.present.long() * 0
+            rounds = (*rounds, RegisteredRound.issue(rounds, episode))
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
@@ -1436,6 +1503,37 @@ class Attends:
                 return column.index_copy_(0, turn, value[None])
             return column.index_copy(0, turn, value[None])
 
+        def rollover(rounds, inputs, grammar, slots, buffer, stream_carry):
+            next_cur_live = None
+            if stream_carry is not None:
+                sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist = stream_carry
+                (sent_idx, completed, lane_stopped, brick_stopping, can_advance, next_closed) = step_stream_state(
+                    self.present, rounds.closed, stream_plan, sent_idx, completed, lane_stopped, brick_stopping)
+                rounds = rounds._replace(closed=next_closed)
+                next_cur_live = stream_active_live(s.full_live, s.word_slots, stream_plan, sent_idx)
+                if fixed_schedule or bool(can_advance.any()):
+                    next_cur_own = stream_active_own(s.base_own, s.occ_word_scope, next_cur_live)
+                    grammar = self._reset_lane_grammar(grammar, can_advance)
+                    slots = (
+                        torch.where(can_advance, -1, slots[0]),
+                        torch.where(can_advance, 0, slots[1]),
+                        slots[2],
+                    )
+                    buffer = self._reset_lane_buffer(buffer, can_advance)
+                    inputs = self._reset_lane_inputs(inputs, can_advance, next_cur_own)
+                    rounds = rounds._replace(seats=torch.where(can_advance[:, None], 0., rounds.seats))
+                next_turn = rounds.turn.reshape(1).clamp(0, budget)
+                next_active_row = (self.present & ~lane_stopped)[None]
+                next_seg_row = sent_idx[None]
+                if not fixed_schedule:
+                    lane_active_hist = lane_active_hist.index_copy_(0, next_turn, next_active_row)
+                    lane_seg_hist = lane_seg_hist.index_copy_(0, next_turn, next_seg_row)
+                else:
+                    lane_active_hist = lane_active_hist.index_copy(0, next_turn, next_active_row)
+                    lane_seg_hist = lane_seg_hist.index_copy(0, next_turn, next_seg_row)
+                stream_carry = (sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist)
+            return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
+
         def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
                        has_tree=True, has_reverse=True, has_stroke=True, fields=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, stream_carry = loop_state
@@ -1443,7 +1541,12 @@ class Attends:
                 stream_active_live(s.full_live, s.word_slots, stream_plan, stream_carry[0])
                 if stream_carry is not None else s.live
             )
-            rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled
+            rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled[:11]
+            if lagged and stream_carry is not None:
+                # Done owns no execution slots. Reset its lane before the
+                # concurrent issue so it can target the next episode directly.
+                rounds, inputs, grammar, slots, buffer, stream_carry, cur_live = rollover(
+                    rounds, inputs, grammar, slots, buffer, stream_carry)
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
@@ -1454,28 +1557,101 @@ class Attends:
             # only its canvas. Reserve the departing words before replacing
             # the percept latch, including any fragment companions.
             previous_stm = grammar[2][0]
-            if acting_now is not None and has_stroke and buffer.painted is not None and 'act' in enabled_tree:
-                buffer = buffer._replace(painted=self._act(
-                    inputs, acting_now, buffer.painted, pool_tail=_pool_tail_of(pool_carry),
-                    encoded=encoded, cur_live=cur_live))
+            active_trees = None if fixed_schedule or not has_tree else set(tree[tree >= 0].tolist())
+            field_ops = active_trees if fields is None else fields
+            addressed = acting_now is not None and buffer.surface is not None
+            if lagged:
+                # Before any execution writes, issue for the next tick. The
+                # shared encoding belongs to this snapshot. Only the command
+                # and its policy history cross the register boundary.
+                due = scheduled[11]
+                episode = stream_carry[0] if stream_carry is not None else torch.zeros_like(due.episode)
+                (rounds, left, kind, rows, rule, pushing, tree, step_failed,
+                 reverse, acting_now) = due.retire(scheduled, episode, buffer.unit)
+                snapshot = rounds._replace(seats=rounds.seats.detach())
+                cog, stack, record = self._round_view(
+                    state, snapshot, inputs, previous_stm, buffer, pool_carry,
+                    (cur_live & ~state.accepted).any(-1))
+                encoded = s.attention_network.encoding(cog, stack)
+                view = (encoded, stack, record)
+
+            if acting_now is not None:
+                # Each reader has a private cursor. Reserve the departing
+                # address without waiting for the grammar's arrival result.
+                def cursor():
+                    copy = object.__new__(SentenceReading)
+                    copy.__dict__.update(state.__dict__)
+                    return copy
+
+                sensation = cursor()
+                if has_push:
+                    pushing = pushing & (buffer.unit >= 0)
+                    word = torch.where(pushing, buffer.unit, -1)
+                    sensation.record(word.clamp_min(0), pushing)
+                    own, released, pushed = self._release_unit(sensation, inputs, buffer, pushing, word)
+                    before_look = inputs.with_own(own)
+                else:
+                    pushing, word, pushed = self._no_push(sensation, buffer)
+                    released, before_look = buffer, inputs
+
+                def attention_stage():
+                    if lagged:
+                        return self._choose_round(cursor(), snapshot, inputs, previous_stm, slots, grammar,
+                            buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
+                            reserved=due, view=view)
+
+                def cognition_stage():
+                    image = arrival = None
+                    if addressed and has_tree and 'imagine' in enabled_tree:
+                        column = self.model.languageSpace.TREE_OPERATORS.index('imagine')
+                        if field_ops is None or column in field_ops:
+                            _, projection = self._field_step('imagine', tree == column, previous_stm, inputs, buffer)
+                            image = projection.surface
+                    if has_push:
+                        arrival = self._enqueue(cursor(), inputs, buffer, pushing, grammar, arrive,
+                                                (own, released, pushed))
+                    return arrival, image
+
+                def action_stage():
+                    if has_stroke and buffer.painted is not None and 'act' in enabled_tree:
+                        return self._act(inputs, acting_now, buffer.painted,
+                            pool_tail=_pool_tail_of(pool_carry), encoded=encoded, cur_live=cur_live)
+                    return buffer.painted
+
+                def sensation_stage():
+                    if has_look:
+                        return self._step_round(sensation, rounds, before_look, previous_stm,
+                            (left, kind, rows), dict(pushed, pushed=pushing, word=word),
+                            attended=buffer.percepts, encoded=encoded, in_place=False, cur_live=cur_live)
+
+                issued, painted, (arrival, image), sensed = self._stage_reads(
+                    attention_stage, action_stage, cognition_stage, sensation_stage)
+                if lagged:
+                    tag = RegisteredRound.issue(issued, episode)
+                state = sensation
+                buffer = released._replace(painted=painted)
+                inputs = before_look
+                if image is not None:
+                    buffer = buffer._replace(surface=buffer.surface.commit_image(image))
+                if has_push:
+                    grammar, receipt = arrival[2:4]
+                if has_look:
+                    _, inputs, result = sensed
+            else:
+                if has_push:
+                    own, buffer, grammar, receipt, pushing, word, pushed = self._enqueue(
+                        state, inputs, buffer, pushing, grammar, arrive)
+                    inputs = inputs.with_own(own)
+                elif has_look:
+                    pushing, word, pushed = self._no_push(state, buffer)
+                if has_look:
+                    before_look = inputs
+                    _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0],
+                        (left, kind, rows), dict(pushed, pushed=pushing, word=word),
+                        attended=buffer.percepts, encoded=encoded, in_place=not fixed_schedule, cur_live=cur_live)
             if has_push:
-                own, buffer, grammar, receipt, pushing, word, pushed = self._enqueue(
-                    state, inputs, buffer, pushing, grammar, arrive)
-                inputs = inputs.with_own(own)
                 receipts = tree_map(lambda col, val: _write_receipt(turn, col, val), receipts, receipt)
-            elif has_look:
-                # No row pushes at this round: the arrival is not run. The
-                # tree, the buffer and the bank stand, and the round's
-                # receipt, read only at a round that pushed, is not written.
-                pushing, word, pushed = self._no_push(state, buffer)
             if has_look:
-                before_look = inputs
-                _, inputs, result = self._step_round(state, rounds, inputs,
-                                                     previous_stm if acting_now is not None else grammar[2][0],
-                                                     (left, kind, rows),
-                                                     dict(pushed, pushed=pushing, word=word),
-                                                     attended=buffer.percepts, encoded=encoded,
-                                                     in_place=not fixed_schedule, cur_live=cur_live)
                 _, unit, fragment, percepts, activity, rows, index, look_state, prediction = result[:9]
                 surface = buffer.surface
                 if surface is not None:
@@ -1537,13 +1713,11 @@ class Attends:
                     )
                 stm, lang, feedback = grammar[2]
                 if stm is not None:
-                    active_trees = None if fixed_schedule else set(tree[tree >= 0].tolist())
                     rooted = STMChunks.root(stm) >= 0
                     # ``apply`` uses and pops the STM root; ``dequeue`` transfers the head concept back to cognition.
                     need_apply_deq = ({'apply', 'dequeue'} & enabled_tree) and (
                         active_trees is None or names.index('apply') in active_trees or names.index('dequeue') in active_trees)
                     leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue'))) if need_apply_deq else None
-                    field_ops = active_trees if fields is None else fields
                     for name in self.model.languageSpace.FIELD_OPERATORS:
                         if name not in enabled_tree:
                             continue
@@ -1551,6 +1725,8 @@ class Attends:
                         if field_ops is not None and op_idx not in field_ops:
                             continue
                         selected = tree == op_idx
+                        if name == 'imagine' and addressed:
+                            continue
                         inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)
                         if name == 'cognize':
                             stm = STMChunks.tick_decay(stm, selected, decay=0.125)
@@ -1684,37 +1860,13 @@ class Attends:
             if s.has_act:
                 inputs = inputs._replace(state=inputs.state._replace(symbols=live_symbols))
             rounds = rounds._replace(seats=rounds.seats.detach())
-            if stream_carry is not None:
-                sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist = stream_carry
-                (sent_idx, completed, lane_stopped, brick_stopping, can_advance, next_closed) = step_stream_state(
-                    self.present, rounds.closed, stream_plan, sent_idx, completed, lane_stopped, brick_stopping)
-                rounds = rounds._replace(closed=next_closed)
-                next_cur_live = stream_active_live(s.full_live, s.word_slots, stream_plan, sent_idx)
-                if fixed_schedule or bool(can_advance.any()):
-                    next_cur_own = stream_active_own(s.base_own, s.occ_word_scope, next_cur_live)
-                    grammar = self._reset_lane_grammar(grammar, can_advance)
-                    slots = (
-                        torch.where(can_advance, -1, slots[0]),
-                        torch.where(can_advance, 0, slots[1]),
-                        slots[2],
-                    )
-                    buffer = self._reset_lane_buffer(buffer, can_advance)
-                    inputs = self._reset_lane_inputs(inputs, can_advance, next_cur_own)
-                    rounds = rounds._replace(seats=torch.where(can_advance[:, None], 0., rounds.seats))
-                next_turn = rounds.turn.reshape(1).clamp(0, budget)
-                next_active_row = (self.present & ~lane_stopped)[None]
-                next_seg_row = sent_idx[None]
-                if not fixed_schedule:
-                    lane_active_hist = lane_active_hist.index_copy_(0, next_turn, next_active_row)
-                    lane_seg_hist = lane_seg_hist.index_copy_(0, next_turn, next_seg_row)
-                else:
-                    lane_active_hist = lane_active_hist.index_copy(0, next_turn, next_active_row)
-                    lane_seg_hist = lane_seg_hist.index_copy(0, next_turn, next_seg_row)
-                stream_carry = (sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist)
+            if lagged:
+                scheduled = (*issued, tag)
             else:
-                next_cur_live = None
-            scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer,
-                                           pool_carry=pool_carry, rem_carry=rem_carry, cur_live=next_cur_live)
+                rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live = rollover(
+                    rounds, inputs, grammar, slots, buffer, stream_carry)
+                scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer,
+                                               pool_carry=pool_carry, rem_carry=rem_carry, cur_live=next_cur_live)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
                     prediction, slots, buffer, pool_carry, rem_carry, stream_carry)
 
@@ -1757,6 +1909,10 @@ class Attends:
                 loop_out = _body_step(
                     loop_out, has_look=has_look, has_push=has_push, has_rule=has_rule,
                     has_tree=has_tree, has_reverse=has_reverse, has_stroke=bool(s.has_act and has_stroke))
+                if checkpoint is not None:
+                    checkpoint.commit(loop_out)
+            if checkpoint is not None:
+                checkpoint.finish()
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_stream_carry = loop_out
         if final_stream_carry is not None:
             _, final_completed, _, _, final_active_hist, final_seg_hist = final_stream_carry
@@ -1876,7 +2032,13 @@ class Attends:
         missing = action.shape[1] - prior.shape[1]
         if missing > 0:
             prior = torch.cat((prior, prior[:, -1:].expand(-1, missing)), 1)
-        return text & (prior[:, :action.shape[1]] == 0)
+        prior = prior[:, :action.shape[1]]
+        segments = getattr(self, '_stream_seg_hist', None)
+        if segments is not None and getattr(getattr(self, '_compose_rounds', None), 'stages', None) is not None:
+            ids = segments[:action.shape[1]].T
+            changed = F.pad(ids[:, 1:] != ids[:, :-1], (1, 0))
+            prior = prior - torch.where(changed, prior, 0).cummax(1).values
+        return text & (prior == 0)
 
     def silent_emission_loss(self):
         """Credit a first attempt on non-silent supervised answers.
@@ -2487,8 +2649,44 @@ class Attends:
         language.__dict__['_compose_static_rules_cache'] = (key, bin_av, un_av, avail, static_rules)
         return static_rules
 
+    def _round_view(self, state, rounds, inputs, held_stack, buffer, pool_carry, words_left):
+        s, chooser = self._walk_state, state.chooser
+        pool_tail = _pool_tail_of(pool_carry)
+        if held_stack is None:
+            cog = inputs.cognitive_state(tail_seats=pool_tail, bind_slots=s.bind_slots)
+        else:
+            cog, bank = inputs.state.with_tree(held_stack, pool_tail)
+            # The grammar reader and cognitive seats share this same bank.
+            held_stack = bank.graph
+        record = None
+        if getattr(chooser, 'use_proprioception', False):
+            # Proprioception's record of the last round, as this round finds
+            # it: rows of the field Attention reads. It holds the carried
+            # state too: the place of the last look, the place of the last
+            # stroke and the look history.
+            from Proprioception import SEATS, last_round, last_stroke, looks, seated, where_code
+            occurrences = inputs.history.occurrences
+            motor_fill = (buffer.painted[3][:, None] / buffer.painted[0].shape[1]
+                          if buffer.painted is not None and s.has_act else None)
+            record = last_round(
+                rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
+                motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
+                else torch.ones_like(words_left),
+                now=self.model.conceptualSpace.stm.model_state.when_code,
+                where=where_code(self.model.where_registry, inputs.where),
+                stroke=None if buffer.painted is None else last_stroke(buffer.painted),
+                looked=None if occurrences is None else looks(occurrences), motor_fill=motor_fill)
+            # Keep all old proprioceptive positions, including reverse rules.
+            blink = getattr(self, '_blink_column', None)
+            if blink is not None:
+                record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
+            cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - s.attention_network.own:]))
+            if not torch.compiler.is_compiling():
+                self.proprioception = record
+        return cog.for_attention(), held_stack, record
+
     def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                      pool_carry=None, rem_carry=None, cur_live=None):
+                      pool_carry=None, rem_carry=None, cur_live=None, reserved=None, view=None):
         """One round's choice: a look, ``done``, one of the compose rules
         offered at ``slots`` (each row's current word and closing rounds
         taken, carried by :meth:`_run_compose_loop`), or ``enqueue`` where the
@@ -2504,7 +2702,10 @@ class Attends:
         learned = bool(getattr(language, 'learned_legality', False))
         has_room = STMChunks.room(held_stack) if held_stack is not None else torch.ones_like(open_rows)
         can_evict = (held_stack[STMChunks.DEPTH] > 0) if held_stack is not None else torch.zeros_like(open_rows)
-        push_open = open_rows & (buffer.unit >= 0) & (has_room | can_evict)
+        pending_unit = buffer.unit >= 0
+        if reserved is not None:
+            pending_unit = pending_unit | reserved.sensory
+        push_open = open_rows & pending_unit & (has_room | can_evict)
         # ``apply``, ``dequeue``, and ``remember`` require a root; ``act`` reads live
         # cognition and paints a brush stroke while the MotorCortex canvas has room.
         tree_open = None
@@ -2565,47 +2766,19 @@ class Attends:
         elif self._rule_columns(chooser):
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)
-        pool_tail = _pool_tail_of(pool_carry)
-        if held_stack is None:
-            cog = inputs.cognitive_state(tail_seats=pool_tail, bind_slots=s.bind_slots)
+        if view is None:
+            cognitive, held_stack, record = self._round_view(
+                state, rounds, inputs, held_stack, buffer, pool_carry, words_left)
+            attention = s.attention_network(cognitive, held_stack)
         else:
-            cog, bank = inputs.state.with_tree(held_stack, pool_tail)
-            # The grammar reader and cognitive seats share this same bank.
-            held_stack = bank.graph
-        record = None
-        if getattr(chooser, 'use_proprioception', False):
-            # Proprioception's record of the last round, as this round finds
-            # it: rows of the field Attention reads. It holds the carried
-            # state too: the place of the last look, the place of the last
-            # stroke and the look history.
-            from Proprioception import SEATS, last_round, last_stroke, looks, seated, where_code
-            occurrences = inputs.history.occurrences
-            motor_fill = (buffer.painted[3][:, None] / buffer.painted[0].shape[1]
-                          if buffer.painted is not None and s.has_act else None)
-            record = last_round(
-                rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
-                motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
-                else torch.ones_like(words_left),
-                now=self.model.conceptualSpace.stm.model_state.when_code,
-                where=where_code(self.model.where_registry, inputs.where),
-                stroke=None if buffer.painted is None else last_stroke(buffer.painted),
-                looked=None if occurrences is None else looks(occurrences), motor_fill=motor_fill)
-            # Keep all old proprioceptive positions, including reverse rules.
-            blink = getattr(self, '_blink_column', None)
-            if blink is not None:
-                record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
-            cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - s.attention_network.own:]))
-            if not torch.compiler.is_compiling():
-                self.proprioception = record
-        # Attention reads the cognitive state and STM and nothing else. It
-        # gives the menu's scores and its own percepts, written with the
-        # choice: the round's look and act read them, and the next round's
-        # Attention does.
-        attention = s.attention_network(cog.for_attention(), held_stack)
+            encoded, held_stack, record = view
+            attention = s.attention_network.decide(encoded, held_stack)
         encoded = attention.encoded
         if record is not None:
+            from Proprioception import seated
             rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
-            encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
+            if reserved is None:
+                encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         scores = attention.scores
         if s.has_act and chooser._push_menu_column.numel():
             scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
@@ -2630,6 +2803,9 @@ class Attends:
                     painted)
             act_idx = language.TREE_OPERATORS.index('act') if 'act' in language.TREE_OPERATORS else -1
             options['pipeline'] = (idle, buffer.unit >= 0, act_idx)
+            if getattr(buffer, 'surface', None) is not None or reserved is not None:
+                image = language.TREE_OPERATORS.index('imagine') if buffer.surface is not None else None
+                options['pipeline'] += (image, reserved)
         rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,

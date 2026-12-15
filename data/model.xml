@@ -21,6 +21,7 @@
     <sensoryField>false</sensoryField>
     <sensoryPermeability>0.1</sensoryPermeability>
     <pipelinedRounds>false</pipelinedRounds>
+    <laggedRounds>false</laggedRounds>
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>
     <!-- Keep proprioception's record of the last round for Attention to

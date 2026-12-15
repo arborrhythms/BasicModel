@@ -99,11 +99,52 @@ class StageHistory(NamedTuple):
                               for col, v in zip(self, values)))
 
 
+class RegisteredRound(NamedTuple):
+    """Fixed-width issue tag and write reservations, one row per physical lane."""
+    lane: torch.Tensor
+    episode: torch.Tensor
+    tick: torch.Tensor
+    sensory: torch.Tensor
+    cognition: torch.Tensor
+    action: torch.Tensor
+
+    @classmethod
+    def issue(cls, scheduled, episode):
+        rounds, _, _, look, rule, push, tree, _, reverse, _, stroke = scheduled
+        lane = torch.arange(len(look), device=look.device)
+        return cls(lane, episode, (rounds.turn - 1).expand_as(lane), look,
+                   push | (rule >= 0) | (tree >= 0) | (reverse >= 0), stroke)
+
+    def current(self, episode, turn):
+        lane = torch.arange(len(episode), device=episode.device)
+        return (self.lane == lane) & (self.episode == episode) & (self.tick == turn - 1)
+
+    def retire(self, scheduled, episode, unit):
+        """Validate once at execution. Empty producers retire as failed enqueue."""
+        rounds, left, kind, look, rule, push, tree, penalty, reverse, _, stroke = scheduled[:11]
+        valid = self.current(episode, rounds.turn)
+        missing = valid & push & (unit < 0)
+        index = (rounds.turn - 1).reshape(1)
+        failed = rounds.stages.failed
+        off = torch.zeros_like(missing)
+        update = failed.index_select(0, index) | torch.stack((off, missing, off), -1)[None]
+        stages = rounds.stages._replace(failed=failed.index_copy(0, index, update))
+        return (rounds._replace(stages=stages), left & valid, kind, look & valid,
+                torch.where(valid, rule, -1), valid & push & ~missing, torch.where(valid, tree, -1),
+                torch.where(valid, penalty.long() + missing.long(), 0), torch.where(valid, reverse, -1),
+                stroke & valid)
+
+    def conflicts(self, motor, col, pushes):
+        # A tree op can change the pending unit, and a look can fill it.
+        busy = self.cognition[:, None] | (self.sensory[:, None] & col.ne(pushes))
+        return torch.where(motor, self.action[:, None] & col.ne(1), busy)
+
+
 def stage_choices(scores, legal, idle, pending, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature):
+                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None):
     """Arbitrate the latches before running any stage. Done cancels work.
     Reserve the departing unit even if the new look produces no replacement.
-    Tree operators retain sole access to the cognitive field.
+    An addressed image owns only its source record and can coexist with a look.
     """
     width = scores.size(-1)
     col = torch.arange(width, device=scores.device)
@@ -130,12 +171,18 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
                     if temperature > 0 else torch.zeros_like(prob))
         return action, logits, prob, proposal
 
+    if reserved is not None:
+        # Only enqueue can depend on the in-flight receipt. Check it on arrival.
+        # A blocked head can still idle. Done always drains.
+        legal = legal & ~reserved.conflicts(motor, col, pushes)
     m = draw(motor, 2, torch.ones_like(opened))
     live = opened & m[0].ne(1)
     c = draw(~(motor | percept), 1, live)
     push = c[0].eq(pushes) & (trees > pushes)
     release = push & push_open
     field_busy = (c[0] >= trees) & (c[0] < reverses)
+    if imagine is not None:
+        field_busy = field_busy & c[0].ne(trees + imagine)
     p = draw(percept, 0, live & available & ~field_busy & (~pending | release))
     actions, logits, prob, proposal = (torch.stack(cols, 1) for cols in zip(p, c, m))
     stages = StageHistory(actions, logits, prob, proposal, torch.zeros_like(actions, dtype=torch.bool))
