@@ -88,11 +88,13 @@ def test_mixing_delimiter_is_perceived_pushed_and_said_again(monkeypatch, unadmi
         # arrived, not a position reaching the word brick. A rule's round
         # (a column given) deposits no word and is not the close. An
         # arrival names its word in each row.
-        at_close = bool(frame.f_locals.get('at_close'))
+        # Rows close at their own rounds, so the close is a flag for each row.
+        gate = args[2].detach().reshape(-1).clone()
+        closing = frame.f_locals.get('at_close')
+        closing = torch.as_tensor(False if closing is None else closing).detach().reshape(-1).bool().expand_as(gate).clone()
         if (frame.f_code.co_name == 'stage_cs_lang' and frame.f_locals.get('round_column') is None
-                and (at_close or bool(args[2].any()))):
-            gate = args[2].detach().reshape(-1).clone()
-            pushes.append((frame.f_locals['index'].detach().reshape(-1).expand_as(gate).clone(), gate, at_close))
+                and bool((closing | gate).any())):
+            pushes.append((frame.f_locals['index'].detach().reshape(-1).expand_as(gate).clone(), gate, closing))
         return push(*args)
     monkeypatch.setattr(ShortTermMemory, 'functional_push_step_masked', staticmethod(observed_push))
     commit = model._commit_sentence
@@ -154,12 +156,11 @@ def test_mixing_delimiter_is_perceived_pushed_and_said_again(monkeypatch, unadmi
         count = 4 if trailing else 3
         arrivals = [[] for _ in texts]
         for index, gate, closing in pushes:
-            if not closing:
-                for b in gate.nonzero().flatten().tolist():
-                    arrivals[b].append(int(index[b]))
+            for b in (gate & ~closing).nonzero().flatten().tolist():
+                arrivals[b].append(int(index[b]))
         assert arrivals == [list(range(count))] * 4
-        closes = [gate for _, gate, closing in pushes if closing]
-        assert [gate.tolist() for gate in closes] == [[False]*4]
+        assert torch.stack([closing for *_, closing in pushes]).any(0).tolist() == [True]*4
+        assert not any(bool((gate & closing).any()) for _, gate, closing in pushes)
         reading = model._attention_words
         assert reading.accepted[:, :count].all()
         assert isp._ar_grammar_leaf_mask[:, :count].all()

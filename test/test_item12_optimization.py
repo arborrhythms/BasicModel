@@ -336,9 +336,9 @@ def test_sentence_looks_narrow_detaches_reading_and_mps_compiled_finite():
     concepts = torch.zeros(1, 2, dtype=torch.long)
     eligible = torch.ones_like(concepts, dtype=torch.bool)
     prior = torch.tensor([[-180., -181., -179., 20.]], requires_grad=True)
-    with patch('SentenceAttends.mapped_look', return_value=(field, own, None, reading)), \
+    with patch('SentenceAttends.mapped_look', return_value=(field, own, None, reading, None)), \
          patch('SentenceAttends.word_activity', return_value=events[0, :, :2, 0]), \
-         patch('LookNetwork.spatial_match', side_effect=lambda b, d, readings=None: prior[:, :readings]):
+         patch('LookNetwork.spatial_match', side_effect=lambda b, d, readings=None, activity=None: prior[:, :readings]):
         narrowed, extent, scores, _, _, percept_out, _ = SentenceAttends.narrow(
             model, bank, request, own, concepts, eligible, eligible)
     assert extent.tolist() == [[True, True]]

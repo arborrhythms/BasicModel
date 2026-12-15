@@ -185,9 +185,10 @@ def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path
     last_concepts = []
 
     def projected(self, cognitive_state, **kwargs):
-        motor_concepts, stroke_where = orig_proj(self, cognitive_state, **kwargs)
+        # The stroke's concepts come first; what follows them is passed on.
+        motor_concepts, *rest = orig_proj(self, cognitive_state, **kwargs)
         last_concepts.append(motor_concepts.detach().clone())
-        return motor_concepts, stroke_where
+        return (motor_concepts, *rest)
 
     def recorded(owner, concepts, rows, **kwargs):
         values = reverse(owner, concepts, rows, **kwargs)

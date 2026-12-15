@@ -126,7 +126,9 @@ class ForcedGrammar:
                 last = int(self.model.inputSpace._word_active_mask[b].nonzero()[-1])
                 arrived = torch.as_tensor(self.word).reshape(-1)
                 word = int(arrived[b if arrived.numel() > 1 else 0])
-                ending = bool(context.get('closing', False)) or word >= last
+                # ``closing`` is one flag or one for each row of the batch.
+                closing = torch.as_tensor(context.get('closing', False)).reshape(-1)
+                ending = bool(closing[b if closing.numel() > 1 else 0]) or word >= last
                 question = self.texts[b].rstrip().endswith('?')
                 operation = None
                 if depth > 1 and any(word.isspace() for word in left):

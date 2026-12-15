@@ -118,6 +118,8 @@ def test_simulation_a_graded_paste_by_where_on_one_lesson_sentence(tmp_path, mon
         # Compared: the mixture of each place row's own match, weighted by
         # its support, in place of the match of the supports' centroid.
         for r in live:
+            if float(placed[r]) <= 0:
+                continue                    # no place row asked: no mixture
             mixture = sum(float(sup[r]) * field_factor(candidates[None], w[None])[0, 0]
                           for _, sup, w in recreated.by_place) / max(float(placed[r]), 1e-12)
             true = int(brackets[r][0])
