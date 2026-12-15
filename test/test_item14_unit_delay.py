@@ -715,7 +715,9 @@ def test_openings_are_compared_with_openings(tmp_path, monkeypatch):
         result = forward(a_0, publish=publish)
         if publish:
             at_openings.append(dict(previous=owner._concept_delay_previous.transpose(0, 1).clone(),
-                                    current=owner._concept_delay_current.transpose(0, 1).clone()))
+                                    # The opening is kept apart from the looks' field: its
+                                    # readings are pooled before the order-zero read.
+                                    current=owner._concept_delay_opening.transpose(0, 1).clone()))
         return result
     object.__setattr__(owner, 'cs_forward_content', recorded)
     try:
