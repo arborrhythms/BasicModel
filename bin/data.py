@@ -374,10 +374,13 @@ class SentenceStreamDataset(IterableDataset):
     def _brick_boundary(self):
         return False
 
+    def _maybe_advance_stage(self):
+        return False
+
     def sentence_brick(self, count, **bounds):
         """Collect up to ``count`` chronological ``B``-lane ticks for one brick."""
-        if count not in (1, 2, 4, 8):
-            raise ValueError("sentencesPerBrick must be 1, 2, 4 or 8")
+        if not (1 <= int(count) <= 16):
+            raise ValueError("sentencesPerBrick must be between 1 and 16")
         ticks = []
         for slot in range(count):
             # Do not admit the next curriculum stage in a partial brick.
@@ -387,6 +390,141 @@ class SentenceStreamDataset(IterableDataset):
             sources = copy.deepcopy(getattr(self, "last_source_indices", None))
             ticks.append((items, output, hard, sources))
         return ticks
+
+    def sentence_stream_brick(self, count, *, max_words=None, word_counter=None,
+                              max_bytes=None, byte_counter=None, separator=" "):
+        """Pack up to ``count`` complete sentences per lane within capacity bounds."""
+        from StreamBrick import StreamBrickBatch
+
+        count = int(count)
+        if not (1 <= count <= 16):
+            raise ValueError("sentencesPerBrick must be between 1 and 16")
+        if self.slab_bytes is not None:
+            raise RuntimeError("complete-sentence streaming is only valid in trial mode")
+        if max_words is not None:
+            max_words = int(max_words)
+            if max_words < 1:
+                raise ValueError(f"sentence capacity must be positive, got {max_words}")
+        if word_counter is not None and not callable(word_counter):
+            raise TypeError("word_counter must be callable")
+        if max_bytes is not None:
+            max_bytes = int(max_bytes)
+            if max_bytes < 1:
+                raise ValueError(f"sentence byte capacity must be positive, got {max_bytes}")
+            if byte_counter is None:
+                byte_counter = lambda value: len(str(value).encode("ascii", errors="replace"))
+            elif not callable(byte_counter):
+                raise TypeError("byte_counter must be callable")
+
+        while not self.all_done():
+            self._maybe_advance_stage()
+            if self._stream_steps is None:
+                self._stream_steps = [0] * self.num_streams
+            start_steps = list(self._stream_steps)
+            start_stage = getattr(self, "_stage_index", None)
+            lane_texts = [[] for _ in range(self.num_streams)]
+            lane_sources = [[] for _ in range(self.num_streams)]
+            lane_hard_eos = [[] for _ in range(self.num_streams)]
+            steps_after = [[] for _ in range(self.num_streams)]
+            stops_brick = [False] * self.num_streams
+            joined_texts = []
+
+            for b in range(self.num_streams):
+                start, end = self._stream_window(b)
+                L = end - start
+                cursor = int(self._stream_steps[b])
+                joined = ""
+                hit_cap = False
+                while cursor < L and len(lane_texts[b]) < count:
+                    source_index = start + cursor
+                    item = (self.inputs[source_index]
+                            if not isinstance(self.inputs, torch.Tensor)
+                            else self.inputs[source_index])
+                    if word_counter is not None:
+                        item_words = int(word_counter(item))
+                        if item_words < 1:
+                            cursor += 1
+                            continue
+                        if max_words is not None and item_words > max_words:
+                            raise ValueError(
+                                "complete sentence exceeds the word capacity: "
+                                f"source index {source_index} has {item_words} words, "
+                                f"capacity is {max_words}; refusing to clip it")
+                    elif not str(item).strip():
+                        cursor += 1
+                        continue
+                    if max_bytes is not None:
+                        item_bytes = int(byte_counter(item))
+                        if item_bytes > max_bytes:
+                            raise ValueError(
+                                "complete sentence exceeds the byte capacity: "
+                                f"source index {source_index} has {item_bytes} bytes, "
+                                f"capacity is {max_bytes}; refusing to clip it")
+                    candidate = str(item) if not lane_texts[b] else f"{joined}{separator}{item}"
+                    if lane_texts[b]:
+                        if max_words is not None and word_counter is not None:
+                            cand_words = int(word_counter(candidate))
+                            if cand_words > max_words:
+                                hit_cap = True
+                                break
+                        if max_bytes is not None:
+                            cand_bytes = int(byte_counter(candidate))
+                            if cand_bytes > max_bytes:
+                                hit_cap = True
+                                break
+                    joined = candidate
+                    lane_texts[b].append(str(item))
+                    lane_sources[b].append(source_index)
+                    cursor += 1
+                    while cursor < L:
+                        nxt = (self.inputs[start + cursor]
+                               if not isinstance(self.inputs, torch.Tensor)
+                               else self.inputs[start + cursor])
+                        nxt_nonempty = int(word_counter(nxt)) >= 1 if word_counter is not None else bool(str(nxt).strip())
+                        if nxt_nonempty:
+                            break
+                        cursor += 1
+                    steps_after[b].append(cursor)
+                    lane_hard_eos[b].append(
+                        cursor >= L
+                        or self.document_ids is None
+                        or self.document_ids[source_index] != self.document_ids[start + cursor]
+                    )
+                self._stream_steps[b] = cursor
+                joined_texts.append(joined)
+                stops_brick[b] = bool(lane_texts[b]) and (len(lane_texts[b]) >= count or hit_cap)
+
+            if any(lane_texts):
+                self.last_source_indices = [list(s) for s in lane_sources]
+                return StreamBrickBatch(
+                    joined_texts=joined_texts,
+                    lane_texts=lane_texts,
+                    lane_sources=lane_sources,
+                    lane_hard_eos=lane_hard_eos,
+                    steps_after=steps_after,
+                    start_steps=start_steps,
+                    start_stage=start_stage,
+                    stops_brick=stops_brick,
+                    target=count,
+                    separator=separator,
+                )
+            if not self._maybe_advance_stage():
+                break
+        return None
+
+    def rewind_stream_brick(self, brick, completed_counts):
+        """Advance each lane's cursor by only the sentences it actually completed."""
+        if brick.start_stage is not None and hasattr(self, "_stage_index"):
+            self._stage_index = int(brick.start_stage)
+        if self._stream_steps is None:
+            self._stream_steps = [0] * self.num_streams
+        for b in range(self.num_streams):
+            done_n = max(0, min(int(completed_counts[b]), len(brick.steps_after[b])))
+            if done_n == 0:
+                self._stream_steps[b] = int(brick.start_steps[b])
+            else:
+                self._stream_steps[b] = int(brick.steps_after[b][done_n - 1])
+        self._maybe_advance_stage()
 
     def _sentence_next_tick(
             self, *, max_words=None, word_counter=None, max_bytes=None,

@@ -369,7 +369,13 @@ def stage_input(model):
     width, max_units = torch.stack((occupied_width(live),
         unit_counts.amax() if B else unit_counts.new_zeros(()))).tolist()
     live_width = max(1, width)
-    budget = min(model.attention_budget, 4 * max_units + 8)
+    stream_plan = getattr(model, '_active_stream_plan', None)
+    if stream_plan is not None:
+        from StreamBrick import stream_round_budget
+        budget = stream_round_budget(model.attention_budget, max_units, stream_plan.max_packed)
+        model._active_stream_budget = int(budget)
+    else:
+        budget = min(model.attention_budget, 4 * max_units + 8)
     model._attention_word_concepts=torch.where(known,concepts,-1)
     from Memory import ShortTermMemory
     stm = getattr(model.conceptualSpace, 'stm', model.conceptualSpace)
@@ -379,11 +385,16 @@ def stage_input(model):
         if sentence is not None:
             here = active[:, :live_width]
             reading_spans=torch.where(here[...,None],reading_spans,0)
-        spent = (spans.new_tensor([meter.spent for meter in model._attention_meters])
-                 if spent_override is None else spent_override.to(spans))
-        limit=spans.new_tensor([meter.spent + meter.remaining for meter in model._attention_meters])-spent
+        if stream_plan is not None:
+            limit = torch.full((B,), budget, dtype=torch.long, device=spans.device)
+            action_width = max(int(model.attention_budget), int(budget))
+        else:
+            spent = (spans.new_tensor([meter.spent for meter in model._attention_meters])
+                     if spent_override is None else spent_override.to(spans))
+            limit=spans.new_tensor([meter.spent + meter.remaining for meter in model._attention_meters])-spent
+            action_width = model.attention_budget
         return SentenceReading(chooser, keys[:, :live_width], reading_spans, known[:, :live_width],
-            poles[:, :live_width], limit.clamp(0, budget), W, history, action_width=model.attention_budget,
+            poles[:, :live_width], limit.clamp(0, budget), W, history, action_width=action_width,
             delimiters=delimiters[:, :live_width])
     model._attention_spans=spans
     model._attention_forms=(forms,ids,keys,live)

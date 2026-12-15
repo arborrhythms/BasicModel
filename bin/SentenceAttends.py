@@ -633,6 +633,9 @@ class Attends:
         # STM holds of the units pushed as the rounds end, and the field at
         # done made from it (field_at_done).
         self.compose_state = None
+        self.completed_sentences = None
+        self._stream_active_hist = None
+        self._stream_seg_hist = None
         self._forget = forget
         self._stack = self._held = self._painted = self.done_field = None
         self._round_log_ref = None
@@ -776,6 +779,9 @@ class Attends:
         finally:
             stm.look_history = previous
             self.compose_state = None
+        self.completed_sentences = None
+        self._stream_active_hist = None
+        self._stream_seg_hist = None
 
     def release_training_path(self):
         """Discard the opening and closures over the grammar after backward.
@@ -930,7 +936,7 @@ class Attends:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
         return pushing, word, record
 
-    def _act(self, inputs, acting, painted, *, pool_tail=None, encoded=None):
+    def _act(self, inputs, acting, painted, *, pool_tail=None, encoded=None, cur_live=None):
         """``act()``: its own network (:class:`MotorCortex.MotorNetwork`)
         maps live ``CognitiveState`` (both base symbols and reserved
         ``bind``/``dequeue`` tail seats), the round's shared ``encoded``
@@ -962,7 +968,10 @@ class Attends:
             # The visual cue already occupies its native sensory row.
             decisions = inputs.history.decisions
             taken = decisions['pushed'][..., None] & (decisions['word'][..., None] == s.word_slots)
-            articulation = articulation.with_reading(taken.any(0))
+            taken_words = taken.any(0)
+            if cur_live is not None:
+                taken_words = taken_words & cur_live
+            articulation = articulation.with_reading(taken_words)
         stroke = s.motor_network.stroke(
             owner, cog, encoded=encoded, count=painted[3], capacity=painted[0].shape[1],
             acting=acting, text_grid=s.motor_text_grid,
@@ -1097,6 +1106,111 @@ class Attends:
         next_symbols = torch.where(selected[:, None, None], result.to(current), current)
         return inputs.with_cognitive(inputs.cognitive_state().with_symbols(next_symbols)), buffer
 
+    def _reset_lane_grammar(self, grammar, mask):
+        """Branchlessly reset per-lane STM, grammar carries, and latches on ``mask``."""
+        from Memory import ShortTermMemory
+        B = len(mask)
+
+        def _zero_tree(value):
+            if torch.is_tensor(value):
+                lane = mask.reshape(B, *([1] * (value.ndim - 1)))
+                return torch.where(lane, value.new_zeros(()), value)
+            if isinstance(value, tuple):
+                return tuple(_zero_tree(v) for v in value)
+            return value
+
+        sub, sym, path, latches, percept, field_state, compounds, symbol_state = grammar
+        stm, lang, feedback = path
+        if stm is not None:
+            stm = STMChunks.soft_reset_rows(stm, mask)
+        if lang is not None and len(lang) >= 31:
+            scope = self.model.languageSpace.clause_scope
+            wholes = ShortTermMemory.functional_wholes_reset(lang[7], mask)
+            clause_state = scope.reset(lang[17], mask)
+            unary_history = torch.where(mask[:, None], -1, lang[22])
+            occupation_words = torch.where(mask[:, None, None], 0., lang[24])
+            id_cursor = torch.where(mask, 0, lang[30])
+            if len(lang) > 31:
+                import CaseFlow
+                case_tail = CaseFlow.reset(lang[31:], mask)
+            else:
+                case_tail = ()
+            lang = (
+                *lang[:7], wholes, *lang[8:17], clause_state, *lang[18:22],
+                unary_history, lang[23], occupation_words, *lang[25:30],
+                id_cursor, *case_tail,
+            )
+        feedback = _zero_tree(feedback)
+        latches = _zero_tree(latches)
+        if isinstance(field_state, tuple) and len(field_state) == 3:
+            f_cols, f_win, f_parts = field_state
+            if torch.is_tensor(f_win):
+                f_win = torch.where(mask.reshape(B, *([1] * (f_win.ndim - 1))), 0., f_win)
+            f_parts = _zero_tree(f_parts)
+            field_state = (f_cols, f_win, f_parts)
+        compounds = _zero_tree(compounds)
+        symbol_state = _zero_tree(symbol_state)
+        return (sub, sym, (stm, lang, feedback), latches, percept, field_state, compounds, symbol_state)
+
+    @staticmethod
+    def _reset_lane_buffer(buffer, mask):
+        """Branchlessly clear pending buffer, painted motor canvas, and fragment on ``mask``."""
+        B = len(mask)
+        unit = torch.where(mask, -1, buffer.unit)
+        percepts = torch.where(mask[:, None], -1, buffer.percepts)
+        activity = torch.where(mask[:, None], 0., buffer.activity)
+        fragment = buffer.fragment
+        if fragment is not None:
+            next_frag = {}
+            for name, value in fragment.items():
+                if not torch.is_tensor(value):
+                    next_frag[name] = value
+                    continue
+                lane = mask.reshape(B, *([1] * (value.ndim - 1)))
+                fill = -1 if value.dtype in (torch.int8, torch.int16, torch.int32, torch.int64) else 0
+                next_frag[name] = torch.where(lane, value.new_full((), fill), value)
+            fragment = next_frag
+        painted = buffer.painted
+        if painted is not None:
+            ids, act, where, count = painted
+            def _mask_for(t, fill):
+                lane = mask.reshape(B, *([1] * (t.ndim - 1)))
+                return torch.where(lane, t.new_full((), fill), t)
+            painted = (
+                _mask_for(ids, -1),
+                _mask_for(act, 0.),
+                _mask_for(where, 0.),
+                _mask_for(count, 0),
+            )
+        state = buffer.state
+        if state is not None:
+            state = torch.where(mask[:, None], 0., state)
+        return AttendBuffer(unit, percepts, activity, fragment, painted, state)
+
+    @staticmethod
+    def _reset_lane_inputs(inputs, mask, next_own):
+        """Branchlessly reset per-lane cognitive activations and refresh percept ``own``."""
+        B = len(mask)
+        st = inputs.state
+        updates = {}
+        for name in ('symbols', 'primed', 'observed', 'previous'):
+            val = getattr(st, name)
+            if torch.is_tensor(val):
+                lane = mask.reshape(B, *([1] * (val.ndim - 1)))
+                updates[name] = torch.where(lane, val.new_zeros(()), val)
+        st = st._replace(**updates)
+        if st.percept_slots > 0 and next_own is not None:
+            merged_own = torch.where(mask[:, None], next_own.to(st.percept_own), st.percept_own)
+            st = st.with_own(merged_own)
+            span = st.percept_range
+            open_lit = st.opened[:, span]
+            st = st._lit(torch.where(mask[:, None, None], open_lit, st.symbols[:, span]))
+        where = inputs.where
+        if torch.is_tensor(where):
+            lane = mask.reshape(B, *([1] * (where.ndim - 1)))
+            where = torch.where(lane, where.new_zeros(()), where)
+        return inputs._replace(state=st, where=where)
+
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
         from contextlib import nullcontext
@@ -1170,7 +1284,7 @@ class Attends:
             # root's slot and whether the record is in use, and last the
             # row's cover of the open field. Only a successful remember
             # advances the per-stream count, initialized on every sentence.
-            rem_cap = self.model.memories_per_sentence
+            rem_cap = self.model.memories_per_sentence * (1 if s.stream_plan is None else s.stream_plan.max_packed)
             dev0 = inputs.current.device
             open0 = s.held[:, :int(s.owner.nVectors), :]
             def _record(field, fill=0):
@@ -1196,13 +1310,29 @@ class Attends:
             )
         else:
             rem_carry = None
+        stream_plan = getattr(s, 'stream_plan', None)
+        if stream_plan is not None:
+            from StreamBrick import stream_active_live, stream_active_own, step_stream_state
+            dev_s = self.present.device
+            init_sent_idx = torch.zeros((B_init,), dtype=torch.long, device=dev_s)
+            init_completed = torch.zeros((B_init,), dtype=torch.long, device=dev_s)
+            init_stopped = ~self.present
+            init_stopping = torch.zeros((), dtype=torch.bool, device=dev_s)
+            lane_active_hist = torch.zeros((budget + 1, B_init), dtype=torch.bool, device=dev_s)
+            lane_seg_hist = torch.zeros((budget + 1, B_init), dtype=torch.long, device=dev_s)
+            lane_active_hist[0] = self.present
+            stream_carry = (init_sent_idx, init_completed, init_stopped, init_stopping, lane_active_hist, lane_seg_hist)
+            init_cur_live = stream_active_live(s.full_live, s.word_slots, stream_plan, init_sent_idx)
+        else:
+            stream_carry = None
+            init_cur_live = None
         rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer,
-                                    pool_carry=pool_carry, rem_carry=rem_carry)
+                                    pool_carry=pool_carry, rem_carry=rem_carry, cur_live=init_cur_live)
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
                        len(self.present), len(s.forecasts.inventory_rows()), 2),
-                   slots, buffer, pool_carry, rem_carry)
+                   slots, buffer, pool_carry, rem_carry, stream_carry)
 
         if fixed_schedule:
             # Some configurations have optional columns or fixed layout integers. Only
@@ -1223,10 +1353,13 @@ class Attends:
                 return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
 
             def condition(*tensors):
-                rounds = unpack(tensors)[0]
+                unpacked = unpack(tensors)
+                rounds = unpacked[0]
+                sc = unpacked[-1]
+                stream_pending = (self.present & ~sc[2] & ~sc[3]) if sc is not None else torch.zeros_like(self.present)
                 # A round is run while a row remains open (including no-op turns
                 # under learned legality) or takes a look, rule, push, or tree op.
-                return ((self.present & ~rounds[0].closed)
+                return ((self.present & ~rounds[0].closed) | stream_pending
                         | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0) | (rounds[8] >= 0)).any()
 
             def body(*tensors):
@@ -1244,7 +1377,11 @@ class Attends:
 
         def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
                        has_tree=True, has_reverse=True, has_stroke=True):
-            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry = loop_state
+            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, stream_carry = loop_state
+            cur_live = (
+                stream_active_live(s.full_live, s.word_slots, stream_plan, stream_carry[0])
+                if stream_carry is not None else s.live
+            )
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
@@ -1258,7 +1395,8 @@ class Attends:
             previous_stm = grammar[2][0]
             if acting_now is not None and has_stroke and buffer.painted is not None and 'act' in enabled_tree:
                 buffer = buffer._replace(painted=self._act(
-                    inputs, acting_now, buffer.painted, pool_tail=_pool_tail_of(pool_carry), encoded=encoded))
+                    inputs, acting_now, buffer.painted, pool_tail=_pool_tail_of(pool_carry),
+                    encoded=encoded, cur_live=cur_live))
             if has_push:
                 own, buffer, grammar, receipt, pushing, word, pushed = self._enqueue(
                     state, inputs, buffer, pushing, grammar, arrive)
@@ -1276,7 +1414,7 @@ class Attends:
                                                      (left, kind, rows),
                                                      dict(pushed, pushed=pushing, word=word),
                                                      attended=buffer.percepts, encoded=encoded,
-                                                     in_place=not fixed_schedule)
+                                                     in_place=not fixed_schedule, cur_live=cur_live)
                 _, unit, fragment, percepts, activity, rows, index, look_state, prediction = result
                 inputs = inputs.stands(before_look, rows & (index >= 0))
                 if prediction is not None:
@@ -1326,7 +1464,7 @@ class Attends:
                     acting = tree == names.index('act')
                     buffer = buffer._replace(
                         painted=self._act(inputs, acting, buffer.painted,
-                                          pool_tail=_pool_tail_of(pool_carry), encoded=encoded)
+                                          pool_tail=_pool_tail_of(pool_carry), encoded=encoded, cur_live=cur_live)
                     )
                 stm, lang, feedback = grammar[2]
                 if stm is not None:
@@ -1443,7 +1581,7 @@ class Attends:
                 # left, else at the close. It made no look, so what is left to
                 # it stands as it did when the rule was offered.
                 took = rule >= 0
-                closing = took & ~(s.live & ~state.accepted).any(-1)
+                closing = took & ~(cur_live & ~state.accepted).any(-1)
                 chooser = state.chooser
                 binary = rule < chooser.r_reduce
                 only_rule = (torch.where(took, torch.where(binary, 1, 2), 0),
@@ -1476,10 +1614,39 @@ class Attends:
             if s.has_act:
                 inputs = inputs._replace(state=inputs.state._replace(symbols=live_symbols))
             rounds = rounds._replace(seats=rounds.seats.detach())
+            if stream_carry is not None:
+                sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist = stream_carry
+                (sent_idx, completed, lane_stopped, brick_stopping, can_advance, next_closed) = step_stream_state(
+                    self.present, rounds.closed, stream_plan, sent_idx, completed, lane_stopped, brick_stopping)
+                rounds = rounds._replace(closed=next_closed)
+                next_cur_live = stream_active_live(s.full_live, s.word_slots, stream_plan, sent_idx)
+                if fixed_schedule or bool(can_advance.any()):
+                    next_cur_own = stream_active_own(s.base_own, s.occ_word_scope, next_cur_live)
+                    grammar = self._reset_lane_grammar(grammar, can_advance)
+                    slots = (
+                        torch.where(can_advance, -1, slots[0]),
+                        torch.where(can_advance, 0, slots[1]),
+                        slots[2],
+                    )
+                    buffer = self._reset_lane_buffer(buffer, can_advance)
+                    inputs = self._reset_lane_inputs(inputs, can_advance, next_cur_own)
+                    rounds = rounds._replace(seats=torch.where(can_advance[:, None], 0., rounds.seats))
+                next_turn = rounds.turn.reshape(1).clamp(0, budget)
+                next_active_row = (self.present & ~lane_stopped)[None]
+                next_seg_row = sent_idx[None]
+                if not fixed_schedule:
+                    lane_active_hist = lane_active_hist.index_copy_(0, next_turn, next_active_row)
+                    lane_seg_hist = lane_seg_hist.index_copy_(0, next_turn, next_seg_row)
+                else:
+                    lane_active_hist = lane_active_hist.index_copy(0, next_turn, next_active_row)
+                    lane_seg_hist = lane_seg_hist.index_copy(0, next_turn, next_seg_row)
+                stream_carry = (sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist)
+            else:
+                next_cur_live = None
             scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer,
-                                           pool_carry=pool_carry, rem_carry=rem_carry)
+                                           pool_carry=pool_carry, rem_carry=rem_carry, cur_live=next_cur_live)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
-                    prediction, slots, buffer, pool_carry, rem_carry)
+                    prediction, slots, buffer, pool_carry, rem_carry, stream_carry)
 
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
@@ -1501,7 +1668,12 @@ class Attends:
             for _ in range(budget):
                 scheduled, _, reading, *_ = loop_out
                 rows, rules, push, tree, reverse = (scheduled[i] for i in (3, 4, 5, 6, 8))
-                pending = ((self.present & ~scheduled[0].closed) | rows | push |
+                sc = loop_out[-1]
+                stream_pending = (
+                    (self.present & ~sc[2] & ~sc[3])
+                    if sc is not None else torch.zeros_like(self.present)
+                )
+                pending = ((self.present & ~scheduled[0].closed) | stream_pending | rows | push |
                            (rules >= 0) | (tree >= 0) | (reverse >= 0))
                 stroke_mask = ((scheduled[10] if scheduled[10] is not None
                                 else tree == self.model.languageSpace.TREE_OPERATORS.index('act'))
@@ -1515,7 +1687,18 @@ class Attends:
                 loop_out = _body_step(
                     loop_out, has_look=has_look, has_push=has_push, has_rule=has_rule,
                     has_tree=has_tree, has_reverse=has_reverse, has_stroke=bool(s.has_act and has_stroke))
-        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry = loop_out
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_stream_carry = loop_out
+        if final_stream_carry is not None:
+            _, final_completed, _, _, final_active_hist, final_seg_hist = final_stream_carry
+            self.completed_sentences = final_completed.detach()
+            self._stream_active_hist = final_active_hist
+            self._stream_seg_hist = final_seg_hist
+            if not torch.compiler.is_compiling():
+                self.model._last_stream_completed = [int(v) for v in self.completed_sentences.cpu().tolist()]
+        else:
+            self.completed_sentences = None
+            self._stream_active_hist = None
+            self._stream_seg_hist = None
         # The row is charged the loss of its whole WFF once: ``ℓ_K``, and
         # ``ℓ_0`` (the cover is zero) where nothing was remembered.
         self._remember_records = (None if final_rem_carry is None else (
@@ -1851,10 +2034,17 @@ class Attends:
         # A closed row emits forced done padding until its peers finish.
         # Count its first done once, independent of the longest stream.
         done = action.eq(1)
-        taken = self.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
+        if getattr(self, '_stream_active_hist', None) is not None:
+            from StreamBrick import segment_remaining
+            taken = self.present[:, None] & action.ge(0) & self._stream_active_hist[:self._round_count].transpose(0, 1)
+            seg_id = self._stream_seg_hist[:self._round_count].transpose(0, 1)
+            remaining = segment_remaining(taken, seg_id, self._walk_state.stream_plan.starts.shape[1])
+        else:
+            taken = self.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
+            remaining = taken.long().flip(1).cumsum(1).flip(1)
         eligible = taken & self.round_column('eligible')
         if getattr(self._compose_rounds, 'stages', None) is not None:
-            self._stage_remaining = taken.long().flip(1).cumsum(1).flip(1)
+            self._stage_remaining = remaining
             self._stage_answer = None
         if records is None and answer is None:
             if not round_cost:
@@ -1862,7 +2052,6 @@ class Attends:
             # Each choice can change only the rounds still to come.
             # Exclude its own stream from the baseline so the baseline
             # cannot depend on the action drawn. A lone row uses zero.
-            remaining = taken.long().flip(1).cumsum(1).flip(1)
             peers = (taken.sum(0) - taken.long()).clamp_min(1)
             baseline = (remaining.sum(0) - remaining) / peers
             return float(round_cost) * (remaining - baseline), eligible
@@ -1873,7 +2062,6 @@ class Attends:
             if getattr(self._compose_rounds, 'stages', None) is not None:
                 self._stage_answer = delta
             if records is None:
-                remaining = taken.long().flip(1).cumsum(1).flip(1)
                 return delta + float(round_cost) * remaining, eligible
         valid, at, loss, charge = records[REM_VALID][:, 0], records[REM_ROUND][:, 0], records[REM_LOSS], records[-1]
         turn = torch.arange(self._round_count, device=at.device)[None]                   # [1, R]
@@ -1883,7 +2071,7 @@ class Attends:
         baseline = (charge * present).sum() / present.sum().clamp_min(1)
         empty = (charge - baseline) + float(round_cost) * taken.sum(-1).to(loss)
         difference = torch.where(valid, remembered, empty)[:, None].expand(-1, self._round_count)
-        inside = torch.where(valid[:, None], turn <= at[:, None], taken)
+        inside = torch.where(valid[:, None], taken & (turn <= at[:, None]), taken)
         if answer is not None:
             return torch.where(inside, difference.detach(), 0.) + delta, eligible
         return difference.detach(), inside & eligible
@@ -1917,7 +2105,8 @@ class Attends:
             return None
         history = self._compose_rounds.history
         rounds = ((history.action >= 0) & (history.action != 1)).sum(0)
-        dones = ((history.action == 1).any(0) & self.present).long()
+        dones = (self.completed_sentences.clamp_min(0) if self.completed_sentences is not None
+                 else ((history.action == 1).any(0) & self.present).long())
         stages = getattr(self._compose_rounds, 'stages', None)
         first_logits = history.logits[0] if stages is None else stages.logits[0, :, 2]
         first = first_logits.softmax(-1)[:, 1]
@@ -1934,6 +2123,9 @@ class Attends:
         model, state = self.model, self.walk
         self._walk_state = None
         self._compose_rounds, self._look_inputs, self._round_count, self._failed_ops = None, None, 0, None
+        self.completed_sentences = None
+        self._stream_active_hist = None
+        self._stream_seg_hist = None
         owner = model._concept_owner()
         opened = model._sentence_open_fields[self.sid]
         bank = model.perceptualSpace.set_sentence_bank(model.perceptualSpace.sentence_bank(self.sid))
@@ -2037,8 +2229,24 @@ class Attends:
         from Articulation import opening
         self.articulation = (opening(model, concepts, live) if has_act and getattr(model, "answers_text", False)
                              and getattr(model, 'motor_network', None) is not None else None)
+        word_slots = torch.arange(W, device=own.device)[None]
+        raw_stream_plan = getattr(model, '_active_stream_plan', None)
+        if raw_stream_plan is not None:
+            from StreamBrick import stream_active_live, stream_active_own
+            stream_plan = raw_stream_plan.to(own.device)
+            occ_word_scope = reading_scope(bank, W)
+            init_live = stream_active_live(live, word_slots, stream_plan, torch.zeros(B, dtype=torch.long, device=own.device))
+            cur_own = stream_active_own(own, occ_word_scope, init_live)
+        else:
+            stream_plan = None
+            occ_word_scope = None
+            cur_own = own
         self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
+            full_live=live if stream_plan is not None else None,
+            base_own=own if stream_plan is not None else None,
+            stream_plan=stream_plan,
+            occ_word_scope=occ_word_scope,
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
             read=model.look_network, attention_network=getattr(model, 'attention_network', None),
@@ -2050,7 +2258,7 @@ class Attends:
             codebook_w=codebook_w,
             bind_slots=bind_slots,
             stream=torch.arange(B, device=own.device),
-            word_slots=torch.arange(W, device=own.device)[None],
+            word_slots=word_slots,
             compiling=compiling, regions=regions, has_field_ops=has_field_ops,
             narrow_fn=regions['narrow'] if regions else narrow,
             look_fn=regions.get('look_and_spread') if regions else None,
@@ -2062,14 +2270,14 @@ class Attends:
         # unit and no request, consults no chooser and takes no round; what
         # it returned is the loop's first buffer.
         from CognitiveState import CognitiveState
-        wide = CognitiveState.from_open(held).with_percepts(own).everything()
-        _, looked, lit, open_reading = mapped_look(model, bank, None, own, lit=wide.lit_percepts(), opening=True)
+        wide = CognitiveState.from_open(held).with_percepts(cur_own).everything()
+        _, looked, lit, open_reading = mapped_look(model, bank, None, cur_own, lit=wide.lit_percepts(), opening=True)
         owner._open_read()
         publish_look(owner, open_reading)
         percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)
         self.open_look = (percepts, kept, where, open_reading)
         observation.last_where = where
-        self._look_inputs = LookInputs.of(own, memory, None if primed is None else primed[0], held, where,
+        self._look_inputs = LookInputs.of(cur_own, memory, None if primed is None else primed[0], held, where,
                                           None if forecasts is None else forecasts.observations, self.opening_before,
                                           observation.look_history, opened=held)
         # The open look's percepts stand lit until the first look.
@@ -2086,10 +2294,11 @@ class Attends:
             self._forget(self.present)
 
     def _step_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
-                    encoded=None, in_place=False):
+                    encoded=None, in_place=False, cur_live=None):
         turn = inputs.history.occurrences.turn
         rounds, inputs, result = self._read_round(
-            state, rounds, inputs, held_stack, scheduled, pushed, attended=attended, encoded=encoded)
+            state, rounds, inputs, held_stack, scheduled, pushed, attended=attended,
+            encoded=encoded, cur_live=cur_live)
         entry, choice, costs, *arrival = result
         history = inputs.history.record(turn, state.history.actions.shape[1], entry['field'],
             entry['extent'], entry['active'], entry['surprise'], choice, costs,
@@ -2171,15 +2380,16 @@ class Attends:
         return static_rules
 
     def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                      pool_carry=None, rem_carry=None):
+                      pool_carry=None, rem_carry=None, cur_live=None):
         """One round's choice: a look, ``done``, one of the compose rules
         offered at ``slots`` (each row's current word and closing rounds
         taken, carried by :meth:`_run_compose_loop`), or ``enqueue`` where the
         row's buffer holds a unit, ``pending`` ``[B]`` (``-1`` none), and
         the tree has room for its leaf."""
         s = self._walk_state
+        live = s.live if cur_live is None else cur_live
         open_rows = self.present & ~rounds.closed & (state.limit > rounds.turn)
-        words_left = (s.live & ~state.accepted).any(-1)
+        words_left = (live & ~state.accepted).any(-1)
         left = open_rows & words_left
         chooser = state.chooser
         language = getattr(self.model, 'languageSpace', None)
@@ -2289,14 +2499,14 @@ class Attends:
             scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
             if buffer.painted is not None:
                 scores = s.attention_network.progress_scores(
-                    scores, words_left & (buffer.unit < 0), state.accepted.any(-1), buffer.painted[3] > 0)
+                    scores, words_left & (buffer.unit < 0), (live & state.accepted).any(-1), buffer.painted[3] > 0)
         if self.articulation is not None and buffer.painted is not None:
             scores = self.articulation.menu(chooser, scores, buffer.painted, left, buffer.unit >= 0)
         options = {}
         if rounds.stages is not None:
             idle = attention.idle
             if s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
-                unseen = words_left & ~state.accepted.any(-1)
+                unseen = words_left & ~(live & state.accepted).any(-1)
                 pending_buf = buffer.unit >= 0
                 painted = buffer.painted[3] > 0
                 idle = s.attention_network.progress_idle_scores(
@@ -2374,7 +2584,7 @@ class Attends:
                 meta['perceived'], meta['inventory_rows'], look_state)
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
-                    encoded=None):
+                    encoded=None, cur_live=None):
         """The look of one round of the loop, for the rows ``scheduled``
         names (``left``, the fragment ``kind``, ``rows``): the round's choice
         is the loop's own (:meth:`_choose_round`). ``look``'s own network
@@ -2386,7 +2596,8 @@ class Attends:
         (:meth:`_enqueue`)."""
         s = self._walk_state
         model = self.model
-        owner, bank, concepts, W, live = s.owner, s.bank, s.concepts, s.W, s.live
+        owner, bank, concepts, W = s.owner, s.bank, s.concepts, s.W
+        live = s.live if cur_live is None else cur_live
         forecasts, observation, read, held = s.forecasts, s.observation, s.read, s.held
         stream, word_slots = s.stream, s.word_slots
         regions = None if s.compiling else s.regions

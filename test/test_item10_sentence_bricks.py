@@ -441,76 +441,279 @@ def test_eager_compose_skips_inactive_field_operators_with_fixed_parity(monkeypa
         m_fixed.End()
 
 
-def test_multi_sentence_brick_accumulates_gradients_and_skips_ltm(monkeypatch):
+def _install_space_cut(monkeypatch, model):
+    import re
+
+    def space_spans(raw):
+        data = bytes(raw) if isinstance(raw, (bytes, bytearray)) else str(raw).encode("ascii", errors="replace")
+        return [m.span() for m in re.finditer(br"\S+|\s+", data)]
+
+    monkeypatch.setattr(model.inputSpace, '_unit_span_fn', space_spans)
+    monkeypatch.setattr(model, '_install_unit_span_fn',
+                        lambda *a, **kw: setattr(model.inputSpace, '_unit_span_fn', space_spans))
+    monkeypatch.setattr(model.wholeSpace, 'delimiter_values',
+                        lambda device=None: torch.arange(256, device=device) == ord(' '))
+
+
+def test_multi_sentence_brick_streams_lanes_and_skips_ltm(monkeypatch):
     from Assessment import begin_echo_lesson
     from test_item11_joint_candidates import student
-    from data import TheData
-    rng = torch.get_rng_state()
-
-    def build():
-        torch.set_rng_state(rng)
-        m = student()
-        begin_echo_lesson(m, include_act=True)
-        m.teacher = None
-        m.train()
-        m.ergodic = False
-        m._install_unit_span_fn()
-        m._stm_reducer().chooser.temperature = 0.0
-        m.inputSpace.data.train_input = list(texts)
-        return m
 
     texts = ['a', 'b', 'c', 'd']
-    # Reference: two single-sentence ticks via runEpoch, capturing each tick's
-    # gradient at identical weights (zeroing without stepping after tick 0).
-    m1 = build()
+    model = student()
     try:
-        ds1 = SentenceStreamDataset(texts, 1)
-        m1.sentences_per_brick = 1
-        opt1 = m1.getOptimizer()
-        grads_each = []
-        def capture_step1(*a, **kw):
-            grads_each.append({n: p.grad.detach().clone() for n, p in m1.named_parameters() if p.grad is not None})
-            return None
-        monkeypatch.setattr(opt1, 'step', capture_step1)
-        monkeypatch.setattr(m1, 'getOptimizer', lambda *a, **kw: opt1)
-        monkeypatch.setattr(m1, '_place_observations', lambda *a, **kw: None)
-        monkeypatch.setattr(m1, '_flush_partspace_promotions', lambda *a, **kw: None)
-        monkeypatch.setattr(m1, '_project_sentence_parameters', lambda *a, **kw: None)
-        if m1.symbolSpace.ltm_store is not None:
-            monkeypatch.setattr(m1.symbolSpace.ltm_store, 'write_wff', lambda *a, **kw: None)
-        monkeypatch.setattr(m1.inputSpace.data, 'has_supervised_outputs', False)
-        monkeypatch.setattr(m1.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds1})())
-        m1.runEpoch(optimizer=opt1, batchSize=1, split='train', max_batches=2)
-        assert len(grads_each) == 2
-    finally:
-        m1.End()
-
-    # Accumulated: M=2 brick over the same two ticks via runEpoch, constant B=1, LTM write_wff skipped.
-    m2 = build()
-    try:
-        ds2 = SentenceStreamDataset(texts, 1)
-        m2.sentences_per_brick = 2
-        opt2 = m2.getOptimizer()
+        begin_echo_lesson(model, include_act=True)
+        model.teacher = None
+        model.train()
+        model.ergodic = False
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        model._stm_reducer().chooser.temperature = 0.0
+        model.inputSpace.data.train_input = list(texts)
+        ds = SentenceStreamDataset(texts, 1)
+        model.sentences_per_brick = 2
+        opt = model.getOptimizer()
         writes = []
-        store = m2.symbolSpace.ltm_store
+        store = model.symbolSpace.ltm_store
         if store is not None:
             monkeypatch.setattr(store, 'write_wff', lambda *a, **kw: writes.append(1))
-        steps2 = []
-        def capture_step2(*a, **kw):
-            steps2.append({n: p.grad.detach().clone() for n, p in m2.named_parameters() if p.grad is not None})
+        steps = []
+
+        def capture_step(*a, **kw):
+            steps.append({n: p.grad.detach().clone() for n, p in model.named_parameters() if p.grad is not None})
             return None
-        monkeypatch.setattr(opt2, 'step', capture_step2)
-        monkeypatch.setattr(m2, 'getOptimizer', lambda *a, **kw: opt2)
-        monkeypatch.setattr(m2, '_place_observations', lambda *a, **kw: None)
-        monkeypatch.setattr(m2.inputSpace.data, 'has_supervised_outputs', False)
-        monkeypatch.setattr(m2.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds2})())
-        m2.runEpoch(optimizer=opt2, batchSize=1, split='train', max_batches=2)
-        assert m2._concept_owner().nStreams == 1
-        assert len(steps2) == 1
+
+        monkeypatch.setattr(opt, 'step', capture_step)
+        monkeypatch.setattr(model, 'getOptimizer', lambda *a, **kw: opt)
+        monkeypatch.setattr(model, '_place_observations', lambda *a, **kw: None)
+        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds})())
+        model.runEpoch(optimizer=opt, batchSize=1, split='train', max_batches=1)
+        assert model._concept_owner().nStreams == 1
+        assert len(steps) == 1
         assert not writes
-        for name, g in steps2[0].items():
-            g0 = grads_each[0].get(name, torch.zeros_like(g))
-            g1 = grads_each[1].get(name, torch.zeros_like(g))
-            torch.testing.assert_close(g, 0.5 * (g0 + g1), atol=1e-5, rtol=1e-5)
+        assert getattr(model, '_active_stream_plan', None) is None
+        assert 1 <= ds._stream_steps[0] <= 2
+        assert steps[0]
+        assert all(torch.isfinite(g).all() for g in steps[0].values())
+        assert any(g.ne(0).any() for g in steps[0].values())
     finally:
-        m2.End()
+        model.End()
+
+
+def test_sentence_stream_brick_packing_capacity_and_rewind():
+    from Corpus import CurriculumStreamDataset
+    import Meronomy
+    from StreamBrick import can_split_stream_separator
+
+    assert not can_split_stream_separator(lambda b: [(0, len(b))])
+    assert can_split_stream_separator(Meronomy.percept_spans)
+
+    texts = [f's{i}' if i % 4 else '   ' for i in range(40)]
+    ds = SentenceStreamDataset(texts, 4)
+    expected = [[x for x in texts[i:i + 10] if x.strip()] for i in range(0, 40, 10)]
+    collected = [[] for _ in range(4)]
+    rewind_pattern = [4, 2, 0, 3]
+    step_idx = 0
+    while not ds.all_done():
+        brick = ds.sentence_stream_brick(10, max_words=6, word_counter=lambda s: len(s.split()))
+        assert brick is not None
+        assert len(brick.joined_texts) == 4
+        for joined in brick.joined_texts:
+            assert len(joined.split()) <= 6
+        completed = [min(c, rewind_pattern[(b + step_idx) % len(rewind_pattern)])
+                     for b, c in enumerate(brick.counts)]
+        if sum(completed) == 0:
+            completed = [1 if c > 0 else 0 for c in brick.counts]
+        for b, done_n in enumerate(completed):
+            collected[b].extend(brick.lane_texts[b][:done_n])
+        ds.rewind_stream_brick(brick, completed)
+        step_idx += 1
+    assert collected == expected
+
+    too_long = SentenceStreamDataset(['a', 'b c d'], 1)
+    with pytest.raises(ValueError):
+        too_long.sentence_stream_brick(4, max_words=2, word_counter=lambda s: len(s.split()))
+
+    cur = CurriculumStreamDataset(['a0', 'a1', 'b0', 'b1'], 2, stages=[0, 0, 1, 1],
+                                  document_ids=[0, 1, 2, 3])
+    b0 = cur.sentence_stream_brick(10, max_words=8, word_counter=lambda s: len(s.split()))
+    assert b0.lane_texts == [['a0'], ['a1']]
+    assert b0.start_stage == 0
+    ckpt = cur.cursor_state()
+    b1 = cur.sentence_stream_brick(10, max_words=8, word_counter=lambda s: len(s.split()))
+    assert b1.lane_texts == [['b0'], ['b1']]
+    assert b1.start_stage == 1
+    cur.restore_cursor(ckpt)
+    b1_again = cur.sentence_stream_brick(10, max_words=8, word_counter=lambda s: len(s.split()))
+    assert b1_again.lane_texts == [['b0'], ['b1']]
+
+
+def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp_path):
+    from pathlib import Path
+    from Assessment import begin_echo_lesson
+    import Attention
+    from Models import BaseModel
+    from SentenceAttends import Attends
+    from data import Data
+
+    # Lane 0 has 1-word short sentences; lane 1 has 4-word longer sentences.
+    # Lane 0 finishes 3 sentences first and signals brick_stopping; lane 1 finishes < 3 and rewinds.
+    texts = [
+        'a', 'b', 'c', 'd',
+        'w x y z', 'p q r s', 'm n o p', 't u v w',
+    ]
+    cfg_path = tmp_path / 'mm_early_b2.xml'
+    base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    cfg_path.write_text(
+        base_xml
+        .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
+        .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>12</attentionBudget>')
+    )
+    model, _ = BaseModel.from_config(str(cfg_path), data=Data())
+    model._tensor_peer_while_eager = True
+    try:
+        begin_echo_lesson(model, include_act=True)
+        model.teacher = None
+        model.train()
+        model.ergodic = False
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        model._stm_reducer().chooser.temperature = 0.0
+        model.inputSpace.data.train_input = list(texts)
+        ds = SentenceStreamDataset(texts, 2)
+        model.sentences_per_brick = 3
+        writes = []
+        store = model.symbolSpace.ltm_store
+        if store is not None:
+            monkeypatch.setattr(store, 'write_wff', lambda *a, **kw: writes.append(1))
+        opt = model.getOptimizer()
+        grads = []
+
+        def capture_step(*a, **kw):
+            grads.append({n: p.grad.detach().clone() for n, p in model.named_parameters() if p.grad is not None})
+            return None
+
+        monkeypatch.setattr(opt, 'step', capture_step)
+        monkeypatch.setattr(model, 'getOptimizer', lambda *a, **kw: opt)
+        monkeypatch.setattr(model, '_place_observations', lambda *a, **kw: None)
+        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds})())
+
+        original_stage = Attention.stage_choices
+        original_look = Attention.Attends if hasattr(Attention, 'Attends') else None
+        del original_look
+        observed_unreads = []
+        orig_read_round = Attends._read_round
+
+        def spy_read_round(self_att, state, rounds, inputs, held_stack, scheduled, pushed, *,
+                           attended=None, encoded=None, cur_live=None):
+            live = self_att._walk_state.live if cur_live is None else cur_live
+            observed_unreads.append((live & ~state.accepted).detach().cpu())
+            return orig_read_round(self_att, state, rounds, inputs, held_stack, scheduled, pushed,
+                                   attended=attended, encoded=encoded, cur_live=cur_live)
+
+        monkeypatch.setattr(Attends, '_read_round', spy_read_round)
+
+        reducer = model._stm_reducer()
+        orig_choose_look = reducer.choose_look
+
+        def deterministic_choose_look(scores, left, *, push_open=None, open_rows=None, **kw):
+            forced = torch.full_like(scores, -100.0)
+            has_left = left if open_rows is None else (open_rows & left)
+            need_push = (push_open if push_open is not None else torch.zeros_like(left)) & has_left
+            need_look = has_left & ~need_push
+            look_cols = reducer._look_menu_columns
+            # Rows with open unread word look unless holding a buffer unit to enqueue;
+            # rows finished reading their active sentence take done.
+            forced[:, int(look_cols[0])] = torch.where(need_look, 100.0, -100.0)
+            forced[:, int(look_cols[1])] = torch.where(has_left, -100.0, 100.0)
+            push_col = getattr(reducer, '_push_menu_column', None)
+            if push_col is not None and push_col.numel():
+                forced[:, int(push_col[0])] = torch.where(need_push, 100.0, -100.0)
+            return orig_choose_look(forced, left, push_open=push_open, open_rows=open_rows, **kw)
+
+        monkeypatch.setattr(reducer, 'choose_look', deterministic_choose_look)
+        # Also force deterministic selection on serial mode if pipelinedRounds=False
+        def passthrough_stage(*a, **kw):
+            return original_stage(*a, **kw)
+        monkeypatch.setattr(Attention, 'stage_choices', passthrough_stage)
+
+        seen_completed = []
+        orig_rewind = ds.rewind_stream_brick
+
+        def spy_rewind(brick, completed_counts):
+            seen_completed.append(list(completed_counts))
+            return orig_rewind(brick, completed_counts)
+
+        monkeypatch.setattr(ds, 'rewind_stream_brick', spy_rewind)
+
+        model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
+        assert model._concept_owner().nStreams == 2
+        assert len(seen_completed) == 1
+        completed = seen_completed[0]
+        assert completed[0] == 3
+        assert completed[1] < 3
+        assert ds._stream_steps == completed
+        assert not writes
+        assert len(grads) == 1
+        assert grads[0] and all(torch.isfinite(g).all() for g in grads[0].values())
+        # Lane 0 saw only 1 active unread position at any look round (never future sentences).
+        assert observed_unreads
+        assert all(int(u[0].sum()) <= 1 for u in observed_unreads)
+    finally:
+        model.End()
+
+
+def test_stream_brick_transition_and_segment_remaining_aot_fullgraph():
+    from StreamBrick import (
+        LaneStreamPlan,
+        segment_remaining,
+        step_stream_state,
+        stream_active_live,
+        stream_active_own,
+    )
+
+    plan = LaneStreamPlan(
+        starts=torch.tensor([[0, 2, 4], [0, 3, 0]], dtype=torch.long),
+        ends=torch.tensor([[2, 4, 5], [3, 6, 0]], dtype=torch.long),
+        count=torch.tensor([3, 2], dtype=torch.long),
+        stops_brick=torch.tensor([True, True], dtype=torch.bool),
+        target=3,
+        max_packed=3,
+    )
+    full_live = torch.tensor([[True, True, True, True, True, False],
+                              [True, True, True, True, True, True]])
+    word_slots = torch.arange(6)[None]
+    present = torch.tensor([True, True])
+    base_own = torch.arange(1, 13, dtype=torch.float32).reshape(2, 6)
+    occ_scope = torch.eye(6, dtype=torch.bool)[None].expand(2, 6, 6)
+
+    def fn(sent_idx, completed, lane_stopped, brick_stopping, rounds_closed, taken, seg_id):
+        cur_live = stream_active_live(full_live, word_slots, plan, sent_idx)
+        cur_own = stream_active_own(base_own, occ_scope, cur_live)
+        stepped = step_stream_state(present, rounds_closed, plan, sent_idx, completed, lane_stopped, brick_stopping)
+        rem = segment_remaining(taken, seg_id, 3)
+        return cur_live, cur_own, *stepped, rem
+
+    sent_idx = torch.tensor([2, 0], dtype=torch.long)
+    completed = torch.tensor([2, 0], dtype=torch.long)
+    lane_stopped = torch.tensor([False, False])
+    brick_stopping = torch.tensor(False)
+    rounds_closed = torch.tensor([True, False])
+    taken = torch.tensor([[True, True, True, True, True, False],
+                          [True, True, True, False, False, False]])
+    seg_id = torch.tensor([[0, 0, 0, 1, 1, 1],
+                           [0, 0, 0, 0, 0, 0]], dtype=torch.long)
+
+    ref = fn(sent_idx, completed, lane_stopped, brick_stopping, rounds_closed, taken, seg_id)
+    compiled = torch.compile(fn, backend='aot_eager', fullgraph=True)(
+        sent_idx, completed, lane_stopped, brick_stopping, rounds_closed, taken, seg_id)
+    for got_t, ref_t in zip(compiled, ref, strict=True):
+        torch.testing.assert_close(got_t, ref_t, atol=0, rtol=0)
+    # Verify first-lane-done stops both lanes when lane 0 hits target count 3
+    assert ref[4].tolist() == [True, True]  # next_stopped
+    assert bool(ref[5]) is True             # next_stopping
+    assert ref[7].tolist() == [True, True]  # next_closed
+    assert ref[8].tolist() == [[3, 2, 1, 2, 1, 0], [3, 2, 1, 0, 0, 0]]
+

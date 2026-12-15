@@ -865,8 +865,8 @@
     <xs:all>
       <xs:element name="sentencesPerBrick" minOccurs="0" default="1">
         <xs:simpleType><xs:restriction base="xs:positiveInteger">
-          <xs:enumeration value="1"/><xs:enumeration value="2"/>
-          <xs:enumeration value="4"/><xs:enumeration value="8"/>
+          <xs:minInclusive value="1"/>
+          <xs:maxInclusive value="16"/>
         </xs:restriction></xs:simpleType>
       </xs:element>
       <xs:element name="numTrials" type="xs:positiveInteger" minOccurs="0"/>

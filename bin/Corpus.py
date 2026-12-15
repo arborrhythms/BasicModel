@@ -272,10 +272,15 @@ class CurriculumStreamDataset(SentenceStreamDataset):
     def _brick_boundary(self):
         return self._stage_done()
 
-    def next_tick(self, *args, **kwargs):
+    def _maybe_advance_stage(self):
         if self._stage_done() and self._stage_index + 1 < len(self._stage_windows):
             self._stage_index += 1
             self._stream_steps = None
+            return True
+        return False
+
+    def next_tick(self, *args, **kwargs):
+        self._maybe_advance_stage()
         return super()._sentence_next_tick(*args, **kwargs)
 
     def all_done(self):

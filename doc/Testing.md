@@ -4095,3 +4095,44 @@ runs supports enabling either option by default.
   passed (51/51); `test/test_math_chain_repair.py -k "does_not_reopen or past_recall_row"`
   passed (2/2). Default XML/XSD switches remain at `pipelinedRounds=false` and
   `sentencesPerBrick=1` ahead of MPS/GPU kernel and multi-round scaling work.
+
+### 2026-12-15: Continuous Lane-Streaming Multi-Sentence Bricks (`StreamBrick`, CPU Verification)
+
+- **Continuous lane-streaming implementation (`sentencesPerBrick` widened to `1..16`):**
+  Replaced the sequential `K`-tick brick accumulation in `Models.runEpoch` with
+  single-pass continuous lane-streaming (`bin/StreamBrick.py`,
+  `SentenceStreamDataset.sentence_stream_brick` / `rewind_stream_brick` in
+  `bin/data.py`, `CurriculumStreamDataset._maybe_advance_stage` in `bin/Corpus.py`,
+  `Attends._run_compose_loop_body` per-lane recycling + first-lane-done stop +
+  branchless per-lane STM/grammar/buffer/cognize resets in `bin/SentenceAttends.py`,
+  and `data/model.xsd`). Each lane masks `cur_live` and `own` to its active
+  sentence span, recycles asynchronously across sentences inside one compose loop
+  with LTM `write_wff` skipped (`_drop_brick_ltm = True`), halts peers after the
+  current round once any capacity-bounded lane completes `target` sentences, and
+  rewinds each lane's cursor by only its actual completed count. Untaught cuts
+  unable to split `" "` (`can_split_stream_separator`) fall back cleanly to the
+  single-sentence tick path; `stream_round_budget` stays bounded by
+  `attentionBudget` to match `SentenceStrata.operators`.
+
+- **Untrained-model CPU benchmark (`bench_sentence_speed.py`, `BasicModel_dev4096.xml`, `math_chain`, `B=4`, `CPU bf16`, `MODEL_COMPILE=none`, `OMP_NUM_THREADS=1`, `warmup=1`, `measure=2`, except `m4_serial_fixed` `warmup=0`, `measure=1`):**
+
+| Config | M | Stages | Schedule | Steady `sent/s` | Completed/lane | Warmup / Brick 0 recon | Peak GiB |
+|---|---:|---|---|---:|---|---|---:|
+| `m1_serial_eager` | 1 | off | eager | 0.456 | — | 0.66159 | 3.14 |
+| `m4_serial_eager` | 4 | off | eager | 0.149 | `[0, 0, 0, 0]` | 0.66030 | 5.09 |
+| `m4_serial_fixed` | 4 | off | fixed | 0.034 | `[0, 0, 0, 0]` | 0.66030 | 3.93 |
+| `m10_serial_eager` | 10 | off | eager | 0.087 | `[0, 0, 0, 0]` | 0.66039 | 5.31 |
+| `m10_pipe_eager` | 10 | on | eager | 0.083 | `[0, 0, 0, 0]` | 0.66039 | 4.50 |
+
+  All configurations ran cleanly with zero `OverflowError`. On an untrained
+  policy (`completed=[0, 0, 0, 0]`), lanes exhaust all 64 compose rounds on
+  sentence 0 while scanning the full packed `O`-occurrence bank (`W=41..63`).
+  Under a deterministic voluntary `look -> enqueue -> done` reading schedule
+  on the same `BasicModel_dev4096.xml` + `math_chain` (`B=4`, 1 CPU thread):
+  `M=1` completed 4 sentences/brick at `0.499 steady sent/s` (`W=11`, `7.25–8.63s/brick`),
+  while `M=4` completed **11 complete sentences in a single brick** (`W=41`, `99.24s/brick`,
+  `0.111 sent/s` on 1-thread CPU due to serial `O`-width occurrence scanning in `read_bank`/`Salience`).
+
+- **Targeted CPU verification (post-final-edit):**
+  - `BASICMODEL_DEVICE=cpu .venv/bin/python -m pytest test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py -q`: **54 passed in 60.27s** (24/24 in `test/test_item10_sentence_bricks.py`, including packing/rewind, `B=2` ragged lane recycling + first-lane-done stop + cursor rewind, and `aot_eager` `fullgraph=True` parity).
+  - Broader regression run (prior to final test/budget polish, with core streaming logic intact): `test/test_item10_sentence_bricks.py test/test_item11_ergodic.py test/test_item11_opening_credit.py test/test_item10_host_reads.py test/test_item10_operator_loop.py test/test_corpus_checkpoint.py test/test_one_backward.py test/test_item135_symbol_access.py`: **77 passed, 2 skipped** (`large_memory`/device skips).

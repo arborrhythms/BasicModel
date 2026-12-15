@@ -15739,7 +15739,12 @@ class BasicModel(BaseModel):
     def _compose_trace_width(self):
         """The columns of the operation trace: one for each round the
         sentence's loop can run in a row (``attentionBudget``)."""
-        return max(1, int(getattr(self, 'attention_budget', 0) or 0))
+        base = max(1, int(getattr(self, 'attention_budget', 0) or 0))
+        if getattr(self, '_active_stream_plan', None) is not None:
+            stream_budget = getattr(self, '_active_stream_budget', None)
+            if stream_budget is not None:
+                return max(base, int(stream_budget))
+        return base
 
     def _compose_round_owners(self, actions):
         """Sentence identity for every round's column and every word. A
@@ -17595,8 +17600,8 @@ class BasicModel(BaseModel):
                     "self-supervised text corpus")
             self._install_unit_span_fn()
             brick_sentences = int(getattr(self, 'sentences_per_brick', 1) or 1)
-            if brick_sentences not in (1, 2, 4, 8):
-                raise ValueError("sentencesPerBrick must be 1, 2, 4 or 8")
+            if not (1 <= brick_sentences <= 16):
+                raise ValueError("sentencesPerBrick must be between 1 and 16")
             sentence_next = partial(
                 ds.next_tick,
                 max_words=int(self.occurrence_capacity),
@@ -17631,18 +17636,16 @@ class BasicModel(BaseModel):
 
         consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
 
-        # Async tick prefetch. ``<numWorkers>`` becomes the in-flight
-        # tick budget (1 tick consumed by main + N-1 buffered). 0
-        # preserves the legacy synchronous path.
-        queue_depth = (max(num_workers, brick_sentences)
-                       if (use_sentence_cursor and training and split == "train" and brick_sentences > 1)
-                       else num_workers)
+        from StreamBrick import can_split_stream_separator
+        use_stream_bricks = (
+            use_sentence_cursor and training and split == "train" and brick_sentences > 1
+            and can_split_stream_separator(getattr(self.inputSpace, "_unit_span_fn", None)))
         prefetcher = (
             BasicModel._TickPrefetcher(
-                ds, queue_size=queue_depth,
+                ds, queue_size=num_workers,
                 next_fn=sentence_next if use_sentence_cursor else None,
                 done_fn=ds.all_done)
-            if num_workers > 0 else None)
+            if (num_workers > 0 and not use_stream_bricks) else None)
 
         # Pre-build the AR stub outputs once for the byte/sentence-cursor path
         # (every tick reuses them; the AR target is the input itself).
@@ -17742,6 +17745,99 @@ class BasicModel(BaseModel):
                         f"early ({batches_run} batches this epoch, "
                         f"{self._train_batches_seen} total).")
                     break
+                if use_stream_bricks and resume_skip == 0:
+                    from StreamBrick import build_lane_stream_plan, stream_round_budget
+                    brick = ds.sentence_stream_brick(
+                        brick_sentences,
+                        max_words=int(self.occurrence_capacity),
+                        word_counter=self.inputSpace.sentence_unit_count,
+                        max_bytes=int(self.inputSpace.data.inputLength),
+                    )
+                    if brick is None:
+                        break
+                    from Corpus import admit_stage
+                    admit_stage(self, ds, brick.all_sources)
+                    plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn)
+                    max_units = max(self.inputSpace.sentence_unit_count(t) for t in brick.joined_texts)
+                    inputTensor = self.inputSpace.prepInput(brick.joined_texts)
+                    outputTensor = sentence_stub_output
+                    B_step = B_eff
+                    teacher = getattr(self, "teacher", None)
+                    if teacher is not None:
+                        teacher.stage_batch_sources(split, brick.all_sources)
+                    if max_batches is not None and max_batches > 0:
+                        progress_frac = min(1.0, (batches_run + 1) / float(max_batches))
+                    else:
+                        progress_frac = ds.progress() if hasattr(ds, 'progress') else None
+                    _ptr = float(getattr(self, 'prediction_trial_ratio', 0.0) or 0.0)
+                    _trial_mode = ("predict"
+                                   if (training and _ptr > 0.0
+                                       and int((step + 1) * _ptr) != int(step * _ptr))
+                                   else "reconstruct")
+                    _cur_questions = self._curriculum_questions(
+                        step, split=split, batch_size=B_step,
+                        sentence_index=step, source_rows=brick.all_sources,
+                        training=training)
+                    self._thought_document_ends = tuple(brick.any_hard_eos)
+                    self._curriculum_generated_questions = _cur_questions is not None
+                    self._brick_grad_accum = False
+                    self._brick_grad_first = True
+                    self._brick_grad_last = True
+                    self._brick_grad_scale = 1.0
+                    self._drop_brick_ltm = True
+                    self._active_stream_plan = plan
+                    self._active_stream_budget = stream_round_budget(
+                        self.attention_budget, max_units, plan.max_packed)
+                    self._last_stream_completed = None
+                    try:
+                        result, _ = self.runBatch(
+                            train=training, batchNum=step,
+                            batchSize=B_step, split=split,
+                            optimizer=optimizer,
+                            batch_override=(inputTensor, outputTensor),
+                            progress=progress_frac,
+                            questions=_cur_questions,
+                            trial_mode=_trial_mode,
+                            source_rows=brick.all_sources,
+                        )
+                    finally:
+                        self._curriculum_generated_questions = False
+                        self._active_stream_plan = None
+                        self._active_stream_budget = None
+                        self._drop_brick_ltm = False
+                    completed = self._last_stream_completed
+                    if not completed or sum(int(c) for c in completed) == 0:
+                        completed = [1 if c > 0 else 0 for c in brick.counts]
+                    else:
+                        completed = [max(0, min(int(c), brick.counts[b])) for b, c in enumerate(completed)]
+                    if result is not None:
+                        record(result)
+                    self._thought_document_ends = ()
+                    del result
+                    ds.rewind_stream_brick(brick, completed)
+                    consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
+                    final_hard_eos = [brick.hard_eos_after(b, completed[b]) for b in range(B_eff)]
+                    self.flush_word_buffers()
+                    self.dispatch_sentence_soft_reset(final_hard_eos)
+                    self.dispatch_per_row_reset(final_hard_eos)
+                    self.dispatch_soft_reset()
+                    self.post_tick_compact()
+                    step += B_step
+                    batches_run += 1
+                    sentences_run += sum(completed)
+                    max_brick_w = max(
+                        max_brick_w,
+                        int(getattr(self.inputSpace, "_occurrence_width", 0) or 0))
+                    if (training and split == "train"
+                            and not getattr(self, "_preflight_active", False)):
+                        self._train_batches_seen += 1
+                        self._epoch_batches_seen = int(getattr(
+                            self, "_epoch_batches_seen", 0) or 0) + 1
+                        self._checkpoint_batch_size = int(batchSize)
+                        self._checkpoint_corpus_cursor = copy.deepcopy(consumed_cursor)
+                        __import__('IntervalLog').observe_interval(self, training=training, split=split)
+                        self._maybe_save_periodic_checkpoint()
+                    continue
                 first_tick = _pull_tick()
                 if first_tick is None:
                     break
@@ -23299,7 +23395,11 @@ class BasicModel(BaseModel):
                         from SentenceCredit import chooser_entropy
                         action = looks.round_column('action')
                         done = action.eq(1)
-                        taken_rounds = looks.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
+                        if getattr(looks, '_stream_active_hist', None) is not None:
+                            taken_rounds = (looks.present[:, None] & action.ge(0)
+                                            & looks._stream_active_hist[:looks._round_count].transpose(0, 1))
+                        else:
+                            taken_rounds = looks.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
                         eligible_rounds = taken_rounds & looks.round_column('eligible')
                         stages = getattr(looks._compose_rounds, 'stages', None)
                         if stages is None:

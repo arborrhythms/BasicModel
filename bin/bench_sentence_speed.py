@@ -504,7 +504,7 @@ def main():
     ap.add_argument("--batch-size", type=int, default=None)
     ap.add_argument("--warmup-bricks", type=int, default=2)
     ap.add_argument("--measure-bricks", type=int, default=3)
-    ap.add_argument("--sentences-per-brick", type=int, choices=(1, 2, 4, 8))
+    ap.add_argument("--sentences-per-brick", type=int, choices=tuple(range(1, 17)))
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--cut-cache", type=Path, default=ROOT / "output/item1-2/cut_state.pt")
     ap.add_argument("--output", type=Path, default=None)
@@ -688,9 +688,15 @@ def main():
             _sync(device)
         elapsed = time.perf_counter() - t0
 
+        completed = (
+            getattr(self, '_last_stream_completed', None)
+            if getattr(self, '_active_stream_plan', None) is not None else None
+        )
         present = getattr(self.inputSpace, '_sentence_present_mask', None)
         if brick_torch_prof is not None and brick_torch_prof.get("stopped_early"):
             sentences = int(brick_torch_prof.get("profiled_sentences", 1))
+        elif completed and sum(int(c) for c in completed) > 0:
+            sentences = sum(int(c) for c in completed)
         else:
             sentences = int(present.sum()) if torch.is_tensor(present) else int(kw.get("batchSize") or batch_size)
         new_graphs = counters["stats"].get("unique_graphs", 0) - before_graphs.get("unique_graphs", 0)
@@ -705,6 +711,7 @@ def main():
         mem = _memory_snapshot(device)
         rec = {
             "sentences_per_brick": model.sentences_per_brick,
+            "completed_per_lane": None if not completed else [int(c) for c in completed],
             "peak_rss_bytes": mem["rss_bytes"] * (1 if sys.platform == 'darwin' else 1024),
             "rounds_per_sentence": None if not active_rounds else sum(int(r.sum()) for r in active_rounds) / max(1, sentences),
             "brick": idx,
@@ -740,7 +747,7 @@ def main():
     BasicModel.runBatch = timed_run_batch
     steady_wall_seconds = 0.0
     profile_bricks = []
-    brick_multiplier = int(getattr(model, 'sentences_per_brick', 1) or 1)
+    brick_multiplier = 1
     try:
         # 1. Warmup pass (compile graphs before measurement)
         phase_tag = "warmup"
