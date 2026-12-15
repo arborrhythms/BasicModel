@@ -16855,7 +16855,8 @@ class ConceptualSpace(Space):
         delayed columns bypass the field.
         """
         from Symbols import FieldPi
-        ids = torch.arange(store.nInput, device=field.device)
+        from RoundTensors import index_range
+        ids = index_range(store.nInput, field.device)
         columns = store.column_lanes_at(ids, field, addresses, delayed)
         codes = self._field_codes(rows=addresses).transpose(0, 1).to(field).clamp(0, 1)
         # A live field supplies its own magnitude. Read the same direction
@@ -16866,17 +16867,33 @@ class ConceptualSpace(Space):
             direction = geometry.structural_codes(addresses.clamp_min(0)).to(field)
             codes = torch.cat((codes[..., :start], direction,
                                codes[..., start + geometry.meaning_pairs:]), -1)
+        # Pair only when both fit the original tile budget. The
+        # independent path owns any coordinate gradient in its old order.
+        pair = (not codes.requires_grad and codes.size(-1) > 128
+                and field.numel() * 2 * 128 <= (1 << 20))
         results = []
         lo = 0
+        pending = None
+        limit = len(store.field_pi) if target_order is None else min(target_order, len(store.field_pi))
         for order, layer in enumerate(store.field_pi):
-            hi = lo + layer.nOutput
-            if target_order is not None and order >= target_order:
+            if order >= limit:
                 break
+            hi = lo + layer.nOutput
             if hi == lo:
                 continue
-            valid = (addresses >= lo) & (addresses < hi)
-            lanes = field * valid[..., None, None]
-            pooled = FieldPi.field(codes, lanes)
+            if pending is not None:
+                lanes, pooled = pending
+                pending = None
+            else:
+                valid = (addresses >= lo) & (addresses < hi)
+                lanes = field * valid[..., None, None]
+                if pair and order + 1 < limit and store.field_pi[order + 1].nOutput:
+                    end = hi + store.field_pi[order + 1].nOutput
+                    sibling = field * ((addresses >= hi) & (addresses < end))[..., None, None]
+                    pooled, other = FieldPi.order_fields(codes, (lanes, sibling))
+                    pending = sibling, other
+                else:
+                    pooled = FieldPi.field(codes, lanes)
             if bands is not None:
                 from ConceptEvidence import mux
                 pooled = mux(pooled, lanes, bands, self.basic_percepts.width, sensory=order == 0)

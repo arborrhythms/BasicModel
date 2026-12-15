@@ -11,6 +11,7 @@ import os
 import warnings
 import collections
 import numpy as np
+from RoundTensors import index_range, as_index
 import torch
 import math
 import random
@@ -6981,7 +6982,7 @@ class SparsePiLDU(SparseLDULayer):
     def back_logs_at(self, out_rows, y_sub, *, transpose=False):
         """Compact way back in the log domain for sparse output rows ``out_rows``."""
         device = y_sub.device
-        out_rows = torch.as_tensor(out_rows, dtype=torch.long, device=device).reshape(-1)
+        out_rows = as_index(out_rows, device).reshape(-1)
         compiling = torch.compiler.is_compiling()
         S = self.slot_diagonal.numel() if compiling else self._slots
         if not S or not out_rows.shape[0]:
@@ -8365,7 +8366,7 @@ class SelectedSigma(Layer):
         order = torch.argsort(torch.where(found, symbol, nS), stable=True)
         x = values.index_select(0, place.index_select(0, order))
         x = torch.where(found.index_select(0, order).reshape(-1, *([1] * (values.ndim - 1))), x, x.new_zeros(()))
-        back = torch.empty_like(order).scatter_(0, order, torch.arange(len(order), device=device))
+        back = torch.empty_like(order).scatter_(0, order, index_range(len(order), device=device))
         return x.index_select(0, back)
 
     def _row_places(self, rows):
@@ -8373,7 +8374,7 @@ class SelectedSigma(Layer):
         flat ``[n * K]``, and whether each is one of a row."""
         nO, K = self.nOutput, self.K
         device = rows.device
-        places = (rows.clamp(max=nO - 1)[:, None] * K + torch.arange(K, device=device)).reshape(-1)
+        places = (rows.clamp(max=nO - 1)[:, None] * K + index_range(K, device=device)).reshape(-1)
         return places, (rows < nO).repeat_interleave(K)
 
     def _up_at(self, s, slots, unique, reached):
@@ -8827,7 +8828,7 @@ class SelectedSigma(Layer):
         row = unique.clamp(max=nO - 1)
         begin = start.index_select(0, row)
         count = torch.where(unique < nO, start.index_select(0, row + 1) - begin, 0)
-        step = torch.arange(most, device=device)
+        step = index_range(most, device=device)
         held = (step < count[:, None]).reshape(-1)
         pair = order.index_select(0, (begin[:, None] + step).reshape(-1).clamp(max=len(pairs) - 1))
         slot = torch.where(held, self.symbol_slot.to(device).index_select(0, pairs[:, 0].index_select(0, pair)), none)
@@ -9098,8 +9099,8 @@ class SelectedSigma(Layer):
         """The sums of the way up at ``rows``, or ``None`` where nothing is
         read: each at the slots its read needs alone (:meth:`_reach`)."""
         device = values.device
-        inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
-        rows = torch.as_tensor(rows, dtype=torch.long, device=device)
+        inputs = as_index(inputs, device).reshape(-1)
+        rows = as_index(rows, device)
         if stream_rows:
             if values.ndim < 2 or rows.ndim != 2 or rows.shape[1] != values.shape[1]:
                 raise ValueError('per-stream Sigma seats require rows[R,B] and values[P,B,...]')
@@ -9730,11 +9731,13 @@ def _pi_products(field, power, blocks, fractional):
 
 @torch.library.custom_op("basicmodel::order_field_pi_dense", mutates_args=())
 def _order_field_pi_dense(field: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    return _dense_products(field, weight, False)
+
+
+def _dense_products(field, weight, fractional):
     if weight.shape[0] == 0 or field.shape[-1] == 0:
         return field.new_zeros((*field.shape[:-1], weight.shape[0]))
     power = weight.clamp_min(0)
-    # Only CPU can inspect values without synchronizing an accelerator.
-    fractional = field.device.type == 'cpu' and bool((power < 1).all())
     blocks = _pi_blocks(field.size(-1), _pi_tile(field, weight))
     prod_acc = field.new_ones((*field.shape[:-1], weight.shape[0]))
     # Only reduced scalars are accumulated in the original order.
@@ -9755,6 +9758,10 @@ def _order_field_pi_dense_fake(field: torch.Tensor, weight: torch.Tensor) -> tor
 def _order_field_pi_dense_grad(
     field: torch.Tensor, weight: torch.Tensor, dy: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
+    return _dense_product_grad(field, weight, dy, False)
+
+
+def _dense_product_grad(field, weight, dy, fractional):
     dfield = field.new_zeros(field.shape)
     dweight = weight.new_zeros(weight.shape)
     if weight.shape[0] == 0 or field.shape[-1] == 0:
@@ -9762,7 +9769,6 @@ def _order_field_pi_dense_grad(
     width = field.shape[-1]
     tile = _pi_tile(field, weight)
     power = weight.clamp_min(0)
-    fractional = field.device.type == 'cpu' and bool((power < 1).all())
     blocks = tuple(_pi_blocks(width, tile))
     # A single block reuses the factors already computed for derivatives.
     # For longer fields the prepass retains just one scalar per group.
@@ -9911,6 +9917,20 @@ _order_field_pi_sparse.register_autograd(
     _backward_order_field_pi_sparse, setup_context=_save_order_field_pi_sparse)
 
 
+class _CpuDensePi(torch.autograd.Function):
+    """Use the same tiled products with a versioned CPU-only specialization."""
+
+    @staticmethod
+    def forward(ctx, field, weight, fractional):
+        ctx.save_for_backward(field, weight)
+        ctx.fractional = fractional
+        return _dense_products(field, weight, fractional)
+
+    @staticmethod
+    def backward(ctx, grad):
+        return (*_dense_product_grad(*ctx.saved_tensors, grad, ctx.fractional), None)
+
+
 class OrderFieldPi(Layer):
     """One source order. Only promoted rows supersede stated symbol reads.
 
@@ -9965,8 +9985,18 @@ class OrderFieldPi(Layer):
         symbols = torch.ops.basicmodel.order_field_pi_sparse(field, indices, exponents, stated)
         if not self.n_candidates:
             return symbols, None
-        dense = torch.ops.basicmodel.order_field_pi_dense(
-            field, self.receptive_weights().to(field)).movedim(-1, 0)
+        weights = self.receptive_weights().to(field)
+        if not torch.compiler.is_compiling() and field.device.type == 'cpu' and not self.candidate_weight.is_inference():
+            w = self.candidate_weight
+            key = (id(w), w._version, field.dtype, hasattr(self, 'full_start'))
+            cached = self.__dict__.get('_fractional_weights')
+            if cached is None or cached[0] != key:
+                cached = (key, bool((weights.detach() < 1).all()))
+                self.__dict__['_fractional_weights'] = cached
+            pooled = _CpuDensePi.apply(field, weights, cached[1])
+        else:
+            pooled = torch.ops.basicmodel.order_field_pi_dense(field, weights)
+        dense = pooled.movedim(-1, 0)
         if not hasattr(self, 'full_start'):
             return symbols, dense
         ids = self.candidate_indices() + self.full_start
@@ -11079,11 +11109,11 @@ class ConceptStore(Layer):
         if addresses.ndim == 1:
             addresses = addresses[:, None].expand(-1, B)
         ids = addresses[:S].T
-        seats = torch.arange(ids.shape[1], device=ids.device).expand_as(ids)
+        seats = index_range(ids.shape[1], ids.device).expand_as(ids)
         inverse = ids.new_full((B, room + 1), -1).scatter_reduce(
             1, torch.where((ids >= 0) & (ids < room), ids, room), seats, 'amax')[:, :room]
         inv_sub = inverse.index_select(1, row_ids.to(ids.device))
-        pages = torch.arange(B, device=field.device)[:, None]
+        pages = index_range(B, field.device)[:, None]
         taken = field.transpose(0, 1)[pages, inv_sub.clamp_min(0)]
         return (taken * (inv_sub >= 0)[..., None, None].to(taken)).transpose(0, 1)
 
@@ -11119,7 +11149,7 @@ class ConceptStore(Layer):
     def _columns_from_rows(self, cols, like, fetch_rows, delayed=None):
         """Compute exact column lanes ``[len(cols), *like.shape[1:]]`` using ``fetch_rows(uniq_rows, room)``."""
         device = like.device
-        cols = torch.as_tensor(cols, dtype=torch.long, device=device).reshape(-1)
+        cols = as_index(cols, device).reshape(-1)
         trailing = like.shape[1:]
         ones = (1,) * len(trailing)
         if not cols.shape[0]:

@@ -216,3 +216,72 @@ def test_empty_cpu_routes_are_invalidated_by_assignment_and_replacement():
     assert layer(field, stated)[0][0].eq(.5).all()
     layer.coordinates = torch.full_like(layer.coordinates, -1)
     assert torch.equal(layer(field, stated)[0], stated)
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
+def test_fusable_single_tile_avoids_custom_op(monkeypatch, dtype):
+    import Symbols
+    def forbidden(*args):
+        raise AssertionError("small field escaped to opaque op")
+    monkeypatch.setattr(Symbols, '_pool_field', forbidden)
+    x = torch.rand(10, 24, dtype=dtype)
+    y = torch.rand(10, 2, 3, 2, dtype=dtype)
+    x[:2, 0] = y[:2, 0, 0, 0] = 1
+    x.requires_grad_()
+    y.requires_grad_()
+    ref = 1 - (1 - y.clamp(0, 1)[..., None] * x.clamp(0, 1)[:, None, None, None]).prod(0)
+    dy = torch.randn_like(ref)
+    want = torch.autograd.grad(ref, (x, y), dy)
+    for fn in (FieldPi.field, torch.compile(FieldPi.field, backend='aot_eager', fullgraph=True)):
+        result = fn(x, y)
+        assert torch.equal(result, ref)
+        torch.testing.assert_close(torch.autograd.grad(result, (x, y), dy), want, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
+def test_exclusive_scan_reduction_on_cpu(dtype):
+    from Symbols import _tiled_pool_vjp
+    a = torch.rand(9, 2, 3, 2, 1, dtype=dtype)
+    c = torch.rand(9, 1, 1, 1, 547, dtype=dtype)
+    a[:2, 0, 0, 0] = c[:2, ..., 0] = c[0, ..., 256] = 1
+    a.requires_grad_()
+    c.requires_grad_()
+    out = torch.cat([1 - (1 - a * tile).prod(0) for tile in c.split(32, -1)], -1)
+    dy = torch.randn_like(out)
+    want = torch.autograd.grad(out, (a, c), dy)
+    with torch.no_grad():
+        got = _tiled_pool_vjp(a, c, dy, cpu_shortcut=False)
+    tol = 4 * torch.finfo(dtype).eps
+    torch.testing.assert_close(got, want, rtol=tol, atol=tol)
+
+
+def test_cpu_dense_fractional_cache_tracks_parameter_changes():
+    layer = OrderFieldPi(4, 3, 2)
+    field = torch.rand(2, 3, 2, 4, requires_grad=True)
+    stated = torch.zeros(3, 2, 3, 2)
+    for power in (.25, 2., .5):
+        with torch.no_grad():
+            layer.candidate_weight.fill_(power)
+        actual = layer(field, stated)[1]
+        expected = torch.ops.basicmodel.order_field_pi_dense(field, layer.candidate_weight).movedim(-1, 0)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        params = field, layer.candidate_weight
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), params),
+                                   torch.autograd.grad(expected.sum(), params), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
+def test_paired_order_pool_keeps_each_orders_saturation_and_gradient(dtype):
+    codes = torch.rand(9, 2, 355, dtype=dtype)
+    fields = [torch.rand(9, 2, 3, 2, dtype=dtype) for _ in range(2)]
+    codes[:2, 0, 0] = fields[0][:2, 0, 0, 0] = 1
+    codes[0, 1, 136] = fields[1][0, 1, 1, 0] = 1
+    for value in fields:
+        value.requires_grad_()
+    expected = tuple(FieldPi.field(codes, f) for f in fields)
+    dy = tuple(torch.randn_like(v) for v in expected)
+    grads = torch.autograd.grad(expected, fields, dy)
+    for fn in (FieldPi.order_fields, torch.compile(FieldPi.order_fields, backend='inductor', fullgraph=True)):
+        actual = fn(codes, fields)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        torch.testing.assert_close(torch.autograd.grad(actual, fields, dy), grads, rtol=0, atol=0)

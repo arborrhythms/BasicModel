@@ -5,6 +5,7 @@ from collections import namedtuple
 from contextlib import contextmanager, nullcontext
 from weakref import ref as _weakref
 import numpy as np
+from RoundTensors import index_range
 import torch
 from Layers import bounded_atanh as _bounded_atanh, cube_chart, cube_unchart, assert_cube
 import torch.nn as nn
@@ -7311,16 +7312,21 @@ class OperationSelectionLayer(nn.Module):
         runs = [(rule, len(tuple(group))) for rule, group in itertools.groupby(layout)]
         return torch.cat([rule_ids[rule:rule+1].expand(count) for rule, count in runs]) if runs else rule_ids[:0]
 
-    @staticmethod
-    def _variant_columns(layout, rule, device):
-        """The menu columns of one rule's variants, one range for each run."""
-        runs, at = [], 0
-        for value, group in itertools.groupby(layout):
-            count = len(tuple(group))
-            if value == rule:
-                runs.append(torch.arange(at, at+count, device=device))
-            at += count
-        return runs[0] if len(runs) == 1 else torch.cat(runs)
+    def _columns(self, cols, device, dtype=torch.long):
+        cols = tuple(cols)
+        if torch.compiler.is_compiling():
+            return torch.tensor(cols, device=device, dtype=dtype)
+        key = (cols, device, dtype)
+        cache = self.__dict__.setdefault('_menu_indices', {})
+        if key not in cache:
+            if len(cache) >= 128:
+                cache.clear()
+            with torch.inference_mode(False):
+                cache[key] = torch.tensor(cols, device=device, dtype=dtype)
+        return cache[key]
+
+    def _variant_columns(self, layout, rule, device):
+        return self._columns(tuple(i for i, op in enumerate(layout) if op == rule), device)
 
     def configure_arguments(self, arguments, binary_rules, unary_rules):
         from PartsOfSpeech import operation_name
@@ -7560,12 +7566,16 @@ class OperationSelectionLayer(nn.Module):
         from ThoughtFeatures import semantic_metadata
         meanings = (active, *(active if request is None else request for request in requests))
         metadata = semantic_metadata(meanings)
-        def payload(meaning, semantics):
+        evidence = [evidence_pair_raw(m) for m in meanings]
+        if not any(torch.is_tensor(v) for pair in evidence for v in pair):
+            evidence = active.roles.new_tensor(evidence).unbind()
+        def payload(meaning, semantics, raw_pair):
             roles = meaning.roles * meaning.role_mask.to(meaning.roles)[:, None]
             # Both independent poles are ordinary scorer inputs. Their two
             # positions are distinct, and no address is encoded as a number.
-            raw_pair = evidence_pair_raw(meaning)
-            if any(torch.is_tensor(x) for x in raw_pair):
+            if torch.is_tensor(raw_pair):
+                poles_vec = raw_pair.to(roles)
+            elif any(torch.is_tensor(x) for x in raw_pair):
                 poles_vec = torch.stack([
                     x.detach().to(device=roles.device, dtype=roles.dtype) if torch.is_tensor(x)
                     else roles.new_tensor(float(x))
@@ -7577,19 +7587,18 @@ class OperationSelectionLayer(nn.Module):
             pad = (-semantics.numel()) % self.d_model
             semantics = F.pad(semantics, (0, pad)).reshape(-1, self.d_model)
             return torch.cat((roles, poles, semantics), 0).detach()
-        state = payload(active, metadata[0])[None]
+        state = payload(active, metadata[0], evidence[0])[None]
         if tree is not None:
             state = state + tree.detach().to(state)[None, None]
-        payloads = torch.stack([payload(meaning, semantics)
-                                for meaning, semantics in zip(meanings[1:], metadata[1:])])
+        payloads = torch.stack([payload(m, s, pair)
+                                for m, s, pair in zip(meanings[1:], metadata[1:], evidence[1:])])
         candidates = payloads.permute(1, 0, 2)[None]
         count = len(requests)
         phase = self.chooser.n_copy + self.r_reduce + self.r_apply + 3
         owner = getattr(self, '_rule_owner', None)
         names = () if owner is None else owner.rule_names
         named = operators if operators is not None else (None,) * count
-        columns = torch.tensor([names.index(name) if name in names else -1 for name in named],
-                               dtype=torch.long, device=state.device)
+        columns = self._columns([names.index(name) if name in names else -1 for name in named], state.device)
         rows = torch.where(columns >= 0, self._menu_rows.to(state.device).index_select(0, columns.clamp_min(0)), phase)
         pos = self.chooser._pos_emb(state.shape[1], state.device, state.dtype)
         stop = self.chooser._score(state, state, self.chooser.tool_embedding[:self.chooser.n_copy], pos)
@@ -7601,8 +7610,7 @@ class OperationSelectionLayer(nn.Module):
             # semantic roles on small-width models.
             return values[:, :3].mean(1)+values[:, 3:5].mean(1)+values[:, 5:].mean(1)
         logits = pooled(scores)
-        stops = torch.tensor([request is None for request in requests],
-                             device=state.device, dtype=torch.bool)
+        stops = self._columns([request is None for request in requests], state.device, torch.bool)
         return torch.where(stops[None], pooled(stop), logits)
 
     def prime_bias(self, candidates, prime, orders):
@@ -7716,17 +7724,6 @@ class OperationSelectionLayer(nn.Module):
                      else reference_data.get('unary_ops', tuple(range(self.r_apply))))
         bi = self.variant_rules(self._binary_rule_index, binary_ops)
         ui = self.variant_rules(self._unary_rule_index, unary_ops)
-        # A replayed rule sees only its own operand columns. Supply a
-        # neutral in-domain value to other implementations before they
-        # evaluate, even when an entire stream has no active rule.
-        if only_rule is not None and reference_data is not None:
-            requested, local_rule = (v.to(x.device) for v in only_rule)
-            def operands(key, kind, indices):
-                matches = (requested[:, None] == kind) & (local_rule[:, None] == indices.to(x.device)[None])
-                selected = active[:, None] & ((requested[:, None] == 0) | matches)
-                return torch.where(selected[:, None, :, None], reference_data[key], .5)
-            reference_data = dict(reference_data, left=operands('left', 1, bi),
-                                  right=operands('right', 1, bi), unary=operands('unary', 2, ui))
         # A CPU replay can dispatch only the requested families. Retain
         # original columns for legality masks, variant routing and journals.
         replay = only_rule is not None
@@ -7737,6 +7734,19 @@ class OperationSelectionLayer(nn.Module):
             replay = all(k or not live_row for k, _, live_row in requests)
             if replay:
                 selected_ops = {(k, op) for k, op, live_row in requests if live_row}
+        # Eager CPU masks just the compact operand slab. The compiled
+        # path retains fixed widths and masks every statically present face.
+        def masked(value, kind, indices):
+            matches = (requested[:, None] == kind) & (local_rule[:, None] == indices.to(x.device)[None])
+            selected = active[:, None] & ((requested[:, None] == 0) | matches)
+            return torch.where(selected[:, None, :, None], value, .5)
+
+        if only_rule is not None and reference_data is not None:
+            requested, local_rule = (v.to(x.device) for v in only_rule)
+            if selected_ops is None:
+                reference_data = dict(reference_data, left=masked(reference_data['left'], 1, bi),
+                                      right=masked(reference_data['right'], 1, bi),
+                                      unary=masked(reference_data['unary'], 2, ui))
         if selected_ops is None:
             binary = self._stacked_reduced(x, grammar_context, reference_data, operand_activations)
             unary = self._stacked_applied(x, grammar_context, reference_data)
@@ -7746,14 +7756,16 @@ class OperationSelectionLayer(nn.Module):
                 out = x.new_zeros(B, N - (kind == 1), len(ops), D)
                 if not cols:
                     return out
-                index = torch.tensor(cols, device=x.device)
+                index = self._columns(cols, x.device)
                 layout = tuple(ops[i] for i in cols)
                 data = None
                 if reference_data is not None:
                     data = dict(reference_data)
+                    ids = (bi if kind == 1 else ui).index_select(0, index)
                     for key in keys:
                         if key in data and torch.is_tensor(data[key]):
-                            data[key] = data[key].index_select(2, index)
+                            value = data[key].index_select(2, index)
+                            data[key] = masked(value, kind, ids) if key in ('left', 'right', 'unary') else value
                     data['binary_ops' if kind == 1 else 'unary_ops'] = layout
                 values = (self._stacked_reduced(x, grammar_context, data, activations, layout)
                           if kind == 1 else self._stacked_applied(x, grammar_context, data, layout))
@@ -7791,17 +7803,27 @@ class OperationSelectionLayer(nn.Module):
             reference_contexts = ({}, {})
             if (not single_only_rule and reference_data is not None and reference_data.get('binding_choices')
                     and hasattr(self.chooser, 'reference_choice')):
-                contexts = []
-                for label, operands in (
-                        ('binary', (reference_data['left'], reference_data['right'])),
-                        ('unary', (reference_data['unary'], torch.zeros_like(reference_data['unary'])))):
-                    choices = reference_data[label + '_choices']
+                def reference_context(label, kind, keys, columns, ids):
+                    if narrow and not columns:
+                        return {}
+                    index = self._columns(columns, x.device) if narrow else None
+                    def take(key):
+                        value = reference_data[key]
+                        return value if index is None else value.index_select(2, index)
+                    operands = tuple(take(key) for key in keys)
+                    if selected_ops is not None:
+                        local_ids = ids.index_select(0, index)
+                        operands = tuple(masked(value, kind, local_ids) for value in operands)
+                    if kind == 2:
+                        operands = (*operands, torch.zeros_like(operands[0]))
+                    choices = take(label + '_choices')
                     signs = (choices == -2).to(x.dtype) - (choices == 0).to(x.dtype)
-                    contexts.append(dict(reference_ctx=torch.cat((*tuple(
-                        value[..., :self.d_model] * signs[..., i, None]
-                        for i, value in enumerate(operands)),
-                        reference_data[label + '_found'].to(x.dtype)), -1)))
-                reference_contexts = tuple(contexts)
+                    parts = tuple(value[..., :self.d_model] * signs[..., i, None]
+                                  for i, value in enumerate(operands))
+                    return dict(reference_ctx=torch.cat((*parts, take(label + '_found').to(x.dtype)), -1))
+                reference_contexts = (
+                    reference_context('binary', 1, ('left', 'right'), ranked_b, bi),
+                    reference_context('unary', 2, ('unary',), ranked_u, ui))
             # The chooser reads how much is left of the budget in hand as a
             # sinusoidal code; the load left is a path cost it can learn.
             if single_only_rule:
@@ -7818,11 +7840,10 @@ class OperationSelectionLayer(nn.Module):
                         result = content.new_zeros(values.shape[:-1])
                         if not columns:
                             return result
-                        index = torch.tensor(columns, device=x.device)
+                        index = self._columns(columns, x.device)
                         _, scores = score(source, values.index_select(2, index)[..., :self.d_model],
                                           what_ctx=score_context, op_indices=ids.index_select(0, index),
-                                          budget=budget, **kwargs,
-                                          **{k: v.index_select(2, index) for k, v in context.items()})
+                                          budget=budget, **kwargs, **context)
                         return result.index_copy(2, index, scores.to(result))
                     binary_scores = rank(binary, bi, ranked_b, reference_contexts[0], self.chooser.score_binary)
                     unary_scores = rank(unary, ui, ranked_u, reference_contexts[1], self.chooser.score_unary,
@@ -8155,7 +8176,7 @@ class OperationSelectionLayer(nn.Module):
                                    layer.percept_band != layers[0].percept_band for layer in layers):
             return ()
         from FormCentroids import selected, WholeRead
-        indices = torch.tensor(columns, device=data['left'].device, dtype=torch.long)
+        indices = self._columns(columns, data['left'].device)
         left, right = (layers[0].content_operand(data[key].index_select(2, indices))
                        for key in ('left', 'right'))
         _structural_face_phase(layers[0], (left, right), context=context, phase='compose')
@@ -8286,12 +8307,20 @@ class OperationSelectionLayer(nn.Module):
         layout = layers[0].meaning_layout
         if any(layer.meaning_layout != layout for layer in layers):
             return ()
-        if any(stack.hidden != stacks[0].hidden or len(stack.stages) != len(stacks[0].stages)
-               or any(not isinstance(stage.sigma.svd.q_in, SequentialHouseholder)
-                      or not isinstance(stage.sigma.svd.q_out, SequentialHouseholder)
-                      for stage in stack.stages) for stack in stacks):
+        def signature(stack):
+            shapes = []
+            for stage in stack.stages:
+                sigma = stage.sigma
+                if sigma.nonneg or not isinstance(sigma.svd.q_in, SequentialHouseholder) or not isinstance(
+                        sigma.svd.q_out, SequentialHouseholder):
+                    return None
+                shapes.append((stage.nInput, stage.nHidden, stage.nOutput, sigma.bias is None,
+                               sigma.nonlinear, stage.reduce_output, sigma.svd.q_in.k, sigma.svd.q_out.k))
+            return tuple(shapes)
+        shape = signature(stacks[0])
+        if shape is None or any(signature(stack) != shape for stack in stacks[1:]):
             return ()
-        index = torch.tensor(columns, device=x.device)
+        index = self._columns(columns, x.device)
         values = (x.unsqueeze(0).expand(len(columns), -1, -1, -1) if data is None else
                   data['unary'].index_select(2, index).movedim(2, 0))
         if context is not None:
@@ -8300,7 +8329,7 @@ class OperationSelectionLayer(nn.Module):
         shift = batched_marker_stacks(stacks, torch.stack((form, -form), -2))
         shifted = exact_initial(meaning, cube_unchart(cube_chart(meaning) + shift), shift == 0)
         result = torch.cat((form, shifted, values[..., layout[1]:]), -1)
-        return tuple(columns), index, result.movedim(0, 2)
+        return tuple(operations[i] for i in columns), index, result.movedim(0, 2)
 
     def _stacked_applied(self, x, grammar_context=None, reference_data=None, layout=None):
         """[B, N, R_apply, D] each unary op applied to every position."""
@@ -8310,28 +8339,28 @@ class OperationSelectionLayer(nn.Module):
             B, N, D = x.shape
             return x.new_zeros(B, N, len(operations), D)
         batch = self._marker_batch(operations, x, reference_data, grammar_context)
-        if batch:
-            result = x.new_zeros(*x.shape[:2], len(operations), x.shape[-1]).index_copy(2, batch[1], batch[2])
-            for i, local in enumerate(operations):
-                if i not in batch[0]:
-                    operand = x if reference_data is None else reference_data['unary'][:, :, i]
-                    result[:, :, i] = self._apply_op(self.unary_ops[local], operand, grammar_context)
-            return result
-        if reference_data is not None and len(set(operations)) < len(operations):
-            B, N, R, D = reference_data['unary'].shape
-            result = x.new_zeros(B,N,R,D)
+        if batch or (reference_data is not None and len(set(operations)) < len(operations)):
+            B, N, D = x.shape
+            R = len(operations)
+            operands = (x.unsqueeze(2).expand(B, N, R, D) if reference_data is None
+                        else reference_data['unary'])
+            result = x.new_zeros(B, N, R, D)
+            if batch:
+                result = result.index_copy(2, batch[1], batch[2])
             for local in dict.fromkeys(operations):
+                if batch and local in batch[0]:
+                    continue
                 columns = self._variant_columns(operations, local, x.device)
                 implementation = getattr(self.unary_ops[local], 'gl', self.unary_ops[local])
                 if grammar_context is not None and getattr(implementation, 'case_head_role', 0):
                     # Phase views index positions independently of lexical alternatives.
                     for column in columns.unbind():
                         one = column.reshape(1)
-                        values = reference_data['unary'].index_select(2, one)[:, :, 0]
+                        values = operands.index_select(2, one)[:, :, 0]
                         values = self._apply_op(self.unary_ops[local], values, grammar_context=grammar_context)
                         result = result.index_copy(2, one, values[:, :, None])
                     continue
-                values = reference_data['unary'].index_select(2,columns).reshape(B,N*len(columns),D)
+                values = operands.index_select(2,columns).reshape(B,N*len(columns),D)
                 values = self._apply_op(self.unary_ops[local],values,grammar_context=grammar_context)
                 result = result.index_copy(2,columns,values.reshape(B,N,len(columns),D))
             return result
@@ -13055,8 +13084,8 @@ class LanguageSpace(nn.Module):
         B, K, D = buffer.shape
         n = min(2, K)
         window_depth = depth.clamp(0, n)
-        source = (window_depth[:, None] - 1 - torch.arange(n, device=buffer.device)[None, :]).clamp_min(0)
-        window_live = torch.arange(n, device=buffer.device)[None] < window_depth[:, None]
+        source = (window_depth[:, None] - 1 - index_range(n, buffer.device)[None, :]).clamp_min(0)
+        window_live = index_range(n, buffer.device)[None] < window_depth[:, None]
         window_active = window_live if legality else (window_live & row_gate.reshape(B, 1))
         from ReferenceContext import OrderReference
         from ChunkJournal import TIMELINE
@@ -13110,7 +13139,7 @@ class LanguageSpace(nn.Module):
             raw_bank = reference_bank = self._reference_bank
             scopes = reference_scope[:,:,:2].gather(1, source[..., None].expand(B, n, 2))
             positions = depth[:, None] - 1 - source
-            live_positions = depth[:, None] - 1 - torch.arange(K, device=buffer.device)[None]
+            live_positions = depth[:, None] - 1 - index_range(K, buffer.device)[None]
             orders = torch.where(live_positions >= 0, state[2], -1)
             from ChunkJournal import SOURCE, LEAVES
             from ClauseScope import ClauseScope
@@ -13370,7 +13399,7 @@ class LanguageSpace(nn.Module):
             # A later identity refresh or group assignment cannot replace it.
             context = structural_context.action_context
             selected = route['position'].clamp(0, context['group'].shape[1]-1)
-            batch = torch.arange(B, device=buffer.device)
+            batch = index_range(B, buffer.device)
             choice = choice._replace(action_context={name: value[batch, selected].clone()
                 for name, value in context.items()})
         if reference_scope is None:

@@ -154,47 +154,28 @@ class SentenceField:
         action is followed (a rule the loop took, whose words are on the
         window already); not given, no action is followed."""
         B, K, _ = window.shape
-        word = torch.as_tensor(index, device=rows.device).expand(B).clamp(0, self.scope.shape[1] - 1)
+        from RoundTensors import as_index, row_table
         if arrives:
+            word = as_index(index, rows.device).expand(B).clamp(0, self.scope.shape[1] - 1)
             head = (self.positions[None] == word[:, None]).to(window)
             window = torch.where(rows[:, None, None], torch.cat((head[:, None], window[:, :-1]), 1), window)
         if K < 2 or column is None:
             return window
-        start, count = torch.as_tensor(column, device=rows.device).reshape(-1).expand(B).clamp_min(0), 1
+        # Each call consumes exactly one journal column, even for a
+        # fixed schedule. No loop predicate or device scalar is needed.
+        columns = as_index(column, rows.device).reshape(-1).expand(B).clamp_min(0)[:, None]
         from Language import TheGrammar, GRAMMAR_LAYER_CLASSES
-        from Models import _reconstruction_while_loop
-        pairs = torch.tensor([bool(getattr(GRAMMAR_LAYER_CLASSES.get(rule.method_name), 'preserves_pair', False))
-                              for rule in TheGrammar.rules], device=rows.device)
-        offsets = torch.arange(count, device=rows.device)
-        columns = start[:, None] + offsets
+        pairs = row_table(getattr(self, 'model', self), 'pair_rules', [
+            bool(getattr(GRAMMAR_LAYER_CLASSES.get(rule.method_name), 'preserves_pair', False))
+            for rule in TheGrammar.rules], rows.device, torch.bool)
         rule_ids = language[1].gather(1, columns)
         binary = rows[:, None] & language[3].gather(1, columns) & (language[2].gather(1, columns) == 2)
         pair = pairs[rule_ids.clamp(0, len(pairs) - 1)] if pairs.numel() else torch.zeros_like(binary)
         folds, swaps = binary & ~pair, binary & pair
-        if not torch.compiler.is_compiling():
-            slots = window
-            for t in range(count):
-                fold = folds[:, t:t + 1]
-                swap = swaps[:, t:t + 1]
-                merged = torch.maximum(slots[:, :1], slots[:, 1:2])
-                folded = torch.cat((merged, slots[:, 2:], torch.zeros_like(merged)), 1)
-                swapped = torch.cat((slots[:, 1:2], slots[:, :1], slots[:, 2:]), 1)
-                slots = torch.where(fold[..., None], folded, torch.where(swap[..., None], swapped, slots))
-            return slots
-        end = torch.where(binary.any(0), offsets + 1, 0).amax()
-
-        def step(turn, slots):
-            column = turn.reshape(1)
-            fold = folds.index_select(1, column)
-            swap = swaps.index_select(1, column)
-            merged = torch.maximum(slots[:, :1], slots[:, 1:2])
-            folded = torch.cat((merged, slots[:, 2:], torch.zeros_like(merged)), 1)
-            swapped = torch.cat((slots[:, 1:2], slots[:, :1], slots[:, 2:]), 1)
-            return turn + 1, torch.where(fold[..., None], folded, torch.where(swap[..., None], swapped, slots))
-
-        _, result = _reconstruction_while_loop(lambda turn, slots: turn < end, step,
-                                               (word.new_zeros(()), window))
-        return result
+        merged = torch.maximum(window[:, :1], window[:, 1:2])
+        folded = torch.cat((merged, window[:, 2:], torch.zeros_like(merged)), 1)
+        swapped = torch.cat((window[:, 1:2], window[:, :1], window[:, 2:]), 1)
+        return torch.where(folds[..., None], folded, torch.where(swaps[..., None], swapped, window))
 
     def placements(self):
         """Read the stamps and lanes carried by the occupied STM slots.

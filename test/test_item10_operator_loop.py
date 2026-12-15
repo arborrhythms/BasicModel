@@ -251,3 +251,39 @@ def test_replay_scores_both_variants_like_full_legal_menu():
         for p, a, b in zip(params, got, grads):
             torch.testing.assert_close(torch.zeros_like(p) if a is None else a,
                                        torch.zeros_like(p) if b is None else b, rtol=0, atol=0)
+    # Inductor fuses masked reductions. Keep the exact checks above for
+    # eager/AOT and compare separately lowered menus at native precision.
+    compiled = torch.compile(run, fullgraph=True, backend='inductor')
+    full = compiled(x, left, False)
+    replay = compiled(x, left, True)
+    torch.testing.assert_close(replay, full)
+    for a, b, p in zip(torch.autograd.grad(replay, params, dy, allow_unused=True),
+                       torch.autograd.grad(full, params, dy, allow_unused=True), params):
+        torch.testing.assert_close(torch.zeros_like(p) if a is None else a,
+                                   torch.zeros_like(p) if b is None else b)
+
+
+def test_marker_batch_preserves_grouped_siblings_and_layout_guards():
+    from Language import _MarkerKernel, _UnaryGrammarOpAdapter
+    class Double(torch.nn.Module):
+        calls = 0
+        def forward(self, value):
+            self.calls += 1
+            return value * 2
+    markers = [_MarkerKernel((4, 12), i, 8, 2) for i in range(2)]
+    other = Double()
+    ops = [other] + [_UnaryGrammarOpAdapter(m) for m in markers]
+    layer = OperationSelectionLayer(d_model=12, ops=[], unary_ops=ops)
+    values = torch.rand(2, 3, 4, 12, requires_grad=True)
+    x = values[:, :, 0]
+    layout = (1, 0, 2, 0)
+    data = dict(unary=values, unary_ops=layout)
+    out = layer._stacked_applied(x, reference_data=data)
+    assert other.calls == 1
+    expected = torch.stack([ops[k](values[:, :, i]) for i, k in enumerate(layout)], 2)
+    torch.testing.assert_close(out, expected)
+    torch.testing.assert_close(torch.autograd.grad(out.sum(), values),
+                               torch.autograd.grad(expected.sum(), values))
+    assert layer._columns([0, 2], x.device) is layer._columns((0, 2), x.device)
+    markers[0].stack.stages[0].sigma.nonlinear = not markers[1].stack.stages[0].sigma.nonlinear
+    assert not layer._marker_batch(layout, x, data, None)

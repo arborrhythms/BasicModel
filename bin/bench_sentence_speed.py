@@ -200,12 +200,17 @@ def _classify_cprofile_phases(prof: cProfile.Profile, brick_seconds: float) -> d
         ),
         "grammar_round": (
             ("Models.py", "packed_round"),
+            ("Models.py", "stage_cs_lang"),
             ("Models.py", "word_step"),
             ("Language.py", "choose_operation"),
             ("Language.py", "invoke_structural_face"),
             ("Layers.py", "compose_blocks"),
         ),
+        "pooling": (("Symbols.py", "_pool_field"), ("Symbols.py", "_pool_field_grad"), ("Symbols.py", "_pool_activity_grad")),
+        "local_vjps": (("SigmaPi4.py", "backward"), ("PerceptProperties.py", "backward")),
         "the_read": (
+            ("SentenceAttends.py", "_seen"),
+            ("Salience.py", "reverse"),
             ("SentenceAttends.py", "run"),
             ("Models.py", "_run_sentence_word_bricks"),
             ("FamiliarTier.py", "open_bank"),
@@ -309,8 +314,18 @@ def _classify_cprofile_phases(prof: cProfile.Profile, brick_seconds: float) -> d
                 "cum_seconds": ct,
             }
         )
+    constructors = {}
+    for (_, _, name), (_, nc, tt, _, callers) in stats.items():
+        for operation in ("tensor", "as_tensor", "arange", "new_tensor"):
+            if name == f"<built-in method torch.{operation}>" or name.startswith(f"<method '{operation}' of "):
+                constructors[operation] = dict(calls=nc, own_seconds=tt, callers=[
+                    dict(site=f"{os.path.basename(path)}:{lineno}:{func}", calls=counts[1])
+                    for (path, lineno, func), counts in
+                    sorted(callers.items(), key=lambda item: -item[1][1])[:10]])
+                break
     return {
         "brick_seconds": brick_seconds,
+        "constructors": constructors,
         "total_python_calls": total_python_calls,
         "torch_calls": torch_calls,
         "phases": phase_details,
@@ -626,10 +641,23 @@ def main():
         t0 = time.perf_counter()
         if current_profiler_mode == "cprofile":
             brick_prof = cProfile.Profile()
-            brick_prof.enable()
-            res = invoke()
-            _sync(device)
-            brick_prof.disable()
+            # cProfile can lose events across autograd worker threads.
+            # Count submissions at the Python boundary, independently of
+            # custom Functions' backward callbacks inside an engine run.
+            submissions = Counter()
+            engine = torch.autograd._engine_run_backward
+            def counted(*args, **kwargs):
+                frame = sys._getframe(2)
+                submissions[f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}:{frame.f_code.co_name}"] += 1
+                return engine(*args, **kwargs)
+            torch.autograd._engine_run_backward = counted
+            try:
+                brick_prof.enable()
+                res = invoke()
+                _sync(device)
+            finally:
+                brick_prof.disable()
+                torch.autograd._engine_run_backward = engine
         elif current_profiler_mode == "host_reads":
             res, brick_host_reads = _run_host_read_census(invoke)
             _sync(device)
@@ -676,6 +704,8 @@ def main():
         if brick_prof is not None:
             cprofile_result = _classify_cprofile_phases(brick_prof, elapsed)
             cprofile_result["sentences"] = sentences
+            cprofile_result["engine_submissions"] = dict(submissions)
+            cprofile_result["run_backward_per_sentence"] = sum(submissions.values()) / max(1, sentences)
             cprofile_result["python_calls_per_sentence"] = cprofile_result["total_python_calls"] / max(1, sentences)
             cprofile_result["torch_calls_per_sentence"] = cprofile_result["torch_calls"] / max(1, sentences)
         if brick_host_reads is not None:

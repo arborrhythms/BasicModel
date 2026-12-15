@@ -42,6 +42,7 @@ map narrowed to one thing lights one.
 """
 from dataclasses import dataclass
 
+from RoundTensors import index_range, row_table
 import torch
 
 
@@ -110,7 +111,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
 
     def _get_delayed():
         if delayed_holder[0] is None and has_delayed:
-            delayed_holder[0] = owner.delayed_concepts(torch.arange(N, device=device), B, device)
+            delayed_holder[0] = owner.delayed_concepts(index_range(N, device=device), B, device)
         return delayed_holder[0]
 
     def read_rows(ids, room):
@@ -144,7 +145,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         lo = store.order_start(order)
         target_act = read_rows(lo + act_rows, N)
         active_act = target_act.detach().amax(-1) > 0
-        cols = torch.arange(store.nInput, device=device) if full else layout['act_uniq_owners']
+        cols = index_range(store.nInput, device=device) if full else layout['act_uniq_owners']
         delayed_cur = (_get_delayed() if (has_delayed and (full or layout['act_has_delayed']))
                        else previous)
         lanes_sub = columns(cols, delayed_cur)
@@ -345,7 +346,7 @@ def past(owner, like, *, present_only=False):
         # weights from the inverse normalization as well.
         capacity = owner.basic_percepts.capacity
         return (like.new_zeros(()).expand(capacity, *like.shape[1:]),
-                capacity + torch.arange(capacity, device=like.device))
+                capacity + index_range(capacity, device=like.device))
     state = owner._delay_state('percept') if getattr(owner, 'percept_delay', False) else None
     if state is None:
         return None
@@ -355,7 +356,7 @@ def past(owner, like, *, present_only=False):
         return None
     capacity = previous.shape[0]
     values = previous[:, :B].reshape(capacity, B, *([1] * (like.ndim - 2))).expand(capacity, *like.shape[1:])
-    inputs = capacity + torch.arange(capacity, device=values.device)
+    inputs = capacity + index_range(capacity, device=values.device)
     return values.to(like), inputs
 
 
@@ -390,10 +391,10 @@ def rows_read(basic, bank):
         part, whole, _, at = bank.read_basis
     places = getattr(basic, 'place_rows', ())
     through = not getattr(basic, 'full', False)
-    keep = torch.tensor([not (through and row in basic.conjunctions) for row in bank.rows], device=at.device)
     read = part * whole * at
     if not through:
-        read = basic.where_back(read, bank.rows)
+        return basic.where_back(read, bank.rows)
+    keep = row_table(bank, "keep", [row not in basic.conjunctions for row in bank.rows], at.device, torch.bool)
     return read * keep[:, None, None].to(read)
 
 

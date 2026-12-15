@@ -179,3 +179,20 @@ def test_short_decision_history_keeps_last_receipt():
               decision_column=lambda name: torch.tensor([[True], [False]]))
     assert Attends._unread_text(path, torch.zeros(2, 4)).tolist() == [
         [True, False, False, False], [True, True, True, True]]
+
+
+def test_progress_scores_have_no_initial_policy_and_train_separately():
+    from AttentionNetwork import AttentionNetwork
+    owner = NS(progress_menu=torch.nn.Parameter(torch.zeros(3, 6)))
+    scores = torch.randn(4, 6)
+    unread, accepted, painted = torch.eye(4, dtype=torch.bool)[:3]
+    def read():
+        return AttentionNetwork.progress_scores(owner, scores, unread, accepted, painted)
+    assert torch.equal(read(), scores)
+    read()[1, 4].backward()
+    assert owner.progress_menu.grad.count_nonzero() == 1
+    assert owner.progress_menu.grad[1, 4] > 0
+    torch.optim.Adam([owner.progress_menu], lr=.0005).step()
+    adjusted = read()
+    assert (adjusted != scores).sum() == 1
+    assert 0 < scores[1, 4] - adjusted[1, 4] < .04

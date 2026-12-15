@@ -8,6 +8,7 @@ from typing import NamedTuple
 import math
 
 import torch
+from RoundTensors import index_range
 from torch import nn
 from torch.nn import functional as F
 
@@ -289,7 +290,7 @@ class ActivationPredictor(nn.Module):
                 raise ValueError('multi-order prediction requires the bank orders')
             key_orders = torch.zeros(keys.shape[1], device=keys.device, dtype=torch.long)
         key_orders = key_orders.to(device=keys.device, dtype=torch.long)
-        same = torch.arange(count, device=keys.device)[:, None] == key_orders[None]
+        same = index_range(count, device=keys.device)[:, None] == key_orders[None]
         same_f = same.to(keys)
         # Each order's share of each key's lanes, then one product with the
         # keys: a three-operand einsum may hold [B, orders, keys, lanes, D]
@@ -307,7 +308,7 @@ class ActivationPredictor(nn.Module):
                 return keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
             every = torch.einsum('bnd,bcld->bncl', keys.to(query), query)
             every = every / norm[:, :, None, None]
-            similarity = every[:, torch.arange(keys.shape[1], device=key_orders.device), key_orders.clamp(0, count - 1)]
+            similarity = every[:, index_range(keys.shape[1], device=key_orders.device), key_orders.clamp(0, count - 1)]
             similarity = similarity * ((key_orders >= 0) & (key_orders < count))[None, :, None]
             return self.local(torch.cat((activation, similarity), -1))
         scores = []
@@ -319,7 +320,7 @@ class ActivationPredictor(nn.Module):
             # key's query or each arrival.
             every = torch.einsum('bnd,bcld->bncl', key.to(query), query)
             every = every / norm[:, start:start + 1024, None, None]
-            similarity = every[:, torch.arange(len(orders), device=orders.device), orders.clamp(0, count-1)]
+            similarity = every[:, index_range(len(orders), device=orders.device), orders.clamp(0, count-1)]
             similarity = similarity * ((orders >= 0) & (orders < count))[None, :, None]
             scores.append(self.local(torch.cat((activation[:, start:start + 1024], similarity), -1)))
         return torch.cat(scores, 1) if scores else keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
@@ -333,10 +334,10 @@ class ActivationPredictor(nn.Module):
             return values.new_zeros(values.shape[0], count, 2 * values.shape[-1])
         occ = occupied.detach().reshape(values.shape[0], -1)
         ord_flat = orders.detach().reshape(values.shape[0], -1)
-        order_ids = torch.arange(count, device=values.device)[None, :, None]
+        order_ids = index_range(count, device=values.device)[None, :, None]
         w = (occ[:, None, :] & (ord_flat[:, None, :] == order_ids)).to(values)
         mean = torch.einsum('bnd,bon->bod', flat, w) / w.sum(-1, keepdim=True).clamp_min(1.)
-        positions = torch.arange(flat.shape[1], device=values.device)[None, None, :] + 1
+        positions = index_range(flat.shape[1], device=values.device)[None, None, :] + 1
         last = torch.where(w > 0, positions, 0).amax(-1)
         recent = flat.gather(1, (last - 1).clamp_min(0)[..., None].expand(-1, -1, flat.shape[-1]))
         recent = torch.where(last[..., None] > 0, recent, 0.)
@@ -354,7 +355,7 @@ class ActivationPredictor(nn.Module):
             return values.new_zeros(values.shape[0], 2 * values.shape[-1])
         mean = (flat * weight).sum(1) / weight.sum(1).clamp_min(1.)
         # Last occupied source is factual STM, not a recursive forecast.
-        positions = torch.arange(flat.shape[1], device=values.device)[None]
+        positions = index_range(flat.shape[1], device=values.device)[None]
         last = torch.where(weight[..., 0] > 0, positions + 1, 0).amax(-1)
         recent = flat.gather(1, (last - 1).clamp_min(0)[:, None, None].expand(-1, 1, flat.shape[-1]))[:, 0]
         recent = torch.where(last[:, None] > 0, recent, 0.)
@@ -425,7 +426,7 @@ class ConceptExpectation(ExpectationBase):
                 recent = keys.new_zeros(B, D)
             return torch.cat((mean, recent), -1)
         ko = key_orders.to(device=keys.device, dtype=torch.long).clamp(0, count - 1)
-        same = (torch.arange(count, device=keys.device)[:, None] == ko[None]).to(keys)
+        same = (index_range(count, device=keys.device)[:, None] == ko[None]).to(keys)
         w = strength[:, None, :] * same[None, :, :]
         mean = torch.einsum('bom,bmd->bod', w, keys) / total(w)
         if M > 0:

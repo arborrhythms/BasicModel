@@ -51,7 +51,7 @@ def semantic_metadata(meanings):
             if ref is not None:
                 address(ref)
 
-    def field(value, like):
+    def field(value):
         raw = json.dumps(freeze(value), ensure_ascii=False,
                          separators=(',', ':')).encode('utf-8')
         # Address aliasing and JSON are native metadata work. Materialize
@@ -60,19 +60,23 @@ def semantic_metadata(meanings):
         values = [bit for byte in raw[:METADATA_BYTES] for bit in _BYTE_FEATURES[byte]]
         values.extend([0] * (9 * max(0, METADATA_BYTES - len(raw))))
         values.append(len(raw) > METADATA_BYTES)
-        return like.new_tensor(values)
+        return values
 
-    return tuple(torch.cat((meaning.roles.new_tensor(
-        [meaning.polarity]),
+    if not meanings:
+        return ()
+    rows = [[meaning.polarity] +
         field(tuple(item for item in meaning.bindings if not (
             isinstance(item, tuple) and len(item) == 2 and item[0] in
             ('_evidence_pair', '_open_references', '_thought_witnesses', '_chunk_when',
              '_producing_operation', '_query_relation', '_query_exclude',
              '_formation_records', '_formation_reason', '_reference_mentions',
              '_reference_sites', '_unresolved_operands', '_intuition_terms',
-             '_intuition_selected', '_intuition_field', '_intuition_firings'))), meaning.roles),
-        field(meaning.scope, meaning.roles)))
-        for meaning in meanings)
+             '_intuition_selected', '_intuition_field', '_intuition_firings')))) + field(meaning.scope)
+        for meaning in meanings]
+    like = meanings[0].roles
+    if all(m.roles.device == like.device and m.roles.dtype == like.dtype for m in meanings):
+        return like.new_tensor(rows).unbind()
+    return tuple(m.roles.new_tensor(row) for m, row in zip(meanings, rows))
 
 
 def attend_meanings(query, records, *, incomplete=False, reader=None, work=None, space_id=1):

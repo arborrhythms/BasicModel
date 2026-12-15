@@ -5,6 +5,7 @@ intersection through headed composition; it neither owns identities nor
 reads memory. The journal is consumed by the kept close.
 """
 import torch
+from RoundTensors import index_range
 
 from CaseSelection import CaseView
 
@@ -22,7 +23,7 @@ def empty(like, *, cases, journal):
 def gather(value, positions):
     # By index, not gather: the backward keeps the positions and not a copy
     # of ``value``.
-    streams = torch.arange(value.shape[0], device=positions.device)
+    streams = index_range(value.shape[0], device=positions.device)
     return value[streams.reshape(-1, *([1] * (positions.ndim - 1))), positions]
 
 
@@ -99,7 +100,7 @@ def apply(state, bank, choice, operands, rules, unary_rules, operations, *, colu
         folded = torch.cat((value[:, None], old[:, 2:],
                             (torch.ones_like(old[:, :1]) if index == 1 else torch.zeros_like(old[:, :1]))), 1)[:, :slots]
         bmask = (choice.applied & binary).reshape(batch, *([1]*(old.ndim-1)))
-        umask = (choice.applied & unary)[:, None] & (torch.arange(slots, device=old.device)[None] == position)
+        umask = (choice.applied & unary)[:, None] & (index_range(slots, device=old.device)[None] == position)
         umask = umask.reshape(batch, slots, *([1]*(old.ndim-2)))
         changed = torch.where(bmask, folded, torch.where(umask, value[:, None], old))
         swap = torch.cat((old[:, 1:2], old[:, :1], old[:, 2:]), 1)
@@ -108,7 +109,7 @@ def apply(state, bank, choice, operands, rules, unary_rules, operations, *, colu
         if index in (0, 5):
             continue
         journal = state[index+2]
-        write = choice.applied[:, None] & (torch.arange(journal.shape[1], device=old.device)[None] == column[:, None])
+        write = choice.applied[:, None] & (index_range(journal.shape[1], device=old.device)[None] == column[:, None])
         write = write.reshape(batch, journal.shape[1], *([1]*(journal.ndim-2)))
         result[index+2] = torch.where(write, (case_value if index == 1 else value)[:, None], journal)
     return tuple(result)

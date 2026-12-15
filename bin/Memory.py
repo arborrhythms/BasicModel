@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     from Attention import LookHistory
 
+from RoundTensors import index_range
 import torch
 from architecture import STATE_WIRES, WHERE_WIRES
 from torch import nn
@@ -244,7 +245,7 @@ class STMChunks:
         """Transient node-to-position view. The root array is authoritative."""
         roots = STMChunks.vine(state)
         B, N = state[STMChunks.ROWS].shape
-        positions = torch.arange(roots.shape[1], device=roots.device)[None].expand_as(roots)
+        positions = index_range(roots.shape[1], roots.device)[None].expand_as(roots)
         return roots.new_full((B, N + 1), -1).scatter(
             1, torch.where(roots >= 0, roots, N), positions)[:, :N]
 
@@ -276,7 +277,7 @@ class STMChunks:
         depth = state[STMChunks.DEPTH]
         last = depth - match.any(-1).long()
         take = gate.reshape(-1).bool() & exists & held_here & (last < roots.shape[1])
-        indices = torch.arange(roots.shape[1], device=roots.device)[None]
+        indices = index_range(roots.shape[1], roots.device)[None]
         move = (match.long().cumsum(1) > 0) & (indices < last[:, None])
         shifted = torch.where(move, roots.roll(-1, 1), roots)
         selected = torch.where(indices == last[:, None], node[:, None], shifted)
@@ -762,7 +763,8 @@ class STMChunks:
         """Resolve an occupied chunk by an exact where or when band."""
         if band not in (STMChunks.WHERE, STMChunks.WHEN):
             raise ValueError('chunk lookup requires the WHERE or WHEN band')
-        where = torch.as_tensor(where, device=state[band].device, dtype=state[band].dtype)
+        where = (where.to(state[band]) if torch.is_tensor(where) else
+                 torch.as_tensor(where, device=state[band].device, dtype=state[band].dtype))
         where = where.expand(state[band].shape[0], state[band].shape[-1])
         match = (state[band] == where[:, None]).all(-1) & (state[STMChunks.READ] > 0)
         return torch.where(match.any(-1), match.long().argmax(-1), -1)
@@ -779,7 +781,7 @@ class STMChunks:
             return out.reshape(B, *indices.shape[1:], *value.shape[2:])
         # By index, not gather: the backward keeps the indices and not a
         # copy of ``value``.
-        streams = torch.arange(value.shape[0], device=indices.device)
+        streams = index_range(value.shape[0], device=indices.device)
         return value[streams.reshape(-1, *([1] * (indices.ndim - 1))), indices]
 
 
@@ -801,7 +803,7 @@ class STMChunks:
     def stack_indices(state):
         """Active symbols from the application end, padded with -1."""
         roots = STMChunks.vine(state)
-        place = state[STMChunks.DEPTH][:, None] - 1 - torch.arange(roots.shape[1], device=roots.device)[None]
+        place = state[STMChunks.DEPTH][:, None] - 1 - index_range(roots.shape[1], roots.device)[None]
         return torch.where(place >= 0, roots.gather(1, place.clamp_min(0)), -1)
 
     @staticmethod
@@ -898,7 +900,7 @@ class STMChunks:
 
     @staticmethod
     def write(value, indices, member, gate):
-        positions = torch.arange(value.shape[1], device=value.device)[None]
+        positions = index_range(value.shape[1], device=value.device)[None]
         mask = gate.reshape(-1, 1) & (indices[:, None] >= 0) & (positions == indices[:, None])
         return torch.where(mask.reshape(*mask.shape, *([1]*(value.ndim-2))), member[:, None], value)
 
@@ -960,7 +962,7 @@ class STMChunks:
         elif gate.ndim == 1:
             gate = gate[:, None]
         count = state[STMChunks.READ].amax(-1)+1 if count is None else torch.as_tensor(count, device=indices.device).expand(indices.shape[0])
-        positions = torch.arange(state[STMChunks.ROWS].shape[1], device=indices.device)[None, :, None]
+        positions = index_range(state[STMChunks.ROWS].shape[1], device=indices.device)[None, :, None]
         touched = ((positions == indices[:, None]) & gate[:, None] & (indices[:, None] >= 0)).any(-1)
         result = list(state)
         result[STMChunks.READ] = torch.where(touched, count[:, None], state[STMChunks.READ])
@@ -992,7 +994,8 @@ class STMChunks:
         for field, member in defaults.items():
             if member is None:
                 continue
-            member = torch.as_tensor(member, device=state[field].device, dtype=state[field].dtype)
+            member = (member.to(state[field]) if torch.is_tensor(member) else
+                      torch.as_tensor(member, device=state[field].device, dtype=state[field].dtype))
             member = member.expand(b, *state[field].shape[2:])
             result[field] = STMChunks.write(state[field], index, member, active)
         result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), before[STMChunks.DEPTH], index, active)

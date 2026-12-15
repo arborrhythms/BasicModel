@@ -280,7 +280,7 @@ def _pool_tile(a):
 
 
 @torch.library.custom_op("basicmodel::pool_field", mutates_args=())
-def _pool_field(a: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
+def _pool_field(a: torch.Tensor, c: torch.Tensor, orders: int) -> torch.Tensor:
     # Use a single workspace for all seat-by-place products. A flat
     # prefix keeps the last, short tile contiguous for the reduction.
     tile = _pool_tile(a)
@@ -297,13 +297,29 @@ def _pool_field(a: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
 
 
 @_pool_field.register_fake
-def _field_shape(a, c):
+def _field_shape(a, c, orders):
     return a.new_empty((*a.shape[1:-1], c.shape[-1]))
 
 
 @torch.library.custom_op("basicmodel::pool_field_grad", mutates_args=())
 def _pool_field_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    da, dc = a.new_zeros(a.shape), c.new_empty(c.shape)
+    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=a.device.type == 'cpu')
+
+
+@torch.library.custom_op("basicmodel::pool_activity_grad", mutates_args=())
+def _pool_activity_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor, orders: int) -> torch.Tensor:
+    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=a.device.type == 'cpu', orders=orders)[0]
+
+
+@_pool_activity_grad.register_fake
+def _activity_shape(a, c, dy, orders):
+    return a.new_empty(a.shape)
+
+
+def _tiled_pool_vjp(a, c, dy, *, cpu_shortcut, orders=0):
+    """Keep SplitBackward order, including its choice of derivative at a zero."""
+    da = a.new_zeros(a.shape)
+    dc = None if orders else c.new_empty(c.shape)
     # Batch independent 32-column products, but retain SplitBackward's
     # reduction order and its per-group choice at exact saturation.
     tile = _pool_tile(a)
@@ -317,22 +333,39 @@ def _pool_field_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor) -> tupl
         grad = dy[..., start:stop]
         group = min(32, stop - start)
         zero = factors == 0
-        if a.device.type == 'cpu' and not bool(zero.any()):
+        if cpu_shortcut and not bool(zero.any()):
             g = grad * (factors.prod(0) / factors)
         else:
             one = torch.ones_like(factors[:1])
             left = torch.cat((one, factors[:-1])).cumprod(0)
             right = torch.cat((one, factors[1:].flip(0))).cumprod(0).flip(0)
-            saturated = zero.unflatten(-1, (-1, group)).any(-1).reshape(-1, (stop - start) // group).any(0)
-            g = torch.where(saturated.repeat_interleave(group), grad * (left * right),
-                            grad * (factors.prod(0) / factors.masked_fill(zero, 1)))
+            # One flag per legacy group. Broadcast across its coordinates
+            # instead of repeating the flag vector on the device.
+            shape = (-1, group)
+            groups = (stop - start) // group
+            # Never let a saturated sibling change another order's VJP.
+            if orders > 1:
+                saturated = zero.reshape(-1, orders, groups, group).any((0, 3))
+            else:
+                saturated = zero.reshape(-1, groups, group).any((0, 2))
+            exclusive = (left * right).unflatten(-1, shape)
             del left, right
+            quotient = (factors.prod(0) / factors.masked_fill(zero, 1)).unflatten(-1, shape)
+            g = grad * torch.where(saturated[..., None], exclusive, quotient).flatten(-2)
+            del exclusive, quotient
         del factors, zero
-        partials = (g * part).unflatten(-1, (-1, group)).sum(-1)
-        for contribution in reversed(partials.split(1, -1)):
-            da.add_(contribution)
-        dc[..., start:stop] = (g * a).sum_to_size(part.shape)
-        del g, partials
+        if stop - start == group:
+            da.add_((g * part).sum(-1, keepdim=True))
+        else:
+            # Reassociation loses cancellation at fp32 and bf16. Consume
+            # the at-most-four reduced vectors in reverse split order.
+            partials = (g * part).unflatten(-1, (-1, group)).sum(-1)
+            for contribution in reversed(partials.unbind(-1)):
+                da.add_(contribution.unsqueeze(-1))
+            del partials
+        if dc is not None:
+            dc[..., start:stop] = (g * a).sum_to_size(part.shape)
+        del g
     return da, dc
 
 
@@ -342,11 +375,14 @@ def _grad_shapes(a, c, dy):
 
 
 def _save_field(ctx, inputs, output):
-    ctx.save_for_backward(*inputs)
+    a, c, ctx.orders = inputs
+    ctx.save_for_backward(a, c)
 
 
 def _backward_field(ctx, grad):
-    return _pool_field_grad(*ctx.saved_tensors, grad)
+    if not ctx.needs_input_grad[1]:
+        return _pool_activity_grad(*ctx.saved_tensors, grad, ctx.orders), None, None
+    return (*_pool_field_grad(*ctx.saved_tensors, grad), None)
 
 
 _pool_field.register_autograd(_backward_field, setup_context=_save_field)
@@ -375,7 +411,22 @@ class FieldPi(torch.nn.Module):
         coordinates = codes.to(lanes).clamp(0, 1).reshape(
             *codes.shape[:-1], *([1] * (lanes.ndim - codes.ndim + 1)), codes.size(-1))
         activity = lanes.clamp(0, 1).unsqueeze(-1)
-        return _pool_field(activity, coordinates)
+        width = coordinates.size(-1)
+        if width <= _pool_tile(activity) and activity.numel() * width <= 1 << 20:
+            return 1 - (1 - activity * coordinates).prod(0)
+        return _pool_field(activity, coordinates, 1)
+
+    @staticmethod
+    def order_fields(codes, lanes):
+        """Pool two adjacent orders on the same frozen coordinates.
+
+        The order axis immediately precedes the coordinate axis, so every
+        product still reduces over seats. No extra code gradient is shared.
+        """
+        activity = torch.stack(lanes, -1).clamp(0, 1).unsqueeze(-1)
+        coordinates = codes.to(activity).clamp(0, 1).reshape(
+            *codes.shape[:-1], *([1] * (activity.ndim - codes.ndim)), codes.size(-1))
+        return _pool_field(activity, coordinates, len(lanes)).unbind(-2)
 
     def forward(self, codes, lanes):
         return self.product(self.field(codes, lanes), self.field_exponents)

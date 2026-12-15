@@ -167,3 +167,21 @@ def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
     layer.eval()
     assert pi(x).mean() < 1
     assert layer.sigma._nonneg_factors()[1].mean() > 0
+
+
+def test_sigma_cache_follows_installation_and_replacement():
+    from Models import BaseModel
+    owner = torch.nn.Module()
+    owner.spaces = ()
+    owner.ergodic = True
+    BaseModel.set_sigma(owner, 0.)
+    for _ in range(2):
+        owner.motor_network = MotorNetwork(4, 12, encoding=NS(
+            fields_width=2, proprio_width=1, stm_width=1), ergodic=True, certainty=True)
+        pi = owner.motor_network.stages[0].pi
+        BaseModel.set_sigma(owner, 0.)
+        assert not pi.noise.offset.any()
+        BaseModel.set_sigma(owner, .5)
+        pi.raw.grad = torch.ones_like(pi.raw)
+        BaseModel.paramUpdate(owner)
+        assert pi.noise.offset.any() and pi.noise.observations.eq(1).all()

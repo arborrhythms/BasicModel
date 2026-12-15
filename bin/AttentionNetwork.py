@@ -83,6 +83,7 @@ class AttentionNetwork(nn.Module):
         self.op_bias = nn.Parameter(torch.zeros(menu_size))
         # A direct, initially indifferent connection from unit_pending.
         self.pending_gain = nn.Parameter(torch.zeros(()))
+        self.progress_menu = nn.Parameter(torch.zeros(3, menu_size))
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
@@ -92,9 +93,19 @@ class AttentionNetwork(nn.Module):
 
     def pending_scores(self, scores, column, pending):
         """Learn whether to enqueue a buffered unit, in lexical menu units."""
-        gain = torch.tanh(self.pending_gain)
+        # Unity slope at the origin. Repeated updates give stronger
+        # evidence without saturating the menu on the first Adam step.
+        gain = torch.tanh(self.pending_gain * (1 + self.pending_gain.abs() / .001))
         boost = pending[:, None] * (gain * (2 * math.log(scores.shape[1])))
         return scores.index_add(1, column, boost.to(scores))
+
+    def progress_scores(self, scores, unread, accepted, painted):
+        """Read stage-specific preferences for every operator, initially tied."""
+        progress = torch.stack((unread & ~painted, accepted & ~painted, painted), -1)
+        width = scores.shape[1]
+        weights = self.progress_menu[:, :width]
+        bias = torch.tanh(weights / .05) * (2 * math.log(width))
+        return scores + F.pad(progress.to(scores) @ bias.to(scores), (0, width - bias.shape[1]))
 
     @property
     def own(self):

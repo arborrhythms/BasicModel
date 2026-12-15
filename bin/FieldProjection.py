@@ -55,6 +55,7 @@ def seated_names(allocator, size, like):
 
 def field_seats(reached, blocks, minimum, *, live_caps=None):
     """Pack each page's reachable seats in physical order within each block."""
+    from RoundTensors import index_range
     batch = reached.shape[1]
     offset = 0
     groups = []
@@ -76,7 +77,7 @@ def field_seats(reached, blocks, minimum, *, live_caps=None):
     for group, cap in zip(groups, caps, strict=True):
         if cap:
             positions = torch.where(group, group.long().cumsum(0) - 1, cap)
-            source = torch.arange(offset, offset + len(group), device=group.device)[:, None].expand_as(positions)
+            source = index_range(offset + len(group), group.device, offset)[:, None].expand_as(positions)
             packed = positions.new_full((cap + 1, batch), -1)
             packed.scatter_reduce_(0, positions, source, 'amax')
             rows.append(packed[:cap])

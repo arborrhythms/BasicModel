@@ -3876,8 +3876,11 @@ class BaseModel(Mereology, nn.Module):
         return acc
 
     def _external_sigma_stages(self):
+        # Top-level replacement preserves the module count, so compare
+        # identities as well. No recursive scan on unchanged models.
+        key = tuple(map(id, self._modules.values()))
         cached = self.__dict__.get('_sigma_stages')
-        if cached is None:
+        if cached is None or self.__dict__.get('_sigma_stage_key') != key:
             from SigmaPi4 import SigmaPi4Layer, SigmaPi4Stack
             owned = set()
             for space in self.spaces:
@@ -3889,6 +3892,7 @@ class BaseModel(Mereology, nn.Module):
             cached = tuple(m for m in self.modules()
                            if isinstance(m, SigmaPi4Layer) and m.ergodic and m not in owned)
             self.__dict__['_sigma_stages'] = cached
+            self.__dict__['_sigma_stage_key'] = key
         return cached
 
     def paramUpdate(self):
@@ -23905,6 +23909,11 @@ class BasicModel(BaseModel):
         apply_language_choice = cs.apply_language_choice
         _compiled_regions = getattr(self, '_compiled_sentence_regions', None)
 
+        def round_rows(value):
+            if torch.is_tensor(value):
+                return value.to(words.device).reshape(-1).expand(B)
+            return torch.full((B,), value, device=words.device, dtype=torch.long)
+
         def stage_cs_lang(cs_sym_payload, index, _live,
                           current_cs_lang, current_stm, *, at_close=None, symbol_read=None, word_occupation=None, round_log=None,
                           round_column=None, turns_left=None, round_closes=False, only_rule=None, deposit=True, legal=False,
@@ -23954,7 +23963,7 @@ class BasicModel(BaseModel):
                     room = scope.slots(clause_state, before[1]) if at_closing else cap_t
                     closing_arg = at_closing
                 round_turns = (None if turns_left is None else
-                               torch.as_tensor(turns_left, device=words.device).reshape(-1).expand(B))
+                               round_rows(turns_left))
                 return choose_operation(
                     before, rows_in, slots=room, sample=False, allowance=room,
                     rounds_left=round_turns, closing=closing_arg,
@@ -24081,7 +24090,7 @@ class BasicModel(BaseModel):
             # including untouched prior frames.
             has_round = round_column is not None
             # A call with no round reads column 0 and writes nothing there.
-            round_at = (torch.as_tensor(round_column, device=words.device).reshape(-1).expand(B)
+            round_at = (round_rows(round_column)
                         if has_round else torch.zeros(B, dtype=torch.long, device=words.device))
             # A row out of turns is offered no round; its column is kept in range.
             journal_columns = round_at.clamp(0, record_width - 1).reshape(B, 1)
@@ -24090,7 +24099,7 @@ class BasicModel(BaseModel):
             # A row the gate leaves out stands at no column.
             round_slot = torch.where(offered_rows, round_at, -1)
             round_turns = (None if turns_left is None else
-                           torch.as_tensor(turns_left, device=words.device).reshape(-1).expand(B))
+                           round_rows(turns_left))
             journal_place = torch.zeros((), dtype=torch.long, device=words.device)
             if case_enabled and sentence_transactions:
                 case_state = CaseFlow.local(case_state, journal_columns)
@@ -24099,7 +24108,8 @@ class BasicModel(BaseModel):
                 # and not a copy of the whole journal at every word.
                 value_columns = journal_columns[..., None].expand(-1, -1, current_cs_lang[19].shape[-1])
                 ref_columns = journal_columns[..., None].expand(-1, -1, 2)
-                streams = torch.arange(B, device=journal_columns.device)[:, None]
+                from RoundTensors import index_range
+                streams = index_range(B, journal_columns.device)[:, None]
                 operation_values = current_cs_lang[19][streams, journal_columns]
                 operation_refs = current_cs_lang[20]
                 reference_relations = current_cs_lang[21][streams, journal_columns]

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 
+from RoundTensors import index_range, as_index
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -1092,7 +1093,7 @@ def batched_marker_stacks(stacks, value):
             if x.device.type == 'cpu':
                 dot = torch.stack([x[j] @ vectors[j, i] for j in range(len(maps))])[..., None]
             else:
-                dot = (x * v).sum(-1, keepdim=True)
+                dot = torch.einsum('rnd,rd->rn', x, vectors[:, i])[..., None]
             x = x - (scale[:, i, None] * dot) * v
         return x
 
@@ -1341,7 +1342,7 @@ class SparsePi4(SparsePiLDU):
         diagonal = self._slot_d(self.value.to(device=device, dtype=dtype))
         lanes = self.lane_sources[:n].to(device)
         sources = (2 * source[:, None] + lanes).flatten()
-        targets = (2 * target[:, None] + torch.arange(2, device=device)).flatten()
+        targets = (2 * target[:, None] + index_range(2, device=device)).flatten()
         return (sources, targets, lower.repeat_interleave(2), upper.repeat_interleave(2),
                 diagonal.repeat_interleave(2))
 
@@ -1553,7 +1554,7 @@ class SparseSigma4(SelectedSigma):
     def _full_weights_lanes(self, inputs):
         """Non-negative two-channel ``(w⁺, w⁻)`` full candidate weights on legal inputs."""
         from Layers import weight_read
-        ids = torch.as_tensor(inputs, device=self.candidate_weight.device, dtype=torch.long)
+        ids = as_index(inputs, self.candidate_weight.device)
         clamped = ids.clamp(0, self.nInput - 1)
         valid = (ids >= 0) & (ids < self.nInput)
         if hasattr(self, 'source_range'):
@@ -1570,7 +1571,7 @@ class SparseSigma4(SelectedSigma):
             with torch.no_grad():
                 mass = w_pos.detach() + w_neg.detach()
                 if hasattr(self, 'source_range'):
-                    cols = torch.arange(self.nInput, device=mass.device)
+                    cols = index_range(self.nInput, mass.device)
                     mass = mass * (((cols >= lo) & (cols < hi)) | (cols >= self._bias_column))
                 gate = self.cross_weight_gate(mass)
             w_pos, w_neg = w_pos * gate, w_neg * gate
@@ -1600,10 +1601,10 @@ class SparseSigma4(SelectedSigma):
             w = self._full_weights(inputs).to(values)
             x = values[..., 0] - values[..., 1] if reduce_lanes else values
             dense = project(x, w)
-        local = torch.as_tensor(rows, device=values.device, dtype=torch.long) - self.full_start
+        local = as_index(rows, values.device) - self.full_start
         take = local.clamp(0, self.n_candidates - 1)
         if stream_rows:
-            dense = dense[take, torch.arange(values.shape[1], device=values.device)[None]]
+            dense = dense[take, index_range(values.shape[1], device=values.device)[None]]
         else:
             dense = dense.index_select(0, take.reshape(-1))
         valid = (local >= 0) & (local < self.n_candidates)
@@ -1678,8 +1679,8 @@ class SparseSigma4(SelectedSigma):
         # The same squared-row-normalized transpose as SelectedSigma using
         # strictly non-negative (w⁺, w⁻) with lane-swap symmetry.
         lo, hi = self.source_range
-        ids = torch.cat((torch.arange(lo, hi, device=sums.device),
-                         torch.arange(self._bias_column + 1, self.nInput, device=sums.device)))
+        ids = torch.cat((index_range(hi, sums.device, lo),
+                         index_range(self.nInput, sums.device, self._bias_column + 1)))
         w_pos, w_neg = self._full_weights_lanes(ids)
         w_pos, w_neg = w_pos.to(sums), w_neg.to(sums)
         if known is not None:
@@ -1696,7 +1697,7 @@ class SparseSigma4(SelectedSigma):
         col_norm = (w_pos.sum(0) + w_neg.sum(0)).clamp_min(1.0)
         projected = projected / col_norm.reshape(*([1] * (projected.ndim - 1)), -1)
         out = sums.new_zeros(self.nInput, *sums.shape[1:]).index_add(0, cols, result.to(sums))
-        return torch.arange(self.nInput, device=sums.device), out.index_add(0, ids, projected.movedim(-1, 0).to(sums))
+        return index_range(self.nInput, device=sums.device), out.index_add(0, ids, projected.movedim(-1, 0).to(sums))
 
     def _complete_inverse(self, sparse, a, inputs, known, support, *, nonneg_both_lanes=False):
         """Solve the residual on columns still free after the indexed solve."""
@@ -1704,7 +1705,7 @@ class SparseSigma4(SelectedSigma):
             return sparse
         # Exit bf16/fp16 autocast so CGLS + Ruiz equilibration run in fp32 without rounding blowup.
         with torch.amp.autocast(device_type=a.device.type, enabled=False):
-            ids = torch.as_tensor(inputs, device=a.device, dtype=torch.long)
+            ids = as_index(inputs, a.device)
             owners = self.owner_table().flatten()
             occupied = torch.zeros(self.nInput + 1, device=a.device, dtype=torch.bool)
             occupied.scatter_(0, torch.where(owners >= 0, owners, self.nInput), True)

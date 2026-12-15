@@ -145,3 +145,20 @@ def test_field_pi_backward_keeps_original_routes_without_expanded_saves():
     expected[..., 2] = 32
     torch.testing.assert_close(x.grad, expected, rtol=0, atol=0)
     assert dense.shape == (3, 8, 11, 2)
+
+
+def test_round_constants_survive_eval_and_refresh_after_layout_change():
+    from types import SimpleNamespace
+    from RoundTensors import index_range, row_table
+    owner = SimpleNamespace()
+    device = torch.device('cpu')
+    with torch.inference_mode():
+        old = row_table(owner, 'ids', (0, 1), device)
+        positions = index_range(4, device)
+    assert old is row_table(owner, 'ids', (0, 1), device)
+    assert positions is index_range(4, device)
+    changed = row_table(owner, 'ids', (1, 0), device)
+    assert torch.equal(changed, old.flip(0))
+    values = torch.rand(4, requires_grad=True)
+    values[positions][old].sum().backward()
+    assert torch.equal(values.grad, torch.tensor([1., 1., 0., 0.]))

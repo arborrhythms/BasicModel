@@ -412,7 +412,8 @@ class MereologicalCodes(nn.Module):
             if not 0 <= indices < len(cached):
                 raise IndexError('concept row is outside the constructed inventory')
             return cached[indices]
-        idx = torch.as_tensor(indices, dtype=torch.long, device=cached.device)
+        from RoundTensors import as_index
+        idx = as_index(indices, cached.device)
         if idx.numel():
             from Meaning import require_sentence_tensor
             require_sentence_tensor(((idx >= 0) & (idx < len(cached))).all(),
@@ -564,7 +565,8 @@ class MereologicalCodes(nn.Module):
                 idx = torch.tensor(indices, dtype=torch.long, device=cached.device)
                 shape = ()
             else:
-                idx = torch.as_tensor(indices, dtype=torch.long, device=cached.device)
+                from RoundTensors import as_index
+                idx = as_index(indices, cached.device)
                 shape = idx.shape
             out = cached[idx]
             if self.meaning_pairs:

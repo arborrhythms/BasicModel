@@ -2198,6 +2198,9 @@ class Attends:
         scores = attention.scores
         if s.has_act and chooser._push_menu_column.numel():
             scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
+            if buffer.painted is not None:
+                scores = s.attention_network.progress_scores(
+                    scores, words_left & (buffer.unit < 0), state.accepted.any(-1), buffer.painted[3] > 0)
         if self.articulation is not None and buffer.painted is not None:
             scores = self.articulation.menu(chooser, scores, buffer.painted, left, buffer.unit >= 0)
         rounds, operator, rows, rule, push, tree = rounds.choose(
@@ -2489,9 +2492,13 @@ class Attends:
             passed = passed & rows[:, None]
         # One place past every occurrence, so that a bank of none has a least.
         span = bank.span
-        beyond = span.new_full((len(span), 1), torch.iinfo(span.dtype).max)
-        start = torch.cat((torch.where(passed, span[..., 0], beyond), beyond), -1).amin(-1)
-        end = torch.cat((torch.where(passed, span[..., 1], -1), -torch.ones_like(beyond)), -1).amax(-1)
+        high = torch.iinfo(span.dtype).max
+        if span.size(1):
+            start = span[..., 0].masked_fill(~passed, high).amin(-1)
+            end = span[..., 1].masked_fill(~passed, -1).amax(-1).clamp_min(-1)
+        else:
+            start = span.new_full((len(span),), high)
+            end = span.new_full((len(span),), -1)
         extent = torch.stack((start, end), -1)[:, None]
         where = observation.observe_look(extent, torch.where(passed.any(-1), 0, -1), previous)
         return percepts, kept, where
@@ -2672,7 +2679,11 @@ def returned(bank, values):
     row, ``index`` ``[B, A]`` (``-1`` for none), and its value, ``activity``
     ``[B, A]``, which keeps its gradient to the request that made the map.
     What rows and where rows come back in one list."""
-    return strongest(bank.rows, values)
+    from RoundTensors import row_table
+    rows = bank.rows
+    if not torch.is_tensor(rows) and values.numel():
+        rows = row_table(bank, 'percepts', rows, values.device)
+    return strongest(rows, values)
 
 
 def split_entry(language, stm, gate, choice):
@@ -2741,7 +2752,8 @@ def strongest(row_ids, values):
     k = min(A, R)
     if not k:
         return torch.full((B, A), -1, dtype=torch.long, device=values.device), values.new_zeros(B, A)
-    rows = torch.as_tensor(row_ids, dtype=torch.long, device=values.device)
+    from RoundTensors import as_index
+    rows = as_index(row_ids, values.device)
     top, at = values.transpose(0, 1).topk(k, dim=-1)
     filled = top > 0
     index = torch.where(filled, rows.index_select(0, at.flatten()).reshape(B, k), -1)

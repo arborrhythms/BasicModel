@@ -6,6 +6,7 @@ are addresses beside semantic payloads, never numeric features of those payloads
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
+from functools import lru_cache
 from dataclasses import dataclass, field, replace
 from collections.abc import Mapping
 import math
@@ -124,6 +125,12 @@ def canonical_role_payload(payload, depth, layout, role_mask=None, *, concept_di
     return value, occupied
 
 
+@lru_cache(maxsize=32)
+def _role_mask_template(flags, device):
+    with torch.inference_mode(False):
+        return torch.tensor(flags, device=device, dtype=torch.bool)
+
+
 def _role_layout(payload, depth, layout, role_mask, concept_dim=None):
     """Reorder and pad the supplied roles before validating their occupied values."""
     if layout not in ("stm", "infix"):
@@ -158,7 +165,12 @@ def _role_layout(payload, depth, layout, role_mask, concept_dim=None):
                 host_flags = tuple(bool(x) for x in role_mask.tolist())
         else:
             host_flags = None
-        occupied = torch.as_tensor(role_mask, device=value.device, dtype=torch.bool).clone()
+        if torch.is_tensor(role_mask):
+            occupied = role_mask.to(device=value.device, dtype=torch.bool).clone()
+        elif host_flags is not None and not torch.compiler.is_compiling():
+            occupied = _role_mask_template(host_flags, value.device).clone()
+        else:
+            occupied = torch.as_tensor(role_mask, device=value.device, dtype=torch.bool).clone()
         if host_flags is not None and not torch.compiler.is_compiling():
             occupied._role_mask_host = host_flags
         if occupied.shape != (3,):
