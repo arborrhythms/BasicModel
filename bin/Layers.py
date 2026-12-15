@@ -8938,7 +8938,7 @@ class SelectedSigma(Layer):
         changed_cols, signed = self.back_sparse(torch.where(active_act, difference, 0.))
         return changed_cols, signed_lanes(signed)
 
-    def back_lanes(self, sums, active_rows, known=None):
+    def back_lanes(self, sums, active_rows, known=None, *, gate=False):
         """Transpose a concept's two residuals onto the lower-order input lanes.
 
         Multiple floating symbols with the same owner read the same input.
@@ -8948,6 +8948,10 @@ class SelectedSigma(Layer):
         if n_edges == 0:
             return cols, sums.new_zeros(0, *sums.shape[1:])
         routes = self._pile_routes().to(sums)  # [pair, input lane, output lane]
+        if gate:
+            # Adjoint of filtered_presence. A percept supplies presence
+            # to both filters, each routed only to its own output pile.
+            routes = torch.diag_embed(routes[:, 0, :])
         routes = torch.where(valid[:, None, None], routes, 0.)
         weights = routes.new_zeros(n_edges, 2, 2).index_add(0, edge, routes)
         dense = sums.new_zeros(self.nOutput, *sums.shape[1:]).index_copy(0, active_rows, sums)

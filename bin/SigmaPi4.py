@@ -1638,17 +1638,18 @@ class SparseSigma4(SelectedSigma):
             return self._complete_inverse(sparse, sums, inputs, known, support, nonneg_both_lanes=True)
         return self._complete_inverse(sparse, sums[..., 0] - sums[..., 1], inputs, known, support)
 
-    def back_rows_lanes(self, sums, inputs, known=None):
+    def back_rows_lanes(self, sums, inputs, known=None, *, gate=False):
         """Two-channel non-negative inverse ``[R, ..., 2]`` preserving ``(sought, avoided)``
         without subtracting ``for - against``: ``w⁺ᵀ`` maps sought→sought and avoided→avoided,
-        while ``w⁻ᵀ`` maps sought→avoided and avoided→sought."""
+        while ``w⁻ᵀ`` maps sought→avoided and avoided→sought. For a percept
+        gate transpose filtered presence instead of a concept's two lanes."""
         ids = torch.as_tensor(inputs, device=sums.device, dtype=torch.long)
         if not len(ids):
             return sums.new_zeros(0, *sums.shape[1:])
         # 1. Sparse indexed entries via SelectedSigma's two-lane normalized transpose.
         active = torch.arange(self.nOutput, device=sums.device)
         if self.four_routes is not None or not self.negation.scale:
-            cols, sparse_out = super().back_lanes(sums, active, known)
+            cols, sparse_out = super().back_lanes(sums, active, known, gate=gate)
             # Gather requested input rows cleanly from sparse_out.
             pos = torch.searchsorted(cols, ids.clamp(0, self.nInput - 1))
             in_bounds = (pos < len(cols)) & (ids >= 0) & (ids < self.nInput)
@@ -1676,16 +1677,23 @@ class SparseSigma4(SelectedSigma):
                 # Subtract known contributions from the dense targets.
                 kp, kn = self._full_weights_lanes(held_t)
                 kp, kn = kp.to(sums), kn.to(sums)
-                sup_lanes = supplied if supplied.shape[-1] == 2 else torch.stack((supplied, torch.zeros_like(supplied)), -1)
+                sup_lanes = supplied if supplied.ndim == sums.ndim else torch.stack((supplied, torch.zeros_like(supplied)), -1)
                 contrib = (F.linear(sup_lanes.movedim(0, -1), kp)
                            + F.linear(sup_lanes.flip(-1).movedim(0, -1), kn)).movedim(-1, 0)
                 dense = (dense - contrib).clamp_min(0.)
-            projected = (F.linear(dense.movedim(0, -1), w_pos.T)
-                         + F.linear(dense.flip(-1).movedim(0, -1), w_neg.T)).movedim(-1, 0)
+            if gate:
+                projected = torch.stack((F.linear(dense[..., 0].movedim(0, -1), w_pos.T),
+                                         F.linear(dense[..., 1].movedim(0, -1), w_neg.T)), -1).movedim(-2, 0)
+            else:
+                projected = (F.linear(dense.movedim(0, -1), w_pos.T)
+                             + F.linear(dense.flip(-1).movedim(0, -1), w_neg.T)).movedim(-1, 0)
             norm_floor = 2.0 ** -44 if projected.dtype != torch.float16 else 2.0 ** -6
-            col_mass = w_pos.sum(0) + w_neg.sum(0)
-            col_norm = torch.where(col_mass > norm_floor, col_mass, 1.0)
-            projected = projected / col_norm.reshape(-1, *([1] * (projected.ndim - 1)))
+            # Only routes that carry this lane can dilute its openness.
+            # A wide request must open both filters even at a mixed column.
+            mass = (torch.stack((w_pos.sum(0), w_neg.sum(0)), -1) if gate else
+                    (w_pos.sum(0) + w_neg.sum(0))[:, None])
+            norm = torch.where(mass > norm_floor, mass, 1.)
+            projected = projected / norm.reshape(len(ids), *([1] * (projected.ndim - 2)), mass.shape[-1])
             out = out + projected.to(out)
         return out
 
