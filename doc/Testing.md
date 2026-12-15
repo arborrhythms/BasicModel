@@ -4814,3 +4814,85 @@ for b in 4 8; do
   done
 done
 ```
+
+## Synchronous sensory surface and blink (2026-12-15)
+
+Item 1.0 Stage 2 on `codex/item10-stage2-sensory-field` from Stage 1
+`09330122aa`. [Filter specification](plans/2026-12-15-imagination-and-expectation.md#the-filter-between-imagination-and-perception).
+The model defaults to `architecture.sensoryField=false` and
+`architecture.sensoryPermeability=0.1`. Set the former to true to allocate
+the surface. Include `blink` and `imagine` in `rulesAvailable` to exercise
+them. Permeability is a configuration value in (0, 1]. Only the pure
+filter test uses zero for ablation.
+
+The opening and subsequent looks write native two-lane percept values
+before top-k selection. The [surface](../bin/SensoryField.py) uses a
+fixed physical percept axis and one page per distinct spatial bracket and
+time interval. Identical coordinates share the first matching page. A
+duplicate percept within one source write contributes one maximum per
+pole. Explicit zeros count. Imagination uses the selected reading or the
+sole examined page. Page zero holds unlocated imagery when neither
+identifies a unique place. Blink clears both records and their focus on
+the chosen lanes. Rollover also clears the pending receipt and canvas.
+
+Use `model.sensory_readout(sid)` to inspect the completed path. It returns
+`None` when the surface is disabled or unavailable. Observed and imagined
+are separate fp32 means. Surprise is observed minus imagined per pole
+where both records exist and zero elsewhere. Experience uses the observed
+count and one permeable image. An image alone contributes its mean times
+the dial. The stored records remain independent. Live writes are detached
+for inspection. The experience readout does not feed admission, STM,
+reconstruction targets or LTM. No new loss or pipeline schedule is active.
+
+### CPU receipts
+
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`,
+two threads and at most two workers, each bounded to 8 GiB and 30 minutes.
+The explicit compiler tests used CPU fullgraph AOT eager and Inductor.
+Each backend captured one surface graph across changed addresses, focus
+and lane masks at fixed capacity. This checks the surface kernels. Capture
+of the entire sentence loop was outside this measurement.
+
+| Coverage | Passed |
+|---|---:|
+| [Source means, masks, gradients, repeated imagery, tipping, addresses and fullgraph](../test/test_sensory_field.py) | 17 |
+| [Live operator isolation, blink, rollover, default parity and checkpoint menu](../test/test_item10_sensory_surface.py) | 5 |
+| Static memory, conceptual selection, sentence bricks and host reads | 8 + 7 + 24 + 7 |
+| Salience work, salience upward, cognitive state and Attention | 8 + 4 + 8 |
+| Symbol access and age 1.00 echo/forms | 2 + 22 |
+| Operator writes, three field operators, look history, two checkpoint cases and one-backward suite | 5 + 3 + 1 + 2 + 8 |
+| Documentation links | 126 |
+
+257 passed. One existing scalar conversion warning in
+`test_item11_age100_echo_forms.py:211`. The live probes used a prescribed
+sequence at 0.1 and 1.0, including imagination before a look and with a
+word pending. They checked push eligibility, the actual STM deposit after
+blink, unchanged cognitive inputs, preserved receipts and unchanged LTM
+buffers. A strict pre-surface model load preserved learned menu scores
+and initialized the appended blink column at zero. The tests establish
+operator behavior and checkpoint weight loading. They make no claim about
+voluntary use or optimizer migration across menu sizes.
+
+Two CPU smoke runs used a temporary copy of
+`data/BasicModel_dev4096.xml` with the surface enabled at 0.1, fresh
+random draws, the existing cut cache and `bench_sentence_speed.py`
+with `--mode rounds --warmup-bricks 1 --measure-bricks 1`. The original
+lesson menu stayed in place. The measurements include the observation
+path. The scripted tests exercise imagined writes separately.
+
+| B | Rounds/sentence | Batched looks | Sentences/s | Peak RSS GiB | Source records MiB |
+|---|---:|---:|---:|---:|---:|
+| 4 | 52 | 5 | 0.40918 | 3.124 | 12.1875 |
+| 8 | 52 | 8 | 0.47221 | 4.976 | 24.375 |
+
+The two records together require 24 bytes per cell across the batch,
+`occurrenceCapacity + 1` pages and `basicPerceptCapacity` rows. Budget
+the address map, temporary reductions and simultaneous live states
+separately. Check larger inventories before enabling the feature.
+
+**Review handoff.** Claude should review source isolation and lane ownership.
+Antigravity should repeat the Stage 1 Metal measurements with the surface
+off and on at B=4 and B=8 using matched menus, then check a motor-enabled
+look, imagine, blink and enqueue sequence, peak allocation, graph guards
+and int32 scatter support. Keep the feature off by default and leave
+Stage 3 pending until device verification.

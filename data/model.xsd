@@ -103,6 +103,13 @@
            should set it explicitly. -->
       <!-- Sampling temperature shared by exploit/explore; zero is argmax.
            Evaluation is always argmax. Gradient credit is untempered. -->
+      <xs:element name="sensoryField" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="sensoryPermeability" minOccurs="0" default="0.1">
+        <xs:simpleType><xs:restriction base="xs:double">
+          <xs:minExclusive value="0"/>
+          <xs:maxInclusive value="1"/>
+        </xs:restriction></xs:simpleType>
+      </xs:element>
       <xs:element name="projectOnDemand" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="pipelinedRounds" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="composeTemperature" minOccurs="0" default="0">

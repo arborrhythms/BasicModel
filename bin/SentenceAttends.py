@@ -16,6 +16,7 @@ import os
 from typing import NamedTuple
 from collections.abc import Sequence
 from Memory import STMChunks, STMAttendHistory
+from SensoryField import Surface
 from ValueOps import cover_loss, remember_clause
 
 # Places in the loop's clause records (``rem_carry``): the count, the nine
@@ -454,9 +455,10 @@ def _advance_where(active, held, advanced):
 
 class LookFields(Sequence):
     """Read a particular field from a completed or active path's STM tensors."""
-    def __init__(self, opening, history, count, where, when, wires):
+    def __init__(self, opening, history, count, where, when, wires, surface=None):
         self.opening, self.columns, self.count = opening, history.observations, count
         self.where, self.when, self.wires = where, when, wires
+        self.surface = surface
 
     def mapped(self, change):
         """These fields with ``change`` applied to each tensor holder: how
@@ -465,6 +467,7 @@ class LookFields(Sequence):
         other = object.__new__(LookFields)
         other.opening, other.columns, other.count = change(self.opening), change(self.columns), self.count
         other.where, other.when, other.wires = change(self.where), change(self.when), change(self.wires)
+        other.surface = change(self.surface)
         return other
 
     def __len__(self):
@@ -642,6 +645,11 @@ class AttendBuffer(NamedTuple):
     # The ``(sought, avoided)`` ``.state`` stamped at the last ``look()``
     # look, ``[B, 2]``, or ``None``. Zero at open attention.
     state: torch.Tensor | None = None
+    surface: Surface | None = None
+
+    def blink(self, lanes):
+        """Clear sensory history only. The pending word and canvas survive."""
+        return self if self.surface is None else self._replace(surface=self.surface.blink(lanes))
 
 
 class Attends:
@@ -649,6 +657,7 @@ class Attends:
 
     def __init__(self, model, walk, sid, present, *, forget=None):
         self.model, self.walk, self.sid, self.present = model, walk, sid, present
+        self.surface = None
         # One choice of the compose loop at each round (look or done),
         # and one decision at each look taken.
         self._opening = None
@@ -682,11 +691,11 @@ class Attends:
         """Report the opening and views of the narrowed looks held in this path's STM."""
         if self._opening is None:
             return ()
-        if not self._field_count:
+        if not self._field_count and self.surface is None:
             return (self._opening,)
         s = self._walk_state
         return LookFields(self._opening, self._look_inputs.history, self._field_count,
-                          s.bank.where, s.bank.when, s.found_where)
+                          s.bank.where, s.bank.when, s.found_where, self.surface)
 
     @property
     def decisions(self):
@@ -868,6 +877,10 @@ class Attends:
             decisions.update(fragment_kind=ids.new_full((budget, batch), -1), fragment=flag.new_zeros(budget, batch, words))
         return inputs.history._replace(observations=observations, decisions=decisions)
 
+    def sensory_readout(self):
+        """Current path's source records, surprise and filtered experience."""
+        return None if self.surface is None else self.surface.field.read(self.model.sensory_permeability)
+
     def _open_buffer(self):
         """The buffer as the open look leaves it: its percepts, and no unit."""
         s, walk = self._walk_state, self.walk
@@ -881,7 +894,8 @@ class Attends:
                             torch.zeros_like(self.present), none)
             if fragment is not None:
                 fragment = dict(fragment, index=none)
-        return AttendBuffer(none, percepts, kept, fragment, None, kept.new_zeros((len(self.present), 2)))
+        return AttendBuffer(none, percepts, kept, fragment, None,
+                            kept.new_zeros((len(self.present), 2)), self.surface)
 
     def _enqueue(self, state, inputs, buffer, pushing, grammar, arrive):
         """``enqueue``: in the rows ``pushing`` the unit the buffer holds is
@@ -952,7 +966,7 @@ class Attends:
                             index=torch.where(pushing, -1, fragment['index']))
         elif s.fragments:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
-        buffer = AttendBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment, buffer.painted, buffer.state)
+        buffer = buffer._replace(unit=torch.where(pushing, -1, unit), fragment=fragment)
         return own, buffer, grammar, receipt, pushing, word, record
 
     def _no_push(self, state, buffer):
@@ -1053,6 +1067,8 @@ class Attends:
 
     def _field_step(self, name, selected, stm, inputs, buffer):
         """One selected projection on the physical concept seats, shared by subsequent rounds."""
+        if name == 'blink':
+            return inputs, buffer.blink(selected)
         import IntensionProcess
         from Salience import past, rows_asked, rows_asked_lanes
         owner = self._walk_state.owner
@@ -1103,6 +1119,11 @@ class Attends:
             if buffer is not None:
                 percepts = range(len(owner.basic_percepts.index))
                 values = rows_asked_lanes(owner.order_zero, percepts, field, charted=True, known=past(owner, field[..., 0]))
+                if buffer.surface is not None:
+                    # An image can be inspected but never replaces the word,
+                    # its concept at arrival, or the evidence used by memory.
+                    image = buffer.surface.imagine(values.squeeze(2).detach(), selected)
+                    return inputs, buffer._replace(surface=image)
                 lit, strength = strongest(percepts, values.squeeze(2))
                 buffer = buffer._replace(unit=torch.where(selected, -1, buffer.unit),
                     percepts=torch.where(selected[:, None], lit.to(buffer.percepts), buffer.percepts),
@@ -1228,7 +1249,7 @@ class Attends:
         state = buffer.state
         if state is not None:
             state = torch.where(mask[:, None], 0., state)
-        return AttendBuffer(unit, percepts, activity, fragment, painted, state)
+        return AttendBuffer(unit, percepts, activity, fragment, painted, state, buffer.surface).blink(mask)
 
     @staticmethod
     def _reset_lane_inputs(inputs, mask, next_own):
@@ -1466,7 +1487,11 @@ class Attends:
                                                      dict(pushed, pushed=pushing, word=word),
                                                      attended=buffer.percepts, encoded=encoded,
                                                      in_place=not fixed_schedule, cur_live=cur_live)
-                _, unit, fragment, percepts, activity, rows, index, look_state, prediction = result
+                _, unit, fragment, percepts, activity, rows, index, look_state, prediction = result[:9]
+                surface = buffer.surface
+                if surface is not None:
+                    values, examined = result[9]
+                    surface = surface.observe(s.bank.row_ids, values, examined, index)
                 inputs = inputs.stands(before_look, rows & (index >= 0))
                 if prediction is not None:
                     prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
@@ -1482,7 +1507,7 @@ class Attends:
                 buffer = AttendBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
                                     torch.where(rows[:, None], percepts, buffer.percepts),
                                     torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held,
-                                    buffer.painted, next_buf_state)
+                                    buffer.painted, next_buf_state, surface)
                 if grammar[2][0] is not None:
                     stm_l = STMChunks.tick_decay(grammar[2][0], rows, decay=0.125)
                     grammar = (*grammar[:2], (stm_l, *grammar[2][1:]), *grammar[3:])
@@ -1766,6 +1791,7 @@ class Attends:
         self._compose_rounds = scheduled[0]
         self._failed_ops = final_slots[2]
         self._painted = buffer.painted
+        self.surface = buffer.surface
         self._motor_output = self.model.languageSpace.motor_output_enabled()
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
@@ -2200,6 +2226,7 @@ class Attends:
         there is nothing to look at)."""
         model, state = self.model, self.walk
         self._walk_state = None
+        self.surface = None
         self._compose_rounds, self._look_inputs, self._round_count, self._failed_ops = None, None, 0, None
         self.completed_sentences = None
         self._stream_active_hist = None
@@ -2240,7 +2267,9 @@ class Attends:
         # where the loop applies them the compose rules, push, and the
         # tree's operators.
         from Proprioception import operator_slots
-        _, operators = operator_slots(model, state.chooser)
+        first_tree, operators = operator_slots(model, state.chooser)
+        self._blink_column = (first_tree + model.languageSpace.TREE_OPERATORS.index('blink')
+                              if getattr(model, 'sensory_field_enabled', False) else None)
         self._compose_rounds = ComposeRounds.empty(
             state.keys, state.history.actions.shape[1], operators,
             pipeline=getattr(getattr(model, 'attention_network', None), 'idle_head', None) is not None)
@@ -2355,6 +2384,12 @@ class Attends:
         publish_look(owner, open_reading)
         percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)
         self.open_look = (percepts, kept, where, open_reading)
+        if getattr(model, 'sensory_field_enabled', False):
+            surface = Surface.open(bank.where, bank.when, model.occurrence_capacity,
+                                   owner.basic_percepts.capacity)
+            examined = extent_of(bank, looked, bank.where.shape[1]) & self.present[:, None]
+            self.surface = surface.observe(bank.row_ids, open_reading[1].values.detach(),
+                                           examined, torch.full_like(self.present, -1, dtype=torch.long))
         observation.last_where = where
         opened_contrast = primed[0] if primed is not None else held
         self._look_inputs = LookInputs.of(cur_own, memory, None if primed is None else primed[0], held, where,
@@ -2383,7 +2418,10 @@ class Attends:
         history = inputs.history.record(turn, state.history.actions.shape[1], entry['field'],
             entry['extent'], entry['active'], entry['surprise'], choice, costs,
             measurements=entry.get('measurements'), in_place=in_place)
-        return rounds, inputs._replace(history=history), (choice, *arrival, entry['prediction'])
+        result = (choice, *arrival, entry['prediction'])
+        if 'sensory' in entry:
+            result += (entry['sensory'],)
+        return rounds, inputs._replace(history=history), result
 
     def _rule_columns(self, chooser):
         """How many compose rules a round of this path's loop chooses among:
@@ -2562,6 +2600,10 @@ class Attends:
                 where=where_code(self.model.where_registry, inputs.where),
                 stroke=None if buffer.painted is None else last_stroke(buffer.painted),
                 looked=None if occurrences is None else looks(occurrences), motor_fill=motor_fill)
+            # Keep all old proprioceptive positions, including reverse rules.
+            blink = getattr(self, '_blink_column', None)
+            if blink is not None:
+                record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
             cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - s.attention_network.own:]))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
@@ -2771,6 +2813,10 @@ class Attends:
         if model.training and model._sentence_training and kind_forecast is not None:
             measurements['kind_forecast'] = kind_forecast[1]
         entry = dict(field=look_field, extent=extent, active=rows, surprise=surprise, prediction=prediction, measurements=measurements)
+        if self.surface is not None:
+            # The word menu can be narrower than a multimodal bank.
+            examined = extent_of(bank, looked, perceived.values.shape[2])
+            entry['sensory'] = (perceived.values.detach(), examined & rows[:, None])
         # A supplied reading takes its own occurrence.
         replay = None if target is None else torch.where(target >= 0, target, -1)
         from Attention import occurrence_probabilities, select_occurrence
