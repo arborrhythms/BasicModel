@@ -346,3 +346,33 @@ information required to resume an active episode.
    host reads, graph breaks, recompiles, memory, simultaneous looks and
    strokes, and throughput. Run eager CPU, fullgraph AOT and CPU Inductor
    first. Antigravity verifies bf16 MPS Inductor on ArborStudio.
+
+### Required documentation pass
+
+Before closing this Item 1.0 work, reconcile the following documents and
+their diagrams with the implementation. Mark proposed capabilities and
+cite tests for demonstrated behavior.
+
+- [Architecture](../Architecture.md) and [Attention](../Attention.md).
+  Show the four networks and their responsibilities. Most reasoning can
+  stay in Cognition. Attention chooses operations, Sensory forms the
+  request and Motor forms the stroke. Explain when a conceptual implication
+  guides a choice without any visualization.
+- [Model loop](../ModelLoop.md). Trace a worked example through the lagged
+  pipeline. Show how `imagine()` can expose subsymbolic detail and how
+  `cognize()` might discover a previously unrecognized whole or relation
+  in that detail. Explain what can be learned from the exercise and what
+  still requires independent observation.
+- [Philosophy](../Philosophy.md) and [Expectation retention](../ExpectationRetention.md).
+  Distinguish implications of the present situation from those of a
+  voluntarily supposed situation. Walk through a plan in which a learned
+  action changes the supposed situation, imagination supplies possible
+  future sensory input, and Cognition examines the consequences before
+  choosing another step. Preserve the source of imagined evidence throughout.
+  Explain why neither a pipeline delay nor voluntary rehearsal requires
+  continuous prediction of the next input. Record which existing expectation
+  mechanisms remain and what each contributes.
+
+Check terminology, diagrams and cross-links together. Record the reviewed
+documents, outstanding discrepancies and `test/test_doc_links.py` result
+in [Testing](../Testing.md) before marking the pass complete.
