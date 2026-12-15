@@ -3908,3 +3908,144 @@ rerun without hooks gave **0.12019 to 0.12025 sent/s** and **5,061.5 to
 The spread across runs is much larger than the isolated difference.
 Constructor and dispatch counts decreased, while the timings do not
 establish an end-to-end CPU speedup.
+
+## Sentence slots and registered compose stages (2026-12-14)
+
+Both experiments default off. The base was `5f1d2fe87f`. Use
+`architecture.training.sentencesPerBrick` (1, 2, 4 or 8) for the
+complete-sentence training cursor. The benchmark also accepts
+`--sentences-per-brick`. Use `architecture.pipelinedRounds` for the
+three policy heads. The serial attention checkpoint has no idle weights.
+Loading it into the staged network creates zero idle weights.
+
+### Scope of the brick experiment
+
+The cursor takes M chronological ticks and interleaves them in lane-major
+order. Slot `b*M+s` owns a separate reading, STM, clause, paint, temporary
+links, remember records and credit history. This folds the sentence axis
+into the execution batch. Empty slots stay masked. Each prefetch record
+contains the entire source map and the cursor after the last consumed
+tick. A partial curriculum stage pads to the same width before admission
+of another stage. The existing sentence path leases LTM and trains once
+for the folded batch. Gradient projection still submits two engine jobs
+for the two objective sides in these runs.
+
+This implementation does **not** roll over a physical row on done.
+Independent slots start together. Slot zero retains the existing document
+soft reset across ticks. A sentence that depends on its predecessor waits
+for the next brick on the same lane. Its peers can fill independent slots.
+This prevents reading a successor without its document state, but long
+documents leave execution slots empty. Memory grows with B times M.
+There is no evidence here for a constant working set or a recompile-free
+multi-sentence training graph.
+
+### Registered policies
+
+Each stage has its own idle logit, masked distribution, sampled probability,
+proposal correction, entropy and failure record. Done cancels the other
+choices. A percept read can refill a pending latch when the departing unit
+can be pushed. A tree write that could change the field excludes refill.
+Motor uses the incoming state and encoding. The look reads the old STM
+and the reservation mask excludes the departing words. Eager execution
+skips empty queues. The static fallback avoids copying every carry, while
+the captured higher-order loop still needs disjoint storage. This tests
+logical overlap on CPU. No device-stream overlap was measured.
+
+### Opening probe
+
+Unseeded CPU dev4096, ergodic off, certainty on, 32 one-word, 32 form and
+57 echo training cases. The delayed presentations yield 185 paths. A first
+version stopped charging for an unread word after a blind stroke. It pushed
+26 times in training and zero times on 60 greedy paths. Separating unread
+look and push pressure from first-stroke loss and training motor idle while
+text is unread raised the training count to 96 (11, 35, 50). The second
+run had 60 confirmed pushes in 60 greedy paths, all with a simultaneous look
+request. This counts requests, not successful refills. The model took 720
+active rounds, failed 600 operations and emitted no strokes. It repeated
+concept choices 40 and 24 until the forced close. One word, recognise a
+form and echo scored 0/8, 4/8 and 0/19. The earlier serial probe reached
+voluntary emission and stop. The staged switch therefore stays experimental.
+
+### CPU verification
+
+The final CPU run passed 142 tests from the ergodic, articulation, opening
+credit, operator loop, host reads, custom-op speed, static memory, order
+contract, promotion part 2, one-backward, motor cortex, symbol access and
+sentence brick suites. CPU availability was enforced for the static memory
+suite's separate device probe. A previous run passed 140 and failed the
+ergodic zero-start gradient check once. No tolerance or seed changed.
+The monotonicity probe found zero Pi4 and nonnegative Sigma4 violations.
+Its unconstrained Sigma4 control recorded 1,134 negatives.
+
+The new tests exercise an actual two-unit reading with supplied choices,
+motor and arrival inputs, ragged slot credit, the one-slot reconstruction
+and parameter gradients, curriculum resume and checkpoint compatibility.
+AOT eager and CPU Inductor captured the stage selector and its policy
+loss with fullgraph enabled. This does not certify capture of the entire
+compose loop or a saved-tensor bound for B times M physical rows.
+
+### CPU throughput
+
+BasicModel_dev4096.xml, math_chain, B=4, CPU bf16, MODEL_COMPILE=none,
+one warmup and one steady brick. Fixed uses `--fixed-schedule` on CPU.
+The serial M=1 baseline ran each mode separately. The other final runs
+used `--mode all` with separate steady, cProfile and host census bricks.
+Those bricks advance the cursor, so their live sentence counts can differ.
+RSS is the maximum process high-water mark across the measured modes.
+The backward column counts autograd engine submissions, including both
+objective sides. The benchmark used its standard initialization. The
+learning probe and tests used no fixed seed. Two CPU workers shared the
+machine, so small timing differences are inconclusive.
+
+All steady bricks contained four live sentences. All had 52 active
+rounds per sentence. Each M=2 and M=4 profile contained five live
+sentences. Each host census contained four. The fixed runs here exercise
+masked CPU rounds and do not measure Metal or compiled graph counts.
+
+| M | Stages | Schedule | Steady sent/s | Reads/sent | Engine calls/sent | Peak GiB |
+|---:|---|---|---:|---:|---:|---:|
+| 1 | off | eager | 0.4994 | 128.50 | 0.50 | 3.08 |
+| 2 | off | eager | 0.4118 | 151.25 | 0.40 | 4.69 |
+| 4 | off | eager | 0.1905 | 185.75 | 0.40 | 5.14 |
+| 1 | on | eager | 0.4048 | 139.50 | 0.50 | 2.66 |
+| 4 | on | eager | 0.1183 | 233.25 | 0.40 | 5.32 |
+| 1 | off | fixed | 0.1125 | 133.75 | 0.50 | 4.93 |
+| 2 | off | fixed | 0.0661 | 146.75 | 0.40 | 5.40 |
+| 4 | off | fixed | 0.0350 | 217.25 | 0.40 | 7.31 |
+| 1 | on | fixed | 0.1091 | 164.00 | 0.50 | 4.35 |
+| 4 | on | fixed | 0.0354 | 253.00 | 0.40 | 7.18 |
+
+An earlier packing trial let successors start without their document
+state. M=2 filled eight slots and reached 0.3646 eager and 0.1428 fixed
+sent/s, with 0.25 engine submissions per sentence. That version was
+discarded. Its full occupancy cannot be assumed for the document-safe
+cursor. Even with four live rows, warmup reconstruction printed 0.66165
+at M=1, 0.33083 at M=2 and 0.16541 at M=4. Audit padded reductions
+before comparing learning curves.
+
+Keep M=1 and the existing sentence budget on B=4 and B=8. The B=4
+measurements show no steady gain on this corpus. B=8 multi-slot memory
+and a larger round cap are unverified. No increase is recommended.
+
+### Round timing
+
+cProfile lost some nested events during autograd. A separate steady
+pass timed Python entry to return with `sys.monitoring` on the two
+code objects. Times are cumulative seconds for the measured brick.
+The body includes operation selection, so the two columns overlap.
+
+| M | Stages | Schedule | choose_operation calls | Seconds | Body calls | Body seconds |
+|---:|---|---|---:|---:|---:|---:|
+| 1 | off | eager | 9 | 0.1601 | 52 | 3.9014 |
+| 1 | on | eager | 28 | 0.4217 | 52 | 5.5168 |
+| 4 | off | eager | 0 | 0.0000 | 52 | 10.7246 |
+| 4 | on | eager | 20 | 0.8380 | 52 | 19.4035 |
+| 1 | off | fixed | 52 | 0.7665 | 52 | 28.7746 |
+| 1 | on | fixed | 52 | 0.8684 | 52 | 28.6375 |
+| 4 | off | fixed | 52 | 1.7751 | 52 | 116.7726 |
+| 4 | on | fixed | 52 | 1.9014 | 52 | 91.3454 |
+
+The serial M=4 eager timing pass recorded no operation selection on its
+measured brick. Different sampled actions change the CPU queues. The
+fixed schedule still calls the grammar on all 52 ticks. None of these
+runs supports enabling either option by default.

@@ -92,6 +92,10 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
+- **Sentence throughput experiment** (`d444ecbfb5`). Replace folded independent slots with physical row turnover and per-lane clocks before enabling multi-sentence training. Measure saved tensors, padding normalization, memory and whole-loop recompiles on dependent documents. [CPU measurements](doc/Testing.md#sentence-slots-and-registered-compose-stages-2026-12-14).
+- **Stage policy** (`d444ecbfb5`). The 121-case probe pushed on 60/60 greedy paths but spent all 720 rounds without a stroke. Recover voluntary act and stop and check the compiled full loop before enabling the switch.
+- **Ergodic zero initialization**. An unseeded run of `test_parameter_draw_escapes_zero_symmetry_and_learns_clean_target[False]` had zero initial Pi gradient with exploration enabled. The same check passed in the final suite.
+
 - **Opening learning.** [Voluntary reading](doc/Testing.md#compose-runtime-and-voluntary-reading-2026-12-14) reached look, enqueue, act and done on 60/60 evaluation paths with both settings after 121 and 515 cases. Diagnose the single-push response on multiword cues, delayed recall and form recognition (both 0/8). Echo reached 5/19 once with exploration on.
 - **Accelerator follow-up.** Recheck [round costs and engine boundaries](doc/Testing.md#cpu-round-profile) on ArborStudio. Verify paired saturation, peak memory and device transfers under bf16 Inductor. CPU evidence does not establish MPS parity.
 - **ArborStudio follow-up.** The [Metal recheck](doc/Testing.md#developmental-chooser-and-metal-recheck-2026-12-14) completed the two previously failing lessons in bf16 and AMP-off. Run the complete multi-epoch GPU assessment after the CPU chooser work.
@@ -158,6 +162,8 @@ Standing rules:
 - **0. Full Training Session:** FineWeb long run once Items 1.1–1.0 and 0.5 exit ([DevelopmentHistory](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd)).
 
 ### Done
+
+- **Opt-in independent sentence slots and three compose policies** (`d444ecbfb5`). [CPU receipts and remaining limits](doc/Testing.md#sentence-slots-and-registered-compose-stages-2026-12-14).
 
 - **Compose runtime and progress feedback** (`1332356e49`). [CPU checks and profiles](doc/Testing.md#compose-runtime-and-voluntary-reading-2026-12-14) cover Sigma cache invalidation, marker and variant parity, round tensor reuse, paired field pooling and voluntary reading. Compiled variant gradients passed native fp32 checks.
 
