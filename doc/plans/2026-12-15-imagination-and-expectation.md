@@ -30,33 +30,32 @@ including the conceptual implications available after opening.
 | Network | Responsibility |
 |---|---|
 | Cognition | `cognize()` builds the conceptual field from percepts. Its present implications constitute conceptual expectation. `imagine()` projects relevant concepts through the same graph into sensory space on demand. |
-| Attention ([AttentionNetwork](../../bin/AttentionNetwork.py)) | Choose which operations to run and write its own working memory into proprioception. |
-| Sensory ([LookNetwork](../../bin/LookNetwork.py)) | When `look()` runs, form the entire conceptual request and use it to determine what to examine, where and when. Read the external evidence there. |
-| Motor ([MotorNetwork](../../bin/MotorCortex.py)) | When `act()` runs, determine what to express and where to place the stroke. |
+| Attention ([AttentionNetwork](../../bin/AttentionNetwork.py)) | Choose operations for the next tick and write its own working memory into proprioception. |
+| Sensation ([LookNetwork](../../bin/LookNetwork.py)) | When `look()` runs, form the entire conceptual request and use it to determine what to examine, where and when. Read the external evidence there. |
+| Action ([MotorNetwork](../../bin/MotorCortex.py)) | When `act()` runs, determine what to express and where to place the stroke. |
 
 Keep the [separation of choice, request and stroke](2026-12-10-attention-look-act.md).
-Each has its own hidden layers. Sensory and Motor can read Attention's
-explicit working memory. Neither consumes Attention's hidden vector.
+Each has its own hidden layers. Sensation and Action can read Attention's
+previously committed working memory. Neither consumes Attention's hidden vector.
 Shared inputs and working memory can still carry gradients. Keep the
-request head entirely in Sensory.
+request head entirely in Sensation.
 
 ```text
-              Cognition's committed conceptual field
-                              │
-                       shared encoding
-                ┌─────────────┼─────────────┐
-                ▼             ▼             ▼
-            Attention      Sensory        Motor
-            operations     look()         act()
-            and memory        │             │
-                              ▼             ▼
-    Cognition.imagine() → sensory field   motor canvas
-                              │
-                              ▼
-                     Cognition.cognize()
+             Committed state and pending commands
+          ┌────────────┬────────────┬────────────┐
+          ▼            ▼            ▼            ▼
+      Cognition    Attention    Sensation      Action
+      concepts     commands     percepts       strokes
+      and images   and memory   and receipts   and canvas
+          │            │            │            │
+          └────────────┴────────────┴────────────┘
+                             ▼
+                Commit for the next tick
 ```
 
-The diagram shows information flow. Attention schedules the operations.
+**The target is four-way pipeline parallelism.** Attention prepares the
+next commands while Cognition, Sensation and Action execute previously
+committed commands. All four read the same immutable snapshot.
 The opening observation has its own independent path. A later look can
 use a committed image. No cycle must finish in one tick. Expectation
 requires no fifth network in this design.
@@ -92,7 +91,7 @@ parts. Add a selective conceptual read if pooled summaries lose that
 distinction. A summary that merely reports total activation is insufficient.
 
 Attention chooses an operation. The operation reads its operands from
-committed state. Choosing `look()` leaves the request to Sensory.
+committed state. Choosing `look()` leaves the request to Sensation.
 Keep the search goal distinct from belief about the content. Looking for a cat in a room thought empty is a valid choice.
 Changing the search goal can change the request without inserting a cat
 into the expected field.
@@ -124,10 +123,10 @@ structural operations both run in Cognition.
 
 | Responsibility | Choices | What makes the choice useful |
 |---|---|---|
-| Sensory | `look()`, `blink()`, idle | A relevant detail, missing evidence, distraction or a need to examine afresh |
+| Sensation | `look()`, `blink()`, idle | A relevant detail, missing evidence, distraction or a need to examine afresh |
 | Conceptual | `apply()`, `cognize()`, `extend()`, `intend()`, `imagine()` | An available implication, relation or operand |
 | Structural | `enqueue()`, grammar operations, `dequeue()`, `remember()` | Pending material, tree structure, completeness and capacity |
-| Motor | `act()`, idle, completion | What can be expressed from committed cognition and the remaining canvas |
+| Action | `act()`, idle, completion | What can be expressed from committed cognition and the remaining canvas |
 
 Keep the shared encoder and initially share the concept stage between
 conceptual and structural choices. Recognition, confirmation, surprise
@@ -176,46 +175,57 @@ cognition even if the accumulated means are identical.
 
 ### Lagged cortex operations
 
-**Use a one-tick delay between cortices.** This is an execution schedule.
-The represented object can remain the same present object for many
-operator rounds. Read one committed snapshot, issue independent work,
-then publish results at the boundary.
+Each tick starts with a committed snapshot. Attention can issue one
+command per execution stage per lane, including idle. It sees pending
+commands, occupied buffers, available destinations and outstanding work.
+Its new commands and proprioceptive writes become visible at the next
+tick. The other three networks can start without waiting for Attention.
 
-| Stage | Reads at the start of the tick | Available on the next tick |
+| Network | Reads at the start of the tick | Available on the next tick |
 |---|---|---|
-| Sensory | Shared encoding, external occurrences and sensory history | External reading, coverage, place and pending receipt |
-| Cognitive | Prior sensory field, pending receipt, STM, concepts and delay | Updated concepts and STM, optionally an imagined sensory contribution |
-| Motor | Prior selected concepts, confirmed pushes and cursor | Stroke, canvas and proprioceptive feedback |
+| Cognition | Committed command, sensory field, pending receipt, STM, concepts and delay | Updated concepts and STM, optionally an imagined sensory contribution |
+| Attention | Shared encoding, goals, working memory and stage readiness | Commands for Cognition, Sensation and Action, plus updated working memory |
+| Sensation | Committed command, shared encoding, external occurrences and sensory history | External reading, coverage, place and pending receipt |
+| Action | Committed command, shared encoding, confirmed pushes and cursor | Stroke, canvas and proprioceptive feedback |
 
 A simultaneous look and imagination can contribute to the same sensory
 commit. The look cannot use an image still being computed on that tick.
-A motor stroke cannot claim a simultaneous push. The chooser reads the
-new conceptual field on its next decision. Advance the neural delay once
+A stroke cannot claim a simultaneous push. Attention sees the new
+conceptual field on its next decision. Advance the neural delay once
 per tick. Do not add a second delay to an existing recurrent edge.
 
 ### Example of continuous operation
 
-Assume the next look is independent, a single cognitive action
-prepares each response and the motor is ready.
+Assume three independent looks, one cognitive operation per response
+and a ready motor canvas. Attention can schedule a consumer before its
+input arrives when the operation is already known. The consumer checks
+for the committed input at execution. Letters identify successive items.
 
-| Tick | Sensory | Cognitive | Motor |
-|---|---|---|---|
-| 0 | Look A | Idle | Idle |
-| 1 | Look B | Consume A | Idle |
-| 2 | Look C | Consume B | Express A |
-| 3 | Idle | Consume C | Express B |
-| 4 | Idle | Idle | Express C |
+| Tick | Cognition | Attention issues for next tick | Sensation | Action |
+|---|---|---|---|---|
+| 0 | Idle | Look A | Idle | Idle |
+| 1 | Idle | Consume A, look B | Look A | Idle |
+| 2 | Consume A | Consume B, look C, express A | Look B | Idle |
+| 3 | Consume B | Consume C, express B | Look C | Express A |
+| 4 | Consume C | Express C | Idle | Express B |
+| 5 | Idle | Idle | Idle | Express C |
 
-Three items take five ticks including fill and drain. When the next look
-depends on a conclusion being formed, defer that look until the conclusion
-is committed. Continue unrelated STM or motor work. Device overlap is a
-separate measurement. A single accelerator may serialize the kernels.
+Three items take six ticks including command issue, fill and drain.
+All four networks work on tick 3. If choosing the next look depends on
+a conclusion being formed, Attention must wait until that conclusion
+commits before issuing the look. Unrelated work can continue. Measure
+hardware overlap separately because one accelerator may serialize kernels.
 
 ### Round contract
 
 - The opening look reads the external bank independently of prior
   expectation. Count it once if admitted to the accumulator. Preserve
   the existing open-attention boundary.
+- Reserve destinations per lane. At execution, check that the required
+  operand is present and belongs to the expected episode and item.
+  Hold a blocked command without overwriting it or issuing it twice.
+  Allow independent stages to advance. Credit each outcome once to the
+  decision that issued the command, including across stalls.
 - Enqueue consumes the prior receipt. A simultaneous refill can replace it
   only when released. If no replacement is found, leave it empty. A stalled
   consumer blocks replacement only in that lane. Initially make blink
@@ -358,7 +368,9 @@ exact parent for every comparison.
 
 **Serialize live integration.** Rebase after the changes to salience,
 field reversal, Sigma/Pi, motor read and sentence credit are integrated.
-Extend `pipelinedRounds` behind a separate disabled-by-default switch.
+Use three-way execution with Attention running first as an intermediate
+step. Target four-way execution with registered commands behind a separate
+disabled-by-default extension of `pipelinedRounds`.
 Preserve checkpoint loading, operator indices and bit-identical default
 behavior. Persist address ownership, counts, pending work and any source
 information required to resume an active episode.
@@ -367,7 +379,7 @@ information required to resume an active episode.
    working memory fixed. Force `look()` and vary Attention’s choice head.
    The sensory request must stay identical. Vary the sensory request head
    and check that the same round’s operator scores stay identical.
-   Verify that request loss still trains Sensory.
+   Verify that request loss still trains Sensation.
 2. **Conceptual selection first.** Hold the observation constant and vary
    relevant implications or goals after opening. Show a change in choice
    without rendering the full sensory field. Hold the request constant and
@@ -378,7 +390,10 @@ information required to resume an active episode.
    the menu. Compare a requested detail, an implied detail and an observed
    detail that disagree. Verify no leakage from withheld evidence.
 4. **Registered execution.** Compare a serial reference using the same
-   snapshots with all six stage orders and then concurrent execution.
+   snapshots and registered commands with all 24 orders of the four
+   networks and then concurrent execution. Hold each network’s random
+   draws constant within the comparison. Verify that changing a newly
+   issued command cannot affect execution until the next tick.
    Require output, gradient, delay, receipt and credit parity. Include
    simultaneous look and imagine, enqueue and refill, blink, a stalled
    lane, early done and mid-pipeline resume. A new observation cannot
@@ -386,12 +401,15 @@ information required to resume an active episode.
 5. **Learning and performance.** Compare baseline, conceptual selection,
    optional visualization and accumulation independently. Run unseeded
    opening and naming lessons. Report held-out accuracy, useful rounds,
-   coverage, blink and stop rates and failures. Preserve existing gates.
+   coverage, blink and stop rates and failures. Check whether Attention
+   learns to schedule independent work from readiness signals. Track
+   stalls, duplicate commands and useful work per network. Preserve existing gates.
    Reject speedups obtained by seeing less or stopping prematurely.
 6. **Hardware verification.** Measure fixed schedules at B=4 and B=8 with
-   one warmup and at least four measured bricks. Report inverse calls,
+   one warmup and at least four measured bricks. Compare serial, three-way
+   and four-way throughput, latency and measured overlap. Report inverse calls,
    host reads, graph breaks, recompiles, memory, simultaneous looks and
-   strokes, and throughput. Run eager CPU, fullgraph AOT and CPU Inductor
+   strokes, and ticks with all four networks active. Run eager CPU, fullgraph AOT and CPU Inductor
    first. Antigravity verifies bf16 MPS Inductor on ArborStudio.
 
 ### Required documentation pass
@@ -402,8 +420,8 @@ cite tests for demonstrated behavior.
 
 - [Architecture](../Architecture.md) and [Attention](../Attention.md).
   Show the four networks and their responsibilities. Most reasoning can
-  stay in Cognition. Attention chooses operations, Sensory forms the
-  request and Motor forms the stroke. Explain when a conceptual implication
+  stay in Cognition. Attention chooses operations, Sensation forms the
+  request and Action forms the stroke. Explain when a conceptual implication
   guides a choice without any visualization.
 - [Model loop](../ModelLoop.md). Trace a worked example through the lagged
   pipeline. Show how `imagine()` can expose subsymbolic detail and how
