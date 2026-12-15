@@ -4380,7 +4380,7 @@ and excludes inventory construction, retrieval and projection.
 
 The dense feasibility reductions materialize an N by N by d field even
 for sparse pairs. At 4,096 rows one fp32 temporary alone takes 1 GiB.
-Use a tiled or indexed extremum before scaling that update to wide codes.
+See [placement after indexing](#placement-after-indexing) for the follow-up.
 
 ```sh
 for n in 512 2048 4096; do
@@ -4489,3 +4489,169 @@ and failed the four gates above in 156.49 s. Peak sampled RSS was
 delay suite. The documentation suite passed 126 tests. No skips,
 expected failures or relaxed tolerances. The Stage 2 export checks
 are separate from the branch totals.
+
+## Indexed placement and reciprocal contrast (2026-12-15)
+
+Base `7af940729e`. CPU fp32 with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 PYTHONPATH=bin`.
+One thread for learning, two for placement. Workers were capped at 8 GiB each.
+
+### Placement after indexing
+
+Same [placement fixture](#placement-cost), one fresh process per size.
+Run `.venv/bin/python test/probe_item10_exit.py placement N` with N from the table.
+These are process high-water marks from `ru_maxrss`, including framework startup.
+
+| Rows | Earlier ms | Indexed ms | Rows/s | Earlier MiB | Indexed MiB |
+|---:|---:|---:|---:|---:|---:|
+| 512 | 19.7984 | 2.0680 | 247,580 | 219.0 | 202.0 |
+| 2,048 | 365.2959 | 10.2897 | 199,035 | 444.0 | 217.6 |
+| 4,096 | 1,444.1451 | 33.0610 | 123,892 | 1,296.1 | 268.7 |
+| 8,192 | — | 121.6805 | 67,324 | — | 464.6 |
+
+Sparse CPU steps index both directions once and reuse the edges in every
+feasibility sweep. Disjoint pairs can copy their sole neighbor. Shared
+centroids keep the original matrix reduction order. Dense graphs and graph
+capture use fixed 32-row tiles. The input masks and general adjacency
+still scale quadratically. The measurements cover sparse eager execution.
+The exact fp32 oracle covers disjoint, cyclic, random sparse, dense and
+empty masks in one fullgraph capture. A separate allocation check exercises
+a 512-row chain.
+
+### Learned contrast and voluntary strokes
+
+For a controlled starting point, save a fresh untrained `data/MM_early.xml`
+student and use the same initial weights on the base and the branch.
+The practice and assessment permutations were independent and unseeded.
+
+```sh
+.venv/bin/python bin/probe_word_object.py --paired-rounds 4 "$fresh"
+.venv/bin/python bin/verify_number_naming.py --model data/MM_early.xml \
+  --resume "$fresh" --save "$trained" --rounds 3 --novel
+.venv/bin/python bin/probe_concept_monotonicity.py
+```
+
+In the pixel probe each pair gets four simultaneous presentations without
+answer credit. Small fractional powers made the diffuse full-field Pi
+product nearly the same for every live cue. That product replaced the
+seat's direct evidence. Also, only Order 0 specialized on simultaneous
+pairs. The update now lifts a winner one order at a time through the
+current symbol columns. A bounded gain interpolates from the product to
+the corresponding seat. Positive and contrary Sigma weights stay
+nonnegative. The margin is matched minus unmatched cosine after reload.
+
+| Normalize | Placement | Order 0 | Order 1 | Order 2 |
+|---|---|---:|---:|---:|
+| off | off | +0.535290 | +0.422116 | +0.306962 |
+| off | on | +0.535290 | +0.422116 | +0.306962 |
+| on | off | +0.535290 | +0.390708 | +0.256572 |
+| on | on | +0.535290 | +0.390707 | +0.256572 |
+
+At baseline Order 0 scored 11/11 each way (+0.53528), Order 1 scored
+2/11 and 0/11, Order 2 scored 1/11 and 0/11. Both upper margins rounded
+to zero at six decimals. All four revised cells scored **11/11 in each
+direction at every order**. Placement, candidate weights, both poles and
+gains matched exactly on reload. The monotonicity probe found zero Pi4
+or nonnegative Sigma4 decreases, zero negative coefficients at orders
+0–2, zero field Pi decreases and zero EM violations. The signed Sigma4
+control registered 1,070 decreases in the final run.
+
+In the scalar lesson the student had paired rows but no admitted lexical
+entries. The broad inverse painted competing forms and returned nearly
+constant scalars. A mutual, unique form/scalar preference above the diffuse
+Order-0 background can now supply the existing learned motor selection gain.
+A text cue still needs a push. The scalar decoder requires a joint stroke
+on both native addresses and inverts the scalar chart. An observed empty
+scalar place can participate in pairing. Missing input cannot.
+
+| Three practice rounds | Feeling → word | Word → feeling |
+|---|---:|---:|
+| Initial | 0/11 | 1/11 |
+| Base, trained and reloaded | 1/11 | 0/11 |
+| Intermediate without the empty address, reloaded | 10/11 | 10/11 |
+| Branch, trained | 11/11 | 11/11 |
+| Branch, reloaded | 11/11 | 11/11 |
+| Unseen arbitrary pairs | 0/4 | 0/4 |
+
+A second read of the saved student traced 11 text paths through look,
+enqueue, act and done. All 11 scalar-only cues used act and done directly.
+None of the eight novel cues activated a learned pair. No invented name
+was admitted before or after testing. The broad inverse still guessed
+on unfamiliar inputs. In the intermediate run one such scalar guess
+fell within tolerance. The naming-only student scored age 0.00 before
+and after reload, 0/19 on echo and 1/8 on form recognition. Isolated
+naming does not certify the developmental chart.
+
+Sleep admission is unchanged. `Consolidation.present_ltm` returns zero
+S0/S1 counts before collecting layer parameters if LTM or
+`cs.concept_expectation` is absent, online learning is frozen, reader
+width differs from slot width, or the reader has no trainable parameters.
+Separate layer eligibility there before removing the reader in Stage 4.
+
+### Retention through naming
+
+```sh
+.venv/bin/python bin/pretrain_to_age.py --config data/MM_early.xml --output "$early" --target 1.00 --epochs 5 --review
+.venv/bin/python bin/verify_number_naming.py --model data/MM_early.xml --rounds 3 --novel --review \
+  --resume "$early/age-1.00.ckpt" --save "$reviewed"
+```
+
+The early curriculum passed and reloaded at 0.70, 0.75 and 1.00.
+Recall and form recognition took one epoch each. Echo went from 6/19 to
+18/19 to 19/19. The next chart row, Felix, passed 10/11.
+
+Replacing whole Order-0 rows with scalar pairs preserved naming but
+disrupted older motor inverses. The age-one student lost all 19 echoes.
+Restoring the older weights except for two links per pair recovered
+19/19 in a diagnostic copy. The revised scalar learner updates only a
+unique whole form and its scalar address, leaving unrelated columns and
+the opposite pole intact. Distributed image learning still uses both
+half-budgets. The revised scalar path also passed 11/11 both ways on
+the fresh student before and after reload, 0/4 each way on novel pairs.
+
+With only rotating review during three naming rounds, the age-one
+student retained 19/19 echo but scored 6/8 recall and 7/8 forms. The
+six groups of four had covered only 24 of 32 training cases per lesson.
+A complete rotation after reloading that checkpoint recovered 8/8,
+8/8 and 19/19, with 11/11 both directions, no novel admissions and
+0/4 each way on novel cues after another save and reload. The optional
+`--review` now adds this rotation before scoring. No held-out case
+participates in review.
+
+A fresh run with the full rotation retained 8/8 recall and 19/19 echo
+but scored 7/8 forms. The motor inverse emitted a letter for one whole.
+The union of current and delayed activations double-counted evidence
+on a repeated input. Reducing unsolicited proposals did not fix this.
+Using the existing motor contrast profile to average the overlap in the
+repeat band restored 8/8 forms on that same saved checkpoint. A distinct
+pair of readings still takes the original probabilistic union. The
+checkpoint then scored age 1.00, Felix 10/11, 11/11 each way and 0/4
+each way on novel cues. The original age-one checkpoint also kept
+8/8 forms and 8/8 recall. The early curriculum checkpoint predates the
+motor change.
+
+**Remaining retention failure.** Repeating three naming rounds from the
+age-one checkpoint with the overlap change active during learning gave
+11/11 in both directions before and after reload and 0/4 in each novel
+direction. The chart age fell to **0.00** both before and after reload.
+Independent scoring of the restored student gave 5/8 delayed recall,
+7/8 forms and 19/19 echo. Several missed answers were constituent letters
+of the intended word. The trace showed a push before acting on all 11
+text cues and all 19 echo trials. No novel cue engaged the paired
+pathway or admitted a word. Suppressing constituent activity in a
+diagnostic copy still gave 7/8 forms and lowered echo to 18/19, so that
+intervention was discarded. The verification script checks complete
+naming and equality of pre-save and restored ages. That can pass even
+when the starting age regresses. This branch does not certify age 1.50.
+
+### Branch verification
+
+119 passed in 122.37 s, peak 3,648,944 KiB. One existing warning at
+`test_item11_age100_echo_forms.py:211` converts a gradient-bearing tensor
+to a Python float. A separate CPU `aot_eager` fullgraph check matched
+eager placement exactly for 64 rows, width 16, at densities 0, 1/32 and 1/2.
+
+```sh
+.venv/bin/pytest -q test/{test_code_mereology,test_concept_geometry,test_reciprocal_field,test_item11_age100_echo_forms,test_item11_articulation,test_item11_field_pi,test_item135_symbol_access,test_item10_part2,test_item18_perceptual_scalar,test_item18_scalar,test_item11_opening_credit,test_motor_cortex}.py
+```
+
+The separate CPU documentation check (`pytest -q test/test_doc_links.py`) passed 126 tests in 17.57 s.
