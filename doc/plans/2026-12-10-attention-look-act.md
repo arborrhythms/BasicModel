@@ -16,7 +16,7 @@ Rulings (Alec, 2026-12-10):
 8. **The open look is a `look`.** It is made by calling `look` with the full request, through the same code as every other look, and its result is held in the sensory cortex like theirs. No open field is passed to any network as an input of its own.
 
 9. **These percepts are proprioception, and the graph may make whatever use of them it will.** Proprioception was left out of the model. Attention is the one thing added to the conceptual state from subjective experience.
-10. **`look` and `act` read them.** Both networks are clients of the network's activation.
+10. **`look` and `act` read them.** Both networks are clients of the network's activation. *Amended 2026-12-15: in [four-way execution](2026-12-15-imagination-and-expectation.md#2-the-revised-architecture) they read what Attention committed on the previous tick. The same-round reading below stands in the existing modes.*
 11. **There is no delimiter context, and delimiters return percepts like anything else.** Attention knows nothing of delimiters as such. A look that lands on a delimiter returns its percepts into the sensory buffer and changes the field like any other look, and the model learns delimiters as percepts as it learns any other; that will take longer to train.
 12. **Attention's hidden layer has a width of its own**, `architecture.attentionWidth`.
 

@@ -123,6 +123,9 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   exchanging the subject and object of an action. On perceiving “Alec helps Bea,”
   Shankar can consider “Bea helps Alec.” The first describes the observation; the
   second lets Shankar consider the same action from the other participant's position.
+  The proposed [dreaming experiment](plans/2026-12-15-imagination-and-expectation.md#shankar-and-golden-rule-learning-in-dreams)
+  asks whether replaying an encounter backward helps Shankar discover
+  how the person acted upon can in turn act on the original subject.
 
 **The first comparison: the math corpus (Alec, 2026-11-30).** "creat and
 test the models in conjunction with the math corpus, on the basis of what you
