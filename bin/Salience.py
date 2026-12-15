@@ -443,7 +443,10 @@ def event_band_asked(owner, down, *, intension=None):
         v0 = min(int(down.shape[0]), int(owner._order_caps()[0]) if hasattr(owner, '_order_caps') else int(down.shape[0]),
                  int(cb.W.shape[0]))
         if v0 > 0:
-            w_band = cb.W[:v0, pw:pew].detach().to(down)
+            # Later looks can publish derived codes before backward.
+            # Snapshot only the event band needed by the request gradient.
+            w_band = cb.W[:v0, pw:pew].detach().to(
+                down, copy=torch.is_grad_enabled() and down.requires_grad)
             d0 = down[:v0].clamp_min(0.)
             mass = d0.sum(0, keepdim=True).clamp_min(1.)
             band = band + torch.einsum('vbl,vw->bwl', d0 / mass, w_band)

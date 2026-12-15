@@ -123,7 +123,8 @@ def sleep(
                 truth_assessment = truth_layer.assess(basis=basis)
 
         from Consolidation import Consolidation
-        presented = Consolidation.present_ltm(cs, ltm, batch_size)
+        presented = Consolidation.present_ltm(
+            cs, ltm, batch_size, normalize_candidates=getattr(model, 'normalize_candidates', False))
         cons_stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
         if cs is not None and hasattr(cs, "consolidation"):
             cons = cs.consolidation

@@ -67,6 +67,16 @@ def responses(model, *, pixel=False):
             for w, o in zip(zip(*words), zip(*objects), strict=True)]
 
 
+def candidate_state(owner):
+    """Keep exact evidence for reload, including both poles and Pi powers."""
+    store = owner._concept_allocator.layer(0)
+    layers = (owner.order_zero, *store.orders, *store.field_pi)
+    return tuple(t.detach().cpu().clone() for t in (
+        owner.similarity_codebook.mereology.placement,
+        *(getattr(layer, name, None) for layer in layers
+          for name in ('candidate_weight', 'candidate_against'))) if t is not None)
+
+
 def paired_trial(config, checkpoint, directory, orders, *, norm, place):
     """One cell of the comparison. No cue is graded during practice."""
     tree = ET.parse(config)
@@ -98,14 +108,17 @@ def paired_trial(config, checkpoint, directory, orders, *, norm, place):
                 cue = dict(text=NUMBER_WORDS[n], scene=scene)
                 cases.append(SimpleNamespace(text=cue, answer=None, context=()))
             teach(model, cases, model._optimizer)
-        stats = snapshot(owner, initial)
+        # Saving runs sleep, including the offline learning step.
         save_checkpoint(model, str(saved))
+        stats = snapshot(owner, initial)
+        saved_state = candidate_state(owner)
     finally:
         model.End()
     restored = student(path, saved)
     try:
         return dict(normalize=norm, placement=place, stats=stats,
-                    restored=stats == snapshot(restored._concept_owner(), initial),
+                    restored=all(torch.equal(a, b) for a, b in zip(
+                        saved_state, candidate_state(restored._concept_owner()), strict=True)),
                     pixel=responses(restored, pixel=True))
     finally:
         restored.End()

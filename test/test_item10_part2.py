@@ -88,6 +88,8 @@ def test_sleep_trains_seated_layers(relation):
     from test_item11_joint_candidates import student
     from Sleep import sleep
     model = student()
+    # This case asserts the optional L1 budget after replay.
+    model.normalize_candidates = True
     try:
         owner = model._concept_owner()
         assert owner.mtm.bind_links.forest_order == owner._order_limit

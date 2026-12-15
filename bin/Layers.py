@@ -10840,6 +10840,8 @@ class ConceptStore(Layer):
             if getattr(sigma, 'n_candidates', 0) > 0 and getattr(sigma, 'candidate_weight', None) is not None:
                 entry['candidate_weight'] = sigma.candidate_weight.detach().cpu().clone()
                 entry['candidate_gain'] = sigma.candidate_gain.detach().cpu().clone()
+                if getattr(sigma, 'candidate_against', None) is not None:
+                    entry['candidate_against'] = sigma.candidate_against.detach().cpu().clone()
             orders[int(order)] = entry
         return dict(orders=orders, store={name: getattr(self, name).detach().cpu().clone() for name in self._KEPT})
 
@@ -10871,7 +10873,7 @@ class ConceptStore(Layer):
             if held is None:
                 sigma.clear()
                 continue
-            if set(held) - {'contrary', 'common', 'candidate_weight', 'candidate_gain', 'four_routes'} != {'table', 'value', 'held'}:
+            if set(held) - {'contrary', 'common', 'candidate_weight', 'candidate_gain', 'candidate_against', 'four_routes'} != {'table', 'value', 'held'}:
                 raise ValueError(self.REFUSED)
             if 'four_routes' in held and (held['four_routes'] < 0).any():
                 raise ValueError(self.REFUSED)
@@ -10885,6 +10887,14 @@ class ConceptStore(Layer):
                 gain = held.get('candidate_gain', torch.zeros_like(sigma.candidate_gain))
                 if gain.shape != sigma.candidate_gain.shape:
                     raise ValueError(self.REFUSED)
+                # Older order snapshots have no against lane. Preserve the
+                # value from the ordinary state dict in that case.
+                if 'candidate_against' in held:
+                    against = getattr(sigma, 'candidate_against', None)
+                    value = held['candidate_against']
+                    if against is None or value.shape != against.shape or (value < 0).any():
+                        raise ValueError(self.REFUSED)
+                    cand_updates.append((against, value))
                 cand_updates.extend(((sigma.candidate_weight, held['candidate_weight']), (sigma.candidate_gain, gain)))
             targets += [(sigma.table, held['table']), (sigma.value, held['value']), (sigma.held, held['held'])]
             lists.append((sigma, held))

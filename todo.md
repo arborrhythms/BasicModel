@@ -35,12 +35,15 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
    - **Parallel STM & LTM tree execution in cognition:** Enable concurrent multi-root execution (`concurrent=True` in [RootExecution.py](bin/RootExecution.py)) across working STM roots and recalled LTM subtrees sharing common operands with bit-exact parity against serial execution ([recalled trees spec](doc/plans/2026-12-12-item10-recalled-trees.md)).
    - **STM root migration complete (2026-12-14).** Production and tests use the root array directly. The inverse position index is retired.
 2. **Item 1.1 Curriculum & Mental Age (`0.70 → 2.00`) + Open Gates:**
+   - **December 15 reciprocal naming branch.** [CPU measurements](doc/Testing.md#reciprocal-naming-and-saved-candidate-state-2026-12-15) on `item11-reciprocal-naming` show positive Order-0 margins and exact candidate reloads in all four cells. Upper-order contrast, voluntary answers and age 1.50 remain open.
    - **December 14 CPU checks.** Paired placement, image reconstruction, word storage and sleep replay pass. Both reciprocal naming widths, conditional speech and the intensity alternation case passed the [chooser recheck](doc/Testing.md#developmental-chooser-and-metal-recheck-2026-12-14). Check generalization beyond admitted lexical identities.
    - **Reciprocal naming & word↔pixel/intensity separation:** Investigate why unsaturated `0.5 / nInput` candidate init + equal Euclidean L1-ball budgets + `[0, 1]^d` EM placement still lack consistent matched-vs-unmatched margin at Order 0 (`probe_word_object.py`), and drive reciprocal naming (`age 1.50`) reliably above chance.
    - **Voluntary speech at age 1.00.** Verify the full lesson sequence on `SyntheticMath.py --through 'number names'` and `test_item135_parthood_loop.py` under `learnedLegality=true`.
    - **Piagetian curriculum via `Teacher.py` / `Assessment.py` / `SyntheticMath.py`:** Advance `BasicModel` through `age-chart.json` rungs from `0.70` toward `2.00` (`1.00` echo → `1.50` object naming & 2-word sequences → `1.75` object permanence/2-word sentences → `2.00` noun-verb / property-object / reciprocal naming) using multimodal scenes before scaling to FineWeb.
 
 ### Assigned to Claude (Testing, Verification & Small Targeted Fixes)
+
+- **Review before landing** [the reciprocal naming handoff](doc/plans/handoff/2026-12-15-item11-for-claude.md), including the sleep budget, upper Sigma checkpoint fields and event-band snapshot.
 
 1. **Bounded CPU verification sweeps:** Run default `BASICMODEL_DEVICE=cpu make test` on integrated commits (respecting [Testing](doc/Testing.md) memory caps) and track remaining failure counts against [Testing](doc/Testing.md). (The 5 open clusters from `f91e47f95a` — XOR stopping gate under `collapseEveryOrder=no`, `Salience.above` non-finite gradient, missing sentence programs, 11 `chunk_fixtures` failures, and intension-only look failures — are resolved on `main`; see [Testing](doc/Testing.md#claude-cpu-sweep-root-cause-fixes-2026-12-14).)
 
