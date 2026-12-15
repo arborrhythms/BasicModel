@@ -9500,6 +9500,8 @@ class BasicModel(BaseModel):
         self._prepare_sentence_reference_banks_host(ref_source)
         if owner is not None and getattr(owner, 'basic_percepts', None) is not None:
             owner.basic_percepts._refresh_pi()
+            from FieldReverse import prepare_spellings
+            prepare_spellings(owner.basic_percepts)
         _ltm_store = getattr(self.symbolSpace, 'ltm_store', None)
         if _ltm_store is not None and hasattr(_ltm_store, '_occupied_names'):
             _ltm_store._occupied_names()
