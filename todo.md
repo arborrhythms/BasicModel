@@ -92,8 +92,8 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
-- **Opening chooser.** After [SigmaPi exploration review](doc/Testing.md#sigmapi-exploration-review-and-operator-cost-2026-12-14), both 121-case runs spent all 720 evaluation rounds looking. Recover voluntary enqueue, act and stopping before repeating 515 cases. One word and echo remain at zero.
-- **Compiled compose parity.** Investigate the [CPU Inductor variant gradient difference](doc/Testing.md#operator-timing) of `3.96e-9` and recheck the grouped marker path on ArborStudio.
+- **Opening learning.** [Voluntary reading](doc/Testing.md#compose-runtime-and-voluntary-reading-2026-12-14) reached look, enqueue, act and done on 60/60 evaluation paths with both settings after 121 and 515 cases. Diagnose the single-push response on multiword cues, delayed recall and form recognition (both 0/8). Echo reached 5/19 once with exploration on.
+- **Accelerator follow-up.** Recheck [round costs and engine boundaries](doc/Testing.md#cpu-round-profile) on ArborStudio. Verify paired saturation, peak memory and device transfers under bf16 Inductor. CPU evidence does not establish MPS parity.
 - **ArborStudio follow-up.** The [Metal recheck](doc/Testing.md#developmental-chooser-and-metal-recheck-2026-12-14) completed the two previously failing lessons in bf16 and AMP-off. Run the complete multi-epoch GPU assessment after the CPU chooser work.
 - **Mental age ceiling at `0.70` / voluntary `act()` echo & reciprocal naming open:** Voluntary `act()` emission (`age 1.00`) and word↔intensity reciprocal naming (`age 1.50`) remain below threshold (`probe_word_object.py` Order-0 matched vs. unmatched `0.7745 vs. 0.7774` normalized).
 - **Item 1.0 speed and remaining host reads** — [December 14 CPU checks](doc/Testing.md#2026-12-14--item-10-cpu-batch-and-compiler-checks) on `codex/item10-b8-compiler` from `8fede29ed7`: 65 passed. B=8 bf16 CPU Inductor completed both steady bricks with zero new graphs at 0.113 sent/s. Eager B=4 and B=8 measured 1.048 and 0.633 sent/s. B=8 eager host reads fell from 3,681 to 1,941. Remaining work includes role-mask conversions, eager dispatch and reachability, inverse solver selection, sparse publication and accelerator verification of checkpoint replay, multi-brick reset and the ≥10 sent/s target.
@@ -158,6 +158,8 @@ Standing rules:
 - **0. Full Training Session:** FineWeb long run once Items 1.1–1.0 and 0.5 exit ([DevelopmentHistory](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd)).
 
 ### Done
+
+- **Compose runtime and progress feedback** (`1332356e49`). [CPU checks and profiles](doc/Testing.md#compose-runtime-and-voluntary-reading-2026-12-14) cover Sigma cache invalidation, marker and variant parity, round tensor reuse, paired field pooling and voluntary reading. Compiled variant gradients passed native fp32 checks.
 
 - **SigmaPi exploration and compose dispatch** (`89a39755d5`, `8145aaa05a`). [CPU receipts](doc/Testing.md#sigmapi-exploration-review-and-operator-cost-2026-12-14) cover push-gated credit, certainty updates, selected-rule dispatch, grouped marker stacks and empty Pi route reuse.
 

@@ -3704,3 +3704,207 @@ ergodic learning, articulation, opening credit, operator loop, host reads,
 custom operations, order contracts, motor cortex, symbol access, compose
 operations, deadlines, compose review, markers and the sparse/dense static
 memory cases. No skipped or expected failures.
+
+## Compose runtime and voluntary reading (2026-12-14)
+
+The follow-up rebases the code through `d4540ecdad` onto `58304e1054`.
+That upstream change was documentation only. Measurements below are CPU
+only. No Apple GPU behavior or host-to-device latency is inferred from the
+CPU tensor counts.
+
+### Reading and stopping
+
+The 121 cases comprise 32 delayed, 32 form and 57 echo lessons. Both
+settings used certainty, the same unseeded initial weights, temperature 2,
+and evaluation without parameter noise. The 515-case comparison starts
+again from those weights and inserts the 394 cases from `age_practice`
+before echo. Each run uses `begin_echo_lesson(include_act=True)` and
+`pretrain_to_age.teach`. Evaluation reads 60 curriculum speed sentences,
+then the three held-out rows. Terminal done is in the histogram only.
+
+Changing the pending divisor to 0.05 alone put enqueue ahead of look
+after acquisition. On the first evaluation sentence, the logits were
+8.499 vs 5.781 with exploration off and 9.949 vs 7.744 with it on.
+After the push, look still beat act 3.590 to 3.434 in the off run.
+In the on run, the next stroke left act ahead of done 4.601 to 4.009.
+A single pending weight cannot distinguish those post-push states.
+
+Attention now learns three initially neutral rows of menu preferences
+from unread input, accepted input and a painted stroke. A pending unit
+has its own smooth gain, with unit slope at zero and a larger response
+after repeated updates. All operators remain selectable. Neither the
+grader nor a prescribed action sequence enters inference. During the
+121-case evaluation the first completed stroke put done ahead of act
+8.049 to 2.918 (off) and 8.211 to 3.240 (on). These probes preceded the
+final performance-only changes to field pooling and index reuse.
+
+| Training | Ergodic | Rounds/sent | Failed/sent | Look | Enqueue | Act | Done | One word | Form | Echo |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 121, divisor 0.05 alone | off | 12 | 10 | 660 | 60 | 0 | 60 | 0/8 | 4/8 | 0/19 |
+| 121, divisor 0.05 alone | on | 12 | 0 | 60 | 60 | 600 | 60 | 0/8 | 0/8 | 0/19 |
+| 121, progress inputs | off | 3 | 0 | 60 | 60 | 60 | 60 | 0/8 | 0/8 | 0/19 |
+| 121, progress inputs | on | 3 | 0 | 60 | 60 | 60 | 60 | 0/8 | 0/8 | 0/19 |
+| 515, progress inputs | off | 3 | 0 | 60 | 60 | 60 | 60 | 0/8 | 0/8 | 0/19 |
+| 515, progress inputs | on | 3 | 0 | 60 | 60 | 60 | 60 | 0/8 | 0/8 | 5/19 |
+
+The training traces recorded 49 successful pushes in 74 requests (off)
+and 55 in 86 (on) for the 121 cases. The corresponding 515-case totals
+were 461/492 and 426/474. Both 515-case runs produced exactly one push
+and one stroke per evaluation path. This recovers the requested opening
+sequence. It leaves multiword coverage and cue specificity open. The
+earlier 4/8 form result was lost. The five successful echoes in one
+unseeded run are insufficient to establish an exploration advantage.
+
+### Compose and pooling checks
+
+The eager dispatcher gathers the selected rule columns before masking
+the operands or building reference-choice features. Compatible markers
+share contractions, and duplicate non-marker variants still share one
+invocation. Marker outputs enter the slab by out-of-place index copies.
+The eager index caches are bounded or scoped to a model, bank or menu.
+Compiled functions use graph constants. Replacing or installing a
+top-level module invalidates the external Sigma/Pi stage cache.
+
+On five fresh pairs of compiled full-menu and replay gradient comparisons,
+the largest absolute difference was 1.49e-8 in fp32 and 3.82e-17 in fp64.
+Five further fp32 comparisons with Inductor `max_fusion_size=1` reached
+1.12e-8. All passed the standard dtype-specific `assert_close`. The scale
+is consistent with rounding. Limiting fusion did not remove the difference,
+so attributing it solely to fusion is unwarranted. The exact eager and
+AOT checks remain in place.
+
+Pool products fitting one tile and the 1,048,576-element budget use native
+PyTorch. The measured dev4096 fields used 40 seats, 4 streams, 11 places,
+2 lanes and 1,040 coordinates. Those exceed one tile. Where two adjacent
+orders fit the existing 128-column workspace and their coordinates are
+frozen, one call now processes both. Each order retains its own saturation
+flags. Activity-only backward omits the coordinate gradient and its storage.
+The paired check covers nonuniform saturation and exact fp32 and bf16
+Inductor parity. Single-group tiles accumulate directly.
+
+Two proposed arithmetic shortcuts failed the existing four-epsilon
+comparison in a 60-draw CPU stress check on 547 coordinates.
+
+| Change from the split reference | fp32 failures | bf16 failures |
+|---|---:|---:|
+| Exclusive products only, ordered adds | 28 | 14 |
+| Original product choice, one whole-tile sum | 15 | 2 |
+| Both changes | 31 | 14 |
+
+The retained multi-group path therefore broadcasts a saturation flag per
+group, selects the original derivative, and adds at most four reduced
+vectors in reverse order. The accelerator still computes both product
+forms in mixed tiles. Changing the sum order would also break the exact
+CPU contract.
+
+### CPU round profile
+
+Both snapshots used `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none`, CPU bf16,
+one thread, the same taught cut, `bin/bench_sentence_speed.py --model
+data/BasicModel_dev4096.xml --batch-size 4 --warmup-bricks 1
+--measure-bricks 1`, with separate runs per mode and schedule. The base
+was the rebased branch at `91c6fcf13`. The same benchmark instrumentation
+was applied to both. Throughput and peak RSS are single-run observations
+with concurrent CPU work. The fixed schedule exercises the same scheduling
+policy on CPU. It does not measure Metal transfers or accelerator time.
+
+Measured sentences/s and process peak RSS by mode
+
+| Schedule | Steady | Host census | cProfile | Host reads | Non-CPU reads | Peak MiB (steady / host / profile) | Engine calls/sent |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| eager before | 0.4434 | 0.4444 | 0.3799 | 646 | 0 | 3157.5 / 3158.3 / 2861.5 | 0.5 |
+| eager after | 0.4236 | 0.4217 | 0.3754 | 514 | 0 | 2627.8 / 2983.0 / 2478.5 | 0.5 |
+| fixed before | 0.0938 | 0.0937 | 0.0879 | 1127 | 0 | 3616.0 / 3678.2 / 4622.2 | 0.5 |
+| fixed after | 0.1007 | 0.1010 | 0.0938 | 534 | 0 | 4460.5 / 4349.4 / 3820.2 | 0.5 |
+
+Constructor calls and own seconds
+
+| Schedule | tensor | as_tensor | arange | new_tensor | Total |
+|---|---:|---:|---:|---:|---:|
+| eager before | 392 / 0.00213 | 7,997 / 0.01230 | 5,070 / 0.01937 | 4,535 / 0.06295 | 17,994 / 0.09674 |
+| eager after | 288 / 0.00142 | 432 / 0.00109 | 1,436 / 0.00563 | 351 / 0.06045 | 2,507 / 0.06859 |
+| fixed before | 536 / 0.00414 | 18,261 / 0.02869 | 27,501 / 0.12952 | 4,576 / 0.06230 | 50,874 / 0.22465 |
+| fixed after | 290 / 0.00134 | 1,503 / 0.00540 | 4,514 / 0.01775 | 392 / 0.05713 | 6,699 / 0.08163 |
+
+Recorded calls and cumulative seconds
+
+| Schedule | choose_operation | stage_cs_lang | _seen | Salience.reverse | _pool_field | _pool_field_grad | _pool_activity_grad |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| eager before | 9 / 0.21808 | 12 / 0.46868 | 7 / 0.00168 | 19 / 0.76050 | 90 / 0.12127 | 10 / 0.07841 | 0 / 0 |
+| eager after | 9 / 0.41205 | 11 / 0.22343 | 6 / 0.00000 | 19 / 0.75729 | 54 / 0.13330 | 0 / 0 | 6 / 0.08269 |
+| fixed before | 52 / 1.12835 | 105 / 2.98891 | 53 / 0.01206 | 157 / 5.08928 | 550 / 0.83984 | 10 / 0.08054 | 0 / 0 |
+| fixed after | 52 / 1.23623 | 104 / 2.90074 | 52 / 0.00000 | 157 / 4.96066 | 330 / 0.73351 | 0 / 0 | 6 / 0.05698 |
+
+The CPU run counted zero non-CPU scalar reads. `as_tensor` can be a
+no-op on a tensor and `arange` can run on device. Constructor counts
+are therefore not measured H2D copies. The benchmark keeps the caller
+breakdown in its cProfile JSON. Cumulative times overlap, and cProfile
+can lose events at thread boundaries. In particular, a recorded zero for
+`_seen` is not evidence that looking became free.
+
+The largest fixed-schedule sources were as follows.
+
+| Operation | Before | After |
+|---|---|---|
+| `as_tensor` | Meaning role layout 6,156, layer sums 2,960, full Sigma weights 2,838 | RoundTensors.as_index 314, back_presence 157, recombine_percept 156 |
+| `tensor` | thought_logits 86, index_spellings 53, percept_bank_rows 52 | index_spellings 53, unit_spans_of_bytes 30, spelling inventory 27 |
+| `arange` | STM write 4,909, back_lanes 3,124, STM gather 2,616 | layer sums 220, Generative.observe 210, Memory.decision 208 |
+| `new_tensor` | thought metadata 2,136 + 1,068, thought payload 1,068 | write_referent 54, MeaningCodes.compose 52, compact_rows 46 |
+| `__bool__` | dense Pi classification 550, pool gradient 90 | pool gradient 54 (CPU shortcut) |
+| `tolist` | rule dispatch 52, thought selection 44, extent 42, word spans 32 | same counts |
+| `__int__` | span_table 33, admit 7 | span_table 32, admit 7 |
+
+The eager CPU rule packet does not run during capture or on accelerators.
+The dense Pi fractional check now follows the parameter version and
+field dtype. Role masks reuse immutable templates, each meaning owns its
+clone, and a single journal column no longer starts a compiled while loop.
+The attention stage and salience inverse reuse row and range tensors.
+The remaining thought decision selects a Python action. Word spans and
+reference admission still have host-side consumers.
+
+### Backward boundaries
+
+The benchmark now counts calls at the autograd engine boundary separately
+from Python backward callbacks. Both CPU schedules made **two engine
+submissions per four-sentence brick** before and after. Both originated
+in `GradientProjection._gradients` inside one sentence update. The
+answer and reconstruction share writers, so their gradient vectors must
+remain separate until projection. Disjoint writers already share one
+submission. No additional objective backward could safely be consolidated
+in this trace.
+
+The fixed run recorded 106 calls each to the local backward methods of
+`_LinearCGLS` and `_PropertySupportRead`. They compute derivatives
+inside those engine runs. Neither launches a backward graph. The CPU
+trace therefore does not reproduce 106 engine submissions on MPS.
+Recheck `engine_submissions` on ArborStudio before changing loss ownership.
+
+### Verification and memory
+
+The final CPU run at `1332356e49` passed **126 tests in 72.79 s** across
+ergodic learning, articulation, opening credit, operator loops, host reads,
+custom operations, static memory, order contracts, promotion part 2,
+one backward, motor cortex and symbol access. A supplemental run started
+during development passed **43 tests in 1,092.24 s** across look forecasts,
+nested and relational meanings, age training, reciprocal naming and
+conditional speech. The CPU runner hid MPS availability so tests with
+optional GPU branches ran on CPU. No tests were skipped or marked xfail.
+The monotonicity probe found zero decreases for Pi4 and nonnegative Sigma4,
+zero negative coefficients in the three conceptual orders and zero EM
+violations. The separate signed default Sigma4 comparison had 1,004 decreases.
+
+A second fixed-schedule run, still with other jobs active, measured
+0.0975 to 0.1107 sent/s and a peak RSS of 3,979.1 to 5,061.3 MiB.
+To check retention directly, a further run counted live saved tensor
+storages by data pointer using `saved_tensors_hooks` across both bricks.
+The peak fell from 2,677,610,373 to 2,672,254,573 bytes. Both released
+all tracked storages before exit. Process peak RSS under those hooks was
+5,313,200,128 and 5,299,142,656 bytes respectively. The saved tensor
+measure includes shared storages once and excludes untracked workspaces.
+
+With the training and test jobs finished, a final sequential fixed-schedule
+rerun without hooks gave **0.12019 to 0.12025 sent/s** and **5,061.5 to
+5,049.2 MiB** peak RSS. This isolated pair shows no peak regression.
+The spread across runs is much larger than the isolated difference.
+Constructor and dispatch counts decreased, while the timings do not
+establish an end-to-end CPU speedup.
