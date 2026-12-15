@@ -511,9 +511,13 @@ def main():
     ap.add_argument("--calibrate-only", action="store_true")
     ap.add_argument(
         "--mode",
-        choices=("all", "steady", "cprofile", "host_reads", "torch_profiler", "graph_breaks"),
+        choices=("all", "rounds", "steady", "cprofile", "host_reads", "torch_profiler", "graph_breaks"),
         default="all",
     )
+    ap.add_argument("--echo-menu", action="store_true",
+                    help="Open the echo lesson operators, including voluntary act.")
+    ap.add_argument("--project-on-demand", action="store_true",
+                    help="Enable synchronous projection dispatch for the fixed schedule.")
     ap.add_argument("--fixed-schedule", action="store_true",
                     help="Exercise the accelerator round schedule on CPU, including masked rounds.")
     ap.add_argument("--isolate-profiles", action="store_true")
@@ -564,6 +568,11 @@ def main():
     if args.sentences_per_brick:
         model.sentences_per_brick = args.sentences_per_brick
     model._fixed_round_schedule = args.fixed_schedule
+    if args.echo_menu:
+        from Assessment import begin_echo_lesson
+        begin_echo_lesson(model)
+    if args.project_on_demand:
+        model.project_on_demand = True
     _raw_bs = args.batch_size if args.batch_size is not None else model.cfg["architecture"]["training"]["batchSize"]
     if args.batch_size is not None:
         batch_size = int(args.batch_size)
@@ -655,7 +664,13 @@ def main():
 
         _sync(device)
         t0 = time.perf_counter()
-        if current_profiler_mode == "cprofile":
+        round_profile = None
+        if current_profiler_mode == "rounds":
+            from RoundProfile import measure
+            barrier = None if device.type == "cpu" else functools.partial(_sync, device)
+            res, round_profile = measure(invoke, synchronize=barrier)
+            _sync(device)
+        elif current_profiler_mode == "cprofile":
             brick_prof = cProfile.Profile()
             # cProfile can lose events across autograd worker threads.
             # Count submissions at the Python boundary, independently of
@@ -713,6 +728,8 @@ def main():
             "sentences_per_brick": model.sentences_per_brick,
             "completed_per_lane": None if not completed else [int(c) for c in completed],
             "peak_rss_bytes": mem["rss_bytes"] * (1 if sys.platform == 'darwin' else 1024),
+            "project_on_demand": model.project_on_demand,
+            "echo_menu": args.echo_menu,
             "rounds_per_sentence": None if not active_rounds else sum(int(r.sum()) for r in active_rounds) / max(1, sentences),
             "brick": idx,
             "phase": phase_tag,
@@ -724,6 +741,8 @@ def main():
             "primary_costs": costs,
             "memory": mem,
         }
+        if round_profile is not None:
+            rec["round_profile"] = round_profile
         brick_records.append(rec)
         print(f"[brick {idx} ({phase_tag})] sentences={sentences} seconds={elapsed:.3f}s ({rec['sentences_per_second']:.3f} sent/s) graphs={new_graphs} compile={compile_s:.2f}s costs={costs}", flush=True)
 
@@ -756,7 +775,7 @@ def main():
                            max_batches=args.warmup_bricks * brick_multiplier)
             _clear_device_cache(device)
 
-        if args.mode in ("cprofile", "host_reads", "torch_profiler"):
+        if args.mode in ("rounds", "cprofile", "host_reads", "torch_profiler"):
             phase_tag = args.mode
             if brick_multiplier > 1 and args.mode in ("cprofile", "host_reads"):
                 start_idx = len(brick_records)
@@ -850,6 +869,9 @@ def main():
     steady_secs = sum(r["seconds"] for r in steady_records)
     steady_throughput_lines = [entry["line"] for entry in throughput_lines if entry["phase"] == "steady"]
 
+    schedule_flags = [flag for flag, enabled in (
+        ("--fixed-schedule", args.fixed_schedule), ("--project-on-demand", args.project_on_demand),
+        ("--echo-menu", args.echo_menu)) if enabled]
     if args.mode == "all" and args.isolate_profiles:
         # Release parent MPS allocations before spawning isolated child subprocesses.
         del model, optimizer
@@ -870,8 +892,7 @@ def main():
             ]
             if args.sentences_per_brick:
                 cmd.extend(["--sentences-per-brick", str(args.sentences_per_brick)])
-            if args.fixed_schedule:
-                cmd.append("--fixed-schedule")
+            cmd.extend(schedule_flags)
             proc = subprocess.run(cmd, env=dict(os.environ))
             if proc.returncode != 0:
                 raise RuntimeError(f"isolated {m} subprocess failed with exit code {proc.returncode}")
@@ -902,7 +923,7 @@ def main():
                 "--cut-cache", str(args.cut_cache),
                 "--seed", str(args.seed),
                 *(["--sentences-per-brick", str(args.sentences_per_brick)] if args.sentences_per_brick else []),
-                *(["--fixed-schedule"] if args.fixed_schedule else []),
+                *schedule_flags,
                 "--mode", "graph_breaks",
                 "--output", str(args.output / "_gb_tmp"),
             ],

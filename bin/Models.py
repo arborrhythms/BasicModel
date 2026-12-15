@@ -18174,6 +18174,7 @@ class BasicModel(BaseModel):
         from Spaces import resolve_lexer as _resolve_lexer
         self.lexer = _resolve_lexer()
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
+        self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         self.ergodic = TheXMLConfig.get("architecture.ergodic")
         self.processSymbols = TheXMLConfig.get("architecture.processSymbols")
         self.certainty = TheXMLConfig.get("architecture.training.certainty")
