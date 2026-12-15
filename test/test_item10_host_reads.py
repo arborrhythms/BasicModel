@@ -184,3 +184,127 @@ def test_first_pi_topology_publishes_without_device_reads():
     published._row_member_keys = []
     assert [published.row_members(r) for r in range(len(rows))] == [list(dict.fromkeys(k)) for k in rows]
     assert published.rows_reading('a') == appended.rows_reading('a') == [0, 2]
+
+
+def _dispatched(fn):
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    class Count(TorchDispatchMode):
+        total = 0
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            self.total += 1
+            return func(*args, **(kwargs or {}))
+
+    with Count() as count:
+        value = fn()
+    return value, count.total
+
+
+def test_reachability_covers_long_paths_shared_children_and_cycles():
+    from TemporaryPools import BindSymbolLinks
+    for n in (1, 2, 3, 5, 8, 9, 33, 128):
+        chain = torch.full((1, n, 2), -1)
+        chain[0, :-1, 0] = torch.arange(1, n)
+        # Any graph, cycles and shared children included, beside the longest path.
+        children = torch.cat((chain, torch.randint(-1, n, (3, n, 2))))
+        starts = torch.rand(4, n) < .2
+        starts[0] = torch.arange(n) == 0
+        expected = []
+        for links, start in zip(children.tolist(), starts.tolist(), strict=True):
+            seen, todo = set(), [i for i, live in enumerate(start) if live]
+            while todo:
+                node = todo.pop()
+                if node not in seen:
+                    seen.add(node)
+                    todo.extend(c for c in links[node] if c >= 0)
+            expected.append([i in seen for i in range(n)])
+        reach, reads = _run_host_read_census(lambda: BindSymbolLinks.reachable(children, starts))
+        assert reach.tolist() == expected
+        assert reads['total'] == 0, reads
+
+
+def test_reachability_work_grows_with_the_logarithm_of_the_bank():
+    from TemporaryPools import BindSymbolLinks
+    counts = {}
+    for n in (32, 64, 128):
+        children, starts = torch.full((2, n, 2), -1), torch.ones(2, n, dtype=torch.bool)
+        counts[n] = _dispatched(lambda: BindSymbolLinks.reachable(children, starts))[1]
+    assert counts[128] - counts[64] == counts[64] - counts[32] < 10, counts
+
+
+def test_sparse_admission_reads_one_packet_per_row():
+    from Layers import SparsePositiveSVDLayer
+    layer = SparsePositiveSVDLayer(9, 2, max_k=2, tied_headroom=2)
+    placed = {}
+    for inp, weight, seat, rows in ((4, 1., (0, 0), 1), (7, 2., (0, 1), 1), (4, 3., (0, 0), 1),
+                                    (1, 4., (2, 0), 1), (8, 5., (2, 1), 2), (1, 6., (2, 0), 2)):
+        got, reads = _run_host_read_census(lambda: layer.admit(0, inp, weight))
+        assert got == seat and reads['total'] == rows, (inp, got, reads)
+        placed[seat] = (inp, weight)
+    for seat, (inp, weight) in placed.items():
+        assert layer.mask[seat] and layer.indices[seat] == inp and layer.raw_values[seat] == weight
+    assert layer.tied_next.tolist() == [2, -1, -1, -1] and layer.active_out == 3
+
+
+def test_columns_in_use_share_one_read():
+    from Spaces import _columns_in_use
+    pair, single = torch.zeros(5, 4, 2), torch.zeros(3, 2)
+    pair[2, 1, 1] = -1.
+    pair[0, 3, 0] = .5
+    single[1, 0] = 1.
+    used, reads = _run_host_read_census(lambda: _columns_in_use(dict(pair=pair, single=single, none=None)))
+    assert used == dict(pair={1, 3}, single={0}, none=set())
+    assert reads['total'] == 1, reads
+
+
+def test_batch_report_reads_each_cost_once():
+    import Models
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    owner = SimpleNamespace(_what_report_state=lambda: report)
+    report = dict(families={}, batches=0, sentences=0, seconds=0.)
+    kinds = [SimpleNamespace(relation=SimpleNamespace(value=v)) for v in ('what', 'what', 'where')]
+    answer, recon = torch.rand(()), torch.rand(())
+    with patch.object(Models, 'question_batch', lambda q: q):
+        _, reads = _run_host_read_census(
+            lambda: Models.BasicModel._record_what_batch(owner, kinds, answer, recon))
+    assert reads['total'] == 2, reads
+    assert report['families']['what'] == dict(batches=2, answer_cost_sum=2 * float(answer),
+                                              reconstruction_cost_sum=2 * float(recon))
+    assert report['families']['where']['batches'] == 1
+
+
+def test_unchanged_live_bank_is_not_assembled_again(monkeypatch):
+    import weakref
+    import LookNetwork
+    from types import SimpleNamespace
+
+    class Book:
+        W = torch.rand(6, 8)
+        mereology = SimpleNamespace(meaning_pairs=3, percept_event_width=2, placement=torch.rand(6, 3))
+
+    book, bank, built = Book(), LookNetwork._CodebookBank(), []
+    bank.rows, bank._codebook_ref, bank._inv_norm_cache = 6, weakref.ref(book), None
+    live_codes = LookNetwork.live_codes
+    monkeypatch.setattr(LookNetwork, 'live_codes', lambda *a: built.append(1) or live_codes(*a))
+    read = lambda: bank._codebook_weights_and_inv_norm(torch.device('cpu'), torch.float32)
+    first = read()
+    again = read()
+    assert len(built) == 1 and all(a is b for a, b in zip(first, again, strict=True))
+    book.mereology.placement.add_(1.)
+    moved, norm = read()
+    assert len(built) == 2
+    torch.testing.assert_close(moved, live_codes(book, 6), rtol=0, atol=0)
+    torch.testing.assert_close(norm, moved.norm(dim=-1).reciprocal(), rtol=0, atol=0)
+
+
+def test_symbol_match_reads_each_streams_own_keys():
+    from Expectation import match_symbols
+    for banks in (1, 3):
+        keys = torch.rand(banks, 20, 6)
+        want = torch.stack([torch.randperm(20)[:4] for _ in range(3)])
+        values = keys.expand(3, -1, -1).gather(1, want[..., None].expand(-1, -1, 6))
+        index, matched = match_symbols(keys, values)
+        assert torch.equal(index, want) and matched.all()
+        assert not match_symbols(keys, values + 1.)[1].any()

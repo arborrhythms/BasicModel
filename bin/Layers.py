@@ -1372,21 +1372,19 @@ class SparsePositiveSVDLayer(Layer):
         inp = int(inp)
         val = max(0.0, float(weight))
         while True:
-            row_mask = self.mask[cur]
-            row_idx = self.indices[cur]
-            existing = (row_mask & (row_idx == inp)).nonzero(as_tuple=False).flatten()
-            if len(existing):
-                slot = int(existing[0])
+            # One packet holds the row's inputs (-1: free) and its extension.
+            *held, nxt = torch.cat((torch.where(self.mask[cur], self.indices[cur], -1),
+                                    self.tied_next[cur].reshape(1))).tolist()
+            if inp in held:
+                slot = held.index(inp)
                 self.raw_values.data[cur, slot] = val
                 return cur, slot
-            free = (~row_mask).nonzero(as_tuple=False).flatten()
-            if len(free):
-                slot = int(free[0])
+            if -1 in held:
+                slot = held.index(-1)
                 self.indices[cur, slot] = inp
                 self.mask[cur, slot] = True
                 self.raw_values.data[cur, slot] = val
                 return cur, slot
-            nxt = int(self.tied_next[cur])
             if nxt >= 0:
                 cur = nxt
                 continue

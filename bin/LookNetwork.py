@@ -184,7 +184,6 @@ class _CodebookBank:
         cb = self._codebook_ref() if self._codebook_ref is not None else None
         if cb is None or getattr(cb, 'W', None) is None:
             raise RuntimeError(f'{type(self).__name__} geometry mode requires an active codebook')
-        raw_W = live_codes(cb, self.rows)
         geometry = getattr(cb, 'mereology', None)
         if not torch.compiler.is_compiling():
             key = (cb.W.data_ptr(), getattr(cb.W, '_version', None),
@@ -194,6 +193,8 @@ class _CodebookBank:
             cached = self._inv_norm_cache
             if cached is not None and cached[0] == key:
                 return cached[1], cached[2]
+        # A live bank is assembled by copy: only a changed one is worth it.
+        raw_W = live_codes(cb, self.rows)
         if self._geometry is not None:
             raw_W = raw_W.index_select(0, self._geometry.rows)
         # Keep large banks native. The mixed-precision centroid casts only the

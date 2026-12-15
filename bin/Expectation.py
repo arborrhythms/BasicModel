@@ -581,8 +581,9 @@ def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=Non
         near_dist = sel_dist
 
     D = keys.shape[-1]
-    chosen = keys.expand(near.shape[0], -1, -1).gather(
-        1, near.flatten(1)[..., None].expand(-1, -1, D)).reshape(*near.shape, D)
+    # Copy whole keys by address: a gather would index every coordinate.
+    rows = near if keys.shape[0] == 1 else near + torch.arange(len(near), device=near.device)[:, None, None] * K
+    chosen = keys.flatten(0, 1).index_select(0, rows.flatten()).reshape(*near.shape, D)
     direct = (values[..., None, :] - chosen).square().sum(-1).sqrt()
     direct = torch.where(torch.isinf(near_dist), torch.inf, direct)
     distance, position = direct.min(-1)

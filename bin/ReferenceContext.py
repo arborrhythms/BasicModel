@@ -181,6 +181,9 @@ def composition_orders(orders, denotations, binary_rules, unary_rules, *, refere
                   OrderReference(ids[:, 1:], timelines[:, 1:]))
     binary = []
     pair_orders = menu_orders(binary_rules, (orders[:, :-1], orders[:, 1:]), binary_ids)
+    if references is not None:
+        newest = ((orders >= 0).sum(-1)-1).clamp_min(0)
+        mention = orders.gather(1, newest[:, None])
     for variant, index in enumerate(binary_ops):
         value = pair_orders[index]
         if references is not None and getattr(binary_rules[index], 'method_name', None) == 'bind':
@@ -188,26 +191,28 @@ def composition_orders(orders, denotations, binary_rules, unary_rules, *, refere
             # named node of the tree: STMChunks.bind_menu).
             chunk = references['binary_choices'][:, :, variant, 1]
             bound = references['binary_requested_orders'][:, :, variant, 1]
-            live = orders >= 0
-            newest = (live.sum(-1)-1).clamp_min(0)
-            mention = orders.gather(1, newest[:, None]).expand_as(chunk)
             value = torch.where(chunk >= 0, bound, mention)
         binary.append(value)
     unary = []
     single_orders = menu_orders(unary_rules, (orders,))
+    interpreted = () if references is None else tuple(
+        variant for variant, index in enumerate(unary_ops) if unary_rules[index].method_name == 'interpret')
+    if interpreted:
+        # One read of the bank serves every variant that interprets.
+        identity = references['unary_refs'][..., 0].index_select(2, torch.tensor(interpreted, device=orders.device))
+        native = torch.full_like(identity, -1)
+        if bank.denoted_orders is not None and bank.ids.shape[1]:
+            native = torch.where(bank.ids[:, None, None] == identity[..., None],
+                                 bank.denoted_orders[:, None, None], -1).amax(-1)
+        if bank.types is not None:
+            native = torch.maximum(native, torch.where(
+                bank.types.identities[:, None, None] == identity[..., None, None],
+                bank.types.orders[:, None, None], -1).flatten(3).amax(-1))
+        native = dict(zip(interpreted, native.unbind(-1), strict=True))
     for variant, index in enumerate(unary_ops):
         value = single_orders[index]
-        if references is not None and unary_rules[index].method_name == 'interpret':
-            identity = references['unary_refs'][:, :, variant, 0]
-            native = torch.full_like(value, -1)
-            if bank.denoted_orders is not None and bank.ids.shape[1]:
-                native = torch.where(bank.ids[:, None] == identity[..., None],
-                                     bank.denoted_orders[:, None], -1).amax(-1)
-            if bank.types is not None:
-                native = torch.maximum(native, torch.where(
-                    bank.types.identities[:, None] == identity[..., None, None],
-                    bank.types.orders[:, None], -1).flatten(2).amax(-1))
-            value = torch.where(native >= 0, native, value)
+        if variant in interpreted:
+            value = torch.where(native[variant] >= 0, native[variant], value)
         unary.append(value)
     return torch.cat((
         torch.stack(binary, -1).flatten(1) if binary else orders.new_empty(B, 0),

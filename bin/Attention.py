@@ -621,8 +621,8 @@ class PrimedSymbolReader(nn.Module):
         space_id = torch.where(live,space_of.to(dev)[sel],-1)
         where_sel = torch.where(live[:,None],where_all[torch.arange(B, device=dev), sel],0.)
         if work is not None:
-            for row,meter in enumerate(work):
-                if bool(live[row]):meter.require('space-read')
+            for meter,read in zip(work,live.tolist(),strict=True):
+                if read:meter.require('space-read')
         return {
             "space_id": space_id,
             "where": where_sel,

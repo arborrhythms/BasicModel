@@ -1932,7 +1932,7 @@ class ReferenceClose(nn.Module):
         The journal's compact handle map identifies those admissions exactly.
         """
         from Memory import STMChunks as chunks
-        from PrependedSymbols import chunk_token
+        from PrependedSymbols import token_from_references
         owner, pool = self.components.owner, self.components.owner.mtm
         mapping = {}
         for item in plan['items']:
@@ -1950,12 +1950,14 @@ class ReferenceClose(nn.Module):
             if token is not None:
                 mapping[int(record['ids'][record['handle']-1])] = token
         result = [value.clone() for value in state]
-        for index, identity in enumerate(state[chunks.IDENTITY][stream].tolist()):
+        # Read every seat's references, identity and timeline in one packet.
+        seats = torch.cat((state[chunks.REFS][stream].flatten(1), state[chunks.IDENTITY][stream][:, None],
+                           state[chunks.TIMELINE][stream][:, None]), 1).tolist()
+        for index, (first_kind, first, second_kind, second, identity, timeline) in enumerate(seats):
             if identity < 0:
                 continue
-            refs = state[chunks.REFS][stream,index]
-            token = (chunk_token(pool,self.store,state,stream,index)
-                     if bool((refs[:,0] == chunks.OCCURRENCE).any()) or int(refs[1,0]) == chunks.IDENTITY_REF
+            token = (token_from_references(pool, self.store, first_kind, first, second_kind, second, identity)
+                     if chunks.OCCURRENCE in (first_kind, second_kind) or second_kind == chunks.IDENTITY_REF
                      else mapping.get(identity,pool.token_of(identity)))
             if token is None or pool.entries[token].refinement.get('member_kind', 'reference') in ('state', 'event', 'percept'):
                 result[chunks.IDENTITY][stream,index] = -1
@@ -1965,11 +1967,10 @@ class ReferenceClose(nn.Module):
             assigned = entry.symbol if entry.symbol is not None else entry.transient
             result[chunks.IDENTITY][stream,index] = assigned
             refs = result[chunks.REFS][stream,index]
-            if int(refs[0,0]) == chunks.IDENTITY_REF and int(refs[0,1]) == identity:
+            if first_kind == chunks.IDENTITY_REF and first == identity:
                 refs[0] = refs.new_tensor((chunks.SYMBOL if entry.symbol is not None else chunks.IDENTITY_REF, assigned))
             refs[1] = refs.new_tensor((chunks.IDENTITY_REF if entry.order is not None else chunks.OCCURRENCE,
                                       token[-1]))
-            timeline = int(state[chunks.TIMELINE][stream,index])
             if timeline >= len(entry.timelines):
                 # Conceiving a branch does not publish it. A node of the tree
                 # keeps its written question, never this trial-only identity.

@@ -202,9 +202,9 @@ def tree_types(state):
 
 
 @torch.compiler.nested_compile_region
-def _propagate(known, choices, left_at, right_at, right_scale, width, steps):
+def _propagate(known, choices, left_at, right_at, width, steps):
     for _ in range(steps):
-        index = known.gather(1, left_at) * width + known.gather(1, right_at) * right_scale
+        index = torch.add(known.gather(1, right_at), known.gather(1, left_at), alpha=width)
         known = choices.gather(2, index.unsqueeze(-1)).squeeze(-1)
     return known
 
@@ -256,16 +256,16 @@ def _resolve_tree_types(state):
     # Column zero is a missing second operand only for unary rules.
     ready = column(valid) & (a > 0) & ((b > 0) | column(unary))
     choices = torch.where(ready & projected(choices, ends), choices, column(known))
-    choices = choices.flatten(2)
+    # A unary rule answers the same whatever its absent operand reads.
+    choices = torch.where(column(unary), choices[..., :1], choices).flatten(2)
     # Acyclic paths contain at most N-1 edges. Cycles cannot start.
-    right_scale = (~unary).long()
     # Reuse a small compiled region instead of generating a different
     # kernel for each node. Rounding up is exact at the fixed point.
     if torch.compiler.is_compiling():
         for _ in range((N + 6) // 8):
-            known = _propagate(known, choices, left_at, right_at, right_scale, width, 8)
+            known = _propagate(known, choices, left_at, right_at, width, 8)
     else:
-        known = _propagate(known, choices, left_at, right_at, right_scale, width, N - 1)
+        known = _propagate(known, choices, left_at, right_at, width, N - 1)
     return torch.where(known > 0, (known - 1) % limit, -1), torch.where(
         known > limit, 2, torch.where(known > 0, 1, 0))
 

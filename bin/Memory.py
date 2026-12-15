@@ -914,8 +914,10 @@ class STMChunks:
     @staticmethod
     def released(state, mask):
         """A parent or another root can still hold any of the selected nodes."""
+        from TemporaryPools import BindSymbolLinks
         starts = STMChunks.root_mask(state) & ~mask
-        return STMChunks.under(state, mask) & ~STMChunks.under(state, starts)
+        closure = BindSymbolLinks.closure(state[STMChunks.CHILDREN])
+        return BindSymbolLinks.below(closure, mask) & ~BindSymbolLinks.below(closure, starts)
 
     @staticmethod
     def clear(state, mask):

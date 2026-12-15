@@ -11743,15 +11743,15 @@ class BasicModel(BaseModel):
             report["sentences"] += int(sentences)
         if seconds:
             report["seconds"] += float(seconds)
+        # Every question of the batch shares the two costs. Read each once.
+        answer, recon = (float(cost.detach()) if torch.is_tensor(cost) else 0. for cost in (answer_cost, recon_cost))
         for question in question_batch(questions):
             fam = report["families"].setdefault(question.relation.value, {
                 "batches": 0, "answer_cost_sum": 0.0,
                 "reconstruction_cost_sum": 0.0})
             fam["batches"] += 1
-            if torch.is_tensor(answer_cost):
-                fam["answer_cost_sum"] += float(answer_cost.detach())
-            if torch.is_tensor(recon_cost):
-                fam["reconstruction_cost_sum"] += float(recon_cost.detach())
+            fam["answer_cost_sum"] += answer
+            fam["reconstruction_cost_sum"] += recon
 
     def _record_thinking(self, result):
         report = self._what_report_state()
