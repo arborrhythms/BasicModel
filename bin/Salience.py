@@ -385,6 +385,55 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=F
     return lanes.clamp(0., 1.)
 
 
+def imagine(owner, requests, *, previous=None, present_only=None, charted=True, transpose=False, geometry=None):
+    """One upper descent for independent queries with a common reading axis.
+
+    Concatenate streams, never occurrences. A motor query may exclude
+    delay while a simultaneous percept query uses its own prior field.
+    """
+    if not requests:
+        return ()
+    count = len(requests)
+    if previous is None:
+        previous = (None,) * count
+    if present_only is None:
+        present_only = (False,) * count
+    field = requests[0] if count == 1 else torch.cat(requests, dim=1)
+    delay = None
+    if getattr(owner, 'percept_delay', False) or any(v is not None for v in previous):
+        pieces = []
+        for x, prev, now in zip(requests, previous, present_only, strict=True):
+            if now and getattr(owner, 'percept_delay', False):
+                prev = x.new_zeros(*x.shape[:2], 2)
+            pieces.append(prev)
+        if any(v is not None for v in pieces):
+            if count == 1:
+                delay = pieces[0]
+            else:
+                n, batch = requests[0].shape[:2]
+                default = None
+                if any(v is None for v in pieces):
+                    default = owner.delayed_concepts(index_range(n, device=field.device), batch, field.device)
+                    if default is None:
+                        default = field.new_zeros(n, batch, 2)
+                delay = torch.cat([v if v is not None else default for v in pieces], dim=1)
+    if geometry is not None:
+        field = geometry.take(field)
+    down = above(owner, field, charted=charted, previous=delay, queries=count,
+                 transpose=transpose, geometry=geometry)
+    if geometry is not None:
+        down = geometry.expand_rows(down, owner.nVectors)
+    return down.chunk(count, dim=1)
+
+
+def visualize(owner, down, rows, *, present_only=False, signed=False, gate=False):
+    """Finish an already descended field at the requested physical rows."""
+    known = past(owner, down[..., 0], present_only=present_only)
+    if signed:
+        return rows_asked(owner.order_zero, rows, down, charted=True, known=known)
+    return rows_asked_lanes(owner.order_zero, rows, down, charted=True, known=known, gate=gate)
+
+
 def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, present_only=False, gate=False):
     """Two-lane way back from concepts to unsigned ``(sought, avoided)`` per basic percept row."""
     if present_only and getattr(owner, 'percept_delay', False):
@@ -561,7 +610,7 @@ def event_band_asked(owner, down, *, intension=None):
     return band
 
 
-def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None):
+def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None, *, gate=True):
     """Return ``(row_lanes [R, B, 2], down_concepts [V, B, 2])`` without collapsing lanes."""
     geometry = getattr(owner, '_look_geometry', None)
     if geometry is not None and geometry.rows.device == request.device:
@@ -574,7 +623,7 @@ def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None):
         sigma = owner.order_zero
         down_zero = bounded_atanh(down, EPS_LOG) if sigma.nonlinear else down
         zero = geometry.expand_rows(down_zero, sigma.nOutput)
-        row_lanes = rows_asked_lanes(sigma, rows, zero, gate=True, known=past(owner, zero[..., 0]))[:, :, 0, :]
+        row_lanes = rows_asked_lanes(sigma, rows, zero, gate=gate, known=past(owner, zero[..., 0]))[:, :, 0, :]
         full_down = geometry.expand_rows(down[:, :, 0, :], owner.nVectors)
         return row_lanes, full_down
     req = request
@@ -583,7 +632,7 @@ def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None):
         req = req + torch.stack((both, both), -1)
     concepts = _at_concepts(owner, req)
     down = above(owner, concepts, charted=True, previous=previous)
-    row_lanes = rows_asked_lanes(owner.order_zero, rows, down, charted=True, gate=True,
+    row_lanes = rows_asked_lanes(owner.order_zero, rows, down, charted=True, gate=gate,
                                  known=past(owner, down[..., 0]))[:, :, 0, :]
     return row_lanes, down[:, :, 0, :]
 
@@ -593,7 +642,7 @@ def asked_rows_lanes(owner, rows, request, field=None, previous=None):
     return _asked_concepts_and_rows(owner, rows, request, field, previous)[0]
 
 
-def salience(owner, bank, request, *, field=None, previous=None, intension=None, activity=None):
+def salience(owner, bank, request, *, field=None, previous=None, intension=None, activity=None, modality=False, projected=None):
     """The salience map of ``request`` ``[V, B, 2]`` (and optional conceptual
     ``intension`` ``[B, concept_dim, 2]``) inverted through cognition over every
     occurrence of ``bank``, illuminating ``.what``, ``.where``, ``.when``, and
@@ -601,13 +650,21 @@ def salience(owner, bank, request, *, field=None, previous=None, intension=None,
     rows = getattr(bank, 'row_ids', None)
     if rows is None:
         rows = bank.rows
-    row_lanes, down = _asked_concepts_and_rows(owner, rows, request, field, previous)
+    if projected is None:
+        row_lanes, down = _asked_concepts_and_rows(
+            owner, rows, request, None if modality else field, previous, gate=not modality)
+    else:
+        row_lanes, down = projected
     read = rows_read(owner.basic_percepts, bank).to(row_lanes)
+    if modality:
+        # Address the stamp without scaling it by observation strength.
+        row_lanes = row_lanes.clamp(0, 1)
+        read = (read > 0).to(row_lanes)
     occ_lanes = (row_lanes[:, :, None, :] * read[..., None]).clamp_min(0.)
     occ_state = (occ_lanes.amax(0) if occ_lanes.shape[0] else
                  row_lanes.new_zeros(read.shape[1], read.shape[2], 2)).clamp(0., 1.)
     band = event_band_asked(owner, down, intension=intension)
-    if band is not None and read.shape[2] > 0:
+    if not modality and band is not None and read.shape[2] > 0:
         from LookNetwork import spatial_match
         for_loc = spatial_match(bank, band[..., 0], activity=activity)
         against_loc = spatial_match(bank, band[..., 1], activity=activity)

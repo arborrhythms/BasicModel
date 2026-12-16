@@ -20,6 +20,8 @@
     <!-- Separate observed and imagined sensory evidence. Blend only on read. -->
     <sensoryField>false</sensoryField>
     <sensoryPermeability>0.1</sensoryPermeability>
+    <synchronousRounds>false</synchronousRounds>
+    <expectationBeta>0.1</expectationBeta>
     <pipelinedRounds>false</pipelinedRounds>
     <laggedRounds>false</laggedRounds>
     <!-- Mental age in years before the first assessment. -->
@@ -165,6 +167,7 @@
     <!-- Attention's own percepts: rows of proprioception it writes each
          round and reads the next. They start silent (requestReadStart). -->
     <attentionPercepts>16</attentionPercepts>
+    <synchronousAttentionPercepts>64</synchronousAttentionPercepts>
     <!-- The width of Attention's own hidden layer. requestReadWidth
          sizes look's and act's. -->
     <attentionWidth>64</attentionWidth>

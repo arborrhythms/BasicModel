@@ -67,10 +67,71 @@ def paint_canvas(canvas, stroke):
     )
 
 
+def sum_stroke(canvas, stroke, motor):
+    """Commit one stroke per lane. Equal positions share a canvas column.
+
+    A zero write leaves even its address unpublished. The activity sum
+    retains the derivative with respect to pressure at the silent boundary.
+    """
+    ids, strength, where, count = canvas
+    incoming, value, place = stroke
+    live = (incoming[:, 0] >= 0).any(-1)
+    occupied = (ids >= 0).any(-1)
+    same = occupied & (where == place).all(-1)
+    found = same.any(-1)
+    column = torch.where(found, same.long().argmax(-1), count)
+    target = torch.arange(ids.size(1), device=ids.device)[None] == column[:, None]
+    write = target & (live & (motor > 0))[:, None]
+    # Match percept identities even when the top-k ranking changes.
+    old_ids = ids.gather(1, column.clamp_max(ids.size(1)-1)[:, None, None].expand_as(incoming))
+    old = strength.gather(1, column.clamp_max(ids.size(1)-1)[:, None, None].expand_as(value))
+    match = (old_ids.transpose(1, 2) == incoming) & (incoming >= 0)
+    scale = motor[:, None, None].to(value)
+    delta = value * scale
+    summed = old + (match.to(delta) @ delta.transpose(1, 2)).transpose(1, 2)
+    fresh = ~match.any(1, keepdim=True) & (incoming >= 0)
+    candidates = torch.cat((old_ids, torch.where(fresh, incoming, -1)), -1)
+    scores = torch.cat((summed, torch.where(fresh, delta, 0.)), -1)
+    best = scores.masked_fill(candidates < 0, -torch.inf).topk(ids.size(-1), dim=-1).indices
+    selected = torch.where(found[:, None, None], candidates.gather(-1, best), incoming)
+    total = torch.where(found[:, None, None], scores.gather(-1, best), delta).clamp(0, 1)
+    # At zero use a zero-valued differential on the current addressed slot.
+    silent = strength + torch.where(target[..., None], delta - delta.detach(), 0.)
+    return (torch.where(write[..., None], selected, ids),
+            torch.where(write[..., None], total.to(strength), silent),
+            torch.where(write[..., None], place.to(where), where),
+            count + (write.any(-1) & ~found).long())
+
+
 def _combine_evidence(current, previous, repeat):
     """An exact repeat supplies one observation shared across two readings."""
     union = current + previous - current * previous
     return torch.lerp(union, (current + previous) * .5, repeat.to(union))
+
+
+class SparseMotor(nn.Module):
+    """Fixed fan-in Sigma over products of field and proprioceptive rows.
+
+    Each product has one member of each source. Four products drive each
+    output pole. A tonic input can learn activity even on an empty field.
+    """
+    def __init__(self, fields, seats, outputs):
+        super().__init__()
+        idx = torch.arange(outputs * 4).reshape(outputs, 4)
+        self.register_buffer('field', idx % fields, persistent=False)
+        self.register_buffer('seat', (idx * 17) % seats, persistent=False)
+        self.pi = nn.Parameter(torch.zeros(outputs, 4, 2))
+        self.sigma = nn.Parameter(torch.empty(outputs, 4, 2))
+        nn.init.uniform_(self.sigma, .125, .25)
+        self.tonic = nn.Parameter(torch.zeros(outputs))
+
+    def forward(self, fields, proprio):
+        x = fields.detach().to(self.pi).sigmoid()[:, self.field]
+        p = proprio.to(self.pi).clamp(0, 1)[:, self.seat]
+        a, b = self.pi.sigmoid().unbind(-1)
+        product = (1 - a * (1 - x)) * (1 - b * (1 - p))
+        poles = (product[..., None] * self.sigma.clamp_min(0)).sum(-2)
+        return torch.tanh(poles[..., 0] - poles[..., 1] + self.tonic)
 
 
 class MotorNetwork(nn.Module):
@@ -103,7 +164,9 @@ class MotorNetwork(nn.Module):
         self.stages = nn.ModuleList()
         inputs = self.fields_width + 8 + encoding.proprio_width + encoding.stm_width
         self.four_lane = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4
-        for i in range(depth):
+        self.sparse = (SparseMotor(self.fields_width, encoding.proprio_width, self.query_width + WHERE_WIRES)
+                       if TheXMLConfig.get('architecture.synchronousRounds', default=False) else None)
+        for i in range(depth if self.sparse is None else 0):
             last = i == depth - 1
             outputs = self.query_width + WHERE_WIRES if last else self.width
             if self.four_lane:
@@ -145,6 +208,7 @@ class MotorNetwork(nn.Module):
     def clear_caches(self):
         """Release cached codebook weights and inverse norms."""
         self._inv_norm_cache = None
+        self._unit_cache = None
 
     _geometry = None
     _codebook_weights_and_inv_norm = _CodebookBank._codebook_weights_and_inv_norm
@@ -159,15 +223,46 @@ class MotorNetwork(nn.Module):
                 state_dict[key] = target.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
+    @torch.no_grad()
     def adopt_checkpoint(self, state, prefix):
-        """Retire the dense motor trunk. Its weights are not Pi memberships."""
+        """Project a former dense reader's neutral response onto the tonic.
+
+        Loading is the only time we need the old map. Preserve its output
+        direction because temporal contrast and pressure learned that basis.
+        The sparse products then learn deviations from this operating point.
+        """
+        if self.sparse is not None and prefix + 'stages.0.pi.raw' in state:
+            from SigmaPi4 import SigmaPi4Layer
+            with torch.random.fork_rng(devices=[]):
+                inputs = None
+                for i in range(2):
+                    key = prefix + f'stages.{i}.'
+                    if key + 'pi.raw' not in state:
+                        break
+                    raw = state[key + 'pi.raw']
+                    last = prefix + f'stages.{i+1}.pi.raw' not in state
+                    size = self.query_width + WHERE_WIRES if last else self.width
+                    layer = SigmaPi4Layer(raw.size(1), raw.size(2), size,
+                                         reduce_output=last, ergodic=False).eval()
+                    layer.load_state_dict({k[len(key):]: v for k, v in state.items()
+                                           if k.startswith(key) and k[len(key):] in layer.state_dict()},
+                                          assign=True)
+                    if inputs is None:
+                        inputs = raw.new_full((1, 2, raw.size(1)), .5)
+                    inputs = layer(inputs).clamp(-1 if last else 0, 1)
+                state[prefix + 'sparse.tonic'] = torch.atanh(inputs[0].clamp(-.999999, .999999))
+                state[prefix + 'sparse.sigma'] = torch.full_like(self.sparse.sigma, .125)
+
         retired = ('first.', 'second.', 'tail_proj.', 'proprio_proj.', 'stm_proj.',
                    'cursor_proj.', 'emit_query.', 'where_head.', 'stroke_proj.')
+        retired += ('stages.',) if self.sparse is not None else ('sparse.',)
         for key in tuple(state):
             if key.startswith(prefix) and key[len(prefix):].startswith(retired):
                 del state[key]
 
     def _query(self, encoded):
+        if self.sparse is not None:
+            return self.sparse(encoded.fields, encoded.proprio).split((self.query_width, WHERE_WIRES), -1)
         stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
         features = torch.cat((encoded.fields.to(self.select_bias),
                               encoded.tail.to(self.tail_scale) * self.tail_scale,
@@ -323,22 +418,54 @@ class MotorNetwork(nn.Module):
         return self.project_concepts(cognitive_state, encoded=encoded, count=count,
                                      capacity=capacity, text_grid=text_grid, native_unit=native_unit, return_pressure=return_pressure)
 
+    def _native_unit(self, owner, rows):
+        """Reuse the unit response while its routes are unchanged.
+
+        Differentiable readers retain their own tape. The synchronous
+        normalization is a detached reference, never an optimizer writer.
+        """
+        sigma = owner.install_order_zero()
+        cacheable = self.sparse is not None or not torch.is_grad_enabled()
+        key = None
+        if cacheable and not torch.compiler.is_compiling():
+            tensors = (*sigma.parameters(), sigma.table)
+            if not any(t.is_inference() for t in tensors):
+                key = (id(sigma), len(rows), tuple((id(t), t._version, t.device, t.dtype) for t in tensors))
+                cached = getattr(self, '_unit_cache', None)
+                if cached is not None and key == cached[0]:
+                    return cached[1]
+        with torch.set_grad_enabled(not cacheable and torch.is_grad_enabled()):
+            unit = self.select_bias.new_ones((len(rows), 1, 1))
+            lanes = torch.stack((unit, torch.zeros_like(unit)), dim=-1)
+            value = (owner.order_zero_field(lanes, rows, range(sigma.nOutput))[:, 0, 0]
+                     if len(rows) else unit.new_zeros((sigma.nOutput, 2)))
+        if key is not None:
+            self._unit_cache = key, value
+        return value
+
     def stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=1, acting=None,
                text_grid=None, articulation=None):
         """Render one motor brush stroke ``(percepts [B,1,A], activity
         [B,1,A], where [B,1,W])``, for the rows ``acting`` and for no
         other."""
-        from Salience import reverse
-        from SentenceAttends import strongest
+        proposal = self.propose(owner, cognitive_state, encoded=encoded, count=count,
+                                capacity=capacity, text_grid=text_grid)
+        from Salience import imagine
+        down, = imagine(owner, (proposal[0],), present_only=(True,))
+        return self.express(owner, down, proposal[1:], acting=acting, articulation=articulation)
 
+    def propose(self, owner, cognitive_state, *, encoded, count, capacity, text_grid, active=None):
         rows = range(len(owner.basic_percepts.index))
-        sigma = owner.install_order_zero()
-        if len(rows):
-            unit = self.select_bias.new_ones((len(rows), 1, 1))
-            unit_lanes = torch.stack((unit, torch.zeros_like(unit)), dim=-1)
-            native_unit = owner.order_zero_field(unit_lanes, rows, range(sigma.nOutput))[:, 0, 0]
-        else:
-            native_unit = self.select_bias.new_zeros((sigma.nOutput, 2))
+        native_unit = self._native_unit(owner, rows)
+        selected = None
+        if active is not None and active.device.type == 'cpu' and not torch.compiler.is_compiling():
+            selected = active.nonzero().flatten()
+            def take(x):
+                return None if x is None else x.index_select(0, selected)
+            cognitive_state = cognitive_state._replace(
+                symbols=take(cognitive_state.symbols), previous=take(cognitive_state.previous),
+                opened=take(cognitive_state.opened))
+            encoded = encoded._replace(fields=take(encoded.fields), proprio=take(encoded.proprio))
         motor_concepts, stroke_where, pressure = self(
             cognitive_state,
             encoded=encoded,
@@ -353,7 +480,21 @@ class MotorNetwork(nn.Module):
             motor_concepts = F.pad(motor_concepts, (0, 0, 0, 0, 0, n_vectors - V))
         elif V > n_vectors:
             motor_concepts = motor_concepts[:, :n_vectors]
-        lit = reverse(owner, motor_concepts.transpose(0, 1), rows, charted=True, present_only=True)
+        if self.sparse is not None:
+            # One reading per lane on the synchronous field.
+            motor_concepts = motor_concepts.sum(2, keepdim=True).clamp(0, 1)
+        if selected is not None:
+            def expand(x):
+                return x.new_zeros(len(active), *x.shape[1:]).index_copy(0, selected, x)
+            motor_concepts, stroke_where, pressure = map(expand, (motor_concepts, stroke_where, pressure))
+        return motor_concepts.transpose(0, 1), stroke_where, pressure
+
+    def express(self, owner, down, brush, *, acting=None, articulation=None):
+        from Salience import visualize
+        from SentenceAttends import strongest
+        stroke_where, pressure = brush
+        rows = range(len(owner.basic_percepts.index))
+        lit = visualize(owner, down, rows, present_only=True, signed=True)
         activity = lit.amax(2)
         if articulation is not None:
             activity = articulation.activity(activity)
@@ -366,7 +507,7 @@ class MotorNetwork(nn.Module):
             percepts = torch.where(act_mask[:, None], percepts, -1)
             strength = torch.where(act_mask[:, None], strength, 0)
             stroke_where = torch.where(act_mask[:, None], stroke_where.to(percepts.device), 0)
-        return percepts[:, None, :], strength[:, None, :].to(motor_concepts.dtype), stroke_where[:, None, :]
+        return percepts[:, None, :], strength[:, None, :].to(down.dtype), stroke_where[:, None, :]
 
 
 def install(model):

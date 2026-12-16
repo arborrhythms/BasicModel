@@ -4786,7 +4786,9 @@ class BaseModel(Mereology, nn.Module):
                     if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), self.attention_network.own):
                         TheMessage(f"[{self.name}] Widened {name}.order_zero to proprioception's seats")
             if motor is not None:
-                motor.adopt_checkpoint(state, 'outputSpace.motor_network.')
+                for name, module in self.named_modules(remove_duplicate=False):
+                    if module is motor:
+                        motor.adopt_checkpoint(state, name + '.')
         if look is not None:
             for name, value in look.state_dict().items():
                 state.setdefault('inputSpace.look_network.' + name, value.clone())
@@ -7522,7 +7524,7 @@ class BasicModel(BaseModel):
         """Read the completed sentence's two sources without writing back the blend."""
         looks = getattr(self, '_sentence_look_fields', {}).get(sid)
         surface = getattr(looks, 'surface', None)
-        return None if surface is None else surface.field.read(self.sensory_permeability)
+        return None if surface is None else surface.field.read(self.sensory_permeability, beta=self.expectation_beta if self.synchronous_rounds else None)
 
     def intuit_sensory(self, percepts, activity):
         """Run order-0 Basic Level cognition against a sensory cortex buffer."""
@@ -18076,6 +18078,10 @@ class BasicModel(BaseModel):
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
+        self.synchronous_rounds = TheXMLConfig.get("architecture.synchronousRounds", default=False)
+        self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
+        if not 0 <= self.expectation_beta <= 1:
+            raise ValueError("expectationBeta must be in [0, 1]")
         self.sensory_field_enabled = TheXMLConfig.get("architecture.sensoryField", default=False)
         self.sensory_permeability = permeability(TheXMLConfig.get("architecture.sensoryPermeability", default=.1))
         self.ergodic = TheXMLConfig.get("architecture.ergodic")

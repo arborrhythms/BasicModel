@@ -390,15 +390,20 @@ class OccurrenceCredit:
         other.terms = []
         return other
 
-    def forecast(self, request, field=None, previous=None, *, attended=None, activity=None, intension=None):
+    def forecast(self, request, field=None, previous=None, *, attended=None, activity=None,
+                 intension=None, projected=None):
         """Reverse the focused concept field onto the attended percept rows,
         then locate the prediction with the cognition-inverted event band."""
         from LookNetwork import spatial_match
-        from Salience import above, event_band_asked, reverse, rows_asked
+        from Salience import imagine, event_band_asked, visualize, rows_asked
         rows = self.owner.nVectors
         # Predict the percept content before accepting the fixation. The
         # current activated field is already charted by the forward read.
-        if field is None:
+        if projected is not None:
+            # The committed expectation precedes the observation. Never
+            # re-invert the field, or derive a target from this look.
+            what = projected[0][..., 0].T
+        elif field is None:
             what = request.new_zeros(request.shape[1], len(self.bank.rows))
         else:
             # Undo the chart and its unit delay at the actual field. A
@@ -409,7 +414,8 @@ class OccurrenceCredit:
             field_d = field.detach()
             prev_d = None if previous is None else previous.detach()
             with torch.no_grad():
-                actual = reverse(self.owner, field_d, self.bank.rows, charted=True, previous=prev_d)
+                full, = imagine(self.owner, (field_d,), previous=(prev_d,))
+                actual = visualize(self.owner, full, self.bank.rows, signed=True)
             focused = field_d * request[:rows, :, None, :1]
             ckpt_flag = getattr(self.owner, '_checkpoint_occurrence_credit', None)
             use_ckpt = (focused.shape[1] > 4) if ckpt_flag is None else bool(ckpt_flag)
@@ -420,8 +426,7 @@ class OccurrenceCredit:
             # Both uncharted queries share delayed columns and perceptual placement.
             # Pack independent queries along the stream axis (dim=1), keeping the
             # reading axis (dim=2) intact for placement and within-query coincidence.
-            pair = above(self.owner, torch.cat((field_d, focused), dim=1), queries=2)
-            base, query = pair.chunk(2, dim=1)
+            base, query = imagine(self.owner, (field_d, focused), charted=False)
             with torch.no_grad():
                 support = rows_asked(self.owner.order_zero, self.bank.rows, base.detach())
             selected = rows_asked(self.owner.order_zero, self.bank.rows, query,

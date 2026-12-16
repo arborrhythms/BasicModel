@@ -5335,3 +5335,201 @@ rerun measured 0.558 sentences/s (14.346 s), 4641 MiB, 1435 host reads,
 508539 non-view calls and 0.68089032 reconstruction. The same checks
 retained 8/8 forms, 19/19 echo and 11/11 names (43.82 s, 1910 MiB).
 Fresh echo remained 0/19 with 57/57 boundaries (28.33 s, 1767 MiB).
+## Synchronous Attention, modality and motor summation (2026-12-16)
+
+Experimental branch from `492110c28`. Keep `synchronousRounds=false`.
+With the switch on, the loop reuses the Stage 3 history format. Grammar
+samples one operator or idle. The sensory and motor columns report
+continuous drives. They are no longer independent draws. The previous
+encoding supplies the next proposal. Start with open lanes. Only a
+released latch can admit a new unit. Action reads prior push receipts,
+and holds emission while words remain or a unit is pending. The grammar
+and the two cortex reads publish through one `IntensionProcess.process`
+pump. A terminal choice closes the lane. The implementation schedules
+independent reads in Python. Device overlap has not been established.
+
+`expectationBeta` is the only mixing dial for synchronous encounters
+(default 0.1, inclusive 0 through 1). The older permeability setting
+continues to apply to the old mode. Keep `sensoryField` independent so
+older readers can run without adding a blink menu entry. The raw
+observation feeds reconstruction. The projected expectation at an
+examined address supplies its stamp. Cognition gates evidence once by
+the current expectation before the live and delayed reads. Diagnostic
+surface readout is separate. At zero motor activation the canvas and
+occupancy stay unchanged. The differentiable activity sum passes credit
+to the gate and none to the stroke weights in the squared-error test.
+The canvas merges equal positions by percept identity within its fixed
+top-k capacity. Multiword placement with learned coordinates still
+requires a behavioral test.
+
+The 24 permutations check a controlled motor-enabled schedule of the
+four stage readers with held draws and zero tolerance, including gradients
+of the selected parameters. Serial commits, arbitrary grammar workloads,
+and hardware concurrency are outside this test. The telescope and Bea
+checks use supplied alternatives and roles. They test preservation and
+modal quantification, without demonstrating spontaneous parsing or
+learned modal reasoning. See [the timing contract](plans/2026-12-15-attention-and-cognition.md).
+
+CPU fp32, eager, one thread, at most two 8 GiB workers. Temporary
+BasicModel_dev4096 copies used `sensoryField=true`, `pipelinedRounds=true`,
+`laggedRounds=false` and changed only `synchronousRounds`. Run
+`bin/bench_sentence_speed.py --model CONFIG --batch-size 4 --warmup-bricks 1 --measure-bricks 1`
+separately with `--mode steady` and `--mode host_reads`. One steady
+sample per setting with other CPU testing in progress.
+
+| B=4 metric | Stage 3 | Synchronous |
+|---|---:|---:|
+| Rounds per sentence | 52 | 52 |
+| Steady seconds per brick | 5.416 | 111.938 |
+| Steady sentences/s | 0.739 | 0.036 |
+| Input reconstruction | 0.65583825 | 0.65553892 |
+| Process tree peak MiB including warmup | 2787.73 | 6746.81 |
+| Host reads per brick | 844 | 4378 |
+| Census process tree peak MiB | 3688.23 | 5973.95 |
+
+Synchronous CPU time increased about 20.7 times. Of the 4378 reads,
+2898 were in the CPU shortcut in `Symbols._tiled_pool_vjp` and 1044 in
+`Layers.active_targets`. Neither count measures Metal queue waits.
+An earlier synchronous B=8 prototype hit the worker guard (8289 MiB
+at sampling, terminated in warmup). Stage 3 B=8 gave 0.579 sentences/s
+at 7009 MiB. No successful synchronous B=8 result is claimed.
+
+MM early used the same age-1.50 reader reloaded separately for each
+policy, two training cases each for form recognition and placed echo,
+then held-out forms and voluntary word echo. Keep the checkpoint's
+surface setting off. Enabling the surface added blink and failed the
+strict menu shape check. The two staged variants initialized three
+missing idle parameters. An early scalar-only run exposed an empty
+occurrence reduction, now padded by the neutral zero.
+
+| Policy | Forms | Echo | Seconds | Peak MiB |
+|---|---:|---:|---:|---:|
+| Ordinary | 8/8 | 19/19 | 40.76 | 1844 |
+| Stage 3 | 8/8 | 18/19 | 32.30 | 1885 |
+| Synchronous | 8/8 | 19/19 | 52.60 | 2383 |
+
+These are independent unseeded retention runs. In a separate Stage 3
+SyntheticMath run, echo went from 18/19 to 19/19 with practice and
+number names passed. No certification of fresh learning follows.
+
+**Gemini check-in.** The main-line opening reconstruction still contributes
+`byte_cost.mean()` to the autograd objective. In motor-enabled loops
+`inputs.next_round()` detaches the state, then the loop restores live
+symbols for credit. Repeated cognitive pumps, look losses and motor
+strokes can therefore retain graphs across rounds. Profile these
+separately. Local Hebbian Sigma/Pi credit reusing the reconstruction
+inverse is a follow-up experiment. This branch leaves learning intact.
+Do not infer from RSS alone which path owns the increase.
+
+**Antigravity.** Start with B=4 bf16 Inductor on both configurations.
+Compare warmup and steady live bytes, kernel overlap, recompiles and
+queue stalls. Check scatter reductions, exact silent writes, motor-gate
+credit, rollover and paired readout. Confirm headroom before increasing
+to B=8. No accelerator run here.
+
+The first bounded run was interrupted at 53/222 while correcting
+an extra keyword passed to legacy chooser wrappers. The isolated
+remember case passed after training its cut. The clean rerun
+`20261216-102215-4aaca3` passed 222/222 across sensory field, sensory
+surface, Stage 3, state and WFF, fullgraph regions (3/3), age-one
+echo/forms and documentation links. Peak worker RSS was 6.75 GiB.
+A temporary copy of the same three fullgraph tests pointing to an
+opt-in synchronous XOR configuration also passed 3/3 (4535 MiB
+process tree peak, one unregistered slow marker warning outside
+the test directory). These exercise Dynamo's eager backend.
+
+## Shared imagination and synchronous motor follow-up (2026-12-16)
+
+Base `2b9e2dfbc7`, incorporating `cc03e6c677`. This supersedes the
+[initial synchronous measurements](#synchronous-attention-modality-and-motor-summation-2026-12-16).
+Keep `synchronousRounds=false` pending accelerator verification.
+
+The synchronous loop respects the symbol detach in `next_round`.
+A look already composes its reading and spreads it. Only an explicit
+`cognize` circulates the whole field again. CPU eager skips empty
+look and motor queues. Motor proposal compacts active CPU lanes, with
+fixed shapes and masks during capture. `Salience.imagine` batches
+compatible requests across streams, keeping reading axes and delays
+separate. `visualize` finishes at the relevant signed or two-lane
+addresses. A synchronous visualization selects the committed root
+when available. Its field, the motor field and a look share the upper
+descent. The occurrence forecast and trace reuse the look projection.
+The old actual/support ratio remains on the legacy path. These are
+different learning rules. An independent reconstruction at sentence
+opening still trains through autograd.
+
+A first detach and idle-only B=4 trial measured 0.319 sentences/s,
+5513 MiB. Instrumenting a warmup showed ten extra cognition pumps
+taking 15.15 seconds. After removing those pumps, ten active looks
+plus opening fell from 51 to 11 upper traversals when the forecast
+and delayed trace reused the projection. The intermediate run without
+the trace fix still made 21 traversals. The development brick does
+not use the echo menu. It is not a motor learning benchmark.
+
+**CPU receipts.** One thread per bounded worker, at most two workers,
+8 GiB per worker. Eager fp32, `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none
+MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`.
+Use copies of `data/BasicModel_dev4096.xml` with `sensoryField=true`,
+`pipelinedRounds=true`, `laggedRounds=false`, varying only
+`synchronousRounds`. Run `bin/bench_sentence_speed.py --model CONFIG
+--batch-size B --warmup-bricks 1 --measure-bricks 1` separately with
+`--mode steady` and `--mode host_reads`. The benchmark used its standard
+replay draw. All four measured bricks used 52 rounds per sentence.
+
+| B | Policy | Steady s | Sent/s | Peak MiB | Input reconstruction | Census sent/s | Reads | Pool VJP | Active targets |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | Stage 3 | 4.624 | 0.865 | 3685 | 0.6481538 | 0.860 | 912 | 324 | 68 |
+| 4 | Synchronous | 5.375 | 0.744 | 3605 | 0.6480268 | 0.800 | 886 | 306 | 20 |
+| 8 | Stage 3 | 12.835 | 0.623 | 6863 | 0.6816536 | 0.620 | 1674 | 765 | 180 |
+| 8 | Synchronous | 13.159 | 0.608 | 5680 | 0.6816823 | 0.669 | 1633 | 639 | 40 |
+
+Peaks include warmup. Census peaks in table order were 3684, 3510,
+7004 and 5683 MiB. Both listed read sites are CPU shortcuts. The old
+20.7× regression is gone. The new steady brick still took 16% longer
+at B=4 and 2.5% longer at B=8. Single samples with concurrent testing
+are insufficient to establish speed parity. Follow up under Item 0.5.
+
+**Motor interface.** Synchronous mode uses `synchronousAttentionPercepts`
+(default 64) at the right of 256 seats. The old `attentionPercepts`
+setting stays at 16. From the left, the record identifies operator,
+failure, remaining words, pending unit, motor room, clock, previous
+look location, stroke location, look history and fill. The gap is
+silent. Each wire carries ordinary [0,1] presence. Sparse products
+read committed field summaries and the proprioceptive record. Their
+nonnegative sums and a learned tonic drive replace the dense stages.
+The native unit reference is detached for the sparse reader and cached
+in eager mode by Sigma version and inventory width. Compiled execution
+does not consult the Python cache. The sparse reader uses one motor
+reading. No dense optimizer state conversion is claimed.
+
+MM early retention reloaded the same age-1.50 reader independently,
+with the old surface menu, practiced two forms and two echo lessons,
+then assessed held-out forms and voluntary echo without pinning training
+randomness. Initial load found a second motor checkpoint prefix through
+InputSpace. Assessment also tried to erase already-restored MTM tensor
+seats while restoring payloads. Both cases were corrected. With a
+fresh sparse trunk, echo was 19/19 but forms only 3/8. Migrating the
+dense map's neutral response to the tonic restored 8/8 forms and
+19/19 echo twice (34.77 s, 1994 MiB and 36.79 s, 1998 MiB). Stage 3
+gave 8/8 and 18/19 (30.08 s, 1880 MiB). These are retention checks.
+A fresh developmental course and hardware overlap remain unverified.
+
+**Verification.** Bounded run `20261216-112203-ea2d95` passed 211/211
+with no skips or expected failures, 6.31 GiB peak worker RSS. This
+covers shared imagination, Stage 3 (including 24 orders), sensory field,
+inverse Sigma/Pi (15/15), sentence fullgraph (6/6), salience work,
+motor cortex, reference ledger tables, symbol access and doc links.
+A second temporary copy of the six fullgraph tests used synchronous
+XOR XML with the sensory surface on and asserted the switch loaded.
+It passed 6/6 on the eager Dynamo backend (5733 MiB process tree,
+one unknown slow marker warning outside the repository). The final
+mixed-lane motor compaction and committed-root visualization changes
+were covered by the targeted run after the speed samples. The full
+repository sweep was not run.
+
+**Antigravity handoff.** Repeat both configurations on ArborStudio
+with MPS bf16 Inductor, B=4 first, then B=8 if there is headroom.
+Check zero post-warmup graphs, peak live memory over several bricks,
+fixed-schedule inactive masks, query and delay isolation, the gradient
+at zero drive and independent reader retention. Compare Metal queue
+waits and overlapping kernels directly. Keep the default off.

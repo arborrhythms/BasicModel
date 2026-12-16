@@ -341,8 +341,12 @@ class _State:
                 vars(target).clear()
                 vars(target).update(value)
             elif kind == 'dict':
-                target.clear()
-                target.update(value)
+                from ReferenceLedger import _LedgerTable
+                if isinstance(target, _LedgerTable):
+                    target.restore_payload(value)
+                else:
+                    target.clear()
+                    target.update(value)
             elif kind == 'sequence':
                 target.clear()
                 (target.update if isinstance(target, set) else target.extend)(value)

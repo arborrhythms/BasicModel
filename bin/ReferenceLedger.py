@@ -141,6 +141,11 @@ class _LedgerTable(dict):
         self.__dict__['_ledger'] = ledger
         self.__dict__['_kind'] = kind
 
+    def restore_payload(self, saved):
+        """Assessment restores the tensor seats separately in the same snapshot."""
+        dict.clear(self)
+        dict.update(self, saved)
+
     def _hooks(self):
         return self.__dict__.get('_ledger'), self.__dict__.get('_kind')
 

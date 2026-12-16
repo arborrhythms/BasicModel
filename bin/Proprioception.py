@@ -60,6 +60,16 @@ LOOP_ROWS = ('did_not_run', 'words_left', 'unit_pending', 'motor_room')
 LOOK_ROWS = ('look_found', 'looks_found')
 
 
+def sources(operators, own):
+    """Nominal addresses. The loop reports operator, status, clock,
+    attended place, stroke, look history and fill. Attention writes the
+    trailing private rows. Unused seats carry zero on the same [0,1] scale.
+    """
+    if width(operators) + own > SEATS:
+        raise ValueError("proprioceptive sources overlap")
+    return dict(rows(operators), attention=slice(SEATS - own, SEATS))
+
+
 def seated(record, own):
     """The record ``[B, R]`` on its seats ``[B, SEATS, 2]``: presence on
     the for lane, nothing against, and the seats past the record silent.
@@ -216,6 +226,18 @@ def adopt_checkpoint(state, operators, own):
 
     Returns the keys it retired."""
     places = rows(operators)
+    # Own percepts are right aligned. Newly exposed wires are silent
+    # on existing readers, including the first Pi of the sensory gate.
+    saved = state.get('attention_network.write.weight')
+    if saved is not None and saved.size(0) != own:
+        old = saved.size(0)
+        for suffix in ('weight', 'bias'):
+            key = 'attention_network.write.' + suffix
+            if key in state:
+                src = state[key]
+                dst = src.new_zeros((own, *src.shape[1:]))
+                dst[-min(old, own):] = src[-min(old, own):]
+                state[key] = dst
     for name in ('attention_network', 'inputSpace.look_network', 'outputSpace.motor_network'):
         key = name + '.proprio_proj.weight'
         saved = state.get(key)

@@ -81,7 +81,10 @@ class AttentionNetwork(nn.Module):
         self.proprio_proj = silent(encoding.proprio_width)
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.lagged_rounds = bool(TheXMLConfig.get('architecture.laggedRounds', default=False))
-        staged = TheXMLConfig.get('architecture.pipelinedRounds', default=False)
+        self.synchronous_rounds = TheXMLConfig.get('architecture.synchronousRounds', default=False)
+        if self.synchronous_rounds and self.lagged_rounds:
+            raise ValueError('synchronousRounds cannot use laggedRounds')
+        staged = self.synchronous_rounds or TheXMLConfig.get('architecture.pipelinedRounds', default=False)
         if self.lagged_rounds and not staged:
             raise ValueError('laggedRounds requires pipelinedRounds')
         if staged:
@@ -97,6 +100,8 @@ class AttentionNetwork(nn.Module):
         # A direct, initially indifferent connection from unit_pending.
         self.pending_gain = nn.Parameter(torch.zeros(()))
         self.progress_menu = nn.Parameter(torch.zeros(3, menu_size))
+        if self.synchronous_rounds and own is None:
+            own = TheXMLConfig.get('architecture.synchronousAttentionPercepts', default=64)
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
@@ -152,6 +157,7 @@ class AttentionNetwork(nn.Module):
         nn.Module.__init__(result)
         result.width = self.width
         result.lagged_rounds = self.lagged_rounds
+        result.synchronous_rounds = self.synchronous_rounds
         result.__dict__['_prefix_cache'] = None
         for p_name, p in self._parameters.items():
             result._parameters[p_name] = copy.deepcopy(p, memo)

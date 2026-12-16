@@ -117,7 +117,7 @@ def process(owner, current, *, previous=None, present_only=False, include_wholes
             )
             field = torch.cat((field[:start], torch.maximum(field[start:end], risen), field[end:]))
     if include_parts:
-        field = Salience.above(owner, field, charted=True, previous=prev, transpose=transpose)
+        field, = Salience.imagine(owner, (field,), previous=(prev,), transpose=transpose)
     return field
 
 
