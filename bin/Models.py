@@ -7617,6 +7617,12 @@ class BasicModel(BaseModel):
         flag = self.measure_collapse_wordlines if collapse is None else bool(collapse)
         return measure_select(wordlines, collapse=flag)
 
+    def sensory_readout(self, sid=0):
+        """Read the completed sentence's two sources without writing back the blend."""
+        looks = getattr(self, '_sentence_look_fields', {}).get(sid)
+        surface = getattr(looks, 'surface', None)
+        return None if surface is None else surface.field.read(self.sensory_permeability)
+
     def intuit_sensory(self, percepts, activity):
         """Run order-0 Basic Level cognition against a sensory cortex buffer."""
         from types import SimpleNamespace
@@ -18174,6 +18180,10 @@ class BasicModel(BaseModel):
         from Spaces import resolve_lexer as _resolve_lexer
         self.lexer = _resolve_lexer()
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
+        self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
+        from SensoryField import permeability
+        self.sensory_field_enabled = TheXMLConfig.get("architecture.sensoryField", default=False)
+        self.sensory_permeability = permeability(TheXMLConfig.get("architecture.sensoryPermeability", default=.1))
         self.ergodic = TheXMLConfig.get("architecture.ergodic")
         self.processSymbols = TheXMLConfig.get("architecture.processSymbols")
         self.certainty = TheXMLConfig.get("architecture.training.certainty")

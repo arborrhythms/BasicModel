@@ -160,6 +160,15 @@ class CognitiveState(NamedTuple):
             rows = activity[..., None] * (state[:, None] if state.ndim == 2 else state)
         return self._lit(rows)
 
+    def conceptual_fields(self):
+        """Committed concepts and their priming trace, in the same seat order.
+
+        Both are views. Occurrences, temporary seats and the raw opening
+        are outside the conceptual input to the menu.
+        """
+        base = self.effective_base
+        return self.symbols[:, :base, :], self.primed[:, :base, :]
+
     def for_attention(self):
         """Hide the opening residual while retaining occurrence seats for Look."""
         return self.with_opened(torch.zeros_like(self.opened[:, :self.effective_base]))

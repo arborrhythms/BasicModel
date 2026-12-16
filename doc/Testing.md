@@ -4661,3 +4661,268 @@ Integrated three blocking fixes onto `main` after `4eacde3132`:
   * CPU `test/test_item10_custom_op_speed.py`: **26 passed in 13.23 s** (0 failed).
   * MPS (`BASICMODEL_DEVICE=mps MODEL_COMPILE=none MODEL_AMP=off`): **25 passed, 1 failed in 10.59 s** — all sub-tiling checks passed; `test_paired_order_pool_keeps_each_orders_saturation_and_gradient[dtype0]` failed by `1 ULP` (`1.19e-7` at `rtol=0, atol=0`, reproduced in standalone eager MPS between `FieldPi.field` and `FieldPi.order_fields` `prod(0)` with unchanged tile size `128`).
   * **Real `B=8` MPS `bf16` Inductor warmup (`bench_sentence_speed.py --model data/BasicModel_dev4096.xml --batch-size 8 --warmup-bricks 1 --measure-bricks 0 --fixed-schedule --mode steady`):** `Symbols._tiled_pool_vjp` no longer OOMs; warmup progressed further (`13m0s`) into `_compiled_backward` → `true_graph_5` and hit the next MPS watermark OOM at `empty_strided((8105, 8, 1, 1, 1040), dtype=torch.float32)` trying to allocate `264.00 MiB` (`MPS allocated: 10.53 GiB / 10.66 GiB`).
+
+## Synchronous conceptual selection and projection on demand (2026-12-15)
+
+Item 1.0 Stage 1, based on `87e0dac096`. [Integration gates](plans/2026-12-15-imagination-and-expectation.md#8-integration-order-and-release-gates).
+CPU only, `MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`. Each worker
+had an 8 GiB RSS ceiling and a 30-minute deadline, with at most two workers.
+These are single measured training bricks after one warmup on
+`data/BasicModel_dev4096.xml`, `math_chain`, one sentence per lane.
+Other CPU work was running. Compare call counts first.
+
+### Gate 0 baseline
+
+`bench_sentence_speed.py --mode rounds` uses Python 3.12 local monitoring
+events. [RoundProfile](../bin/RoundProfile.py) charges the initial choice and
+nested menu scoring to Attention, the complete look including forecast and
+history to Sensation, and the stroke to Action. Cognition includes the
+remaining round body, including STM, grammar and bookkeeping. Percentages
+partition those forward seconds. Throughput includes the whole measured
+brick. Traversals count calls throughout the brick including reconstruction
+and recomputation. A `reverse` can call `above`, so never sum the columns.
+The JSON records individual callers. A zero indicates no calls recorded.
+
+| Schedule | B | Round s | Cognition | Attention | Sensation | Action | Look calls | above | reverse | sent/s | Peak GiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Eager | 4 | 2.0043 | 11.35% | 27.53% | 61.11% | 0% | 6 | 25 | 7 | 0.97433 | 2.975 |
+| Eager | 8 | 5.2718 | 8.05% | 11.75% | 80.19% | 0% | 12 | 49 | 13 | 0.82068 | 4.156 |
+| Fixed | 4 | 19.1386 | 38.57% | 5.81% | 55.62% | 0% | 52 | 109 | 3 | 0.16528 | 3.318 |
+| Fixed | 8 | 29.1143 | 37.30% | 4.57% | 58.13% | 0% | 52 | 121 | 9 | 0.22720 | 5.341 |
+
+All four runs executed 52 rounds and 53 choices. Menu scoring caused
+zero descents. Each fixed tick still ran two upper traversals in Sensation
+(request and priming). Occurrence credit ran only on the 2 and 8 ticks
+respectively with an active look, adding two upper traversals and one
+reverse per such tick. Reconstruction added one of each. Even perfect
+overlap of Attention alone could hide at most 5.81% and 4.57% of these
+fixed forward times. A registered command adds a tick before first use,
+and accepted work must drain on completion. No lag was introduced here.
+
+The optional `--echo-menu` probe opened voluntary Action. The B=4 run
+made no look or stroke (8.75 rounds/sentence). B=8 averaged 15.75
+rounds/sentence and made one batched look and two batched strokes.
+Cognition, Attention, Sensation and Action took 0.16%, 16.80%, 15.68%
+and 67.36% of 6.369 round seconds respectively. Neither run establishes
+echo quality or a typical motor cost.
+
+### Gates 1–3
+
+The existing shared encoding already includes committed symbol and priming
+summaries by order and evidence lane. `CognitiveState.conceptual_fields()`
+exposes those views directly. The chooser retains its opening mask. The
+request stays in Sensation. [Gate tests](../test/test_item10_conceptual_selection.py)
+hold the encoding and working memory fixed, perturb each head, check request
+credit and exercise equal-mass implications, unexpected contrary evidence,
+withheld context, enqueue, dequeue and done. Controlled choices establish
+access to evidence. They do not establish learned preferences.
+
+`architecture.projectOnDemand` defaults to false. With the switch on, the
+synchronous fixed dispatcher checks the whole batch once for look, stroke
+and field operations including imagine and visualize. It keeps the original lane masks and the reference
+sampler's RNG position on empty ticks. This costs one small host read per
+tick in the Python dispatcher. CPU eager already skips idle queues.
+A captured whole-loop graph retains the original masked schedule. Region
+compilation can use the dispatcher outside the captured regions.
+No Stage 2 surface or Stage 3 scheduling changes are enabled.
+
+### Paired dispatch comparison
+
+A separate pair per batch size shared a fresh random draw. All primary
+costs matched exactly within each pair, including input reconstruction
+(0.681331992149353 at B=4 and 0.6564433574676514 at B=8). Both variants
+ran 52 rounds and 53 choices and made no strokes. The B=4 measurement
+preceded extending the dispatch packet to cover idle strokes and other
+field operators. Neither was active on this workload.
+
+| B | Dispatch | Round s | Cognition | Attention | Sensation | Action | Look calls | above | reverse | sent/s | Peak GiB |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | Fixed | 40.2427 | 35.73% | 5.33% | 58.93% | 0% | 52 | 111 | 4 | 0.08441 | 2.319 |
+| 4 | On demand | 22.3016 | 72.92% | 14.95% | 12.14% | 0% | 3 | 13 | 4 | 0.13358 | 2.389 |
+| 8 | Fixed | 55.3786 | 34.11% | 4.39% | 61.50% | 0% | 52 | 125 | 11 | 0.11737 | 3.696 |
+| 8 | On demand | 28.5587 | 63.29% | 8.06% | 28.65% | 0% | 10 | 41 | 11 | 0.20927 | 4.617 |
+
+The two paired observations gave 1.58× and 1.78× throughput. Peak RSS
+rose by 0.070 and 0.921 GiB respectively. Dispatch time outside the body
+is included in brick throughput. CPU contention varied substantially.
+Repeat the comparison on hardware before inferring sustained speed or
+memory savings. The eager baseline already avoids masked look calls.
+
+### CPU tests
+
+232 passed across 11 targeted files, with one existing tensor-to-scalar
+warning in `test_item11_age100_echo_forms.py:211`. No full sweep or
+accelerator run. The stage remains open for review and device validation.
+
+| Suite under `test/` | Passed |
+|---|---:|
+| `test_item10_conceptual_selection.py` | 7 |
+| `test_salience_work.py` | 8 |
+| `test_salience_upward.py` | 4 |
+| `test_attention_look_act.py` | 20 |
+| `test_cognitive_state_and_attention_network.py` | 8 |
+| `test_item11_age100_echo_forms.py` | 22 |
+| `test_item10_sentence_bricks.py` | 24 |
+| `test_item10_host_reads.py` | 7 |
+| `test_look_forecast.py` | 4 |
+| `test_item135_symbol_access.py` | 2 |
+| `test_doc_links.py` | 126 |
+
+### Reproduction and hardware handoff
+
+Use a fresh draw for each B and share it only within the comparison.
+Run the following from BasicModel on CPU. Omit `--fixed-schedule` and
+the opt-in flag for the eager baseline. Add `--echo-menu` for Action.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export PYTHONPATH=bin OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+for b in 4 8; do
+  draw=$(.venv/bin/python -c 'import secrets; print(secrets.randbits(32))')
+  for variant in reference demand; do
+    set --
+    if [ "$variant" = demand ]; then set -- --project-on-demand; fi
+    .venv/bin/python bin/bench_sentence_speed.py --model data/BasicModel_dev4096.xml \
+      --batch-size "$b" --warmup-bricks 1 --measure-bricks 1 --mode rounds \
+      --fixed-schedule --seed "$draw" "$@" --output "output/stage1-$variant-$b"
+  done
+done
+```
+
+Antigravity on ArborStudio or ArborBook only. Use the same loop with
+`BASICMODEL_DEVICE=mps MODEL_COMPILE=inductor MODEL_AMP=bf16 BASIC_AUTOLOAD=0`
+and `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.60`. The rounds probe synchronizes
+accelerator stage boundaries for attribution. Python counts exclude opaque
+compiled kernels. Separately use Metal System Trace on the following steady
+run for overlap, with and without the opt-in flag. Repeat without the echo
+menu for the baseline. Report actual stroke and look activity, idle gaps,
+host reads, memory and graph breaks before considering a default change.
+
+```sh
+for b in 4 8; do
+  draw=$(.venv/bin/python -c 'import secrets; print(secrets.randbits(32))')
+  for variant in reference demand; do
+    set --
+    if [ "$variant" = demand ]; then set -- --project-on-demand; fi
+    xcrun xctrace record --template 'Metal System Trace' \
+      --output "output/stage1-$variant-$b.trace" --launch -- /usr/bin/env \
+      BASICMODEL_DEVICE=mps MODEL_COMPILE=inductor MODEL_AMP=bf16 BASIC_AUTOLOAD=0 \
+      PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.60 PYTHONPATH=bin \
+      "$PWD/.venv/bin/python" bin/bench_sentence_speed.py --model data/BasicModel_dev4096.xml \
+      --batch-size "$b" --warmup-bricks 1 --measure-bricks 4 --mode steady \
+      --echo-menu --fixed-schedule --seed "$draw" "$@" --output "output/metal-$variant-$b"
+  done
+done
+```
+
+## Synchronous sensory surface and blink (2026-12-15)
+
+Item 1.0 Stage 2 on `codex/item10-stage2-sensory-field` from Stage 1
+`09330122aa`. [Filter specification](plans/2026-12-15-imagination-and-expectation.md#the-filter-between-imagination-and-perception).
+The model defaults to `architecture.sensoryField=false` and
+`architecture.sensoryPermeability=0.1`. Set the former to true to allocate
+the surface. Include `blink` and `imagine` in `rulesAvailable` to exercise
+them. Permeability is a configuration value in (0, 1]. Only the pure
+filter test uses zero for ablation.
+
+The opening and subsequent looks write native two-lane percept values
+before top-k selection. The [surface](../bin/SensoryField.py) uses a
+fixed physical percept axis and one page per distinct spatial bracket and
+time interval. Identical coordinates share the first matching page. A
+duplicate percept within one source write contributes one maximum per
+pole. Explicit zeros count. Imagination uses the selected reading or the
+sole examined page. Page zero holds unlocated imagery when neither
+identifies a unique place. Blink clears both records and their focus on
+the chosen lanes. Rollover also clears the pending receipt and canvas.
+
+Use `model.sensory_readout(sid)` to inspect the completed path. It returns
+`None` when the surface is disabled or unavailable. Observed and imagined
+are separate fp32 means. Surprise is observed minus imagined per pole
+where both records exist and zero elsewhere. Experience uses the observed
+count and one permeable image. An image alone contributes its mean times
+the dial. The stored records remain independent. Live writes are detached
+for inspection. The experience readout does not feed admission, STM,
+reconstruction targets or LTM. No new loss or pipeline schedule is active.
+
+### CPU receipts
+
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`,
+two threads and at most two workers, each bounded to 8 GiB and 30 minutes.
+The explicit compiler tests used CPU fullgraph AOT eager and Inductor.
+Each backend captured one surface graph across changed addresses, focus
+and lane masks at fixed capacity. This checks the surface kernels. Capture
+of the entire sentence loop was outside this measurement.
+
+| Coverage | Passed |
+|---|---:|
+| [Source means, masks, gradients, repeated imagery, tipping, addresses and fullgraph](../test/test_sensory_field.py) | 17 |
+| [Live operator isolation, blink, rollover, default parity and checkpoint menu](../test/test_item10_sensory_surface.py) | 5 |
+| Static memory, conceptual selection, sentence bricks and host reads | 8 + 7 + 24 + 7 |
+| Salience work, salience upward, cognitive state and Attention | 8 + 4 + 8 |
+| Symbol access and age 1.00 echo/forms | 2 + 22 |
+| Operator writes, three field operators, look history, two checkpoint cases and one-backward suite | 5 + 3 + 1 + 2 + 8 |
+| Documentation links | 126 |
+
+257 passed. One existing scalar conversion warning in
+`test_item11_age100_echo_forms.py:211`. The live probes used a prescribed
+sequence at 0.1 and 1.0, including imagination before a look and with a
+word pending. They checked push eligibility, the actual STM deposit after
+blink, unchanged cognitive inputs, preserved receipts and unchanged LTM
+buffers. A strict pre-surface model load preserved learned menu scores
+and initialized the appended blink column at zero. The tests establish
+operator behavior and checkpoint weight loading. They make no claim about
+voluntary use or optimizer migration across menu sizes.
+
+Two CPU smoke runs used a temporary copy of
+`data/BasicModel_dev4096.xml` with the surface enabled at 0.1, fresh
+random draws, the existing cut cache and `bench_sentence_speed.py`
+with `--mode rounds --warmup-bricks 1 --measure-bricks 1`. The original
+lesson menu stayed in place. The measurements include the observation
+path. The scripted tests exercise imagined writes separately.
+
+| B | Rounds/sentence | Batched looks | Sentences/s | Peak RSS GiB | Source records MiB |
+|---|---:|---:|---:|---:|---:|
+| 4 | 52 | 5 | 0.40918 | 3.124 | 12.1875 |
+| 8 | 52 | 8 | 0.47221 | 4.976 | 24.375 |
+
+The two records together require 24 bytes per cell across the batch,
+`occurrenceCapacity + 1` pages and `basicPerceptCapacity` rows. Budget
+the address map, temporary reductions and simultaneous live states
+separately. Check larger inventories before enabling the feature.
+
+**Review handoff.** Claude should review source isolation and lane ownership.
+Antigravity should repeat the Stage 1 Metal measurements with the surface
+off and on at B=4 and B=8 using matched menus, then check a motor-enabled
+look, imagine, blink and enqueue sequence, peak allocation, graph guards
+and int32 scatter support. Keep the feature off by default and leave
+Stage 3 pending until device verification.
+
+## Integrating synchronous selection and the sensory field (2026-12-15)
+
+Integrated Stage 1 (`09330122aa`) and Stage 2 (`2dfad2ca19`) on `e2036e2011`.
+The model retains the completed field at the percept-to-concept boundary.
+`model.sensory_readout(sid)` returns observed, imagined, surprise and experience.
+Order-0 look uses independent gates. Imagination explicitly uses the
+lane-swapping transpose to represent expected absence. Upper orders retain
+negation. The combined fixed-schedule regression checks both routing modes
+and both sources after the pass. Blink clears selected lanes while preserving
+pending receipts. Both switches default off. On-demand dispatch skips unused
+projections outside whole-loop capture, which still runs the masked path.
+
+**Antigravity handoff.** Repeat the [Stage 1 trace](#synchronous-conceptual-selection-and-projection-on-demand-2026-12-15)
+at B=4 and B=8 with MPS bf16 Inductor. Compare both settings of
+`projectOnDemand` with the surface off and again with `architecture.sensoryField=true`
+in a separate configuration. Check reconstruction, request and location gradients,
+traversals on thought-only ticks, dispatch waits, steady throughput, peak allocations
+and zero new graphs after warmup. Exercise int32 scatter, scatter-reduce and
+coincident addresses, then look, imagine, blink one lane and enqueue the prior
+receipt. Compare all four readouts at permeability 0.1 and 1.
+
+**CPU integration checks.** `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 PYTHONPATH=bin`.
+Two workers maximum, one thread each, 8 GiB RSS and 30 minutes per worker.
+The graph tests explicitly select their capture backends.
+
+- `test_item10_conceptual_selection.py`, `test_item10_sensory_surface.py`, `test_sensory_field.py`, `test_intension_attention_and_monotonicity.py` and `test_grounded_number_lesson.py` passed 46/46 in 50.01 s, peak 2,035,360 KiB.
+- The open-state request regression in `test_item11_state_and_wff.py` and both where-gradient checks in `test_item17_looks_round2.py` passed 3/3 in 5.29 s, peak 1,011,024 KiB.
+- `test_sentence_fullgraph_regions.py` passed 3/3 on final source in 227.02 s, peak 2,868,480 KiB.
+- `test_doc_links.py` passed 127/127 in 27.37 s, peak 519,888 KiB.

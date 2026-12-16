@@ -181,6 +181,16 @@ class AttentionNetwork(nn.Module):
         for retired in ('stroke_feedback', 'canvas_feedback', 'painted_op_head',
                         'field_feedback', 'opening_feedback'):
             state_dict.pop(prefix + retired, None)
+        # Blink is appended to the named menu. Restore the entire learned
+        # prefix when opening a pre-surface model with that extra control.
+        owner = getattr(self.operation_layer, '_rule_owner', None)
+        if getattr(owner, 'sensory_field_enabled', False):
+            for name, axis in (('op_head', 0), ('op_bias', 0), ('progress_menu', 1)):
+                saved = state_dict.get(prefix + name)
+                target = current[name]
+                if saved is not None and saved.shape == target.narrow(axis, 0, target.size(axis) - 1).shape:
+                    extra = target.narrow(axis, target.size(axis) - 1, 1)
+                    state_dict[prefix + name] = torch.cat((saved, extra.detach().to(saved)), axis)
         for name, target in current.items():
             key = prefix + name
             value = state_dict.get(key)
@@ -299,7 +309,8 @@ def install(model):
     if net.width >= 8 and tree is not None and tree.numel():
         from Proprioception import operator_slots, rows
         _, operators = operator_slots(model, op_layer)
-        layout = rows(operators)
+        # Blink feedback follows the previous record, preserving its offsets.
+        layout = rows(operators - int(getattr(model, 'sensory_field_enabled', False)))
         # Start the one ReLU layer with both polarities of each feedback
         # signal. A zero projection together with a zero menu head would
         # give the same first update whether a unit was pending or not,
