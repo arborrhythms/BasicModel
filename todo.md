@@ -46,12 +46,12 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 - **Review before landing** [the reciprocal naming handoff](doc/plans/handoff/2026-12-15-item11-for-claude.md), including the sleep budget, upper Sigma checkpoint fields and event-band snapshot.
 
 1. **Bounded CPU verification sweeps:** Run default `BASICMODEL_DEVICE=cpu make test` on integrated commits (respecting [Testing](doc/Testing.md) memory caps) and track remaining failure counts against [Testing](doc/Testing.md). (The 5 open clusters from `f91e47f95a` — XOR stopping gate under `collapseEveryOrder=no`, `Salience.above` non-finite gradient, missing sentence programs, 11 `chunk_fixtures` failures, and intension-only look failures — are resolved on `main`; see [Testing](doc/Testing.md#claude-cpu-sweep-root-cause-fixes-2026-12-14).)
-2. **Host boundary** (`claude/host-boundary`, paused after Step A at Alec's request, 2026-12-15; [receipts](doc/Testing.md#host-boundary-step-a-environment-network-ownership-and-break-packet-2026-12-15)):
-   - **Step A, submitted:** `Environment` outside the model, the look and act networks in their spaces, one break packet for a brick's checks.
-   - **Step B, not started:** vocabulary, chunk, concept and layout growth only at the brick break. Decide whether the memory commit also moves after the optimizer step; that changes the step's loss.
-   - **Step C, not started:** tensor tables for `ReferenceLedger`, `Memory.Relations` and the Spaces.
-   - **Step D, not started, needs C:** the thought menu as `[B, candidates]` over STM nodes.
-   - **Census gate, not added:** 432 in-brick reads remain.
+2. **Host boundary** ([CPU audit](doc/Testing.md#device-boundary-and-focused-thought-2026-12-16)).
+   - **A.** Environment owns the break packet and receives one report of checks.
+   - **B.** Finish moving vocabulary, chunk, concept and layout growth to brick breaks. Keep memory commit before the optimizer step for coverage and replay, masked by packet soundness.
+   - **C.** Device tables cover MTM seats, clock storage, event records, relation endpoints and staged symbol addresses. Complete the Python payload and timeline migration, including reference requests, capacity handling, relation and extension readers. Keep pre-brick packing outside the measured interval.
+   - **D.** Retire separate close-time dispatch. Offer thought operators over resident STM nodes in [focused Attention](doc/ModelLoop.md#thought-within-focused-attention), under its existing budget. Compare legal masks, choices, witnesses, credit and spent work to the legacy executor. A field already concluded must never be executed again at close.
+   - **Exit gate open.** Run `test/probe_brick_host_boundary.py` with one warmup and one measured brick. Require zero device reads before the break, at most one packet read and unchanged reconstruction. Track post-break work separately.
 
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor)
 

@@ -479,47 +479,36 @@ def _symbol_bank_cache_key(space, rows, target_device):
     )
 
 
-def prepare_symbol_bank_host(space, device):
-    """Snapshot native CSW symbol indices, ids, and source orders on host."""
+def prepare_symbol_bank(space, device):
+    """Materialize the address layout on its owner at a topology change."""
     if space is None:
         return
     rows = sorted({int(row): int(identity) for (_, identity), row in space._csw_rows.items()}.items())
-    if not rows:
-        space._staged_symbol_bank_host = None
-        space._staged_symbol_bank_key = None
-        return
-    key = _symbol_bank_cache_key(space, rows, device)
-    if (getattr(space, '_staged_symbol_bank_key', None) == key
-            and getattr(space, '_staged_symbol_bank_host', None) is not None):
+    key = _symbol_bank_cache_key(space, rows, device) if rows else ()
+    if getattr(space, '_staged_symbol_bank_key', None) == key:
         return
     raw_ids = [identity for _, identity in rows]
-    ids = torch.tensor(raw_ids, device=device)
-    indices = ids.new_tensor([row for row, _ in rows])
-    orders = ids.new_tensor(space._batch_concept_source_orders(raw_ids))
-    space._staged_symbol_bank_host = (indices, ids, orders)
+    for name, values in (('_bank_rows', [row for row, _ in rows]),
+                         ('_bank_ids', raw_ids),
+                         ('_bank_orders', space._batch_concept_source_orders(raw_ids) if rows else [])):
+        data = torch.tensor(values, device=device, dtype=torch.long)
+        if isinstance(space, torch.nn.Module):
+            space.register_buffer(name, data, persistent=False)
+        else:
+            setattr(space, name, data)
     space._staged_symbol_bank_key = key
 
 
 def stage_symbol_bank(model, owner):
-    """Snapshot the native shared index, including every represented order."""
+    """Refresh learned keys without copying the shared address layout."""
     space = model._concept_owner()
     basis = space.similarity_codebook
-    if torch.compiler.is_compiling() and hasattr(space, '_staged_symbol_bank_host'):
-        staged = space._staged_symbol_bank_host
-        if staged is None:
-            return
-        indices, ids, orders = staged
-        keys = basis.lookup_rows(indices.to(basis.W.device)).detach()
-        owner.set_symbol_bank(keys, identities=ids.to(keys.device), orders=orders.to(keys.device),
-                              addresses=indices.to(keys.device))
-        return
-    prepare_symbol_bank_host(space, basis.W.device)
-    staged = getattr(space, '_staged_symbol_bank_host', None)
-    if staged is None:
-        return
-    indices, ids, orders = staged
-    keys = basis.lookup_rows(indices).detach()
-    owner.set_symbol_bank(keys, identities=ids, orders=orders, addresses=indices)
+    if not torch.compiler.is_compiling():
+        prepare_symbol_bank(space, basis.W.device)
+    if space._bank_rows.numel():
+        keys = basis.lookup_rows(space._bank_rows).detach()
+        owner.set_symbol_bank(keys, identities=space._bank_ids, orders=space._bank_orders,
+                              addresses=space._bank_rows)
 
 
 def stage_percept_expectation(model, active):

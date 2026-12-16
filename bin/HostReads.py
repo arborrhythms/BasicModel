@@ -13,6 +13,7 @@ import collections
 import inspect
 import linecache
 import os
+import weakref
 from contextlib import contextmanager
 
 import torch
@@ -56,7 +57,8 @@ class HostReads(TorchFunctionMode):
         self.reads = collections.Counter()
         self.stacks = collections.Counter()
         self.phase = 'brick'
-        self._host = {}
+        # Observing host provenance must not keep temporary graphs alive.
+        self._host = weakref.WeakValueDictionary()
         for value in host:
             self.mark(value)
 
@@ -87,6 +89,13 @@ class HostReads(TorchFunctionMode):
 
     def count(self, phase='brick'):
         return sum(n for (where, *_), n in self.reads.items() if where == phase)
+
+    def assert_boundary(self):
+        """Fail with call sites for any device read before the packet."""
+        if self.count() or self.count('packet') > 1:
+            offenders = [f'{n} {phase} {site} {how}' for (phase, site, how), n
+                         in self.reads.most_common() if phase in ('brick', 'packet')]
+            raise AssertionError('Host reads at brick boundary:\n' + '\n'.join(offenders))
 
     def __torch_function__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}

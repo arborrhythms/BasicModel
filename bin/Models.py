@@ -9396,8 +9396,8 @@ class BasicModel(BaseModel):
         prepare_geometry(self, owner)
         _exp = getattr(getattr(self, 'symbolSpace', None), 'expectation', None)
         if _exp is not None:
-            from ModelAttention import prepare_symbol_bank_host, stage_symbol_bank
-            prepare_symbol_bank_host(owner, device)
+            from ModelAttention import prepare_symbol_bank, stage_symbol_bank
+            prepare_symbol_bank(owner, device)
             stage_symbol_bank(self, _exp)
             for _buf_name in ('_bank_keys', '_bank_ids', '_bank_addresses', '_bank_orders'):
                 _buf = getattr(_exp, _buf_name, None)
@@ -9493,8 +9493,8 @@ class BasicModel(BaseModel):
                                 # the raw input inside _forward_per_stage, before any
                                 # lex+embed, so there is no InputSpace stem to stage.
                                 self._staged_in_sub = self._lex_embed_stem(input_data)
-                            from ModelAttention import prepare_symbol_bank_host, stage_symbol_bank
-                            prepare_symbol_bank_host(owner, input_data.device)
+                            from ModelAttention import prepare_symbol_bank, stage_symbol_bank
+                            prepare_symbol_bank(owner, input_data.device)
                             _exp = getattr(getattr(self, 'symbolSpace', None), 'expectation', None)
                             if _exp is not None:
                                 stage_symbol_bank(self, _exp)
@@ -13439,8 +13439,7 @@ class BasicModel(BaseModel):
         else:
             key = None
         rows = self._word_symbol_rows()
-        if rows is None or (not torch.is_tensor(cids) and not torch.is_tensor(oids)) or (
-                not torch.compiler.is_compiling() and not bool((rows >= 0).any())):
+        if rows is None or (not torch.is_tensor(cids) and not torch.is_tensor(oids)):
             out = None
         else:
             unknown = torch.full_like(rows, -1)

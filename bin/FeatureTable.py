@@ -44,6 +44,17 @@ class FeatureTable:
         self.rows = indices([row for row, _ in keys])
         self.percepts = indices([percept for _, percept in keys])
         self.weights = torch.tensor([pairs[key] for key in keys], device=device).reshape(-1)
+        # Each wired row has a static list until the Sigma revision
+        # changes. Group by true fan-in to preserve reduction order.
+        groups = {}
+        by_row = {}
+        for i, (row, percept) in enumerate(keys):
+            if pairs[row, percept] > 0:
+                by_row.setdefault(row, []).append(i)
+        for row, slots in by_row.items():
+            groups.setdefault(len(slots), []).append((row, slots))
+        self.groups = [(indices([r for r, _ in group]), indices([v for _, v in group]))
+                       for group in groups.values()]
         self.towers = []
         self._tower_kinds = []
         id_w = basic.identity_width
@@ -113,37 +124,15 @@ class FeatureTable:
     def forms(self, owner, rows, fallback, band=0):
         basic = owner.basic_percepts
         self.refresh(owner, basic, rows.device)
-        lookup = rows.new_full((owner.nVectors,), -1)
-        lookup[rows] = torch.arange(len(rows), device=rows.device)
-        target = lookup[self.rows]
-        present = target >= 0
-        # A member's weight, then the percept chart.
-        weights = self.weights[present].to(torch.promote_types(torch.float32, basic.value_codes.dtype))
-        positive = weights > 0
-        target, weights = target[present][positive], weights[positive].to(basic.value_codes)
-        percepts = self.percepts[present][positive]
-        counts = torch.bincount(target, minlength=len(rows))
-        fallback = torch.where(counts == 0, fallback, -1)
-        selected = fallback >= 0
-        requested, inverse = torch.unique(torch.cat((percepts, fallback[selected])), return_inverse=True)
-        codes = self.codes(basic, requested, band)
-        forms = basic.value_codes.new_zeros(len(rows), basic.width + int(band))
-        forms[selected] = codes[inverse[len(percepts):]]
-        # Match the native sum's reduction length and order exactly. Padding
-        # unequal lists or accumulating one float at a time can change the last bit.
-        counts_list = counts.tolist()
-        start = 0
-        by_count = {}
-        row_starts = []
-        for idx, c in enumerate(counts_list):
-            row_starts.append(start)
-            if c > 0:
-                by_count.setdefault(c, []).append(idx)
-            start += c
-        for count, group_rows in by_count.items():
-            group = rows.new_tensor(group_rows)
-            starts = rows.new_tensor([row_starts[i] for i in group_rows])
-            take = starts[:, None] + torch.arange(count, device=rows.device)
-            weight = weights[take]
-            forms[group] = ((codes[inverse[take]] * weight[..., None]).sum(1) / weight.sum(1, keepdim=True)).clamp(0, 1)
-        return forms
+        if not len(basic.index):
+            return basic.value_codes.new_zeros(len(rows), basic.width + int(band))
+        codes = self.codes(basic, torch.arange(len(basic.index), device=rows.device), band)
+        result = codes.new_zeros(owner.nVectors, codes.shape[-1])
+        wired = torch.zeros(owner.nVectors, dtype=torch.bool, device=rows.device)
+        for group, take in self.groups:
+            weight = self.weights[take].to(codes)
+            values = codes[self.percepts[take]]
+            result[group] = ((values * weight[..., None]).sum(1) / weight.sum(1, keepdim=True)).clamp(0, 1)
+            wired[group] = True
+        use = ~wired[rows] & (fallback >= 0)
+        return torch.where(use[:, None], codes[torch.where(use, fallback, 0)], result[rows])

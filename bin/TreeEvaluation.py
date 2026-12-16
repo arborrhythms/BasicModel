@@ -19,6 +19,8 @@ no operator.
 """
 import torch
 
+from HostReads import free
+
 from Memory import STMChunks
 
 
@@ -96,7 +98,9 @@ def evaluate(language, tree, *, leaves=None):
     kernel). ``leaves`` ``[B, C, D]`` gives the leaves' values in place of
     the tree's own (``BUFFER``); the gradient of a computed node reaches the
     leaves it stands over. A round computes every node whose children are
-    known, so the rounds are the tree's height."""
+    known on CPU. The masked schedule advances one node per lane.
+    As in OperatorStores, replay the stored operands directly. Applying
+    content_operand here would erase the position bands a second time."""
     value = tree[STMChunks.BUFFER] if leaves is None else leaves
     children, operator = tree[STMChunks.CHILDREN], tree[STMChunks.OPERATOR]
     left, right = children[..., 0], children[..., 1]
@@ -113,6 +117,26 @@ def evaluate(language, tree, *, leaves=None):
         left_known = known.gather(1, left.clamp_min(0)) | (left < 0)
         right_known = known.gather(1, right.clamp_min(0)) | (right < 0)
         ready = computable & ~known & left_known & right_known
+        if not free(value):
+            # One ready node per stream. C seats bound the number of
+            # advances, even with shared children. Cycles stay unresolved.
+            slot = ready.long().argmax(1, keepdim=True)
+            valid = ready.gather(1, slot)
+            op = operator.gather(1, slot)
+            lhs, rhs = left.gather(1, slot), right.gather(1, slot)
+            def read(index):
+                return out.gather(1, index.clamp_min(0)[..., None].expand(-1, -1, out.shape[-1]))
+            result, first, second = read(slot), read(lhs), read(rhs)
+            taken = computed.gather(1, slot)
+            for concept, arity, adapter, _ in table:
+                match = valid & (op == concept) & ((rhs >= 0) if arity == 2 else (rhs < 0))
+                args = [torch.where(match[..., None], x, .5) for x in (first, second)[:arity]]
+                result = torch.where(match[..., None], adapter(*args).to(out), result)
+                taken = taken | match
+            out = out.scatter(1, slot[..., None].expand_as(result), result)
+            computed = computed.scatter(1, slot, taken)
+            known = known.scatter(1, slot, known.gather(1, slot) | valid)
+            continue
         if not bool(ready.any()):
             break
         updates = []
@@ -122,15 +146,9 @@ def evaluate(language, tree, *, leaves=None):
             if not len(index):
                 continue
             row, node = index.unbind(-1)
-            impl = getattr(adapter, 'gl', adapter)
-            content = getattr(impl, 'content_operand', None)
             first = out[row, left[row, node]][:, None]
-            if callable(content):
-                first = content(first)
             if arity == 2:
                 second = out[row, right[row, node]][:, None]
-                if callable(content):
-                    second = content(second)
                 made = adapter(first, second)
             else:
                 made = adapter(first)

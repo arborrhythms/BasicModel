@@ -61,10 +61,12 @@ def metric(optimizer, parameter, like, rows=None):
         step_active = None
     variance = state['exp_avg_sq']
     if rows is not None:
-        selected = torch.zeros_like(like)
-        live = rows < variance.shape[0]
-        selected[live] = variance[rows[live]].to(selected)
-        variance = selected
+        if variance.shape[0]:
+            live = rows < variance.shape[0]
+            selected = variance[torch.where(live, rows, 0)].to(like)
+            variance = torch.where(live.view(*live.shape, *([1] * (selected.ndim - live.ndim))), selected, 0.)
+        else:
+            variance = torch.zeros_like(like)
     elif variance.shape != like.shape:
         selected = torch.zeros_like(like)
         selected[:variance.shape[0]] = variance.to(selected)

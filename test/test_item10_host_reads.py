@@ -258,18 +258,18 @@ def test_columns_in_use_share_one_read():
     assert reads['total'] == 1, reads
 
 
-def test_batch_report_reads_each_cost_once():
+def test_batch_report_accumulates_costs_without_host_reads():
     import Models
     from types import SimpleNamespace
     from unittest.mock import patch
-    owner = SimpleNamespace(_what_report_state=lambda: report)
+    owner = SimpleNamespace(_what_report_state=lambda: report, environment=SimpleNamespace(diagnostics_enabled=True))
     report = dict(families={}, batches=0, sentences=0, seconds=0.)
     kinds = [SimpleNamespace(relation=SimpleNamespace(value=v)) for v in ('what', 'what', 'where')]
     answer, recon = torch.rand(()), torch.rand(())
     with patch.object(Models, 'question_batch', lambda q: q):
         _, reads = _run_host_read_census(
             lambda: Models.BasicModel._record_what_batch(owner, kinds, answer, recon))
-    assert reads['total'] == 2, reads
+    assert reads['total'] == 0, reads
     assert report['families']['what'] == dict(batches=2, answer_cost_sum=2 * float(answer),
                                               reconstruction_cost_sum=2 * float(recon))
     assert report['families']['where']['batches'] == 1

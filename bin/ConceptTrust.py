@@ -143,12 +143,16 @@ class ConceptTrust(nn.Module):
     def project(self, rows=None, *, active=None):
         bank = self.owner.similarity_codebook
         if rows is None:
-            rows = self.allocated.nonzero().flatten()
+            rows = torch.arange(len(self.allocated), device=self.allocated.device)
+            active = self.allocated if active is None else self.allocated & active
         else:
-            negative = bool((rows < 0).any()) if torch.is_tensor(rows) else any(index < 0 for index in rows)
-            if negative and getattr(bank, 'mereology', None) is not None:
-                raise IndexError('concept row is outside the constructed inventory')
             rows = torch.as_tensor(rows, device=bank.W.device, dtype=torch.long)
+            if getattr(bank, 'mereology', None) is not None:
+                from Meaning import require_sentence_tensor
+                valid = rows >= 0
+                require_sentence_tensor(valid.all(), 'concept row is outside the constructed inventory', IndexError)
+                rows = rows.clamp_min(0)
+                active = valid if active is None else active & valid
         if not len(rows):
             return
         values = bank.W[rows].clone()

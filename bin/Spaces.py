@@ -17159,13 +17159,21 @@ class ConceptualSpace(Space):
         from RoundTensors import index_range
         ids = index_range(store.nInput, field.device)
         columns = store.full_column_lanes_at(field, addresses, delayed)
-        codes = self._field_codes(rows=addresses).transpose(0, 1).to(field).clamp(0, 1)
+        # The full descent broadcasts a single immutable address chart.
+        # Keep that chart shared through FieldPi's saved coordinates.
+        shared = (addresses.size(1) > 0 and addresses.stride(1) == 0
+                  and not self.similarity_codebook.W.requires_grad)
+        chart = addresses[:, 0] if shared else addresses
+        codes = self._field_codes(rows=chart)
+        if not shared:
+            codes = codes.transpose(0, 1)
+        codes = codes.to(field).clamp(0, 1)
         # A live field supplies its own magnitude. Read the same direction
         # for each occupied seat, independently of a durable trust radius.
         geometry = getattr(self.similarity_codebook, 'mereology', None)
         if geometry is not None and geometry.meaning_pairs:
             start = geometry.percept_event_width
-            direction = geometry.structural_codes(addresses.clamp_min(0)).to(field)
+            direction = geometry.structural_codes(chart.clamp_min(0)).to(field)
             codes = torch.cat((codes[..., :start], direction,
                                codes[..., start + geometry.meaning_pairs:]), -1)
         # Pair only when both fit the original tile budget. The

@@ -5533,3 +5533,51 @@ Check zero post-warmup graphs, peak live memory over several bricks,
 fixed-schedule inactive masks, query and delay isolation, the gradient
 at zero drive and independent reader retention. Compare Metal queue
 waits and overlapping kernels directly. Keep the default off.
+
+### Device boundary and focused thought, 2026-12-16
+
+Base `5b1d7dce73`. This is a partial migration. The zero-read exit criterion remains open.
+
+**Thought ownership.** [Thought within focused attention](ModelLoop.md#thought-within-focused-attention) calls for one shared menu. The old independent policy networks are gone (`test_retired_controllers_cannot_be_constructed_or_restored`). Today `SentencePath.finish` and `think` can still dispatch `ThoughtClosing.close`, and `_run_selected_sentence_thoughts` can offer a field that hasn't finished. Both should honor `thought_completed`. Do not train a second chooser or launch a second batched episode at close. The eventual device menu needs STM node operands, legal masks from `rule_available`, bounded work and child returns in the same focused rounds as reading. Preserve the episode executor as a parity oracle until decisions, evidence, work and witnesses match. Removing the call today would silently drop answers.
+
+**Ownership and remaining reads.** Entry/name/pending writes use device indices and preserve insertion order. Transient buffers and clock tables follow module migration. Resolution joins both tagged STM references to MTM names, events and identities before the Python payload adapter. Event growth, eviction, reporting keys, pending metadata, admission and access windows still use Python. In particular, replacing `_prepare` lists with detached tensors directly failed the immutable metadata contract in `Meaning._freeze_metadata`. That experiment was reverted. The next change needs a typed handle into a resident request table. The registered symbol bank now holds layout buffers, and calculated keys are refreshed independently. Pre-brick byte, predicate and property tables remain. The census still sees `_unit_span_byte_tables` in the ordinary schedule.
+
+**CPU dispatch audit.** The eager shortcuts in `Language` select grammar faces, `SentenceAttends` stops the loop and skips idle forecasts, `Layers` skips empty targets and sparse routes and specializes fractional dense Pi, `Symbols` avoids exclusive products without saturation, and `ConceptPlacement` reduces sparse relations by edge. `GradientProjection` retains CPU Adam step correction in Python double precision. The static path in `Salience` and `TreeEvaluation` applies under accelerator rules. The ordinary compact path avoids evaluating inactive seats. The aggregate accelerator-rules attempt hit the worker memory cutoff. Per-site CPU benefit has not been isolated. The LTM scalar/name/episode caches, `_direction_records_cache` and legacy rule flags still serve Python consumers. Removing those caches before replacing their callers can add synchronizations.
+
+**CPU measurements.** One thread per worker, eager fp32, compile and autoload off. Benchmark seed 1, cached `output/item1-2/cut_state.pt`, one warmup and one measured brick. Timings are separate samples, with other CPU activity during the runs. RSS is the sampled process tree in MiB. These figures show fewer reads on the CPU schedule and lower throughput. They do not establish an accelerator speedup.
+
+| Revision | B | Steady sent/s | Host census sent/s | Benchmark reads | Steady / census RSS | Reconstruction warm → measured |
+|---|---:|---:|---:|---:|---:|---|
+| Base | 4 | 0.6099 | 0.6055 | 1,189 | 3,573 / 3,086 | 0.668672 → 0.392347 |
+| Branch | 4 | 0.5809 | 0.5945 | 1,116 | 3,602 / 3,602 | 0.668672 → 0.392347 |
+| Base | 8 | 0.7617 | 0.7287 | 1,342 | 5,295 / 4,967 | 0.666124 → 0.512016 |
+| Branch | 8 | 0.6572 | 0.7307 | 1,271 | 5,505 / 5,504 | 0.666124 → 0.512016 |
+
+An intermediate run during the fullgraph sweep measured 0.4366 / 0.5561 steady sent/s at B=4 / 8. At that intermediate revision a temporary XML with sensoryField, pipelinedRounds and synchronousRounds enabled measured 0.4185 / 0.2846 steady and 0.3779 / 0.2660 census sent/s, 959 / 2,322 reads, 3,058 / 3,025 MiB steady and 2,155 / 3,168 MiB census RSS. Measured reconstruction was 0.392215 / 0.511861. Both synchronous rounds and inverse learning remain disabled by default.
+
+**Strict gate.** The benchmark's `host_reads` and the provenance-aware `HostReads` mode count different events. For the latter, use the following command under the worker cap. Add `--cpu-shortcuts` to diagnose the ordinary CPU path. Only one warmup brick should be supplied. The probe deliberately exits nonzero for offending sites.
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin .venv/bin/python test/probe_brick_host_boundary.py --model data/BasicModel_dev4096.xml --batch-size 8 --seed 1 --warmup-bricks 1 --measure-bricks 1 --mode steady
+```
+
+On the ordinary schedule the B=8 count before / at / after the packet went from 654 / 1 / 109 around runBatch on base to 576 / 1 / 96 on the branch. The branch count matched when measured just inside the packet context. A CPU-only Adam step happens after the packet. The ordinary schedule includes 100 compact salience reads, 57 tree polls and 52 eager round polls. Other examples include 52 token resolutions, 28 thought choices, 22 ordered key reports, 21 candidate comparisons and 16 reference page reads. Do not subtract CPU shortcuts to estimate the fixed schedule. The supplied 1,150 accelerator-rules count is an external baseline. Local attempts on base, with weak profiler references, and with the initial masked path hit the 8 GiB watchdog (last samples 8,427, 8,213 and 8,498 MiB respectively, including sampling overshoot).
+
+Sharing broadcast coordinates across the pooled field passed exact output and activation-gradient comparison. Even with those charts the final B=8 accelerator-rules probe stopped at the safety cutoff (8,023 MiB sampled after 60.9 s). No final accelerator-rules count or reconstruction result is available. The focused tests cover reference lookup, timeline writes and masked tree forward/backward with the one-packet check. They cannot certify the entire training brick.
+
+**Regression history.** With both slow-test switches enabled the first 319-case bounded sweep completed 311 passes, four failures and four missing-phase skips. The reporting fixture still expected host cost reads and lacked diagnostics configuration. It now requires zero reads while checking the same sums. Tree replay was stripping position bands from stored operands. The original report failure and two direct replay failures reproduced using base modules. The base comparison stopped during the separate lesson's cut-file lock wait. A first retry of the lesson captured cut-training operators after a source change invalidated the cache during the test (8 checked nodes across 173 recorded operations). With stable sources the same assertions passed, including exact comparison of the lesson's stored values. Tree and doc checks passed 135/135. The four `mtm_reidentification` parameterizations have a null phase registry entry. Executing their assertions without the artifact plugin failed 4/4 on both the base modules and the branch. This is untrained behavior and supplies no trained certificate.
+
+**Antigravity handoff.** With the same cut, seed and brick counts, measure B=4 and 8 separately on MPS with bf16, first eager and then Inductor. Compare warm and measured reconstruction, operator decisions, memory peaks, queue waits, graph breaks and recompiles. Check the masked salience and tree paths, shared FieldPi addresses, bool scatter reduction, signed int64 token comparisons, clock migration and exactly one packet transfer. Use a native Metal trace to identify synchronization from dynamic indexing missed by the Python census. Keep the two optional training switches off for the baseline.
+
+**Final split runs.** The combined direct pytest worker hit the safety cutoff at 8,009 MiB. Smaller CPU workers with `RUN_SLOW=1 RUN_SLOW_FRACTION=1` completed the following checks. No new skips or seeds were introduced.
+
+| Suites | Passed | Phase gated | Peak MiB |
+|---|---:|---:|---:|
+| Boundary, packet, reference tables and close, static memory, shared imagination | 56 | 4 | 3,505 |
+| Stage 3 | 12 | 0 | 6,579 |
+| Sensory field, inverse Sigma/Pi, unified controller, Item 4 Step 0, thought review, symbol access | 78 | 0 | 1,807 |
+| Derivation, placement, host reads, tree evaluation and salience | 37 | 0 | 2,253 |
+| Sentence fullgraph regions, ordinary and inverse | 6 | 0 | 6,793 |
+| Documentation links | 130 | 0 | 537 |
+
+Total across these distinct suites was 319 passed and four phase gated. The separate whole-brick probe remains red.

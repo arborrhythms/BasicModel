@@ -54,7 +54,7 @@ def candidate_eligible(owner, identity, record, *, kind, order, stream, allow_pr
         if isinstance(identity, tuple) and identity[:1] in (('ltm',), ('sym',)):
             return owner._concept_source_order(identity) == order
         return record.get('member_order', order) == order
-    if not pool.in_window(token, stream) or entry.refinement.get('member_kind', 'reference') != kind:
+    if not pool.in_window(entry, stream) or entry.refinement.get('member_kind', 'reference') != kind:
         return False
     return (entry.refinement.get('member_order', order) == order or
         (allow_promotion and kind == 'reference' and entry.symbol is not None
@@ -124,7 +124,7 @@ def menu(owner, occurrence, candidates, *, value, where, when, stream, projected
     candidates = {**chunk_candidates(owner, site.kind, order, stream), **candidates}
     # The pool and recent STM chunks are the same menu, with no preferred store.
     for key, entry in pool.entries.items():
-        if entry.order is not None or not pool.in_window(key, stream):
+        if entry.order is not None or not pool.in_window(entry, stream):
             continue
         if (entry.refinement.get('member_kind', 'reference') != site.kind or
                 entry.refinement.get('member_order', order) != order):
@@ -222,7 +222,7 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
             target = None
     if target is None and site.native is not None:
         target = next((key for key, entry in pool.entries.items()
-                       if entry.native == site.native and pool.in_window(key, stream)
+                       if entry.native == site.native and pool.in_window(entry, stream)
                        and entry.refinement.get('member_kind', site.kind) == site.kind
                        and entry.refinement.get('member_order', order) == order), None)
     # Reading an LTM pointer from STM must not import it into the pool.

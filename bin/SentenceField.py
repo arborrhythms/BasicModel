@@ -492,7 +492,8 @@ def select_fields(fields, winners):
     from SentenceCompose import select_streams
     if not torch.is_tensor(winners):
         winners = torch.as_tensor(winners, device=fields[0].evidence.device, dtype=torch.long)
-    compiling = torch.compiler.is_compiling()
+    from HostReads import free
+    compiling = not free(winners)
     # This host schema choice preserves the compact public field shape.
     # All numerical retention below is independent of the number of streams.
     checked = range(len(fields)) if compiling else winners.tolist()

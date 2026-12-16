@@ -1,9 +1,8 @@
-"""Quarantined host-side reference ledger backing legacy ``ReferenceClose`` and ``FamiliarTier``.
+"""Device seat tables and the Python payload view for reference close.
 
-Runtime ``bind()`` / ``apply()`` / ``dequeue()`` paths use
-:class:`TemporaryPools.BindSymbolLinks` (``mtm.bind_links``) directly on device;
-this module isolates the legacy host-dict ledger (``entries``, ``names``,
-``pending``, transient ids, and close/access clocks) away from ``MediumTermMemory``.
+The ledger owns the entry, name, pending, event and clock tensors. Legacy
+readers still request Python keys and variable-length timelines. Runtime
+bind, apply and dequeue use TemporaryPools.BindSymbolLinks directly.
 """
 
 from __future__ import annotations
@@ -289,11 +288,28 @@ class _StreamClockTensorMap(collections.abc.MutableMapping):
 
     def __init__(self, max_streams=64):
         size = int(max_streams) + 1
-        self._values = torch.zeros(size, dtype=torch.long, device='cpu')
-        self._present = torch.zeros(size, dtype=torch.bool, device='cpu')
+        self.storage = nn.Module()
+        self.storage.register_buffer('_values', torch.zeros(size, dtype=torch.long), persistent=False)
+        self.storage.register_buffer('_present', torch.zeros(size, dtype=torch.bool), persistent=False)
         self._py_values = [0] * size
         self._py_present = [False] * size
         self._count = 0
+
+    @property
+    def _values(self):
+        return self.storage._values
+
+    @_values.setter
+    def _values(self, value):
+        self.storage._values = value
+
+    @property
+    def _present(self):
+        return self.storage._present
+
+    @_present.setter
+    def _present(self, value):
+        self.storage._present = value
 
     def _slot(self, key, *, grow=False):
         if key is None:
@@ -459,14 +475,39 @@ class _AccessClockTensorMap(collections.abc.MutableMapping):
     def __init__(self, capacity=64, max_streams=64):
         cap = max(1, int(capacity))
         width = int(max_streams) + 1
-        self._ticks = torch.zeros((cap, width), dtype=torch.long, device='cpu')
-        self._present = torch.zeros((cap, width), dtype=torch.bool, device='cpu')
+        self.storage = nn.Module()
+        self.storage.register_buffer('_ticks', torch.zeros((cap, width), dtype=torch.long), persistent=False)
+        self.storage.register_buffer('_present', torch.zeros((cap, width), dtype=torch.bool), persistent=False)
         # Each row's key code, so the ledger joins clocks to seats on device.
-        self._row_codes = torch.full((cap,), _NONE, dtype=torch.long, device='cpu')
+        self.storage.register_buffer('_row_codes', torch.full((cap,), _NONE, dtype=torch.long), persistent=False)
         self._codes = None
         self._key_to_row = {}
         self._rows = {}
         self._free_rows = list(range(cap - 1, -1, -1))
+
+    @property
+    def _ticks(self):
+        return self.storage._ticks
+
+    @_ticks.setter
+    def _ticks(self, value):
+        self.storage._ticks = value
+
+    @property
+    def _present(self):
+        return self.storage._present
+
+    @_present.setter
+    def _present(self, value):
+        self.storage._present = value
+
+    @property
+    def _row_codes(self):
+        return self.storage._row_codes
+
+    @_row_codes.setter
+    def _row_codes(self, value):
+        self.storage._row_codes = value
 
     def _claim(self, key, row):
         if self._codes is not None:
@@ -619,9 +660,12 @@ class ReferenceLedger(nn.Module):
             raise ValueError('mtmHorizon must be positive')
         super().__init__()
         self.capacity = int(capacity)
+        self._first_transient = int(n_vectors)
         self.horizon = horizon
         self._close_ticks = _StreamClockTensorMap()
         self._access_clocks = _AccessClockTensorMap(capacity=self.capacity)
+        self.close_storage = self._close_ticks.storage
+        self.access_storage = self._access_clocks.storage
         self.pending_step = 0
         self.field_width = min(256, int(n_vectors)) if field_width is None else int(field_width)
         self.match_part = None if match_part is None else float(match_part)
@@ -631,12 +675,12 @@ class ReferenceLedger(nn.Module):
         self.candidate_counter = 0
         self.register_buffer(
             'transient_ids',
-            torch.arange(int(n_vectors), int(n_vectors) + self.capacity, dtype=torch.long, device='cpu'),
+            torch.arange(int(n_vectors), int(n_vectors) + self.capacity, dtype=torch.long),
             persistent=False,
         )
         self.register_buffer(
             'transient_used',
-            torch.zeros(self.capacity, dtype=torch.bool, device='cpu'),
+            torch.zeros(self.capacity, dtype=torch.bool),
             persistent=False,
         )
         cap = self.capacity
@@ -655,10 +699,6 @@ class ReferenceLedger(nn.Module):
         self._codes = _KeyCodes()
         self._access_clocks._codes = self._codes
         self._births = 0
-        # Cold seat -> key payload indices (lists, never consulted for liveness).
-        self._entry_keys = [None] * cap
-        self._name_keys = [None] * names
-        self._pending_keys = [None] * cap
         self._entry_table = _LedgerTable(self, 'entry')
         self._name_table = _LedgerTable(self, 'name')
         self._pending_table = _LedgerTable(self, 'pending')
@@ -691,58 +731,69 @@ class ReferenceLedger(nn.Module):
     def pending(self, value):
         self._pending_table.replace(value)
 
-    _TABLES = {
-        'entry': ('entry_rows', 'entry_live', '_entry_keys', E_KEY),
-        'name': ('name_rows', 'name_live', '_name_keys', N_MENTION),
-        'pending': ('pending_rows', 'pending_live', '_pending_keys', P_KEY),
-    }
+    def _decode(self, kind, codes):
+        """Only the variable-length Python payload view needs key objects."""
+        table = getattr(self, '_' + kind + '_table')
+        keys = {self._codes.lookup(key): key for key in table}
+        return [keys.get(code) for code in codes]
+
+    @property
+    def _entry_keys(self):
+        return self._decode('entry', self.entry_rows[:, E_KEY].tolist())
 
     def _birth(self):
         self._births += 1
         return self._births
 
-    def _slot(self, kind, code):
-        """One read: the row holding ``code`` (or None) and the first free row."""
-        rows_name, live_name, keys_name, column = self._TABLES[kind]
-        rows, live = getattr(self, rows_name), getattr(self, live_name)
-        hit = live & (rows[:, column] == code)
-        free = ~live
-        found, at, vacant, first = torch.stack((
-            hit.any().long(), hit.long().argmax(), free.any().long(), free.long().argmax())).tolist()
-        if not vacant and not found:
-            first = self._grow(kind)
-        return (at if found else None), first
-
     def _grow(self, kind):
-        """Double a full table (preallocated capacity is the steady state)."""
-        rows_name, live_name, keys_name, _ = self._TABLES.get(kind, ('event_rows', 'event_live', None, None))
-        rows, live = getattr(self, rows_name), getattr(self, live_name)
-        size = rows.shape[0]
-        grown = rows.new_full((size * 2, rows.shape[1]), _NONE)
-        grown[:size] = rows
-        alive = live.new_zeros(size * 2)
-        alive[:size] = live
-        setattr(self, rows_name, grown)
-        setattr(self, live_name, alive)
-        if keys_name is not None:
-            getattr(self, keys_name).extend([None] * size)
-        return size
+        """Cold import of a table larger than its initial capacity."""
+        rows = getattr(self, kind + '_rows')
+        live = getattr(self, kind + '_live')
+        setattr(self, kind + '_rows', torch.cat((rows, torch.full_like(rows, _NONE))))
+        setattr(self, kind + '_live', torch.cat((live, torch.zeros_like(live))))
 
-    def _seat(self, key):
-        code = self._codes.lookup(key)
-        return None if code is None else self._slot('entry', code)[0]
+    def _write_slot(self, kind, key, old, columns):
+        """Insert, replace or erase one record without reading a seat.
 
-    def _ordered(self, mask, birth):
-        """Rows selected by ``mask`` in insertion order, by one read."""
-        order = torch.where(mask, birth, _BIG).argsort()
-        packet = torch.cat((mask.sum().reshape(1), order)).tolist()
-        return packet[1:1 + packet[0]]
+        All three layouts start with the key and end with insertion order.
+        Keep the index one-dimensional even for a singleton to avoid the
+        implicit scalar conversion of tensor[zero_dimensional_index].
+        """
+        from Meaning import require_sentence_tensor
+        live = getattr(self, kind + '_live')
+        inserting = old is _MISSING
+        if inserting and len(getattr(self, '_' + kind + '_table')) >= len(live):
+            self._grow(kind)
+            live = getattr(self, kind + '_live')
+        rows = getattr(self, kind + '_rows')
+        code = self._codes.acquire(key) if inserting else self._codes.lookup(key)
+        hit = live & (rows[:, 0] == code)
+        mask = ~live if inserting else hit
+        valid = mask.any() & (~hit.any() if inserting else True)
+        require_sentence_tensor(valid, f'MTM {kind} table and payload disagree', RuntimeError)
+        seat = mask.long().argmax().reshape(1)
+        if columns is None:
+            update = rows.new_full((1, rows.shape[1]), _NONE)
+            self._codes.release(key)
+        else:
+            birth = rows.new_tensor([[self._birth()]]) if inserting else rows.index_select(0, seat)[:, -1:]
+            update = torch.cat((rows.new_tensor([[code, *columns]]), birth), 1)
+        rows.index_copy_(0, seat, torch.where(valid, update, rows.index_select(0, seat)))
+        live.index_copy_(0, seat, torch.where(valid, columns is not None, live.index_select(0, seat)))
+        return seat
 
-    def _entry_row(self, key, token, code):
+    def _ordered(self, kind, mask):
+        """Decode a cold report in insertion order, with fixed device shape."""
+        rows = getattr(self, kind + '_rows')
+        order = torch.where(mask, rows[:, -1], _BIG).argsort()
+        codes = torch.where(mask, rows[:, 0], _NONE)[order].tolist()
+        return self._decode(kind, (code for code in codes if code != _NONE))
+
+    def _entry_row(self, key, token):
         refinement = getattr(token, 'refinement', None) or {}
         order = getattr(token, 'order', None)
         return [
-            code, _column(getattr(token, 'transient', None)), _column(getattr(token, 'symbol', None)),
+            _column(getattr(token, 'transient', None)), _column(getattr(token, 'symbol', None)),
             _column(getattr(token, 'native', None)), _column(getattr(token, 'kind', None)),
             _column(order), _column(getattr(token, 'when', None)), _column(getattr(token, 'count', None)),
             int(bool(getattr(token, 'pending', False))), int(order is not None),
@@ -752,34 +803,15 @@ class ReferenceLedger(nn.Module):
         ]
 
     def _write_entry(self, key, old, token):
-        code = self._codes.lookup(key)
-        seat, free = self._slot('entry', code) if code is not None else (None, None)
-        if (seat is None) != (old is _MISSING):
-            raise RuntimeError(f'MTM entry table and payload disagree on {key!r}')
-        if seat is None:
-            code = self._codes.acquire(key)
-            seat = self._slot('entry', code)[1] if free is None else free
-            self._entry_keys[seat] = key
-            row = self._entry_row(key, token, code) + [self._birth()]
-            self.entry_rows[seat] = torch.tensor(row, dtype=torch.long, device=self.entry_rows.device)
-            self.entry_live[seat] = True
-        else:
-            row = self._entry_row(key, token, code)
-            self.entry_rows[seat, :E_BIRTH] = torch.tensor(row, dtype=torch.long, device=self.entry_rows.device)
+        seat = self._write_slot('entry', key, old, self._entry_row(key, token))
         old_timelines = None if old is _MISSING else getattr(old, 'timelines', None)
         timelines = getattr(token, 'timelines', None)
         if timelines is not old_timelines:
             self._write_events(seat, old_timelines, timelines)
 
     def _erase_entry(self, key, old):
-        seat = self._seat(key)
-        if seat is None:
-            raise RuntimeError(f'MTM entry table and payload disagree on {key!r}')
+        seat = self._write_slot('entry', key, old, None)
         self._write_events(seat, getattr(old, 'timelines', None), None)
-        self.entry_live[seat] = False
-        self.entry_rows[seat] = _NONE
-        self._entry_keys[seat] = None
-        self._codes.release(key)
 
     def _write_events(self, seat, old, new):
         """Replace one seat's rows of the timeline table."""
@@ -788,79 +820,47 @@ class ReferenceLedger(nn.Module):
                 self._codes.release(event.occurrence)
         self.event_live &= self.event_rows[:, V_SEAT] != seat
         rows = [
-            [seat, index, self._codes.acquire(event.occurrence), _column(event.role),
+            [index, self._codes.acquire(event.occurrence), _column(event.role),
              _column(event.verb), _column(event.when)]
             for index, timeline in enumerate(new or ()) for event in timeline.events
         ]
         if not rows:
             return
-        free = (~self.event_live).nonzero().flatten()[:len(rows)]
-        while free.numel() < len(rows):
-            self._grow('event')
-            free = (~self.event_live).nonzero().flatten()[:len(rows)]
-        self.event_rows[free] = torch.tensor(rows, dtype=torch.long, device=self.event_rows.device)
-        self.event_live[free] = True
+        from BreakPacket import current
+        from Meaning import require_sentence_tensor
+        if current() is None:
+            # Imports can outgrow the original timeline allocation.
+            while int((~self.event_live).sum()) < len(rows):
+                self._grow('event')
+        room = (~self.event_live).sum() >= len(rows)
+        require_sentence_tensor(room, 'MTM event capacity exhausted', OverflowError)
+        if len(rows) > self.event_live.numel():
+            return
+        free = self.event_live.long().argsort(stable=True)[:len(rows)]
+        events = torch.cat((seat.expand(len(rows), 1), self.event_rows.new_tensor(rows)), 1)
+        self.event_rows[free] = torch.where(room, events, self.event_rows[free])
+        self.event_live[free] = self.event_live[free] | room
 
     def _write_name(self, mention, old, name):
-        code = self._codes.lookup(mention)
-        row, free = self._slot('name', code) if code is not None else (None, None)
-        if (row is None) != (old is _MISSING):
-            raise RuntimeError(f'MTM name table and payload disagree on {mention!r}')
         token = self._codes.acquire(name.token)
-        reading = _column(name.reading)
-        if row is None:
-            code = self._codes.acquire(mention)
-            row = self._slot('name', code)[1] if free is None else free
-            self._name_keys[row] = mention
-            self.name_rows[row] = torch.tensor(
-                [code, token, reading, self._birth()], dtype=torch.long, device=self.name_rows.device)
-            self.name_live[row] = True
-        else:
+        self._write_slot('name', mention, old, [token, _column(name.reading)])
+        if old is not _MISSING:
             self._codes.release(old.token)
-            self.name_rows[row, N_TOKEN:N_BIRTH] = torch.tensor(
-                [token, reading], dtype=torch.long, device=self.name_rows.device)
 
     def _erase_name(self, mention, old):
-        code = self._codes.lookup(mention)
-        row = None if code is None else self._slot('name', code)[0]
-        if row is None:
-            raise RuntimeError(f'MTM name table and payload disagree on {mention!r}')
-        self.name_live[row] = False
-        self.name_rows[row] = _NONE
-        self._name_keys[row] = None
+        self._write_slot('name', mention, old, None)
         self._codes.release(old.token)
-        self._codes.release(mention)
 
     def _write_pending(self, key, old, value):
-        code = self._codes.lookup(key)
-        row, free = self._slot('pending', code) if code is not None else (None, None)
-        if (row is None) != (old is _MISSING):
-            raise RuntimeError(f'MTM pending table and payload disagree on {key!r}')
-        step = _column(value[0])
-        if row is None:
-            code = self._codes.acquire(key)
-            row = self._slot('pending', code)[1] if free is None else free
-            self._pending_keys[row] = key
-            self.pending_rows[row] = torch.tensor(
-                [code, step, self._birth()], dtype=torch.long, device=self.pending_rows.device)
-            self.pending_live[row] = True
-        else:
-            self.pending_rows[row, P_STEP] = step
+        self._write_slot('pending', key, old, [_column(value[0])])
 
     def _erase_pending(self, key, old):
-        code = self._codes.lookup(key)
-        row = None if code is None else self._slot('pending', code)[0]
-        if row is None:
-            raise RuntimeError(f'MTM pending table and payload disagree on {key!r}')
-        self.pending_live[row] = False
-        self.pending_rows[row] = _NONE
-        self._pending_keys[row] = None
-        self._codes.release(key)
+        self._write_slot('pending', key, old, None)
 
     def live_keys(self, mask=None):
         """Retained keys (optionally where ``mask``), in insertion order."""
         live = self.entry_live if mask is None else self.entry_live & mask
-        return [self._entry_keys[seat] for seat in self._ordered(live, self.entry_rows[:, E_BIRTH])]
+        return self._ordered('entry', live)
 
     def _event_seats(self, code, role=0):
         """Seats holding an event at ``code`` in ``role``, as a mask (no read)."""
@@ -876,7 +876,7 @@ class ReferenceLedger(nn.Module):
         if code is None:
             return []
         mask = (self.entry_live & (self.entry_rows[:, E_KEY] == code)) | self._event_seats(code)
-        return [self._entry_keys[seat] for seat in self._ordered(mask, self.entry_rows[:, E_BIRTH])]
+        return self._ordered('entry', mask)
 
     def names_of(self, token):
         """The ``(mention, reading)`` names held for ``token``, in order."""
@@ -885,8 +885,7 @@ class ReferenceLedger(nn.Module):
             return []
         mask = self.name_live & (self.name_rows[:, N_TOKEN] == code)
         names = dict.__getitem__
-        return [(self._name_keys[row], names(self._name_table, self._name_keys[row]).reading)
-                for row in self._ordered(mask, self.name_rows[:, N_BIRTH])]
+        return [(key, names(self._name_table, key).reading) for key in self._ordered('name', mask)]
 
     def table_report(self):
         """Cold consistency check between device tables and payload views."""
@@ -932,9 +931,10 @@ class ReferenceLedger(nn.Module):
         # Masked argmin eviction of the oldest held step (ties: first held).
         steps = torch.where(live, self.pending_rows[:, P_STEP], _BIG)
         oldest = torch.where(live & (steps == steps.amin()), self.pending_rows[:, P_BIRTH], _BIG).argmin()
-        known, count, oldest = torch.stack((held.any().long(), live.sum(), oldest)).tolist()
+        key_code = self.pending_rows[:, P_KEY].gather(0, oldest.reshape(1))[0]
+        known, count, oldest = torch.stack((held.any().long(), live.sum(), key_code)).tolist()
         if not known and count >= self.capacity:
-            del self.pending[self._pending_keys[oldest]]
+            del self.pending[self._decode('pending', [oldest])[0]]
         from Meaning import ConceptualMeaning
 
         def owned(value):
@@ -1032,9 +1032,51 @@ class ReferenceLedger(nn.Module):
         require_sentence_tensor(torch.isfinite(value).all(), message)
         return _snapshot_tensor(value)
 
+    def reference_codes(self, refs, identities, domain):
+        seats = self.reference_seats(refs, identities, domain)
+        return torch.where(seats >= 0, self.entry_rows[:, E_KEY][seats.clamp_min(0)], _NONE)
+
+    def reference_seats(self, refs, identities, domain):
+        """Resolve tagged STM references in parallel. -1 denotes no live seat.
+
+        A candidate is a direct key. For occurrences, precedence is key,
+        mention, then oldest actor event. An untagged identity must be unique.
+        """
+        from Memory import STMChunks as C
+        first, second = refs.unbind(-2)
+        candidate = second[..., 0] == C.IDENTITY_REF
+        occurrence = (second[..., 0] == C.OCCURRENCE) | (first[..., 0] == C.OCCURRENCE)
+        address = torch.where(candidate | (second[..., 0] == C.OCCURRENCE), second[..., 1], first[..., 1])
+        base = self._codes.lookup(('ltm', domain, 0))
+        code = torch.where(candidate, self._codes.lookup(('candidate', 0)), base) + address
+        return self.resolve_seats(code, identities, candidate, occurrence)
+
+    def resolve_seats(self, code, identities, candidate, occurrence):
+        rows = self.entry_rows
+        def match(column, value):
+            return self.entry_live & (rows[:, column] == value[..., None])
+        direct = match(E_KEY, code)
+        names = self.name_live & (self.name_rows[:, N_MENTION] == code[..., None])
+        token = self.name_rows[:, N_TOKEN].index_select(0, names.long().argmax(-1).reshape(-1)).view_as(code)
+        named = match(E_KEY, token) & names.any(-1, keepdim=True)
+        events = self.event_rows
+        hit = self.event_live & (events[:, V_CODE] == code[..., None]) & (events[:, V_ROLE] == 0)
+        seats = events[:, V_SEAT].clamp(0, self.capacity - 1).expand_as(hit)
+        actors = self.entry_live & (torch.zeros_like(direct, dtype=torch.long).scatter_add(-1, seats, hit.long()) > 0)
+        oldest = torch.where(actors, rows[:, E_BIRTH], _BIG).argmin(-1)
+        found = torch.where(actors.any(-1), oldest, -1)
+        found = torch.where(named.any(-1), named.long().argmax(-1), found)
+        found = torch.where(candidate, -1, found)
+        found = torch.where(direct.any(-1), direct.long().argmax(-1), found)
+        identity = (match(E_NATIVE, identities) | match(E_SYMBOL, identities) | match(E_TRANSIENT, identities))
+        unique = (identities >= 0) & (identity.sum(-1) == 1)
+        return torch.where(candidate | occurrence, found, torch.where(unique, identity.long().argmax(-1), -1))
+
     def token_of(self, occurrence):
         """Resolve a key, name, identity or actor event by masked matches on device."""
         code = self._codes.lookup(occurrence)
+        if code is None and not isinstance(occurrence, int):
+            return None
         rows, live = self.entry_rows, self.entry_live
         nothing = torch.zeros_like(live)
         if code is None:
@@ -1050,19 +1092,14 @@ class ReferenceLedger(nn.Module):
         else:
             identity = nothing
             actor = nothing if code is None else self._event_seats(code)
-        packet = torch.stack((
-            key_hit.any().long(), key_hit.long().argmax(),
-            name_hit.any().long(), name_hit.long().argmax(),
-            identity.sum(), identity.long().argmax(),
-            actor.any().long(), torch.where(actor, rows[:, E_BIRTH], _BIG).argmin(),
-        )).tolist()
-        if packet[0]:
-            return self._entry_keys[packet[1]]
-        if packet[2]:
-            return dict.__getitem__(self._name_table, self._name_keys[packet[3]]).token
-        if isinstance(occurrence, int):
-            return self._entry_keys[packet[5]] if integer and packet[4] == 1 else None
-        return self._entry_keys[packet[7]] if packet[6] else None
+        oldest = torch.where(actor, rows[:, E_BIRTH], _BIG).argmin()
+        fallback = identity if integer else actor & (rows[:, E_BIRTH] == rows[:, E_BIRTH].gather(0, oldest.reshape(1)))
+        def matched(mask, column):
+            return torch.where(mask, column, _NONE).amax()
+        result = torch.where(fallback.sum() == 1, matched(fallback, rows[:, E_KEY]), _NONE)
+        result = torch.where(name_hit.any(), matched(name_hit, self.name_rows[:, N_TOKEN]), result)
+        result = torch.where(key_hit.any(), matched(key_hit, rows[:, E_KEY]), result)
+        return self._decode('entry', [int(result)])[0]
 
     def keep_access(self, reference, stream):
         """Mark an actual use at the kept close before another seat is opened."""
@@ -1085,12 +1122,12 @@ class ReferenceLedger(nn.Module):
         if protected:
             candidates &= ~torch.isin(rows[:, E_KEY], torch.tensor(protected, dtype=torch.long, device=device))
         clocks = self._access_clocks
-        ticks, present = clocks._ticks.to(device), clocks._present.to(device)
-        codes = clocks._row_codes.to(device)
+        ticks, present = clocks._ticks, clocks._present
+        codes = clocks._row_codes
         joined = (rows[:, E_KEY, None] == codes[None, :]) & (codes != _NONE)[None, :] & live[:, None]
         has = joined.any(1)
         at = joined.long().argmax(1)
-        closes = self._close_ticks._values.to(device)
+        closes = self._close_ticks._values
         width = max(ticks.shape[1], closes.shape[0])
         ticks = torch.nn.functional.pad(ticks[at], (0, width - ticks.shape[1]))
         present = torch.nn.functional.pad(present[at] & has[:, None], (0, width - present.shape[1]))
@@ -1108,7 +1145,7 @@ class ReferenceLedger(nn.Module):
         self._detach(self._entry_keys[seat])
 
     def _support(self, support):
-        if any(type(row) is not int or not 0 <= row < int(self.transient_ids[0])
+        if any(type(row) is not int or not 0 <= row < self._first_transient
                or not math.isfinite(float(weight)) or float(weight) < 0 for row, weight in support.items()):
             raise ValueError('candidate support requires nonnegative finite inventory evidence')
         return dict(sorted(((row, float(weight)) for row, weight in support.items() if weight > 0),
@@ -1363,8 +1400,7 @@ class ReferenceLedger(nn.Module):
         mask = self.name_live & torch.isin(self.name_rows[:, N_TOKEN], token_codes)
         names = dict.__getitem__
         rows = self.name_rows
-        for row in self._ordered(mask, rows[:, N_BIRTH]):
-            name_key = self._name_keys[row]
+        for name_key in self._ordered('name', mask):
             entry = names(self._name_table, name_key)
             bucket = out.get(entry.token)
             if bucket is not None:
@@ -1622,7 +1658,7 @@ class ReferenceLedger(nn.Module):
         """Advance once after a kept sentence; staging and reads never call this."""
         self.pending_step += 1
         expired = self.pending_live & (self.pending_step - self.pending_rows[:, P_STEP] > self.horizon)
-        for key in [self._pending_keys[row] for row in self._ordered(expired, self.pending_rows[:, P_BIRTH])]:
+        for key in self._ordered('pending', expired):
             del self.pending[key]
         count = self.closes.get(stream, 0) + 1
         self.closes[stream] = count
@@ -1863,7 +1899,7 @@ class ReferenceLedger(nn.Module):
                 or any(entry.transient is not None for entry in entries.values() if entry.symbol is not None)
                 or not torch.equal(used.cpu(), torch.tensor([int(identity) in claimed for identity in self.transient_ids], device='cpu'))):
             raise ValueError('identity checkpoint transient assignments are inconsistent')
-        self.transient_used.copy_(used.cpu())
+        self.transient_used.copy_(used)
         self.entries, self.names = entries, names
         self.pending = copy.deepcopy(state.get('pending', {}))
         self.pending_step = int(state.get('pending_step', 0))

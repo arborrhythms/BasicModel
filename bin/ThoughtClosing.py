@@ -110,6 +110,10 @@ def close(model, fields, *, sentence, ready, images=None, pending=None, readings
     results = []
     for row in ready:
         field = fields[row]
+        # A field already concluded by focused attention has spent its
+        # work and carries its answer. Do not open a second episode here.
+        if getattr(field, 'thought_completed', False):
+            continue
         from Output import no_thought_rules
         if no_thought_rules(model):
             fields[row] = replace(field, thought_completed=True)
@@ -139,7 +143,7 @@ def close(model, fields, *, sentence, ready, images=None, pending=None, readings
         if result.records and accepted(result.meaning):
             # The answer is the binding; retain the original source field's
             # address separately from the newly concluded inference.
-            if int(result.meaning.role_mask.sum()) in (1, 3):
+            if sum(result.meaning.role_mask_flags()) in (1, 3):
                 fields[row] = replace(fields[row], meaning=result.meaning, query=None,
                                       evidence=evidence_pair(result.meaning))
         model._end_finished_selected_thought_episodes()

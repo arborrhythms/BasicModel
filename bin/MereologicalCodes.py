@@ -438,10 +438,14 @@ class MereologicalCodes(nn.Module):
                     self._allocated[rows] = True
                 self._inventory_revision = revision
             dirty = self._allocated & (self.placement_dirty | ~self._form_valid)
-            rows = dirty.nonzero().flatten()
-            self.last_rederived_rows = len(rows)
-            if len(rows):
-                self.owner.similarity_codebook.lookup_rows(rows)
+            self.last_rederived_rows = dirty.sum()
+            # Publish only dirty rows. The form table has a static extent,
+            # including when the set of dirty rows is empty.
+            with torch.no_grad():
+                bank = self.owner.similarity_codebook.W
+                indices = torch.arange(len(bank), device=bank.device)
+                refreshed = self.derive(indices)
+                bank.copy_(torch.where(dirty[:, None], refreshed, bank))
             self.placement_dirty.zero_()
             retained, _ = self._feature_table.inventory(alloc, self.owner.basic_percepts, self._form_valid)
             self._fast_derive_key = (self._form_revision, self._inventory_revision, self._feature_table.inventory_revision)
@@ -626,13 +630,14 @@ class MereologicalCodes(nn.Module):
         )
         if not fast:
             missing = basic & ~kept & ~self._form_valid[flat]
-            if bool(missing.any()):
-                needed = torch.unique(flat[missing])
-                self._forms[needed] = self._feature_table.forms(
-                    owner, needed, fallback[needed],
-                    band=self.percept_event_width - self.percept_width)
-                self.form_rows_derived += len(needed)
-                self._form_valid[needed] = True
+            needed = torch.zeros_like(self._form_valid).scatter_reduce_(
+                0, flat, missing, reduce='amax', include_self=True)
+            rows = torch.arange(len(needed), device=flat.device)
+            fresh = self._feature_table.forms(owner, rows, fallback,
+                band=self.percept_event_width - self.percept_width)
+            self._forms.copy_(torch.where(needed[:, None], fresh, self._forms))
+            self.form_rows_derived = self.form_rows_derived + needed.sum()
+            self._form_valid.logical_or_(needed)
         forms = torch.where(basic[:, None], self._forms[flat], 0.)
         out = cached.new_zeros(len(flat), self.code_width)
         out[:, :self.percept_event_width] = torch.where((basic & kept)[:, None],
@@ -642,8 +647,8 @@ class MereologicalCodes(nn.Module):
         if collections:
             for row in collections:
                 where = (flat == row) & basic
-                if bool(where.any()):
-                    out[where, :self.percept_width] = code(owner, row)[:self.percept_width]
+                block = out[:, :self.percept_width]
+                block.copy_(torch.where(where[:, None], code(owner, row)[:self.percept_width], block))
         if len(flat) and self.meaning_pairs:
             start, k = self.percept_event_width, self.meaning_pairs
             out[:, start:start+k] = self.positive_codes(flat)

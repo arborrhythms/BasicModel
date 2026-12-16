@@ -264,12 +264,14 @@ class ReferenceClose(nn.Module):
         width = min(value.numel(), signature.numel())
         return (signature[:width]*value[:width]).sum()/signature[:width].sum().clamp_min(1e-12)
 
-    @staticmethod
-    def seat_references(chunks):
-        """Each stream's references, identity and order by node, by one read."""
+    def seat_references(self, chunks):
+        """Each stream's references, identity, order and resolved token code by node."""
         from Memory import STMChunks
-        return torch.cat((chunks[STMChunks.REFS].flatten(-2),
-                          chunks[STMChunks.IDENTITY][..., None], STMChunks.orders(chunks)[..., None]), -1).tolist()
+        refs, identities = chunks[STMChunks.REFS], chunks[STMChunks.IDENTITY]
+        ledger = self.components.owner.mtm.reference_ledger
+        resolved = ledger.reference_codes(refs, identities, self.store.address_domain)
+        return torch.cat((refs.flatten(-2), identities[..., None],
+                          STMChunks.orders(chunks)[..., None], resolved[..., None]), -1)
 
     def accessible(self, chunks, *, stream=None, include_pool=True, seats=None):
         """Read identities from shared chunks, optionally adding the live MTM
@@ -278,7 +280,6 @@ class ReferenceClose(nn.Module):
         if len(chunks) != len(STMChunks.FIELDS) or not all(torch.is_tensor(value) for value in chunks):
             raise ValueError('reference access requires the shared chunk tuple')
         store, pool = self.store, self.components.owner.mtm
-        from PrependedSymbols import token_from_references
         from Spaces import _concept_alloc_of
         alloc = _concept_alloc_of(self.components.owner)
         records, tokens = {}, []
@@ -286,11 +287,13 @@ class ReferenceClose(nn.Module):
         # Read their bounded STM seats together, keeping the value tensors live.
         seats = self.seat_references(chunks) if seats is None else seats
         orders = set()
-        for b, page in enumerate(seats):
-            for position, (left_kind, left, right_kind, right, identity, order) in enumerate(page):
+        pages = seats.tolist()
+        keys = iter(pool.reference_ledger._decode('entry', (row[-1] for page in pages for row in page)))
+        for b, page in enumerate(pages):
+            for position, (left_kind, left, right_kind, right, identity, order, _) in enumerate(page):
                 if order > 0:
                     orders.add(order)
-                token = token_from_references(pool, store, left_kind, left, right_kind, right, identity)
+                token = next(keys)
                 if token is not None:
                     tokens.append(token)
                 elif identity >= 0 and identity in alloc.individuals and identity not in alloc.retired:
