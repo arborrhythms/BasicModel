@@ -1,17 +1,15 @@
 """Measure both naming directions before and after an actual checkpoint reload."""
 import argparse
-from dataclasses import replace
 import json
 from pathlib import Path
 import secrets
 
-import torch
 
 from Assessment import assess_age, assess_math_examples
 from Models import BaseModel
-from SyntheticMath import ECHO_LEARNING_RATE, Example, examples
+from SyntheticMath import ECHO_LEARNING_RATE, Example, examples, teach_examples, lexical_practice
 from data import Data
-from pretrain_to_age import save_checkpoint, teach, review_batch
+from pretrain_to_age import save_checkpoint, review_batch, begin_review
 from AgeChart import early_lessons
 
 
@@ -40,7 +38,28 @@ def novel_cues(model):
         checks = assess_math_examples(model, cases)
         result[direction] = dict(passed=sum(row['correct'] for row in checks),
                                  total=len(checks), checks=checks)
+    result['admitted_after'] = [name for name, _ in pairs if interpret.word_for_form(name) is not None]
     return result
+
+
+def retained(model):
+    """Report the early skills independently even if the chart stops at recall."""
+    from Assessment import _text_row, assess_word_echo
+    chart = assess_age(model, all_rows=False)
+    rows = {row['measure']: row for row in chart['rows']}
+    early = early_lessons('heldout')
+    for name, cases in early.items():
+        if name not in rows:
+            rows[name] = _text_row(model, cases, previous_input=name == 'one word')
+    echo = 'test_echo_a_word_with_its_own_look'
+    if echo not in rows:
+        rows[echo] = assess_word_echo(model)
+    return chart['age'], {key: rows[key]['passed'] for key in (*early, echo)}
+
+
+def clean_controls(report):
+    return not (report['admitted'] or report['admitted_after']
+                or report['feeling to word']['passed'] or report['word to feeling']['passed'])
 
 
 def run(config, resume, save, rounds, *, review=False, novel=False):
@@ -57,39 +76,46 @@ def run(config, resume, save, rounds, *, review=False, novel=False):
 
     model = restore(resume)
     try:
+        starting_age = model.age.item()
         initial = measure(model)
         optimizer = model.getOptimizer()
         model._optimizer = optimizer
         if review:
+            begin_review(model, optimizer)
             earlier = early_lessons('train')
             for group in optimizer.param_groups:
                 group['lr'] = min(group['lr'], ECHO_LEARNING_RATE)
         draws = []
-        for _ in range(rounds):
-            for stage in ('number names', 'feelings'):
-                draw = secrets.randbits(63)
-                draws.append(draw)
-                cases = examples(stage, 'train', draw, 11, model.inputSpace.scene_shape)
-                supervised = [replace(case, answer=torch.tensor([[case.answer]]))
-                              if isinstance(case.answer, float) else case for case in cases]
-                teach(model, supervised, optimizer)
-                if review:
-                    review_batch(model, earlier, ('recognise a form', 'one word'), optimizer, 4 * (len(draws)-1))
+        from contextlib import nullcontext
+        with lexical_practice(model, optimizer) if review and starting_age >= 1 else nullcontext():
+            for _ in range(rounds):
+                for stage in ('number names', 'feelings'):
+                    draw = secrets.randbits(63)
+                    draws.append(draw)
+                    cases = examples(stage, 'train', draw, 11, model.inputSpace.scene_shape)
+                    teach_examples(model, cases, optimizer)
+                    if review:
+                        review_batch(model, earlier, ('recognise a form', 'one word'), optimizer, 4 * (len(draws)-1))
         trained = measure(model)
-        trained_age = assess_age(model, all_rows=False)['age']
+        trained_age, trained_skills = retained(model)
+        controls = novel_cues(model) if novel else None
         save_checkpoint(model, save)
     finally:
         model.End()
     fresh = restore(save)
     try:
         restored = measure(fresh)
-        age = assess_age(fresh, all_rows=False)
-        same_age = trained_age == age['age']
+        age, restored_skills = retained(fresh)
+        reloaded_controls = novel_cues(fresh) if novel else None
+        same_age = trained_age == age and fresh.age.item() >= starting_age
         passed = all(row['passed'] == row['total']
                      for result in (trained, restored) for row in result.values())
         return dict(draws=draws, initial=initial, trained=trained, restored=restored,
-                    trained_age=trained_age, age=age['age'], passed=passed and same_age,
-                    **({'novel': novel_cues(fresh)} if novel else {}))
+                    starting_age=starting_age, trained_age=trained_age, age=age,
+                    trained_skills=trained_skills, restored_skills=restored_skills,
+                    passed=passed and same_age and (not novel or (
+                        clean_controls(controls) and clean_controls(reloaded_controls))),
+                    **({'trained_novel': controls, 'novel': reloaded_controls} if novel else {}))
     finally:
         fresh.End()
 

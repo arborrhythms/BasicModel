@@ -283,7 +283,7 @@ def test_cross_order_codes_option_a_recovers_part_whole_across_orders(monkeypatc
                 expected[i, ids.index(child)] = True
     assert expected[3].tolist() == [True, True, False, True]
     monkeypatch.setattr(Salience, 'reverse_lanes', None)
-    monkeypatch.setattr(StructureRead, '_graph', None)
+    monkeypatch.setattr(StructureRead, '_direct', None)
     assert torch.equal(structural_witnesses(domain, domain.ids, downward=True), expected)
     assert torch.equal(structural_witnesses(domain, domain.ids, downward=False), expected.T)
     c_wheel, c_axle, c_stone, c_car = codes
@@ -310,3 +310,50 @@ def test_sparse_sigma4_candidate_init_stays_inside_unit_l1_ball():
     sigma.candidate_start = 0
     out = sigma(x, range(4096), range(16), paired=True, presence=True)
     assert float(out.detach().abs().amax()) < 0.9
+
+
+def test_upper_negation_and_order_zero_gate_vs_imagination():
+    from BasicPercepts import lesser
+    from Salience import rows_asked_lanes
+    sigma = SparseSigma4(2, 1, 2, nonlinear=False, n_candidates=1)
+    sigma.full_start = 0
+    sigma.seat_candidates(0, 0)
+    sigma.negation.scale = 0.
+    with torch.no_grad():
+        sigma.candidate_weight.copy_(torch.tensor([[1., 0.]]))
+        sigma.candidate_against.copy_(torch.tensor([[0., 1.]]))
+    rows = torch.arange(2)
+    request = torch.tensor([[[1., 0.], [0., 1.], [1., 1.]]], requires_grad=True)
+    imagined = rows_asked_lanes(sigma, rows, request)
+    assert torch.equal(imagined[0], request[0])
+    assert torch.equal(imagined[1], request[0].flip(-1))
+    gate = rows_asked_lanes(sigma, rows, request, gate=True)
+    assert torch.equal(gate, request * torch.eye(2)[:, None])
+    observed = torch.full((2, 3, 1, 1), .75)
+    admitted = lesser(gate[:, :, None], observed)
+    piles = sigma._sums(admitted, rows, [0], False, piles=True, filtered_presence=True)
+    assert torch.equal(piles[0, :, 0], request[0] * .75)
+    sigma.source_range = (0, 2)
+    sigma._bias_column = 1
+    cols, upper = sigma.back_lanes(request, torch.tensor([0]))
+    assert torch.equal(upper[cols == 1, 0, 0], torch.zeros(1))
+    assert (upper[cols == 1, 0, 1] > 0).all() and (cols == 1).any()
+
+
+def test_indexed_look_uses_only_the_requested_pole():
+    from Salience import reverse_lanes
+    from symbol_fixtures import write_place
+
+    sigma = SparseSigma4(2, 2, 3)
+    sigma.negation.scale = 0.
+    sigma.select([0, 1], torch.tensor([[0, 1, -1], [0, 1, -1]]))
+    write_place(sigma, 0, 0, 1., negated=True)
+    write_place(sigma, 1, 1, 1.)
+    owner = SimpleNamespace(order_zero=sigma, _concept_allocator=SimpleNamespace(layer=lambda _: sigma))
+    demand = torch.tensor([[[[1., 0.]], [[0., 1.]]],
+                           [[[1., 0.]], [[0., 1.]]]])
+    gate = reverse_lanes(owner, demand, [0, 1], gate=True)
+    image = reverse_lanes(owner, demand, [0, 1])
+    assert not gate[0, 0].any() and not gate[1, 1].any()
+    assert gate[0, 1, 0, 1] > 0 and gate[1, 0, 0, 0] > 0
+    assert image[0, 0, 0, 1] > 0 and image[0, 0, 0, 0] == 0

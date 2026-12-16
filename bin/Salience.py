@@ -313,7 +313,7 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None, checkpointed
     return sigma.back_rows(every, rows, known, checkpointed=checkpointed)
 
 
-def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
+def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=False):
     """The way down at order zero, also called imagination or
     visualization: what each of ``rows`` (basic percepts) is given on its
     two unsigned lanes ``(for, against)``, ``[R, ..., 2]``, by the Sigma's
@@ -337,7 +337,7 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
         from Layers import bounded_atanh, EPS_LOG
         q = bounded_atanh(q, EPS_LOG)
     if not sigma.negation.scale and hasattr(sigma, 'back_rows_lanes'):
-        return sigma.back_rows_lanes(q, rows, known).clamp(0., 1.)
+        return sigma.back_rows_lanes(q, rows, known, gate=gate).clamp(0., 1.)
     # Each lane goes back by the Sigma's own way back. A basic percept has
     # presence and nothing against, so what is known of the inputs one step
     # back is known on the for lane and is nothing on the other.
@@ -354,13 +354,13 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
     return lanes.clamp(0., 1.)
 
 
-def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, present_only=False):
+def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, present_only=False, gate=False):
     """Two-lane way back from concepts to unsigned ``(sought, avoided)`` per basic percept row."""
     if present_only and getattr(owner, 'percept_delay', False):
         previous = concepts.new_zeros(*concepts.shape[:2], 2)
     concepts = above(owner, concepts, charted=charted, previous=previous)
     known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
-    return rows_asked_lanes(owner.order_zero, rows, concepts, charted=charted, known=known)
+    return rows_asked_lanes(owner.order_zero, rows, concepts, charted=charted, known=known, gate=gate)
 
 
 def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only=False,
@@ -534,7 +534,7 @@ def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None):
         sigma = owner.order_zero
         down_zero = bounded_atanh(down, EPS_LOG) if sigma.nonlinear else down
         zero = geometry.expand_rows(down_zero, sigma.nOutput)
-        row_lanes = rows_asked_lanes(sigma, rows, zero, known=past(owner, zero[..., 0]))[:, :, 0, :]
+        row_lanes = rows_asked_lanes(sigma, rows, zero, gate=True, known=past(owner, zero[..., 0]))[:, :, 0, :]
         full_down = geometry.expand_rows(down[:, :, 0, :], owner.nVectors)
         return row_lanes, full_down
     req = request
@@ -543,7 +543,7 @@ def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None):
         req = req + torch.stack((both, both), -1)
     concepts = _at_concepts(owner, req)
     down = above(owner, concepts, charted=True, previous=previous)
-    row_lanes = rows_asked_lanes(owner.order_zero, rows, down, charted=True,
+    row_lanes = rows_asked_lanes(owner.order_zero, rows, down, charted=True, gate=True,
                                  known=past(owner, down[..., 0]))[:, :, 0, :]
     return row_lanes, down[:, :, 0, :]
 

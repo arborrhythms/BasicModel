@@ -707,6 +707,9 @@ class Optimizer:
 
     # ------------------------------------------------------------------ step
 
+    def register_step_pre_hook(self, hook):
+        return self._inner.register_step_pre_hook(hook)
+
     def _step_without_finite_preflight(self, closure=None):
         """Run ``inner.step`` with default device pinned to CPU.
 

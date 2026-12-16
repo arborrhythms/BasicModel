@@ -4181,6 +4181,7 @@ class BaseModel(Mereology, nn.Module):
             if optimizer is not None else None)
         bundle = {
             "coordinate_encoding": 1,
+            "independent_state_gate": not getattr(self, "_legacy_state_gate", False),
             "candidate_budget": int(getattr(self, "normalize_candidates", False)),
             "state_dict": dict(self.state_dict()),
             "vocab_extras": self._collect_vocab_extras(),
@@ -4819,6 +4820,7 @@ class BaseModel(Mereology, nn.Module):
         legacy_state_shapes = migration.legacy_state_shapes
         reset_wholespace_optimizer = bool(migration.migrated)
 
+        self._legacy_state_gate = not saved.get("independent_state_gate", False)
         budgeted = isinstance(saved, dict) and saved.get("candidate_budget") == 1
         if isinstance(saved, dict) and "state_dict" in saved:
             from CoordinateCheckpoint import migrate as migrate_coordinates
@@ -10292,7 +10294,9 @@ class BasicModel(BaseModel):
             row_sources[row] = ("thought" if checked.result_kind == "truth"
                                 else "thought-" + checked.result_kind)
             selected_answer_applied = True
-        if fields and not explicit_output and not once:
+        # A voluntary stroke also carries the cue's grounded provenance.
+        # It still owns its answer field and all of its painted strengths.
+        if fields and (not explicit_output and not once or self.answers_intensity):
             from GroundedSequence import observed, answer as grounding
             for row, cue in enumerate(observed(self)):
                 if row in selected_rows or row_sources[row] not in ('identity', 'perception'):
@@ -10300,9 +10304,10 @@ class BasicModel(BaseModel):
                 meaning = grounding(self, cue, answer, row)
                 if meaning is not None:
                     answer_meanings[row] = (meaning,)
-                    selected_answer_rows[row] = meaning.roles
                     row_sources[row] = 'grounded'
-                    selected_answer_applied = True
+                    if not explicit_output and not once:
+                        selected_answer_rows[row] = meaning.roles
+                        selected_answer_applied = True
         if selected_answer_applied:
             slots = max(int(item.shape[0]) for item in selected_answer_rows)
             answer = torch.stack(tuple(F.pad(item, (0, 0, 0, slots - item.shape[0]))

@@ -4594,3 +4594,45 @@ Same [placement fixture](#placement-cost), one fresh process per size (`BASICMOD
 | on | on | +0.535290 | +0.390707 | +0.256572 |
 
 Monotonicity (`probe_concept_monotonicity.py`): zero Pi4 or nonnegative Sigma4 decreases, zero negative coefficients at orders 0–2, zero field Pi decreases, zero EM violations (`1,070` decreases on the signed Sigma4 control). Motor repeat-band overlap (`MotorCortex._combine_evidence`) restores `8/8` forms alongside `8/8` recall and `19/19` echo on reload.
+
+## Independent percept gates, parthood and grounded number names (2026-12-15)
+
+Base `d891b7d024`. CPU only, `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 PYTHONPATH=bin`.
+One thread per worker, at most two workers, 8 GiB and 30 minutes per process.
+`RUN_SLOW=1 RUN_LARGE=1 RUN_SLOW_FRACTION=1`. Targeted run, 163 passed in 422.23 s, peak RSS 5,706,944 KiB.
+
+```bash
+.venv/bin/pytest -q test/{test_intension_attention_and_monotonicity,test_grounded_number_lesson,test_taxonomy_boundary,test_taxonomy_entry,test_item1_residual_closure,test_item18_operators_a,test_item135_symbol_access,test_salience_work,test_salience_upward,test_open_attend,test_item11_state_and_wff,test_item11_articulation,test_item18_scalar,test_item18_perceptual_scalar,test_item11_age100_echo_forms}.py
+```
+
+* Order 0 filters percept presence independently on each pole. Dense columns normalize by the mass contributing to that pole. The indexed route uses the diagonal of the filtered-presence transpose. Upper orders and the imagination read retain negation. The request-gradient test passed with the existing interval fixture. The traversal guard now intercepts the current direct graph reader.
+* Direct testimony bounds geometric support exactly as on a chain. Both taxonomy suites retained 0.64 and 0.60. Disjoint codes leave raw testimony available to `is_part` and keep independent counterevidence.
+* Explicit paired teaching seats native scalar and word concepts. Sleep consolidates repeated reciprocal transitions into definitions. Zero has an observed scalar address with no positive value. Including that address in the text inventory matched every word and destroyed delayed recall. Scalar extents now enter only through the scalar join. The ordinary lexical stroke and weighted motor read use the admitted definitions and native scalar chart.
+* The saved age-1.00 checkpoint predates independent gates. Under the corrected routing its near-silent against request lost echo even before naming practice. With no recalibration, naming scored 11/11 each way and echo only 1/19. Copying the learned direction alone at review started both heads together but left echo at 2/19 before save and 5/19 after reload.
+
+```bash
+.venv/bin/python bin/verify_number_naming.py --model data/MM_early.xml --resume "$AGE1" --save "$OUT" --rounds 3 --novel --review
+```
+
+On explicit review of an older checkpoint only, initialize the independent against head from the learned positive direction and start both biases at neutral odds. Inference loading leaves weights alone. Before naming practice this recovered 8/8 delayed recall, 8/8 forms and 19/19 echoes, with a push before every text stroke. With the original 0.0003 review step, both naming directions stayed perfect, controls stayed negative and echo stayed 19/19, but a single delayed-recall miss (7/8, also in isolation) reset chart age to 0.00. The reduced cross-modal step is one eighth of the echo rate.
+
+After the bias and mixed-input adjustments, reran grounding, articulation, both scalar suites and age-1.00 tests (52 passed in 83.07 s). With the reduced step, pretraining, synthetic math and grounding passed 25 in 73.81 s. Counts overlap. These checks used CPU fp32. On MPS check bf16 Inductor for dense and indexed gates, delayed inputs, mixed scalar and text batches and the scalar motor inverse.
+
+Reducing the shared step still lost delayed recall on reload (8/8 to 3/8). Definitions alone retained age 1.00 but scored only 0/11 and 1/11 on naming. The final review policy for an established reader trains lexical selection with the normal teacher and optimizer at the echo rate. A scoped pre-step hook leaves other parameters and their momentum untouched. Pretraining, synthetic math and grounding including the hook regression passed 26 in 90.88 s. Multi-optimizer surface and row-local concept optimizer passed 18 in 7.56 s.
+
+One unseeded three-round run from a saved MM_early age-1.00 reader, peak 3,123,376 KiB. Scores use the original grader.
+
+| Measure | Before save | Fresh reload |
+| --- | ---: | ---: |
+| Feeling to word (initial 0/11) | 11/11 | 11/11 |
+| Word to feeling (initial 1/11) | 11/11 | 11/11 |
+| Novel cues, each direction | 0/4 | 0/4 |
+| Novel word admissions | 0 | 0 |
+| Delayed recall | 8/8 | 8/8 |
+| Form recognition | 8/8 | 8/8 |
+| Echo | 19/19 | 19/19 |
+| Chart age | 1.00 | 1.00 |
+
+The reloaded zero stroke decoded to 1.007e-21. An independent trace saw a push before every act on the 11 word inputs and 19 echo inputs. The 11 isolated scalar inputs used direct act and done. The separate Felix contextual question still gates chart age 1.50. Replication across independently trained readers remains open.
+
+Documentation links passed 127 in 18.56 s.
