@@ -137,3 +137,25 @@ def test_motor_repeat_counts_once_and_distinct_readings_keep_union():
     assert torch.equal(result[2], x[2])
     for grad in torch.autograd.grad(result.sum(), (x, y)):
         assert torch.equal(grad[0], torch.full_like(grad[0], .5))
+
+
+def test_atomic_association_retains_unrelated_columns_and_reuses_the_same_row():
+    width = 256
+    weights = torch.rand(4, width) / (2 * width)
+    opposite = torch.rand_like(weights) / (2 * width)
+    sigma = SimpleNamespace(candidate_start=0, candidate_weight=weights,
+                            candidate_against=opposite)
+    owner = SimpleNamespace(order_zero=sigma, _frozen_rows=lambda: {0})
+    columns = torch.arange(4)
+    pairs = torch.eye(4).view(2, 2, 4)
+    original, contrary = weights.clone(), opposite.clone()
+    learn_pairs(owner, [(columns, pairs, True)])
+    changed = weights != original
+    assert not changed[0].any() and changed.sum() == 4
+    assert torch.equal(changed[:, 0], changed[:, 1])
+    assert torch.equal(changed[:, 2], changed[:, 3])
+    assert not (changed[:, 0] & changed[:, 2]).any()
+    learn_pairs(owner, [(columns, pairs.flip(0), True)])
+    assert torch.equal(weights != original, changed)
+    assert torch.equal(opposite, contrary)
+    assert (weights.sum(1) + opposite.sum(1) <= 1.).all()

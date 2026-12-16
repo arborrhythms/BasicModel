@@ -185,18 +185,32 @@ def associate_opening(model, field):
         return simultaneous(values[..., None], support)[..., 0].permute(1, 2, 0) * content
 
     words, pixels = response(inside('text')), response(inside('scene') | inside('scalar'))
+    ids = torch.tensor(columns, device=device)
+    if scalar:
+        # A scalar and a whole spelling have individual native addresses.
+        # Avoid rewriting shared letter inputs during a new association.
+        atoms = ids.new_tensor([reading['percept'] for reading in scalar.values()])
+        forms = ids.new_tensor([r for group in basic.form_rows.values() for r in group])
+        paired = pixels * torch.isin(ids, atoms)
+        whole = words * torch.isin(ids, forms)
+        both = paired.gt(0).sum(-1).eq(1) & whole.gt(0).sum(-1).eq(1)
+        pairs = torch.stack((whole[both], paired[both]), 1).unique(dim=0)
+        if len(pairs):
+            model._paired_openings.append((ids, pairs, True))
+        pixels = pixels * ~torch.isin(ids, atoms)
     valid = words.any(-1) & pixels.any(-1)
     pairs = torch.stack((words[valid], pixels[valid]), 1).unique(dim=0)
     if len(pairs):
-        model._paired_openings.append((torch.tensor(columns, device=device), pairs))
+        model._paired_openings.append((ids, pairs))
 
 
 @torch.no_grad()
 def learn_pairs(owner, openings):
     """Competitive Hebbian update of shared Sigma rows after a successful step.
 
-    Each modality supplies half the unit budget. Rank by the weaker
-    cosine so shared letters cannot win without object evidence.
+    Distributed patterns share a unit budget. Two atomic readings only
+    change their own columns. Rank by the weaker cosine so shared
+    letters cannot win without object evidence.
     Update between pairs, including within a single batched opening.
     """
     import torch.nn.functional as F
@@ -206,18 +220,36 @@ def learn_pairs(owner, openings):
     frozen = owner._frozen_rows()
     free = torch.tensor([sigma.candidate_start + i not in frozen
                          for i in range(len(weights))], device=weights.device)
-    for columns, pairs in openings:
+    for opening in openings:
+        columns, pairs = opening[:2]
+        atomic = len(opening) == 3 and opening[2]
         inputs = F.normalize(pairs.to(weights), p=1, dim=-1)
         patterns = weights.new_zeros(len(inputs), 2, weights.shape[1])
         patterns.scatter_add_(2, columns.expand_as(inputs), inputs)
         for pattern in patterns:
             support = F.normalize(weights, dim=1) @ F.normalize(pattern, dim=1).T
             score = support.amin(1).masked_fill(~free, -torch.inf)
+            if atomic:
+                # Reserve only two links of a diffuse row. Reuse the seat
+                # when both links already agree, otherwise leave previously
+                # specialized rows alone.
+                scale = 1. / weights.shape[1]
+                linked = weights @ pattern.T
+                available = (weights.amax(1) < 4 * scale) | (linked.amin(1) >= 4 * scale)
+                score = score.masked_fill(~available, -torch.inf)
             winner = score.argmax().reshape(1)
             rate = free.index_select(0, winner)[:, None].to(weights) * .5
             row = weights.index_select(0, winner)
-            weights.index_copy_(0, winner, row.lerp(pattern.mean(0, keepdim=True), rate))
-            if against is not None:
+            if atomic:
+                rate = rate * available.index_select(0, winner)[:, None]
+                # Keep both weights above the diffuse background while
+                # preserving the gain of the inverse for unrelated stimuli.
+                linked = pattern.sum(0, keepdim=True) > 0
+                update = row.lerp(torch.full_like(row, min(.25, 16 * scale)), rate)
+                weights.index_copy_(0, winner, torch.where(linked, update, row))
+            else:
+                weights.index_copy_(0, winner, row.lerp(pattern.mean(0, keepdim=True), rate))
+            if not atomic and against is not None:
                 against.index_copy_(0, winner, against.index_select(0, winner) * (1 - rate))
             if hasattr(owner, '_concept_allocator'):
                 _lift_pair(owner, sigma.candidate_start + winner, frozen, rate)
