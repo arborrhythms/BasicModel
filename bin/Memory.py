@@ -3565,21 +3565,45 @@ class Memory(MemoryStore, nn.Module):
 
             entries = []
             named = set()
-            seat = 1
-            for left, right in pairs:
-                left, right = resolve(left), resolve(right)
-                # The table is empty: no relation names a handle yet.
-                while seat < self.capacity and (seat in named or self._reserved_handle(seat, referenced=False)):
+            reserved_src = getattr(self.handle_reserved, '__self__', None)
+            if (self.handle_reserved is not None
+                    and getattr(self.handle_reserved, '__func__', None) is type(self).contains
+                    and isinstance(reserved_src, type(self))):
+                free = (~reserved_src._occupied()).clone()
+                free[0] = False
+                needed = min(self.capacity - 1, len(pairs) * 3 + 1)
+                candidate_seats = free.nonzero().flatten()[:needed].tolist()
+                if len(candidate_seats) < len(pairs):
+                    candidate_seats = free.nonzero().flatten().tolist()
+                seat_pos = 0
+                for left, right in pairs:
+                    left, right = resolve(left), resolve(right)
+                    while seat_pos < len(candidate_seats) and candidate_seats[seat_pos] in named:
+                        seat_pos += 1
+                    if seat_pos >= len(candidate_seats):
+                        self._overflowed()
+                        return []
+                    seat = candidate_seats[seat_pos]
+                    seat_pos += 1
+                    entries.append((seat, left[0], right[0], left[1], right[1]))
+                    handles.append(seat)
+                    named.update(value for kind, value in (left, right) if kind == SYMBOL)
+            else:
+                seat = 1
+                for left, right in pairs:
+                    left, right = resolve(left), resolve(right)
+                    # The table is empty: no relation names a handle yet.
+                    while seat < self.capacity and (seat in named or self._reserved_handle(seat, referenced=False)):
+                        seat += 1
+                    if seat == self.capacity:
+                        # Inside a brick the break reports the overflow, and
+                        # explains whatever fails for want of these handles.
+                        self._overflowed()
+                        return []
+                    entries.append((seat, left[0], right[0], left[1], right[1]))
+                    handles.append(seat)
+                    named.update(value for kind, value in (left, right) if kind == SYMBOL)
                     seat += 1
-                if seat == self.capacity:
-                    # Inside a brick the break reports the overflow, and
-                    # explains whatever fails for want of these handles.
-                    self._overflowed()
-                    return []
-                entries.append((seat, left[0], right[0], left[1], right[1]))
-                handles.append(seat)
-                named.update(value for kind, value in (left, right) if kind == SYMBOL)
-                seat += 1
 
             records = self.refs.new_tensor(entries)
             rows = records[:, 0].contiguous()
@@ -4513,7 +4537,7 @@ _REFERENCE_LEDGER_ATTRS = frozenset({
     'alternative_mention', 'in_window', 'append_path', 'alternative',
     'pack_free_transient_ids', '_detach', '_room', '_support',
     '_allocate_id', '_release_id', '_where',
-    'live_keys', 'tokens_at', 'names_of', 'table_report',
+    'live_keys', 'tokens_at', 'names_of', 'names_by_tokens', 'table_report',
 })
 
 

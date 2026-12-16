@@ -98,11 +98,16 @@ def candidates(registry, root, active, current, records, descriptions=(), *, stm
         running = {name for name in names if flags[name_to_idx[name]]}
     else:
         running = {name for name in names if bool(owner.runs(name))}
-    return tuple(request for request in requests if request.semantic_id in running)
+    from Queries import ThoughtMenu
+    return ThoughtMenu(
+        tuple(request.operation for request in requests if request.semantic_id in running),
+        tuple(request.request for request in requests if request.semantic_id in running),
+        tuple(request.open_roles for request in requests if request.semantic_id in running),
+    )
 
 
 def _candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=()):
-    from Queries import ThoughtOperationCandidate
+    from Queries import _MenuEntry
     results = slots(records)
     meanings = tuple(result.evidence.get('meaning') for result in results)
     meanings = tuple(value for value in meanings if value is not None)
@@ -125,7 +130,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             mask_len = (sum(operand.role_mask_flags()) if hasattr(operand, 'role_mask_flags')
                         else int(operand.role_mask.sum()))
             if not has_open_slots(operand) and mask_len in (1, 3):
-                requests.append(ThoughtOperationCandidate(registry.operation_spec('act'),
+                requests.append(_MenuEntry(registry.operation_spec('act'),
                     registry.form('act', operand)))
     if 'infer' in registry.executable_operation_ids:
         for where, premise in premises:
@@ -133,7 +138,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             terms = held_terms(premise)
             if not terms:
                 request = registry.form('infer', premise, open_roles=('argin2',))
-                requests.append(ThoughtOperationCandidate(registry.operation_spec('infer'),
+                requests.append(_MenuEntry(registry.operation_spec('infer'),
                     request, ('argin2',)))
                 continue
             for term, pair in zip(terms, bindings(premise)['_intuition_firings'], strict=True):
@@ -143,7 +148,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
                 roles = request.roles.clone()
                 roles[2] = term.meaning.roles[term.meaning.role_mask].amax(0)
                 request = with_slots(replace(request, roles=roles, role_refs=refs, bindings=data), (), pair=pair)
-                requests.append(ThoughtOperationCandidate(registry.operation_spec('infer'), request, ()))
+                requests.append(_MenuEntry(registry.operation_spec('infer'), request, ()))
         for where, rule in premises:
             if not bindings(rule).get('_rule_row') or not bool(rule.role_mask[2]):
                 continue
@@ -153,7 +158,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
                 for operation, operands in (('infer', (premise, rule)),
                                             ('inferBackward', (rule, premise))):
                     request = registry.form(operation, *operands)
-                    requests.append(ThoughtOperationCandidate(registry.operation_spec('infer'), request, ()))
+                    requests.append(_MenuEntry(registry.operation_spec('infer'), request, ()))
     if 'bind' in registry.executable_operation_ids:
         attempted = {result.evidence.get('binding_role') for result in results
                      if result.semantic_id == 'bind'}
@@ -167,7 +172,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             if kind != 'referent' or role in attempted or (kind, role) not in sites:
                 continue
             operand = replace(current, bindings=dict(bindings(current), _bind_role=role))
-            requests.append(ThoughtOperationCandidate(registry.operation_spec('bind'),
+            requests.append(_MenuEntry(registry.operation_spec('bind'),
                 registry.form('bind', operand), (role,)))
     if 'recall' not in registry.executable_operation_ids:
         return tuple(requests)
@@ -212,7 +217,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             continue
         seen.add(key)
         request = registry.form('recall', pattern)
-        requests.append(ThoughtOperationCandidate(registry.operation_spec('recall'), request, ()))
+        requests.append(_MenuEntry(registry.operation_spec('recall'), request, ()))
     return registry.field_candidates(requests)
 
 

@@ -1063,7 +1063,10 @@ class ReferenceLedger(nn.Module):
         """Mark an actual use at the kept close before another seat is opened."""
         key = self.token_of(reference)
         if key is not None:
-            self.accesses.setdefault(key, {})[stream] = self.closes.get(stream, 0) + 1
+            self._keep_access_key(key, stream)
+
+    def _keep_access_key(self, key, stream):
+        self.accesses.setdefault(key, {})[stream] = self.closes.get(stream, 0) + 1
 
     def _room(self, retain=()):
         """Free one seat at capacity by masked lexicographic argmin eviction."""
@@ -1259,7 +1262,7 @@ class ReferenceLedger(nn.Module):
                 order=support_order(owner, entry.support, entry.order),
             )
             return value if live_candidate else self._value(value)
-        members = self.member_references(entry if token is None else token, timeline=timeline)
+        members = self.member_references(entry, timeline=timeline)
         events = [event for event in entry.timelines[timeline].events
                   if event.role == 0 and event.before is not None]
         if events:
@@ -1314,7 +1317,7 @@ class ReferenceLedger(nn.Module):
                 raise ValueError('a collection cannot mix member orders')
             refinement.setdefault('member_order', order)
         self.entries[key] = replace(entry, refinement=refinement)
-        self.keep_access(key, stream)
+        self._keep_access_key(key, stream)
         return key
 
     def alternative_mention(self, occurrence):
@@ -1328,14 +1331,40 @@ class ReferenceLedger(nn.Module):
             (*refinement.get('alternative_mentions', ()), occurrence)))
         self.entries[key] = replace(entry, refinement=refinement)
 
-    def in_window(self, reference, stream):
-        key = self.token_of(reference)
-        if key is None:
-            return False
-        mentions = self.entries[key].refinement.get('mentions', {})
+    def _entry_in_window(self, entry, stream):
+        mentions = entry.refinement.get('mentions', {})
         latest = max((count for member_stream, count in mentions.values()
                       if member_stream == stream), default=None)
         return latest is not None and self.closes.get(stream, 0) + 1 - latest <= self.horizon
+
+    def in_window(self, reference, stream):
+        if isinstance(reference, Token):
+            return self._entry_in_window(reference, stream)
+        key = self.token_of(reference)
+        if key is None:
+            return False
+        return self._entry_in_window(self.entries[key], stream)
+
+    def names_by_tokens(self, tokens):
+        """Batch ``names_of`` for canonical ``tokens`` in one ordered name-table read."""
+        out = {token: [] for token in tokens}
+        if not out:
+            return out
+        codes = {self._codes.lookup(token): token for token in out}
+        codes.pop(None, None)
+        if not codes:
+            return out
+        token_codes = torch.tensor(list(codes), dtype=torch.long, device=self.name_rows.device)
+        mask = self.name_live & torch.isin(self.name_rows[:, N_TOKEN], token_codes)
+        names = dict.__getitem__
+        rows = self.name_rows
+        for row in self._ordered(mask, rows[:, N_BIRTH]):
+            name_key = self._name_keys[row]
+            entry = names(self._name_table, name_key)
+            bucket = out.get(entry.token)
+            if bucket is not None:
+                bucket.append((name_key, entry.reading))
+        return out
 
     def open(self, occurrence, *, kind, when, value, reading=None, native=None, pending=None, where=None,
              transient=None, retain=()):

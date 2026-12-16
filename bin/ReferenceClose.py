@@ -308,11 +308,16 @@ class ReferenceClose(nn.Module):
         for order in orders:
             for address, record in chunk_candidates(self.components.owner, 'reference', order, stream).items():
                 records.setdefault(address[-1], (store.location(address), dict(record, identity=address)))
-        for position, key in enumerate(dict.fromkeys(tokens)):
+        unique_tokens = tuple(dict.fromkeys(tokens))
+        window_tokens = []
+        for key in unique_tokens:
             entry = pool.entries[key]
-            if (entry.order is not None or entry.refinement.get('member_kind', 'reference') != 'reference'
-                    or not pool.in_window(key, stream)):
-                continue
+            if (entry.order is None and entry.refinement.get('member_kind', 'reference') == 'reference'
+                    and pool.in_window(entry, stream)):
+                window_tokens.append(key)
+        names_map = pool.names_by_tokens(window_tokens) if window_tokens else {}
+        for position, key in enumerate(window_tokens):
+            entry = pool.entries[key]
             records.pop(entry.native,None)
             # Chunks determine accessibility; the held token supplies its
             # bounded mention history. Reading that history never admits an
@@ -321,7 +326,7 @@ class ReferenceClose(nn.Module):
             uses = [(occurrence,row) for occurrence,row in uses if isinstance(row,int)]
             # A mention's history needs the order of its rows and no time:
             # the store names its rows in the order it wrote them.
-            value = pool.value_of(key, references=pool.names_of(key))
+            value = pool.value_of(entry, references=names_map.get(key, ()))
             for use,(occurrence,location) in enumerate(uses):
                 following = uses[use+1][0][-1] if use+1 < len(uses) else float('inf')
                 events = [event for event in entry.events
