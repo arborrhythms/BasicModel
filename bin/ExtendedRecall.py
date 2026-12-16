@@ -12,6 +12,15 @@ def matches(store, forest, *, start=None, stop=None):
     """
     from EpisodicMemory import matches as product
     from FieldLogic import reduce
+    if '_requests' in store.__dict__ and forest:
+        from MemoryCache import GATHERED, request
+        def search(durable):
+            # The same product over every window of LTM, best rows first.
+            scores = torch.cat([matches(durable, forest, start=at, stop=min(at + durable.ltm_window, len(durable)))
+                .values[:, 0] for at in range(0, len(durable), durable.ltm_window)]) if len(durable) else store.trust[:0]
+            best = torch.argsort(scores, descending=True, stable=True)[:GATHERED]
+            return best[scores[best] > 0].tolist()
+        request(store, search)
     start = max(0,len(store)-store.ltm_window) if start is None else start
     stop = len(store) if stop is None else stop
     concepts, values = store.episodic_concepts[start:stop],store.episodic_values[start:stop]

@@ -15784,7 +15784,8 @@ class BasicModel(BaseModel):
         # when a caller owns the epoch loop instead of BasicModel.trainModel.
         if call['train'] and call['optimizer'] is not None:
             self._optimizer = call['optimizer']
-        with self._sentence_run(training=call['train'], optimizer=call['optimizer'],
+        with self._concept_owner().mtm.resident_ideas(self), \
+                self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
                 self.environment.packet.brick(len(call['batch_override'][0]) if call['batch_override'] is not None
                                               else call['batchSize'], TheDevice.get()):

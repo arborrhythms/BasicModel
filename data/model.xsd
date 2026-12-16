@@ -1503,6 +1503,10 @@
            Separate from <truthMaxEntries> (TruthLayer's SS-codebook
            capacity). Default 1024. -->
       <xs:element name="ltmCapacity" type="xs:positiveInteger" minOccurs="0"/>
+      <!-- Idea rows of LTM that MTM holds for a brick to read and write.
+           LTM itself is read and written between bricks. 0 works on LTM
+           directly. Default 4096. -->
+      <xs:element name="residentIdeas" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="episodicConcepts" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="relationCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="equalityWitnessCapacity" type="xs:positiveInteger" minOccurs="0"/>
