@@ -371,7 +371,15 @@ def reconstruction(model, field):
     if said is not None:
         from dataclasses import replace
         field = replace(field, said=said)
-    return model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field)
+    session = getattr(model, '_inverse_session', None)
+    carrier = model.conceptualSpace.subspace.carrier_like()
+    if session is None or not model.training or not torch.is_grad_enabled():
+        return model.reverse(carrier, field=field)
+    session.recording = True
+    try:
+        return model.reverse(carrier, field=field)
+    finally:
+        session.recording = False
 
 
 def staged_bytes(model):

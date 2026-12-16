@@ -597,7 +597,7 @@ class OrthogonalSVDLinear(nn.Module):
     def singular_values(self) -> torch.Tensor:
         raw = self.noise(self.raw_sigma) if hasattr(self, 'noise') else self.raw_sigma
         if self.zero:
-            s = raw
+            s = raw.clamp(-self.s_max, self.s_max) if self.s_max is not None else raw
         else:
             s = self.s_min + F.softplus(raw)
             if self.s_max is not None:
@@ -873,6 +873,7 @@ class Sigma4(Layer):
                  hasBias: bool = False, lane_dim: int = -1, mode: str = "auto",
                  nonneg: bool = False, cgls_steps: int = 12,
                  n_reflections: int = 16, n_sweeps: int = 1,
+                 s_max: float | None = None,
                  zero: bool = False, naive: bool = False, scale: float | None = None):
         super().__init__(int(nInput), int(nOutput))
         self.nonlinear = bool(nonlinear)
@@ -903,7 +904,7 @@ class Sigma4(Layer):
         else:
             self.svd = OrthogonalSVDLinear(
                 in2, out2, mode=self.mode, n_reflections=n_reflections,
-                n_sweeps=n_sweeps, zero=self.zero, naive=self.naive)
+                n_sweeps=n_sweeps, s_max=s_max, zero=self.zero, naive=self.naive)
 
         if self.hasBias:
             self.bias = nn.Parameter(torch.zeros(out2))
@@ -1033,6 +1034,7 @@ class SigmaPi4Layer(Layer):
     def __init__(self, nInput: int, nHidden: int, nOutput: int, *,
                  zero: bool = False, mode: str = "auto", nonneg_sigma: bool = False,
                  n_reflections: int = 4, reduce_output: bool = False, naive: bool = False,
+                 s_max: float | None = None,
                  ergodic=None, certainty=None):
         super().__init__(int(nInput), int(nOutput))
         self.nHidden = int(nHidden)
@@ -1041,7 +1043,7 @@ class SigmaPi4Layer(Layer):
         self.sigma = Sigma4(
             nHidden, nOutput, lane_dim=-2, mode=mode,
             n_reflections=n_reflections,
-            nonneg=nonneg_sigma, zero=zero, naive=naive)
+            nonneg=nonneg_sigma, s_max=s_max, zero=zero, naive=naive)
         self.layers.extend((self.pi, self.sigma))
         from util import TheXMLConfig
         self.ergodic = TheXMLConfig.get('architecture.ergodic', default=False) if ergodic is None else ergodic
@@ -1073,6 +1075,12 @@ class SigmaPi4Layer(Layer):
             owner.noise.update(weight)
 
     def forward(self, lanes: torch.Tensor) -> torch.Tensor:
+        if self.training and torch.is_grad_enabled() and hasattr(self, '_inverse_receipt'):
+            from InverseLearning import _LocalBridge
+            return _LocalBridge.apply(lanes, self._inverse_receipt, self)
+        return self._direct(lanes)
+
+    def _direct(self, lanes):
         rows = self.pi(lanes)
         out = self.sigma(rows)
         if self.reduce_output:
@@ -1086,6 +1094,9 @@ class SigmaPi4Layer(Layer):
 
 def batched_marker_stacks(stacks, value):
     """Leading axis indexes independent free-Pi / Householder stacks."""
+    if hasattr(stacks[0].stages[0], '_inverse_receipt'):
+        return torch.stack([stack(value[i]) for i, stack in enumerate(stacks)])
+
     def reflect(x, maps, reverse):
         vectors = torch.stack([q.vs for q in maps])
         norm = vectors.square().sum(-1, keepdim=True)
@@ -1137,7 +1148,8 @@ class SigmaPi4Stack(nn.Module):
     def __init__(self, inputs: int, outputs: int, *, hidden: int = 64,
                  pairs: int = 1, seed: int = 0, few: int | None = None,
                  mode: str = "auto", nonneg_sigma: bool = False,
-                 n_reflections: int = 4, reduce_output: bool = True, naive: bool = False):
+                 n_reflections: int = 4, reduce_output: bool = True, naive: bool = False,
+                 s_max: float | None = None):
         super().__init__()
         if any(type(v) is not int or v <= 0 for v in (inputs, outputs, hidden, pairs)):
             raise ValueError("stack inputs, outputs, hidden width and pair count must be positive integers")
@@ -1160,6 +1172,7 @@ class SigmaPi4Stack(nn.Module):
                         mode=mode,
                         n_reflections=n_reflections,
                         nonneg_sigma=nonneg_sigma,
+                        s_max=s_max,
                         reduce_output=(is_last and self.reduce_output),
                         naive=naive,
                     )
@@ -1358,6 +1371,11 @@ class SparsePi4(SparsePiLDU):
             if not len(rows):
                 return dense
             return torch.cat((self._sparse_forward(memberships, inputs, rows), dense))
+        if getattr(self, '_inverse_local', False) and self.training and torch.is_grad_enabled():
+            from InverseLearning import _SparseBridge
+            ids = torch.as_tensor(inputs, device=memberships.device, dtype=torch.long)
+            seats = torch.as_tensor(rows, device=memberships.device, dtype=torch.long)
+            return _SparseBridge.apply(memberships, ids, seats, self, None)
         return self._sparse_forward(memberships, inputs, rows)
 
     def _sparse_forward(self, memberships: torch.Tensor, inputs, rows) -> torch.Tensor:
@@ -1595,6 +1613,18 @@ class SparseSigma4(SelectedSigma):
     def _full_weights(self, inputs):
         w_pos, w_neg = self._full_weights_lanes(inputs)
         return w_pos - w_neg
+
+    def _direct_lanes(self, lanes, inputs, rows, **options):
+        return super().read_lanes(lanes, inputs, rows, **options)
+
+    def read_lanes(self, lanes, inputs, rows, **options):
+        if (getattr(self, '_inverse_local', False) and self.training and torch.is_grad_enabled()
+                and not options.get('presence') and not options.get('filtered_presence')):
+            from InverseLearning import _SparseBridge
+            ids = torch.as_tensor(inputs, device=lanes.device, dtype=torch.long)
+            seats = torch.as_tensor(rows, device=lanes.device, dtype=torch.long)
+            return _SparseBridge.apply(lanes, ids, seats, self, options)
+        return self._direct_lanes(lanes, inputs, rows, **options)
 
     def sums_with_routes(self, values, inputs, rows):
         """Return raw sums and the same gated weights for the return trip."""

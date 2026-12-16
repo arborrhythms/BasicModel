@@ -5126,3 +5126,212 @@ Branch `claude/host-boundary-step-d-and-callers` off `claude/host-boundary-gpu-t
   * `test_wholespace_fixed_capacity.py`, `test_type_run_spans.py`, `test_wholespace_property_migration.py` (run in the pre-revert batch): `test_wholespace_fixed_capacity.py` **35/35 passed**, `test_type_run_spans.py` **20/20 passed**, `test_wholespace_property_migration.py` **8/9 passed** (`1` pre-existing capacity expectation `[24, 16, 12] == [16, 8, 4]`).
   * `RUN_SLOW=1 RUN_SLOW_FRACTION=1` [test_sentence_fullgraph_regions.py](../test/test_sentence_fullgraph_regions.py): **3 passed in 152.67 s**.
   * [test_doc_links.py](../test/test_doc_links.py): run after final edit below.
+
+## Zero-autograd inverse-remainder Pi/Sigma experiment and plausibility audit (2026-12-16)
+
+Branch `experiment/inverse-sigma-pi` (from `75e5e4d7f2`). Implements zero-autograd (`@torch.no_grad()`) local inverse-remainder updates in [InverseLearning](../bin/InverseLearning.py) with optional singular-value cap `s_max` in [SigmaPi4](../bin/SigmaPi4.py), benchmarked by [bench_inverse_sigma_pi](../bin/bench_inverse_sigma_pi.py) and tested in [test_inverse_sigma_pi](../test/test_inverse_sigma_pi.py).
+
+Command: `BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python bin/bench_inverse_sigma_pi.py` (`ArborBook.local`, CPU `fp32`, 2026-12-16):
+
+* **Experiment A (`SigmaPi4Stack`, 2 stages, 3 trials/arm):**
+  * XOR (`300` steps): `backprop` `0.83333` mean end MSE (`0.75000–1.00000`, Acc `0.50`, MaxSig `2.043`, `0.509 s`), `naive_inv` `0.93453` (`0.89809–0.96632`, Acc `0.58`, MaxSig `1.385`, `E+R=1.0000`, `0.625 s`), `stabilized_inv` `0.39378` (`0.13418–0.53471`, Acc `0.92`, MaxSig `1.000`, `E+R=0.9991`, `1.157 s`).
+  * Smooth 2D function (`1.3 sin(2x0) cos(1.5x1) + 0.6 x0^2`, `400` steps): `backprop` `0.32507` mean end MSE (`0.04402–0.74239`, Acc `0.68`, MaxSig `2.798`, `0.419 s`), `naive_inv` `0.66382` (`0.63082–0.71236`, Acc `0.53`, MaxSig `1.740`, `E+R=1.0000`, `0.986 s`), `stabilized_inv` `0.25046` (`0.22147–0.27935`, Acc `0.81`, MaxSig `1.000`, `E+R=0.9929`, `1.995 s`).
+* **Experiment B (2-order `ConceptualSpace` 1,024-step shared-percept probe, `Div=0` on all arms):**
+  * `oa_autograd`: `0.03717 -> 0.00018` (MaxNorm `0.900`, `2.23–2.82 s`).
+  * `naive_single_pass`: `0.04269 -> 0.00002` (per-lane MaxNorm `0.636`, `2.72 s`).
+  * `ctrl_asym_lr_only` / `ctrl_plus_settle` / `ctrl_plus_svd_cap`: `0.04269 -> 0.00238` (per-lane MaxNorm `0.636`, `2.71–3.56 s`; slower lower-order LR converged more slowly at fixed 1,024 steps).
+  * `stabilized_full` (`orthogonal_remainder=True`, unweighted `W^T` inverse + per-output-lane cap `<= 1.0`): `0.05902 -> 0.00076` (per-lane MaxNorm `0.992`, `3.65 s`, after fixing `enforce_spectral_cap_` from joint-lane `<= 1.0` [which stalled at `0.01102`] to per-output-lane `<= 1.0`).
+* **Experiment C (`BasicModel_dev4096.xml` parameter coverage audit):** `32,443,941` trainable parameters (`1` non-trainable scalar `age`): `19,312,144` Pi/Sigma (**59.52%**) vs. `13,131,797` non-Pi/Sigma (**40.48%** — `LookNetwork` `19.30%`, `OperationSelectionLayer`/`MLPTransformChooser` `8.25%`, `LaneKernel` `4.35%`, `AttentionNetwork` `4.28%`, `ActivationPredictor` `2.63%`, codebooks/embeddings `0.92%`, non-`SigmaPi4` `MotorNetwork` heads `0.37%`, auxiliary `0.39%`).
+* **Tests:** `test/test_inverse_sigma_pi.py`, `test/test_sigma4_pi4.py`, `test/test_sigma4.py`, `test/test_open_attend.py` — **43 passed in 73.28 s** on `63b9184d08`; after per-output-lane cap fix, `test/test_inverse_sigma_pi.py` — **7 passed in 5.43 s** (0 failed, 0 skipped).
+
+## Inverse Sigma Pi live trial (2026-12-16)
+
+Branch `codex/inverse-sigma-pi-everywhere`, based on `3483a95b32` with
+`experiment/inverse-sigma-pi` through `8b40309e3c`. Default off.
+Use a copy of the model XML with `<inverseSigmaPi>true</inverseSigmaPi>`
+inside `architecture/training`. Construct the model and optimizer before
+training. No changes to the remaining predictors.
+
+The dense bridge transports an output error as a difference of two
+inverse proposals. This cancels the nonzero inverse of silence. It retains
+the boundary input and aggregates active input sums, output errors and
+counts for each stage. The optimizer receives no such leaf. Gradient
+projection explicitly requests the receipts alongside the optimizer's
+writers. Local learning fits a representative mean input per stage at
+the successful sentence step. This approximation loses within-batch
+correlations. A sparse pass settles the physical inventory without
+publishing or advancing the delay. The trainer uses an EMA floor, one
+settling pass, capped Sigma and slower rates below the readout. Session
+EMA history restarts on optimizer construction. The experiment's external
+gain is disabled in the hybrid model.
+
+The initial B=8 run failed with a negative extent of −4079 when full
+Order 0 fed a compact inventory. The physical replay fixed that. A first
+steady comparison gave 0.676 ordinary and 0.373 inverse sentences/s.
+An early live test passed the short lesson but recorded **zero dense
+updates** because the two-objective projection explicitly differentiates
+only its requested leaves. A first receipt fix hit a detached buffer in
+the lesson. Refreshing the non-parameter leaves at the first training
+tick and including live receipts in projection recovered two dense
+stage updates and one conceptual-space replay in four presentations.
+
+CPU fp32, one thread, two 8 GiB workers at most. Reused the previously
+trained age-1.50 MM early reader for both settings. Applied two training
+form cases and two marked echo presentations with the normal optimizer.
+Both runs retained 8/8 held-out form checks and 19/19 echo. Both passed
+SyntheticMath through number names with one randomly drawn fact and
+one practice round available (no further practice required). These are
+small retention probes with independent draws. They cannot establish
+fresh learning parity. The ordinary probe took 34.37 s and peaked at
+1888 MiB. The revised inverse probe took 32.53 s and peaked at 1913 MiB.
+
+### CPU B=8 comparison
+
+One warmup and one measured brick of `data/BasicModel_dev4096.xml` with
+the existing cut cache, otherwise identical settings. Each measurement
+used a fresh process with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none
+MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`.
+Used `bin/bench_sentence_speed.py --batch-size 8 --warmup-bricks 1
+--measure-bricks 1` separately with `--mode steady` and `--mode host_reads`.
+For a third run counted non-view ATen dispatches with TorchDispatchMode
+around runEpoch. These are eager dispatch counts. Compiled graph node
+counts and accelerator synchronization time remain unmeasured.
+
+| Per measured brick unless specified | Ordinary | Inverse |
+|---|---:|---:|
+| Steady sentences/s | 0.669 | 0.359 |
+| Steady process tree peak MiB including warmup | 5711.61 | 5136.22 |
+| Input reconstruction | 0.67991954 | 0.68093210 |
+| Host reads | 1439 | 1469 |
+| Non-view ATen calls | 511369 | 513557 |
+| Instrumented ATen process tree peak MiB | 5088.75 | 4374.47 |
+
+The steady sample used 575 MiB less peak RSS but took 22.262 s
+versus 11.957 s. Separate census peaks were 5251 and 5213 MiB
+respectively for ordinary and inverse. RSS includes allocator effects.
+One pair cannot establish a repeatable memory saving. Local replay
+reconstructs the full inventory, including the sparse solver and empty
+candidate work. The hybrid currently costs more CPU time.
+
+The first combined run passed 175/175 but included an explicitly
+MPS-bound Inductor test despite the CPU environment. That was a
+verification error. Subsequent runs selected CPU cases explicitly
+with `-k 'not mps'`. The pre-projection-fix CPU run passed 178/178.
+Two additional tests cover projection receipt delivery and repeated
+sparse rows. The local suite then passed 11/11.
+
+Antigravity should compare B=4 and B=8 Metal bf16 Inductor warmup,
+steady recompiles, peak live memory and queue waits in both modes.
+Check the two-lane inverse and duplicate index reductions, AMP
+overflow and failed-step discard, motor receipt delivery, optimizer
+reload, and unseeded early lessons. Keep the switch off pending those
+checks and longer independent CPU learning runs.
+
+Fresh unseeded starts on MM early, `SyntheticMath.py --facts 1 --rounds 1
+--through 'number names'`, stopped at single-word echo in both modes.
+Each cut went from 0 to 57/57. Both echo measurements were 0/19 before
+and after practice. Ordinary took 34.72 s (1794 MiB), inverse 31.53 s
+(1724 MiB). This is a shared failure to learn in the short budget.
+
+Scope limits. Sparse symbol and ordinary two-lane Sigma reads have
+inverse input bridges. Filtered and presence reads and the existing
+field pooling kernels still use their native input pullbacks with
+frozen weights. The sensory member estimate is a minimum-norm log
+inverse. The experimental intuition update pools discrepancy over
+the field and has no per-rule learning certificate. Inactive or
+unobserved modules need separate stimulation. No guarantee of identical
+gradients, bitwise trajectory parity, or complete removal of activation
+autograd is implied. Tests cover the configured version-four model.
+
+Final retention run on all eleven number names, after the same four
+training presentations, passed 8/8 forms, 19/19 echo and 11/11 names
+in each mode. Ordinary took 47.86 s (1892 MiB), inverse 46.02 s
+(1925 MiB). The final targeted CPU run `20261216-092345-f12614`
+passed 180/180, including 3/3 sentence fullgraph in each setting,
+with 4.10 GiB peak worker RSS. This was a targeted experimental
+branch check. The full default sweep was not run.
+
+Unfiltered documentation rerun passed 130/130 (including two filenames matched by the hardware filter), for 182 distinct CPU checks.
+
+## Active Sigma and Pi during opening reconstruction (2026-12-16)
+
+Follow-up to the [inverse trial](#inverse-sigma-pi-live-trial-2026-12-16).
+The opening reconstruction now supplies detached local operands to the
+successful optimizer step. The live session no longer replays the
+physical inventory. The separate trainer remains a reference experiment.
+At upper orders Sigma shares the two-lane error already sent down and
+Pi shares the requested log change and its source field. At Order 0 the
+observation joins the decoder's signed presence by physical percept ID.
+The update uses the direction of the normalized inverse, increasing a
+route when it reconstructs too much. A sensory product uses its observed
+log and a minimum-norm estimate of member contributions. Dense stages
+outside this descent retain their separate input bridge and local fit,
+with one redundant forward removed. Unwitnessed intuition rules receive
+no pooled global update. Leave the switch off.
+
+An initial MM run indexed a permanent seat beyond the 64 candidates
+as candidate 92. Using both ends of the candidate interval fixed it.
+The first B=8 steady sample before the final local-rule changes gave
+0.612 inverse and 0.598 ordinary sentences/s. A separate diagnostic
+compared parameters at each sparse commit. The measured brick changed
+447 positive and 447 opposing candidate weights at Order 0. No change
+was detected in the inspected upper or Pi banks on those two bricks.
+The controlled nonzero residual tests in
+`test/test_inverse_sigma_pi.py` demonstrate upper Sigma and symbol Pi
+learning on the same descent, isolated field Pi updates, exact read
+parity, a smaller single-route reconstruction error and no second
+commit. Passing these checks does not imply all banks learn on text.
+
+Repeated the previous CPU protocol with BasicModel_dev4096, B=8, one
+warmup and one measured brick per process. Only the inverse flag differs.
+The replay column is the recorded prior run at `69644e2d2`. The new
+columns are independent runs with the same one-thread CPU settings.
+
+| Metric | Previous replay | Shared descent | Ordinary |
+|---|---:|---:|---:|
+| Steady sentences/s | 0.359 | 0.601 | 0.679 |
+| Steady seconds | 22.262 | 13.305 | 11.786 |
+| Process tree peak MiB including warmup | 5136.22 | 4539.13 | 5087.34 |
+| Input reconstruction | 0.68093210 | 0.68089032 | 0.67991954 |
+| Host reads | 1469 | 1435 | 1439 |
+| Non-view ATen calls | 513557 | 508527 | 511369 |
+
+This sample took 40% less time than the old replay and 13% more
+than ordinary. One brick cannot establish a stable speedup or RSS
+advantage. Detached fields remain live until commit. Row selection
+at commit can synchronize an accelerator. The eager dispatch count
+does not measure compiled graph size.
+
+MM early retention, reloading the same age-1.50 reader independently
+in each mode and teaching two forms and two placed echoes, gave 8/8
+held-out forms, 19/19 echoes and 11/11 number names in both runs.
+The inverse session recorded activity in two dense trainers and one
+conceptual trainer. Inverse took 48.89 s (1926 MiB), ordinary 48.97 s
+(1889 MiB). These are unseeded retention checks.
+
+Bounded CPU run `20261216-095235-a6f30a` passed 183/183 cases
+(inverse, Sigma4/Pi4, Sigma4, open attention, sentence fullgraph
+and links, CPU selection with `-k 'not mps'`). Fullgraph passed 3/3
+ordinary and 3/3 inverse. Peak worker RSS was 4.24 GiB. This is a
+targeted run. Antigravity should check MPS bf16 Inductor B=4/8
+conditional outputs, active row gathers, queue waits at commit,
+steady graph count, memory over consecutive bricks and AMP step
+discard before considering default enablement.
+
+Fresh unseeded MM early runs of `SyntheticMath.py --facts 1 --rounds 1
+--through 'number names'` both stopped at single-word echo, 0/19
+before and after practice despite 57/57 boundaries. Inverse took
+34.49 s (1830 MiB), ordinary 32.27 s (1829 MiB). Successful learning
+from scratch remains unverified.
+
+### Per-row brick normalization follow-up
+
+Repeated sparse proposals now read one weight snapshot and average by
+physical row before writing. Dense receipts average their output errors
+by live count as well. Storage is temporary and indexed by touched rows
+at commit, avoiding a full second bank. Four equal upper descents gave
+bit-identical Sigma and symbol Pi weights to one. The normalized inverse
+rerun measured 0.558 sentences/s (14.346 s), 4641 MiB, 1435 host reads,
+508539 non-view calls and 0.68089032 reconstruction. The same checks
+retained 8/8 forms, 19/19 echo and 11/11 names (43.82 s, 1910 MiB).
+Fresh echo remained 0/19 with 57/57 boundaries (28.33 s, 1767 MiB).

@@ -164,6 +164,12 @@ def _gradients(parameters, reconstruction, answer):
 def backward(model, costs, optimizer, strength, *, scale=1.):
     """One backward for disjoint writers, separate gradients for projection otherwise."""
     parameters = tuple(dict.fromkeys(p for group in optimizer.param_groups for p in group['params'] if p.requires_grad))
+    # autograd.grad visits only the explicitly requested leaves. Boundary
+    # receipts are activation statistics, never parameter projection units.
+    n_weights = len(parameters)
+    local = getattr(model, '_inverse_session', None)
+    if local is not None:
+        parameters += tuple(t.stack._inverse_receipt for t in local.dense if t.stack._inverse_receipt.requires_grad)
     objectives = sides(costs, strength)
     gradients = _gradients(parameters, objectives['R'], objectives['A'])
     metadata = units(model)
@@ -171,6 +177,11 @@ def backward(model, costs, optimizer, strength, *, scale=1.):
     writers = model.__dict__.setdefault('_projection_writers', {})
     for index, (p, (r, a)) in enumerate(zip(parameters, gradients, strict=True)):
         if r is None and a is None:
+            continue
+        if index >= n_weights:
+            for signal in (r, a):
+                if signal is not None:
+                    p.grad = _sum_gradients(p.grad, signal.detach())
             continue
         writers.setdefault(id(p), set()).update(name for name, gradient in (('R', r), ('A', a)) if gradient is not None)
         name, kind, ids = metadata.get(p, (f'parameter.{index}', 'tensor', None))
