@@ -4,6 +4,10 @@
 The [multiplicative evidence rule](2026-12-10-open-state-attention.md#the-way-up-the-filter)
 can be evaluated independently of this proposal.
 
+The companion [state and attention experiment](2026-12-15-state-and-attention.md)
+asks how a perceptual reading supports modal alternatives and local
+learning across orders. Test it independently of the timing change.
+
 ## What happens on every round?
 
 Consider hearing a loud crash while reading. A weakly attended sound can
