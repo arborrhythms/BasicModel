@@ -196,3 +196,50 @@ def test_progress_scores_have_no_initial_policy_and_train_separately():
     adjusted = read()
     assert (adjusted != scores).sum() == 1
     assert 0 < scores[1, 4] - adjusted[1, 4] < .04
+
+
+def test_unread_drive_requires_the_positively_scored_word_in_this_sentence():
+    model = setup_reader()
+    with torch.no_grad():
+        model.outputSpace.motor_network.selection[1, 0] = .001
+    words = torch.tensor([[10, 11], [10, 11], [10, 11], [10, 11]])
+    live = words >= 0
+    path = opening(model, words, live)
+    accepted = torch.tensor([[True, False], [False, True], [True, False], [True, False]])
+    live[2, 1] = False
+    path.sensory[3, 1] = True
+    assert path.unread(live, accepted).tolist() == [True, False, False, False]
+    assert not path.with_reading(accepted).live[0, 1]
+
+
+def test_past_question_does_not_offer_its_present_words_as_lexical_answers():
+    from What import What
+    model = setup_reader()
+    model._sentence_answer_questions = (What.past(1), What.supervised(1))
+    words = torch.tensor([[10, 11], [10, 11]])
+    path = opening(model, words, words >= 0)
+    assert path.live.tolist() == [[False, False], [True, True]]
+
+
+def test_placed_echo_cannot_teach_silence_on_neighbouring_words():
+    from What import PlacedText
+    model = setup_reader()
+    model.inputSpace.data = NS(what=lambda text: NS(available=True, what=text))
+    model._sentence_answer_questions = (PlacedText('elm', 4),)
+    words = torch.tensor([[10, 11]])
+    path = opening(model, words, words >= 0)
+    path.loss(model).sum().backward()
+    direct = model.outputSpace.motor_network.selection.grad[:, 0]
+    assert direct[0] == 0 and direct[1] < 0
+
+
+def test_confident_competing_words_preserve_relative_odds_after_push():
+    model = setup_reader()
+    symbols = torch.tensor([[10, 11, 12]])
+    path = opening(model, symbols, symbols >= 0)._replace(scores=torch.tensor([[16., 24., 32.]]))
+    read = path.with_reading(torch.tensor([[True, True, False]]))
+    assert torch.equal(read.drive(), torch.tensor([[-8., 0., 0.]]).exp() * read.live)
+    assert read.activity(torch.zeros(4, 1))[1] == 1
+    assert torch.equal(path.with_reading(~path.live).drive(), torch.zeros_like(path.scores))
+    single = path.with_reading(torch.tensor([[True, False, False]]))
+    assert single.drive()[0, 0] == path.scores[0, 0].tanh()

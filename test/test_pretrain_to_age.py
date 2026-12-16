@@ -164,3 +164,42 @@ def test_teacher_curriculum_opens_motor_and_scores_previous_names(monkeypatch):
     teacher.teach_curriculum(model, [(name, cases, ()) for name, cases in lessons.items()],
                              optimizer=object())
     assert staged == [(lessons['one word'], True), (lessons['recognise a form'], False)]
+
+
+def test_context_review_preserves_held_out_cast_and_restores_learning_rate(monkeypatch):
+    import Corpus
+    import SyntheticMath
+    import pretrain_to_age as runner
+    from age_practice import practice
+    from contextlib import contextmanager
+    echo = 'test_echo_a_word_with_its_own_look'
+    lessons = {**early_lessons('train'), echo: runner.echo_lesson(), 'Felix': practice()['Felix']}
+    reserved = {q.answer for q in early_lessons('heldout')['one word']}
+    opt = SimpleNamespace(param_groups=[dict(lr=.001)])
+    events = []
+    owner = SimpleNamespace(admit_pending=lambda: events.append('admit'))
+    model = SimpleNamespace(_concept_owner=lambda: owner)
+    def forms(student, texts):
+        assert not any(word in text for word in reserved for text in texts)
+        assert 'This is Felix.' not in texts
+        return []
+    @contextmanager
+    def lexical(*args):
+        events.append('freeze')
+        yield
+        events.append('thaw')
+    def lesson(student, cases, optimizer, *, previous_input=False):
+        assert optimizer.param_groups[0]['lr'] == SyntheticMath.ECHO_LEARNING_RATE
+        events.append(('delayed' if previous_input else 'present', len(cases)))
+    monkeypatch.setattr(Corpus, 'admit_training_forms', forms)
+    monkeypatch.setattr(SyntheticMath, 'lexical_practice', lexical)
+    monkeypatch.setattr(SyntheticMath, 'prepare_word_boundaries', lambda *a: dict(passed=0, total=1))
+    monkeypatch.setattr(runner, 'teach', lesson)
+    runner.rehearse(model, lessons, 'Felix', opt)
+    assert not events
+    monkeypatch.setattr(SyntheticMath, 'prepare_word_boundaries', lambda *a: dict(passed=1, total=1))
+    runner.rehearse(model, lessons, 'Felix', opt)
+    assert events == (['admit', 'freeze', ('present', 32), 'thaw']
+                      + [('delayed', 4), ('present', 4)] * 4
+                      + ['freeze', ('present', 57), 'thaw'])
+    assert opt.param_groups[0]['lr'] == .001

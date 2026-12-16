@@ -29,13 +29,29 @@ class Articulation(NamedTuple):
         return Articulation(self.symbols, self.percepts, self.scores,
                             self.live & (accepted | self.sensory), self.sensory)
 
+    def unread(self, live, accepted):
+        """An unrelated push cannot satisfy a still unread lexical drive."""
+        return (live & self.live & ~self.sensory & ~accepted & self.scores.gt(0)).any(-1)
+
+    def drive(self):
+        """Compete on log odds before the bounded stroke loses their contrast.
+
+        A single word retains its absolute pressure. Scale co-present positive
+        drives by relative odds so two confident but unequal words don't both
+        saturate to one. Absent seats never participate, even on an empty row.
+        """
+        logits = self.scores.detach().masked_fill(~self.live, 0.)
+        strength = logits.tanh()
+        relative = (logits - logits.amax(-1, keepdim=True)).exp()
+        return torch.where(logits > 0, strength * relative, strength)
+
     def pressure(self, painted):
         # A realized stroke spends evidence for its own addresses only.
         # An unrelated stroke cannot exhaust a different candidate.
         addresses, amounts = painted[:2]
         overlap = addresses[:, None] == self.percepts[..., 0, None, None]
         used = (overlap * amounts[:, None].detach()).flatten(2).amax(-1)
-        score = self.scores.detach().tanh()
+        score = self.drive()
         # Compare the stroke with its own drive. A weak but complete
         # stroke otherwise keeps winning until it paints the whole canvas.
         spent = torch.minimum(used, score.relu())
@@ -60,7 +76,7 @@ class Articulation(NamedTuple):
     def activity(self, broad):
         # Transpose only the originating columns. A competing, generalized
         # inverse may have arbitrary magnitude on an underdetermined system.
-        score = self.scores.detach().tanh().relu() * self.live
+        score = self.drive().relu()
         strength = score[..., None].expand_as(self.percepts)
         address = self.percepts.flatten(1)
         support = broad.T.new_zeros(broad.T.shape).scatter_reduce(
@@ -72,6 +88,7 @@ class Articulation(NamedTuple):
     def loss(self, model):
         # Only grade recognized outputs after the response has been fixed.
         owner = model._concept_owner()
+        from What import PlacedText
         answers = [model.inputSpace.data.what(q) for q in model._sentence_answer_questions]
         wanted = []
         for answer in answers:
@@ -86,6 +103,11 @@ class Articulation(NamedTuple):
         labels = self.symbols.new_tensor(wanted)
         positive = self.symbols == labels[:, None]
         mask = self.live & ((positive & self.live).any(-1) | labels.eq(-1))[:, None]
+        # A placed echo supervises one output location. Its neighbours
+        # are separate practice words, not negative lexical examples.
+        placed = [isinstance(a.what, PlacedText) for a in answers]
+        if any(placed):
+            mask = mask & (~labels.new_tensor(placed, dtype=torch.bool)[:, None] | positive)
         loss = F.binary_cross_entropy_with_logits(self.scores.float(), positive.float(), reduction='none')
         return (loss * mask).sum(-1) / mask.sum(-1).clamp_min(1)
 
@@ -140,6 +162,12 @@ def opening(model, concepts, live):
         sensory = sensory & (torch.arange(ids.shape[1], device=ids.device) == 0)
         where = torch.where(sensory, match.long().argmax(-1, keepdim=True), where)
         valid = valid | sensory
+    # The current presentation of a past question is not its answer
+    # source. Leave that stroke to the learned delayed motor projection.
+    questions = getattr(model, '_sentence_answer_questions', ())
+    if any(getattr(q, 'offset', 0) for q in questions):
+        temporal = valid.new_tensor([getattr(q, 'offset', 0) != 0 for q in questions])
+        valid = valid & ~temporal[:, None]
     selected = catalog[where]
     direct, context = motor.selection[selected[..., 1]].unbind(-1)
     context = context * valid

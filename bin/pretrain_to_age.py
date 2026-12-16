@@ -71,11 +71,49 @@ def review_batch(model, lessons, earlier, optimizer, start):
         teach(model, group[offset:offset+4], optimizer, previous_input=prior == 'one word')
 
 
+def review_context(model, lessons, optimizer):
+    """Teach contextual reference, then restore delayed and local reading.
+
+    Only the training cast supplies labelled clauses. The echo vocabulary
+    comes from marked training presentations, never the assessment table.
+    """
+    import secrets
+    from Corpus import admit_training_forms
+    from SyntheticMath import ECHO_LEARNING_RATE, lexical_practice, prepare_word_boundaries
+    cuts = prepare_word_boundaries(model, secrets.randbits(64), 2)
+    if cuts['passed'] != cuts['total']:
+        return
+    owner = model._concept_owner()
+    echo = lessons['test_echo_a_word_with_its_own_look']
+    clauses = lessons['Felix']
+    for raw, parts in admit_training_forms(model, [q.text for q in (*echo, *clauses)]):
+        owner.interpret.declare_word(parts, model.wholeSpace.property_rows_for_bytes(raw), form=raw)
+    owner.admit_pending()
+    rates = [(group, group['lr']) for group in optimizer.param_groups]
+    try:
+        for group, rate in rates:
+            group['lr'] = min(rate, ECHO_LEARNING_RATE)
+        with lexical_practice(model, optimizer):
+            teach(model, clauses, optimizer)
+        # Segmentation changes the delayed question as well as the clause.
+        # Its motor projection needs practice outside the lexical-only step.
+        for start in range(0, 16, 4):
+            review_batch(model, lessons, ('one word', 'recognise a form'), optimizer, start)
+        with lexical_practice(model, optimizer):
+            teach(model, echo, optimizer)
+    finally:
+        for group, rate in rates:
+            group['lr'] = rate
+
+
 def rehearse(model, lessons, name, optimizer):
     """Mix in earlier training cases only. Each presentation keeps its own
     source and What relation. The held-out cast never enters the optimizer.
     """
     stages = ('one word', 'recognise a form', 'test_echo_a_word_with_its_own_look')
+    if name == 'Felix':
+        review_context(model, lessons, optimizer)
+        return
     if name not in stages[1:]:
         teach(model, lessons[name], optimizer, previous_input=name == stages[0])
         return
@@ -247,10 +285,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--resume', type=Path, help='Continue from a previously trained reader')
     parser.add_argument('--target', type=float, required=True)
     parser.add_argument('--epochs', type=int, default=1)
     parser.add_argument('--review', action='store_true', help='Interleave earlier training cases during form and echo practice')
     args = parser.parse_args()
-    result = run(args.config, args.output, args.target, args.epochs, review=args.review)
+    result = run(args.config, args.output, args.target, args.epochs, resume=args.resume, review=args.review)
     print(result['status'], result.get('first_unmet', ''), flush=True)
     raise SystemExit(0 if result['status'] == 'passed' else 1)

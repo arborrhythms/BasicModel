@@ -2799,6 +2799,8 @@ class Attends:
             scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
             if buffer.painted is not None:
                 unseen = words_left & ~(live & state.accepted).any(-1)
+                if self.articulation is not None:
+                    unseen = unseen | self.articulation.unread(live, state.accepted)
                 scores = s.attention_network.progress_scores(
                     scores, unseen & (buffer.unit < 0), ~unseen & (buffer.unit < 0), buffer.painted[3] > 0)
         if self.articulation is not None and buffer.painted is not None:
@@ -2807,7 +2809,6 @@ class Attends:
         if rounds.stages is not None:
             idle = attention.idle
             if s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
-                unseen = words_left & ~(live & state.accepted).any(-1)
                 pending_buf = buffer.unit >= 0
                 painted = buffer.painted[3] > 0
                 idle = s.attention_network.progress_idle_scores(

@@ -5082,3 +5082,177 @@ Merged `origin/claude/host-boundary` (`253ed7a805`) and `origin/codex/attention-
   * `test_sensory_field.py`, `test_item10_sensory_surface.py`, and `test_item11_state_and_wff.py`: **55 passed in 266.33 s** (0 failed, 0 skipped).
   * `bf16` smoke check (`MPS_HOST_BOUNDARY_STEP_A_OK`): verified `BreakPacket` single host read (`reads == 1`), device-side `sound()` stream masking, `preflight_finite_gradients` naming `inputSpace.look_network.ask.weight` on a `bf16` non-finite gradient, and legacy `look_network.*`/`motor_network.*` state-dict key migration onto `inputSpace`/`outputSpace` on MPS.
 * `B=4` / `B=8` MPS `bf16` Inductor steady sweeps remain deferred until Host-Boundary Steps B–D land.
+
+## Independent readers and contextual naming (2026-12-16)
+
+Branch `codex/item11-independent-readers` from `54115d7b1f`. CPU fp32,
+`MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`, one thread per
+worker, two workers at most and 8 GiB RSS per worker. No seed selected.
+These are developmental measurements, not two certified readers.
+
+### Fresh starts on the original six-round configuration
+
+Ran `bin/pretrain_to_age.py --config data/MM_early.xml --target 1 --epochs 5 --review --output <new-directory>` twice. Both started with 0/8 recall,
+reached 8/8 recall and 4/8 forms, then confirmed 8/8 recall, 8/8 forms
+and 0/19 echo at age 0.75 on reload. The held-out cast remained separate.
+
+| Stage | Delayed | Forms | Echo | Felix | Chart age |
+|---|---:|---:|---:|---:|---:|
+| Reader 1 after echo practice | 6/8 | stopped | stopped | stopped | 0.00 |
+| Reader 2 before and after fresh reload | 8/8 | 8/8 | 19/19 | 10/11 | 1.00 |
+| Reader 2 after naming, both before and after fresh reload | 8/8 | 8/8 | 12/19 | stopped | 0.75 |
+
+Training times were 525.30 and 590.93 s, peaks 3183 and 3216 MiB.
+Reader 1 missed two delayed presentations. Continuing from its 0.75
+checkpoint at the early language rate gave 1/19 echo, then 0/8 recall
+(697.19 s). Additional recall/form practice recovered both to 8/8,
+with 1/19 echo (103.56 s). An unsegmented vocabulary pilot incorrectly
+seated 57 compound presentations and scored 0/8 recall. Learning cuts
+first (0 to 57/57) yielded 19 words but only 3/8 recall after lexical
+practice, also 3/8 after limiting placed credit to the marked word.
+A duplicate unsegmented run was interrupted.
+
+On Reader 2, `bin/verify_number_naming.py --model data/MM_early.xml --resume <age-1.00.ckpt> --rounds 3 --review --novel --save <new.ckpt>`
+took 294.83 s, peak 3152 MiB. Both before and after reload, 11/11
+feelings produced their words, 11/11 words produced their intensities,
+both novel directions scored 0/4 with no admissions. The retention
+check failed. All 19 isolated echo probes chose look, enqueue, act,
+done. The substitutions included ‘is’ to ‘this’ and ‘here’ to ‘three’.
+
+`bin/SyntheticMath.py --model data/MM_early.xml --resume <new.ckpt> --facts 1 --rounds 1 --review --through 'number names'`
+stopped on single-word echo (12/19 then 11/19, 45.94 s, 2325 MiB).
+All 41 evaluation traces had three active rounds then done. Of nine
+training traces six matched that sequence, one looked twice before
+enqueue, one stopped after look and one chose act then done.
+
+### Isolating context from retention
+
+For Reader 2 the original response to “This is Felix.” was “This”.
+A first teaching pilot left the final period attached to the name.
+Boundary practice raised 19/57 to 57/57. The training echo and context
+texts supplied 35 distinct forms. One pass over 32 context examples
+using the training cast yielded lexical scores of −6.289, −6.289 and
++7.334 on “This is Felix.”, yet the first push alone satisfied progress.
+The first word was spoken even with a 16-round budget.
+
+After tracking unread positive drives, a six-round cap exhausted the
+budget after three look/enqueue pairs (0/3 answers). With 16 available,
+the same checkpoint produced Felix, Ciao and Ash on three respective
+“This is …” probes, each after five look/enqueue pairs and one stroke
+then done. No failed rounds. Isolated This and Felix still took three
+active rounds. The chooser still controls the stroke. A past question
+does not offer the question's current words as lexical answers.
+
+The separate full assessment of this pilot scored 0/8 delayed (‘was’),
+8/8 forms, 18/19 echo and 10/11 Felix, with the last three measured
+independently after the chart stopped. The contextual case passed but
+‘this’ became ‘is’. Four batches of earlier lesson review restored 8/8
+delayed and 8/8 forms but left 6/19 echo and 3/11 Felix (408.56 s
+including save). The 16-round configuration and training-only context
+lesson still need independent fresh-start replication.
+
+A further lexical pass over the 57 marked training presentations restored
+Reader 2 to **8/8 delayed, 8/8 forms, 19/19 echo, age 1.00**, both before save
+and on fresh reload. It took 524.53 s including assessment, Sleep and save,
+peak 2378 MiB. The Felix row was 10/11 with “This” again. In particular
+the two kinds of review had opposing effects on the earlier skills.
+This was a multi-step recovery experiment, separate from the three-round
+naming command.
+
+Bounded run `20261216-041356-f0970f` passed 195/199 (peak 4.21 GiB).
+All three sentence fullgraph cases and all three parthood cases passed.
+The unscripted parthood measurement was still at chance. Every estimate
+was zero, giving 3/6 training and 1/2 held out both before and after.
+The chooser shifted from 160 looks and eight terminations to 160
+`parts` operations and eight terminations. Practice included 13
+`part` choices, nine pushes and 14 strokes. The four failures were
+relative links to WikiOracle's sibling Ethics and Freedom documents,
+absent from a standalone BasicModel worktree. The sibling path now
+points to the parent checkout's documentation.
+
+### Reader 2 certificate and limits
+
+Lexical practice also caused competition between equally saturated
+strokes. On the recovered reader the direct/context logits for This,
+is and Felix were (3.437, 7.786), (3.516, 15.473), (13.385, 11.602).
+With the old independent tanh the resulting three positive drives
+rounded to one. Repeating the context lesson recovered the contextual
+answer but suppressed isolated This, leaving 18/19 echo, age 0.75
+and 10/11 Felix. That comparison took 204.03 s and retained 11/11 both
+ways with clean controls.
+
+The revised stroke uses the relative odds of live positive candidates
+while preserving the absolute drive of an isolated word. Reading masks
+still apply before any lexical stroke. With the **same** recovered
+checkpoint, changing the competition alone raised the chart to 1.50
+(80.07 s, 2205 MiB). A separate assessment, ordinary
+`save_checkpoint` including Sleep, destruction of the reader, creation
+of a fresh `MM_early.xml` model and strict reload took 446.66 s,
+peak 2210 MiB. Both measurements used `assess_age(all_rows=False)`,
+`verify_number_naming.measure` and `novel_cues`. The latter two
+shuffled the cues independently each time.
+
+| Reader 2 | Before save | After fresh reload |
+|---|---:|---:|
+| Delayed recall | 8/8 | 8/8 |
+| Form recognition | 8/8 | 8/8 |
+| Echo | 19/19 | 19/19 |
+| Felix | 11/11 | 11/11 |
+| Twenty words | 19/20 | 19/20 |
+| Feeling to word | 11/11 | 11/11 |
+| Word to feeling | 11/11 | 11/11 |
+| Novel, each way | 0/4 | 0/4 |
+| Novel word admissions | 0 | 0 |
+| Earned age | 1.50 | 1.50 |
+
+The next miss was “cat” → “there?”. The certificate and raw checks are
+local under `output/independent-readers/reader2/`. This result used
+separate practice, save and review passes. The corresponding training
+stages are grouped in `pretrain_to_age.py --review` at the contextual
+rung. Their combined single invocation has not been certified.
+No assessment answers were used as training inputs.
+
+`bin/SyntheticMath.py --model data/MM_early.xml --resume <recovered-reader> --facts 11 --rounds 3 --review --through feelings`
+passed at round zero, in 49.95 s, peak 2157 MiB. Echo was 19/19.
+Both validation checks of number names, the feelings validation and
+both separate exams scored 11/11. The learner already knew these
+relations. This run measures retention and transfer.
+
+Repeat with per-stream `Attends._walk_state.live` recorded at
+`operators()` (49.32 s, peak 2187 MiB) gave the same passes. Every
+one of the 41 live-text traces had look, enqueue, act, done. All 33
+direct act/done sequences were wordless scalar presentations. Thus
+the exam had no blind text strokes. This does not rule out the
+observed bypass during exploratory training.
+
+Reader 1 still failed replication. Starting from its placed-word
+pilot, four earlier-task review groups gave 2/8 delayed, 4/8 forms,
+19/19 echo and 10/11 Felix. A further 57 lexical presentations
+raised recall to 4/8 with the other counts unchanged (307.77 s,
+2453 MiB for both checks). Some delayed answers were individual
+letters. Age stayed 0.00. This reader could not enter the age-1.00
+naming transfer test.
+
+Antigravity should replay the saved Reader 2 checkpoint against
+the CPU case list, comparing fp32 with bf16 Inductor on close
+positive word scores. Check push order, empty and past-question
+lanes, termination and fullgraph reuse at the longer budget. Verify
+a fresh-reader run separately from checkpoint inference.
+
+Final bounded run `20261216-043712-698d25` passed 224/224,
+including the new lexical and review regressions, sentence bricks,
+grounded number lessons, SyntheticMath, symbol access, 3/3 fullgraph
+and 130/130 documentation checks (peak 4.98 GiB). These counts
+overlap the earlier run. The parthood experiment was in the earlier
+run. Neither run was the full default suite.
+
+A diagnostic of the grouped `review_context` sequence on Reader 1
+started directly from its 0.75 checkpoint. This isolated the lesson
+without claiming that the preceding echo gate had been passed. It
+reached **8/8 delayed, 4/8 forms, 19/19 echo and 11/11 Felix** in
+296.60 s, peak 2320 MiB. The last two were measured independently.
+The chart stopped at 0.70. All four near matches incorrectly
+produced speech. Neither the 1.00 gate nor its subsequent number
+transfer is certified for this reader.
+
+Final link check passed 130/130 in `20261216-044509-eeb357`.

@@ -577,7 +577,7 @@ def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp
     cfg_path.write_text(
         base_xml
         .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
-        .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>12</attentionBudget>')
+        .replace('<attentionBudget>16</attentionBudget>', '<attentionBudget>12</attentionBudget>')
     )
     model, _ = BaseModel.from_config(str(cfg_path), data=Data())
     model._tensor_peer_while_eager = True
