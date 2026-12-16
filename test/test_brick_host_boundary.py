@@ -216,3 +216,20 @@ def test_resident_roles_respect_occupied_placeholders_and_named_holes():
     census.assert_boundary()
     assert torch.equal(occupied, torch.stack([s.role_mask for s in slots]))
     assert holes.tolist() == [[any(r == i for _, r in open_slots(s)) for i in range(3)] for s in slots]
+
+
+def test_replaying_joint_imagination_preserves_both_query_gradients():
+    from Salience import imagine
+    from test_open_attend import _read_kind
+    owner, _, concepts = _read_kind()
+    width = (1 << 16) // (4 * len(concepts)) + 1
+    a = concepts.detach().expand(-1, 1, width, -1).clone().requires_grad_()
+    b = (a.detach() * torch.rand_like(a)).requires_grad_()
+    dy = torch.rand_like(a), torch.rand_like(b)
+    with accelerator_rules():
+        reference = imagine(owner, (a, b), charted=False)
+        expected = torch.autograd.grad(reference, (a, b), dy)
+        actual = imagine(owner, (a, b), charted=False, replay=True)
+    gradients = torch.autograd.grad(actual, (a, b), dy)
+    torch.testing.assert_close(actual, reference, rtol=0, atol=0)
+    torch.testing.assert_close(gradients, expected, rtol=0, atol=0)

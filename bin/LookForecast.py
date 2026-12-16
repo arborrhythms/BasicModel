@@ -426,7 +426,7 @@ class OccurrenceCredit:
             # Both uncharted queries share delayed columns and perceptual placement.
             # Pack independent queries along the stream axis (dim=1), keeping the
             # reading axis (dim=2) intact for placement and within-query coincidence.
-            base, query = imagine(self.owner, (field_d, focused), charted=False)
+            base, query = imagine(self.owner, (field_d, focused), charted=False, replay=True)
             with torch.no_grad():
                 support = rows_asked(self.owner.order_zero, self.bank.rows, base.detach())
             selected = rows_asked(self.owner.order_zero, self.bank.rows, query,

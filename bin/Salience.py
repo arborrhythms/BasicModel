@@ -90,7 +90,7 @@ def _lower_rows(values, lo, capacity=512):
     return torch.where(active[:, None, None, None], lower, 0.), ids
 
 
-def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None):
+def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None, percept_field=...):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -162,7 +162,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     has_field_pi = hasattr(store, 'field_pi') and hasattr(owner, '_field_pi_columns')
     bands = support = None
     if has_field_pi:
-        pf = getattr(owner, '_percept_field', None)
+        pf = getattr(owner, '_percept_field', None) if percept_field is ... else percept_field
         expected_span = (B_stream, values.shape[2], 2)
         if (pf is not None and getattr(pf, 'values', None) is not None
                 and pf.values.shape[1:3] == (B_stream, values.shape[2])
@@ -416,7 +416,7 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=F
     return lanes.clamp(0., 1.)
 
 
-def imagine(owner, requests, *, previous=None, present_only=None, charted=True, transpose=False, geometry=None):
+def imagine(owner, requests, *, previous=None, present_only=None, charted=True, transpose=False, geometry=None, replay=False):
     """One upper descent for independent queries with a common reading axis.
 
     Concatenate streams, never occurrences. A motor query may exclude
@@ -450,8 +450,26 @@ def imagine(owner, requests, *, previous=None, present_only=None, charted=True, 
                 delay = torch.cat([v if v is not None else default for v in pieces], dim=1)
     if geometry is not None:
         field = geometry.take(field)
-    down = above(owner, field, charted=charted, previous=delay, queries=count,
-                 transpose=transpose, geometry=geometry)
+    if (replay and torch.is_grad_enabled() and not torch.compiler.is_compiling()
+            and not free(field) and field.numel() >= (1 << 16)):
+        # The packed loop holds the inventory fixed but rotates the active
+        # percepts and delay. Replay this round's snapshots, never the next
+        # sentence's fields. No learning journal is written by imagine.
+        from torch.utils.checkpoint import checkpoint
+        from HostReads import checkpoint_context
+        percept_field = getattr(owner, '_percept_field', None)
+        store = owner._concept_allocator.layer(0)
+        if delay is None and store.__dict__.get('_delayed_columns'):
+            delay = owner.delayed_concepts(index_range(store.nOutput, device=field.device),
+                                           requests[0].shape[1], field.device)
+        def project(source, prior):
+            return above(owner, source, charted=charted, previous=prior, queries=count,
+                         transpose=transpose, geometry=geometry, percept_field=percept_field)
+        down = checkpoint(project, field, delay, use_reentrant=False, preserve_rng_state=False,
+                          context_fn=checkpoint_context)
+    else:
+        down = above(owner, field, charted=charted, previous=delay, queries=count,
+                     transpose=transpose, geometry=geometry)
     if geometry is not None:
         down = geometry.expand_rows(down, owner.nVectors)
     return down.chunk(count, dim=1)

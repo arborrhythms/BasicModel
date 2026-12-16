@@ -1788,7 +1788,7 @@ class Attends:
                     compact = len(requests) == 1 and has_look and self.supplied is None
                     geometry = getattr(s.owner, '_look_geometry', None) if compact else None
                     down = imagine(s.owner, requests, previous=delays, present_only=present_only,
-                                   geometry=geometry)
+                                   geometry=geometry, replay=stream_carry is not None)
                     if need_field:
                         down_field = down[0]
                     if has_look and self.supplied is None:
