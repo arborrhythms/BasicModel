@@ -1901,9 +1901,18 @@ class ReferenceClose(nn.Module):
         The journal's compact handle map identifies those admissions exactly.
         """
         from Memory import STMChunks as chunks
-        from PrependedSymbols import token_from_references
-        owner, pool = self.components.owner, self.components.owner.mtm
-        mapping = {}
+        from ReferenceLedger import (E_ADDRESS, E_CANDIDATE, E_CHUNK, E_SYMBOL,
+                                     E_TIMELINES, E_TRANSIENT, _NONE)
+        ledger = self.components.owner.mtm.reference_ledger
+        refs = state[chunks.REFS][stream]
+        ids = state[chunks.IDENTITY][stream]
+        timelines = state[chunks.TIMELINE][stream]
+        first, second = refs.unbind(-2)
+        explicit = ((first[:, 0] == chunks.OCCURRENCE) | (second[:, 0] == chunks.OCCURRENCE)
+                    | (second[:, 0] == chunks.IDENTITY_REF))
+        seats = ledger.reference_seats(refs, ids, self.store.address_domain)
+        # Journal handles are structural. Their reserved identities and
+        # the assigned token seats stay on device, even when lanes collide.
         for item in plan['items']:
             node = item['written_node']
             record = node.identity
@@ -1915,37 +1924,33 @@ class ReferenceClose(nn.Module):
                                          if node is plan['prepared_root'] else None)
                 if occurrence is None:
                     continue
-            token = pool.token_of(occurrence)
-            if token is not None:
-                mapping[int(record['ids'][record['handle']-1])] = token
-        result = [value.clone() for value in state]
-        # Read every seat's references, identity and timeline in one packet.
-        seats = torch.cat((state[chunks.REFS][stream].flatten(1), state[chunks.IDENTITY][stream][:, None],
-                           state[chunks.TIMELINE][stream][:, None]), 1).tolist()
-        for index, (first_kind, first, second_kind, second, identity, timeline) in enumerate(seats):
-            if identity < 0:
+            code = ledger._codes.lookup(occurrence)
+            if code is None:
                 continue
-            token = (token_from_references(pool, self.store, first_kind, first, second_kind, second, identity)
-                     if chunks.OCCURRENCE in (first_kind, second_kind) or second_kind == chunks.IDENTITY_REF
-                     else mapping.get(identity,pool.token_of(identity)))
-            if token is None or pool.entries[token].refinement.get('member_kind', 'reference') in ('state', 'event', 'percept'):
-                result[chunks.IDENTITY][stream,index] = -1
-                result[chunks.REFS][stream,index,1] = 0
-                continue
-            entry = pool.entries[token]
-            assigned = entry.symbol if entry.symbol is not None else entry.transient
-            result[chunks.IDENTITY][stream,index] = assigned
-            refs = result[chunks.REFS][stream,index]
-            if first_kind == chunks.IDENTITY_REF and first == identity:
-                refs[0] = refs.new_tensor((chunks.SYMBOL if entry.symbol is not None else chunks.IDENTITY_REF, assigned))
-            refs[1] = refs.new_tensor((chunks.IDENTITY_REF if entry.order is not None else chunks.OCCURRENCE,
-                                      token[-1]))
-            if timeline >= len(entry.timelines):
-                # Conceiving a branch does not publish it. A node of the tree
-                # keeps its written question, never this trial-only identity.
-                result[chunks.IDENTITY][stream,index] = -1
-                result[chunks.TIMELINE][stream,index] = 0
-                refs[1] = 0
+            reserved = record['ids'][record['handle'] - 1]
+            assigned = ledger.resolve_seats(ids.new_tensor([code]), ids.new_full((1,), -1),
+                                            explicit.new_zeros(1), explicit.new_ones(1))
+            seats = torch.where(~explicit & (ids == reserved) & (assigned >= 0), assigned, seats)
+
+        rows = ledger.entry_rows[seats.clamp_min(0)]
+        active = ids >= 0
+        held = active & (seats >= 0) & rows[:, E_CHUNK].bool()
+        expired = held & (timelines >= rows[:, E_TIMELINES])
+        symbol = rows[:, E_SYMBOL]
+        promoted = symbol != _NONE
+        identity = torch.where(promoted, symbol, rows[:, E_TRANSIENT])
+        update = held & (first[:, 0] == chunks.IDENTITY_REF) & (first[:, 1] == ids)
+        tag = torch.where(promoted, chunks.SYMBOL, chunks.IDENTITY_REF)
+        first = torch.where(update[:, None], torch.stack((tag, identity), -1), first)
+        kind = torch.where(rows[:, E_CANDIDATE].bool(), chunks.IDENTITY_REF, chunks.OCCURRENCE)
+        address = torch.stack((kind, rows[:, E_ADDRESS]), -1)
+        second = torch.where(active[:, None], torch.where((held & ~expired)[:, None], address, 0), second)
+        result = list(state)
+        for band, value in ((chunks.IDENTITY, torch.where(active, torch.where(held & ~expired, identity, -1), ids)),
+                            (chunks.TIMELINE, torch.where(expired, 0, timelines)),
+                            (chunks.REFS, torch.stack((first, second), -2))):
+            result[band] = state[band].clone()
+            result[band][stream].copy_(value)
         return tuple(result)
 
     def link_events(self, plan, written, *, when, closed_mentions=(), observed=None, verb_action=None):

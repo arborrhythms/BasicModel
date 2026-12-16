@@ -183,3 +183,54 @@ def test_request_pages_preserve_precision_and_release_history_at_reset():
     ledger.restore(None)
     assert not ledger._saved_cue.numel()
     assert ledger.keep_request(dict(cue=third)) == ('request_slot', 0)
+
+
+def test_request_overflow_is_deferred_and_does_not_alias_the_last_slot():
+    import pytest
+    from BreakPacket import BreakPacket
+    from HostReads import HostReads, accelerator_rules
+    ledger = _mtm().reference_ledger
+    ledger._request_capacity = 1
+    packet = BreakPacket()
+    cue = torch.rand(4)
+    with pytest.raises(OverflowError, match='reference request slab exhausted'):
+        with accelerator_rules(), HostReads() as census, packet.brick(2, cue.device):
+            first = ledger.keep_request(dict(cue=cue))
+            failed = ledger.keep_request(dict(cue=cue + 1))
+            assert first != failed
+            assert ledger.request_payload(failed[1])['cue'] is None
+            live = packet.sound()
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert packet.reads == 1 and not live.any()
+    assert torch.equal(ledger.request_payload(first[1])['cue'], cue)
+
+
+def test_break_reclaims_request_storage_without_renumbering_live_handles():
+    import pytest
+    from Meaning import ConceptualMeaning
+    ledger = _mtm().reference_ledger
+    cue = torch.rand(4)
+    ledger.keep_request(dict(cue=cue + 1))
+    tag, slot = ledger.keep_request(dict(cue=cue))
+    meaning = ConceptualMeaning.from_description(cue, bindings={
+        '_open_references': (('referent', 0),),
+        '_reference_sites': ((0, {'request': (tag, slot)}),)})
+    key = ('ltm', 's', 20)
+    ledger.hold_pending(key, meaning)
+    for _ in range(12):
+        ledger.keep_request(dict(cue=cue + 2))
+        ledger.finish_requests(prune=True)
+        assert ledger._saved_cue.shape == (1, 4)
+        assert len(ledger._request_shapes) == 1
+        assert torch.equal(ledger.request_payload(slot)['cue'], cue)
+    saved = ledger.state()
+    assert len(saved['requests']) == 1
+    ledger.restore(saved)
+    assert torch.equal(ledger.request_payload(slot)['cue'], cue)
+    del ledger.pending[key]
+    ledger.finish_requests(prune=True)
+    assert not ledger._saved_cue.numel() and not ledger._request_shapes
+    assert ledger.keep_request(dict(cue=cue))[1] > slot
+    with pytest.raises(KeyError):
+        ledger.request_payload(slot)

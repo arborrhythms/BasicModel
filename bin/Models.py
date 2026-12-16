@@ -15727,7 +15727,7 @@ class BasicModel(BaseModel):
         # when a caller owns the epoch loop instead of BasicModel.trainModel.
         if call['train'] and call['optimizer'] is not None:
             self._optimizer = call['optimizer']
-        self._concept_owner().mtm.reference_ledger.finish_requests()
+        self._concept_owner().mtm.reference_ledger.finish_requests(prune=True)
         with self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \

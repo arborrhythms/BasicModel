@@ -230,7 +230,7 @@ def symbolize(owner, store, key, token, timeline=0):
     """The name/mention form beside the selected timeline's working meaning."""
     from IdentityRows import point
     if token.order is not None:
-        return owner.mtm.value_of(key, timeline=timeline, live_candidate=True)
+        return owner.mtm.value_of(token, timeline=timeline, live_candidate=True)
     derived = getattr(owner.similarity_codebook, 'mereology', None)
     # Legacy numerical fixtures have no separate form/meaning chart; their
     # entire point is content. The paired model supplies both explicit widths.
@@ -249,7 +249,7 @@ def symbolize(owner, store, key, token, timeline=0):
         forms = [store.slots[row, :form_width] for occurrence in token.occurrences
                  if isinstance((row := store.location(occurrence)), int)]
         form = torch.stack(forms).mean(0) if forms else owner.similarity_codebook.W.new_zeros(form_width)
-    value = owner.mtm.value_of(key, timeline=timeline).detach().clone()
+    value = owner.mtm.value_of(token, timeline=timeline).detach().clone()
     value[:form_width] = form.detach().to(value)
     value[form_width:width] = 0
     from VerbLearning import reread
@@ -290,42 +290,15 @@ def reconcile(state, pool, store):
     candidate = second[..., 0] == chunks.IDENTITY_REF
     occurrence = (second[..., 0] == chunks.OCCURRENCE) | (first[..., 0] == chunks.OCCURRENCE)
     eligible = candidate | occurrence
-    addresses = torch.where(candidate | (second[..., 0] == chunks.OCCURRENCE), second[..., 1], first[..., 1])
-
-    # Persistent names and event aliases are owned by MTM. Index them once
-    # in token_of's precedence order, then resolve every live seat on device.
-    aliases = {}
-    for key, entry in pool.entries.items():
-        for timeline in entry.timelines:
-            for event in timeline.events:
-                if event.role == 0:
-                    aliases.setdefault(event.occurrence, key)
-    aliases.update((origin, name.token) for origin, name in pool.names.items())
-    aliases.update((key, key) for key in pool.entries)
-    names, records = [], []
-    for name, key in aliases.items():
-        if not isinstance(name, tuple):
-            continue
-        if len(name) == 2 and name[0] == 'candidate' and name == key:
-            tag, address = chunks.IDENTITY_REF, name[1]
-        elif len(name) == 3 and name[:2] == ('ltm', store.address_domain):
-            tag, address = chunks.OCCURRENCE, name[2]
-        else:
-            continue
-        entry = pool.entries.get(key)
-        if entry is None or entry.refinement.get('member_kind', 'reference') != 'reference':
-            continue
-        names.append((tag, address))
-        records.append((chunks.IDENTITY_REF, entry.transient) if entry.symbol is None
-                       else (chunks.SYMBOL, entry.symbol))
-    selected = torch.zeros_like(first)
-    if names:
-        ids = refs.new_tensor(names)
-        tags = torch.where(candidate, chunks.IDENTITY_REF, chunks.OCCURRENCE)
-        matches = (ids[:, 0] == tags[..., None]) & (ids[:, 1] == addresses[..., None])
-        values = refs.new_tensor(records)[matches.int().argmax(-1)]
-        selected = torch.where(matches.any(-1, keepdim=True), values, 0)
-    live = selected[..., 0] != 0
+    from ReferenceLedger import E_REFERENCE, E_SYMBOL, E_TRANSIENT, _NONE
+    ledger = pool.reference_ledger
+    seats = ledger.reference_seats(refs, state[chunks.IDENTITY], store.address_domain)
+    rows = ledger.entry_rows[seats.clamp_min(0)]
+    live = (seats >= 0) & rows[..., E_REFERENCE].bool()
+    promoted = rows[..., E_SYMBOL] != _NONE
+    tag = torch.where(promoted, chunks.SYMBOL, chunks.IDENTITY_REF)
+    identity = torch.where(promoted, rows[..., E_SYMBOL], rows[..., E_TRANSIENT])
+    selected = torch.where(live[..., None], torch.stack((tag, identity), -1).to(refs), 0)
     write_ref = eligible & ((first[..., 0] == chunks.SYMBOL) | (first[..., 0] == chunks.IDENTITY_REF))
     result = [value.clone() for value in state]
     result[chunks.REFS] = torch.stack((torch.where(write_ref[..., None], selected, first), second), -2)
@@ -406,7 +379,18 @@ def prepare_host_stage(model, batch_size):
         entries._reconcile_vals[:needed_aliases].copy_(
             torch.tensor(records_list, dtype=torch.long, device=device))
 
-    # 2. Per-stream prepended MTM candidate choices
+    _stage_candidates(model, batch_size, live=False)
+
+
+def _stage_candidates(model, batch_size, *, live):
+    # Only the variable-length timelines need the retained payload. The
+    # same candidate order serves eager and compiled symbol presentations.
+    from Memory import STMChunks as chunks
+    owner, entries = model._concept_owner(), model.inputSpace.symbol_entries
+    pool, store = owner.mtm, model.symbolSpace.ltm_store
+    if entries._host_values.requires_grad or entries._host_wheres.requires_grad:
+        entries._host_values = torch.empty_like(entries._host_values)
+        entries._host_wheres = torch.empty_like(entries._host_wheres)
     entries._host_valid.zero_()
     entries._host_ids.fill_(-1)
     entries._host_rows.fill_(-1)
@@ -425,7 +409,7 @@ def prepare_host_stage(model, batch_size):
             key for key, entry in pool.entries.items()
             if (entry.order is None
                 and entry.refinement.get('member_kind', 'reference') == 'reference'
-                and pool.in_window(key, b)
+                and pool.in_window(entry, b)
                 and any(isinstance(store.location(occ), int) for occ in entry.occurrences))
         }
         keys.update(
@@ -456,8 +440,10 @@ def prepare_host_stage(model, batch_size):
             order = (token.order if token.order is not None else owner._row_order(row) if row is not None
                      else token.refinement['member_order'] if 'member_order' in token.refinement
                      else owner._concept_source_order(token.occurrences[0]))
-            value = symbolize(owner, store, key, token, timeline).detach().to(entries._host_values)
-            where = token.where.detach().to(entries._host_wheres)
+            value = symbolize(owner, store, key, token, timeline).to(entries._host_values)
+            where = token.where.to(entries._host_wheres)
+            if not live:
+                value, where = value.detach(), where.detach()
             ref = [[chunks.SYMBOL if token.symbol is not None else chunks.IDENTITY_REF, int(identity)],
                    [chunks.IDENTITY_REF if token.order is not None else chunks.OCCURRENCE, int(key[-1])]]
             ids_b.append(int(identity))
@@ -480,12 +466,13 @@ def prepare_host_stage(model, batch_size):
         entries._host_needs_stamp[b, :k] = entries._host_needs_stamp.new_tensor(stamp_b)
 
 
-def _stage_tensor(model, state, present):
+def _stage_tensor(model, state, present, *, reconciled=False):
     """Compiled fullgraph tensor staging of prepended MTM symbols."""
     isp = model.inputSpace
     entries = isp.symbol_entries
     store = model.symbolSpace.ltm_store
-    state = _reconcile_tensor(state, entries)
+    if not reconciled:
+        state = _reconcile_tensor(state, entries)
     stamp = model.present_code().to(state[0])
     B = state[0].shape[0]
     P = entries.prepend
@@ -514,6 +501,13 @@ def _stage_tensor(model, state, present):
         masked = torch.where(valid.reshape(B, P, *([1] * (tensor.ndim - 2))),
                              prefix_vals.to(tensor), fill_val)
         full_prefix = torch.cat((masked, full_prefix[B:]), dim=0) if B < entries.streams else masked
+        if reconciled:
+            # Lexical readers retain views of the staged prefix. Fork only
+            # when a previous sentence can still own its backward graph.
+            if tensor.requires_grad:
+                tensor = tensor.clone()
+            tensor[:, :P].copy_(full_prefix)
+            return tensor
         return torch.cat((full_prefix, tensor[:, P:]), dim=1)
 
     for name, src in (('concept_ids', ids), ('object_ids', ids),
@@ -529,7 +523,10 @@ def _stage_tensor(model, state, present):
     tl_full = torch.where(valid, timelines, 0)
     if B < entries.streams:
         tl_full = torch.cat((tl_full, entries.timelines[B:]), dim=0)
-    entries.timelines = tl_full
+    if reconciled:
+        entries.timelines.copy_(tl_full)
+    else:
+        entries.timelines = tl_full
 
     # The field lives in the symbol entries; STM holds the tree alone.
     return state
@@ -540,77 +537,6 @@ def stage(model, state, present):
     holds the tree alone; nothing of the field is placed in it."""
     if torch.compiler.is_compiling():
         return _stage_tensor(model, state, present)
-    owner, isp = model._concept_owner(), model.inputSpace
-    entries = isp.symbol_entries
-    store, pool = model.symbolSpace.ltm_store, owner.mtm
-    state = reconcile(state,pool,store)
-    resolver = owner.components.reference_close
-    stamp = model.present_code().to(state[0])
-    for field in (*WORD_FIELDS, *LOOKUP_FIELDS):
-        value = getattr(entries, field)
-        if value.requires_grad:
-            value = value.clone()
-            setattr(entries, field, value)
-        value[:, :entries.prepend].fill_(0 if value.is_floating_point() else -1)
-    entries.timelines.zero_()
-    if not pool.entries:
-        return state
-    present_host = present.tolist()
-    seats = resolver.seat_references(state)
-    for b in range(state[0].shape[0]):
-        if not present_host[b]:
-            continue
-        records = resolver.accessible(tuple(value[b:b+1] for value in state), stream=b, include_pool=True,
-                                      seats=seats[b:b+1])
-        keys = {record.get('token') for _, record in records.values()} - {None}
-        keys.update(key for key, token in pool.entries.items() if token.order is not None
-                    and (not pool.accesses.get(key) or b in pool.accesses[key]))
-        # Equal-time arrivals retain admission order. Sorting the set itself
-        # would make bind-menu positions and training depend on Python's hash.
-        keys = sorted((key for key in pool.entries if key in keys), key=lambda key: (
-            max((event.when for timeline in pool.entries[key].timelines
-                 for event in timeline.events), default=pool.entries[key].when),
-            pool.entries[key].when), reverse=True)
-        choices = [(key, timeline) for key in keys for timeline in range(len(pool.entries[key].timelines))][:entries.prepend]
-        if not choices:
-            continue
-        batch_ids, batch_rows, batch_orders = [], [], []
-        batch_values, batch_wheres = [], []
-        for key, timeline in choices:
-            token = pool.entries[key]
-            identity = token.symbol if token.symbol is not None else token.transient
-            if identity is None:
-                raise RuntimeError('a prepended identity has neither a transient id nor a symbol')
-            row = owner._concept_row_of(identity) if token.symbol is not None else None
-            row_id = -1 if row is None else row
-            order = (token.order if token.order is not None else owner._row_order(row) if row is not None
-                     else token.refinement['member_order'] if 'member_order' in token.refinement
-                     else owner._concept_source_order(token.occurrences[0]))
-            value = symbolize(owner, store, key, token, timeline).to(state[0])
-            where = token.where.to(value)
-            if store.when_start is not None and token.order is None:
-                value[store.when_start:store.when_start+4] = stamp
-                if store.when_start >= WHERE_WIRES:
-                    value[store.when_start-WHERE_WIRES:store.when_start] = where
-            batch_ids.append(identity)
-            batch_rows.append(row_id)
-            batch_orders.append(order)
-            batch_values.append(value)
-            batch_wheres.append(where)
-        width_k = len(choices)
-        ids_t = entries.concept_ids.new_tensor(batch_ids)
-        rows_t = entries.concept_rows.new_tensor(batch_rows)
-        orders_t = entries.concept_orders.new_tensor(batch_orders)
-        entries.concept_ids[b, :width_k] = ids_t
-        entries.object_ids[b, :width_k] = ids_t
-        entries.concept_rows[b, :width_k] = rows_t
-        entries.object_rows[b, :width_k] = rows_t
-        entries.concept_orders[b, :width_k] = orders_t
-        entries.object_orders[b, :width_k] = orders_t
-        entries.lookup_rows[b, :width_k] = rows_t
-        entries.symbol_where[b, :width_k] = torch.stack(batch_wheres, 0)
-        entries.symbol_when[b, :width_k] = stamp
-        entries.lookup_atoms[b, :width_k] = torch.stack(batch_values, 0)
-        entries.lookup_sentence_ids[b, :width_k] = model._open_sentence_slot
-        entries.timelines[b, :width_k] = entries.timelines.new_tensor([tl for _, tl in choices])
-    return state
+    state = reconcile(state, model._concept_owner().mtm, model.symbolSpace.ltm_store)
+    _stage_candidates(model, len(present), live=True)
+    return _stage_tensor(model, state, present, reconciled=True)

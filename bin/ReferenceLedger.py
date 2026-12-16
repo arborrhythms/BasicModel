@@ -8,6 +8,7 @@ bind, apply and dequeue use TemporaryPools.BindSymbolLinks directly.
 from __future__ import annotations
 
 import collections
+from bisect import bisect_left
 import collections.abc
 import copy
 import math
@@ -28,8 +29,9 @@ _BIG = torch.iinfo(torch.int64).max
 
 # Entry table columns (one int64 row per seat).
 (E_KEY, E_TRANSIENT, E_SYMBOL, E_NATIVE, E_KIND, E_ORDER, E_WHEN, E_COUNT,
- E_PENDING, E_CANDIDATE, E_COLLECTION, E_REFERENCE, E_PROMOTED, E_BIRTH) = range(14)
-ENTRY_FIELDS = 14
+ E_PENDING, E_CANDIDATE, E_COLLECTION, E_REFERENCE, E_PROMOTED, E_ADDRESS,
+ E_TIMELINES, E_CHUNK, E_BIRTH) = range(17)
+ENTRY_FIELDS = 17
 # Timeline (event) table columns.
 V_SEAT, V_TIMELINE, V_CODE, V_ROLE, V_VERB, V_WHEN = range(6)
 EVENT_FIELDS = 6
@@ -666,6 +668,7 @@ class ReferenceLedger(nn.Module):
         self._request_capacity = max(128, 4 * self.capacity)
         self._request_shapes = []
         self._request_start = 0
+        self._saved_slots = []
         for key in self._request_fields:
             self.register_buffer('request_' + key, torch.empty(0, 0), persistent=False)
             self.register_buffer('_saved_' + key, torch.empty(0, 0), persistent=False)
@@ -721,12 +724,15 @@ class ReferenceLedger(nn.Module):
     def keep_request(self, request):
         """Own numerical evidence without making it part of semantic metadata."""
         from Meaning import require_sentence_tensor
-        slot = len(self._request_shapes)
-        row = slot - self._request_start
+        row = len(self._request_shapes) - len(self._saved_slots)
+        slot = self._request_start + row
         if row == self._request_capacity:
             from BreakPacket import current
-            if current() is not None:
-                raise OverflowError('reference request slab exhausted')
+            packet = current()
+            if packet is not None:
+                require_sentence_tensor(torch.zeros((), dtype=torch.bool, device=packet.device),
+                                        'reference request slab exhausted', OverflowError)
+                return ('request_slot', -1)
             self.finish_requests()
             row = 0
         shapes = []
@@ -752,14 +758,23 @@ class ReferenceLedger(nn.Module):
 
     def request_payload(self, slot):
         """Read one request on its owning device, including absent operands."""
-        if type(slot) is not int or not 0 <= slot < len(self._request_shapes):
+        if type(slot) is not int:
             raise KeyError(slot)
+        if slot == -1:
+            from BreakPacket import current
+            if current() is not None:
+                return dict.fromkeys(self._request_fields)
         old = slot < self._request_start
-        row = slot if old else slot - self._request_start
+        row = bisect_left(self._saved_slots, slot) if old else slot - self._request_start
+        if old and (row == len(self._saved_slots) or self._saved_slots[row] != slot):
+            raise KeyError(slot)
+        index = row if old else len(self._saved_slots) + row
+        if index >= len(self._request_shapes):
+            raise KeyError(slot)
         prefix = '_saved_' if old else 'request_'
         return {key: None if shape is None else
                 getattr(self, prefix + key)[row, :math.prod(shape)].reshape(shape).clone()
-                for key, shape in zip(self._request_fields, self._request_shapes[slot], strict=True)}
+                for key, shape in zip(self._request_fields, self._request_shapes[index], strict=True)}
 
     def request_site(self, site, like):
         site = dict(site)
@@ -777,28 +792,65 @@ class ReferenceLedger(nn.Module):
     def _reset_requests(self):
         self._request_shapes.clear()
         self._request_start = 0
+        self._saved_slots = []
         for key in self._request_fields:
             name = '_saved_' + key
             setattr(self, name, getattr(self, name).new_empty(0, 0))
 
-    def finish_requests(self):
-        """Recycle working rows at break without aliasing earlier handles."""
-        end = len(self._request_shapes)
-        start = self._request_start
-        if end == start:
+    def _request_ids(self):
+        count = len(self._request_shapes) - len(self._saved_slots)
+        return [*self._saved_slots, *range(self._request_start, self._request_start + count)]
+
+    def _pending_slots(self):
+        """Walk only the bounded retained meanings at the brick break."""
+        def visit(meaning):
+            for _, site in dict(meaning.bindings).get('_reference_sites', ()):
+                handle = dict(site).get('request')
+                if handle and handle[0] == 'request_slot':
+                    yield handle[1]
+            for child in meaning.constituents:
+                yield from visit(child)
+
+        return {slot for _, meaning in self.pending.values() for slot in visit(meaning)}
+
+    def finish_requests(self, *, prune=False):
+        """Recycle the working page. At training breaks keep only pending sites.
+
+        Direct inspection and migration can explicitly seal a page before
+        publishing its owning meaning. Logical handles never name a reused row.
+        """
+        ids = self._request_ids()
+        old_count = len(self._saved_slots)
+        count = len(ids) - old_count
+        if not count and not (prune and old_count):
+            return
+        live = self._pending_slots() if prune else set(ids)
+        keep = [i for i, slot in enumerate(ids) if slot in live]
+        if not count and len(keep) == old_count:
             return
         for key in self._request_fields:
+            name = '_saved_' + key
             slab = getattr(self, 'request_' + key)
             if not slab.numel():
                 continue
-            old = getattr(self, '_saved_' + key)
-            if old.size(0) < end or old.size(1) < slab.size(1) or old.dtype != slab.dtype:
-                grown = slab.new_zeros(max(2 * old.size(0), end), slab.size(1))
-                grown[:old.size(0), :old.size(1)].copy_(old)
-                setattr(self, '_saved_' + key, grown)
-                old = grown
-            old[start:end].copy_(slab[:end-start])
-        self._request_start = end
+            previous = getattr(self, name)
+            if not keep:
+                setattr(self, name, slab.new_empty(0, 0))
+                continue
+            # Archive just the selected rows. New or wider fields can
+            # appear on a later page, so older rows may need zero padding.
+            out = slab.new_zeros(len(keep), slab.shape[1])
+            split = bisect_left(keep, old_count)
+            if split and previous.numel():
+                old = previous.index_select(0, previous.new_tensor(keep[:split], dtype=torch.long))
+                out[:split, :old.size(1)].copy_(old)
+            if split < len(keep):
+                rows = slab.new_tensor(keep[split:], dtype=torch.long) - old_count
+                out[split:].copy_(slab.index_select(0, rows))
+            setattr(self, name, out)
+        self._request_start += count
+        self._saved_slots = [ids[i] for i in keep]
+        self._request_shapes = [self._request_shapes[i] for i in keep]
 
     @property
     def entries(self):
@@ -893,6 +945,9 @@ class ReferenceLedger(nn.Module):
             int(isinstance(key, tuple) and key[:1] == ('collection',)),
             int(refinement.get('member_kind', 'reference') == 'reference'),
             int('promoted_percept' in refinement),
+            _column(key[-1] if isinstance(key, tuple) and key else None),
+            len(getattr(token, 'timelines', ())),
+            int(refinement.get('member_kind', 'reference') not in ('state', 'event', 'percept')),
         ]
 
     def _write_entry(self, key, old, token):
@@ -1031,10 +1086,9 @@ class ReferenceLedger(nn.Module):
         from Meaning import ConceptualMeaning
 
         def owned(value):
-            flags = value.role_mask_flags()
             return ConceptualMeaning(
                 value.roles.detach().clone(),
-                flags, **value.metadata(),
+                value.role_mask, **value.metadata(),
                 constituents=tuple(owned(child) for child in value.constituents),
             )
 
@@ -1820,8 +1874,10 @@ class ReferenceLedger(nn.Module):
 
         return dict(
             version=13, pending=copy.deepcopy(self.pending), pending_step=self.pending_step,
+            request_ids=tuple(self._request_ids()),
+            request_next=self._request_start + len(self._request_shapes) - len(self._saved_slots),
             requests=tuple({k: snapshot(v) for k, v in self.request_payload(slot).items()}
-                           for slot in range(len(self._request_shapes))),
+                           for slot in self._request_ids()),
             candidate_counter=self.candidate_counter, field_width=self.field_width,
             transient_ids=snapshot(self.transient_ids), transient_used=snapshot(self.transient_used),
             closes=tuple(self.closes.items()),
@@ -2014,6 +2070,12 @@ class ReferenceLedger(nn.Module):
                 or not torch.equal(used.cpu(), torch.tensor([int(identity) in claimed for identity in self.transient_ids], device='cpu'))):
             raise ValueError('identity checkpoint transient assignments are inconsistent')
         requests = state.get('requests', ())
+        ids = list(state.get('request_ids', range(len(requests))))
+        next_slot = state.get('request_next', len(requests))
+        if (type(next_slot) is not int or next_slot < 0 or len(ids) != len(requests)
+                or any(type(i) is not int or not 0 <= i < next_slot for i in ids)
+                or ids != sorted(set(ids))):
+            raise ValueError('invalid reference request handles')
         for request in requests:
             if not isinstance(request, dict) or set(request) != set(self._request_fields):
                 raise ValueError('invalid reference request record')
@@ -2027,6 +2089,7 @@ class ReferenceLedger(nn.Module):
             if len(self._request_shapes) % self._request_capacity == 0:
                 self.finish_requests()
         self.finish_requests()
+        self._saved_slots, self._request_start = ids, next_slot
         self.transient_used.copy_(used)
         self.entries, self.names = entries, names
         self.pending = copy.deepcopy(state.get('pending', {}))
