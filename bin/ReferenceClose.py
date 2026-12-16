@@ -300,21 +300,14 @@ class ReferenceClose(nn.Module):
                     if tag == STMChunks.OCCURRENCE:
                         row = store.index_of_row(reference)
                         if row is not None:
-                            occurrence = store.occurrence_of(row)
-                            tokens.extend(key for key, entry in pool.entries.items()
-                                if key == occurrence or any(event.role == 0 and
-                                    event.occurrence == occurrence for timeline in entry.timelines
-                                    for event in timeline.events))
+                            tokens.extend(pool.tokens_at(store.occurrence_of(row)))
         if include_pool:
-            tokens.extend(pool.entries)
+            tokens.extend(pool.live_keys())
         # A retained, unpooled idea can start a collection on its next link.
         from MemoryLink import chunk_candidates
         for order in orders:
             for address, record in chunk_candidates(self.components.owner, 'reference', order, stream).items():
                 records.setdefault(address[-1], (store.location(address), dict(record, identity=address)))
-        names = {}
-        for address, name in pool.names.items():
-            names.setdefault(name.token, []).append((address, name.reading))
         for position, key in enumerate(dict.fromkeys(tokens)):
             entry = pool.entries[key]
             if (entry.order is not None or entry.refinement.get('member_kind', 'reference') != 'reference'
@@ -328,7 +321,7 @@ class ReferenceClose(nn.Module):
             uses = [(occurrence,row) for occurrence,row in uses if isinstance(row,int)]
             # A mention's history needs the order of its rows and no time:
             # the store names its rows in the order it wrote them.
-            value = pool.value_of(key, references=names.get(key, ()))
+            value = pool.value_of(key, references=pool.names_of(key))
             for use,(occurrence,location) in enumerate(uses):
                 following = uses[use+1][0][-1] if use+1 < len(uses) else float('inf')
                 events = [event for event in entry.events
