@@ -273,7 +273,7 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
         from types import MethodType
         language.program_meaning = MethodType(LanguageSpace.program_meaning, language)
     from SentenceStrata import SentenceStrata
-    from Environment import Clock
+    from Environment import Clock, Environment
     from Memory import ModelState, ShortTermMemory
     from Proprioception import CarriedState
     previous = getattr(getattr(owner, 'conceptualSpace', None), 'stm', None)
@@ -289,7 +289,9 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     from clock_fixtures import install
     if not hasattr(owner, '_sentence_ticks'):
         install(owner, tick=int(getattr(owner, 'when_time', 0)))
-    clock = Clock()
+    if not hasattr(owner, 'environment'):
+        owner.environment = Environment()
+    clock = owner.environment.clock = Clock()
     clock.when_time, clock.when_code = owner.when_time, owner.when_code
     short_term.model_state = ModelState(clock)
     owner._sentence_ticks[sid] = owner._advance_when_time() if active else owner.present()

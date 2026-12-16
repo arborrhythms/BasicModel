@@ -1557,6 +1557,14 @@ def sentence_memory_limit(value=1):
     return int(value)
 
 
+def look_and_act_networks(model):
+    """The networks of ``look`` and ``act`` from the spaces that own them;
+    None for a bare model, which has no such space."""
+    reading, acting = getattr(model, 'inputSpace', None), getattr(model, 'outputSpace', None)
+    return (None if reading is None else reading.look_network,
+            None if acting is None else acting.motor_network)
+
+
 class BaseModel(Mereology, nn.Module):
     """Shared training, plotting, and persistence infrastructure for all models.
 
@@ -2701,9 +2709,10 @@ class BaseModel(Mereology, nn.Module):
             getattr(discourse, 'predictor', None), getattr(discourse, '_inter_predictor', None),
             getattr(discourse, 'word_predictor', None), getattr(self, 'percept_expectation', None),
             *(getattr(cs, 'idea_stack', None) for cs in getattr(self, 'conceptualSpaces', ()))])
+        look, motor = look_and_act_networks(self)
         output = parameters([getattr(self, 'outputSpace', None),
             getattr(self, 'answer_attention', None),
-            self.outputSpace.motor_network,
+            motor,
             *(getattr(cs, 'intuition', None) for cs in getattr(self, 'conceptualSpaces', ())),
             *(getattr(cs, 'intuit_map', None) for cs in getattr(self, 'conceptualSpaces', ()))])
         synthesis = getattr(self, 'synthesis_parameters', None)
@@ -2743,7 +2752,7 @@ class BaseModel(Mereology, nn.Module):
         # ``act`` all reach its STM embedding; without it ``look`` and
         # ``act`` read the embedding detached and Attention's credit alone
         # trains it.
-        attention = parameters([self.inputSpace.look_network, getattr(self, 'shared_encoding', None)])
+        attention = parameters([look, getattr(self, 'shared_encoding', None)])
         compose = ((parameters([getattr(operation, 'chooser', None)]) - generate)
                    | parameters([getattr(self, 'attention_network', None)]))
         decoder = generate | parameters([getattr(op, 'gl', op) for op in
@@ -2944,13 +2953,6 @@ class BaseModel(Mereology, nn.Module):
                     sigma.bound_motor_gradients(scale)
         self._single_backward_calls = getattr(self, '_single_backward_calls', 0) + 1
 
-    def _look_and_act(self):
-        """The networks of ``look`` and ``act`` from the spaces that own them.
-        A bare model may have no spaces, and a space no network."""
-        spaces = (self._modules.get('inputSpace'), self._modules.get('outputSpace'))
-        return tuple(None if space is None else getattr(space, name)
-                     for space, name in zip(spaces, ('look_network', 'motor_network')))
-
     def getOptimizer(self, lr=None):
         """Reconstruction uses momentum descent; predictors and readers use Adam.
 
@@ -2978,7 +2980,7 @@ class BaseModel(Mereology, nn.Module):
         # the ``self.spaces`` walk above misses their params -- collect them
         # explicitly (deduped). Absent / gate-off => the attr is None => no
         # extra params => byte-identical optimizer state.
-        look, motor = self._look_and_act()
+        look, motor = look_and_act_networks(self)
         for _att in (getattr(self, "answer_attention", None), getattr(self, "shared_encoding", None),
                      look, getattr(self, "attention_network", None),
                      motor, getattr(self, "percept_expectation", None)):
@@ -4767,7 +4769,7 @@ class BaseModel(Mereology, nn.Module):
         if hasattr(self, 'omission'):
             for key, value in self.omission.state_dict().items():
                 state.setdefault('omission.' + key, value.clone())
-        look, motor = self._look_and_act()
+        look, motor = look_and_act_networks(self)
         if getattr(self, 'attention_network', None) is not None:
             # Proprioception holds the place of the last look and of the
             # last stroke, which ``look`` and ``act`` read on its rows.
