@@ -105,6 +105,25 @@ def closing_question(meaning, clause, parsed=None, program=None, *, store=None, 
     return result
 
 
+def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, remaining):
+    """Score a rectangular proposal table using the compose chooser.
+
+    Children [B, candidates, arity] are resident STM slots, with -1 for
+    omitted operands. An exhausted or entirely masked lane selects no node.
+    The executor owns the work debit, including the cost of a lookup.
+    """
+    from Memory import STMChunks
+    resident = stm[STMChunks.READ]
+    valid = (children >= 0) & (children < resident.shape[1])
+    slots = children.clamp(0, resident.shape[1] - 1).flatten(1)
+    held = resident.gather(1, slots).reshape_as(children)
+    available = ((valid & held.bool()) | children.eq(-1)).all(-1)
+    mask = legal & available & remaining.gt(0)[:, None]
+    logits = chooser.thought_menu(state, requests, rows, stops, mask)
+    chosen, probability, live = chooser.select_logits(logits, structural=None)
+    return torch.where(live, chosen, -1), probability, live
+
+
 def close(model, fields, *, sentence, ready, images=None, pending=None, readings=()):
     """Offer one root episode at every close, then retain its presented binding."""
     results = []

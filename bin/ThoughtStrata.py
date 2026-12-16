@@ -63,7 +63,6 @@ class StoreRow:
     def __init__(self, places, make):
         self.places, self._make, self._made, self._bound = int(places), make, {}, None
         self._setup = []
-        self._live_mask = torch.zeros(self.places, dtype=torch.bool, device='cpu')
 
     def __len__(self):
         return self.places
@@ -81,7 +80,6 @@ class StoreRow:
                 store.to(self._device)
             for setup in self._setup:
                 setup(store)
-            self._live_mask[place] = True
         return store
 
     def ideas_of(self, place):
@@ -93,8 +91,11 @@ class StoreRow:
         return self[place].parts
 
     def live_mask(self):
-        """Boolean CPU tensor of shape ``[places]`` marking initialized slots."""
-        return self._live_mask
+        """Report allocated stores on demand, without a second occupancy index."""
+        mask = torch.zeros(self.places, dtype=torch.bool, device=self._device)
+        if self._made:
+            mask[list(self._made)] = True
+        return mask
 
     def each(self, setup):
         """Apply ``setup`` to every store of the row, made or not yet."""

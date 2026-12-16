@@ -3347,6 +3347,23 @@ class Memory(MemoryStore, nn.Module):
                 return row in self._endpoints
             return 0 < row < self.capacity and bool(self.ref_kinds[row].ne(0).all())
 
+        def find_rows(self, refs, kinds):
+            """Tagged [..., 2] requests to stable handles, -1 on a miss.
+
+            Match both tags even when a symbol and a relation share a
+            numeric handle. No topology cache or variable-length result.
+            """
+            match = (self.ref_kinds.ne(0).all(-1)
+                     & (self.refs == refs.unsqueeze(-2)).all(-1)
+                     & (self.ref_kinds == kinds.unsqueeze(-2)).all(-1))
+            return torch.where(match.any(-1), match.long().argmax(-1), -1)
+
+        def read_pairs(self, refs, kinds):
+            """Return the handle and both independent stored trust lanes."""
+            rows = self.find_rows(refs, kinds)
+            seats = rows.clamp_min(0)
+            return rows, torch.stack((self.truth_plus[seats], self.truth_minus[seats]), -1)
+
         def find(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL)):
             self._index()
             return self._pairs.get((self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1])))
@@ -3685,7 +3702,6 @@ class ShortTermMemory(Memory, Layer):
         _mtm_cap = int(TheXMLConfig.space('ConceptualSpace', 'mtmCapacity', default=64) or 64)
         self.register_buffer('pending_ids', torch.full((_mtm_cap,), -1, dtype=torch.long), persistent=False)
         self.register_buffer('_sentence_seen_rows', torch.empty((batch, 0), dtype=torch.long), persistent=False)
-        object.__setattr__(self, '_thought_slot_live', torch.zeros((batch, nodes), dtype=torch.bool, device='cpu'))
         from ThoughtStrata import construct
         object.__setattr__(self, '_thought_stores', construct(batch, nodes, concept_dim,
             episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
@@ -3724,7 +3740,6 @@ class ShortTermMemory(Memory, Layer):
             cap = int(self._sentence_seen_rows.shape[1])
             self.register_buffer('_sentence_seen_rows', torch.full(
                 (batch, cap), -1, dtype=torch.long, device=dev), persistent=False)
-        object.__setattr__(self, '_thought_slot_live', torch.zeros((batch, nodes), dtype=torch.bool, device='cpu'))
         from ThoughtStrata import construct
         stores = construct(
             batch, nodes, self._init_concept_dim,
@@ -4352,25 +4367,17 @@ class ShortTermMemory(Memory, Layer):
     thought_m0_stores = thought_idea_stores
     thought_m1_stores = thought_relation_stores
 
-    def mark_thought_slot(self, row, index, live=True):
-        live_t = self.__dict__.get('_thought_slot_live')
-        if live_t is not None and 0 <= int(row) < live_t.shape[0] and 0 <= int(index) < live_t.shape[1]:
-            live_t[int(row), int(index)] = bool(live)
-
     def clear(self, b=None, *, hard=True):
         if hard and hasattr(self, 'strata'):
             self.strata.clear(b)
         if hard:
             contents = list(self._thought_contents)
-            live_t = self.__dict__.get('_thought_slot_live')
             for row in range(self._init_batch) if b is None else (b,):
                 for store in self._thought_stores[row]:
                     store.expire()
                 # Epoch time can repeat in a different chunk seat. Expired
                 # views must leave with their stores, not match that new tick.
                 contents[row] = (None,) * self.nodes
-                if live_t is not None and 0 <= row < live_t.shape[0]:
-                    live_t[row].zero_()
             self._thought_contents = tuple(contents)
         gate = torch.ones(self._active_batch, dtype=torch.bool, device=self._buffer.device) if b is None else (
             torch.arange(self._active_batch, device=self._buffer.device) == int(b))
@@ -4448,7 +4455,7 @@ _REFERENCE_LEDGER_ATTRS = frozenset({
     'pending_meaning', 'state', 'token_of', 'keep_access', 'reading_of',
     'read_member', 'event_value', 'member_references', 'record_link', 'retained_references',
     'alternative_mention', 'in_window', 'append_path', 'alternative',
-    'pack_free_transient_ids', '_detach', '_room', '_support',
+    'reserve_transients', 'pack_free_transient_ids', '_detach', '_room', '_support',
     '_allocate_id', '_release_id', '_where',
 })
 

@@ -3,7 +3,7 @@
 Runtime ``bind()`` / ``apply()`` / ``dequeue()`` paths use
 :class:`TemporaryPools.BindSymbolLinks` (``mtm.bind_links``) directly on device;
 this module isolates the legacy host-dict ledger (``entries``, ``names``,
-``pending``, transient ids, and close/access clocks) away from ``MediumTermMemory``.
+``pending`` and close/access clocks) away from ``MediumTermMemory``.
 """
 
 from __future__ import annotations
@@ -400,31 +400,21 @@ class ReferenceLedger(nn.Module):
                 or (self.match_part is not None and not 0 < self.match_part <= 1)):
             raise ValueError('invalid familiar-tier construction bounds')
         self.candidate_counter = 0
+        self.transient_base = int(n_vectors)
         self.register_buffer(
             'transient_ids',
-            torch.arange(int(n_vectors), int(n_vectors) + self.capacity, dtype=torch.long, device='cpu'),
+            torch.arange(self.transient_base, self.transient_base + self.capacity, dtype=torch.long),
             persistent=False,
         )
         self.register_buffer(
             'transient_used',
-            torch.zeros(self.capacity, dtype=torch.bool, device='cpu'),
+            torch.zeros(self.capacity, dtype=torch.bool),
             persistent=False,
         )
         self.entries = {}
         self.names = {}
         self.pending = {}
         self._owner = None
-
-    def _apply(self, fn):
-        # Keep host transient bookkeeping tensors pinned to CPU across model.to(device).
-        saved = (self._buffers.get('transient_ids'), self._buffers.get('transient_used'))
-        self._buffers['transient_ids'] = None
-        self._buffers['transient_used'] = None
-        try:
-            return super()._apply(fn)
-        finally:
-            self._buffers['transient_ids'] = saved[0]
-            self._buffers['transient_used'] = saved[1]
 
     @property
     def closes(self):
@@ -468,19 +458,28 @@ class ReferenceLedger(nn.Module):
         pending = self.pending.get(reference)
         return value if pending is None else pending[1]
 
+    def reserve_transients(self, active):
+        """Reserve first-free seats in stream order. A miss consumes no seat."""
+        free_ids, count = self.pack_free_transient_ids()
+        rank = active.long().cumsum(0) - 1
+        granted = active & (rank < count)
+        chosen = free_ids.index_select(0, rank.clamp(0, self.capacity - 1))
+        used = self.transient_used
+        used.logical_or_((~used).long().cumsum(0) <= active.long().sum())
+        return torch.where(granted, chosen, -1)
+
     def _allocate_id(self, requested=None):
-        available = ~self.transient_used
-        if requested is not None:
-            available &= self.transient_ids == int(requested)
-        if not len(available):
-            raise RuntimeError('identity transient id pool is empty')
-        # One packet: whether a seat is free, the first, and its identity.
-        first = available.long().argmax()
-        free, index, identity = torch.stack((available.any().long(), first, self.transient_ids[first])).tolist()
-        if not free:
-            raise RuntimeError('identity transient id pool exhausted or requested id already in use')
-        self.transient_used[index] = True
-        return identity
+        """Scalar compatibility for the closing transaction."""
+        if requested is None:
+            identity = int(self.reserve_transients(self.transient_used.new_ones(1))[0])
+            if identity >= 0:
+                return identity
+        else:
+            slot = int(requested) - self.transient_base
+            if 0 <= slot < self.capacity and not bool(self.transient_used[slot]):
+                self.transient_used[slot] = True
+                return int(requested)
+        raise RuntimeError('identity transient id pool exhausted or requested id already in use')
 
     def _release_id(self, entry):
         links = getattr(self, '_binding_roots', None)
@@ -488,7 +487,7 @@ class ReferenceLedger(nn.Module):
         if links is not None and identity is not None:
             links.release_identity(identity)
         if entry.transient is not None:
-            self.transient_used[self.transient_ids == entry.transient] = False
+            self.transient_used[entry.transient - self.transient_base] = False
 
     @staticmethod
     def _where(where, previous=None):
@@ -585,7 +584,7 @@ class ReferenceLedger(nn.Module):
             self._detach(oldest)
 
     def _support(self, support):
-        if any(type(row) is not int or not 0 <= row < int(self.transient_ids[0])
+        if any(type(row) is not int or not 0 <= row < self.transient_base
                or not math.isfinite(float(weight)) or float(weight) < 0 for row, weight in support.items()):
             raise ValueError('candidate support requires nonnegative finite inventory evidence')
         return dict(sorted(((row, float(weight)) for row, weight in support.items() if weight > 0),
@@ -1158,7 +1157,7 @@ class ReferenceLedger(nn.Module):
         if type(counter) is not int or counter < 0 or state.get('field_width', self.field_width) != self.field_width:
             raise ValueError('candidate checkpoint disagrees with construction')
         ids, used = state.get('transient_ids'), state.get('transient_used')
-        if (not torch.is_tensor(ids) or ids.dtype != torch.long or not torch.equal(ids.cpu(), self.transient_ids)
+        if (not torch.is_tensor(ids) or ids.dtype != torch.long or not torch.equal(ids.cpu(), self.transient_ids.cpu())
                 or not torch.is_tensor(used) or used.dtype != torch.bool or used.shape != self.transient_used.shape):
             raise ValueError('identity transient pool disagrees with construction')
         if state['version'] >= 6 and 'documents' in state:
@@ -1309,10 +1308,10 @@ class ReferenceLedger(nn.Module):
                 raise ValueError('invalid identity checkpoint expiry metadata')
         claimed = [entry.transient for entry in entries.values() if entry.symbol is None
                    and 'promoted_percept' not in entry.refinement]
-        if (any(type(identity) is not int or identity not in self.transient_ids.tolist() for identity in claimed)
+        if (any(type(identity) is not int or identity not in range(self.transient_base, self.transient_base + self.capacity) for identity in claimed)
                 or len(claimed) != len(set(claimed))
                 or any(entry.transient is not None for entry in entries.values() if entry.symbol is not None)
-                or not torch.equal(used.cpu(), torch.tensor([int(identity) in claimed for identity in self.transient_ids], device='cpu'))):
+                or not torch.equal(used.cpu(), torch.tensor([int(identity) in claimed for identity in ids.cpu().tolist()], device='cpu'))):
             raise ValueError('identity checkpoint transient assignments are inconsistent')
         self.transient_used.copy_(used.cpu())
         self.entries, self.names = entries, names
@@ -1330,13 +1329,12 @@ class ReferenceLedger(nn.Module):
     def pack_free_transient_ids(self, device=None):
         """Pack unused transient MTM identities to the front, padded with ``-1``."""
         avail = ~self.transient_used
-        order = avail.long().argsort(descending=True, stable=True)
-        packed = torch.where(
-            avail.index_select(0, order),
-            self.transient_ids.index_select(0, order),
-            -1,
-        )
-        n_free = avail.sum() if torch.compiler.is_compiling() else int(avail.sum().item())
+        # A permutation, including the padding, so every scatter index is unique.
+        rank = avail.long().cumsum(0)
+        count = rank[-1]
+        position = self.transient_ids - self.transient_base
+        dest = torch.where(avail, rank - 1, count + position - rank)
+        packed = torch.empty_like(position).scatter(0, dest, self.transient_ids.masked_fill(~avail, -1))
         if device is not None:
-            packed = packed.to(device=device)
-        return packed, n_free
+            return packed.to(device), count.to(device)
+        return packed, count

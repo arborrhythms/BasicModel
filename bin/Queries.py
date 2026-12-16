@@ -2567,6 +2567,10 @@ class GrammaticalThoughtRegistry:
                 raise ValueError('thought operand must have the full conceptual width')
             payloads[self._slot_for_operand(role)] = value.to(vp_payload)
         mask = (bool('argin1' in occupied_roles), True, bool('argin2' in occupied_roles))
+        # A complete unary concept can be supplied as a tensor. Scope this
+        # exception to its VP so a derived request keeps its own open roles.
+        if not canonical_open_roles and tuple(kinds_by_role.values()) == ('concept',):
+            bindings = dict(bindings, _unary_request=vp)
         result = ConceptualMeaning(torch.stack(payloads), mask,
             polarity=polarity, role_refs=tuple(references), bindings=bindings,
             scope=scope, constituents=tuple(constituents))

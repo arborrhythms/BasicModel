@@ -191,6 +191,29 @@ def fresh_identity(state, records, free_ids, *, trial_base=None, trial_limit=Non
     return torch.where(available.any(-1),candidate,fallback)
 
 
+_EXHAUSTED = 'open reading exhausted its constructed transient id pool'
+
+
+def advance_cursor(cursor, requested, identity, has_cursor):
+    """A negative cursor carries allocation failure through compiled rounds."""
+    failed = requested & identity.lt(0)
+    if not has_cursor:
+        # Standalone callers have no brick carry.
+        torch._assert_async(~failed.any(), _EXHAUSTED)
+        return cursor
+    return torch.where(failed | cursor.lt(0), -1, cursor + requested.long())
+
+
+def reset_cursor(cursor, reset):
+    """Sentence rollover can recycle scratch seats, never a brick error."""
+    return torch.where(reset & cursor.ge(0), 0, cursor)
+
+
+def check_cursor(cursor):
+    from Meaning import require_sentence_tensor
+    require_sentence_tensor(cursor.ge(0), _EXHAUSTED, OverflowError, streams=True)
+
+
 def _push_core(state, scope, gate, word, index, resolved, free_ids, records,
                pending_ids, has_pending, trial_base, trial_limit, lexical_word, has_lexical,
                id_cursor, free_count, has_cursor):
@@ -203,8 +226,7 @@ def _push_core(state, scope, gate, word, index, resolved, free_ids, records,
     identity = fresh_identity(
         state, records, free_ids, trial_base=trial_base, trial_limit=trial_limit,
         cursor=id_cursor if has_cursor else None, free_count=free_count if has_cursor else None)
-    torch._assert_async((~named | (identity >= 0)).all(), 'open reading exhausted its constructed transient id pool')
-    next_cursor = id_cursor + (named & ~pending).long() if has_cursor else id_cursor
+    next_cursor = advance_cursor(id_cursor, named & ~pending, identity, has_cursor)
     identity = torch.where(pending, word, torch.where(named, identity, -1))
     resolved = resolved & ~pending
     if has_lexical:
@@ -397,8 +419,7 @@ class ChunkJournal(nn.Module):
                     torch.where(bind & (head[:, IDENTITY] >= 0), head[:, IDENTITY], fresh))
         opening = bind | determined
         used_fresh = opening & ~(bind & ((chosen > 0) | (head[:, IDENTITY] >= 0)))
-        next_cursor = id_cursor + used_fresh.long() if has_cursor else id_cursor
-        torch._assert_async((~opening | (identity >= 0)).all(), 'open reading exhausted its constructed transient id pool')
+        next_cursor = advance_cursor(id_cursor, used_fresh, identity, has_cursor)
         parent = parent.clone()
         parent[:, IDENTITY] = torch.where(opening, identity, parent[:, IDENTITY])
         provenance = torch.cat((scope[:, :, 2:], records[:, :, 12:24], records[:, :, 24:36]), 1)

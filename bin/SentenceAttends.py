@@ -1248,7 +1248,8 @@ class Attends:
             clause_state = scope.reset(lang[17], mask)
             unary_history = torch.where(mask[:, None], -1, lang[22])
             occupation_words = torch.where(mask[:, None, None], 0., lang[24])
-            id_cursor = torch.where(mask, 0, lang[30])
+            from ChunkJournal import reset_cursor
+            id_cursor = reset_cursor(lang[30], mask)
             if len(lang) > 31:
                 import CaseFlow
                 case_tail = CaseFlow.reset(lang[31:], mask)

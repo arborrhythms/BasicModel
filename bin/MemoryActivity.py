@@ -145,7 +145,11 @@ def apply(journal):
 
 
 def written_complete(store, rows):
-    """A committed write already has its activity. Only trials need a journal."""
+    """Complete a retained batch only once its physical rows are known."""
+    owner, is_parts = _ltm_write_owner_for(store)
+    if owner is not None:
+        owner.queue_write('activity', 'written_complete', rows, is_parts=is_parts)
+        return
     journal = _reads
     if journal is not None:
         for row in rows:

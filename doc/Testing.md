@@ -5082,3 +5082,147 @@ Merged `origin/claude/host-boundary` (`253ed7a805`) and `origin/codex/attention-
   * `test_sensory_field.py`, `test_item10_sensory_surface.py`, and `test_item11_state_and_wff.py`: **55 passed in 266.33 s** (0 failed, 0 skipped).
   * `bf16` smoke check (`MPS_HOST_BOUNDARY_STEP_A_OK`): verified `BreakPacket` single host read (`reads == 1`), device-side `sound()` stream masking, `preflight_finite_gradients` naming `inputSpace.look_network.ask.weight` on a `bf16` non-finite gradient, and legacy `look_network.*`/`motor_network.*` state-dict key migration onto `inputSpace`/`outputSpace` on MPS.
 * `B=4` / `B=8` MPS `bf16` Inductor steady sweeps remain deferred until Host-Boundary Steps B–D land.
+
+## Host boundary after Step A (2026-12-16)
+
+Development branch `codex/host-boundary-steps-bcd`, base `54115d7b1f`.
+CPU fp32, `MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0` outside
+explicit compilation checks. No MPS results. This is a partial port.
+
+- Keep the sound streams' memory commit before the optimizer step. The
+  admission mask reaches native leaf allocation and the cached clause
+  payloads. A failed identity allocation survives sentence rollover in
+  the journal cursor. Reusing a pending identity needs no free seat.
+- The packet publishes queued word bindings, optimizer layout work,
+  pending conceptual admissions and model promotion flushes on successful
+  outer exit. This does not cover every direct allocation or overflow.
+  Deferred LTM completion now follows retention in the write queue.
+- The MTM free list follows the module device. Reservation uses stream
+  ranks and fixed storage. Tagged pair reads use LTM columns directly.
+  A rectangular menu over resident STM children uses the grammar scorer.
+  These last two interfaces have isolated coverage. The serial thought
+  loop still builds and executes Python requests. In particular, bind
+  consults LTM and infer may need equality or membership witnesses.
+  The Python ledger, relation indexes, Space catalogs and dependent
+  [shadow caches](plans/2026-12-15-host-stall-cleanup.md) remain open.
+
+Paired diagnostic with the benchmark's own default seed, no fixed
+training or test seeds. Used the same cached cut and instrumented
+`Attends.operators` to hash the complete action histories, round and
+failure counts. Both 53 by 8 action histories and all four count vectors
+matched byte for byte. The older Step A numbers above are from another
+run and differ from this base.
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 \
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin .venv/bin/python \
+bin/bench_sentence_speed.py --model data/BasicModel_dev4096.xml \
+--batch-size 8 --warmup-bricks 1 --measure-bricks 1 --mode steady --output /tmp/bcd
+```
+
+| CPU B=8, one pair | Base | Branch |
+| --- | ---: | ---: |
+| Warmup input reconstruction | 0.6614412069320679 | 0.6614412069320679 |
+| Measured input reconstruction | 0.6799195408821106 | 0.6799195408821106 |
+| Measured sentences/s | 0.711 | 0.709 |
+| Peak sampled process tree MiB | 5553.69 | 5878.44 |
+| HostReads warmup / measured | 751 / 772 | 712 / 746 |
+
+Census counted the whole packet context including the break, optimizer
+and CPU scheduling. It is not a count of GPU stalls. The base benchmark's
+separate scalar-only `--mode host_reads` count was 1,438. Neither is
+comparable to Step A's split census. In the branch's second packet scope,
+124 reads came from Salience, 81 from TreeEvaluation, 64 from thought
+choice, 52 from eager compose scheduling and 51 from optimizer internals.
+The strict one-packet check passes on isolated kernels only. The full
+brick is **not** host-free.
+
+A development run recycled its worker after 25 passes and one default
+slow-tier omission, then detected edited source. A separate 50/51
+exposed a missing deferred `written_complete` event. After repair the
+packet, device and deferred-LTM tests passed 16/16. Fullgraph passed
+3/3 and documentation links 130/130 in the bounded run
+`20261216-033131-894fb7` (peak 4.49 GiB).
+
+Antigravity should verify MPS bf16 Inductor cursor overflow and lane
+isolation, MTM scatter and checkpoint migration, tagged lookup, masked
+menu ties, packet transfers and post-warmup graph reuse. Compare decisions,
+reconstruction and peak memory with the same cut. Keep the serial executor
+until the new path also matches witnesses, work and credit.
+
+Follow-up on the same branch. A wider run with the slow tier enabled
+passed 75/84, including both sentence-compose transactions. All nine
+normal-controller failures reproduced with the base modules. Eight
+unconfigured readers lacked the intensity flag. One typed unary request
+treated its absent second argument as a free referent, repeatedly
+selecting `exist` rather than offering conclusion. Preserve declared
+open roles while distinguishing unary requests from incomplete binary
+relations. A separate 188/189 found a pre-Environment reporting fixture.
+The corrected fixture requires zero cost reads during accumulation.
+
+The first controller rerun passed 88/89. The remaining intuition case
+also failed on the base. Its fixture now opens the actual prediction
+field before checking the write and verifies the deposited stream.
+The controller, host reads, packet, device, query, inference, residual
+and symbol-access suites passed 106/106 on rerun (peak 1.36 GiB).
+Multi-tick fallback batches now share one packet until the last reset.
+A further B=8 measurement reproduced the same two reconstruction costs
+and all action/count hashes, at 0.669 sent/s and 5,544.84 MiB sampled
+peak. No speed gain is established. These counts overlap.
+
+Final bounded rerun `20261216-034054-b0cb0b` passed 177/177, including
+sentence fullgraph 3/3, sentence bricks, journal origins, relation
+references and 130 documentation checks (peak 4.45 GiB).
+This is targeted verification only. No complete sweep or integration.
+
+### Further brick and ownership checks
+
+A failed brick must not contribute even indirectly to next brick's
+promotions. Radix and percept counters now restore the pre-brick counts
+on abort. Padded form witnesses enter the queue only after validation.
+A direct flush also waits for the outer packet. Address boxes use a
+single nonpersistent buffer on the shared encoder. The old write-only
+thought-slot mask is gone and the store-allocation report is derived
+on demand. Explicitly capped field pages pack the physical prefix,
+directing all overflow to their own discarded padding seat. This cap
+is a read window, independent of identity-pool exhaustion.
+
+Earlier runs passed 175/184 and 55/62. Removing the registry lookup
+interface broke model setup. Constructing the table on a meta default
+also broke CPU callers. Restoring the method over the single movable
+buffer and using a concrete construction device repaired both. A
+separate out-of-bounds scatter with explicit live caps prompted the
+prefix regression. Run `20261216-042306-d27ee3` passed 250/251 including
+sentence fullgraph 3/3, both sentence-compose transactions and the
+documentation checks. Peak 4.12 GiB. The audit found 16 mutable model
+containers against the existing limit of 13. Releasing the two placement
+scratch lists after the last tick and keeping question statistics in
+Environment brought this to 13. Fixed space shapes are tuples, and
+PartSpace uses the existing weak owner link for form publication.
+
+Antigravity should also check the shared address table on mixed CPU and
+MPS callers, capped pages and the first successful brick following an
+aborted one under bf16 Inductor. No MPS run was performed here.
+
+Bounded run `20261216-043504-ba5690` passed 205/205 after the
+ownership changes, including the unchanged ownership thresholds,
+candidate budget, opening credit, promotion and packet tests,
+3/3 fullgraph and 130/130 documentation links. Peak 4.80 GiB.
+The following B=8 diagnostic matched all six recorded hashes
+and both reconstruction costs (0.668 sent/s, 5687 MiB peak).
+The broader packet census exposed an additional failure hidden by
+the compose trace. Applying unary closure to description requests as
+well as concept values raised the second packet to 2142 reads, 1348
+from alternative equality comparisons. Restricting the annotation to
+a complete unary concept and its own verb restored 712/746 reads
+(warmup/steady) and identical reconstruction costs. The serial thought
+choice still accounts for 64 of the 746 reads.
+
+After narrowing the unary rule, `20261216-044308-da840b` passed
+203/203 controller, inference, query, device, packet, symbol-access
+and link checks (peak 2.00 GiB). The final B=8 recheck matched all
+six base hashes and both reconstruction costs at 0.684 sent/s
+(5731 MiB peak). Counts above overlap. No full suite or accelerator
+verification is claimed.
+
+Final link check passed 130/130 in `20261216-044509-bc55cc`.

@@ -75,7 +75,8 @@ def open_slots(meaning, *, declared=None, selected=None):
             # raw pending site. Its refined working read clears the forward
             # marker; an address alone does not assert a successful bind.
             result.append((kind, role))
-    if not data.get('_chain_view') and (meaning.sentence_kind == 'relation' or
+    unary = '_unary_request' in data and data['_unary_request'] == meaning.role_refs[1]
+    if not data.get('_chain_view') and not unary and (meaning.sentence_kind == 'relation' or
             (meaning.sentence_kind is None and sum(mask_flags) > 1)):
         for role in range(3):
             if (not mask_flags[role] or

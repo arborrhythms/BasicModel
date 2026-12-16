@@ -76,7 +76,12 @@ def field_seats(reached, blocks, minimum, *, live_caps=None):
     rows, offset = [], 0
     for group, cap in zip(groups, caps, strict=True):
         if cap:
-            positions = torch.where(group, group.long().cumsum(0) - 1, cap)
+            # An explicit live cap selects a prefix of physical seats.
+            # Every excess row belongs in the discarded padding bucket.
+            rank = group.long().cumsum(0)
+            if live_caps is not None and cap < len(group):
+                rank = rank.clamp_max(cap + 1)
+            positions = torch.where(group, rank - 1, cap)
             source = index_range(offset + len(group), group.device, offset)[:, None].expand_as(positions)
             packed = positions.new_full((cap + 1, batch), -1)
             packed.scatter_reduce_(0, positions, source, 'amax')

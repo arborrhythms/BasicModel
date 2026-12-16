@@ -8047,7 +8047,7 @@ class Space(SpaceCarrierMixin, nn.Module):
         self.serial_mode = False
         section = self.config_section
         self.inputShape   = inputShape   # [nInput,   nInputDim]
-        self.spaceShape   = spaceShape   # [nVectors, nDim]  -- codebook / internal basis
+        self.spaceShape   = tuple(spaceShape)   # [nVectors, nDim]  -- codebook / internal basis
         self.outputShape  = outputShape  # [nOutput,  nOutputDim]
         self.nVectors     = spaceShape[0]  # codebook size
         # One energy row per configured stream, one column per constructed seat.
@@ -11003,16 +11003,27 @@ class PartSpace(Space):
             return self.percept_store
         return super().vocabulary
 
+    def _form_owner(self):
+        """Use the registry's existing link to the model for publication."""
+        ref = self.__dict__.get('_address_model')
+        return None if ref is None else ref()
+
     def flush_pending_promotions(self, optimizer=None):
         """Commit queued radix rows at a training/inference batch boundary."""
         store = self.percept_store
-        if (getattr(getattr(self, '_form_model', None), '_open_sentence_slot', None) is not None
+        if (getattr(self._form_owner(), '_open_sentence_slot', None) is not None
                 or getattr(self, '_online_learning_frozen', False)
                 or store is None or not hasattr(store, "flush_pending_promotions")):
             return {"inserted": 0, "grew": False,
                     "old_capacity": int(self.nVectors),
                     "new_capacity": int(self.nVectors),
                     "optimizer_groups": 0}
+        from BreakPacket import current
+        packet = current()
+        if packet is not None:
+            packet.at_break(lambda: self.flush_pending_promotions(optimizer))
+            return {"inserted": 0, "grew": False, "old_capacity": int(self.nVectors),
+                    "new_capacity": int(self.nVectors), "optimizer_groups": 0}
         self.admit_counted_forms()
         return store.flush_pending_promotions(
             optimizer=optimizer, owner_space=self)
@@ -11020,7 +11031,7 @@ class PartSpace(Space):
     def _order_zero_cleanup_helpers(self, model=None):
         """Return ``(owners, oz_module, cols_for, clear_opt_col)`` for clearing Order-0 candidate columns."""
         if model is None:
-            model = getattr(self, '_form_model', None)
+            model = self._form_owner()
         opt = None if model is None else getattr(model, '_optimizer', None)
 
         def _unique_owners():
@@ -11061,7 +11072,7 @@ class PartSpace(Space):
         identity = getattr(getattr(self, 'percept_store', None), 'identity', None)
         if identity is None or getattr(self, '_online_learning_frozen', False):
             return 0
-        model = getattr(self, '_form_model', None)
+        model = self._form_owner()
         whole_space = whole_space if whole_space is not None else (
             None if model is None else getattr(model, 'wholeSpace', None))
         if whole_space is None or not hasattr(whole_space, 'delimiter_values'):
@@ -11109,7 +11120,7 @@ class PartSpace(Space):
         if table is None or identity is None or getattr(self, "_online_learning_frozen", False):
             return
         from WordIdentity import text_of
-        model = getattr(self, '_form_model', None)
+        model = self._form_owner()
         self.retire_delimiter_ephemerals()
         owners, _oz_module, _cols_for, _clear_opt_col = self._order_zero_cleanup_helpers(model=model)
         counts = self.percept_store.form_hits
@@ -14371,7 +14382,12 @@ class ConceptualSpace(Space):
             self._clear_chunk_proposals()
             self._commit_autobind_from_stash()
             self.interpret.boundary()
-            self._maybe_rebuild_optimizer_for_csw()
+            from BreakPacket import current
+            packet = current()
+            if packet is None:
+                self._maybe_rebuild_optimizer_for_csw()
+            else:
+                packet.at_break(self._maybe_rebuild_optimizer_for_csw)
         if hard:
             # The sentence's end: what waited for it is admitted.
             self.admit_pending()
@@ -14686,9 +14702,17 @@ class ConceptualSpace(Space):
         ws = getattr(self, 'wholeSpace_ref', None)
         if ws is None:
             return
-        return self._autobind_property_concepts(
-            pid_2d, vec_tensor, word_groups, tokens, word_texts,
-            percept_where, percept_when, tile_spans, percept_store, ws)
+        from BreakPacket import current
+        packet = current()
+        args = (pid_2d, vec_tensor, word_groups, tokens, word_texts,
+                percept_where, percept_when, tile_spans)
+        if packet is not None:
+            # Reset can reuse the same input storage before the break.
+            from torch.utils._pytree import tree_map_only
+            saved = tree_map_only(torch.Tensor, lambda x: x.detach().clone(), args)
+            packet.at_break(lambda: self._autobind_property_concepts(*saved, percept_store, ws))
+            return
+        return self._autobind_property_concepts(*args, percept_store, ws)
 
     def _populate_cs_symbols(self, pid_2d, percept_where, spans,
                              percept_when=None, word_texts=None,
@@ -16673,6 +16697,11 @@ class ConceptualSpace(Space):
         for it are applied on the order-zero Sigma and the store
         (:meth:`Layers.SelectedSigma.admit_pending`,
         :meth:`Layers.ConceptStore.admit_pending`)."""
+        from BreakPacket import current
+        packet = current()
+        if packet is not None:
+            packet.at_break(self.admit_pending)
+            return
         optimizer = getattr(getattr(self, '_model', None), '_optimizer', None)
         oz = self.__dict__.get('_modules', {}).get('order_zero')
         if oz is not None:

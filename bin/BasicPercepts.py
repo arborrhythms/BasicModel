@@ -2233,6 +2233,10 @@ class BasicPercepts(nn.Module):
         """The transient row is readable now. Publication waits for close."""
         row = int(row)
         if row not in self.promoted_rows:
+            from BreakPacket import current
+            packet = current()
+            if packet is not None:
+                packet.watch_counts(self._observations)
             self._observations[row] = self._observations.get(row, 0) + count
         return row
 
@@ -2240,6 +2244,11 @@ class BasicPercepts(nn.Module):
         return self.promoted_rows.union(self._observations)
 
     def flush_observations(self):
+        from BreakPacket import current
+        packet = current()
+        if packet is not None:
+            packet.at_break(self.flush_observations)
+            return
         for row in self._observations:
             self.promote(row)
         self._observations.clear()

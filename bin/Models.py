@@ -2122,8 +2122,6 @@ class BaseModel(Mereology, nn.Module):
             # model its nn.Module child (which would create an ownership
             # cycle/state-dict aliases).
             object.__setattr__(_cs, "_model", self)
-        # Publish form witnesses through the same conceptual owner at close.
-        object.__setattr__(self.perceptualSpace, '_form_model', self)
         _derived = getattr(self._concept_owner().similarity_codebook, 'mereology', None)
         self._readback_percept_width = None if _derived is None else _derived.percept_width
         self._image_form_width = None if _derived is None else _derived.percept_event_width
@@ -5939,6 +5937,7 @@ class BasicModel(BaseModel):
         # attribute and invalidate the guard state.
         self._query_sentence_depth = 0
         self._query_ready_rows = None
+        self.answers_intensity = False
         self.register_buffer('_answer_silence_mask', None, persistent=False)
 
     def _assert_queries_outside_sentence(self):
@@ -11628,10 +11627,7 @@ class BasicModel(BaseModel):
         return self.environment.data.runtime_batch(inputs, outputs, context=context, document_keys=document_keys)
 
     def _what_report_state(self):
-        return self.__dict__.setdefault("_what_report", {
-            "families": {}, "thinking": {"episodes": 0, "iterations": 0,
-                                         "forced_closures": 0},
-            "batches": 0, "sentences": 0, "seconds": 0.0})
+        return self.environment.what_report
 
     def _record_what_batch(self, questions, answer_cost, recon_cost,
                            *, seconds=None, sentences=None):
@@ -12548,6 +12544,11 @@ class BasicModel(BaseModel):
     def _flush_partspace_promotions(self, optimizer=None):
         """Activate queued rows without changing any compiled tensor shape."""
         if getattr(self, '_open_sentence_slot', None) is not None:
+            return None
+        from BreakPacket import current
+        packet = current()
+        if packet is not None:
+            packet.at_break(lambda: self._flush_partspace_promotions(optimizer))
             return None
         flush = getattr(getattr(self, "perceptualSpace", None), "flush_pending_promotions", None)
         result = flush(optimizer=optimizer) if callable(flush) else None
@@ -14231,7 +14232,7 @@ class BasicModel(BaseModel):
         last = max(captured)
         return tuple(captured.get(int(last), (None,) * B)[b] for b in range(B)), captured
 
-    def _capture_reading_programs(self, sentence_slot=None, *, admit=True, kept_entries=None):
+    def _capture_reading_programs(self, sentence_slot=None, *, admit=True, kept_entries=None, admission_mask=None):
         """Capture one program per sentence, sharing final rows with their slot.
 
         This is the eager boundary after forward publication. The whole brick's
@@ -14284,13 +14285,17 @@ class BasicModel(BaseModel):
                        else None)
             else:
                 end = self._sentence_end_state(None)
+            complete = admission_mask
+            if admit and published_depth is not None:
+                complete = published_depth[:, slot] > 0
+                if admission_mask is not None:
+                    complete = complete & admission_mask
             captured[slot] = (
                 self._program_entries(program, leaves, rows, word_rows, activations, end,
                                       concept_ids=concept_ids,
                                       lexical_forms=lexical_forms, admit=admit, kept_entries=kept_entries,
                                       parse_roots=None if parse_roots is None else parse_roots[:, slot],
-                                      complete=(published_depth[:, slot] > 0
-                                                if admit and published_depth is not None else None))
+                                      complete=complete)
                 if program is not None and torch.is_tensor(end)
                 else (None,) * B)
         current = tuple(captured.get(int(t), (None,) * B)[b]
@@ -15756,6 +15761,11 @@ class BasicModel(BaseModel):
             self._explicit_past_answer_questions = False
             self._sentence_answer_cost = None
             self._sentence_run_active = False
+            if not getattr(self, '_brick_grad_accum', False) or getattr(self, '_brick_grad_last', True):
+                # Release both scratch lists, including on an aborted step.
+                # A following tick in the same brick still needs the moves.
+                self.__dict__.pop('_placement_openings', None)
+                self.__dict__.pop('_paired_openings', None)
             self._sentence_codes_snapshotted = False
             self._open_sentence_slot = None
             self.languageSpace._compose_lesson_states = None
@@ -17317,6 +17327,23 @@ class BasicModel(BaseModel):
         if getattr(self, '_sentence_run_active', False) or getattr(self, '_open_sentence_slot', None) is not None:
             raise RuntimeError('a presentation cannot begin inside a live sentence')
 
+    @contextmanager
+    def _tick_brick(self, count, streams):
+        """One packet across the fallback's K separate runBatch calls."""
+        from contextlib import ExitStack
+        try:
+            with ExitStack() as boundary:
+                if count > 1:
+                    boundary.enter_context(self.environment.packet.brick(streams, TheDevice.get()))
+                # Publish after the last reset, before compacting or saving.
+                yield boundary.close
+        finally:
+            self._brick_grad_accum = False
+            self._brick_grad_first = True
+            self._brick_grad_last = True
+            self._brick_grad_scale = 1.0
+            self._drop_brick_ltm = False
+
     def runEpoch(self, optimizer=None, batchSize=10, split="train",
                  max_batches=None):
         """Run one epoch over the dataset (training if optimizer given, eval if None).
@@ -17779,7 +17806,7 @@ class BasicModel(BaseModel):
                             break
                         brick_ticks.append(nxt)
                 K = len(brick_ticks)
-                try:
+                with self._tick_brick(K, B_eff) as finish_brick:
                     for brick_idx, (inp_items, out_items, hard_eos, source_rows, tick_cursor) in enumerate(brick_ticks):
                         consumed_cursor = tick_cursor
                         if K > 1:
@@ -17916,6 +17943,7 @@ class BasicModel(BaseModel):
                         self.dispatch_per_row_reset(hard_eos)
                         self.dispatch_soft_reset()
                         if at_brick_end:
+                            finish_brick()
                             self.post_tick_compact()
                         else:
                             self._detach_persistent_state()
@@ -17934,12 +17962,6 @@ class BasicModel(BaseModel):
                                 # checkpoint's progress metadata describes the update it
                                 # actually contains, not the preceding batch.
                                 self.environment.save_periodic(self)
-                finally:
-                    self._brick_grad_accum = False
-                    self._brick_grad_first = True
-                    self._brick_grad_last = True
-                    self._brick_grad_scale = 1.0
-                    self._drop_brick_ltm = False
 
         # Stop the prefetch worker now that the loop is done. The
         # thread is daemon=True so an exception unwinding past this
@@ -21607,7 +21629,8 @@ class BasicModel(BaseModel):
             return result
         kept_entries = None if kept is None else tuple(kept['entries'][b] for b in range(B))
         _current, programs = self._capture_reading_programs(sentence_slot=sid, admit=admit,
-                                                          kept_entries=kept_entries)
+                                                          kept_entries=kept_entries,
+                                                          admission_mask=active if admit else None)
         # A word left uninterpreted that no rule took (rule of the literal):
         # the sentence is not well formed, and its closing publishes no tree.
         from Interpret import well_formed
@@ -21646,6 +21669,11 @@ class BasicModel(BaseModel):
             keys = ('payloads', 'depths', 'meanings', 'observed', 'observed_depths',
                     'symbol_ids', 'clauses', 'partial')
             view = {key: [kept[key][row] for row in range(B)] for key in keys}
+            # Retained payloads predate the packet's admission mask.
+            for row, depth in enumerate(row_depths):
+                if depth < 0:
+                    view['payloads'][row] = None
+                    view['partial'][row] = None
             infix = kept['roles'] is not None
             roles = [kept['roles'][row] for row in range(B)] if infix else None
             plans = ([kept['reference_plans'][row] for row in range(B)]
@@ -22115,8 +22143,12 @@ class BasicModel(BaseModel):
         self._publish_sentence_scratch(state)
         from SentenceField import kept_field as keep_field
         packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
-        if packet is not None and len(active) == packet.streams:
-            active = active & packet.sound()
+        if len(state[1]) > 30:
+            from ChunkJournal import check_cursor
+            check_cursor(state[1][30])
+        if packet is not None:
+            sound = packet.sound()
+            active = active & (sound if len(active) == packet.streams else sound.all())
         if torch.compiler.is_compiling():
             from SentenceField import publish
             from Interpret import SilenceLayer
@@ -24728,6 +24760,7 @@ class BasicModel(BaseModel):
                 depth_candidate, current_cs_lang[11])
             next_parse_roots = STMChunks.write(current_cs_lang[26], root_slot,
                 STMParse.roots(end_stm), intermediate_end)
+            from ChunkJournal import reset_cursor
             reset = torch.zeros_like(intermediate_end) if sentence_transactions else intermediate_end
             final_stm = FunctionalPeerSTM.soft_reset_rows(end_stm, reset)
             wholes = ShortTermMemory.functional_wholes_reset(wholes, reset)
@@ -24745,7 +24778,7 @@ class BasicModel(BaseModel):
                 torch.where(reset[:, None, None], 0., occupation_words),
                 current_cs_lang[25], next_parse_roots, current_cs_lang[27],
                 current_cs_lang[28], current_cs_lang[29],
-                torch.where(reset, 0, current_cs_lang[30]),
+                reset_cursor(current_cs_lang[30], reset),
                 *(CaseFlow.reset(case_state, reset) if case_enabled else ()))
             language_feedback = language.feedback_from_local_choices(
                 (pre_op, post_op), (pre_valid, post_valid),

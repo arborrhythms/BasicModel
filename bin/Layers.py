@@ -17359,7 +17359,13 @@ class RadixLayer(Layer):
 
     def observe_forms(self, lengths, units):
         # Keep the fixed padded witness on device until close or serialization.
-        self._form_batches.append(torch.cat((lengths[:, None], units), 1).detach())
+        from BreakPacket import current
+        batch = torch.cat((lengths[:, None], units), 1).detach()
+        packet = current()
+        if packet is None:
+            self._form_batches.append(batch)
+        else:
+            packet.at_break(lambda: self._form_batches.append(batch))
 
     @property
     def form_hits(self):
@@ -17376,6 +17382,10 @@ class RadixLayer(Layer):
         raw = bytes(chunk)
         if (len(raw) >= self.promotion_min_length and raw not in self.hash_map
                 and self._promotable(raw)):
+            from BreakPacket import current
+            packet = current()
+            if packet is not None:
+                packet.watch_counts(self._chunk_hits)
             self._chunk_hits[raw] = self._chunk_hits.get(raw, 0) + 1
 
     @torch.no_grad()
@@ -17557,6 +17567,12 @@ class RadixLayer(Layer):
         Preflight the entire logical admission before writing any row. The
         physical codebook, parameter identity and optimizer moments stay fixed.
         """
+        from BreakPacket import current
+        packet = current()
+        if packet is not None:
+            packet.at_break(lambda: self.flush_pending_promotions(optimizer, owner_space))
+            return {"inserted": 0, "grew": False, "old_capacity": self._capacity,
+                    "new_capacity": self._capacity, "optimizer_groups": 0}
         formed = self._conjoin_counted_wholes()
         pending = [
             (chunk, init) for chunk, init in self._pending_promotions.items()

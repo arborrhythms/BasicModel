@@ -33,6 +33,8 @@ class BreakPacket:
     def __init__(self, *, eager=False):
         self.eager = eager
         self.reads = 0
+        self._growth = []
+        self._rollback = {}
         self.streams, self.device = 0, None
         self._pending, self._flags, self._failed = [], [], None
         self._late, self._was_read = [], False
@@ -59,10 +61,37 @@ class BreakPacket:
             if not self._was_read:
                 self.read()
             self._late = [(code, condition.all()) for code, condition in self._pending]
+            growth = self._growth
+        except BaseException:
+            for discard in reversed(self._rollback.values()):
+                discard()
+            raise
         finally:
             _open.reset(token)
             self._pending, self._flags, self._failed = [], [], None
             self.device = None
+            self._growth = []
+            self._rollback.clear()
+        # Only a successful outer brick reaches here. Publish outside the
+        # packet so nested admissions cannot requeue themselves.
+        for publish in growth:
+            publish()
+
+    def watch_counts(self, counts):
+        """Discard this brick's contributions to a scratch counter on failure."""
+        key = id(counts)
+        if key not in self._rollback:
+            previous = counts.copy()
+
+            def discard():
+                counts.clear()
+                counts.update(previous)
+
+            self._rollback[key] = discard
+
+    def at_break(self, publish):
+        """Schedule a structural change after validation, in discovery order."""
+        self._growth.append(publish)
 
     def settle(self):
         """Read what was recorded after the last brick's break."""

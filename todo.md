@@ -48,10 +48,10 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 1. **Bounded CPU verification sweeps:** Run default `BASICMODEL_DEVICE=cpu make test` on integrated commits (respecting [Testing](doc/Testing.md) memory caps) and track remaining failure counts against [Testing](doc/Testing.md). (The 5 open clusters from `f91e47f95a` — XOR stopping gate under `collapseEveryOrder=no`, `Salience.above` non-finite gradient, missing sentence programs, 11 `chunk_fixtures` failures, and intension-only look failures — are resolved on `main`; see [Testing](doc/Testing.md#claude-cpu-sweep-root-cause-fixes-2026-12-14).)
 2. **Host boundary** (`claude/host-boundary`, paused after Step A at Alec's request, 2026-12-15; [receipts](doc/Testing.md#host-boundary-step-a-environment-network-ownership-and-break-packet-2026-12-15)):
    - **Step A, submitted:** `Environment` outside the model, the look and act networks in their spaces, one break packet for a brick's checks.
-   - **Step B, not started:** vocabulary, chunk, concept and layout growth only at the brick break. Decide whether the memory commit also moves after the optimizer step; that changes the step's loss.
-   - **Step C, not started:** tensor tables for `ReferenceLedger`, `Memory.Relations` and the Spaces.
-   - **Step D, not started, needs C:** the thought menu as `[B, candidates]` over STM nodes.
-   - **Census gate, not added:** 432 in-brick reads remain.
+   - **Step B in progress.** Keep sound-stream memory commit before the optimizer for link coverage and replay. [Brick packet work](doc/Testing.md#host-boundary-after-step-a-2026-12-16) covers journal overflow, retained payload masks and deferred publication. Multi-tick fallback shares one packet. Audit remaining direct allocations.
+   - **Step C in progress.** MTM reservation and tagged relation reads have device interfaces. [Further checks](doc/Testing.md#further-brick-and-ownership-checks) cover failed-brick rollback, the shared address table and removal of the duplicated thought masks. Migrate ledger tokens, names, timelines, relation indexes and Space catalogs before retiring their mirrors.
+   - **Step D needs C.** Finish building and executing resident-node menus in lockstep. The masked scorer alone does not replace the serial controller or nested ask/return.
+   - **Census gate open.** Apply the strict packet check to a whole brick after removing the remaining reads. Current CPU packet scope includes optimizer and break.
 
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor)
 

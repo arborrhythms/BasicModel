@@ -7613,6 +7613,16 @@ class OperationSelectionLayer(nn.Module):
         named = operators if operators is not None else (None,) * count
         columns = self._columns([names.index(name) if name in names else -1 for name in named], state.device)
         rows = torch.where(columns >= 0, self._menu_rows.to(state.device).index_select(0, columns.clamp_min(0)), phase)
+        stops = self._columns([request is None for request in requests], state.device, torch.bool)
+        return self.thought_menu(state, candidates, rows, stops)
+
+    def thought_menu(self, state, candidates, rows, stops, legal=None):
+        """Shared catalog, one resident request per lane and menu column.
+
+        State [B, positions, D] and requests [B, positions, candidates, D]
+        keep the same semantic slots as the scalar closing transaction.
+        A missing request is masked independently for each stream.
+        """
         pos = self.chooser._pos_emb(state.shape[1], state.device, state.dtype)
         stop = self.chooser._score(state, state, self.chooser.tool_embedding[:self.chooser.n_copy], pos)
         scores = self.chooser._score(state, candidates, self.chooser.table().index_select(0, rows), pos)
@@ -7623,8 +7633,8 @@ class OperationSelectionLayer(nn.Module):
             # semantic roles on small-width models.
             return values[:, :3].mean(1)+values[:, 3:5].mean(1)+values[:, 5:].mean(1)
         logits = pooled(scores)
-        stops = self._columns([request is None for request in requests], state.device, torch.bool)
-        return torch.where(stops[None], pooled(stop), logits)
+        logits = torch.where(stops[None], pooled(stop), logits)
+        return logits if legal is None else logits.masked_fill(~legal, -torch.inf)
 
     def prime_bias(self, candidates, prime, orders):
         """The uncapped expectation prior in each candidate's own order."""

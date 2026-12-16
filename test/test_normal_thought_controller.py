@@ -927,3 +927,13 @@ def test_selected_row_cannot_open_a_second_controller_for_another_row(monkeypatc
     assert calls == []
     assert derivation.step == ()
     assert not derivation.conceptual_answer[1, 0].eq(0.75).all()
+
+
+def test_unary_concept_closure_is_local_to_its_verb():
+    from ThoughtReferences import open_slots
+    model, registry, _, part, whole = _world()
+    unary = registry.form('exist', registry._payload(part))
+    assert not open_slots(unary)
+    vp = registry.form('part', part, whole).role_refs[1]
+    derived = replace(unary, role_refs=(part, vp, None))
+    assert ('referent', 2) in open_slots(derived)

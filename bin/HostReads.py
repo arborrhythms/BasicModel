@@ -73,7 +73,12 @@ class HostReads(TorchFunctionMode):
         while frame is not None and ('/torch/' in frame.f_code.co_filename
                                      or frame.f_code.co_filename == __file__):
             frame = frame.f_back
-        if frame is not None and 'free(' in linecache.getline(frame.f_code.co_filename, frame.f_lineno):
+        packet_code = getattr(self, '_packet_code', None)
+        if frame is not None and frame.f_code is packet_code:
+            self.reads['break', 'BreakPacket.read', how] += 1
+            return
+        if (packet_code is None and frame is not None
+                and 'free(' in linecache.getline(frame.f_code.co_filename, frame.f_lineno)):
             return
         site = '?' if frame is None else (
             f'{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}:{frame.f_code.co_name}')
@@ -104,8 +109,10 @@ class HostReads(TorchFunctionMode):
         elif live and name in _SIZED:
             # The size of the result is decided by values.
             self._read(name)
-        device = kwargs.get('device', next((a for a in args if isinstance(a, str) and a == 'cpu'), None))
-        copied = name in ('cpu', 'to') and (name == 'cpu' or device == 'cpu' and isinstance(device, str))
+        device = kwargs.get('device', next((a for a in args if isinstance(a, (str, torch.device))), None))
+        to_host = (isinstance(device, torch.device) and device.type == 'cpu'
+                   and any(x.device.type != 'cpu' for x in live))
+        copied = name == 'cpu' or name == 'to' and (device == 'cpu' or to_host)
         if copied and live:
             self._read('copy')
         if name in ('copy_', 'fill_', 'index_copy_', 'masked_fill_') and live and self.is_host(args[0]):
@@ -117,3 +124,19 @@ class HostReads(TorchFunctionMode):
                 if isinstance(value, torch.Tensor):
                     self.mark(value)
         return out
+
+    @contextmanager
+    def checked_brick(self):
+        """Fail a single brick on device reads except its one packet transfer."""
+        from BreakPacket import BreakPacket
+        previous = self.reads.copy()
+        self._packet_code = BreakPacket.read.__code__
+        try:
+            with self:
+                yield self
+        finally:
+            self._packet_code = None
+        delta = self.reads - previous
+        packets = delta.pop(('break', 'BreakPacket.read', 'tolist'), 0)
+        if delta or packets > 1:
+            raise AssertionError(f'{packets} packet transfers, unexpected host reads: {delta.most_common(8)}')

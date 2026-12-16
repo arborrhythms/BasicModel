@@ -68,6 +68,10 @@ class Environment:
         self.word_observation_serial = 0
         self.fineweb_training_progress = None
         self.diagnostics_enabled = True
+        self.what_report = {
+            "families": {}, "thinking": {"episodes": 0, "iterations": 0,
+                                         "forced_closures": 0},
+            "batches": 0, "sentences": 0, "seconds": 0.0}
         self.configure_syntax(False, None)
         self.reset_training()
 
