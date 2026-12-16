@@ -191,7 +191,7 @@ def test_nongrammar_config_disables_cursor_and_next_word_is_none():
     m = _build_nongrammar_model()
     isp = m.inputSpace
 
-    assert not m.grammar_phases.per_word
+    assert not m.environment.grammar_phases.per_word
     assert isp._per_word_enabled is False
     assert isp._per_word_cursor == 0
 

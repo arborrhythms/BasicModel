@@ -71,7 +71,7 @@ def test_grammar_declares_three_independent_kinds(monkeypatch):
     from Spaces import ConceptualSpace
     from types import SimpleNamespace
     def reads_at_order_zero(phases):
-        owner=SimpleNamespace(_model=SimpleNamespace(grammar_phases=phases),
+        owner=SimpleNamespace(_model=SimpleNamespace(environment=SimpleNamespace(grammar_phases=phases)),
             _symbolic_order=0,_serial=phases.per_word)
         return ConceptualSpace._sparse_active(owner)
     for source,expected in [('field.grammar',(False,False)),

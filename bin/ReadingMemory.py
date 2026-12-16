@@ -450,7 +450,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     from CognitiveState import CognitiveState
     from LookNetwork import Encoded
     from SentenceAttends import read_look, request_occurrences, lit_rows, returned
-    owner, reader = model._concept_owner(), model.look_network
+    owner, reader = model._concept_owner(), model.inputSpace.look_network
     chooser = model._stm_reducer()
     observation = model.conceptualSpace.stm.proprioception
     batch = torch.arange(len(opened), device=opened.device)
@@ -551,7 +551,7 @@ def read(model, bank, concepts):
     from BasicPercepts import what_of, when_of
     from SentenceField import inventory
     from LookNetwork import at_rows, prepare_place_axes
-    owner, reader = model._concept_owner(), model.look_network
+    owner, reader = model._concept_owner(), model.inputSpace.look_network
     B = len(concepts)
     strata = model.conceptualSpace.stm.strata
     stores = [strata.idea_stores[b * strata.trials] for b in range(B)]

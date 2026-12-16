@@ -649,7 +649,7 @@ def install(model):
     from AttentionObjective import tolerate_heterogeneity
     model.het_tolerance = float(TheXMLConfig.get('architecture.hetTolerance', default=1.))
     tolerate_heterogeneity(torch.zeros(1, 2), model.het_tolerance)
-    model.look_network = None
+    model.inputSpace.look_network = None
     model.shared_encoding = None
     owner = model._concept_owner() if hasattr(model, '_concept_owner') else None
     if owner is None or not hasattr(owner, 'similarity_codebook') or not model.attention_budget:
@@ -667,10 +667,10 @@ def install(model):
         model.shared_encoding = SharedEncoding(
             int(owner.nVectors), device='cpu', order_caps=owner._order_caps(),
             language=getattr(model, 'languageSpace', None), **shape).to(device)
-        model.look_network = LookNetwork(
+        model.inputSpace.look_network = LookNetwork(
             int(owner.nVectors), width, device='cpu', encoding=model.shared_encoding, **shape).to(device)
     with torch.no_grad():
-        model.look_network.set_ask_start(float(TheXMLConfig.get('architecture.requestReadStart')))
+        model.inputSpace.look_network.set_ask_start(float(TheXMLConfig.get('architecture.requestReadStart')))
 
 
 def place_axes(bank):

@@ -94,11 +94,11 @@ def record_fineweb_training(model, *, split, source_rows):
                 count += 1
     if not count:
         return
-    progress = getattr(model, '_fineweb_training_progress', None)
+    progress = model.environment.fineweb_training_progress
     if progress is None:
         progress = dict(version=1, corpus=FINEWEB_CORPUS, sentences=0,
                         updates=0, manifests={})
-        model._fineweb_training_progress = progress
+        model.environment.fineweb_training_progress = progress
     progress['sentences'] += count
     progress['updates'] += 1
     key = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()

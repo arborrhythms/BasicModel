@@ -97,7 +97,7 @@ def opening(model, concepts, live):
     the named value. No definition is created here. Ambiguous identities and
     unseen words continue to use the ordinary broad inverse.
     """
-    owner, motor = model._concept_owner(), model.motor_network
+    owner, motor = model._concept_owner(), model.outputSpace.motor_network
     # Invert brought once, excluding seats with multiple explanations.
     origins = {}
     for atom, seat in owner._concept_allocator.brought.items():

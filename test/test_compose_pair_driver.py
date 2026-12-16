@@ -65,7 +65,7 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
     optimizer = torch.optim.SGD(m.parameters(), lr=0.0)
     batch = _batch(m)
     clock0 = m.present()
-    steps0 = int(getattr(m, '_training_step_count', 0))
+    steps0 = int(m.environment.training_step_count)
     observed = []
     commits = []
     commit = m._commit_sentence
@@ -102,7 +102,7 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         assert not m.answer_synthesis
         assert m._sentence_ticks == {0: clock0 + 1}
         assert m.present() - clock0 == 1
-        assert m._training_step_count - steps0 == 1
+        assert m.environment.training_step_count - steps0 == 1
         assert len(commits) == 1
         chosen = observed[0][2]
         selected, committed, depths = commits[0]

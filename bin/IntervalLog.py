@@ -78,7 +78,7 @@ def observe_interval(model, *, training, split):
     """One outer-loop call, after compaction and before periodic checkpointing."""
     from util import TheXMLConfig
     interval = int(TheXMLConfig.training('intervalLogEveryBatches'))
-    step = int(getattr(model, '_train_batches_seen', 0))
+    step = int(model.environment.train_batches_seen)
     if not training or split != 'train' or interval <= 0 or step % interval:
         return None
     started = time.perf_counter()

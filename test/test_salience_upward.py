@@ -67,7 +67,7 @@ def test_action_respects_lane_rollover_opening_before():
         owner = model._concept_owner()
         V = int(owner.nVectors)
         B = 2
-        net = model.motor_network
+        net = model.outputSpace.motor_network
         with torch.no_grad():
             owner.order_zero.candidate_weight.uniform_(.2, .6)
             for param in (net.previous_gain, net.previous_band, net.current_gain, net.pressure):

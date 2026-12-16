@@ -19,23 +19,23 @@ def test_progress_counts_completed_ragged_sentences_without_reading_device_value
     from LearningEvaluation import record_fineweb_training
     model = _host()
     record_fineweb_training(model, split='train', source_rows=[[0, 1], [2]])
-    assert model._fineweb_training_progress['sentences'] == 3
-    assert model._fineweb_training_progress['updates'] == 1
+    assert model.environment.fineweb_training_progress['sentences'] == 3
+    assert model.environment.fineweb_training_progress['updates'] == 1
     record_fineweb_training(model, split='validation', source_rows=[[0, 1], [2]])
-    assert model._fineweb_training_progress['sentences'] == 3
+    assert model.environment.fineweb_training_progress['sentences'] == 3
     model.inputSpace.data.source_manifest['corpus'] = 'grammar fixture'
     record_fineweb_training(model, split='train', source_rows=[[0, 1], [2]])
-    assert model._fineweb_training_progress['sentences'] == 3
+    assert model.environment.fineweb_training_progress['sentences'] == 3
 
 
 def test_unaddressed_or_unfinished_presentations_do_not_claim_fineweb_training():
     from LearningEvaluation import record_fineweb_training
     model = _host()
     record_fineweb_training(model, split='train', source_rows=[[-1, 400], [None]])
-    assert getattr(model, '_fineweb_training_progress', {}).get('sentences', 0) == 0
+    assert model.environment.fineweb_training_progress.get('sentences', 0) == 0
     model._last_understanding.sentence_fields = {0: (None, None)}
     record_fineweb_training(model, split='train', source_rows=[0, 1])
-    assert getattr(model, '_fineweb_training_progress', {}).get('sentences', 0) == 0
+    assert model.environment.fineweb_training_progress.get('sentences', 0) == 0
 
 
 def test_learning_gate_uses_recorded_sentences_not_epochs_or_batch_estimates():
@@ -82,7 +82,7 @@ def test_integrated_checkpoint_preserves_fineweb_progress(tmp_path):
     target.conceptualSpaces = []
     target.wholeSpace = None
     assert target.load_weights(path, require_match=True)
-    assert target._fineweb_training_progress == source._fineweb_training_progress
+    assert target.environment.fineweb_training_progress == source.environment.fineweb_training_progress
 
 
 @pytest.mark.parametrize('skipped,fused,expected', [(False, False, True),
@@ -161,15 +161,15 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     model.runBatch(train=True, split='train', batchSize=2, optimizer=optimizer,
         source_rows=[[1], []], batch_override=(raw, torch.empty(2, 0)),
         questions=(What.present(0), What.present(1)))
-    assert model._fineweb_training_progress['sentences'] == 3
-    assert model._fineweb_training_progress['updates'] == 2
+    assert model.environment.fineweb_training_progress['sentences'] == 3
+    assert model.environment.fineweb_training_progress['updates'] == 2
     reset(model, final=True, batch=2)
     raw = model.inputSpace.prepInput(['a b'])
     with torch.no_grad():
         model.runBatch(train=False, split='train', batchSize=1,
             source_rows=[0], batch_override=(raw, torch.empty(1, 0)),
             questions=(What.present(0),))
-    assert model._fineweb_training_progress['sentences'] == 3
+    assert model.environment.fineweb_training_progress['sentences'] == 3
     reset(model, final=True, batch=1)
     # A word has no object of its own, so the reading wrote no part row; the
     # damaged checkpoint below needs one: a word given an object of order
@@ -201,7 +201,7 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
         report = read_validation(loaded, sentences=4)
         assert len(report['observations']) == 4
         assert all(row['occurrences'] for row in report['observations'])
-        assert loaded._fineweb_training_progress['sentences'] == 3
+        assert loaded.environment.fineweb_training_progress['sentences'] == 3
     finally:
         loaded.End()
     owner_index = next(i for i, space in enumerate(model.conceptualSpaces)

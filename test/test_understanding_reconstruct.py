@@ -116,7 +116,7 @@ def test_runbatch_reverse_cost_equals_reconstruct_of_its_understanding(model):
                        batch_override=batch)
         u = model._last_understanding
         assert isinstance(u, Understanding)
-        recorded = {name: value for name, value, *_ in model.teacher.errors.terms()}
+        recorded = {name: value for name, value, *_ in model.environment.teacher.errors.terms()}
         rev, cost = model.reverseReconstruct(u, target=u.execution[0])
     if "reconstruction_reverse" in recorded and cost is not None:
         assert torch.allclose(recorded["reconstruction_reverse"], cost)

@@ -29,7 +29,7 @@ def test_teacher_updates_a_fresh_student_before_reporting_its_first_unmet_task(t
     model = model_for(tmp_path, monkeypatch, architecture_overrides={'sceneShape': '4 4 1'})
     try:
         params = [(p, p.detach().clone()) for p in model.parameters() if p.requires_grad]
-        report = model.teacher.teach_math(model, facts_per_round=1, rounds=1, through='number names')
+        report = model.environment.teacher.teach_math(model, facts_per_round=1, rounds=1, through='number names')
         assert any(not torch.equal(p, old) for p, old in params)
         assert report['history'][0]['stage'] == 'single-word echo'
         assert report['history'][0]['total'] == 19
@@ -193,7 +193,7 @@ def test_teacher_curriculum_and_deepcopy_ownership(tmp_path, monkeypatch, eager_
             ('number names', SyntheticMath.examples('number names', 'train', 1, 1, (4, 4, 1)),
              SyntheticMath.examples('number names', 'validation', 1, 1, (4, 4, 1))),
         ]
-        res = model.teacher.teach_curriculum(
+        res = model.environment.teacher.teach_curriculum(
             model,
             stages,
             rounds=1,

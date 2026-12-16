@@ -146,8 +146,8 @@ def test_checkpoint_restores_optimizer_counters_and_rng(
     model._optimizer = model.getOptimizer(lr=1e-4)
     model.runEpoch(optimizer=model._optimizer, batchSize=2,
                    split="train", max_batches=1)
-    model._train_batches_seen = 7
-    assert model._epoch_batches_seen == 1
+    model.environment.train_batches_seen = 7
+    assert model.environment.epoch_batches_seen == 1
     path = tmp_path / "resume.ckpt"
     model.save_weights(str(path))
     saved = torch.load(path, map_location="cpu", weights_only=False)
@@ -158,11 +158,11 @@ def test_checkpoint_restores_optimizer_counters_and_rng(
     restored, _ = Models.BasicModel.from_config(str(cfg), data=Models.TheData)
     assert restored.load_weights(str(path), require_match=True)
     opt = restored.getOptimizer(lr=1e-4)
-    assert restored._training_step_count == model._training_step_count
-    assert restored._train_batches_seen == 7
-    assert restored._epoch_batches_seen == 1
-    assert restored._resume_batches_to_skip == 1
-    assert restored._checkpoint_batch_size == 2
+    assert restored.environment.training_step_count == model.environment.training_step_count
+    assert restored.environment.train_batches_seen == 7
+    assert restored.environment.epoch_batches_seen == 1
+    assert restored.environment.resume_batches_to_skip == 1
+    assert restored.environment.checkpoint_batch_size == 2
     assert torch.equal(torch.get_rng_state(), saved_rng)
     assert opt.state_dict()["state"]
     with pytest.raises(ValueError, match="different batch size"):
@@ -174,10 +174,10 @@ def test_checkpoint_restores_optimizer_counters_and_rng(
     while not cursor.all_done():
         cursor.next_tick()
         total_ticks += 1
-    before = restored._training_step_count
+    before = restored.environment.training_step_count
     restored.runEpoch(optimizer=opt, batchSize=2, split="train")
-    assert restored._training_step_count == before + total_ticks - 1
-    assert restored._epoch_batches_seen == 0
+    assert restored.environment.training_step_count == before + total_ticks - 1
+    assert restored.environment.epoch_batches_seen == 0
 
 
 @pytest.mark.skipif(
@@ -208,5 +208,5 @@ def test_real_fineweb_config_runs_one_self_supervised_step(monkeypatch):
         optimizer=optimizer, batchSize=1, split="train", max_batches=1)
     assert math.isfinite(float(out_loss))
     assert math.isfinite(float(recon_loss)) and float(recon_loss) > 0
-    assert model._training_step_count == 1
+    assert model.environment.training_step_count == 1
     assert Models.TheData.has_supervised_outputs is False

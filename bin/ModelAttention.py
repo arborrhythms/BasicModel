@@ -398,7 +398,7 @@ def stage_input(model):
             delimiters=delimiters[:, :live_width])
     model._attention_spans=spans
     model._attention_forms=(forms,ids,keys,live)
-    phases = getattr(model, 'grammar_phases', None)
+    phases = model.environment.grammar_phases
     if phases is not None and not phases.vector:
         return
     model._attention_open=opening

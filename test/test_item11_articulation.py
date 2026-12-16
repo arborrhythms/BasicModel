@@ -14,8 +14,8 @@ def setup_reader():
                _word_definition_ids=lambda: {10, 11, 12}, symbol_seat=lambda i: i - 10,
                definitions=definitions, basic_percepts=NS(is_value=lambda p: p == 3),
                interpret=NS(word_for_form={'oak': 10, 'elm': 11}.get))
-    return NS(_concept_owner=lambda: owner, motor_network=NS(
-        rows=5, selection=torch.nn.Parameter(torch.zeros(5, 2))), inputSpace=NS())
+    return NS(_concept_owner=lambda: owner, outputSpace=NS(motor_network=NS(
+        rows=5, selection=torch.nn.Parameter(torch.zeros(5, 2)))), inputSpace=NS())
 
 
 def test_credit_is_local_and_context_transfers_to_a_new_pair():
@@ -28,12 +28,12 @@ def test_credit_is_local_and_context_transfers_to_a_new_pair():
     model.inputSpace.data = NS(what=lambda text: NS(available=True, what=text))
     model._sentence_answer_questions = ('oak', '')
     path.loss(model).sum().backward()
-    grad = model.motor_network.selection.grad
+    grad = model.outputSpace.motor_network.selection.grad
     assert grad[2, 1] < 0 and grad[0, 0] > 0
     assert not grad[[1, 3, 4]].any()
     # The context raises a new co-present name, even without a question.
     with torch.no_grad():
-        model.motor_network.selection.sub_(grad * 1e-6)
+        model.outputSpace.motor_network.selection.sub_(grad * 1e-6)
     del model.inputSpace.data
     cues = torch.tensor([[12, 11], [11, -1]])
     other = opening(model, cues, cues >= 0)
@@ -43,7 +43,7 @@ def test_credit_is_local_and_context_transfers_to_a_new_pair():
 def test_unread_word_has_no_motor_shortcut_and_only_its_own_stroke_spends_it():
     model = setup_reader()
     with torch.no_grad():
-        model.motor_network.selection[0, 0] = .002
+        model.outputSpace.motor_network.selection[0, 0] = .002
     cues = torch.tensor([[10], [-1]])
     model.inputSpace._scene_value_reading = torch.tensor([[-1], [3]]), None
     path = opening(model, cues, cues >= 0)
@@ -66,7 +66,7 @@ def test_unsupported_target_does_not_teach_silence():
     cues = torch.tensor([[10], [11]])
     path = opening(model, cues, cues >= 0)
     path.loss(model).sum().backward()
-    assert not model.motor_network.selection.grad.any()
+    assert not model.outputSpace.motor_network.selection.grad.any()
 
 
 def test_blind_stroke_gets_no_reward_for_replacing_noise(monkeypatch):

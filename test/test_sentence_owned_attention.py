@@ -23,7 +23,7 @@ def prepared_model(monkeypatch, *, sentence):
         _staged_concepts_in=torch.tensor([list(b'red cat')]),
         _concept_owner=lambda: owner, _stm_reducer=lambda: chooser,
         _sentence_ends=sentence, attention_budget=32,
-        grammar_phases=SimpleNamespace(vector=True))
+        environment=SimpleNamespace(grammar_phases=SimpleNamespace(vector=True)))
     monkeypatch.setattr(ModelAttention, 'stage_percept_expectation', lambda *args: None)
     monkeypatch.setattr(ModelAttention, 'native_word_poles', lambda model, spans, forms, known:
                         torch.stack((known, torch.zeros_like(known)), -1).float())
@@ -57,7 +57,7 @@ def test_non_sentence_configuration_publishes_a_reading_of_no_look(monkeypatch):
 def test_a_grammar_with_no_vector_phase_does_not_offer_a_sentence_reading(monkeypatch):
     import ModelAttention
     model = prepared_model(monkeypatch, sentence=True)
-    model.grammar_phases.vector = False
+    model.environment.grammar_phases.vector = False
     ModelAttention.stage_input(model)
     assert model._attention_open is None
     assert model._attention_words is None

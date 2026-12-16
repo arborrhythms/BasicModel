@@ -525,7 +525,7 @@ def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradie
     try:
         owner = model._concept_owner()
         V = int(owner.nVectors)
-        mnet = model.motor_network
+        mnet = model.outputSpace.motor_network
         mnet.zero_grad()
         sym = torch.zeros(1, V, 2)
         sym[0, 0, 0] = 0.9

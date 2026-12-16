@@ -303,7 +303,7 @@ def calibrate_model_batch_size(
     if getattr(model, "_preflight_active", False):
         return max(1, int(getattr(model, "_resolved_batch_size", 1)))
 
-    data = getattr(model, "data", None)
+    data = model.environment.data
     if data is None and getattr(model, "inputSpace", None) is not None:
         data = getattr(model.inputSpace, "data", None)
     split_inputs = getattr(data, f"{split}_input", None) if data is not None else None
@@ -313,12 +313,12 @@ def calibrate_model_batch_size(
         return fallback
 
     saved_preflight = bool(getattr(model, "_preflight_active", False))
-    saved_train_seen = int(getattr(model, "_train_batches_seen", 0) or 0)
-    saved_epoch_seen = int(getattr(model, "_epoch_batches_seen", 0) or 0)
-    saved_ckpt_bs = getattr(model, "_checkpoint_batch_size", None)
-    saved_resume_cur = copy.deepcopy(getattr(model, "_resume_corpus_cursor", None))
-    saved_ckpt_cur = copy.deepcopy(getattr(model, "_checkpoint_corpus_cursor", None))
-    saved_word_serial = int(getattr(model, "_word_observation_serial", 0) or 0)
+    saved_train_seen = int(model.environment.train_batches_seen or 0)
+    saved_epoch_seen = int(model.environment.epoch_batches_seen or 0)
+    saved_ckpt_bs = model.environment.checkpoint_batch_size
+    saved_resume_cur = copy.deepcopy(model.environment.resume_corpus_cursor)
+    saved_ckpt_cur = copy.deepcopy(model.environment.checkpoint_corpus_cursor)
+    saved_word_serial = int(model.environment.word_observation_serial or 0)
     ss = getattr(model, "symbolSpace", None)
     freeze_targets = list(dict.fromkeys([
         s for s in (

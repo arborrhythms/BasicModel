@@ -192,7 +192,7 @@ def test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer(tmp_path
         # features' projection are the walk's; the rest are the compose lesson's.
         walk = {id(p) for p in model.languageSpace.generate_parameters()}
         assert walk and walk == {id(p) for p in groups['generate_lesson']}
-        dispatch = {id(p) for p in model.attention_network.parameters()} - {id(p) for p in model.look_network.parameters()}
+        dispatch = {id(p) for p in model.attention_network.parameters()} - {id(p) for p in model.inputSpace.look_network.parameters()}
         assert owned == ({id(p) for p in layer.chooser.parameters()} - walk) | dispatch
         compose = next(o for o in optimizer.optimizers if getattr(o, 'objective_owner', None) == 'compose_lesson')
         attention = next(o for o in optimizer.optimizers if getattr(o, 'objective_owner', None) == 'attention')

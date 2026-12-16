@@ -108,7 +108,7 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)
         asked, scored = [], []
-        original, activity = model.look_network.look, SentenceAttends.word_activity
+        original, activity = model.inputSpace.look_network.look, SentenceAttends.word_activity
         def requested(encoded, rows=None):
             request = original(encoded, rows)
             request.retain_grad()
@@ -120,7 +120,7 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
                 words.retain_grad()
             scored.append(words)
             return words
-        monkeypatch.setattr(model.look_network, 'look', requested)
+        monkeypatch.setattr(model.inputSpace.look_network, 'look', requested)
         monkeypatch.setattr(SentenceAttends, 'word_activity', word_activity)
         optimizer = model.getOptimizer(lr=.01)
         reached = []
@@ -164,11 +164,11 @@ def test_two_observed_fixations_train_the_shared_request(tmp_path, monkeypatch, 
                 recorded.append(len(credit.terms))
 
         monkeypatch.setattr(OccurrenceCredit, 'register', capture)
-        before = model.look_network.ask.weight.detach().clone()
+        before = model.inputSpace.look_network.ask.weight.detach().clone()
         optimizer = model.getOptimizer(lr=.01)
         read(model, 'This is', training=True, optimizer=optimizer)
         assert recorded == [2]
-        assert not torch.equal(model.look_network.ask.weight.detach(), before)
+        assert not torch.equal(model.inputSpace.look_network.ask.weight.detach(), before)
     finally:
         model.End()
 

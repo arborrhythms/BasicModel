@@ -307,7 +307,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     """Read the requested field at the current field ``field`` and score the
     still eligible occurrences on it; with them, the look's activity over
     the occurrences and each row's value under its map."""
-    rows = model.look_network.rows
+    rows = model.inputSpace.look_network.rows
     has_tail = len(request) > rows
     options = {} if previous is None else dict(previous=previous)
     if field_caps is not None:
@@ -395,7 +395,7 @@ def request_occurrences(model, bank, request, own, eligible, field=None, *, inte
     2]`` as a look's is."""
     from LookNetwork import spatial_match
     from Salience import salience
-    rows = model.look_network.rows
+    rows = model.inputSpace.look_network.rows
     sal = salience(model._concept_owner(), bank, request[:rows], field=field, intension=intension, activity=own)
     share = sal.events
     activity = bounded(share, own)
@@ -2284,7 +2284,7 @@ class Attends:
             live = live & ~state.delimiters
         from Articulation import opening
         self.articulation = (opening(model, concepts, live) if has_act and getattr(model, "answers_text", False)
-                             and getattr(model, 'motor_network', None) is not None else None)
+                             and model.outputSpace.motor_network is not None else None)
         word_slots = torch.arange(W, device=own.device)[None]
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
         if raw_stream_plan is not None:
@@ -2305,8 +2305,8 @@ class Attends:
             occ_word_scope=occ_word_scope,
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
-            read=model.look_network, attention_network=getattr(model, 'attention_network', None),
-            motor_network=getattr(model, 'motor_network', None),
+            read=model.inputSpace.look_network, attention_network=getattr(model, 'attention_network', None),
+            motor_network=model.outputSpace.motor_network,
             motor_text_grid=motor_text_grid,
             held=held, ladders=ladders,
             has_remember=has_remember,
@@ -2897,7 +2897,7 @@ class Attends:
         asked = None
         if request is not None:
             from Salience import concepts_asked
-            asked = concepts_asked(owner, request[:model.look_network.rows].detach(), previous).transpose(0, 1)
+            asked = concepts_asked(owner, request[:model.inputSpace.look_network.rows].detach(), previous).transpose(0, 1)
         if graph is None:
             return prime(model, owner, observed, before, rows, asked=asked)
         return prime(model, owner, observed, before, rows, asked=asked, graph=graph)

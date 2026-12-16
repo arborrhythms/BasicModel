@@ -13,7 +13,7 @@ def recorded(model, monkeypatch):
     each ``look`` was handed and returned."""
     from SentenceAttends import Attends
     rounds, looks = [], []
-    choose, attention, reader = Attends._choose_round, model.attention_network, model.look_network
+    choose, attention, reader = Attends._choose_round, model.attention_network, model.inputSpace.look_network
     forward, look = attention.forward, reader.look
 
     def chosen(self, state, rounds_, inputs, held_stack, *slots, **kwargs):
@@ -48,7 +48,7 @@ def test_a_the_round_reads_the_stack_the_last_round_left(tmp_path, monkeypatch):
     from reading_fixtures import take_no_rule
     model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
     try:
-        reader, shared = model.look_network, model.shared_encoding
+        reader, shared = model.inputSpace.look_network, model.shared_encoding
         stm = model.conceptualSpace.stm
         assert shared.stack == (stm.capacity, stm.concept_dim)
         # Each node of the tree goes through ``stm_node``; the nodes and the
@@ -119,7 +119,7 @@ def test_c_at_its_start_the_request_is_the_same_whatever_the_stack_holds(tmp_pat
     # (item 1.2, on by default) the untaught chooser takes no look.
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
-        reader = model.look_network
+        reader = model.inputSpace.look_network
         rounds, looks = recorded(model, monkeypatch)
         for text in ('alpha delta beta', 'delta gamma beta alpha'):
             rounds.clear(), looks.clear()

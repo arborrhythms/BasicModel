@@ -331,7 +331,7 @@ def test_sentence_looks_narrow_detaches_reading_and_mps_compiled_finite():
     field = ConceptualField(torch.tensor([0]), values * 1.1, spans, spans, None)
     own = torch.tensor([[1., 1., 1., 0.]])
     reading = (field, observed, (None, torch.tensor([0])))
-    model = SimpleNamespace(look_network=SimpleNamespace(rows=1))
+    model = SimpleNamespace(inputSpace=SimpleNamespace(look_network=SimpleNamespace(rows=1)))
     request = torch.zeros(2, 1, 1)
     concepts = torch.zeros(1, 2, dtype=torch.long)
     eligible = torch.ones_like(concepts, dtype=torch.bool)
@@ -1834,12 +1834,12 @@ def test_step6_resize_streams_and_runtime_calibration(tmp_path, monkeypatch):
         assert model.conceptualSpace.stm.strata.n_streams == 5 if hasattr(model.conceptualSpace.stm.strata, 'n_streams') else True
         assert int(model.cfg['architecture']['training']['batchSize']) == 5
         assert not model._preflight_active
-        assert int(getattr(model, '_train_batches_seen', 0)) == 0
+        assert int(model.environment.train_batches_seen) == 0
         for p, orig in zip(model.parameters(), param_snap, strict=True):
             assert torch.equal(p.detach(), orig)
 
         # Now run a real training brick at the calibrated B=5.
         model.runEpoch(optimizer=optimizer, batchSize=bs, split='train', max_batches=1)
-        assert int(model._train_batches_seen) == 1
+        assert int(model.environment.train_batches_seen) == 1
     finally:
         model.End()

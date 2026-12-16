@@ -45,8 +45,8 @@ def present(model, *, split, optimizer=None, batch_size=8, after_batch=None):
             texts = [inputs[index] for index in rows]
             x = model.inputSpace.prepInput(texts)
             y = model.outputSpace.prepOutput([outputs[index] for index in rows])
-            if model.teacher is not None:
-                model.teacher.stage_batch_sources(split, rows)
+            if model.environment.teacher is not None:
+                model.environment.teacher.stage_batch_sources(split, rows)
             ends = [end] * len(rows)
             model._thought_document_ends = tuple(ends)
             result, _ = model.runBatch(train=training, batchNum=total,

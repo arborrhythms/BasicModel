@@ -16,7 +16,7 @@ def test_plain_sentence_resume(tmp_path, monkeypatch, width):
 
     def create():
         model = student()
-        model.teacher = None
+        model.environment.teacher = None
         model.sentences_per_brick = width
         _install_space_cut(monkeypatch, model)
         data = model.inputSpace.data
@@ -67,7 +67,7 @@ def test_legacy_tick_count_cannot_reconstruct_stream_bricks(monkeypatch):
         monkeypatch.setattr(data, 'data_loader', lambda *a, **kw: SimpleNamespace(
             dataset=SentenceStreamDataset(data.train_input, 1)))
         model.sentences_per_brick = 2
-        model._resume_batches_to_skip = 1
+        model.environment.resume_batches_to_skip = 1
         with pytest.raises(ValueError, match='without lane positions'):
             model.runEpoch(optimizer=object(), batchSize=1, max_batches=1)
     finally:

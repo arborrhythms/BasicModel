@@ -51,7 +51,7 @@ def build_model(tmp_path, *, active_vectors=None, word_capacity=32,
     Language.TheGrammar._configured = False
     model, _ = BaseModel.from_config(str(config), data=TheData)
     model.set_sigma(0)
-    model.checkpoint_every_batches = 0
+    model.environment.checkpoint_every_batches = 0
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model.reconstruction_placement = "eager"

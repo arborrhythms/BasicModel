@@ -27,7 +27,7 @@ def _serial_read(tmp_path, clock=0, offset=0):
     model = _make_model(str(config))
     model.when_time.fill_(clock)
     model._tensor_peer_while_eager = True
-    model.checkpoint_every_batches = 0
+    model.environment.checkpoint_every_batches = 0
     store = model.symbolSpace.ltm_store
     initial_rows, initial_clock = len(store), int(store.names_issued)
     omission_rows, forecast_rows = [], []

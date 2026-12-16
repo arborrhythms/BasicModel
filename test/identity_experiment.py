@@ -157,7 +157,7 @@ def make_model(folder, patch):
     if derived.meaning_pairs!=64:
         raise RuntimeError(f'identity measurement needs 64 meaning pairs, got {derived.meaning_pairs}')
     model._tensor_peer_while_eager = True
-    model.checkpoint_every_batches = 0
+    model.environment.checkpoint_every_batches = 0
     model.inputSpace.data.has_supervised_outputs = False
     # A read-only audit retains the first unresolved sym cue encountered by
     # native retrieval. It supplies no addresses or scores to the model.

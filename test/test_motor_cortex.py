@@ -59,7 +59,7 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
     try:
         nominate(model, ("alpha", "beta"))
         owner = model._concept_owner()
-        mnet = model.motor_network
+        mnet = model.outputSpace.motor_network
         assert isinstance(mnet, MotorNetwork)
         # Non-zero tail scale so tail gradients flow cleanly into pool_tail.
         with torch.no_grad():
@@ -142,7 +142,7 @@ def test_motor_network_owned_by_output_and_checkpoint_compatible(tmp_path, monke
             for key in ("expectation", "attention", "reconstruction")
             for p in owners[key]
         }
-        for p in model.motor_network.parameters():
+        for p in model.outputSpace.motor_network.parameters():
             if p.requires_grad:
                 assert id(p) in opt_ids
                 assert id(p) in output_ids
@@ -206,7 +206,7 @@ def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_st
         monkeypatch.setattr(chooser, "choose_look", scripted_choice)
         monkeypatch.setattr(Attends, "_act", act_with_omitted_detail)
 
-        assert isinstance(model.motor_network, MotorNetwork)
+        assert isinstance(model.outputSpace.motor_network, MotorNetwork)
         reading = model.understand(model.inputSpace.prepInput(["alpha"]))
         assert len(injected) == 2
         assert isinstance(reading.motor_cortex, MotorCortex)
@@ -244,7 +244,7 @@ def test_motor_stroke_and_paint_canvas_fullgraph_compile(tmp_path, monkeypatch):
     try:
         nominate(model, ("alpha", "beta"))
         owner = model._concept_owner()
-        mnet = model.motor_network
+        mnet = model.outputSpace.motor_network
         V = int(owner.nVectors)
         B = 2
         cog = CognitiveState.from_open(torch.rand(B, V, 2), bind_slots=4)
@@ -286,7 +286,7 @@ def test_motor_layers_read_cognition_once_per_stage(tmp_path, monkeypatch, depth
     model = _tiny_canonical_model(tmp_path, monkeypatch, architecture_overrides={
         "motorLayers": depth, "ramsifiedOrders": depth == 1})
     try:
-        motor = model.motor_network
+        motor = model.outputSpace.motor_network
         assert TheXMLConfig.get("architecture.ramsifiedOrders") is (depth == 1)
         assert len(motor.stages) == depth
         assert all(isinstance(stage, SigmaPi4Layer) for stage in motor.stages)

@@ -480,7 +480,7 @@ def test_answer_adapter_reads_live_reference_plan_and_credits_fired_weights_and_
     observation=dict(meanings=[conclusion],clauses=[None],record=record)
     object.__setattr__(model,'inputSpace',SimpleNamespace(data=SimpleNamespace(what=lambda _:None)))
     model._sentence_answer_questions=(None,)
-    model.teacher=SimpleNamespace(errors=Error())
+    model.environment.teacher=SimpleNamespace(errors=Error())
     model.answer_probe=torch.nn.Linear(D,1,bias=False)
     with torch.no_grad():model.answer_probe.weight.fill_(1/D)
     def read(state,sentence,active,view,registry):

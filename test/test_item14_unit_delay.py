@@ -524,7 +524,7 @@ def _looks_recorded(monkeypatch, model):
         request = args[1]
         # A round that takes a rule makes no look: no row is in it.
         paths[-1]['looked'].append(bool(rows.any()))
-        paths[-1]['asked'].append(concepts_asked(owner_, request[:model_.look_network.rows].detach()).transpose(0, 1))
+        paths[-1]['asked'].append(concepts_asked(owner_, request[:model_.inputSpace.look_network.rows].detach()).transpose(0, 1))
         return interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
                          words, rows, index, *args, **kwargs)
     monkeypatch.setattr(SentenceAttends.Attends, 'run', recorded_run)

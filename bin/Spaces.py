@@ -6146,7 +6146,7 @@ class SubSpace(nn.Module):
         # (so tests can mock TheData via a different source).
         # SubSpaces instantiated standalone in tests get the global-backed
         # Normalizer by default — no None-dispatch required.
-        from Models import Normalizer as _Normalizer
+        from Environment import Normalizer as _Normalizer
         self.normalizer = _Normalizer(TheData)
         self.inputShape = inputShape    # [nActive, nDim]
         self.outputShape = outputShape  # [nActive, nDim]
@@ -9302,6 +9302,8 @@ class InputSpace(Space):
         self.neg_samples = neg_samples
         self.embedding_path = embedding_path
         super().__init__(inputShape, spaceShape, outputShape)
+        # ``look``'s network, installed once the concepts it addresses exist.
+        self.look_network = None
         # InputSpace operates on raw [B, N, D] tensors directly (no forwardBegin/End).
         # Override any flatten-derived nInputDim/nOutputDim to skip reshape.
         self.nInputDim = -1
@@ -15100,7 +15102,8 @@ class ConceptualSpace(Space):
         budget limits subsequent folds, not whether perception has a field.
         """
         from GrammarPhases import FIELD, SUBSTRATE
-        phases = getattr(getattr(self, '_model', None), 'grammar_phases', None)
+        environment = getattr(getattr(self, '_model', None), 'environment', None)
+        phases = None if environment is None else environment.grammar_phases
         declared = bool(phases is not None and phases.operators & FIELD
                         and not phases.operators & SUBSTRATE)
         return ((declared or int(getattr(self, "_symbolic_order", 0) or 0) > 0)
@@ -17867,7 +17870,7 @@ class ConceptualSpace(Space):
         both = field.amin(-1)
         residual = both.amax(-1) if both.shape[-1] else both.new_zeros(both.shape[:2])
         ready = torch.zeros(store.nOutput, field.shape[1], dtype=torch.bool, device='cpu')
-        step = int(getattr(getattr(self, '_model', None), '_training_step_count', 0))
+        step = 0 if getattr(self, '_model', None) is None else self._model.environment.training_step_count
         # One observation per definition per completed optimizer step. Batch
         # subjects contribute to the same worst unresolved local reading.
         # Reduce every stream together. A spare seat absorbs padding.
@@ -17982,7 +17985,7 @@ class ConceptualSpace(Space):
         and the Reset that follows it name the same reading). A space with
         no model reads at serial zero."""
         model = getattr(self, '_model', None)
-        return (int(getattr(model, '_word_observation_serial', 0)), int(stream))
+        return (int(model.environment.word_observation_serial), int(stream))
 
     def prebuild_operator_concepts(self, names):
         return self._prebuild_declared(names, _concept_alloc_of(self).operator_concepts, 'operator', order=2)
@@ -22212,6 +22215,8 @@ class OutputSpace(Space):
         # Vector regression uses a linear map and learned intercept.
         # Named concept evidence already has the target's [0,1] range.
         super().__init__(inputShape, spaceShape, outputShape)
+        # ``act``'s network, installed once the concepts it addresses exist.
+        self.motor_network = None
         self.data = TheData if data is None else data
         self._vocabulary = getattr(self, '_vocabulary', None)
         self.text_mode = isinstance(self._vocabulary, Embedding)

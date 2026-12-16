@@ -192,7 +192,7 @@ def test_6_attentions_percepts_are_read_the_next_round_and_by_look_and_act_in_th
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
                                   ltm_capacity=32)
     try:
-        attention, reader = model.attention_network, model.look_network
+        attention, reader = model.attention_network, model.inputSpace.look_network
         with torch.no_grad():
             attention.write.weight.normal_()
             # Exercise the look path even if the untrained menu would spend
@@ -640,11 +640,11 @@ def test_one_optimizer_group_steps_the_shared_encoding_and_every_loss_moves_it(t
                         if any(p is parameter for group in inner.param_groups for p in group['params'])]
             assert len(stepping) == 1 and stepping[0].objective_owner == 'attention'
         assert {id(p) for p in model.attention_network.parameters()} <= held['compose_lesson']
-        assert {id(p) for p in model.motor_network.parameters()} <= held['output']
-        assert {id(p) for p in model.look_network.parameters()} <= held['attention']
+        assert {id(p) for p in model.outputSpace.motor_network.parameters()} <= held['output']
+        assert {id(p) for p in model.inputSpace.look_network.parameters()} <= held['attention']
         # A loss through each network reaches the embedding, as the
         # backward takes it (every objective's gradient on every parameter).
-        attention, look, act, encoding = (model.attention_network, model.look_network, model.motor_network,
+        attention, look, act, encoding = (model.attention_network, model.inputSpace.look_network, model.outputSpace.motor_network,
                                           model.shared_encoding)
         assert look.shared_gradient and act.shared_gradient
         with torch.no_grad():
@@ -800,7 +800,7 @@ def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_net
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
                                   ltm_capacity=32)
     try:
-        reader = model.look_network
+        reader = model.inputSpace.look_network
         assert isinstance(reader, LookNetwork) and not hasattr(model, 'request_read')
         with torch.no_grad():
             for parameter in reader.parameters():
@@ -829,7 +829,7 @@ def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_net
         messages = []
         monkeypatch.setattr(Models, 'TheMessage', lambda message, *args, **kwargs: messages.append(str(message)))
         assert load_weights(model, str(checkpoint), strict=True, require_match=True)
-        assert model.look_network is reader
+        assert model.inputSpace.look_network is reader
         for name, value in reader.state_dict().items():
             assert torch.equal(value, kept[name]), name
         assert any(f'Moved {len(present)} request_read.* checkpoint keys to look_network.*' in message

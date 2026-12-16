@@ -338,7 +338,7 @@ def train_brick(config, output, *, complete_prefix=False):
             cursor,workload=populated_cursor(dataset)
             stage=workload['stage'];lo=0;hi=workload['end']
             model.begin_presentation()
-            model._resume_corpus_cursor=cursor
+            model.environment.resume_corpus_cursor=cursor
             report['workload']=dict(workload,cursor=cursor,
                 description='first native stage with 28 nonempty document windows; admission only before this stage')
         answers=(TheData.text_answers or {}).get('train',())
@@ -360,7 +360,7 @@ def train_brick(config, output, *, complete_prefix=False):
             began=time.monotonic()
             source=kwargs.get('source_rows')
             save('attempted-brick.json',dict(brick=len(observations),source_rows=source,
-                cursor=getattr(model,'_checkpoint_corpus_cursor',None),
+                cursor=model.environment.checkpoint_corpus_cursor,
                 elapsed_seconds=began-started))
             result=native(*args,**kwargs)
             valid=model.inputSpace._word_active_mask
@@ -389,7 +389,7 @@ def train_brick(config, output, *, complete_prefix=False):
         if complete_prefix:
             checkpoint=output/'continuation.ckpt';model.save_weights(str(checkpoint))
             checkpoint_record=dict(path=str(checkpoint),sha256=file_digest(checkpoint),
-                cursor=getattr(model,'_checkpoint_corpus_cursor',None))
+                cursor=model.environment.checkpoint_corpus_cursor)
         report.update(status='complete',bricks=len(observations),observations=observations,
             optimizer_bytes_after=materialize_optimizer(optimizer),
             percept_optimizer_bytes_after=optimizer_parameter_bytes(optimizer,model.percept_expectation.parameters()),
