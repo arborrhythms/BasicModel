@@ -134,3 +134,24 @@ def test_a_failed_stream_is_not_committed_and_the_parameters_do_not_move(monkeyp
         assert model.environment.packet.reads == 1
     finally:
         model.End()
+
+
+def test_a_full_relation_table_flags_its_overflow_at_the_break():
+    """Growth past the constructed capacity is held in the table's device
+    flag inside a brick, leaves the brick unsound, and raises at its break."""
+    from Memory import Relations
+    rel = Relations(capacity=3)
+    first, second = rel.add(10, 20, truth_plus=1.), rel.add(20, 30, truth_plus=1.)
+    assert (first, second) == (1, 2) and not bool(rel.overflow)
+    packet = BreakPacket()
+    with pytest.raises(OverflowError, match='LTM1 capacity exhausted'):
+        with packet.brick(2, 'cpu'):
+            assert rel.add(30, 40, truth_plus=1.) is None
+            assert bool(rel.overflow)
+            assert packet.sound().tolist() == [False, False]
+            assert len(rel) == 2 and rel.find(30, 40) is None
+    assert packet.reads == 1
+    with pytest.raises(OverflowError, match='LTM1 capacity exhausted'):
+        rel.add(30, 40, truth_plus=1.)
+    rel.remove(20, 30)
+    assert rel.add(30, 40, truth_plus=1.) == 2

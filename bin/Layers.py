@@ -12301,7 +12301,6 @@ class ConceptAllocator:
                  for whole, records in self.layer()._constituents.items()
                  for role, ref in records
                  if role == 'part' and isinstance(ref, tuple) and ref[0] == 'sym'}
-        self.parts._index()
         for (part, whole), row in self.parts._pairs.items():
             key = (whole[1], part[1])
             if (part[0] == whole[0] == SYMBOL and key not in edges
