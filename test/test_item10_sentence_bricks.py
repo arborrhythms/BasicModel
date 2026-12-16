@@ -808,14 +808,9 @@ def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path)
 
 
 def _loop_reads(hr):
-    """Include opening, all compose branches and rollover through final receipt publication."""
-    import inspect
-    from SentenceAttends import Attends
-    lines, start = inspect.getsourcelines(Attends._run_compose_loop_body)
-    close = start + next(i for i, line in enumerate(lines) if 'executor = getattr(self.model,' in line)
+    """Cover window setup, all rounds, rollover and automatic root execution."""
     return {key: count for key, count in hr.reads.items()
-            if key[1].startswith('StreamBrick.py:') or
-            (key[1].startswith('SentenceAttends.py:') and int(key[1].split(':')[1]) < close)}
+            if key[1].startswith(('StreamBrick.py:', 'SentenceAttends.py:', 'RootExecution.py:'))}
 
 
 def test_stream_brick_rollover_emits_zero_sentence_attends_host_reads(monkeypatch, tmp_path):

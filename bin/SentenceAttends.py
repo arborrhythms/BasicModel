@@ -2190,24 +2190,19 @@ class Attends:
         # uncompiled in the loop, and each node over it).
         stm, lang, feedback = grammar[2]
         executor = getattr(self.model, 'root_executor', None)
-        automatic = False
-        if stm is not None and executor is None and not capturing:
-            # Recalled and verbal roots share one bank. At an eager close
-            # there is no explicit tick budget, so allow the full height.
-            automatic = bool(((stm[STMChunks.DEPTH] > 1) & self.present).any())
-            if automatic:
-                from RootExecution import RootExecutor
-                executor = RootExecutor.from_language(self.model.languageSpace)
         if stm is not None and executor is not None:
             selected = (STMChunks.vine(stm) >= 0) & self.present[:, None]
             reply = executor(self._look_inputs.state, stm, selected=selected,
-                ticks=stm[STMChunks.ROWS].shape[1] if automatic else self.model.root_ticks,
-                concurrent=automatic or self.model.concurrent_roots, settle=automatic)
+                ticks=self.model.root_ticks, concurrent=self.model.concurrent_roots)
             self._look_inputs = self._look_inputs.with_cognitive(reply.field)
             grammar = (*grammar[:2], (reply.tree, lang, feedback), *grammar[3:])
         elif stm is not None and not capturing:
-            from TreeEvaluation import compiled
-            grammar = (*grammar[:2], (compiled(self.model.languageSpace, stm), lang, feedback), *grammar[3:])
+            from RootExecution import RootExecutor
+            language = self.model.languageSpace
+            field, tree = RootExecutor.from_language(language).automatic(
+                language, self._look_inputs.state, stm, self.present)
+            self._look_inputs = self._look_inputs.with_cognitive(field)
+            grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         close_state(grammar)
         if prediction is not None:
             from ConceptSpread import write_look

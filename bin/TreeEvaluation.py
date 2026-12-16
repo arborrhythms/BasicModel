@@ -92,7 +92,7 @@ def kernels(language):
     return list(_cached_kernels_state(language)[1])
 
 
-def evaluate(language, tree, *, leaves=None):
+def evaluate(language, tree, *, leaves=None, eligible=None):
     """``[B, C, D]``: every node's value computed from the leaves up, and
     ``[B, C]`` where a node was computed (a rule's node whose operator has a
     kernel). ``leaves`` ``[B, C, D]`` gives the leaves' values in place of
@@ -109,6 +109,8 @@ def evaluate(language, tree, *, leaves=None):
     if not table:
         return value, torch.zeros_like(held)
     computable = held & (left >= 0) & (operator[..., None] == concepts).any(-1)
+    if eligible is not None:
+        computable = computable & eligible
     # A leaf, and a node no kernel computes, is known as it stands.
     known = held & ~computable
     out = value
@@ -116,27 +118,39 @@ def evaluate(language, tree, *, leaves=None):
     if not free(value):
         # A mask keeps even an idle lane's adapter activations live for
         # backward. Save the bank once per block and replay only pure kernels.
+        siblings = eligible is not None and held.shape[1] <= 8
         def advance(out, known, computed, steps):
             for _ in range(steps):
                 left_known = known.gather(1, left.clamp_min(0)) | (left < 0)
                 right_known = known.gather(1, right.clamp_min(0)) | (right < 0)
                 ready = computable & ~known & left_known & right_known
-                # One ready node per stream. C seats bound the number of
-                # advances, even with shared children. Cycles stay unresolved.
-                slot = ready.long().argmax(1, keepdim=True)
-                valid = ready.gather(1, slot)
+                # On small trees run all siblings in one tick, preserving
+                # the tick executor's gradient reduction for shared children.
+                # Larger banks bound adapter memory to one node per stream.
+                if siblings:
+                    slot = torch.arange(held.shape[1], device=held.device)[None].expand_as(held)
+                    valid = ready
+                else:
+                    slot = ready.long().argmax(1, keepdim=True)
+                    valid = ready.gather(1, slot)
                 op = operator.gather(1, slot)
                 lhs, rhs = left.gather(1, slot), right.gather(1, slot)
                 def read(index):
                     return out.gather(1, index.clamp_min(0)[..., None].expand(-1, -1, out.shape[-1]))
-                result, first, second = read(slot), read(lhs), read(rhs)
+                if siblings:
+                    result = out
+                    batch = torch.arange(len(held), device=held.device)[:, None]
+                    first, second = out[batch, lhs.clamp_min(0)], out[batch, rhs.clamp_min(0)]
+                else:
+                    result, first, second = read(slot), read(lhs), read(rhs)
                 taken = computed.gather(1, slot)
                 for concept, arity, adapter, _ in table:
                     match = valid & (op == concept) & ((rhs >= 0) if arity == 2 else (rhs < 0))
                     args = [torch.where(match[..., None], x, .5) for x in (first, second)[:arity]]
                     result = torch.where(match[..., None], adapter(*args).to(out), result)
                     taken = taken | match
-                out = out.scatter(1, slot[..., None].expand_as(result), result)
+                out = (result if siblings else
+                       out.scatter(1, slot[..., None].expand_as(result), result))
                 computed = computed.scatter(1, slot, taken)
                 known = known.scatter(1, slot, known.gather(1, slot) | valid)
             return out, known, computed

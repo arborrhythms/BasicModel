@@ -314,3 +314,34 @@ def test_mixed_bank_exact_ticks_and_backward():
     assert broken[0].costs[2, 0] == execute.illegal_cost
     assert broken[0].ready[2, 1]
     assert_same(run(compiled, True), broken)
+
+
+def test_automatic_close_matches_tick_execution_without_host_dispatch():
+    from HostReads import HostReads, accelerator_rules
+    from TreeEvaluation import compiled
+    adapter = surface()
+    language = SimpleNamespace(
+        language_layer=SimpleNamespace(operation_layer=SimpleNamespace(
+            pair_rewrites=(False,), bind_rules=(False,), ops=(adapter,), unary_ops=())),
+        parts_of_speech=SimpleNamespace(_operation_symbols=torch.tensor([101])),
+        _parse_binary_operators=torch.tensor([0]), _parse_unary_operators=torch.empty(0, dtype=torch.long),
+        _compose_binary_rules=(SimpleNamespace(method_name='surface'),), _compose_unary_rules=())
+    executor = RootExecutor.from_language(language)
+    tree = roots()
+    tree[C.ACTIVATIONS].fill_(.6)
+    tree[C.ROWS][:, 3:7] = 2
+    field = CognitiveState.from_open(torch.zeros(3, 12, 2))
+    for present in (torch.tensor([True, False, False]), torch.tensor([False, False, True])):
+        if present[0]:
+            expected = executor(field, tree, (C.vine(tree) >= 0) & present[:, None],
+                                ticks=8, concurrent=True, settle=True)
+            ref_field, ref_tree = expected.field, expected.tree
+        else:
+            ref_field, ref_tree = field, compiled(language, tree)
+        with accelerator_rules(), HostReads() as census:
+            out, updated = executor.automatic(language, field, tree, present)
+        census.assert_boundary()
+        assert_same(out, ref_field)
+        assert_same(updated, ref_tree)
+        assert_same(torch.autograd.grad(updated[C.BUFFER].sum(), tree[C.BUFFER]),
+                    torch.autograd.grad(ref_tree[C.BUFFER].sum(), tree[C.BUFFER]))
