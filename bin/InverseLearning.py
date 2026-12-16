@@ -678,12 +678,12 @@ class InverseConceptualOrderTrainer:
             if sigma.four_routes is not None:
                 sigma.four_routes.clamp_min_(0.0)
                 w = sigma.four_routes.view(sigma.nOutput, sigma.K, 2, 2)
-                row_norm = w.square().sum(dim=(1, 2, 3)).sqrt()
+                lane_norm = w.square().sum(dim=(1, 2)).sqrt()
                 if cap is not None:
-                    scale = torch.where(row_norm > cap, float(cap) / row_norm.clamp_min(1e-8), 1.0)
-                    w.mul_(scale[:, None, None, None])
-                    row_norm = w.square().sum(dim=(1, 2, 3)).sqrt()
-                cur_max = float(row_norm.max()) if row_norm.numel() else 0.0
+                    scale = torch.where(lane_norm > cap, float(cap) / lane_norm.clamp_min(1e-8), 1.0)
+                    w.mul_(scale[:, None, None, :])
+                    lane_norm = w.square().sum(dim=(1, 2)).sqrt()
+                cur_max = float(lane_norm.max()) if lane_norm.numel() else 0.0
                 max_norm = max(max_norm, cur_max)
             else:
                 sigma.value.clamp_min_(0.0)
