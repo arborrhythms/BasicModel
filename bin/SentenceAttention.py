@@ -206,8 +206,9 @@ class SentenceField:
         order = torch.where(turns >= 0, turns, torch.iinfo(turns.dtype).max).argsort(1)
         return torch.where(turns.gather(1, order) >= 0, self.positions[order], -1)
 
-    def source_order(self, row):
-        return self.source_positions(row).tolist()
+    def source_orders(self):
+        """The interpreted source columns of every stream, by one read."""
+        return tuple([at for at in row if at >= 0] for row in self.source_columns().tolist())
 
     def full_admission(self):
         return self.support.new_zeros(self.scope.shape).scatter(1,

@@ -23523,7 +23523,7 @@ class BasicModel(BaseModel):
             if sentence_field is not None:
                 self.inputSpace._ar_grammar_leaf_mask = sentence_field.grammar_leaves(source_leaf_mask)
                 if not torch.compiler.is_compiling():
-                    self._sentence_read_order = tuple(sentence_field.source_order(b) for b in range(B))
+                    self._sentence_read_order = sentence_field.source_orders()
             elif looks is not None and not torch.compiler.is_compiling():
                 orders = looks.source_orders()
                 self._sentence_read_order = tuple(orders[b] for b in range(B))

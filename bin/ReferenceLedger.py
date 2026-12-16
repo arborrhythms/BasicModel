@@ -472,12 +472,15 @@ class ReferenceLedger(nn.Module):
         available = ~self.transient_used
         if requested is not None:
             available &= self.transient_ids == int(requested)
-        seats = available.nonzero().flatten()
-        if not len(seats):
+        if not len(available):
+            raise RuntimeError('identity transient id pool is empty')
+        # One packet: whether a seat is free, the first, and its identity.
+        first = available.long().argmax()
+        free, index, identity = torch.stack((available.any().long(), first, self.transient_ids[first])).tolist()
+        if not free:
             raise RuntimeError('identity transient id pool exhausted or requested id already in use')
-        index = int(seats[0])
         self.transient_used[index] = True
-        return int(self.transient_ids[index])
+        return identity
 
     def _release_id(self, entry):
         links = getattr(self, '_binding_roots', None)

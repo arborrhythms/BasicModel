@@ -201,6 +201,56 @@ def tree_types(state):
     return result
 
 
+@lru_cache(maxsize=32)
+def _sources(revision, device):
+    """Where each rule's result comes from, as columns over the contracts:
+    whether the left and the right operand supply its order, the change of
+    that order, its literal order (-1 none), the operand that supplies its
+    category (-1 none) and its literal category."""
+    rows = []
+    for contract in _contracts[:revision]:
+        out = contract.sentence[-1]
+        supplied = int(out[1]) - 1 if out in ('I1', 'I2') else -1
+        rows.append((contract.source in (0, -2), contract.source in (1, -2),
+                     0 if contract.source == -1 else contract.delta,
+                     contract.delta if contract.source == -1 else -1,
+                     supplied, 2 if out == 'REL' else 1))
+    return torch.tensor(rows, dtype=torch.long, device=device)
+
+
+@torch.compiler.assume_constant_result
+def sources(revision, device):
+    return _sources(revision, device)
+
+
+def _level(weights, bits):
+    """The exponent of the largest term of a sum of fewer than ``2**(bits-1)``
+    powers of ``2**bits``; minus infinity for an empty sum."""
+    return ((weights.log2() + .5) / bits).floor()
+
+
+def _longest(links, change, supplies, bits, limit):
+    """Every path of the forest, by squaring.
+
+    Returns ``[B, N, N]`` reachability over all ``links`` and, over the
+    links that supply an order, the greatest total ``change`` of a path as
+    the exponent of ``2**bits``. A sum of such powers is led by its largest,
+    so one ordinary product is one step of (max, +), and keeping just the
+    exponent afterwards keeps it exact.
+    """
+    B, N = links.shape[:2]
+    unit = torch.eye(N, device=links.device)
+    at = torch.where(links >= 0, links, N)
+    def edges(weight):
+        table = torch.zeros((B, N, N + 1), device=links.device)
+        return torch.maximum(table.scatter_reduce(2, at, weight, reduce='amax')[..., :N], unit)
+    paths = torch.cat((edges((links >= 0).float()),
+                       edges(torch.where(supplies, torch.exp2(bits * change.float())[..., None], 0.))))
+    for _ in range(max(0, N - 2).bit_length()):
+        paths = torch.exp2(bits * _level(paths @ paths, bits).clamp_max(limit))
+    return paths.chunk(2)
+
+
 @torch.compiler.nested_compile_region
 def _propagate(known, choices, left_at, right_at, width, steps):
     for _ in range(steps):
@@ -209,7 +259,58 @@ def _propagate(known, choices, left_at, right_at, width, steps):
     return known
 
 
-def _resolve_tree_types(state):
+def _by_level(known, choices, left_at, right_at, width):
+    """The reference: one read of the operands and the tables per level."""
+    N = known.shape[1]
+    # Acyclic paths contain at most N-1 edges. Cycles cannot start.
+    # Reuse a small compiled region instead of generating a different
+    # kernel for each node. Rounding up is exact at the fixed point.
+    if torch.compiler.is_compiling():
+        for _ in range((N + 6) // 8):
+            known = _propagate(known, choices, left_at, right_at, width, 8)
+        return known
+    return _propagate(known, choices, left_at, right_at, width, N - 1)
+
+
+def _by_path(choices, left_at, right_at, width, *, limit, bits, links, rules, constant):
+    """The same fixed point with work logarithmic in the number of nodes.
+
+    Each node's type is first proposed from the leaves that supply its order
+    and category, as if every application below it were legal. A proposal
+    stands when the rule's own table gives it from the operands' proposals,
+    here and at every node below, and no path returns to a node below it. By
+    induction from the leaves those are exactly the typed nodes, however the
+    proposals were made. Any other node is unknown.
+    """
+    # Half precision cannot hold the range of these weights. bf16 can,
+    # but leaves less room for the rounding of a sum.
+    with torch.autocast(device_type=rules.device.type, enabled=False):
+        supply = sources(len(_contracts), rules.device)[rules]
+        inner = constant < 0
+        supplies = (supply[..., :2] > 0) & inner[..., None]
+        reach, longest = _longest(links, supply[..., 2], supplies, bits, limit)
+        # A leaf carries its type, and a literal order is a leaf of its own.
+        literal = torch.where(inner, supply[..., 3], (constant - 1) % limit)
+        leaf = torch.where((literal >= 0) & (constant != 0), torch.exp2(bits * literal.float()), 0.)
+        order = _level((longest @ leaf[..., None])[..., 0], bits)
+        # Categories follow at most one operand each: jump along them.
+        category = torch.where(inner, supply[..., 5], torch.where(constant > limit, 2, 1))
+        own = torch.arange(rules.shape[1], device=rules.device)[None].expand_as(rules)
+        at = torch.where(inner & (supply[..., 4] == 0), left_at,
+                         torch.where(inner & (supply[..., 4] == 1), right_at, own))
+        for _ in range(max(0, rules.shape[1] - 2).bit_length()):
+            at = at.gather(1, at)
+        category = category.gather(1, at)
+        proposed = torch.where((order >= 0) & (order < limit),
+                               order.clamp(0, limit - 1).long() + 1 + limit * (category - 1), 0)
+        made = choices.gather(2, torch.add(proposed.gather(1, right_at), proposed.gather(1, left_at),
+                                           alpha=width)[..., None])[..., 0]
+        returns = ((reach.mT.gather(2, links.clamp_min(0)) > 0) & (links >= 0)).any(-1)
+        broken = (made != proposed) | (proposed == 0) | returns
+        return torch.where((reach @ broken.to(reach)[..., None])[..., 0] > 0, 0, proposed)
+
+
+def _resolve_tree_types(state, *, by_level=False):
     """Least fixed point of operator signatures over ordered children.
 
     Resolve leaves first. A shared child is evaluated once per level.
@@ -258,14 +359,19 @@ def _resolve_tree_types(state):
     choices = torch.where(ready & projected(choices, ends), choices, column(known))
     # A unary rule answers the same whatever its absent operand reads.
     choices = torch.where(column(unary), choices[..., :1], choices).flatten(2)
-    # Acyclic paths contain at most N-1 edges. Cycles cannot start.
-    # Reuse a small compiled region instead of generating a different
-    # kernel for each node. Rounding up is exact at the fixed point.
-    if torch.compiler.is_compiling():
-        for _ in range((N + 6) // 8):
-            known = _propagate(known, choices, left_at, right_at, width, 8)
+    bits = N.bit_length() + 1
+    if by_level or limit * bits > 120:
+        # The exponents of the other form need the range of fp32.
+        known = _by_level(known, choices, left_at, right_at, width)
     else:
-        known = _propagate(known, choices, left_at, right_at, width, N - 1)
+        # A row with a type of its own, or with none, reads no operand's.
+        # An unseated binding passes its operand's type on.
+        bound = ((rules == _names['bind']) & unary)
+        constant = torch.where(primitive | ((rules == _names['interpret']) & (seated > 0))
+                               | (bound & (seated > 0)), seated, torch.where(valid, -1, known))
+        known = _by_path(choices, left_at, right_at, width, limit=limit, bits=bits,
+                         links=torch.where(valid[..., None], links, -1),
+                         rules=torch.where(bound, _names['symbolize'], ids), constant=constant)
     return torch.where(known > 0, (known - 1) % limit, -1), torch.where(
         known > limit, 2, torch.where(known > 0, 1, 0))
 

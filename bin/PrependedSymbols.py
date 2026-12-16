@@ -556,10 +556,12 @@ def stage(model, state, present):
     if not pool.entries:
         return state
     present_host = present.tolist()
+    seats = resolver.seat_references(state)
     for b in range(state[0].shape[0]):
         if not present_host[b]:
             continue
-        records = resolver.accessible(tuple(value[b:b+1] for value in state), stream=b, include_pool=True)
+        records = resolver.accessible(tuple(value[b:b+1] for value in state), stream=b, include_pool=True,
+                                      seats=seats[b:b+1])
         keys = {record.get('token') for _, record in records.values()} - {None}
         keys.update(key for key, token in pool.entries.items() if token.order is not None
                     and (not pool.accesses.get(key) or b in pool.accesses[key]))

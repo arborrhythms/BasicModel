@@ -1557,6 +1557,16 @@ class SparseSigma4(SelectedSigma):
                 # Preserve nonfinite entries for the optimizer guard.
                 grad.copy_(torch.where(grad.isfinite(), grad.clamp(-limit, limit), grad))
 
+    def _lane_mass(self, *lanes):
+        """Each row's weight on both poles over its legal columns."""
+        from Layers import weight_read
+        total = sum(weight_read(lane, 0.).clamp_min(0.) for lane in lanes)
+        if hasattr(self, 'source_range'):
+            lo, hi = self.source_range
+            cols = index_range(self.nInput, total.device)
+            total = total * (((cols >= lo) & (cols < hi)) | (cols >= self._bias_column))
+        return total
+
     def _full_weights_lanes(self, inputs):
         """Non-negative two-channel ``(w⁺, w⁻)`` full candidate weights on legal inputs."""
         from Layers import weight_read
@@ -1574,12 +1584,9 @@ class SparseSigma4(SelectedSigma):
         if hasattr(self, 'full_start'):
             # The norm belongs to the whole legal row, never the current
             # selection. Both poles share support without signed cancellation.
-            with torch.no_grad():
-                mass = w_pos.detach() + w_neg.detach()
-                if hasattr(self, 'source_range'):
-                    cols = index_range(self.nInput, mass.device)
-                    mass = mass * (((cols >= lo) & (cols < hi)) | (cols >= self._bias_column))
-                gate = self.cross_weight_gate(mass)
+            held = (self.candidate_weight,) if neg_param is None else (self.candidate_weight, neg_param)
+            gate = self._kept_gate('_lane_mass', *held, key=(tuple(self.source_range), self._bias_column)
+                                   if hasattr(self, 'source_range') else ())
             w_pos, w_neg = w_pos * gate, w_neg * gate
         w_pos = w_pos.index_select(1, clamped) * valid
         w_neg = w_neg.index_select(1, clamped) * valid

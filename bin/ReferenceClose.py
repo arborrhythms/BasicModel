@@ -264,8 +264,16 @@ class ReferenceClose(nn.Module):
         width = min(value.numel(), signature.numel())
         return (signature[:width]*value[:width]).sum()/signature[:width].sum().clamp_min(1e-12)
 
-    def accessible(self, chunks, *, stream=None, include_pool=True):
-        """Read identities from shared chunks, optionally adding the live MTM pool."""
+    @staticmethod
+    def seat_references(chunks):
+        """Each stream's references, identity and order by node, by one read."""
+        from Memory import STMChunks
+        return torch.cat((chunks[STMChunks.REFS].flatten(-2),
+                          chunks[STMChunks.IDENTITY][..., None], STMChunks.orders(chunks)[..., None]), -1).tolist()
+
+    def accessible(self, chunks, *, stream=None, include_pool=True, seats=None):
+        """Read identities from shared chunks, optionally adding the live MTM
+        pool. ``seats``: their :meth:`seat_references`, where already read."""
         from Memory import STMChunks
         if len(chunks) != len(STMChunks.FIELDS) or not all(torch.is_tensor(value) for value in chunks):
             raise ValueError('reference access requires the shared chunk tuple')
@@ -276,10 +284,9 @@ class ReferenceClose(nn.Module):
         records, tokens = {}, []
         # MTM indexes the two tagged references and the fallback identity.
         # Read their bounded STM seats together, keeping the value tensors live.
-        seats = torch.cat((chunks[STMChunks.REFS].flatten(-2),
-                           chunks[STMChunks.IDENTITY][..., None], STMChunks.orders(chunks)[..., None]), -1)
+        seats = self.seat_references(chunks) if seats is None else seats
         orders = set()
-        for b, page in enumerate(seats.tolist()):
+        for b, page in enumerate(seats):
             for position, (left_kind, left, right_kind, right, identity, order) in enumerate(page):
                 if order > 0:
                     orders.add(order)

@@ -86,3 +86,84 @@ def test_forward_and_reverse_use_same_bounded_table():
     assert reverse_menu(state, unary).tolist() == [[False, True]]
     relation = apply(state, 'part')
     assert reverse_menu(relation, binary).tolist() == [[True, False]]
+
+
+def _random_forest(batch, nodes, blocks, *, spoil):
+    """Typed nodes over earlier nodes, shared operands included. ``spoil``
+    is the chance that a link is redirected anywhere: cycles, missing and
+    outside operands, and illegal applications."""
+    import OrderContract as O
+    state = list(C.empty(batch, nodes, 2, order_caps=blocks, nodes=nodes))
+    nodes, total = state[C.ROWS].shape[1], sum(blocks)
+    table, limit = O._tables(len(blocks), len(O._contracts), torch.device('cpu'))[0], len(blocks)
+    for b in range(batch):
+        place = torch.randperm(nodes).tolist()
+        kinds = []
+        for n, at in enumerate(place):
+            choices = [] if n < 2 or torch.rand(()) < .3 else [
+                (r, i, j) for r in torch.randperm(len(O._contracts))[:6].tolist()
+                for i, j in [torch.randint(n, (2,)).tolist()]
+                if table[r, kinds[i], kinds[j] if O._contracts[r].arity == 2 else 0] > 0]
+            if choices:
+                rule, i, j = choices[0]
+                binary = O._contracts[rule].arity == 2
+                state[C.RULE][b, at] = rule
+                state[C.CHILDREN][b, at] = torch.tensor([place[i], place[j] if binary else -1])
+                kinds.append(int(table[rule, kinds[i], kinds[j] if binary else 0]))
+            else:
+                state[C.ROWS][b, at] = row = int(torch.randint(total, ()))
+                kinds.append(1 + int((row >= torch.tensor(blocks).cumsum(0)).sum()))
+            if torch.rand(()) < spoil:
+                state[C.CHILDREN][b, at, int(torch.randint(2, ()))] = int(torch.randint(-1, nodes + 2, ()))
+            if torch.rand(()) < spoil:
+                state[C.ROWS][b, at] = int(torch.randint(-1, total, ()))
+            if torch.rand(()) < spoil / 2:
+                state[C.OPERATOR][b, at] = int(torch.randint(total, ()))
+                state[C.RULE][b, at] = -1
+            if torch.rand(()) < spoil / 2:
+                state[C.RULE][b, at] = int(torch.randint(len(O._contracts) + 2, ()))
+    return tuple(state)
+
+
+def test_path_and_level_resolution_agree_on_shared_cyclic_and_illegal_trees():
+    import OrderContract as O
+    typed = applied = 0
+    for spoil in (0., .02, .1, .4):
+        for blocks in ((3,), (3, 3), (4, 2, 3), (2, 2, 2, 2, 2), (3, 0, 3)):
+            for nodes in (2, 7, 33, 128):
+                state = _random_forest(3, nodes, blocks, spoil=spoil)
+                expected = O._resolve_tree_types(state, by_level=True)
+                got = O._resolve_tree_types(state)
+                assert all(map(torch.equal, got, expected)), (spoil, blocks, nodes)
+                live = got[0] >= 0
+                typed, applied = typed + int(live.sum()), applied + int((live & (state[C.RULE] >= 0)).sum())
+    assert applied > typed / 5 > 100
+
+
+def test_path_resolution_follows_the_longest_chain_of_orders():
+    import OrderContract as O
+    blocks, nodes = (2,) * 8, 128
+    state = list(C.empty(1, nodes, 2, order_caps=blocks, nodes=nodes))
+    state[C.ROWS][0, 0] = 0
+    up, down, join = (rule_id(name) for name in ('lift', 'lower', 'implies'))
+    orders = [0]
+    for n in range(1, nodes):
+        rule = join if n % 5 == 0 else up if orders[-1] < 7 and (n // 7) % 2 == 0 else down if orders[-1] else up
+        state[C.RULE][0, n] = rule
+        state[C.CHILDREN][0, n] = torch.tensor([n - 1, n - 2 if rule == join else -1])
+        orders.append(max(orders[-1], orders[-2]) if rule == join else orders[-1] + (1 if rule == up else -1))
+    got = O._resolve_tree_types(tuple(state))
+    assert got[0][0, :nodes].tolist() == orders
+    assert all(map(torch.equal, got, O._resolve_tree_types(tuple(state), by_level=True)))
+
+
+def test_path_resolution_is_exact_under_bf16_autocast_and_captures():
+    import OrderContract as O
+    eager = O._resolve_tree_types
+    captured = torch.compile(eager, backend='eager', fullgraph=True)
+    for blocks in ((2,) * 8, (3, 3)):
+        state = _random_forest(3, 128, blocks, spoil=.02)
+        expected = eager(state, by_level=True)
+        with torch.autocast('cpu', dtype=torch.bfloat16):
+            assert all(map(torch.equal, eager(state), expected))
+            assert all(map(torch.equal, captured(state), expected))

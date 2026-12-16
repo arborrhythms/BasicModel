@@ -50,6 +50,7 @@ def staged_clauses(record):
              for k in range(valid.shape[1]) if bool(valid[b, k])]
             for b in range(valid.shape[0])]
 import torch
+from RoundTensors import choose_each
 from torch.nn import functional as F
 
 from BasicPercepts import WHERE_WIRES, attended_capacity, reading_scope
@@ -438,6 +439,17 @@ def word_request(model, concepts, index):
     stream = torch.arange(len(index), device=request.device)
     request[rows.clamp_min(0), stream, 0] = (rows >= 0).to(request)
     return request
+
+
+def _advance_where(active, held, advanced):
+    """Every tensor of ``advanced`` where ``active`` holds, else ``held``'s."""
+    from torch.utils._pytree import tree_flatten, tree_unflatten
+    old, spec = tree_flatten(held)
+    new = tree_flatten(advanced)[0]
+    at = [i for i, value in enumerate(old) if torch.is_tensor(value)]
+    for i, value in zip(at, choose_each(active, [new[i] for i in at], [old[i] for i in at]), strict=True):
+        old[i] = value
+    return tree_unflatten(old, spec)
 
 
 class LookFields(Sequence):
@@ -902,8 +914,7 @@ class Attends:
         finally:
             self._enqueue_attended_concept = None
         active = pushing.any()
-        grammar = tree_map(lambda old, new: torch.where(active, new, old)
-                           if torch.is_tensor(old) else old, grammar, advanced)
+        grammar = _advance_where(active, grammar, advanced)
         stm, lang, feedback = grammar[2]
         stm, _ = STMChunks.hold(stm, percepts, activity, pushing, self._held_slot(stm, pushing, word))
         if buffer.state is not None and stm is not None:
@@ -1616,8 +1627,7 @@ class Attends:
                                       (state.limit - column).expand(len(took)), *grammar)
                 if fixed_schedule:
                     active = took.any()
-                    grammar = tree_map(lambda old, new: torch.where(active, new, old)
-                                       if torch.is_tensor(old) else old, grammar, advanced)
+                    grammar = _advance_where(active, grammar, advanced)
                 else:
                     grammar = advanced
                 if prev_order is not None:
@@ -1680,7 +1690,7 @@ class Attends:
                 for _ in range(budget):
                     active = condition(*result)
                     stepped = body(*result)
-                    result = tuple(torch.where(active, new, old) for old, new in zip(result, stepped))
+                    result = choose_each(active, stepped, result)
             loop_out = unpack(result)
         else:
             loop_out = initial

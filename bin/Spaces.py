@@ -17098,10 +17098,13 @@ class ConceptualSpace(Space):
             addresses = addresses[:, None].expand(-1, B)
         lanes, ids = [], []
         store = _concept_alloc_of(self).layer(0)
+        things = getattr(store, '_thing_columns', False)
+        # One read gives every stream's seated rows.
+        seated = addresses[:S].T.tolist() if things else None
         for b in range(B):
             # Every seated concept's own symbol, read or not by a concept
             # above it.
-            view = (store.seated_symbols(addresses[:S, b]) if getattr(store, '_thing_columns', False)
+            view = (store.seated_symbols(seated[b]) if things
                     else self._concept_field_store(addresses[:S, b]))
             seats = getattr(view, '_thing_seats', None)
             if seats is None or not len(seats):
