@@ -1,7 +1,7 @@
 """Continuous lane-streaming multi-sentence brick planning and tensor helpers."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 import torch
@@ -132,9 +132,20 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None) -> Lan
 
 def stream_round_budget(attention_budget: int, max_units: int, max_packed: int) -> int:
     """Shared compose-loop round budget for multi-sentence stream bricks."""
-    cap = max(1, int(attention_budget))
     packed = max(1, int(max_packed))
+    cap = max(1, int(attention_budget)) * packed
     return min(cap, max(1, 4 * int(max_units) + 8 * packed))
+
+
+def stream_sentence_limit(attention_budget: int, plan: LaneStreamPlan,
+                          sent_idx: torch.Tensor) -> torch.Tensor:
+    """Per-lane round cap for each lane's active packed sentence."""
+    S = plan.starts.shape[1]
+    safe_idx = sent_idx.clamp(0, S - 1)[:, None]
+    units = (plan.ends.gather(1, safe_idx) - plan.starts.gather(1, safe_idx)).squeeze(1).clamp_min(0)
+    in_range = sent_idx < plan.count
+    per_sent = (4 * units + 8).clamp(min=1, max=max(1, int(attention_budget)))
+    return torch.where(in_range, per_sent, per_sent.new_zeros(()))
 
 
 def stream_active_live(full_live: torch.Tensor, word_slots: torch.Tensor,
@@ -157,16 +168,21 @@ def stream_active_own(base_own: torch.Tensor, occ_word_scope: torch.Tensor,
 
 def step_stream_state(present: torch.Tensor, rounds_closed: torch.Tensor, plan: LaneStreamPlan,
                       sent_idx: torch.Tensor, completed: torch.Tensor,
-                      lane_stopped: torch.Tensor, brick_stopping: torch.Tensor):
+                      lane_stopped: torch.Tensor, brick_stopping: torch.Tensor,
+                      sent_rounds: torch.Tensor | None = None,
+                      sent_limit: torch.Tensor | None = None):
     """Advance finished lanes to their next sentence and signal first-lane-done stop."""
-    finished = present & ~lane_stopped & rounds_closed
+    closed_eff = rounds_closed
+    if sent_rounds is not None and sent_limit is not None:
+        closed_eff = closed_eff | (sent_rounds >= sent_limit)
+    finished = present & ~lane_stopped & closed_eff
     next_completed = completed + finished.long()
     hit_target = (finished & plan.stops_brick & (next_completed >= plan.count)).any()
     next_stopping = brick_stopping | hit_target
     can_advance = finished & ~next_stopping & (sent_idx + 1 < plan.count)
     next_sent_idx = sent_idx + can_advance.long()
     next_stopped = lane_stopped | (finished & ~can_advance) | next_stopping
-    next_closed = torch.where(can_advance, torch.zeros_like(rounds_closed), rounds_closed | next_stopping)
+    next_closed = torch.where(can_advance, torch.zeros_like(rounds_closed), closed_eff | next_stopping)
     return next_sent_idx, next_completed, next_stopped, next_stopping, can_advance, next_closed
 
 
@@ -183,3 +199,227 @@ def segment_remaining(taken: torch.Tensor, seg_id: torch.Tensor, max_segments: i
     seg_len = counts.gather(1, safe_seg)
     rem = (seg_len - pos_in_seg).clamp_min(0)
     return torch.where(taken, rem, torch.zeros_like(rem))
+
+
+class StreamBankWindow(NamedTuple):
+    """Per-lane packed active-sentence word and occurrence indices into a ``PerceptBank``."""
+    word_idx: torch.Tensor         # [B, S, W_win] long
+    word_valid: torch.Tensor       # [B, S, W_win] bool
+    occ_idx: torch.Tensor          # [B, S, O_win] long
+    occ_valid: torch.Tensor        # [B, S, O_win] bool
+    occ_local_token: torch.Tensor  # [B, S, O_win] long
+    W_full: int
+    O_full: int
+    W_win: int
+    O_win: int
+
+
+def build_stream_window(bank, full_live: torch.Tensor, occ_word_scope: torch.Tensor,
+                        plan: LaneStreamPlan | None) -> StreamBankWindow | None:
+    """Build fixed per-sentence word and occurrence gather indices once before the compose loop."""
+    if (plan is None or bank is None or full_live is None or occ_word_scope is None
+            or getattr(bank, 'values', None) is not None
+            or getattr(bank, 'image_offset', None) is not None):
+        return None
+    B, W_full = full_live.shape
+    O_full = int(bank.token.shape[1])
+    S = int(plan.starts.shape[1])
+    if W_full == 0 or O_full == 0 or S <= 1:
+        return None
+    W_win = max(1, int((plan.ends - plan.starts).clamp_min(0).max().item()))
+    if W_win >= W_full:
+        return None
+
+    device = full_live.device
+    lo = plan.starts[:, :, None]
+    hi = plan.ends[:, :, None]
+    s_ids = torch.arange(S, device=device)[None, :, None]
+    in_plan = s_ids < plan.count[:, None, None]
+
+    w_off = torch.arange(W_win, device=device)[None, None, :]
+    word_valid = in_plan & (lo + w_off < hi)
+    word_idx = (lo + w_off).clamp(0, max(0, W_full - 1))
+
+    w_slots = torch.arange(W_full, device=device)[None, None, :]
+    sent_live = full_live[:, None, :] & in_plan & (w_slots >= lo) & (w_slots < hi)
+    occ_mask = (occ_word_scope[:, None, :, :] & sent_live[:, :, :, None]).any(2)  # [B, S, O_full]
+    O_win = max(1, int(occ_mask.sum(-1).max().item()))
+    if O_win >= O_full:
+        O_win = O_full
+
+    o_slots = torch.arange(O_full, device=device)[None, None, :]
+    order_key = torch.where(occ_mask, o_slots, O_full + o_slots)
+    occ_idx = order_key.argsort(dim=-1)[:, :, :O_win]
+    occ_valid = occ_mask.gather(2, occ_idx)
+
+    raw_tok = bank.token[:, None, :].expand(B, S, O_full).gather(2, occ_idx)
+    in_span = occ_valid & (raw_tok >= lo) & (raw_tok < hi)
+    occ_local_token = torch.where(in_span, raw_tok - lo, raw_tok.new_full((), -1))
+
+    return StreamBankWindow(
+        word_idx=word_idx,
+        word_valid=word_valid,
+        occ_idx=occ_idx,
+        occ_valid=occ_valid,
+        occ_local_token=occ_local_token,
+        W_full=int(W_full),
+        O_full=O_full,
+        W_win=W_win,
+        O_win=O_win,
+    )
+
+
+def slice_stream_bank(window: StreamBankWindow, bank, sent_idx: torch.Tensor, own: torch.Tensor):
+    """Gather each lane's active sentence slice of ``bank`` and ``own`` purely on device."""
+    from BasicPercepts import _PERCEPT_BANK_FIELDS
+
+    B = sent_idx.shape[0]
+    S = window.word_idx.shape[1]
+    safe_s = sent_idx.clamp(0, S - 1)
+    b_idx = torch.arange(B, device=sent_idx.device)
+
+    w_idx = window.word_idx[b_idx, safe_s]        # [B, W_win]
+    w_valid = window.word_valid[b_idx, safe_s]    # [B, W_win]
+    o_idx = window.occ_idx[b_idx, safe_s]         # [B, O_win]
+    o_valid = window.occ_valid[b_idx, safe_s]     # [B, O_win]
+    o_tok = window.occ_local_token[b_idx, safe_s] # [B, O_win]
+
+    span = bank.span.gather(1, o_idx[..., None].expand(-1, -1, 2)).masked_fill(~o_valid[..., None], 0)
+    time = bank.time.gather(1, o_idx).masked_fill(~o_valid, -1)
+    table = bank.table.gather(1, o_idx[..., None].expand(-1, -1, bank.table.shape[-1])) * o_valid[..., None]
+    activity = bank.activity.gather(1, o_idx) * o_valid
+    win_own = own.gather(1, o_idx) * o_valid
+
+    where = bank.where.gather(1, w_idx[..., None].expand(-1, -1, 2)).masked_fill(~w_valid[..., None], -1)
+    when = bank.when.gather(1, w_idx[..., None].expand(-1, -1, 2)).masked_fill(~w_valid[..., None], 0)
+    when_band = (
+        None if bank.when_band is None else
+        bank.when_band.gather(1, w_idx[..., None].expand(-1, -1, bank.when_band.shape[-1])) * w_valid[..., None]
+    )
+
+    scope = bank.scope
+    if scope is not None:
+        s_w = scope.gather(1, w_idx[..., None].expand(-1, -1, scope.shape[2]))
+        scope = s_w.gather(2, o_idx[:, None, :].expand(-1, window.W_win, -1))
+        scope = scope & w_valid[:, :, None] & o_valid[:, None, :]
+
+    part_support = bank.part_support
+    if part_support is not None:
+        R_ps = part_support.shape[0]
+        part_support = part_support.gather(2, o_idx[None].expand(R_ps, -1, -1)) & o_valid[None]
+
+    read_basis = bank.read_basis
+    if read_basis is not None:
+        sliced = []
+        for t in read_basis:
+            R_b = t.shape[0]
+            sliced.append(t.gather(2, o_idx[None].expand(R_b, -1, -1)) * o_valid[None])
+        read_basis = tuple(sliced)
+
+    place_axes = bank.place_axes
+    if place_axes is not None:
+        (os, oe), (rs, re) = place_axes
+        o_exp = o_idx[..., None].expand(-1, -1, os.shape[-1])
+        w_exp = w_idx[..., None].expand(-1, -1, rs.shape[-1])
+        place_axes = (
+            (os.gather(1, o_exp) * o_valid[..., None], oe.gather(1, o_exp) * o_valid[..., None]),
+            (rs.gather(1, w_exp) * w_valid[..., None], re.gather(1, w_exp) * w_valid[..., None]),
+        )
+
+    win_bank = object.__new__(type(bank))
+    for name in _PERCEPT_BANK_FIELDS:
+        object.__setattr__(win_bank, name, getattr(bank, name))
+    object.__setattr__(win_bank, 'span', span)
+    object.__setattr__(win_bank, 'token', o_tok)
+    object.__setattr__(win_bank, 'time', time)
+    object.__setattr__(win_bank, 'table', table)
+    object.__setattr__(win_bank, 'activity', activity)
+    object.__setattr__(win_bank, 'where', where)
+    object.__setattr__(win_bank, 'when', when)
+    object.__setattr__(win_bank, 'when_band', when_band)
+    object.__setattr__(win_bank, 'scope', scope)
+    object.__setattr__(win_bank, 'part_support', part_support)
+    object.__setattr__(win_bank, 'read_basis', read_basis)
+    object.__setattr__(win_bank, 'place_axes', place_axes)
+    return win_bank, win_own, w_idx, w_valid, o_idx, o_valid
+
+
+def _scatter_dim(src: torch.Tensor, idx: torch.Tensor, valid: torch.Tensor,
+                 full_size: int, dim: int, fill_value=0) -> torch.Tensor:
+    """Out-of-place collision-free scatter of ``src`` along ``dim`` via sentinel slot ``full_size``."""
+    out_shape = list(src.shape)
+    out_shape[dim] = full_size + 1
+    out = src.new_full(out_shape, fill_value)
+
+    # idx and valid have shape [B, win_size]; batch axis is always 0 for dim==1, or 1 for dim>=2.
+    batch_dim = 0 if dim == 1 else (1 if src.ndim >= 3 and idx.shape[0] == src.shape[1] else 0)
+    bcast_shape = [1] * src.ndim
+    bcast_shape[batch_dim] = idx.shape[0]
+    bcast_shape[dim] = idx.shape[1]
+
+    dst = torch.where(valid, idx, full_size).reshape(bcast_shape).expand_as(src)
+    valid_exp = valid.reshape(bcast_shape).expand_as(src)
+    vals = src & valid_exp if src.dtype == torch.bool else torch.where(valid_exp, src, fill_value)
+    return out.scatter(dim, dst, vals).narrow(dim, 0, full_size)
+
+
+def unpad_conceptual_field(win_field, bank, owner, w_idx: torch.Tensor, w_valid: torch.Tensor,
+                           W_full: int):
+    """Scatter a windowed ``ConceptualField`` back onto full-brick word width."""
+    updates = dict(
+        evidence=_scatter_dim(win_field.evidence, w_idx, w_valid, W_full, dim=2, fill_value=0.),
+        where=bank.where,
+        when=bank.when,
+        wires=owner._reading_wires(bank, None),
+    )
+    if win_field.primed is not None:
+        updates['primed'] = _scatter_dim(win_field.primed, w_idx, w_valid, W_full, dim=2, fill_value=0.)
+    if win_field.sums is not None:
+        updates['sums'] = _scatter_dim(win_field.sums, w_idx, w_valid, W_full, dim=2, fill_value=0.)
+    return replace(win_field, **updates)
+
+
+def unpad_percept_field(win_percepts, bank, w_idx: torch.Tensor, w_valid: torch.Tensor,
+                        o_idx: torch.Tensor, o_valid: torch.Tensor, W_full: int, O_full: int):
+    """Scatter a windowed ``PerceptField`` back onto full-brick word and occurrence widths."""
+    updates = dict(
+        values=_scatter_dim(win_percepts.values, w_idx, w_valid, W_full, dim=2, fill_value=0.),
+        events=_scatter_dim(win_percepts.events, o_idx, o_valid, O_full, dim=2, fill_value=0.),
+        spans=bank.span,
+        where=bank.where,
+        when=bank.when,
+        when_band=bank.when_band,
+        reading=bank.token,
+        index=torch.where(bank.token >= 0, torch.arange(O_full, device=bank.token.device), -1),
+    )
+    if win_percepts.boundaries is not None:
+        # boundaries shape: [2, R, B, W_win, 2] -> batch is dim 2, reading is dim 3
+        b_shape = [1, 1, w_idx.shape[0], w_idx.shape[1], 1]
+        out_shape = list(win_percepts.boundaries.shape)
+        out_shape[3] = W_full + 1
+        out = win_percepts.boundaries.new_zeros(out_shape)
+        dst = torch.where(w_valid, w_idx, W_full).reshape(b_shape).expand_as(win_percepts.boundaries)
+        v_exp = w_valid.reshape(b_shape).expand_as(win_percepts.boundaries)
+        vals = torch.where(v_exp, win_percepts.boundaries, 0.)
+        updates['boundaries'] = out.scatter(3, dst, vals).narrow(3, 0, W_full)
+    return replace(win_percepts, **updates)
+
+
+def unpad_stream_narrow(window: StreamBankWindow, bank, owner,
+                        w_idx: torch.Tensor, w_valid: torch.Tensor,
+                        o_idx: torch.Tensor, o_valid: torch.Tensor,
+                        look_field, extent: torch.Tensor, words: torch.Tensor,
+                        looked: torch.Tensor, perceived, look_state, focus):
+    """Restore full-brick tensor shapes from a windowed ``narrow_field`` call."""
+    full_field = unpad_conceptual_field(look_field, bank, owner, w_idx, w_valid, window.W_full)
+    full_extent = _scatter_dim(extent, w_idx, w_valid, window.W_full, dim=1, fill_value=False)
+    full_words = _scatter_dim(words, w_idx, w_valid, window.W_full, dim=1, fill_value=-torch.inf)
+    full_looked = _scatter_dim(looked, o_idx, o_valid, window.O_full, dim=1, fill_value=0.)
+    full_perceived = unpad_percept_field(
+        perceived, bank, w_idx, w_valid, o_idx, o_valid, window.W_full, window.O_full)
+    full_look_state = look_state
+    if focus is not None and isinstance(look_state, tuple) and len(look_state) == 2:
+        stamps, expected_rows = look_state
+        full_stamps = _scatter_dim(stamps, o_idx, o_valid, window.O_full, dim=1, fill_value=0.)
+        full_look_state = (full_stamps, expected_rows)
+    return full_field, full_extent, full_words, full_looked, full_perceived, full_look_state

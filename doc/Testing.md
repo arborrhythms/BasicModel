@@ -5613,3 +5613,108 @@ Alec's request, before a broad test run. CPU fp32 only, nothing run on MPS.
   other files. One run of four files took 220 s against 18 s on
   `5b1d7dce73`. Two repeats took 17.7 s and 17.6 s, so the change is an
   unlikely cause.
+
+### Multi-sentence brick rollover (S > 1, 2026-12-16)
+
+**Root cause & fix (`antigravity/multi-sentence-bricks` off `5b1d7dce73`).**
+`StreamBrick.stream_round_budget` previously capped the brick at
+`min(attention_budget, ...)` with no per-sentence round cap, and
+[ModelAttention.py](../bin/ModelAttention.py) sized `_attention_meters`
+using single-sentence `present` instead of `stream_plan.count`. Early
+or untrained lanes never voluntarily closed sentence 0, returning
+`completed=[0, 0, 0, 0]` for `S > 1`.
+
+Changes landed on `antigravity/multi-sentence-bricks`:
+- Added device-side per-sentence cap `stream_sentence_limit(attention_budget, plan, sent_idx)`
+  and scaled `stream_round_budget` by `max_packed` in
+  [StreamBrick.py](../bin/StreamBrick.py).
+- Carried `sent_rounds` through `SentenceAttends.rollover` in
+  [SentenceAttends.py](../bin/SentenceAttends.py) (zero in-loop
+  `SentenceAttends.py` host reads under `accelerator_rules()`).
+- Sized `_attention_meters` with `stream_plan.count` in
+  [ModelAttention.py](../bin/ModelAttention.py).
+- Updated `spy_read_round` (`**kw`) and added three rollover,
+  in-loop host-read, and synchronous rollover tests in
+  [test_item10_sentence_bricks.py](../test/test_item10_sentence_bricks.py).
+
+**CPU `B=4` (`BasicModel_dev4096.xml`, `math_chain`, `seed=1`, `output/item1-2/cut_state.pt`, eager `AMP=off`):**
+
+| State | S | Completed | Warmup / Brick-2 sents | Brick 2 (s) | Sent/s | `input_reconstruction` |
+|---|---:|---|---:|---:|---:|---:|
+| Before fix (`5b1d7dce73`) | 1 | — | 4 | 7.49 | 0.534 | — |
+| Before fix (`5b1d7dce73`) | 2 | `[0, 0, 0, 0]` | 4 | 12.53 | 0.319 | — |
+| Before fix (`5b1d7dce73`) | 4 | `[0, 0, 0, 0]` | 4 | 15.84 | 0.253 | — |
+| After fix | 1 | — | 4 | 6.46 | 0.619 | 0.3923 |
+| After fix | 2 | `[1, 1, 2, 1]` | 5 | 12.88 | 0.388 | 0.6091 |
+| After fix | 4 | `[3, 4, 2, 2]` | 13 / 11 | 29.70 | 0.370 | 0.5778 |
+
+**Native MPS `bf16` eager `B=4` (`BasicModel_dev4096.xml`, `math_chain`, `seed=1`, clean per-`S` subprocesses, default `10.66 GiB` MPS watermark):**
+
+| S | W | Warmup (s) | Brick 2 (s) | Sent/s | Completed | Sents | `input_reconstruction` | Alloc / Driver MiB | Separate `HostReads()` (`att_reads`) |
+|---:|---:|---:|---:|---:|---|---:|---:|---|---:|
+| 1 | 11 | 37.17 | 36.14 | 0.111 | — | 4 | 0.3798 | 860 / 6,337 | 1,206 (`2`) |
+| 2 | 22 | 79.63 | 63.61 | 0.079 | `[1, 1, 2, 1]` | 5 | 0.6185 | 854 / 10,683 | 1,595 (`3`) |
+| 4 | 43 | OOM | — | — | — | — | — | > 10.64 GiB watermark | — |
+
+At `S=4` (`W=43`), a fresh process cleared opening `begin()` and then
+hit the `10.64 / 10.66 GiB` MPS watermark inside `_checkpointed_narrow` →
+`Layers.occupied_products`.
+
+**Takeaway.** Multi-sentence rollover works with zero in-loop
+`SentenceAttends.py` host reads, but `S > 1` does not yet improve
+`sent/s` and scales MPS activation memory sharply
+(`6,337 MiB → 10,683 MiB → OOM`) because (a) every round's `narrow()` /
+`mapped_look()` / `occupied_products()` still processes the full packed
+width `W ≈ S × W_sent` instead of windowing to the active sentence's
+`W_sent` slots, (b) first-lane-done stops early (`5/8` at `S=2`, `11/16`
+at `S=4`), and (c) autograd retains the multi-sentence compose graph
+until the brick break. Keep `sentencesPerBrick=1` as default until
+active-sentence width windowing and the `S=1` zero-host-read GPU brick
+land.
+
+**Verification (`antigravity/multi-sentence-bricks`):**
+- `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 PYTHONPATH=bin pytest test/test_item10_sentence_bricks.py test/test_plain_sentence_resume.py test/test_shared_imagination.py test/test_item10_stage3.py test/test_doc_links.py`: `182 passed in 208.35s` (`29 + 6 + 5 + 12 + 130`, 0 failures, 0 skips).
+- `RUN_SLOW=1 RUN_SLOW_FRACTION=1 BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 PYTHONPATH=bin pytest test/test_sentence_fullgraph_regions.py`: `6 passed in 379.57s`.
+- `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 PYTHONPATH=bin pytest test/test_doc_links.py`: re-run after documentation edit.
+
+### Active-sentence bank windowing (S > 1) and MPS bf16 Inductor baseline (2026-12-16)
+
+**Active-sentence windowing (`antigravity/multi-sentence-bricks`).**
+Added `StreamBankWindow`, `build_stream_window`, `slice_stream_bank`,
+collision-free `_scatter_dim` (sentinel-padded scatter avoiding index
+collisions at `W_full - 1` / `O_full - 1`), `unpad_conceptual_field`,
+`unpad_percept_field`, and `unpad_stream_narrow` in
+[StreamBrick.py](../bin/StreamBrick.py), and wired windowing through
+`begin()`, `_body_step()`, `_step_round()`, and `_read_round()` in
+[SentenceAttends.py](../bin/SentenceAttends.py). Added
+`test_stream_brick_window_parity_and_host_reads` in
+[test_item10_sentence_bricks.py](../test/test_item10_sentence_bricks.py)
+verifying `W_win < W_full` (`S=1 → None`), numerical parity against
+unwindowed `narrow()`, and zero in-loop `SentenceAttends.py` /
+`StreamBrick.py` host reads under `accelerator_rules()`.
+
+**Windowed CPU `B=4` (`BasicModel_dev4096.xml`, `math_chain`, `seed=1`, `output/item1-2/cut_state.pt`, eager `AMP=off`):**
+
+| S | Completed | Warmup / Brick-2 sents | Brick 2 (s) | Sent/s | Speedup vs unwindowed | `input_reconstruction` | `win_stats` `(W_full, W_win, O_full, O_win)` |
+|---:|---|---:|---:|---:|---:|---:|---|
+| 1 | — | 4 | 4.68 | 0.855 | — | 0.3923 | `[]` |
+| 2 | `[1, 1, 2, 1]` | 5 | 6.68 | 0.748 | 1.93× (vs 12.88s) | 0.6091 | `(23, 11, 65, 32)`, `(22, 11, 57, 32)` |
+| 4 | `[3, 4, 2, 2]` | 13 / 11 | 10.06 | 1.094 | 2.95× (vs 29.70s; +28% vs `S=1`) | 0.5778 | `(41, 11, 98, 32)`, `(47, 11, 116, 29)` |
+
+**Windowed native MPS `bf16` eager `B=4` (`BasicModel_dev4096.xml`, `math_chain`, `seed=1`, clean per-`S` subprocesses):**
+
+| S | Warmup (s) | Brick 2 (s) | Sent/s | Completed | `input_reconstruction` | Alloc / Driver MiB | `win_stats` `(W_full, W_win, O_full, O_win)` |
+|---:|---:|---:|---:|---|---:|---|---|
+| 1 | 31.20 | 30.66 | 0.130 | — | 0.3798 | 860 / 6,345 | `[]` |
+| 2 | 56.23 (vs 79.63) | 46.46 (vs 63.61) | 0.108 (+36.7%) | `[1, 1, 2, 1]` | 0.6185 | 855 / 10,575 | `(23, 11, 65, 32)`, `(22, 11, 57, 32)` |
+| 4 | OOM | — | — | — | — | > 10.65 / 10.66 GiB | Cleared `narrow`/`occupied_products`; hit watermark in `apply_rule` → `SymbolField.anticipate` → `Expectation.match_symbols` |
+
+**Phase 1 verification (`antigravity/multi-sentence-bricks`):**
+- `test/test_item10_sentence_bricks.py`: `30 passed in 77.94s`.
+- `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 PYTHONPATH=bin pytest test/test_item10_sentence_bricks.py test/test_plain_sentence_resume.py test/test_shared_imagination.py test/test_item10_stage3.py test/test_doc_links.py`: `183 passed in 144.54s` (`30 + 6 + 5 + 12 + 130`, 0 failures, 0 skips).
+- `RUN_SLOW=1 RUN_SLOW_FRACTION=1 BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 PYTHONPATH=bin pytest test/test_sentence_fullgraph_regions.py`: `6 passed in 314.39s`.
+
+**MPS `bf16` Inductor handoff runs on `5b1d7dce73` (`BasicModel_dev4096.xml`, `math_chain`, `seed=1`, Stage 3 defaults):**
+- `B=4` (`mps_inductor_stage3_b4`, `exit=0`, `conflicts=0`): Warmup brick 0 `513.800s` (`0.008 sent/s`, `graphs=16`, `compile=220.38s`, `loss=0.6585`, `alloc=919 MiB`, `driver=7,347 MiB`); steady brick 1 `296.164s` (`0.014 sent/s`, `graphs=0`, `compile=0.00s`, `loss=0.3816`, `driver=7,403 MiB`); steady brick 2 `237.601s` (`0.017 sent/s`, `graphs=0`, `compile=0.00s`, `loss=0.3746`, `alloc=911 MiB`, `driver=7,403 MiB`). Post-warmup graph recompiles are `0`, though steady Inductor runs `~6.5–8×` slower than eager `bf16` (`0.130 sent/s`) while AOT backward triggers `.item()` → `MPSStream::commitAndWait()` syncs.
+- `B=8` (`mps_inductor_stage3_b8`, `exit=1`): Hit MPS OOM (`10.46 / 10.66 GiB` limit) during warmup inside `GradientProjection.backward` → `CompiledFunction._bwd_fn` (`true_graph_6`) trying to allocate a `264.00 MiB` `(8105, 8, 1, 1, 1040)` `float32` tensor.
+- `test/test_doc_links.py`: re-run after documentation edit.
