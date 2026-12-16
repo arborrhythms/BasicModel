@@ -904,3 +904,122 @@ def test_stream_brick_synchronous_rounds_rollover(monkeypatch, tmp_path):
     finally:
         model.End()
 
+
+def test_stream_brick_window_parity_and_host_reads(monkeypatch, tmp_path):
+    """Active-sentence bank windowing matches unwindowed narrow() and adds zero in-loop host reads."""
+    from pathlib import Path
+    from Assessment import begin_echo_lesson
+    from HostReads import HostReads, accelerator_rules
+    from Models import BaseModel
+    from SentenceAttends import Attends, narrow
+    from StreamBrick import build_stream_window
+    from data import Data
+
+    texts = ['one two', 'three', 'four five', 'six']
+    cfg_path = tmp_path / 'mm_window_parity.xml'
+    base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    cfg_path.write_text(
+        base_xml
+        .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
+        .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>16</attentionBudget>')
+    )
+    model, _ = BaseModel.from_config(str(cfg_path), data=Data())
+    model._fixed_round_schedule = True
+    try:
+        begin_echo_lesson(model, include_act=True)
+        model.environment.teacher = None
+        model.train()
+        model.ergodic = False
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        model.inputSpace.data.train_input = list(texts)
+        ds = SentenceStreamDataset(texts, 2)
+        model.sentences_per_brick = 2
+        opt = model.getOptimizer()
+        monkeypatch.setattr(model, '_place_observations', lambda *a, **kw: None)
+        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds})())
+
+        windows_seen = []
+        parity_checks = []
+        orig_read_round = Attends._read_round
+        orig_begin = Attends.begin
+
+        def spy_begin(self_att, *a, **kw):
+            out = orig_begin(self_att, *a, **kw)
+            s = self_att._walk_state
+            win = getattr(s, 'stream_window', None)
+            if win is not None:
+                windows_seen.append((win.W_win, win.W_full, win.O_win, win.O_full))
+                assert win.W_win < win.W_full
+                assert win.O_win <= win.O_full
+                s1_plan = s.stream_plan._replace(starts=s.stream_plan.starts[:, :1], ends=s.stream_plan.ends[:, :1], max_packed=1)
+                assert build_stream_window(s.bank, s.full_live, s.occ_word_scope, s1_plan) is None
+            return out
+
+        def spy_read_round(self_att, state, rounds, inputs, held_stack, scheduled, pushed, **kw):
+            sent_idx = kw.get('sent_idx')
+            s = self_att._walk_state
+            win = getattr(s, 'stream_window', None)
+            if win is not None and sent_idx is not None and len(parity_checks) < 4:
+                from StreamBrick import slice_stream_bank, unpad_stream_narrow
+                left, kind, rows = scheduled
+                unread = s.live if kw.get('cur_live') is None else kw.get('cur_live')
+                unread = unread & ~state.accepted & rows[:, None]
+                request, intension = s.read.look_intension(kw['encoded'], rows)
+                cur_in = inputs.current.transpose(0, 1)[:, :, None]
+                prev_in = None if inputs.observed is None else inputs.observed.transpose(0, 1)
+                nkw = dict(field_caps=self_att._native_field_caps, return_state=True, projected=kw.get('projected'))
+                if prev_in is not None:
+                    nkw['previous'] = prev_in
+                if intension is not None:
+                    nkw['intension'] = intension
+                bank_w, own_w, w_idx, w_val, o_idx, o_val = slice_stream_bank(win, s.bank, sent_idx, inputs.own)
+                lf_w, ex_w, wd_w, lk_w, _, perc_w, _, ls_w = narrow(
+                    self_att.model, bank_w, request, own_w,
+                    s.concepts.gather(1, w_idx).masked_fill(~w_val, -1),
+                    state.known.gather(1, w_idx) & w_val,
+                    unread.gather(1, w_idx) & w_val, cur_in, **nkw)
+                lf_u, ex_u, wd_u, lk_u, perc_u, _ = unpad_stream_narrow(
+                    win, s.bank, s.owner, w_idx, w_val, o_idx, o_val,
+                    lf_w, ex_w, wd_w, lk_w, perc_w, ls_w, kw.get('focus'))
+                lf_f, ex_f, wd_f, lk_f, _, perc_f, _, _ = narrow(
+                    self_att.model, s.bank, request, inputs.own, s.concepts, state.known, unread, cur_in, **nkw)
+                assert torch.equal(ex_u, ex_f)
+                assert torch.allclose(wd_u.nan_to_num(-999.), wd_f.nan_to_num(-999.), atol=1e-5, rtol=1e-5)
+                assert torch.allclose(lk_u, lk_f, atol=1e-5, rtol=1e-5)
+                assert torch.allclose(lf_u.evidence, lf_f.evidence, atol=1e-5, rtol=1e-5)
+                assert torch.allclose(perc_u.values, perc_f.values, atol=1e-5, rtol=1e-5)
+                parity_checks.append(True)
+            return orig_read_round(self_att, state, rounds, inputs, held_stack, scheduled, pushed, **kw)
+
+        hr = HostReads()
+        orig_run = Attends.run
+
+        def wrapped_run(self_att, *a, **kw):
+            with accelerator_rules(), hr:
+                return orig_run(self_att, *a, **kw)
+
+        monkeypatch.setattr(Attends, 'begin', spy_begin)
+        monkeypatch.setattr(Attends, '_read_round', spy_read_round)
+        monkeypatch.setattr(Attends, 'run', wrapped_run)
+        with torch.no_grad():
+            model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
+
+        assert windows_seen, "expected active-sentence windowing to activate on S=2"
+        assert parity_checks, "expected windowed vs unwindowed parity checks to execute"
+        loop_reads = {
+            k: v for k, v in hr.reads.items()
+            if k[1].startswith('SentenceAttends.py:') and int(k[1].split(':')[1]) < 2075
+        }
+        assert loop_reads == {}
+        stream_reads = {
+            k: v for k, v in hr.reads.items()
+            if k[1].startswith('StreamBrick.py:') and any(
+                fn in str(k) for fn in ('slice_stream_bank', 'unpad_'))
+        }
+        assert stream_reads == {}
+    finally:
+        model.End()
+
+

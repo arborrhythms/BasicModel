@@ -1765,7 +1765,8 @@ class Attends:
                         return self._step_round(sensation, rounds, before_look, previous_stm,
                             (left, kind, rows), dict(pushed, pushed=pushing, word=word),
                             attended=buffer.percepts, encoded=encoded, in_place=False, cur_live=cur_live,
-                            focus=scheduled[11] if sync else None, projected=projected)
+                            focus=scheduled[11] if sync else None, projected=projected,
+                            sent_idx=(None if stream_carry is None else stream_carry[0]))
 
                 issued, painted, operation, sensed = self._stage_reads(
                     attention_stage, action_stage, cognition_stage, sensation_stage)
@@ -1794,7 +1795,8 @@ class Attends:
                     before_look = inputs
                     _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0],
                         (left, kind, rows), dict(pushed, pushed=pushing, word=word),
-                        attended=buffer.percepts, encoded=encoded, in_place=not fixed_schedule, cur_live=cur_live)
+                        attended=buffer.percepts, encoded=encoded, in_place=not fixed_schedule, cur_live=cur_live,
+                        sent_idx=(None if stream_carry is None else stream_carry[0]))
             if has_push:
                 receipts = tree_map(lambda col, val: _write_receipt(turn, col, val), receipts, receipt)
             if has_look:
@@ -2652,21 +2654,28 @@ class Attends:
         word_slots = torch.arange(W, device=own.device)[None]
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
         if raw_stream_plan is not None:
-            from StreamBrick import stream_active_live, stream_active_own
+            from StreamBrick import (
+                stream_active_live, stream_active_own, build_stream_window,
+                slice_stream_bank, _scatter_dim, unpad_conceptual_field, unpad_percept_field,
+            )
             stream_plan = raw_stream_plan.to(own.device)
             occ_word_scope = reading_scope(bank, W)
-            init_live = stream_active_live(live, word_slots, stream_plan, torch.zeros(B, dtype=torch.long, device=own.device))
+            init_sent = torch.zeros(B, dtype=torch.long, device=own.device)
+            init_live = stream_active_live(live, word_slots, stream_plan, init_sent)
             cur_own = stream_active_own(own, occ_word_scope, init_live)
+            stream_window = build_stream_window(bank, live, occ_word_scope, stream_plan)
         else:
             stream_plan = None
             occ_word_scope = None
             cur_own = own
+            stream_window = None
         self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             full_live=live if stream_plan is not None else None,
             base_own=own if stream_plan is not None else None,
             stream_plan=stream_plan,
             occ_word_scope=occ_word_scope,
+            stream_window=stream_window,
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
             read=model.inputSpace.look_network, attention_network=getattr(model, 'attention_network', None),
@@ -2690,8 +2699,25 @@ class Attends:
         # unit and no request, consults no chooser and takes no round; what
         # it returned is the loop's first buffer.
         from CognitiveState import CognitiveState
-        wide = CognitiveState.from_open(held).with_percepts(cur_own).everything()
-        _, looked, lit, open_reading = mapped_look(model, bank, None, cur_own, lit=wide.lit_percepts(), opening=True)
+        if stream_window is not None:
+            win_bank0, win_own0, w_idx0, w_valid0, o_idx0, o_valid0 = slice_stream_bank(
+                stream_window, bank, init_sent, cur_own)
+            wide = CognitiveState.from_open(held).with_percepts(win_own0).everything()
+            _, win_looked, lit, win_open = mapped_look(
+                model, win_bank0, None, win_own0, lit=wide.lit_percepts(), opening=True)
+            looked = _scatter_dim(win_looked, o_idx0, o_valid0, stream_window.O_full, dim=1, fill_value=0.)
+            open_reading = (
+                unpad_conceptual_field(win_open[0], bank, owner, w_idx0, w_valid0, stream_window.W_full),
+                unpad_percept_field(win_open[1], bank, w_idx0, w_valid0, o_idx0, o_valid0,
+                                    stream_window.W_full, stream_window.O_full),
+                win_open[2],
+                _scatter_dim(win_open[3], w_idx0, w_valid0, stream_window.W_full, dim=2, fill_value=0.),
+                win_open[4],
+                win_open[5],
+            )
+        else:
+            wide = CognitiveState.from_open(held).with_percepts(cur_own).everything()
+            _, looked, lit, open_reading = mapped_look(model, bank, None, cur_own, lit=wide.lit_percepts(), opening=True)
         owner._open_read()
         publish_look(owner, open_reading)
         percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)
@@ -2721,11 +2747,11 @@ class Attends:
             self._forget(self.present)
 
     def _step_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
-                    encoded=None, in_place=False, cur_live=None, focus=None, projected=None):
+                    encoded=None, in_place=False, cur_live=None, focus=None, projected=None, sent_idx=None):
         turn = inputs.history.occurrences.turn
         rounds, inputs, result = self._read_round(
             state, rounds, inputs, held_stack, scheduled, pushed, attended=attended,
-            encoded=encoded, cur_live=cur_live, focus=focus, projected=projected)
+            encoded=encoded, cur_live=cur_live, focus=focus, projected=projected, sent_idx=sent_idx)
         entry, choice, costs, *arrival = result
         history = inputs.history.record(turn, state.history.actions.shape[1], entry['field'],
             entry['extent'], entry['active'], entry['surprise'], choice, costs,
@@ -3043,7 +3069,7 @@ class Attends:
                 meta['perceived'], meta['inventory_rows'], look_state)
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
-                    encoded=None, cur_live=None, focus=None, projected=None):
+                    encoded=None, cur_live=None, focus=None, projected=None, sent_idx=None):
         """The look of one round of the loop, for the rows ``scheduled``
         names (``left``, the fragment ``kind``, ``rows``): the round's choice
         is the loop's own (:meth:`_choose_round`). ``look``'s own network
@@ -3080,11 +3106,9 @@ class Attends:
             _store.spread_indices(_V, own.device)
             definition_depth(_store, _V, _store.inventory_indices(_V, own.device))
             owner._oz_keyed_rows(own.device)
-            owner._mark_bank_dynamic(bank)
             owner._mark_owner_sparse_dynamic(own.device)
-            for _t in (own, concepts, state.known):
-                if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
-                    torch._dynamo.maybe_mark_dynamic(_t, 1)
+            if torch.is_tensor(own) and own.ndim >= 2 and own.shape[1] >= 2:
+                torch._dynamo.maybe_mark_dynamic(own, 1)
         target = None
         intension = None
         if self.supplied is not None:
@@ -3108,8 +3132,23 @@ class Attends:
                        self.look_credit.forecast(request, current, previous, attended=attended,
                                                  activity=own, intension=intension, projected=projected))
         unread = live & ~state.accepted & rows[:, None]
-        if regions and unread.ndim >= 2 and unread.shape[1] >= 2:
-            torch._dynamo.maybe_mark_dynamic(unread, 1)
+        stream_win = getattr(s, 'stream_window', None)
+        use_window = stream_win is not None and sent_idx is not None
+        if use_window:
+            from StreamBrick import slice_stream_bank, unpad_stream_narrow
+            bank_arg, own_arg, w_idx, w_valid, o_idx, o_valid = slice_stream_bank(
+                stream_win, bank, sent_idx, own)
+            concepts_arg = concepts.gather(1, w_idx).masked_fill(~w_valid, -1)
+            known_arg = state.known.gather(1, w_idx) & w_valid
+            unread_arg = unread.gather(1, w_idx) & w_valid
+        else:
+            bank_arg, own_arg, concepts_arg, known_arg, unread_arg = (
+                bank, own, concepts, state.known, unread)
+        if regions:
+            owner._mark_bank_dynamic(bank_arg)
+            for _t in (own_arg, concepts_arg, known_arg, unread_arg):
+                if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(_t, 1)
         narrow_field = s.narrow_fn
         use_ckpt = (
             os.environ.get('BASICMODEL_CHECKPOINT_NARROW', '1') != '0'
@@ -3120,16 +3159,20 @@ class Attends:
         if use_ckpt:
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = (
                 self._checkpointed_narrow(
-                    narrow_field, model, bank, request, own, concepts, state.known, unread, current,
+                    narrow_field, model, bank_arg, request, own_arg, concepts_arg, known_arg, unread_arg, current,
                     field_caps=self._native_field_caps, previous=previous,
                     proprio=own_rows, intension=intension, projected=projected))
         else:
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
-                model, bank, request, own, concepts, state.known, unread, current,
+                model, bank_arg, request, own_arg, concepts_arg, known_arg, unread_arg, current,
                 field_caps=self._native_field_caps, return_state=True, projected=projected,
                 **({} if previous is None else dict(previous=previous)),
                 **({} if own_rows is None else dict(proprio=own_rows)),
                 **({} if intension is None else dict(intension=intension)))
+        if use_window:
+            look_field, extent, words, looked, perceived, look_state = unpad_stream_narrow(
+                stream_win, bank, owner, w_idx, w_valid, o_idx, o_valid,
+                look_field, extent, words, looked, perceived, look_state, focus)
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)
