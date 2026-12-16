@@ -19,7 +19,6 @@ no operator.
 """
 import torch
 
-from HostReads import free
 from Memory import STMChunks
 
 
@@ -97,8 +96,7 @@ def evaluate(language, tree, *, leaves=None):
     kernel). ``leaves`` ``[B, C, D]`` gives the leaves' values in place of
     the tree's own (``BUFFER``); the gradient of a computed node reaches the
     leaves it stands over. A round computes every node whose children are
-    known, so the rounds are the tree's height. Where a read of the tree
-    would wait for the device, :func:`_evaluate_in_order` computes the same."""
+    known, so the rounds are the tree's height."""
     value = tree[STMChunks.BUFFER] if leaves is None else leaves
     children, operator = tree[STMChunks.CHILDREN], tree[STMChunks.OPERATOR]
     left, right = children[..., 0], children[..., 1]
@@ -109,20 +107,18 @@ def evaluate(language, tree, *, leaves=None):
     computable = held & (left >= 0) & (operator[..., None] == concepts).any(-1)
     # A leaf, and a node no kernel computes, is known as it stands.
     known = held & ~computable
-    if not free(value):
-        return _evaluate_in_order(table, value, left, right, operator, computable, known)
     out = value
     computed = torch.zeros_like(held)
     for _ in range(held.shape[1]):
         left_known = known.gather(1, left.clamp_min(0)) | (left < 0)
         right_known = known.gather(1, right.clamp_min(0)) | (right < 0)
         ready = computable & ~known & left_known & right_known
-        if not bool(ready.any()):  # free(value)
+        if not bool(ready.any()):
             break
         updates = []
         for concept, arity, adapter, _ in table:
             mask = ready & (operator == concept) & ((right >= 0) if arity == 2 else (right < 0))
-            index = mask.nonzero()  # free(value)
+            index = mask.nonzero()
             if not len(index):
                 continue
             row, node = index.unbind(-1)
@@ -147,40 +143,6 @@ def evaluate(language, tree, *, leaves=None):
         # A ready node no kernel took (its arity differs from its children's
         # count) is known as it stands.
         known = known | ready
-    return out, computed
-
-
-def _operand(adapter, value):
-    content = getattr(getattr(adapter, 'gl', adapter), 'content_operand', None)
-    return content(value) if callable(content) else value
-
-
-def _evaluate_in_order(table, value, left, right, operator, computable, known):
-    """:func:`evaluate` with fixed shapes and no read of the tree: each step
-    computes, in every stream, the first node whose children are known. A
-    stream with no such node is left as it is, so as many steps as there are
-    places reach every node of any tree."""
-    out, computed = value, torch.zeros_like(known)
-    for _ in range(known.shape[1]):
-        ready = (computable & ~known
-                 & (known.gather(1, left.clamp_min(0)) | (left < 0))
-                 & (known.gather(1, right.clamp_min(0)) | (right < 0)))
-        node = ready.int().argmax(1, keepdim=True)
-        live = ready.gather(1, node)
-        at_left, at_right, made_by = (part.gather(1, node) for part in (left, right, operator))
-        first, second = (STMChunks.gather(out, at.clamp_min(0)) for at in (at_left, at_right))
-        result, taken = STMChunks.gather(out, node), torch.zeros_like(live)
-        for concept, arity, adapter, _ in table:
-            mask = live & (made_by == concept) & ((at_right >= 0) if arity == 2 else (at_right < 0))
-            # A stream the rule does not take gives it an operand whose
-            # gradient is finite, and takes nothing from it.
-            operands = [_operand(adapter, torch.where(mask[..., None], side, .5))
-                        for side in (first, second)[:arity]]
-            result = torch.where(mask[..., None], adapter(*operands).to(out), result)
-            taken = taken | mask
-        out = out.scatter(1, node[..., None].expand_as(result), result)
-        computed = computed.scatter(1, node, computed.gather(1, node) | taken)
-        known = known.scatter(1, node, known.gather(1, node) | live)
     return out, computed
 
 

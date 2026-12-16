@@ -44,7 +44,6 @@ from dataclasses import dataclass
 
 from RoundTensors import index_range, row_table
 import torch
-from HostReads import free
 
 
 @dataclass(frozen=True)
@@ -191,13 +190,13 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     lanes_sub, _ = owner._field_pi_columns(
                         store, values, addr, delayed_cur, target_order=order,
                         bands=bands, support=support)
-                elif not free(values):
+                elif compiling:
                     addr = index_range(N, device=device)[:, None].expand(-1, B)
                     lanes_sub, _ = owner._field_pi_columns(
                         store, values, addr, delayed_cur, target_order=order,
                         bands=bands, support=support)
                 else:
-                    nz = (values[:lo].detach().amax(dim=(1, 2, 3)) > 0).nonzero().flatten()  # free(values)
+                    nz = (values[:lo].detach().amax(dim=(1, 2, 3)) > 0).nonzero().flatten()
                     if nz.numel():
                         lanes_sub, _ = owner._field_pi_columns(
                             store, values.index_select(0, nz), nz[:, None].expand(-1, B),
