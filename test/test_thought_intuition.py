@@ -349,6 +349,8 @@ def test_output_ownership_excludes_understanding_and_expectation():
     model, registry, store, refs = setup()
     owner = model._concept_owner()
     model.conceptualSpaces = torch.nn.ModuleList([owner])
+    model.inputSpace, model.outputSpace = torch.nn.Module(), torch.nn.Module()
+    model.inputSpace.look_network = model.outputSpace.motor_network = None
     parameters = (list(owner.intuit_map.parameters())
                   + list(owner.intuition.parameters()))
     optimizer = SimpleNamespace(param_groups=[dict(params=parameters)])
