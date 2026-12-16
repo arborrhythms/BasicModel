@@ -5005,3 +5005,13 @@ or the complete training suite. The existing scalar conversion warning in
 the echo forms suite remains.
 
 Documentation review completed. `test/test_doc_links.py` passed 128/128 in 23.00 s (492,752 KiB peak). Total across the eight requested suites was 216 passed with no skips or expected failures.
+
+### MPS component verification (Stage 3, 2026-12-15)
+
+Merged `origin/codex/item10-integrate-stage3` (`47ff5bc951`) into `main`:
+
+* **CPU sanity (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`):** `test_item10_stage3.py`, `test_sensory_field.py`, and `test_doc_links.py` passed **152 passed in 271.92 s** (0 failed, 0 skipped).
+* **Native MPS (`BASICMODEL_DEVICE=mps MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`, `mps:0` `ArborBook.local`):**
+  * `test/test_sensory_field.py` (including `backend='inductor'` on MPS after Codex's device-agnostic fixture fix): **17 passed in 27.63 s** (0 failed, 0 skipped).
+  * `test/test_item10_stage3.py` (three-way and 24-order registered replay parity on MPS at zero tolerance): **7 passed in 193.02 s** (0 failed, 0 skipped).
+* `B=4` / `B=8` `bf16` Inductor throughput sweeps remain deferred until Claude's host-boundary refactor lands.
