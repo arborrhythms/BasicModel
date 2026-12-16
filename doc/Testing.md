@@ -5533,3 +5533,34 @@ Check zero post-warmup graphs, peak live memory over several bricks,
 fixed-schedule inactive masks, query and delay isolation, the gradient
 at zero drive and independent reader retention. Compare Metal queue
 waits and overlapping kernels directly. Keep the default off.
+
+## MTM as the resident cache of LTM ideas, EXPERIMENTAL (2026-12-16)
+
+Branch `claude/mtm-cache-and-split-commit` off `5b1d7dce73`. Submitted early at
+Alec's request, before a broad test run. CPU fp32 only, nothing run on MPS.
+
+- **What changed.** [MemoryCache](../bin/MemoryCache.py): a brick works on
+  MTM's resident idea rows (`SymbolSpace.residentIdeas`, default 4096; 0 works
+  on LTM directly). The commit and its costs are unchanged and write there.
+  Ideas go down to LTM after the brick, only if it passed. Queries are answered
+  by resident rows; what they sought is searched for in all of LTM at the
+  break, and matches are resident from the next brick.
+- **Limits.** The relation table is the concept allocator's own and is still
+  read and written inside the brick. A refused brick drops relations that name
+  its ideas, but not evidence it added to older relations. Once LTM outgrows
+  the cache, a match that is not resident arrives one brick late.
+- **Seeded B=8 `BasicModel_dev4096.xml`.** LTM idea-column operations in the
+  brick: 235 reads and 70 writes before, none after. Reconstruction is equal in
+  both bricks (`0.661331057548523`, `0.6816046237945557`). After three bricks,
+  905 of 910 tensors are equal with the cache off and on. The other five are
+  `member_cut` tensors, which also differ between two runs with it off. Host
+  reads are still 646, so this does not reduce them. All of LTM was resident
+  here; partial residence is covered only by unit tests.
+- **Checks.** [test_memory_cache](../test/test_memory_cache.py) 10 passed. A run
+  of 8 files gave 78 passed, 5 failed, 5 skipped. Four of the failures also fail
+  on `5b1d7dce73`: `test_ltm_read_only_during_sentence_and_flushed_at_reset` and
+  the three `test_stream_brick_lane_recycling_first_done_stop_and_rewind` cases.
+- **Open.** `test_real_sentence_bricks_train_and_carry_context[False]` failed
+  once in that run, cause unknown; it passed in 7 later runs alone and one with
+  other files. One run of four files took 220 s against 18 s on
+  `5b1d7dce73`, also unexplained. Check both before relying on this.

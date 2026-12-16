@@ -109,6 +109,20 @@ def restore(saved):
         journal.update({stream: dict(reads) for stream, reads in saved.items()})
 
 
+def readdress(source, target):
+    """Move the open journal's effects on rows of ``source`` to the rows of
+    the same names in ``target``."""
+    for stream, reads in (_reads or {}).items():
+        moved = {}
+        for (store, row), effect in reads.items():
+            if store is source:
+                store, row = target, target.index_of_row(source.row_name(row))
+            if row is not None:
+                moved[store, row] = effect
+        reads.clear()
+        reads.update(moved)
+
+
 @torch.no_grad()
 def _apply_store_effects(store, counts):
     rows = list(counts)

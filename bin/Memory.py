@@ -1751,7 +1751,13 @@ class Memory(MemoryStore, nn.Module):
             seat = self._occupied_names()[3].get(int(reference))
             if torch.compiler.is_compiling():
                 return seat
-            return seat if seat is not None and seat < len(self) else None
+            if seat is not None and seat < len(self):
+                return seat
+            if '_requests' in self.__dict__:
+                from MemoryCache import request
+                request(self, lambda store, name=int(reference):
+                        () if store.index_of_row(name) is None else (store.index_of_row(name),))
+            return None
 
         def clear_caches(self):
             for name in self.caches:
@@ -1789,6 +1795,13 @@ class Memory(MemoryStore, nn.Module):
 
         def rebuild_caches(self):
             self._ensure_observations()
+
+        def rebuild_after_publication(self):
+            """The columns were replaced as a block: derive nothing from before."""
+            issued = self._names_issued_value()
+            self.clear_caches()
+            self._record_names_issued(issued)
+            self._empty_episode_version = None
 
         @property
         def working(self):
@@ -2126,6 +2139,14 @@ class Memory(MemoryStore, nn.Module):
                 empty_i = self.row_names.new_empty(0 if squeezed else (q.shape[0], 0))
                 return empty_s, empty_i
             q = q.to(device=self.slots.device, dtype=self.slots.dtype)
+            if '_requests' in self.__dict__:
+                from MemoryCache import GATHERED, request
+                cue = q.detach().clone()
+                def search(store):
+                    scores, rows = store.recall_intension(cue, top_k=GATHERED, min_score=min_score,
+                        normalize=normalize, where=where, order=order, active_only=active_only)
+                    return rows[(rows >= 0) & (scores > 0)].tolist()
+                request(self, search)
             bank = self.slots[:n]
             if normalize:
                 q = q / q.norm(dim=-1, keepdim=True).clamp_min(1e-12)
@@ -4566,6 +4587,8 @@ class MediumTermMemory(Memory):
             field_width=field_width,
             match_part=match_part,
         )
+        object.__setattr__(self, 'idea_cache', None)
+        self.resident_rows = int(TheXMLConfig.space('SymbolSpace', 'residentIdeas', default=4096))
         from TemporaryPools import BindSymbolLinks
         self.bind_links = BindSymbolLinks(
             batch_size=max(1, int(streams)),
@@ -4736,6 +4759,28 @@ class MediumTermMemory(Memory):
                         _as_vec(entry.where, links.where_wires, device=dev, dtype=dtype).expand(batch, -1),
                         tick.reshape(-1)[:1].expand(batch))
         return token
+
+    def resident_ideas(self, model):
+        """One brick answered from MTM's resident rows of LTM (:mod:`MemoryCache`)."""
+        from MemoryCache import IdeaCache
+        if model.__dict__.get('ltm') is None and 'ltm' not in model._modules:
+            from contextlib import nullcontext
+            return nullcontext()
+        if self.idea_cache is None:
+            object.__setattr__(self, 'idea_cache', IdeaCache(model, self.resident_rows))
+        return self.idea_cache.brick()
+
+    def __deepcopy__(self, memo):
+        # The resident rows are a copy of LTM: the copied model reads its own.
+        cache, self.__dict__['idea_cache'] = self.idea_cache, None
+        try:
+            result = object.__new__(type(self))
+            memo[id(self)] = result
+            for key, value in self.__dict__.items():
+                object.__setattr__(result, key, copy.deepcopy(value, memo))
+            return result
+        finally:
+            self.__dict__['idea_cache'] = cache
 
     def sync_recalled(self, state, store):
         """Update durable pins once a functional root view is committed."""

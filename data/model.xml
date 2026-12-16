@@ -555,6 +555,9 @@
          used for inter-sentence prediction).  Separate from
          <truthMaxEntries>.  Default 1024. -->
     <ltmCapacity>1024</ltmCapacity>
+    <!-- Idea rows of LTM held by MTM during a brick. LTM is read and written
+         only between bricks. 0 works on LTM directly. -->
+    <residentIdeas>4096</residentIdeas>
     <episodicConcepts>4</episodicConcepts>
     <relationCapacity>8192</relationCapacity>
     <equalityWitnessCapacity>8192</equalityWitnessCapacity>
