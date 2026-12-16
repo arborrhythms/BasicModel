@@ -37,17 +37,21 @@ def bare(owner, points):
 def place_row(owner, *, admit=False):
     """The scalar address survives even when there is no positive what."""
     registry = getattr(owner, 'where_registry', None)
-    if registry is None or 'scalar' not in registry.slices:
+    ranges = None if registry is None else getattr(registry, '_ranges', registry.slices)
+    if registry is None or 'scalar' not in ranges:
         return None
     from Places import definition_keys, admit as reserve
     # The grid is fixed for the registry's lifetime. Cache its host key,
     # never the row, since publication and checkpoint load change the index.
     key = getattr(registry, '_scalar_place_key', None)
     if key is None or admit:
-        where = registry.grid[registry.slices['scalar'][0]].to(owner.similarity_codebook.W)
+        if key is None and not admit and torch.compiler.is_compiling():
+            return None
+        where = registry.grid[ranges['scalar'][0]].to(owner.similarity_codebook.W)
         if key is None:
             key, = definition_keys(where[None], (1 - where)[None], None)
-            registry._scalar_place_key = key
+            if not torch.compiler.is_compiling():
+                registry._scalar_place_key = key
         if admit:
             return reserve(owner, where, 1 - where, key=key)
     return owner.basic_percepts.index.get(key)
