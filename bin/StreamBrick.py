@@ -132,9 +132,20 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None) -> Lan
 
 def stream_round_budget(attention_budget: int, max_units: int, max_packed: int) -> int:
     """Shared compose-loop round budget for multi-sentence stream bricks."""
-    cap = max(1, int(attention_budget))
     packed = max(1, int(max_packed))
+    cap = max(1, int(attention_budget)) * packed
     return min(cap, max(1, 4 * int(max_units) + 8 * packed))
+
+
+def stream_sentence_limit(attention_budget: int, plan: LaneStreamPlan,
+                          sent_idx: torch.Tensor) -> torch.Tensor:
+    """Per-lane round cap for each lane's active packed sentence."""
+    S = plan.starts.shape[1]
+    safe_idx = sent_idx.clamp(0, S - 1)[:, None]
+    units = (plan.ends.gather(1, safe_idx) - plan.starts.gather(1, safe_idx)).squeeze(1).clamp_min(0)
+    in_range = sent_idx < plan.count
+    per_sent = (4 * units + 8).clamp(min=1, max=max(1, int(attention_budget)))
+    return torch.where(in_range, per_sent, per_sent.new_zeros(()))
 
 
 def stream_active_live(full_live: torch.Tensor, word_slots: torch.Tensor,
@@ -157,16 +168,21 @@ def stream_active_own(base_own: torch.Tensor, occ_word_scope: torch.Tensor,
 
 def step_stream_state(present: torch.Tensor, rounds_closed: torch.Tensor, plan: LaneStreamPlan,
                       sent_idx: torch.Tensor, completed: torch.Tensor,
-                      lane_stopped: torch.Tensor, brick_stopping: torch.Tensor):
+                      lane_stopped: torch.Tensor, brick_stopping: torch.Tensor,
+                      sent_rounds: torch.Tensor | None = None,
+                      sent_limit: torch.Tensor | None = None):
     """Advance finished lanes to their next sentence and signal first-lane-done stop."""
-    finished = present & ~lane_stopped & rounds_closed
+    closed_eff = rounds_closed
+    if sent_rounds is not None and sent_limit is not None:
+        closed_eff = closed_eff | (sent_rounds >= sent_limit)
+    finished = present & ~lane_stopped & closed_eff
     next_completed = completed + finished.long()
     hit_target = (finished & plan.stops_brick & (next_completed >= plan.count)).any()
     next_stopping = brick_stopping | hit_target
     can_advance = finished & ~next_stopping & (sent_idx + 1 < plan.count)
     next_sent_idx = sent_idx + can_advance.long()
     next_stopped = lane_stopped | (finished & ~can_advance) | next_stopping
-    next_closed = torch.where(can_advance, torch.zeros_like(rounds_closed), rounds_closed | next_stopping)
+    next_closed = torch.where(can_advance, torch.zeros_like(rounds_closed), closed_eff | next_stopping)
     return next_sent_idx, next_completed, next_stopped, next_stopping, can_advance, next_closed
 
 

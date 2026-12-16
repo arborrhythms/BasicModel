@@ -1467,7 +1467,7 @@ class Attends:
             rem_carry = None
         stream_plan = getattr(s, 'stream_plan', None)
         if stream_plan is not None:
-            from StreamBrick import stream_active_live, stream_active_own, step_stream_state
+            from StreamBrick import stream_active_live, stream_active_own, stream_sentence_limit, step_stream_state
             dev_s = self.present.device
             init_sent_idx = torch.zeros((B_init,), dtype=torch.long, device=dev_s)
             init_completed = torch.zeros((B_init,), dtype=torch.long, device=dev_s)
@@ -1475,8 +1475,10 @@ class Attends:
             init_stopping = torch.zeros((), dtype=torch.bool, device=dev_s)
             lane_active_hist = torch.zeros((budget + 1, B_init), dtype=torch.bool, device=dev_s)
             lane_seg_hist = torch.zeros((budget + 1, B_init), dtype=torch.long, device=dev_s)
+            init_sent_rounds = torch.zeros((B_init,), dtype=torch.long, device=dev_s)
             lane_active_hist[0] = self.present
-            stream_carry = (init_sent_idx, init_completed, init_stopped, init_stopping, lane_active_hist, lane_seg_hist)
+            stream_carry = (init_sent_idx, init_completed, init_stopped, init_stopping,
+                            lane_active_hist, lane_seg_hist, init_sent_rounds)
             init_cur_live = stream_active_live(s.full_live, s.word_slots, stream_plan, init_sent_idx)
         else:
             stream_carry = None
@@ -1547,9 +1549,14 @@ class Attends:
         def rollover(rounds, inputs, grammar, slots, buffer, stream_carry):
             next_cur_live = None
             if stream_carry is not None:
-                sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist = stream_carry
+                sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist, sent_rounds = stream_carry
+                active_lane = self.present & ~lane_stopped & ~rounds.closed
+                next_sent_rounds = sent_rounds + active_lane.long()
+                sent_limit = stream_sentence_limit(self.model.attention_budget, stream_plan, sent_idx)
                 (sent_idx, completed, lane_stopped, brick_stopping, can_advance, next_closed) = step_stream_state(
-                    self.present, rounds.closed, stream_plan, sent_idx, completed, lane_stopped, brick_stopping)
+                    self.present, rounds.closed, stream_plan, sent_idx, completed, lane_stopped, brick_stopping,
+                    sent_rounds=next_sent_rounds, sent_limit=sent_limit)
+                next_sent_rounds = torch.where(can_advance, next_sent_rounds.new_zeros(()), next_sent_rounds)
                 rounds = rounds._replace(closed=next_closed)
                 next_cur_live = stream_active_live(s.full_live, s.word_slots, stream_plan, sent_idx)
                 if fixed_schedule or bool(can_advance.any()):
@@ -1572,7 +1579,8 @@ class Attends:
                 else:
                     lane_active_hist = lane_active_hist.index_copy(0, next_turn, next_active_row)
                     lane_seg_hist = lane_seg_hist.index_copy(0, next_turn, next_seg_row)
-                stream_carry = (sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist)
+                stream_carry = (sent_idx, completed, lane_stopped, brick_stopping,
+                                lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
         def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
@@ -2064,7 +2072,7 @@ class Attends:
                 checkpoint.finish()
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_stream_carry = loop_out
         if final_stream_carry is not None:
-            _, final_completed, _, _, final_active_hist, final_seg_hist = final_stream_carry
+            _, final_completed, _, _, final_active_hist, final_seg_hist, *_ = final_stream_carry
             self.completed_sentences = final_completed.detach()
             self._stream_active_hist = final_active_hist
             self._stream_seg_hist = final_seg_hist

@@ -616,11 +616,11 @@ def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp
         orig_read_round = Attends._read_round
 
         def spy_read_round(self_att, state, rounds, inputs, held_stack, scheduled, pushed, *,
-                           attended=None, encoded=None, cur_live=None):
+                           attended=None, encoded=None, cur_live=None, **kw):
             live = self_att._walk_state.live if cur_live is None else cur_live
             observed_unreads.append((live & ~state.accepted).detach().cpu())
             return orig_read_round(self_att, state, rounds, inputs, held_stack, scheduled, pushed,
-                                   attended=attended, encoded=encoded, cur_live=cur_live)
+                                   attended=attended, encoded=encoded, cur_live=cur_live, **kw)
 
         monkeypatch.setattr(Attends, '_read_round', spy_read_round)
 
@@ -725,4 +725,182 @@ def test_stream_brick_transition_and_segment_remaining_aot_fullgraph():
     assert bool(ref[5]) is True             # next_stopping
     assert ref[7].tolist() == [True, True]  # next_closed
     assert ref[8].tolist() == [[3, 2, 1, 2, 1, 0], [3, 2, 1, 0, 0, 0]]
+
+
+def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path):
+    """Lanes that exhaust per-sentence round budget still close and roll over."""
+    from pathlib import Path
+    from Assessment import begin_echo_lesson
+    import Attention
+    from Models import BaseModel
+    from data import Data
+    from StreamBrick import stream_round_budget, stream_sentence_limit
+
+    texts = ['a', 'b', 'c', 'd']
+    cfg_path = tmp_path / 'mm_rollover_budget.xml'
+    base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    cfg_path.write_text(
+        base_xml
+        .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
+        .replace('<attentionBudget>16</attentionBudget>', '<attentionBudget>16</attentionBudget>')
+    )
+    # MM_early uses 6 by default; set attentionBudget=16 explicitly if needed.
+    if '<attentionBudget>16</attentionBudget>' not in cfg_path.read_text():
+        cfg_path.write_text(
+            cfg_path.read_text().replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>16</attentionBudget>')
+        )
+    model, _ = BaseModel.from_config(str(cfg_path), data=Data())
+    model._tensor_peer_while_eager = True
+    try:
+        begin_echo_lesson(model, include_act=True)
+        model.environment.teacher = None
+        model.train()
+        model.ergodic = False
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        model._stm_reducer().chooser.temperature = 0.0
+        model.inputSpace.data.train_input = list(texts)
+        ds = SentenceStreamDataset(texts, 2)
+        model.sentences_per_brick = 2
+        opt = model.getOptimizer()
+        monkeypatch.setattr(model, '_place_observations', lambda *a, **kw: None)
+        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds})())
+
+        reducer = model._stm_reducer()
+        orig_choose = reducer.choose_look
+
+        def never_done_choose(scores, left, **kw):
+            forced = torch.full_like(scores, -100.0)
+            forced[:, int(reducer._look_menu_columns[1])] = -1e4
+            forced[:, int(reducer._look_menu_columns[0])] = 10.0
+            return orig_choose(forced, left, **kw)
+
+        monkeypatch.setattr(reducer, 'choose_look', never_done_choose)
+
+        assert stream_round_budget(16, 2, 2) == 24
+        import StreamBrick
+        built_plans = []
+        orig_build = StreamBrick.build_lane_stream_plan
+
+        def spy_build(brick, **kw):
+            plan = orig_build(brick, **kw)
+            built_plans.append(plan)
+            return plan
+
+        monkeypatch.setattr(StreamBrick, 'build_lane_stream_plan', spy_build)
+        seen_completed = []
+        orig_rewind = ds.rewind_stream_brick
+
+        def spy_rewind(brick, completed_counts):
+            assert len(built_plans) == 1
+            limit0 = stream_sentence_limit(16, built_plans[0], torch.zeros(2, dtype=torch.long))
+            assert limit0.tolist() == [12, 12]
+            seen_completed.append(list(completed_counts))
+            return orig_rewind(brick, completed_counts)
+
+        monkeypatch.setattr(ds, 'rewind_stream_brick', spy_rewind)
+        model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
+        assert seen_completed == [[2, 2]]
+        assert ds._stream_steps == [2, 2]
+    finally:
+        model.End()
+
+
+def test_stream_brick_rollover_emits_zero_sentence_attends_host_reads(monkeypatch, tmp_path):
+    """Multi-sentence rollover executes fixed-schedule compose without SentenceAttends host reads."""
+    from pathlib import Path
+    from Assessment import begin_echo_lesson
+    from HostReads import HostReads, accelerator_rules
+    from Models import BaseModel
+    from SentenceAttends import Attends
+    from data import Data
+
+    texts = ['a', 'b', 'c', 'd']
+    cfg_path = tmp_path / 'mm_rollover_reads.xml'
+    base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    cfg_path.write_text(
+        base_xml
+        .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
+        .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>16</attentionBudget>')
+    )
+    model, _ = BaseModel.from_config(str(cfg_path), data=Data())
+    model._fixed_round_schedule = True
+    try:
+        begin_echo_lesson(model, include_act=True)
+        model.environment.teacher = None
+        model.train()
+        model.ergodic = False
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        model.inputSpace.data.train_input = list(texts)
+        ds = SentenceStreamDataset(texts, 2)
+        model.sentences_per_brick = 2
+        opt = model.getOptimizer()
+        monkeypatch.setattr(model, '_place_observations', lambda *a, **kw: None)
+        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds})())
+
+        hr = HostReads()
+        orig_run = Attends.run
+
+        def wrapped_run(self_att, *a, **kw):
+            with accelerator_rules(), hr:
+                return orig_run(self_att, *a, **kw)
+
+        monkeypatch.setattr(Attends, 'run', wrapped_run)
+        model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
+        # Verify zero host reads inside the compose/rollover loop (lines < 2075);
+        # post-loop summary extraction reads completion/taken scalars at brick end.
+        loop_reads = {
+            k: v for k, v in hr.reads.items()
+            if k[1].startswith('SentenceAttends.py:') and int(k[1].split(':')[1]) < 2075
+        }
+        assert loop_reads == {}
+        assert sum(model._last_stream_completed or ()) >= 2
+    finally:
+        model.End()
+
+
+def test_stream_brick_synchronous_rounds_rollover(monkeypatch, tmp_path):
+    """Synchronous rounds cleanly reset carry state across multi-sentence lane rollovers."""
+    from pathlib import Path
+    from Assessment import begin_echo_lesson
+    from Models import BaseModel
+    from data import Data
+
+    texts = ['a', 'b', 'c', 'd']
+    cfg_path = tmp_path / 'mm_sync_rollover.xml'
+    base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    base_xml = base_xml.replace(
+        '<architecture>',
+        '<architecture><sensoryField>true</sensoryField><synchronousRounds>true</synchronousRounds><pipelinedRounds>true</pipelinedRounds>',
+    )
+    cfg_path.write_text(
+        base_xml
+        .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
+        .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>16</attentionBudget>')
+    )
+    model, _ = BaseModel.from_config(str(cfg_path), data=Data())
+    model._tensor_peer_while_eager = True
+    try:
+        begin_echo_lesson(model, include_act=True)
+        model.environment.teacher = None
+        model.train()
+        model.ergodic = False
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        model.inputSpace.data.train_input = list(texts)
+        ds = SentenceStreamDataset(texts, 2)
+        model.sentences_per_brick = 2
+        opt = model.getOptimizer()
+        monkeypatch.setattr(model, '_place_observations', lambda *a, **kw: None)
+        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds})())
+
+        model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
+        assert model._last_stream_completed is not None
+        assert sum(model._last_stream_completed) >= 2
+    finally:
+        model.End()
 

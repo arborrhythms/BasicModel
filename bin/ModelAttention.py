@@ -246,7 +246,12 @@ def stage_input(model):
     if len(model._attention_meters) != B:
         model._attention_meters=tuple(QueryWorkBudget(model.attention_budget) for _ in range(B))
     present = getattr(isp, '_sentence_present_mask', None)
-    if torch.is_tensor(present):
+    stream_plan = getattr(model, '_active_stream_plan', None)
+    if stream_plan is not None:
+        counts = stream_plan.count.to(torch.long).tolist()
+        for meter, count in zip(model._attention_meters, counts, strict=True):
+            meter.size_for_presentation(model.attention_budget, count)
+    elif torch.is_tensor(present):
         counts = present.to(torch.long).tolist()
         for meter, count in zip(model._attention_meters, counts, strict=True):
             meter.size_for_presentation(model.attention_budget, count)
