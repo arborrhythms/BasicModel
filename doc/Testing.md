@@ -5563,4 +5563,5 @@ Alec's request, before a broad test run. CPU fp32 only, nothing run on MPS.
 - **Open.** `test_real_sentence_bricks_train_and_carry_context[False]` failed
   once in that run, cause unknown; it passed in 7 later runs alone and one with
   other files. One run of four files took 220 s against 18 s on
-  `5b1d7dce73`, also unexplained. Check both before relying on this.
+  `5b1d7dce73`. Two repeats took 17.7 s and 17.6 s, so the change is an
+  unlikely cause.
