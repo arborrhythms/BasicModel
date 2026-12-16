@@ -7520,13 +7520,13 @@ class OperationSelectionLayer(nn.Module):
             legal = torch.where(row_open[:, None], legal, done_only)
         if pipeline is not None:
             from Attention import stage_choices
-            idle, pending, act = pipeline
+            idle, pending, act, *register = pipeline
             opened = torch.ones_like(can_look) if open_rows is None else open_rows.to(legal.device)
             legal = torch.where(opened[:, None] & legal.any(-1, keepdim=True), legal, done_only)
             return stage_choices(scores, legal, idle, pending, can_look, opened, push_open,
                                  looks, pushes, trees, reverses,
                                  trees + act if (act >= 0 and trees + act < reverses) else scores.shape[-1] + 1,
-                                 self.temperature if draw and self.training else 0.)
+                                 self.temperature if draw and self.training else 0., *register)
         # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)

@@ -6,7 +6,7 @@ from SensoryField import SensoryField, Surface, integrate, permeability
 
 
 def example():
-    field = SensoryField.empty((2, 2), 'cpu')
+    field = SensoryField.empty((2, 2))
     look = torch.tensor([[[1., 0.], [0., 0.]], [[.5, .25], [0., 0.]]])
     image = torch.tensor([[[0., 1.], [1., 1.]], [[1., 1.], [.5, .25]]])
     return (field, look, torch.tensor([[True, True], [True, False]]),
@@ -62,7 +62,7 @@ def test_fullgraph_write_credit_and_blink_gradient_boundary(backend):
 
 
 def test_repeated_looks_after_imagination():
-    field = SensoryField.empty((1, 1), 'cpu')
+    field = SensoryField.empty((1, 1))
     off = torch.zeros(1, 1, dtype=torch.bool)
     keep = off[:, 0]
     observed = torch.tensor([[[.2, 0.]]])
@@ -75,7 +75,7 @@ def test_repeated_looks_after_imagination():
 
 @pytest.mark.parametrize('pi', [0., .1, .5, 1.])
 def test_permeability_and_repetition(pi):
-    field = SensoryField.empty((1, 2), 'cpu')
+    field = SensoryField.empty((1, 2))
     x = torch.tensor([[[1., 0.], [.5, .45]]])
     y = torch.tensor([[[0., 1.], [0., 1.]]])
     on = torch.ones(1, 2, dtype=torch.bool)
