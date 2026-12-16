@@ -95,8 +95,7 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         vals = [float(weight)] * len(ids) if weights is None else [float(w) for w in weights][:len(ids)]
         self._in_append = True
         try:
-            for inp, val in zip(ids, vals):
-                dest_row, _ = self.admit(row, inp, val)
+            for dest_row, _ in self.admit_all(row, ids, vals):
                 if dest_row != row:
                     self.row_owner[dest_row] = row
         finally:
@@ -224,9 +223,9 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         return value
 
     @torch.no_grad()
-    def admit(self, row, inp, weight):
+    def admit_all(self, row, inputs, weights):
         """Force invalidation of host member-key cache when an entry is mutated directly."""
-        dest = super().admit(row, inp, weight)
+        dest = super().admit_all(row, inputs, weights)
         # Keep _row_member_keys coherent only while append() owns the write; direct callers invalidate.
         if not self.__dict__.get('_in_append', False):
             self._row_member_keys = []

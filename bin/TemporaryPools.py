@@ -121,28 +121,29 @@ class BindSymbolLinks(nn.Module):
         return torch.where(gate.reshape(-1).bool() & free.any(-1), oldest, -1)
 
     @staticmethod
+    def closure(children):
+        """``[B, N, N]``: the nodes below each node, itself included.
+
+        Squaring doubles the path length, so a fixed number of products
+        covers every path (and any cycle) without a predicate per level.
+        """
+        B, N = children.shape[:2]
+        edges = torch.where(children >= 0, children, N)
+        reach = torch.zeros((B, N, N + 1), device=children.device).scatter(2, edges, 1.)[..., :N]
+        reach = torch.maximum(reach, torch.eye(N, device=children.device))
+        for _ in range(max(0, N - 2).bit_length()):
+            reach = (reach @ reach).clamp_max(1.)
+        return reach
+
+    @staticmethod
+    def below(closure, starts):
+        """``[B, N]``: the nodes at or under any of ``starts``."""
+        return (starts.to(closure)[:, None] @ closure)[:, 0] > 0
+
+    @staticmethod
     def reachable(children, starts):
         """Follow ordered edges downwards, even when a child has many parents."""
-        B, N = starts.shape
-        edges = children.flatten(1)
-        target = torch.where(edges >= 0, edges, N)
-
-        def step(seen, frontier):
-            take = frontier[..., None].expand(-1, -1, 2).reshape(B, -1)
-            hits = seen.new_zeros(B, N + 1).scatter_reduce(1, target, take, reduce='amax')[:, :N]
-            fresh = hits & ~seen
-            return seen | fresh, fresh
-
-        if torch.compiler.is_compiling():
-            return torch.while_loop(lambda seen, frontier: frontier.any(), step,
-                                    (starts.contiguous(), starts.clone().contiguous()))[0]
-        # Keep an absorbing column for absent children. Include the
-        # previous set in each reduction so a shared child stays live.
-        seen = torch.nn.functional.pad(starts, (0, 1))
-        for _ in range(N - 1):
-            take = seen[:, :N, None].expand(-1, -1, 2).reshape(B, -1)
-            seen = seen.scatter_reduce(1, target, take, reduce='amax')
-        return seen[:, :N].contiguous()
+        return BindSymbolLinks.below(BindSymbolLinks.closure(children), starts)
 
     def __init__(
         self,

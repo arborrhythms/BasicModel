@@ -103,11 +103,12 @@ def simultaneous(values, support):
     # Retain the bounded eager path for large scenes.
     masks = ((support,) if torch.compiler.is_compiling() and support.shape[1] <= 32
              else support.split(tile, dim=1))
+    absent = ~support
+    masks = (absent,) if len(masks) == 1 else absent.split(tile, dim=1)
     for mask in masks:
-        selected = values.unsqueeze(2).masked_fill(~mask[None, ..., None], -torch.inf)
-        strongest = selected.amax(3)
-        pieces.append(strongest.masked_fill(~mask.any(-1)[None, ..., None], 0))
-    return torch.cat(pieces, dim=2)
+        pieces.append(values.unsqueeze(2).masked_fill(mask[None, ..., None], -torch.inf).amax(3))
+    strongest = pieces[0] if len(pieces) == 1 else torch.cat(pieces, dim=2)
+    return strongest.masked_fill(absent.all(-1)[None, ..., None], 0)
 
 
 def colocate(products, support):

@@ -255,6 +255,11 @@ def _spelling_inventory(basic):
     return result
 
 
+def prepare_spellings(basic):
+    """Spell the inventory on the host, so a captured inverse only reads it."""
+    _spelling_inventory(basic)
+
+
 def codebook(basic):
     """Each predicted percept's byte projection."""
     rows, table, _ = _spelling_inventory(basic)

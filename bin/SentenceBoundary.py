@@ -5,6 +5,16 @@ import torch
 from Meaning import ConceptualMeaning, frozen_metadata
 
 
+def _stored_fields(value):
+    """A dataclass's init fields as kept. A record that converts lazily on
+    read (it defines ``_copy_with``) is read past its conversion; any other
+    is read plainly, which a captured graph can trace."""
+    names = [f.name for f in value.__dataclass_fields__.values() if f.init]
+    if hasattr(value, '_copy_with'):
+        return {name: object.__getattribute__(value, name) for name in names}
+    return {name: getattr(value, name) for name in names}
+
+
 def detached(value):
     from Understanding import ConceptualField
     if torch.is_tensor(value):
@@ -30,8 +40,7 @@ def detached(value):
     if is_dataclass(value) and not isinstance(value, type):
         # Detach stored values without invoking ThoughtRecord's lazy
         # float conversion or re-validating tensors on the host.
-        updated = {f.name: detached(object.__getattribute__(value, f.name))
-                   for f in value.__dataclass_fields__.values() if f.init}
+        updated = {name: detached(item) for name, item in _stored_fields(value).items()}
         if hasattr(value, '_copy_with'):
             return value._copy_with(**updated)
         return replace(value, **updated)
@@ -66,8 +75,8 @@ def released(value):
             return value
         return type(value)(*items) if hasattr(value, '_fields') else type(value)(items)
     if is_dataclass(value) and not isinstance(value, type):
-        changed = {f.name: new for f in fields(value) if f.init
-                   for old in (object.__getattribute__(value, f.name),) for new in (released(old),) if new is not old}
+        changed = {name: new for name, old in _stored_fields(value).items()
+                   for new in (released(old),) if new is not old}
         if not changed:
             return value
         if hasattr(value, '_copy_with'):

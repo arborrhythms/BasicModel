@@ -11225,6 +11225,13 @@ class PartSpace(Space):
                     if owner is None or id(owner) in seen_ids:
                         continue
                     seen_ids.add(id(owner))
+                    # Each stream edits only its own column, so the columns
+                    # in use can be read once for the whole owner.
+                    states = {name: owner._delay_state(name) for name in ('percept', 'concept')
+                              } if hasattr(owner, '_delay_state') else {}
+                    used = _columns_in_use({
+                        **{name: state[0] for name, state in states.items() if state is not None},
+                        **{name: getattr(owner, name, None) for name in _DELAY_COPIES}})
                     for b_idx, raws in enumerate(seen_by_stream):
                         if not raws:
                             continue
@@ -11240,10 +11247,10 @@ class PartSpace(Space):
                                 rows_to_add.append(ephemeral_new[raw])
                         if not rows_to_add and not rows_to_clear:
                             continue
-                        p_state = owner._delay_state('percept') if hasattr(owner, '_delay_state') else None
+                        p_state = states.get('percept')
                         if p_state is not None:
                             p_cur = p_state[0]
-                            if b_idx < p_cur.shape[1] and bool(p_cur[:, b_idx].ne(0).any()):
+                            if b_idx in used['percept']:
                                 p_pair = owner._percept_delay_buf('_percept_pair_current')
                                 with torch.no_grad():
                                     for r in rows_to_clear:
@@ -11256,22 +11263,23 @@ class PartSpace(Space):
                                         if p_pair is not None and b_idx < p_pair.shape[1]:
                                             p_pair[r, b_idx, 0] = 1.0
                                             p_pair[r, b_idx, 1] = 0.0
-                        c_state = owner._delay_state('concept') if hasattr(owner, '_delay_state') else None
+                        c_state = states.get('concept')
                         oz = owner.__dict__.get('_modules', {}).get('order_zero')
                         if c_state is not None and oz is not None and (rows_to_add or rows_to_clear):
                             c_cur = c_state[0]
-                            if b_idx < c_cur.shape[1] and bool(c_cur[:, b_idx].ne(0).any()):
+                            if b_idx in used['concept']:
                                 n_out = min(int(oz.nOutput), int(c_cur.shape[0]))
                                 with torch.no_grad():
-                                    if p_state is not None and b_idx < p_state[0].shape[1] and bool(p_state[0][:, b_idx].ne(0).any()):
+                                    if p_state is not None and b_idx in used['percept'] and (
+                                            rows_to_add or bool(p_state[0][:, b_idx].ne(0).any())):
                                         n_basic = len(owner.basic_percepts.index)
                                         rebuilt = owner.order_zero_field(
                                             p_state[0][:n_basic, b_idx:b_idx + 1].unsqueeze(2),
                                             range(n_basic), range(n_out))[:, 0, 0]
                                         c_cur[:n_out, b_idx].copy_(rebuilt.to(c_cur))
-                                        for buf_name in ('_concept_delay_opening', '_concept_delay_post'):
+                                        for buf_name in _DELAY_COPIES:
                                             buf = getattr(owner, buf_name, None)
-                                            if buf is not None and b_idx < buf.shape[1] and bool(buf[:, b_idx].ne(0).any()):
+                                            if buf is not None and b_idx in used[buf_name]:
                                                 buf[:n_out, b_idx].copy_(rebuilt.to(buf))
                                     elif rows_to_add:
                                         unit = c_cur.new_ones((len(rows_to_add), 1, 1))
@@ -11279,9 +11287,9 @@ class PartSpace(Space):
                                         proj = owner.order_zero_field(
                                             unit_lanes, rows_to_add, range(n_out))[:, 0, 0]
                                         c_cur[:n_out, b_idx].add_(proj.to(c_cur)).clamp_(0., 1.)
-                                        for buf_name in ('_concept_delay_opening', '_concept_delay_post'):
+                                        for buf_name in _DELAY_COPIES:
                                             buf = getattr(owner, buf_name, None)
-                                            if buf is not None and b_idx < buf.shape[1] and bool(buf[:, b_idx].ne(0).any()):
+                                            if buf is not None and b_idx in used[buf_name]:
                                                 buf[:n_out, b_idx].add_(proj.to(buf)).clamp_(0., 1.)
 
     def seat_bytes(self, surfaces):
@@ -17090,10 +17098,13 @@ class ConceptualSpace(Space):
             addresses = addresses[:, None].expand(-1, B)
         lanes, ids = [], []
         store = _concept_alloc_of(self).layer(0)
+        things = getattr(store, '_thing_columns', False)
+        # One read gives every stream's seated rows.
+        seated = addresses[:S].T.tolist() if things else None
         for b in range(B):
             # Every seated concept's own symbol, read or not by a concept
             # above it.
-            view = (store.seated_symbols(addresses[:S, b]) if getattr(store, '_thing_columns', False)
+            view = (store.seated_symbols(seated[b]) if things
                     else self._concept_field_store(addresses[:S, b]))
             seats = getattr(view, '_thing_seats', None)
             if seats is None or not len(seats):
@@ -20789,7 +20800,7 @@ def _analysis_property_signature(space, device="cpu"):
     return signature.to(device=target_device), discard
 
 
-def _predicate_unit_spans(slab, atom_on, discard_on):
+def _predicate_unit_spans(slab, atom_on, discard_on, *, padded=False):
     """The unit tiling from the learned atom predicate over a bool signature
     slab (fold-ladder plan, contracts 2-3).  ``slab`` ``[B, N, C]`` bool:
     which columns (atomic wholes and property rows) hold at each position;
@@ -20810,7 +20821,23 @@ def _predicate_unit_spans(slab, atom_on, discard_on):
     run_start = is_run & (~prev_run | atom_here | atom_prev)
     run_end = is_run & (~next_run | atom_here | atom_next)
     from Meronomy import span_table
-    return span_table(run_start & is_run, run_end & is_run)
+    return span_table(run_start & is_run, run_end & is_run, padded=padded)
+
+
+_DELAY_COPIES = ('_concept_delay_opening', '_concept_delay_post')
+
+
+def _columns_in_use(tables):
+    """The streams (second axis) holding a nonzero, per named table, in one read."""
+    used = {name: set() for name in tables}
+    held = [(name, value) for name, value in tables.items() if value is not None]
+    if held:
+        seats = [(name, b) for name, value in held for b in range(value.shape[1])]
+        flags = torch.cat([value.ne(0).movedim(1, 0).flatten(1).any(1) for _, value in held]).tolist()
+        for (name, b), flag in zip(seats, flags, strict=True):
+            if flag:
+                used[name].add(b)
+    return used
 
 
 def _type_run_spans(type_ids, absent=None, *, padded=False):
@@ -21083,7 +21110,7 @@ class WholeSpace(Space):
         idx = torch.tensor([list(raw)], dtype=torch.long, device="cpu").clamp(0, 255)
         slab, columns = self._predicate_slab(idx)
         atom_on, discard_on = self._predicate_masks_host_cached()
-        fine = _predicate_unit_spans(slab, atom_on[columns], discard_on[columns])
+        fine = _predicate_unit_spans(slab, atom_on[columns], discard_on[columns], padded=True)
         return [(int(a), int(z)) for a, z in fine[0].tolist() if z > a]
 
     def delimiter_values(self, device=None):

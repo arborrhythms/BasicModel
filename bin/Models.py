@@ -9500,6 +9500,8 @@ class BasicModel(BaseModel):
         self._prepare_sentence_reference_banks_host(ref_source)
         if owner is not None and getattr(owner, 'basic_percepts', None) is not None:
             owner.basic_percepts._refresh_pi()
+            from FieldReverse import prepare_spellings
+            prepare_spellings(owner.basic_percepts)
         _ltm_store = getattr(self.symbolSpace, 'ltm_store', None)
         if _ltm_store is not None and hasattr(_ltm_store, '_occupied_names'):
             _ltm_store._occupied_names()
@@ -11741,15 +11743,15 @@ class BasicModel(BaseModel):
             report["sentences"] += int(sentences)
         if seconds:
             report["seconds"] += float(seconds)
+        # Every question of the batch shares the two costs. Read each once.
+        answer, recon = (float(cost.detach()) if torch.is_tensor(cost) else 0. for cost in (answer_cost, recon_cost))
         for question in question_batch(questions):
             fam = report["families"].setdefault(question.relation.value, {
                 "batches": 0, "answer_cost_sum": 0.0,
                 "reconstruction_cost_sum": 0.0})
             fam["batches"] += 1
-            if torch.is_tensor(answer_cost):
-                fam["answer_cost_sum"] += float(answer_cost.detach())
-            if torch.is_tensor(recon_cost):
-                fam["reconstruction_cost_sum"] += float(recon_cost.detach())
+            fam["answer_cost_sum"] += answer
+            fam["reconstruction_cost_sum"] += recon
 
     def _record_thinking(self, result):
         report = self._what_report_state()
@@ -23521,7 +23523,7 @@ class BasicModel(BaseModel):
             if sentence_field is not None:
                 self.inputSpace._ar_grammar_leaf_mask = sentence_field.grammar_leaves(source_leaf_mask)
                 if not torch.compiler.is_compiling():
-                    self._sentence_read_order = tuple(sentence_field.source_order(b) for b in range(B))
+                    self._sentence_read_order = sentence_field.source_orders()
             elif looks is not None and not torch.compiler.is_compiling():
                 orders = looks.source_orders()
                 self._sentence_read_order = tuple(orders[b] for b in range(B))

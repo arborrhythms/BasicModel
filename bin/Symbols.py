@@ -303,12 +303,12 @@ def _field_shape(a, c, orders):
 
 @torch.library.custom_op("basicmodel::pool_field_grad", mutates_args=())
 def _pool_field_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=a.device.type == 'cpu')
+    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=a.device.type == 'cpu' and not torch.compiler.is_compiling())
 
 
 @torch.library.custom_op("basicmodel::pool_activity_grad", mutates_args=())
 def _pool_activity_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor, orders: int) -> torch.Tensor:
-    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=a.device.type == 'cpu', orders=orders)[0]
+    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=a.device.type == 'cpu' and not torch.compiler.is_compiling(), orders=orders)[0]
 
 
 @_pool_activity_grad.register_fake

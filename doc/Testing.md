@@ -4328,6 +4328,66 @@ documentation worker passed 125/125 in 17.55 s (0.43 GiB peak).
     - `test/test_doc_links.py`: **126 passed** (verified after final `todo.md` / `doc/Testing.md` edits).
   - **MPS `inductor` `bf16` (`ArborBook.local`):** `util.compile(..., fullgraph=True, backend='inductor')` passed on `mps:0` (`MPS_IMAGINATION_FIXES_OK` in `26s`) for `Salience.above(..., queries=2)` parity/isolation with 2 coincident placed readings and `SensoryField.integrate`.
 
+### 2026-12-15: Order Propagation, Shared Tensor Work & Batched Reads (CPU)
+
+`claude/item10-tiny-ops-and-stalls`, cut from `a4da725d75`.
+
+One seeded CPU brick, `BasicModel_dev4096.xml`, `B=8`, `--fixed-schedule`, `MODEL_COMPILE=none`, AMP off:
+
+| | `a4da725d75` | branch |
+|---|---:|---:|
+| Tensor operations, views excluded | 1,235,886 | 1,047,961 (-15.2%) |
+| Output of at most 256 elements | 661,353 | 584,803 |
+| 257 to 4,096 | 352,464 | 258,176 |
+| 4,097 to 65,536 | 135,306 | 114,285 |
+| Above 65,536 | 79,109 | 83,048 |
+| Host reads | 1,485 | 1,448 |
+| Reads that can synchronize an accelerator, at most | about 350 | about 310 |
+| `input_reconstruction`, warmup then measured | 0.661331057548523, 0.6816046237945557 | the same |
+
+The operation census of `a4da725d75` counted 1,486 reads and its read census 1,485. Neither target was met in full: small outputs are still 80% of operations, and reads fell by about 40.
+
+- **Order propagation.** `OrderContract` proposes each node's category by pointer jumping and its order by a (max,+) longest path, squared `ceil(log2)` times, then checks every node once against its own table. Nodes that reach a refused node or a cycle are refused. `_resolve_tree_types(by_level=True)` keeps the level-by-level resolution as the reference. Very large pools, where the path weights would leave fp32, still use it. The two agree exactly on random shared, cyclic and illegal trees and on the longest chain. `_propagate` went from 90,932 operations to none on this path. Its replacements cost about 24,000.
+- **`_dense_products`.** One `prod` over all groups: 49,200 to 9,840. Multiplication order may differ, so parity is to fp32 roundoff. The brick's cost did not change in any digit. A `cumprod` was tried first and moved the cost in the fifth digit, because the CPU kernel accumulates in double precision.
+- **`cross_weight_gate`.** `Layer._kept_gate` keeps a gate until a weight is written or replaced: 34,320 to a handful. The key is the weight's identity, address, version, device and dtype. A compiled or inference read makes it again. A write through `.data` leaves no version, so `_reset_candidate_slot` now writes the parameter.
+- **Menus.** `composition_orders` issues one selection for every bind and one for every interpretation. `symbolic_options` gathers its top choices together.
+- **STM.** `STMChunks.put` shares one seat mask between the fields of a node, and `apply_choice` no longer copies seven fields that it then overwrites. `choose_each` skips carries that a step returned untouched. Stacking same-shape fields was tried and removed: each field needs its own storage, so the copies out cost as many dispatches as the stack saved.
+- **`GradientProjection.gradients`.** No change was possible there. Its operations are the model's backward kernels inside `torch.autograd.grad`, not a loop over parameters, so `torch._foreach_*` does not apply. They fell from 54,271 to 52,979 with the forward.
+- **Reads.** The sentence opening reads every stream's references together, and the read order and seated symbols each take one read for all streams. `admit_all` writes a row's entries after one read per chained row. Identity allocation takes one packet. `_choose_selected_thought_action` stays at 38, one packet per decision, because each decision's menu depends on the result of the one before.
+- **CPU-only shortcuts.** `_tiled_pool_vjp` now also requires that nothing is compiling. The others already checked both.
+
+CPU checks: `test_sentence_fullgraph_regions.py` with `RUN_SLOW=1 RUN_SLOW_FRACTION=1`, **3 passed**. The other named suites and the new `test_item10_batched_tensors.py`, **184 passed**; the bf16 resolution test was added afterwards and passes. All 155 neighbouring files ran to completion, 2,142 cases, with **71 failed**. The same 71 fail on `a4da725d75`, with the same errors apart from line numbers, set order and one measured value.
+
+**Needs MPS `bf16` Inductor:** zero graphs after warmup; the path resolution, which leaves autocast for its fp32 `log2` and `exp2` weights (CPU bf16 autocast agrees with the reference, eager and captured); `prod` in `_dense_products` and its gradient; steady `B=4` and `B=8` throughput and queue stalls; the kept gate across optimizer steps, since a fused step must advance the weight's version.
+
+
+### 2026-12-15: Whole-Sentence Graph Breaks, Host Reads & Tensor Dispatches (CPU)
+
+`claude/item10-graph-breaks-and-host-reads`, cut from `918d3e069c` and merged with `d891b7d024`.
+
+- **Graph breaks.** `FieldReverse.prepare_spellings` builds the spelling inventory before capture, and `SentenceBoundary` reads raw stored fields only for records that define `_copy_with`. `test_sentence_fullgraph_regions.py` with `RUN_SLOW=1 RUN_SLOW_FRACTION=1`: **3 passed**, the one-look and several-look whole sentences and the regions check.
+- **Reachability.** `BindSymbolLinks.closure` squares the child relation 7 times for the 128-seat bank, replacing 127 eager scatters or a captured `while_loop` with a predicate per level. A release shares one closure between its two reads.
+- **Dispatches.** Order propagation uses four operations per level instead of six. The compose menu reads the bank once for every interpreting variant.
+- **Reads.** Sparse admission, delay-column checks, committed chunks, attention allowances and the batch report each read one packet.
+- **Copies.** `_CodebookBank` assembled the full live bank before checking its cache. It now does so only when the bank changed. `match_symbols` copies whole keys by row.
+
+One seeded CPU brick, `BasicModel_dev4096.xml`, `B=8`, `--fixed-schedule`, `MODEL_COMPILE=none`, AMP off:
+
+| | `918d3e069c` | branch | merged with `d891b7d024` |
+|---|---:|---:|---:|
+| Host reads | 1,676 | 1,485 | 1,486 |
+| Tensor operations, views excluded | 1,381,130 | 1,230,740 | 1,235,886 |
+| `input_reconstruction` | 0.6816046237945557 | 0.6816046237945557 | 0.6816046237945557 |
+
+The branch's operation count precedes the two copy fixes. About 1,137 of the remaining reads are CPU-only shortcuts or reads of host tensors, by inspection of their guards: `active_targets` 460, `_tiled_pool_vjp` 441, optimizer steps 65, byte spans 63, the compose replay 52, the idle look 52 and the empty-room check 4. They save work on CPU and were kept. At most about 350 can synchronize an accelerator. The largest are `_choose_selected_thought_action` 38, sparse `admit` 19 and `ReferenceClose.accessible` 16.
+
+No final throughput comparison was taken. Earlier runs shared the machine and varied between 0.27 and 0.41 sent/s on the same code.
+
+CPU checks on the merged tree: 18 files, **203 passed, 2 failed**. `test_compose_bind_filters_the_same_collection_order_before_choice` and `test_pool_and_unpooled_stm_share_the_menu_and_states_never_prepend` fail identically on `d891b7d024` and are in the [last sweep's list](plans/2026-12-15-cpu-sweep-87e0dac096.md). `test_sentence_quota_applies_to_different_roots_and_resets[None]` failed once on the branch without a kept traceback. It did not recur in 27 further rounds of two runs on either commit. The wider neighbouring run (1,609 cases) was stopped for the merge and is not a receipt.
+
+**Needs MPS `bf16` Inductor:** zero graphs after warmup with `closure` in place of the `while_loop`, and its batched products under autocast; `B=4` and `B=8` steady throughput; a profile of backward and queue stalls, which CPU counts cannot show; whether the optimizer's step counters stay on the host.
+
+
 ### 2026-12-15: Steady-State Inductor Guards, First-Pi Topology Publish & `Salience.above` Stride Fix
 
 - **Merged `claude/item10-graph-breaks` (`58221147aa`) + `bin/Salience.py` `torch.cond` `.contiguous()` fix onto `main`:**

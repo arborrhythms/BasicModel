@@ -34,3 +34,9 @@ def row_table(owner, key, values, device, dtype=torch.long):
         with torch.inference_mode(False):
             entry = cache[key] = (layout, torch.tensor(values, device=device, dtype=dtype))
     return entry[1]
+
+
+def choose_each(active, new, old):
+    """``torch.where(active, new, old)`` for each pair under one scalar
+    ``active``. A carry the step returned untouched is kept as it is."""
+    return tuple(b if a is b else torch.where(active, a, b) for a, b in zip(new, old, strict=True))

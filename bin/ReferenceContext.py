@@ -181,34 +181,41 @@ def composition_orders(orders, denotations, binary_rules, unary_rules, *, refere
                   OrderReference(ids[:, 1:], timelines[:, 1:]))
     binary = []
     pair_orders = menu_orders(binary_rules, (orders[:, :-1], orders[:, 1:]), binary_ids)
+    if references is not None:
+        newest = ((orders >= 0).sum(-1)-1).clamp_min(0)
+        mention = orders.gather(1, newest[:, None])
+    bound = {} if references is None else {
+        variant: seat for seat, variant in enumerate(
+            variant for variant, index in enumerate(binary_ops)
+            if getattr(binary_rules[index], 'method_name', None) == 'bind')}
+    if bound:
+        # A referent's order is its menu column's (the discourse, else a
+        # named node of the tree: STMChunks.bind_menu).
+        at = torch.tensor(tuple(bound), device=orders.device)
+        chunk = references['binary_choices'][..., 1].index_select(2, at)
+        referents = torch.where(chunk >= 0, references['binary_requested_orders'][..., 1].index_select(2, at),
+                                mention[..., None]).unbind(-1)
     for variant, index in enumerate(binary_ops):
-        value = pair_orders[index]
-        if references is not None and getattr(binary_rules[index], 'method_name', None) == 'bind':
-            # A referent's order is its menu column's (the discourse, else a
-            # named node of the tree: STMChunks.bind_menu).
-            chunk = references['binary_choices'][:, :, variant, 1]
-            bound = references['binary_requested_orders'][:, :, variant, 1]
-            live = orders >= 0
-            newest = (live.sum(-1)-1).clamp_min(0)
-            mention = orders.gather(1, newest[:, None]).expand_as(chunk)
-            value = torch.where(chunk >= 0, bound, mention)
-        binary.append(value)
+        binary.append(referents[bound[variant]] if variant in bound else pair_orders[index])
     unary = []
     single_orders = menu_orders(unary_rules, (orders,))
+    interpreted = () if references is None else tuple(
+        variant for variant, index in enumerate(unary_ops) if unary_rules[index].method_name == 'interpret')
+    if interpreted:
+        # One read of the bank serves every variant that interprets.
+        identity = references['unary_refs'][..., 0].index_select(2, torch.tensor(interpreted, device=orders.device))
+        native = torch.full_like(identity, -1)
+        if bank.denoted_orders is not None and bank.ids.shape[1]:
+            native = torch.where(bank.ids[:, None, None] == identity[..., None],
+                                 bank.denoted_orders[:, None, None], -1).amax(-1)
+        if bank.types is not None:
+            native = torch.maximum(native, torch.where(
+                bank.types.identities[:, None, None] == identity[..., None, None],
+                bank.types.orders[:, None, None], -1).flatten(3).amax(-1))
+        own = torch.stack([single_orders[unary_ops[variant]] for variant in interpreted], -1)
+        native = dict(zip(interpreted, torch.where(native >= 0, native, own).unbind(-1), strict=True))
     for variant, index in enumerate(unary_ops):
-        value = single_orders[index]
-        if references is not None and unary_rules[index].method_name == 'interpret':
-            identity = references['unary_refs'][:, :, variant, 0]
-            native = torch.full_like(value, -1)
-            if bank.denoted_orders is not None and bank.ids.shape[1]:
-                native = torch.where(bank.ids[:, None] == identity[..., None],
-                                     bank.denoted_orders[:, None], -1).amax(-1)
-            if bank.types is not None:
-                native = torch.maximum(native, torch.where(
-                    bank.types.identities[:, None] == identity[..., None, None],
-                    bank.types.orders[:, None], -1).flatten(2).amax(-1))
-            value = torch.where(native >= 0, native, value)
-        unary.append(value)
+        unary.append(native[variant] if variant in interpreted else single_orders[index])
     return torch.cat((
         torch.stack(binary, -1).flatten(1) if binary else orders.new_empty(B, 0),
         torch.stack(unary, -1).flatten(1) if unary else orders.new_empty(B, 0),
@@ -589,12 +596,12 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                 count = min(bank.ids.shape[1], bank.lexical_capacity or bank.ids.shape[1])
                 priority = available * torch.arange(bank.ids.shape[1], 0, -1, device=ids.device)
                 selected = priority.topk(count, dim=-1).indices
-                choices = []
-                for c in range(count):
-                    at = selected[..., c]
-                    choices.append(offer(bank.values.gather(1, at[..., None].expand(*at.shape, D)),
-                        bank.ids.gather(1, at), bank.relations.gather(1, at),
-                        available.gather(-1, at[..., None]).squeeze(-1), resolved=True))
+                at = selected.flatten(1)
+                columns = (bank.values.gather(1, at[..., None].expand(*at.shape, D)).unflatten(1, selected.shape[1:]),
+                           bank.ids.gather(1, at).unflatten(1, selected.shape[1:]),
+                           bank.relations.gather(1, at).unflatten(1, selected.shape[1:]),
+                           available.gather(-1, selected))
+                choices = [offer(*column, resolved=True) for column in zip(*(c.unbind(2) for c in columns))]
                 choices.append(offer(value, ids, scope.bitwise_and(1) != 0, valid & ~available.any(-1)))
                 return choices
             return [offer(value, ids, scope.bitwise_and(1) != 0, torch.ones_like(valid))]

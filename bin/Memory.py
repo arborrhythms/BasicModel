@@ -899,10 +899,26 @@ class STMChunks:
 
 
     @staticmethod
+    def seat(size, indices, gate):
+        """``[B, size]``: the one place ``indices`` names in each gated row."""
+        positions = index_range(size, device=indices.device)[None]
+        return gate.reshape(-1, 1) & (indices[:, None] >= 0) & (positions == indices[:, None])
+
+    @staticmethod
     def write(value, indices, member, gate):
-        positions = index_range(value.shape[1], device=value.device)[None]
-        mask = gate.reshape(-1, 1) & (indices[:, None] >= 0) & (positions == indices[:, None])
+        mask = STMChunks.seat(value.shape[1], indices, gate)
         return torch.where(mask.reshape(*mask.shape, *([1]*(value.ndim-2))), member[:, None], value)
+
+    @staticmethod
+    def put(state, indices, members, gate):
+        """Write each field's member at one node, ``members`` by field."""
+        state = list(state)
+        if members:
+            mask = STMChunks.seat(state[STMChunks.ROWS].shape[1], indices, gate)
+            for field, member in members.items():
+                value = state[field]
+                state[field] = torch.where(mask.reshape(*mask.shape, *([1]*(value.ndim-2))), member[:, None], value)
+        return state
 
 
     @staticmethod
@@ -914,8 +930,10 @@ class STMChunks:
     @staticmethod
     def released(state, mask):
         """A parent or another root can still hold any of the selected nodes."""
+        from TemporaryPools import BindSymbolLinks
         starts = STMChunks.root_mask(state) & ~mask
-        return STMChunks.under(state, mask) & ~STMChunks.under(state, starts)
+        closure = BindSymbolLinks.closure(state[STMChunks.CHILDREN])
+        return BindSymbolLinks.below(closure, mask) & ~BindSymbolLinks.below(closure, starts)
 
     @staticmethod
     def clear(state, mask):
@@ -991,19 +1009,15 @@ class STMChunks:
                     STMChunks.ACTIVATIONS:activation, STMChunks.REFS:refs, STMChunks.IDENTITY:identity,
                     STMChunks.TIMELINE:timeline, STMChunks.WHERE:where, STMChunks.WHEN:when, STMChunks.TRUTH:truth,
                     STMChunks.STATE:chunk_state}
-        for field, member in defaults.items():
-            if member is None:
-                continue
-            member = (member.to(state[field]) if torch.is_tensor(member) else
-                      torch.as_tensor(member, device=state[field].device, dtype=state[field].dtype))
-            member = member.expand(b, *state[field].shape[2:])
-            result[field] = STMChunks.write(state[field], index, member, active)
-        result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), before[STMChunks.DEPTH], index, active)
-        result[STMChunks.NAMED] = STMChunks.write(state[STMChunks.NAMED], index, torch.full_like(index, int(named)), active)
+        members = {field: (member.to(state[field]) if torch.is_tensor(member) else
+                           torch.as_tensor(member, device=state[field].device, dtype=state[field].dtype)
+                           ).expand(b, *state[field].shape[2:])
+                   for field, member in defaults.items() if member is not None}
+        members[STMChunks.NAMED] = torch.full_like(index, int(named))
         if len(result) > STMChunks.RECENCY:
-            result[STMChunks.RECENCY] = STMChunks.write(
-                state[STMChunks.RECENCY], index, torch.ones_like(index, dtype=state[STMChunks.RECENCY].dtype), active
-            )
+            members[STMChunks.RECENCY] = torch.ones_like(index, dtype=state[STMChunks.RECENCY].dtype)
+        result = STMChunks.put(result, index, members, active)
+        result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), before[STMChunks.DEPTH], index, active)
         result[STMChunks.DEPTH] = before[STMChunks.DEPTH] + active.long()
         reads = before[STMChunks.READ].amax(-1)+1 if count is None else count
         out = STMChunks.read(tuple(result), index, active, count=reads)
@@ -1234,12 +1248,14 @@ class STMChunks:
         state = STMChunks.read(state, torch.stack((newest, first), -1),
                      torch.stack((valid, valid), -1))
         result = list(state)
-        for field, value in enumerate(state):
-            if field in STMChunks._ROW_FIELDS or field in (STMChunks.CHILDREN, STMChunks.READ,
-                                           STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY):
-                continue
-            member = STMChunks.gather(value, source.clamp_min(0)[:, None])[:, 0]
-            result[field] = STMChunks.write(value, node, member, valid)
+        # What this application states itself is written below, once.
+        stated = (STMChunks.CHILDREN, STMChunks.BUFFER, STMChunks.OPERATOR, STMChunks.ROWS,
+                  STMChunks.ACTIVATIONS, STMChunks.RULE, STMChunks.REMEMBERED)
+        origin = source.clamp_min(0)[:, None]
+        result = STMChunks.put(state, node, {
+            field: STMChunks.gather(value, origin)[:, 0] for field, value in enumerate(state)
+            if field not in STMChunks._ROW_FIELDS and field not in stated
+            and field not in (STMChunks.READ, STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY)}, valid)
         if len(state) > STMChunks.STATE:
             st_new = STMChunks.gather(state[STMChunks.STATE], newest.clamp_min(0)[:, None])[:, 0]
             st_old = STMChunks.gather(state[STMChunks.STATE], older.clamp_min(0)[:, None])[:, 0]
@@ -1260,23 +1276,19 @@ class STMChunks:
         roots = STMChunks.write(STMChunks.vine(state), place, node, valid)
         result[STMChunks.ROOTS] = STMChunks.write(roots, result[STMChunks.DEPTH], torch.full_like(node, -1), binary)
         children = torch.stack((first, torch.where(binary, newest, -1)), -1)
-        result[STMChunks.CHILDREN] = STMChunks.write(state[STMChunks.CHILDREN], node, children, valid)
-        result[STMChunks.REMEMBERED] = STMChunks.write(
-            result[STMChunks.REMEMBERED], node, torch.zeros_like(node), valid)
         target = node
-        result[STMChunks.BUFFER] = STMChunks.write(result[STMChunks.BUFFER], target, choice.candidate, valid)
         # The node is its operator: the operator's concept where the choice
         # names it, and never its head's.
         operator = getattr(choice, 'operator', None)
-        result[STMChunks.OPERATOR] = STMChunks.write(
-            result[STMChunks.OPERATOR], target, torch.full_like(node, -1) if operator is None else operator, valid)
         seat = getattr(choice, 'referent_row', None)
         if seat is None:
             seat = torch.full_like(newest, -1)
-        for field, member in ((STMChunks.RULE,torch.full_like(node, -1) if contract is None else contract),
-                               (STMChunks.ROWS,seat), (STMChunks.ACTIVATIONS,choice.candidate.new_zeros(len(newest)))):
-            if member is not None:
-                result[field] = STMChunks.write(result[field], target, member, valid)
+        none = torch.full_like(node, -1)
+        result = STMChunks.put(result, target, {
+            STMChunks.CHILDREN: children, STMChunks.REMEMBERED: torch.zeros_like(node),
+            STMChunks.BUFFER: choice.candidate, STMChunks.OPERATOR: none if operator is None else operator,
+            STMChunks.RULE: none if contract is None else contract, STMChunks.ROWS: seat,
+            STMChunks.ACTIVATIONS: choice.candidate.new_zeros(len(newest))}, valid)
         # SYMBOL/IDENTITY and reference-free compressed values are resolved.
         # ACTION records remain only until both operands can be compressed.
         unresolved = (state[STMChunks.REFS][..., 0] == STMChunks.ACTION).any(-1)

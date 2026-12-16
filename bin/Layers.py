@@ -192,7 +192,8 @@ def bounded_atanh(x, eps=None, bounded=True):
 def assert_cube(value):
     """Identity maps consume finite membership coordinates, including rails."""
     torch._assert_async(
-        (torch.isfinite(value) & (value >= 0) & (value <= 1)).all(),
+        # Not-a-number and either infinity fail one of the comparisons.
+        ((value >= 0) & (value <= 1)).all(),
         'identity map requires finite coordinates in [0, 1]')
     return value
 
@@ -985,13 +986,32 @@ class Layer(nn.Module):
         cut = peak * concentration * .25
         return ((mass - cut) / denom).clamp(0, 1)
 
+    @staticmethod
+    def _weight_mass(weight):
+        return weight.abs()
+
+    def _kept_gate(self, mass, *weights, key=()):
+        """The gate of the method ``mass`` of ``weights``, made again only
+        when one of them was written or replaced, or ``key``, whatever else
+        ``mass`` reads, changed. A write must go through the parameter: one
+        through ``.data`` leaves no trace to see."""
+        if torch.compiler.is_compiling() or any(w.is_inference() for w in weights):
+            with torch.no_grad():
+                return self.cross_weight_gate(getattr(self, mass)(*weights))
+        stamp = (key, *((id(w), w.data_ptr(), w._version, w.device, w.dtype) for w in weights))
+        gates = self.__dict__.setdefault('_gates_kept', {})
+        kept = gates.get(mass)
+        if kept is None or kept[0] != stamp:
+            with torch.inference_mode(False), torch.no_grad():
+                # The weights are held, so that no other takes their address.
+                kept = gates[mass] = stamp, weights, self.cross_weight_gate(getattr(self, mass)(*weights))
+        return kept[2]
+
     def receptive_weights(self):
         w = self.candidate_weight
         if not hasattr(self, 'full_start'):
             return w
-        with torch.no_grad():
-            gate = self.cross_weight_gate(w.detach().abs())
-        return w * gate
+        return w * self._kept_gate('_weight_mass', w)
 
     def forward_candidates(self, x: torch.Tensor, *, competitive: bool = False) -> torch.Tensor:
         """Dense projection of ``x`` onto candidate rows inside the computation graph."""
@@ -1055,7 +1075,7 @@ class Layer(nn.Module):
 
     @torch.no_grad()
     def _reset_candidate_slot(self, slot: int, *, optimizer=None) -> None:
-        w = self.candidate_weight.data[slot]
+        w = self.candidate_weight[slot]
         fresh = torch.randn(int(self.nInput), device=w.device, dtype=w.dtype) * self._candidate_init_scale()
         w.copy_(fresh)
         self._candidate_activity[slot] = 0.0
@@ -1365,41 +1385,62 @@ class SparsePositiveSVDLayer(Layer):
             cur = int(self.tied_next[cur])
         return chain
 
-    @torch.no_grad()
     def admit(self, row, inp, weight):
         """Insert or update a non-negative entry; allocate a tied extension if full."""
-        cur = int(row)
-        inp = int(inp)
-        val = max(0.0, float(weight))
-        while True:
-            row_mask = self.mask[cur]
-            row_idx = self.indices[cur]
-            existing = (row_mask & (row_idx == inp)).nonzero(as_tuple=False).flatten()
-            if len(existing):
-                slot = int(existing[0])
-                self.raw_values.data[cur, slot] = val
-                return cur, slot
-            free = (~row_mask).nonzero(as_tuple=False).flatten()
-            if len(free):
-                slot = int(free[0])
-                self.indices[cur, slot] = inp
-                self.mask[cur, slot] = True
-                self.raw_values.data[cur, slot] = val
-                return cur, slot
-            nxt = int(self.tied_next[cur])
-            if nxt >= 0:
-                cur = nxt
-                continue
-            if self.active_out >= self.max_out:
-                raise RuntimeError("SparsePositiveSVDLayer tied extension capacity exhausted")
-            ext = self.active_out
-            self.active_out += 1
-            self._active_out_buf.fill_(self.active_out)
-            self.tied_next[cur] = ext
-            self.indices[ext, 0] = inp
-            self.mask[ext, 0] = True
-            self.raw_values.data[ext, 0] = val
-            return ext, 0
+        return self.admit_all(row, (inp,), (weight,))[0]
+
+    @torch.no_grad()
+    def admit_all(self, row, inputs, weights):
+        """:meth:`admit` for each of ``inputs`` in turn, at its weight: the
+        seat ``(row, slot)`` of each. Each row of the chain is read once and
+        the entries are written together."""
+        chain, held, tied, links, opened = [int(row)], [], [], [], []
+        active, placed, error = self.active_out, {}, None
+        seats = []
+        for inp, weight in zip(map(int, inputs), weights, strict=True):
+            at = 0
+            while True:
+                if at == len(held):
+                    # One packet holds a row's inputs (-1: free) and its extension.
+                    cur = chain[at]
+                    *row_held, nxt = torch.cat((torch.where(self.mask[cur], self.indices[cur], -1),
+                                                self.tied_next[cur].reshape(1))).tolist()
+                    held.append(row_held)
+                    tied.append(nxt)
+                slot = next((held[at].index(key) for key in (inp, -1) if key in held[at]), None)
+                if slot is not None:
+                    break
+                if tied[at] < 0:
+                    if active >= self.max_out:
+                        error = RuntimeError("SparsePositiveSVDLayer tied extension capacity exhausted")
+                        break
+                    links.append((chain[at], active))
+                    tied[at] = active
+                    active += 1
+                    chain.append(tied[at])
+                    held.append([-1] * self.max_k)
+                    tied.append(-1)
+                elif at + 1 == len(chain):
+                    chain.append(tied[at])
+                at += 1
+            if error is not None:
+                break
+            held[at][slot] = inp
+            seats.append((chain[at], slot))
+            placed[seats[-1]] = inp, max(0.0, float(weight))
+        if links:
+            self.active_out = active
+            self._active_out_buf.fill_(active)
+            source, target = self.tied_next.new_tensor(links).unbind(1)
+            self.tied_next[source] = target
+        if placed:
+            at = self.indices.new_tensor(tuple(placed)).unbind(1)
+            self.indices[at] = self.indices.new_tensor([inp for inp, _ in placed.values()])
+            self.mask[at] = True
+            self.raw_values.data[at] = self.raw_values.new_tensor([value for _, value in placed.values()])
+        if error is not None:
+            raise error
+        return seats
 
     @torch.no_grad()
     def write_rows(self, rows):
@@ -9838,11 +9879,10 @@ def _dense_products(field, weight, fractional):
         return field.new_zeros((*field.shape[:-1], weight.shape[0]))
     power = weight.clamp_min(0)
     blocks = _pi_blocks(field.size(-1), _pi_tile(field, weight))
-    prod_acc = field.new_ones((*field.shape[:-1], weight.shape[0]))
-    # Only reduced scalars are accumulated in the original order.
-    for products in _pi_products(field, power, blocks, fractional):
-        for part in products.unbind(-1):
-            prod_acc.mul_(part)
+    # One reduction over every group's scalar. It may multiply them in
+    # another order than a loop would, so it agrees with one to roundoff.
+    products = tuple(_pi_products(field, power, blocks, fractional))
+    prod_acc = (products[0] if len(products) == 1 else torch.cat(products, -1)).prod(-1)
     any_pos = (weight > 0).any(-1)
     has_field = field.any(-1, keepdim=True)
     return prod_acc * any_pos * has_field
@@ -11628,7 +11668,8 @@ class ConceptStore(Layer):
         ``_thing_entries``, ``_thing_complete`` as :meth:`bind` gives them."""
         import types
         device = self._device()
-        addresses = torch.as_tensor(inventory_rows).reshape(-1).tolist()
+        addresses = (inventory_rows.reshape(-1).tolist() if torch.is_tensor(inventory_rows)
+                     else inventory_rows)
         lookup = {}
         for seat, row in enumerate(addresses):
             if 0 <= row < self.nOutput:
