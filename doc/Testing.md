@@ -5082,3 +5082,20 @@ Merged `origin/claude/host-boundary` (`253ed7a805`) and `origin/codex/attention-
   * `test_sensory_field.py`, `test_item10_sensory_surface.py`, and `test_item11_state_and_wff.py`: **55 passed in 266.33 s** (0 failed, 0 skipped).
   * `bf16` smoke check (`MPS_HOST_BOUNDARY_STEP_A_OK`): verified `BreakPacket` single host read (`reads == 1`), device-side `sound()` stream masking, `preflight_finite_gradients` naming `inputSpace.look_network.ask.weight` on a `bf16` non-finite gradient, and legacy `look_network.*`/`motor_network.*` state-dict key migration onto `inputSpace`/`outputSpace` on MPS.
 * `B=4` / `B=8` MPS `bf16` Inductor steady sweeps remain deferred until Host-Boundary Steps B–D land.
+
+## Zero-autograd inverse-remainder Pi/Sigma experiment and plausibility audit (2026-12-16)
+
+Branch `experiment/inverse-sigma-pi` (from `75e5e4d7f2`). Implements zero-autograd (`@torch.no_grad()`) local inverse-remainder updates in [InverseLearning](../bin/InverseLearning.py) with optional singular-value cap `s_max` in [SigmaPi4](../bin/SigmaPi4.py), benchmarked by [bench_inverse_sigma_pi](../bin/bench_inverse_sigma_pi.py) and tested in [test_inverse_sigma_pi](../test/test_inverse_sigma_pi.py).
+
+Command: `BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python bin/bench_inverse_sigma_pi.py` (`ArborBook.local`, CPU `fp32`, 2026-12-16):
+
+* **Experiment A (`SigmaPi4Stack`, 2 stages, 3 trials/arm):**
+  * XOR (`300` steps): `backprop` `0.83333` mean end MSE (`0.75000–1.00000`, Acc `0.50`, MaxSig `2.043`, `0.509 s`), `naive_inv` `0.93453` (`0.89809–0.96632`, Acc `0.58`, MaxSig `1.385`, `E+R=1.0000`, `0.625 s`), `stabilized_inv` `0.39378` (`0.13418–0.53471`, Acc `0.92`, MaxSig `1.000`, `E+R=0.9991`, `1.157 s`).
+  * Smooth 2D function (`1.3 sin(2x0) cos(1.5x1) + 0.6 x0^2`, `400` steps): `backprop` `0.32507` mean end MSE (`0.04402–0.74239`, Acc `0.68`, MaxSig `2.798`, `0.419 s`), `naive_inv` `0.66382` (`0.63082–0.71236`, Acc `0.53`, MaxSig `1.740`, `E+R=1.0000`, `0.986 s`), `stabilized_inv` `0.25046` (`0.22147–0.27935`, Acc `0.81`, MaxSig `1.000`, `E+R=0.9929`, `1.995 s`).
+* **Experiment B (2-order `ConceptualSpace` 1,024-step shared-percept probe, `Div=0` on all arms):**
+  * `oa_autograd`: `0.03717 -> 0.00018` (MaxNorm `0.900`, `2.82 s`).
+  * `naive_single_pass`: `0.04269 -> 0.00002` (MaxNorm `0.900`, `3.27 s`).
+  * `ctrl_asym_lr_only` / `ctrl_plus_settle` / `ctrl_plus_svd_cap`: `0.04269 -> 0.00238` (MaxNorm `0.900`, `3.35–4.39 s`; slower lower-order LR converged more slowly at fixed 1,024 steps).
+  * `stabilized_full` (`orthogonal_remainder=True`, unweighted `W^T` inverse + `MaxNorm` capped at `1.000`): `0.05902 -> 0.01102` (MaxNorm `1.000`, `4.48 s`; unweighted `W^T` with `tanh` and row norm `<= 1` reaches a higher reconstruction floor than normalized `back_rows_lanes`, which divides out row mass).
+* **Experiment C (`BasicModel_dev4096.xml` parameter coverage audit):** `32,443,941` trainable parameters (`1` non-trainable scalar `age`): `19,312,144` Pi/Sigma (**59.52%**) vs. `13,131,797` non-Pi/Sigma (**40.48%** — `LookNetwork` `19.30%`, `OperationSelectionLayer`/`MLPTransformChooser` `8.25%`, `LaneKernel` `4.35%`, `AttentionNetwork` `4.28%`, `ActivationPredictor` `2.63%`, codebooks/embeddings `0.92%`, non-`SigmaPi4` `MotorNetwork` heads `0.37%`, auxiliary `0.39%`).
+* **Tests:** `test/test_inverse_sigma_pi.py`, `test/test_sigma4_pi4.py`, `test/test_sigma4.py`, `test/test_open_attend.py` — **43 passed in 73.28 s** (0 failed, 0 skipped).
