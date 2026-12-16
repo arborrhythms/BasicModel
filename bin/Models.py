@@ -11630,15 +11630,16 @@ class BasicModel(BaseModel):
             report["sentences"] += int(sentences)
         if seconds:
             report["seconds"] += float(seconds)
-        # Every question of the batch shares the two costs. Read each once.
-        answer, recon = (float(cost.detach()) if torch.is_tensor(cost) else 0. for cost in (answer_cost, recon_cost))
+        # Every question of the batch shares the two costs. Their sums stay
+        # on the device until ``what_report`` reads them.
+        answer, recon = (cost.detach() if torch.is_tensor(cost) else 0. for cost in (answer_cost, recon_cost))
         for question in question_batch(questions):
             fam = report["families"].setdefault(question.relation.value, {
                 "batches": 0, "answer_cost_sum": 0.0,
                 "reconstruction_cost_sum": 0.0})
             fam["batches"] += 1
-            fam["answer_cost_sum"] += answer
-            fam["reconstruction_cost_sum"] += recon
+            fam["answer_cost_sum"] = fam["answer_cost_sum"] + answer
+            fam["reconstruction_cost_sum"] = fam["reconstruction_cost_sum"] + recon
 
     def _record_thinking(self, result):
         report = self._what_report_state()
@@ -11654,8 +11655,8 @@ class BasicModel(BaseModel):
             n = max(1, fam["batches"])
             out["families"][name] = {
                 "batches": fam["batches"],
-                "answer_construction": fam["answer_cost_sum"] / n,
-                "input_reconstruction": fam["reconstruction_cost_sum"] / n,
+                "answer_construction": float(fam["answer_cost_sum"]) / n,
+                "input_reconstruction": float(fam["reconstruction_cost_sum"]) / n,
             }
         th = report["thinking"]
         episodes = max(1, th["episodes"])
@@ -14300,7 +14301,7 @@ class BasicModel(BaseModel):
         from Meaning import require_sentence_tensor
         log_probabilities = getattr(self._reconstruction_stack(), '_choice_log_probabilities', None)
         operations = (actions[..., 0] == 1) | (actions[..., 0] == 2)
-        require_sentence_tensor((~operations | (columns >= 0)).all(), 'reading operations require a choice column')
+        require_sentence_tensor((~operations | (columns >= 0)), 'reading operations require a choice column', streams=True)
         probabilities = None
         if log_probabilities is not None:
             probabilities = action_rows(log_probabilities.detach(), columns, operations, fill=-torch.inf).exp()
@@ -15755,7 +15756,9 @@ class BasicModel(BaseModel):
         if call['train'] and call['optimizer'] is not None:
             self._optimizer = call['optimizer']
         with self._sentence_run(training=call['train'], optimizer=call['optimizer'],
-                split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']):
+                split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
+                self.environment.packet.brick(len(call['batch_override'][0]) if call['batch_override'] is not None
+                                              else call['batchSize'], TheDevice.get()):
             result = self._run_batch_once(**call)
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
@@ -16415,8 +16418,8 @@ class BasicModel(BaseModel):
             }
             self._record_what_batch(
                 what_questions, lossOut,
-                lossIn if (torch.is_tensor(lossIn) and float(lossIn.detach()) != 0.0)
-                else lossRev,
+                torch.where(lossIn.detach() != 0, lossIn.detach(), lossRev.detach())
+                if torch.is_tensor(lossIn) else lossRev,
                 sentences=len(what_questions))
 
             # Trial-split: on a PURE next-idea PREDICTION trial, zero the
@@ -16679,7 +16682,7 @@ class BasicModel(BaseModel):
                     optimizer, self.named_parameters(),
                     epoch_gradients=getattr(self, '_epoch_objective_gradients', None),
                     cache_for_step=hasattr(
-                        optimizer, "_step_without_finite_preflight"))
+                        optimizer, "_step_without_finite_preflight"), packet=self.environment.open_packet())
                 if self.ergodic:
                     self.paramUpdate()
                 optimizer.step()
@@ -21476,7 +21479,8 @@ class BasicModel(BaseModel):
         else:
             preflight_finite_gradients(optimizer, self.named_parameters(),
                 epoch_gradients=getattr(self, '_epoch_objective_gradients', None),
-                cache_for_step=hasattr(optimizer, '_step_without_finite_preflight'))
+                cache_for_step=hasattr(optimizer, '_step_without_finite_preflight'),
+                packet=self.environment.open_packet())
             if self.ergodic:
                 self.paramUpdate()
             optimizer.step()
@@ -22089,6 +22093,9 @@ class BasicModel(BaseModel):
         sentence's perception."""
         self._publish_sentence_scratch(state)
         from SentenceField import kept_field as keep_field
+        packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
+        if packet is not None and len(active) == packet.streams:
+            active = active & packet.sound()
         if torch.compiler.is_compiling():
             from SentenceField import publish
             from Interpret import SilenceLayer

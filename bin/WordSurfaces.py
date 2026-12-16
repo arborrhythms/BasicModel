@@ -367,7 +367,7 @@ def mixing_reference_rows(owner, words, active, witnessed):
     object_seats = torch.where(literal, word_seats, object_seats)
     orders = torch.where(literal & (word_seats >= 0), word_order, orders)
     valid = (names >= 0) & (words.columns >= 0) & (words.columns < width)
-    require_sentence_tensor((~valid | (basic >= 0)).all(), 'a witnessed word has no basic percept')
+    require_sentence_tensor((~valid | (basic >= 0)), 'a witnessed word has no basic percept', streams=True)
     # Multiple witnesses at a seat were written in source order.
     target = torch.where(valid, words.columns, width)
     positions = torch.arange(names.shape[1], device=names.device).expand_as(names)

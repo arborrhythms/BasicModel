@@ -12,6 +12,7 @@ from pathlib import Path
 
 import torch
 
+from BreakPacket import BreakPacket, current
 from util import ProjectPaths, TheMessage, TheXMLConfig
 
 
@@ -61,11 +62,19 @@ class Environment:
         self.normalizer = None
         self.grammar_phases = None
         self.clock = Clock()
+        # Checks of a brick are read once, at its break. MODEL_EAGER_CHECKS=1
+        # makes each raise where it stands.
+        self.packet = BreakPacket(eager=os.environ.get('MODEL_EAGER_CHECKS', '0') == '1')
         self.word_observation_serial = 0
         self.fineweb_training_progress = None
         self.diagnostics_enabled = True
         self.configure_syntax(False, None)
         self.reset_training()
+
+    @staticmethod
+    def open_packet():
+        """The break packet of the brick that is running, or ``None``."""
+        return current()
 
     def attach_data(self, data, teacher):
         self.data, self.teacher, self.normalizer = data, teacher, Normalizer(data)
@@ -86,6 +95,7 @@ class Environment:
         self.begin_epoch()
 
     def begin_epoch(self):
+        self.packet.settle()
         self.epoch_batches_seen = 0
         self.resume_batches_to_skip = 0
         self.checkpoint_corpus_cursor = None
@@ -160,10 +170,10 @@ class Environment:
             path = f"{root}.{suffix}{ext or '.ckpt'}"
         return path
 
-    @classmethod
-    def save_checkpoint(cls, model, reason="checkpoint", suffix=None):
+    def save_checkpoint(self, model, reason="checkpoint", suffix=None):
         """Write the model's one checkpoint file at its configured path."""
-        path = cls.checkpoint_path(model, suffix=suffix)
+        self.packet.settle()
+        path = self.checkpoint_path(model, suffix=suffix)
         TheMessage(f"[{model.name}] Saving training checkpoint ({reason})")
         model.save_weights(path)
         return path

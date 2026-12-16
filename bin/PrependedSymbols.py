@@ -188,7 +188,7 @@ def refresh_words(model, sentence):
     resolved = store.concept_rows(identities)
     seated = resolved >= 0
     selected = torch.where(seated, resolved, store.concept_rows(words))
-    require_sentence_tensor((~changed | (selected >= 0)).all(), 'unseated lexical reference')
+    require_sentence_tensor((~changed | (selected >= 0)), 'unseated lexical reference', streams=True)
     ends = selected.new_tensor(owner._order_caps()).cumsum(0)
     levels = torch.searchsorted(ends, selected.contiguous(), right=True)
     references.copy_(torch.where(changed, identities, references))

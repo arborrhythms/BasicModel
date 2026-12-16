@@ -81,6 +81,7 @@ Known limits
 
 import math
 import os
+from functools import partial
 
 import torch
 import torch.optim as _optim
@@ -181,7 +182,7 @@ def _parameter_name_map(named_parameters):
 
 
 def preflight_finite_gradients(optimizer, named_parameters=None, *,
-                               cache_for_step=False, epoch_gradients=None):
+                               cache_for_step=False, epoch_gradients=None, packet=None):
     """Validate every optimizer-owned gradient before any parameter update.
 
     Dense gradients are checked directly. Sparse COO gradients are coalesced
@@ -247,16 +248,26 @@ def preflight_finite_gradients(optimizer, named_parameters=None, *,
         key = (scanned.device.type, scanned.device.index, scanned.dtype)
         groups.setdefault(key, []).append(record)
 
-    failed_keys = []
+    failed_keys, scans = [], {}
     for key, group_records in groups.items():
         device = group_records[0][2].device
         found_inf = torch.zeros((), dtype=torch.float32, device=device)
         inv_scale = torch.ones((), dtype=torch.float32, device=device)
         torch._amp_foreach_non_finite_check_and_unscale_(
             [record[2] for record in group_records], found_inf, inv_scale)
-        # This is the sole normal-path host synchronization for the group.
-        if bool(found_inf.detach().cpu().item()):
-            failed_keys.append(key)
+        scans[key] = found_inf
+
+    if packet is not None:
+        # The brick's break: these flags share its one host read.
+        for key, found_inf in scans.items():
+            packet.flag(found_inf, partial(failed_keys.append, key))
+        packet.read()
+    elif scans:
+        # This is the sole normal-path host synchronization.
+        device = next(iter(scans.values())).device
+        for key, found in zip(scans, torch.stack([f.to(device) for f in scans.values()]).tolist(), strict=True):
+            if found:
+                failed_keys.append(key)
 
     if failed_keys:
         failed = set(failed_keys)

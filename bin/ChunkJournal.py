@@ -672,8 +672,8 @@ def identity_origins(identities, known, metadata, selected, journalled, position
     introduced = journalled & (selected[:, 3] < 0) & (selected[:, 2] == identities[:, None])
     actions = torch.nn.functional.pad(introduced, (0, 1), value=True).int().argmax(-1)
     local = known[:, 0] == 0
-    require_sentence_tensor((~local | has_shift | (actions < len(journalled))).all(),
-                            'local identity in reading has no introducing operation in its journal', RuntimeError)
+    require_sentence_tensor(~local | has_shift | (actions < len(journalled)),
+                            'local identity in reading has no introducing operation in its journal', RuntimeError, streams=True)
     resolved = (member & (metadata[:, RESOLVED-2] != 0)).any(-1)
     new = torch.stack((torch.where(has_shift, 4, 3), torch.where(has_shift, words, actions),
                        torch.where(has_shift, metadata[first, RESOLVED-2], resolved)), -1)
@@ -713,7 +713,7 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
     row = records[batch]
     operation = (actions[:,0] == 1) | (actions[:,0] == 2)
     valid_column = (columns >= 0) & (columns < row.shape[0])
-    require_sentence_tensor((~operation | valid_column).all(), 'identity journal operations have invalid columns')
+    require_sentence_tensor((~operation | valid_column), 'identity journal operations have invalid columns', streams=True)
     journalled = operation & valid_column
     # SHIFT and transpose have no identity transaction. The safe gather
     # address is not their provenance, including for identity enumeration.
@@ -787,7 +787,8 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
     restore = journalled & (writes[:, 0, 0] >= 0)
     earlier = action_at(writes[:, 0, 5])
     invalid = restore & (earlier < 0)
-    require_sentence_tensor(~invalid.any(), 'idea restoration reads an earlier event outside this reading')
+    require_sentence_tensor(~invalid, 'idea restoration reads an earlier event outside this reading',
+                            streams=True)
     writes[:, 0, 5] = torch.where(restore, earlier, writes[:, 0, 5])
     writes = torch.where(journalled[:,None,None],writes,-1)
     # Only pending references need their grammatical witness at replay.

@@ -13,6 +13,8 @@ import math
 from typing import Any
 
 import torch
+
+from BreakPacket import current as open_packet
 from torch.nn import functional as F
 
 
@@ -95,8 +97,18 @@ class ClosingImage:
 
 
 
-def require_sentence_tensor(condition, message, error=ValueError):
-    """Check on the stream during a sentence, and report bad external inputs before use."""
+def require_sentence_tensor(condition, message, error=ValueError, *, streams=False):
+    """Check on the stream during a sentence, and report bad external inputs before use.
+
+    Inside a brick the result goes to its break packet. With ``streams`` the
+    first dimension of ``condition`` is the batch's streams, and only the
+    streams that fail are left out of what the brick commits."""
+    packet = None if torch.compiler.is_compiling() else open_packet()
+    if packet is not None:
+        packet.require(condition, message, error, streams=streams)
+        return
+    if condition.ndim:
+        condition = condition.all()
     if (condition.device.type != 'cpu' and not torch.compiler.is_compiling()
             and _owned_metadata.get() is None):
         # Eager admission and checkpoint migration can still recover from a
