@@ -114,9 +114,8 @@ def forget(store, config=None, *, open_sentence=False, retained_occurrences=()):
     # with an end outside this store or one another relation names, a row's
     # referent, and a live thought or expectation root.
     parts=store.parts
-    parts._index()
-    transitions=parts.__dict__.get('_transition_rows') or ()
-    pairs=parts.reference_pairs([row for row in sorted(parts._endpoints) if row not in transitions])
+    transitions=parts.transition_rows()
+    pairs=parts.reference_pairs([row for row in parts.indices().tolist() if row not in transitions])
     named={value for kind,value in parts.protected_references() if kind==RELATION}
     named.update(ref[1] for ref in references if ref[:1]==('sym',))
     count=[0]*n
@@ -163,7 +162,7 @@ def forget(store, config=None, *, open_sentence=False, retained_occurrences=()):
             for row in under:
                 dropped_relations.update(relation for relation,_ in held.pop(row,()))
     if dropped_relations:
-        parts.retain([row for row in sorted(parts._endpoints) if row not in dropped_relations])
+        parts.retain([row for row in parts.indices().tolist() if row not in dropped_relations])
     store.compact_rows(sorted(alive))
     store.forget_passes.add_(1)
     store.forget_pending.fill_(len(store)>target if pressure else False)

@@ -6332,11 +6332,22 @@ class BasicModel(BaseModel):
     def _choose_selected_thought_action(self, root, active, actions, *, row,
                                         level, pressure, evidence=None, work=None):
         """All compatible operations enter the grammar's existing softmax."""
-        from Queries import ThoughtOperationCandidate
-        actions = tuple(actions)
-        if not actions or any(action is not None and not isinstance(action, ThoughtOperationCandidate)
-                              for action in actions):
-            raise ValueError('thought requires legal grammar candidates')
+        from Queries import ThoughtMenu, ThoughtOperationCandidate, _MenuEntry
+        if isinstance(actions, ThoughtMenu):
+            requests = actions.requests
+            operators = actions.semantic_ids
+            actions_seq = actions
+        else:
+            actions_seq = tuple(actions)
+            if not actions_seq or any(
+                    action is not None and not isinstance(action, (ThoughtOperationCandidate, _MenuEntry))
+                    for action in actions_seq):
+                raise ValueError('thought requires legal grammar candidates')
+            # Each request and the active thought are read as whole intensions.
+            requests = tuple(None if a is None else a.request for a in actions_seq)
+            # Each request is scored by its operator's row, and the chooser reads
+            # the row's STM tree as it does for every operator.
+            operators = tuple(None if a is None else a.semantic_id for a in actions_seq)
         chooser = self._selected_thought_chooser(active)
         # The next sentence may arrive after other owners update. Preserve
         # this decision's forward values while retaining its parameter credit.
@@ -6347,35 +6358,30 @@ class BasicModel(BaseModel):
         # A thought of the sentence's path is not credited: its choice
         # carries no policy graph.
         policy_grad = walk is None
-        # Each request and the active thought are read as whole intensions.
-        requests = tuple(None if a is None else a.request for a in actions)
-        # Each request is scored by its operator's row, and the chooser reads
-        # the row's STM tree as it does for every operator.
-        operators = tuple(None if a is None else a.semantic_id for a in actions)
         from LookNetwork import field_symbols
         stm = getattr(getattr(self, 'conceptualSpace', None), 'stm', None)
         tree = (None if stm is None or not hasattr(stm, 'state')
                 else chooser.tree_read(stm.state, field_symbols(self))[min(int(row), stm.state[0].shape[0] - 1)])
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad):
             logits = chooser.thought_logits(viewed, requests, operators=operators, tree=tree)
-        chosen, probability, valid = chooser.select_logits(logits, structural=(True,)*len(actions))
-        if len(actions) == 1:
+        chosen, probability, valid = chooser.select_logits(logits, structural=(True,)*len(actions_seq))
+        if len(actions_seq) == 1:
             from Meaning import require_sentence_tensor
             require_sentence_tensor(valid[0].bool(), 'thought selected an illegal operation')
             index, is_valid, alt_val = 0, True, 0
         else:
             index_i, valid_i = torch.stack((chosen[0].long(), valid[0].long())).tolist()
-            index, is_valid, alt_val = int(index_i), bool(valid_i), len(actions) - 1
+            index, is_valid, alt_val = int(index_i), bool(valid_i), len(actions_seq) - 1
         if not is_valid:
             raise RuntimeError('thought selected an illegal operation')
         if walk is not None:
             walk['actions'].append(index)
-            walk['eligible'].append(len(actions)>1)
+            walk['eligible'].append(len(actions_seq)>1)
             walk.setdefault('choices', []).append(dict(
                 probability=probability[0,index], alternatives=alt_val,
-                active=active.detached(), requests=tuple(None if a is None else a.request.detached() for a in actions),
+                active=active.detached(), requests=tuple(None if r is None else r.detached() for r in requests),
                 action=index))
-        return actions[index]
+        return actions_seq[index]
 
     from MemoryActivity import trial_activity as _trial_activity, read_stream as _read_stream
     @_trial_activity(commit=True)

@@ -12301,7 +12301,6 @@ class ConceptAllocator:
                  for whole, records in self.layer()._constituents.items()
                  for role, ref in records
                  if role == 'part' and isinstance(ref, tuple) and ref[0] == 'sym'}
-        self.parts._index()
         for (part, whole), row in self.parts._pairs.items():
             key = (whole[1], part[1])
             if (part[0] == whole[0] == SYMBOL and key not in edges
@@ -12321,33 +12320,80 @@ class ConceptAllocator:
         positions = live.nonzero().flatten()
         return parents[positions], children[positions]
 
+    def _relation_edges_for(self, cid, direction):
+        from Memory import SYMBOL, OCCURRENCE, RELATION
+        parts = self.parts
+        ref = parts.reference(cid)
+        end_col, other_col = (1, 0) if direction == 'part' else (0, 1)
+        mask = parts._end(end_col, ref) & ~parts.transition & (parts.truth_plus > 0)
+        rows = mask.nonzero().flatten()
+        if not rows.numel():
+            return ()
+        packed = torch.stack((
+            rows,
+            parts.ref_kinds[rows, other_col].long(),
+            parts.refs[rows, other_col],
+        ), 1).tolist()
+        tags = {SYMBOL: 'sym', OCCURRENCE: 'occ', RELATION: 'rel'}
+        out = []
+        for edge, kind, operand in packed:
+            if direction == 'whole' and kind != SYMBOL:
+                continue
+            pair = (kind, operand)
+            member, parent = (parts.reference(pair), ref) if direction == 'part' else (ref, parts.reference(pair))
+            if self.structural_pair(member, parent, edge):
+                out.append((direction, (tags[kind], operand)))
+        return tuple(out)
+
+    def _direction_records(self, cid, direction):
+        from Memory import NULL_CONCEPT
+        if cid == NULL_CONCEPT:
+            return ()
+        cid = int(cid)
+        store = self.store_of(cid)
+        parts = self.parts
+        compiling = torch.compiler.is_compiling()
+        cache = None
+        cache_key = None
+        if not compiling:
+            types_sig = sum(len(v) for v in self.symbol_types.values())
+            cache_key = (
+                direction,
+                cid,
+                parts._topology_revision,
+                id(parts.truth_plus),
+                parts.truth_plus._version,
+                getattr(store, '_record_revision', 0),
+                len(self.symbol_types),
+                types_sig,
+            )
+            cache = self.__dict__.setdefault('_direction_records_cache', {})
+            cached = cache.get((direction, cid))
+            if cached is not None and cached[0] == cache_key:
+                return cached[1]
+        raw = [rec for rec in store.constituents(cid) if rec[0] == direction]
+        edges = self._relation_edges_for(cid, direction)
+        result = tuple(dict.fromkeys((*raw, *edges)))
+        if not compiling:
+            if len(cache) > 4096:
+                cache.clear()
+            cache[(direction, cid)] = (cache_key, result)
+        return result
+
     def records(self, cid):
         from Memory import NULL_CONCEPT
         if cid == NULL_CONCEPT:
             return []
-        raw = self.store_of(cid).constituents(cid)
-        def structural(part, whole):
-            # A reflexive Part proposition does not create a constituent.
-            # Keep its evidence in LTM1 without defining a recursive member.
-            # The physical owner is shared, but a name is not a taxonomic
-            # parent and a word's objects are not its composing constituents.
-            # An unasserted or negative-only Part row records a proposition,
-            # not a member of the whole's implicit definition.
-            member, parent = self.parts.reference(part), self.parts.reference(whole)
-            edge = self.parts.find(part, whole)
-            # These records establish order and construction, before a seat
-            # can have a radius; they are not an authority read.
-            return self.structural_pair(member, parent, edge) and bool(self.parts.truth_plus[edge] > 0)
-        from Memory import SYMBOL, OCCURRENCE, RELATION
-        tags = {SYMBOL: 'sym', OCCURRENCE: 'occ', RELATION: 'rel'}
-        return list(dict.fromkeys((*raw,
-                *(('part', (tags[kind], part)) for kind, part in self.parts.parts((SYMBOL, cid))
-                  if structural((kind, part), cid)),
-                *(('whole', ('sym', whole)) for whole in self.parts.wholes(cid)
-                  if structural(cid, whole)))))
+        raw_other = [rec for rec in self.store_of(cid).constituents(cid)
+                     if rec[0] not in ('part', 'whole')]
+        part_recs = self._direction_records(cid, 'part')
+        whole_recs = self._direction_records(cid, 'whole')
+        return list(dict.fromkeys((*raw_other, *part_recs, *whole_recs)))
 
     def refs(self, cid, role):
         """``role``-tagged refs of ``cid`` in record (insertion) order."""
+        if role in ('part', 'whole'):
+            return [x for (_, x) in self._direction_records(cid, role)]
         return [x for (r, x) in self.records(cid) if r == role]
 
     def cap(self):

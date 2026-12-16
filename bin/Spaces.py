@@ -17601,6 +17601,32 @@ class ConceptualSpace(Space):
                 return store.order_of_row(row, _seen)
         return alloc.order_of(concept_id, _seen)
 
+    def _batch_concept_source_orders(self, concept_ids):
+        """Resolve source orders for ``concept_ids`` with one batched relation check."""
+        alloc = _concept_alloc_of(self)
+        parts = alloc.parts
+        ids_tensor = parts.refs.new_tensor(concept_ids, dtype=torch.long)
+        is_rel = parts.contains_mask(ids_tensor).tolist()
+        out = []
+        store = None
+        for cid, rel in zip(concept_ids, is_rel, strict=True):
+            if rel:
+                out.append(self._concept_source_order(cid))
+                continue
+            row = self.symbol_seat(cid)
+            if row is not None:
+                out.append(self._row_order(row))
+                continue
+            if int(cid) not in alloc.concepts:
+                if store is None:
+                    store = self._closed_clause_store()
+                srow = None if store is None else store.location(cid)
+                if srow is not None:
+                    out.append(store.order_of_row(srow, None))
+                    continue
+            out.append(alloc.order_of(cid, None))
+        return out
+
     @property
     def _csw_rows(self):
         """Read-only ``{(order, cid): global_row}`` view over the shared
@@ -21139,6 +21165,41 @@ class WholeSpace(Space):
             cached = self._predicate_masks()
         return cached
 
+    def _unit_span_byte_tables(self):
+        """Cached 256-entry host ``(atom_256, discard_256)`` tuples for byte spans."""
+        import threading
+        atom_on, discard_on = self._predicate_masks_host_cached()
+        primitives = getattr(getattr(self.subspace, 'what', None), 'primitive_properties', None)
+        prop_version = None if primitives is None else primitives.members._version
+        lut = self.__dict__.get("_predicate_byte_lut")
+        n_rows = self._predicate_column_count() - self._ATOMIC_COLUMNS
+        refresh = (threading.current_thread() is threading.main_thread()
+                   and self.__dict__.get('_predicate_members_version') != prop_version)
+        if lut is None or int(lut.shape[1]) != n_rows or refresh:
+            if lut is None and threading.current_thread() is not threading.main_thread():
+                raise RuntimeError(
+                    "boundary byte tables are not primed for the packer "
+                    "thread; call _predicate_masks() on the main thread first")
+            lut = self._build_predicate_byte_lut(n_rows)
+        key = (
+            id(atom_on), atom_on._version,
+            id(discard_on), discard_on._version,
+            id(lut), lut._version,
+            n_rows,
+        )
+        cached = self.__dict__.get("_unit_span_byte_tables_cache")
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        if n_rows > 0:
+            atom_bytes = atom_on[:self._ATOMIC_COLUMNS] | (lut & atom_on[self._ATOMIC_COLUMNS:]).any(-1)
+            discard_bytes = discard_on[:self._ATOMIC_COLUMNS] | (lut & discard_on[self._ATOMIC_COLUMNS:]).any(-1)
+        else:
+            atom_bytes = atom_on[:self._ATOMIC_COLUMNS]
+            discard_bytes = discard_on[:self._ATOMIC_COLUMNS]
+        tables = (tuple(atom_bytes.tolist()), tuple(discard_bytes.tolist()))
+        self.__dict__["_unit_span_byte_tables_cache"] = (key, tables)
+        return tables
+
     def unit_spans_of_bytes(self, byte_values):
         """``[(start, end), ...]`` unit spans of one raw byte string under
         the current tiling (the learned predicates, else the class runs):
@@ -21147,11 +21208,22 @@ class WholeSpace(Space):
         raw = bytes(byte_values)
         if not raw:
             return []
-        idx = torch.tensor([list(raw)], dtype=torch.long, device="cpu").clamp(0, 255)
-        slab, columns = self._predicate_slab(idx)
-        atom_on, discard_on = self._predicate_masks_host_cached()
-        fine = _predicate_unit_spans(slab, atom_on[columns], discard_on[columns], padded=True)
-        return [(int(a), int(z)) for a, z in fine[0].tolist() if z > a]
+        atom_256, discard_256 = self._unit_span_byte_tables()
+        n = len(raw)
+        is_run = [not discard_256[b] for b in raw]
+        atom_here = [atom_256[b] for b in raw]
+        spans = []
+        start = None
+        for i in range(n):
+            if not is_run[i]:
+                start = None
+                continue
+            if start is None and (i == 0 or not is_run[i - 1] or atom_here[i] or atom_here[i - 1]):
+                start = i
+            if start is not None and (i == n - 1 or not is_run[i + 1] or atom_here[i] or atom_here[i + 1]):
+                spans.append((start, i + 1))
+                start = None
+        return spans
 
     def delimiter_values(self, device=None):
         """``[256]`` bool on the device: the byte values the cut turned on,
@@ -21594,13 +21666,20 @@ class WholeSpace(Space):
         if not values:
             return ()
         lut, discard = _analysis_property_signature(self, device="cpu")
-        lut_list = lut.tolist()
+        n_rows = min(int(self.nVectors), 63)
+        lut_key = (id(lut), lut._version, int(discard), n_rows)
+        cached = self.__dict__.get("_property_lut_host_cache")
+        if cached is not None and cached[0] == lut_key:
+            lut_list = cached[1]
+        else:
+            lut_list = tuple(lut.tolist())
+            self.__dict__["_property_lut_host_cache"] = (lut_key, lut_list)
         signature = lut_list[int(values[0]) & 0xFF]
         for value in values[1:]:
             signature &= lut_list[int(value) & 0xFF]
         signature &= ~int(discard)
         return tuple(
-            row for row in range(min(int(self.nVectors), 63))
+            row for row in range(n_rows)
             if signature & (1 << row))
 
     def stage_word_primitives(

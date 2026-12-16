@@ -1,0 +1,142 @@
+"""Host-Boundary Step C: canonical MTM state lives in preallocated device tables."""
+
+import copy
+
+import torch
+
+from Memory import MediumTermMemory
+from ReferenceLedger import (
+    E_KEY, E_TRANSIENT, N_TOKEN, P_STEP, Event, ReferenceLedger, Timeline, _LedgerTable,
+)
+
+
+def _mtm(capacity=3, horizon=2):
+    return MediumTermMemory(capacity, horizon=horizon, n_vectors=16, field_width=4, streams=1, concept_dim=4)
+
+
+def _open(mtm, index, when=None):
+    return mtm.open(('ltm', 's', index), kind=5, when=index if when is None else when, value=torch.ones(4))
+
+
+def test_tables_are_preallocated_buffers_that_follow_the_module():
+    mtm = _mtm()
+    ledger = mtm.reference_ledger
+    buffers = dict(ledger.named_buffers())
+    for name in ('entry_rows', 'entry_live', 'event_rows', 'event_live',
+                 'name_rows', 'name_live', 'pending_rows', 'pending_live',
+                 'transient_ids', 'transient_used'):
+        assert name in buffers
+    assert ledger.entry_rows.shape[0] == ledger.capacity == ledger.pending_rows.shape[0]
+    pointer = ledger.entry_rows.data_ptr()
+    for index in range(ledger.capacity):
+        _open(mtm, index)
+    # Filling to capacity never reallocates the entry table.
+    assert ledger.entry_rows.data_ptr() == pointer
+    # No tensor is pinned away from the module: every table moves with it.
+    assert 'entry_rows' not in ReferenceLedger.state_dict(ledger)
+    assert ReferenceLedger._apply is torch.nn.Module._apply
+
+
+def test_entry_table_is_authoritative_and_payload_is_a_cold_dict():
+    mtm = _mtm()
+    ledger = mtm.reference_ledger
+    key = _open(mtm, 0)
+    assert isinstance(mtm.entries, dict) and isinstance(mtm.entries, _LedgerTable)
+    seat = ledger.entry_live.nonzero().flatten().tolist()
+    assert len(seat) == 1
+    assert int(ledger.entry_rows[seat[0], E_TRANSIENT]) == mtm.entries[key].transient
+    assert ledger.table_report()['consistent']
+    # First free seat allocation: the freed seat is reused.
+    _open(mtm, 1)
+    mtm.forget(key)
+    assert not bool(ledger.entry_live[seat[0]])
+    _open(mtm, 2)
+    assert bool(ledger.entry_live[seat[0]])
+    assert ledger._entry_keys[seat[0]] == ('ltm', 's', 2)
+    # Standalone copies are plain reports; copies with the module keep tables.
+    assert type(copy.deepcopy(mtm.entries)) is dict
+    clone = copy.deepcopy(mtm)
+    assert type(clone.entries) is _LedgerTable and clone.reference_ledger.table_report()['consistent']
+    clone.forget(('ltm', 's', 2))
+    assert ('ltm', 's', 2) in mtm.entries and ledger.table_report()['consistent']
+
+
+def test_masked_argmin_eviction_prefers_stale_unused_oldest():
+    mtm = _mtm(capacity=3)
+    for index in range(3):
+        _open(mtm, index)
+    # A current use (beyond the stream's kept close) protects the oldest.
+    mtm.keep_access(('ltm', 's', 0), 0)
+    _open(mtm, 3)
+    assert list(mtm.entries) == [('ltm', 's', 0), ('ltm', 's', 2), ('ltm', 's', 3)]
+    # Retained references are protected from eviction.
+    _open(mtm, 4)
+    assert ('ltm', 's', 0) in mtm.entries
+    mtm.open(('ltm', 's', 5), kind=5, when=5, value=torch.ones(4), retain=(('ltm', 's', 3),))
+    assert ('ltm', 's', 3) in mtm.entries and ('ltm', 's', 4) not in mtm.entries
+    assert mtm.reference_ledger.table_report()['consistent']
+
+
+def test_token_of_matches_keys_names_identities_and_actor_events_on_device():
+    mtm = _mtm(capacity=4)
+    ledger = mtm.reference_ledger
+    key = _open(mtm, 0)
+    mtm.bind(key, ('ltm', 's', 7), kind=5, when=1)
+    assert mtm.token_of(('ltm', 's', 7)) == key
+    assert ledger.names_of(key) == [(key, None), (('ltm', 's', 7), None)]
+    names = ledger.name_live & (ledger.name_rows[:, N_TOKEN] == ledger.entry_rows[ledger.entry_live, E_KEY][0])
+    assert int(names.sum()) == 2
+    assert mtm.token_of(mtm.entries[key].transient) == key
+    event = Event(('ltm', 's', 40), 3, 0, 2)
+    mtm.entries[key] = mtm.entries[key].with_actual(events=(event,))
+    assert int(ledger.event_live.sum()) == 1
+    assert mtm.token_of(('ltm', 's', 40)) == key
+    assert ledger.tokens_at(('ltm', 's', 40)) == [key]
+    assert mtm.token_of(('ltm', 's', 41)) is None
+    mtm.entries[key] = mtm.entries[key].with_actual(events=())
+    assert int(ledger.event_live.sum()) == 0 and mtm.token_of(('ltm', 's', 40)) is None
+    collection = ('collection', 'reference', ('ltm', 's', 0), None)
+    mtm.entries[collection] = mtm.entries[key].__class__(
+        (), None, 0, 3, (Timeline(()),), transient=ledger._allocate_id())
+    assert mtm.token_of(collection) == collection
+    del mtm.entries[collection]
+    assert mtm.token_of(collection) is None and ledger.table_report()['consistent']
+
+
+def test_pending_table_evicts_oldest_step_and_expires_on_close():
+    from Meaning import ConceptualMeaning
+    mtm = _mtm(capacity=2, horizon=1)
+    ledger = mtm.reference_ledger
+
+    def hold(index):
+        reference = ('ltm', 's', index)
+        meaning = ConceptualMeaning.from_description(
+            torch.ones(4), role_refs=(reference, None, None),
+            bindings={'_open_references': (('referent', 0),)})
+        mtm.hold_pending(reference, meaning)
+
+    hold(0)
+    ledger.pending_step += 1
+    hold(1)
+    hold(2)
+    assert list(mtm.pending) == [('ltm', 's', 1), ('ltm', 's', 2)]
+    assert sorted(ledger.pending_rows[ledger.pending_live, P_STEP].tolist()) == [1, 1]
+    mtm.close(None, stream=0)
+    assert len(mtm.pending) == 2
+    mtm.close(None, stream=0)
+    assert not mtm.pending and not bool(ledger.pending_live.any())
+
+
+def test_restore_rebuilds_tables_from_checkpoint():
+    mtm = _mtm(capacity=4)
+    ledger = mtm.reference_ledger
+    key = _open(mtm, 0)
+    mtm.bind(key, ('ltm', 's', 3), kind=5, when=1)
+    _open(mtm, 1)
+    state = mtm.state()
+    mtm.restore(None)
+    assert not bool(ledger.entry_live.any()) and not bool(ledger.name_live.any())
+    mtm.restore(state)
+    assert list(mtm.entries) == [key, ('ltm', 's', 1)]
+    assert mtm.token_of(('ltm', 's', 3)) == key
+    assert ledger.table_report() == dict(entries=2, names=3, pending=0, events=0, consistent=True)

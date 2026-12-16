@@ -123,11 +123,32 @@ class PartsOfSpeech(nn.Module):
         owner = self.owner
         bank = owner.similarity_codebook
         derived = getattr(bank, 'mereology', None)
-        self._value_start = 0 if derived is None else derived.percept_event_width
+        value_start = 0 if derived is None else derived.percept_event_width
+        alloc = owner._concept_allocator
+        parts = getattr(alloc, 'parts', None)
+        positions = bank.W if derived is None else derived.placement
+        lengths = bank.trust.lengths
+        layer = alloc.layer() if hasattr(alloc, 'layer') else None
+        key = (
+            self.revision,
+            None if parts is None else parts.symbol_revision,
+            None if parts is None else parts._topology_revision,
+            None if parts is None else id(parts.truth_plus),
+            None if parts is None else parts.truth_plus._version,
+            None if layer is None else getattr(layer, '_record_revision', 0),
+            id(lengths), getattr(lengths, '_version', None),
+            id(positions), getattr(positions, '_version', None),
+            value_start,
+        )
+        if (self.__dict__.get('_value_arguments_cache_key') == key
+                and getattr(self, '_value_arguments', None) is not None):
+            return
+        self._value_start = value_start
         from ConceptHierarchy import extension
         self._value_arguments = torch.stack([extension(owner, self.concepts[name])
             for name in self.arguments]) * self.radii()[:, None]
         self._value_width = self._value_arguments.shape[-1]
+        self.__dict__['_value_arguments_cache_key'] = key
 
     def value_scores(self, values):
         """Candidate coverage in the same normalized meaning coordinates."""

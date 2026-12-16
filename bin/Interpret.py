@@ -895,13 +895,19 @@ class InterpretLayer(UnaryOperation):
                 source_order.__func__ is getattr(type(cs), '_seated_concept_order', None)):
             ends = seats.new_tensor(cs._order_caps()).cumsum(0)[:-1]
             orders = torch.where(seats >= 0, torch.bucketize(seats, ends, right=True), -1)
-            handles = alloc.parts.__dict__.get('_sentence_handles')
-            if handles is None:
-                alloc.parts._index()
-                handles = alloc.parts._endpoints
-            unusual = sorted(key[1] for key in matrix._tensor_rows if isinstance(key, tuple)
-                             and key[0] == 'concept' and
-                             (key[1] in handles or key[1] not in alloc.concepts))
+            # One read of the relation table's handle marks for the names
+            # this sentence addresses.
+            names = [key[1] for key in matrix._tensor_rows
+                     if isinstance(key, tuple) and key[0] == 'concept']
+            handles = alloc.parts.handle_mask()
+            if names:
+                at = torch.tensor(names, dtype=torch.long, device=handles.device)
+                inside = (at > 0) & (at < handles.numel())
+                denotes = (inside & handles[at.clamp(0, handles.numel() - 1)]).tolist()
+            else:
+                denotes = []
+            unusual = sorted(name for name, handle in zip(names, denotes)
+                             if handle or name not in alloc.concepts)
             if not unusual:
                 return objects, seats, orders
             # Query only exceptional names this sentence actually addresses.

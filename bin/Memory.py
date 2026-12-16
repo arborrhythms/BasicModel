@@ -2586,7 +2586,7 @@ class Memory(MemoryStore, nn.Module):
             """Drop the transitions that name a row not in ``keep``, and the last
             idea of a stream when it is such a row: a forgotten idea leaves no
             link behind."""
-            transitions = self.parts.__dict__.get('_transition_rows')
+            transitions = self.parts.transition_rows()
             last = self.__dict__.get('_transitions_last')
             openings = self.__dict__.get('_percept_openings')
             if not transitions and not last and not openings:
@@ -2597,8 +2597,7 @@ class Memory(MemoryStore, nn.Module):
                 drop = {row for row, pair in self.parts.reference_pairs(sorted(transitions)).items()
                         if any(kind == OCCURRENCE and value in gone for kind, value in pair)}
                 if drop:
-                    self.parts._index()
-                    self.parts.retain([row for row in sorted(self.parts._endpoints) if row not in drop])
+                    self.parts.retain([row for row in self.parts.indices().tolist() if row not in drop])
             if openings:
                 for stream in [i for i, opening in openings.items() if opening[-1] in gone]:
                     del openings[stream]
@@ -2674,8 +2673,12 @@ class Memory(MemoryStore, nn.Module):
         """A tagged ordered pair, its two trust lanes, and its activity."""
         OCCURRENCE, SYMBOL, RELATION, IDENTITY = OCCURRENCE, SYMBOL, RELATION, IDENTITY
         columns = ('refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity', 'position')
-        caches = ('_pairs', '_parts', '_wholes', '_references', '_endpoints', '_index_version',
-                  'relation_order', '_order_revision', 'effective_plus',
+        # The pair, part, whole and reference indices are the device columns
+        # ``refs``/``ref_kinds`` themselves, with the ``transition`` mark: every
+        # lookup is a masked comparison over the fixed-capacity table. The
+        # Python views (``_endpoints``, ``_pairs``, ``_parts``, ``_wholes``,
+        # ``_references``) are cold reads for checkpoints, tests and reports.
+        caches = ('relation_order', '_order_revision', 'effective_plus',
                   'effective_minus', '_effective_source', '_effective_addresses', '_effective_levels')
         auxiliary = {'count': 'occupied relation rows', 'layout_version': 'checkpoint schema'}
 
@@ -2702,10 +2705,23 @@ class Memory(MemoryStore, nn.Module):
                 self.capacity, 3, dtype=address_dtype), persistent=False)
             for name in ('effective_plus', 'effective_minus'):
                 self.register_buffer(name, torch.zeros(self.capacity), persistent=False)
+            # A row's transition mark (:meth:`add_transition`), and the flag
+            # growth sets when the table is full (:meth:`_overflowed`).
+            self.register_buffer('transition', torch.zeros(self.capacity, dtype=torch.bool), persistent=False)
+            self.register_buffer('overflow', torch.zeros((), dtype=torch.bool), persistent=False)
+            # Symbol-epoch increments a device mutation decided without a read.
+            self.register_buffer('_symbol_bumps', torch.zeros((), dtype=torch.long), persistent=False)
             from MemoryActivity import Activity
             self.activity_config = Activity.from_xml()
             self._concept_owner = None
-            self._symbol_epoch = 0
+            self._symbol_epoch_host, self._symbol_pending = 0, False
+            # Full rebuilds of the derived caches (load); a write never rebuilds.
+            self._index_version = 0
+            # Upper bound on the rows with a relation operand: no dependency
+            # chain is longer, so closures take this many device steps.
+            self._nonleaf_bound = 0
+            # The last pair of each temporal chain this store extended.
+            self._chain_tails = {}
             self._writes_deferred = False
             self._pending_writes = None
             self._ltm_write_owner = None
@@ -2729,45 +2745,109 @@ class Memory(MemoryStore, nn.Module):
                 pending.append(record)
             return True
 
-        def _unindex_row(self, row):
-            pair = self._endpoints.pop(row, None)
-            if pair is None:
-                return
-            left, right = pair
-            if self._pairs.get((left, right)) == row:
-                del self._pairs[(left, right)]
-            transitions = self.__dict__.get('_transition_rows')
-            is_transition = False
-            if transitions and row in transitions:
-                transitions.discard(row)
-                is_transition = True
-            # The presentation's handles keep the row: retention can leave an
-            # extra candidate (:meth:`sentence_handles`), as it does where
-            # the index is rebuilt.
-            if not is_transition:
-                held = self._parts.get(right)
-                if held is not None and left in held:
-                    held.remove(left)
-                    if not held:
-                        del self._parts[right]
-                held = self._wholes.get(left)
-                if held is not None and right in held:
-                    held.remove(right)
-                    if not held:
-                        del self._wholes[left]
-                for reference in {left, right}:
-                    rows_ref = self._references.get(reference)
-                    if rows_ref is not None and row in rows_ref:
-                        rows_ref.remove(row)
-                        if not rows_ref:
-                            del self._references[reference]
+        # -- symbol epoch ---------------------------------------------------
+        @property
+        def _symbol_epoch(self):
+            if self.__dict__.get('_symbol_pending'):
+                self._symbol_epoch_host += int(self._symbol_bumps)
+                self._symbol_bumps.zero_()
+                self._symbol_pending = False
+            return self._symbol_epoch_host
 
-        def _clear_index(self):
-            self._pairs, self._parts, self._wholes, self._references, self._endpoints = {}, {}, {}, {}, {}
+        @_symbol_epoch.setter
+        def _symbol_epoch(self, value):
+            self._symbol_epoch_host = int(value)
+
+        def _bump_symbol(self, changed):
+            """Advance the symbol epoch by a device bool; it is read when consulted."""
+            self._symbol_bumps.add_(changed.to(self._symbol_bumps.dtype))
+            self._symbol_pending = True
+
+        # -- device table ---------------------------------------------------
+        def _occupied(self):
+            return self.ref_kinds[:, 0].ne(0)
+
+        def _end(self, column, reference):
+            kind, value = reference
+            return self.ref_kinds[:, column].eq(kind) & self.refs[:, column].eq(value)
+
+        def match_rows(self, left, right):
+            """``[capacity]`` bool: the row holding the tagged pair, if any."""
+            return self._end(0, left) & self._end(1, right)
+
+        def referencing_mask(self, reference):
+            """``[capacity]`` bool: the non-transition rows with this operand."""
+            return (self._end(0, reference) | self._end(1, reference)) & ~self.transition
+
+        def _parents_of(self, rows):
+            """``[capacity]`` bool: the rows with a relation operand in ``rows``."""
+            held = self.ref_kinds.eq(RELATION)
+            child = torch.where(held, self.refs, 0).clamp(0, self.capacity - 1)
+            return (rows[child] & held).any(-1)
+
+        def _compact_order(self, keep):
+            """Drop the rows outside ``keep`` from the dependency order, in place."""
+            order = self.relation_order
+            valid = order.ge(0) & keep[order.clamp_min(0)]
+            perm = torch.argsort((~valid).long(), stable=True)
+            self.relation_order.copy_(torch.where(valid[perm], order[perm], -1))
+
+        def _erase(self, erase):
+            for name in self.columns:
+                column = getattr(self, name)
+                column.masked_fill_(erase.view(-1, *(1,) * (column.ndim - 1)), -1 if name == 'refs' else 0)
+            self.transition.masked_fill_(erase, False)
+            self._chain_tails.clear()
+
+        def _overflowed(self):
+            """The table is full. Inside a brick the overflow is held in
+            ``overflow`` and raised at the break, leaving the brick unsound;
+            outside one it raises where it stands."""
+            from BreakPacket import current
+            message = 'LTM1 capacity exhausted; forgetting is required'
+            self.overflow.fill_(True)
+            packet = None if torch.compiler.is_compiling() else current()
+            if packet is None or packet.eager or packet.device is None:
+                raise OverflowError(message)
+            packet.require(~self.overflow, message, OverflowError)
+            return None
+
+        # -- cold views -------------------------------------------------------
+        @property
+        def _endpoints(self):
+            """Cold view ``{row: (left, right)}`` of the occupied rows."""
+            return self._read_pairs(self.refs, self.ref_kinds, self.indices())
+
+        @property
+        def _pairs(self):
+            return {pair: row for row, pair in self._endpoints.items()}
+
+        def _cold_index(self):
+            marks = self.transition_rows()
+            parts, wholes, references = {}, {}, {}
+            for row, (left, right) in self._endpoints.items():
+                if row in marks:
+                    continue
+                parts.setdefault(right, []).append(left)
+                wholes.setdefault(left, []).append(right)
+                for end in {left, right}:
+                    references.setdefault(end, []).append(row)
+            return parts, wholes, references
+
+        @property
+        def _parts(self):
+            return self._cold_index()[0]
+
+        @property
+        def _wholes(self):
+            return self._cold_index()[1]
+
+        @property
+        def _references(self):
+            return self._cold_index()[2]
 
         def clear_caches(self):
-            self._clear_index()
-            self._index_version = self._order_revision = None
+            self._order_revision = None
             self.relation_order.fill_(-1)
             self._effective_source = None
             self._effective_levels = None
@@ -2775,14 +2855,16 @@ class Memory(MemoryStore, nn.Module):
             self.effective_minus.zero_()
 
         def rebuild_caches(self):
-            self._index()
+            self._index_version += 1
+            self._nonleaf_bound = int((self.ref_kinds.eq(RELATION).any(-1) & self._occupied()).sum())
+            self._chain_tails.clear()
             self._sort()
             self.refresh_effective()
 
-        def _reserved_handle(self, row):
+        def _reserved_handle(self, row, referenced=None):
             if self.handle_reserved is not None and self.handle_reserved(row):
                 return True
-            if self.rows_referencing(SYMBOL, row):
+            if self.rows_referencing(SYMBOL, row) if referenced is None else referenced:
                 return True
             ref = getattr(self, '_occurrence_store', None)
             store = None if ref is None else ref()
@@ -2836,11 +2918,15 @@ class Memory(MemoryStore, nn.Module):
         def _effective_read_levels(self, owner):
             """Stage direct operand addresses in dependency order when topology or seating changes."""
             self._sort()
-            self._index()
+            # One cold read of the table, made only when a revision moved.
+            endpoints = self._endpoints
             seats = {}
             if owner is not None:
-                for kind, value in self._references:
-                    if kind == SYMBOL and value in owner._concept_allocator.concepts:
+                marks = self.transition_rows()
+                symbols = {value for row, pair in endpoints.items() if row not in marks
+                           for kind, value in pair if kind == SYMBOL}
+                for value in sorted(symbols):
+                    if value in owner._concept_allocator.concepts:
                         row = owner._concept_row_of(value)
                         if row is not None:
                             seats[value] = row
@@ -2849,14 +2935,14 @@ class Memory(MemoryStore, nn.Module):
             if saved is None or saved[:2] != (revision, seats):
                 from graphlib import TopologicalSorter
                 graph = TopologicalSorter({row: [value for kind, value in pair if kind == RELATION]
-                                           for row, pair in self._endpoints.items()})
+                                           for row, pair in endpoints.items()})
                 graph.prepare()
                 records, sizes = [], []
                 while graph.is_active():
                     level = graph.get_ready()
                     sizes.append(len(level))
                     records.extend((row, *(seats.get(value, -1) if kind == SYMBOL else -1
-                                           for kind, value in self._endpoints[row])) for row in level)
+                                           for kind, value in endpoints[row])) for row in level)
                     graph.done(*level)
                 if records:
                     addresses = self._effective_addresses
@@ -2904,45 +2990,25 @@ class Memory(MemoryStore, nn.Module):
             if self.__dict__.get('_sentence_handles') is not None:
                 yield
                 return
-            self._index()
-            self._sentence_handles = set(self._endpoints)
+            self._sentence_handles = self._occupied().clone()
             try:
                 yield
             finally:
                 self._sentence_handles = None
 
-        def _index(self):
-            if self._index_version == self._topology_revision:
-                return
-            self._clear_index()
-            for row, (left, right) in self.reference_pairs(self.indices()).items():
-                if (left, right) in self._pairs:
-                    raise ValueError('duplicate tagged relation')
-                self._index_pair(row, left, right)
-            self._index_version = self._topology_revision
-
-        def _index_pair(self, row, left, right):
-            import bisect
-            self._pairs[left, right] = row
-            self._endpoints[row] = left, right
+        def handle_mask(self):
+            """``[capacity]`` bool: the rows that can denote a relation now,
+            the presentation's handles (:meth:`sentence_handles`) when open."""
             handles = self.__dict__.get('_sentence_handles')
-            if handles is not None:
-                handles.add(row)
-            if row in self.__dict__.get('_transition_rows', ()):
-                # A transition is neither a part nor a kind (:meth:`add_transition`).
-                return
-            bisect.insort(self._parts.setdefault(right, []), left, key=lambda ref: self._pairs[ref, right])
-            bisect.insort(self._wholes.setdefault(left, []), right, key=lambda ref: self._pairs[left, ref])
-            for reference in {left, right}:
-                bisect.insort(self._references.setdefault(reference, []), row)
+            return self._occupied() if handles is None else handles
 
         def protected_references(self, rows=None):
             """The references the relations hold. A transition is not one: it is
             dropped with the idea it names, which it does not keep."""
-            pending = self.indices().tolist() if rows is None else list(rows)
-            transitions = self.__dict__.get('_transition_rows')
-            if rows is None and transitions:
-                pending = [row for row in pending if row not in transitions]
+            if rows is None:
+                pending = (self._occupied() & ~self.transition).nonzero().flatten().tolist()
+            else:
+                pending = list(rows)
             seen, references = set(), set()
             while pending:
                 pairs = self.reference_pairs(pending)
@@ -2983,27 +3049,28 @@ class Memory(MemoryStore, nn.Module):
             if row is not None:
                 return row
             row = self.add(*pair, truth_plus=1.)
-            self.__dict__.setdefault('_transition_rows', set()).add(row)
-            left, right = pair
-            for table, key, value in ((self._parts, right, left), (self._wholes, left, right)):
-                held = table.get(key)
-                if held is not None and value in held:
-                    held.remove(value)
-                    if not held:
-                        del table[key]
+            if row is not None:
+                # A transition is neither a part nor a kind: the mark keeps it
+                # out of :meth:`parts`, :meth:`wholes` and :meth:`rows_referencing`.
+                self.transition[row] = True
             return row
 
         def transition_rows(self):
             """The handles of the transitions recorded by ``add_transition``."""
-            return frozenset(self.__dict__.get('_transition_rows', ()))
+            return frozenset(self.transition.nonzero().flatten().tolist())
 
         def leaves(self, head):
             """Follow a typed head left to right, preserving repeated occurrences."""
             pending = [] if head is None else [head]
+            endpoints = None
             while pending:
                 kind, name = pending.pop()
                 if kind == RELATION:
-                    left, right = self.references(name)
+                    if endpoints is None:
+                        endpoints = self._endpoints
+                    if name not in endpoints:
+                        raise IndexError('unavailable relation')
+                    left, right = endpoints[name]
                     pending.extend((right, left))
                 else:
                     yield kind, name
@@ -3039,12 +3106,10 @@ class Memory(MemoryStore, nn.Module):
                 if symbol is not None:
                     row = int(symbol)
                 elif self.allocate is None:
-                    # find() synchronized the live endpoint index above. Preserve
-                    # first-free order, including holes left by retention.
-                    row = next((cid for cid in range(1, self.capacity)
-                                if cid not in self._endpoints and not self._reserved_handle(cid)), None)
+                    # Preserve first-free order, including holes left by retention.
+                    row = self._first_free()
                     if row is None:
-                        raise OverflowError('LTM1 capacity exhausted; forgetting is required')
+                        return self._overflowed()
                 else:
                     row = int(self.allocate())
                 if not 0 < row < self.capacity:
@@ -3057,6 +3122,7 @@ class Memory(MemoryStore, nn.Module):
                 self.relation_order[len(self)] = row
                 self._write_count(len(self) + 1)
                 self._order_revision = self._topology_revision
+                self._nonleaf_bound += RELATION in (left[0], right[0])
             elif symbol is not None and int(symbol) != row:
                 raise ValueError('a tagged pair already has a different handle')
             elif position is not None and int(self.position[row]) not in (int(position) + 1, 3):
@@ -3073,102 +3139,89 @@ class Memory(MemoryStore, nn.Module):
             from MemoryActivity import written, accessed
             if new:
                 written(self, row, surprise)
-                self._index_pair(row, left, right)
-                self._index_version = self._topology_revision
+                handles = self.__dict__.get('_sentence_handles')
+                if handles is not None:
+                    handles[row] = True
                 if self.__dict__.get('_buffers', {}).get('between') is not None:
                     self.between[row] = -1
             else:
                 accessed(self, row)
             return row
 
+        def _first_free(self):
+            """The first row neither occupied nor reserved as a handle."""
+            free = ~self._occupied()
+            free[0] = False
+            named = self.ref_kinds.eq(SYMBOL) & self.refs.gt(0) & self.refs.lt(self.capacity)
+            free.index_fill_(0, torch.where(named, self.refs, 0).flatten(), False)
+            for cid in free.nonzero().flatten().tolist():
+                if not self._reserved_handle(cid, referenced=False):
+                    return cid
+            return None
+
         @torch.no_grad()
         def retain(self, indices):
+            """Keep the rows ``indices`` and erase the rest, on the device.
+
+            The selection and its closure under relation operands are checked
+            as sentence tensors (:func:`Meaning.require_sentence_tensor`); the
+            columns, order, count and symbol epoch change without a host read.
+            """
             if self._defer_ltm_op('retain', indices):
                 return
-            kept_list = indices.tolist() if torch.is_tensor(indices) else [int(i) for i in indices]
+            from Meaning import require_sentence_tensor
+            dev = self.refs.device
+            if torch.is_tensor(indices):
+                kept = indices.to(device=dev, dtype=torch.long).flatten()
+            else:
+                kept = torch.tensor([int(i) for i in indices], dtype=torch.long, device=dev)
+            n = kept.numel()
             source = getattr(self, '_occurrence_store', None)
             source = None if source is None else source()
             temporal = getattr(source, '_temporal_owner', None)
-            if not kept_list:
-                if temporal is not None and temporal() is not None:
-                    empty = indices if torch.is_tensor(indices) else self.refs.new_empty(0, dtype=torch.long)
-                    temporal().forget_heads(empty, relations=True)
+            temporal = None if temporal is None else temporal()
+            occupied = self._occupied()
+            if not n:
+                if temporal is not None:
+                    temporal.forget_heads(kept, relations=True)
                 # An expiring trial has no retained dependencies. Reset the
                 # physical rows and publish the known empty order directly.
-                if not len(self):
-                    removed_symbol = False
-                elif self._index_version == self._topology_revision:
-                    removed_symbol = any(right[0] == SYMBOL for _, right in self._endpoints.values())
-                else:
-                    removed_symbol = bool((self.ref_kinds[:, 1] == SYMBOL).any())
-                self._symbol_epoch += int(removed_symbol)
+                self._bump_symbol((occupied & self.ref_kinds[:, 1].eq(SYMBOL)).any())
                 for name in self.columns:
                     getattr(self, name).fill_(-1 if name == 'refs' else 0)
+                self.transition.zero_()
+                self._chain_tails.clear()
                 self._write_count(0)
                 self.relation_order.fill_(-1)
-                self._clear_index()
-                self._order_revision = self._index_version = self._topology_revision
-                self.__dict__.pop('_transition_rows', None)
+                self._order_revision = self._topology_revision
+                self._nonleaf_bound = 0
                 return
-            selected = set(kept_list)
-            if self.__dict__.get('_transition_rows'):
-                self._transition_rows &= selected
-            if self._index_version == self._topology_revision:
-                if len(selected) != len(kept_list) or not all(i in self._endpoints for i in kept_list):
-                    raise ValueError('invalid LTM1 retention selection')
-                if any(kind == RELATION and child not in selected
-                       for i in kept_list for kind, child in self._endpoints[i]):
-                    raise ValueError('cannot discard a retained relation dependency')
-                removed_rows = [r for r in self._endpoints if r not in selected]
-                if temporal is not None and temporal() is not None and removed_rows:
-                    kept_t = (indices.to(device=self.refs.device, dtype=torch.long)
-                              if torch.is_tensor(indices)
-                              else self.refs.new_tensor(kept_list, dtype=torch.long))
-                    temporal().forget_heads(kept_t, relations=True)
-                if removed_rows:
-                    if any(self._endpoints[r][1][0] == SYMBOL for r in removed_rows):
-                        self._symbol_epoch += 1
-                    drop_t = self.refs.new_tensor(removed_rows, dtype=torch.long)
-                    for name in self.columns:
-                        getattr(self, name)[drop_t] = -1 if name == 'refs' else 0
-                    for r in removed_rows:
-                        self._unindex_row(r)
-                self._write_count(len(kept_list))
-                ordered = self._ordered_from_endpoints(self._endpoints)
-                self.relation_order.fill_(-1)
-                if ordered:
-                    self.relation_order[:len(ordered)] = self.relation_order.new_tensor(ordered)
-                self._order_revision = self._index_version = self._topology_revision
-                return
-            indices = (indices.to(device=self.refs.device, dtype=torch.long)
-                       if torch.is_tensor(indices)
-                       else self.refs.new_tensor(kept_list, dtype=torch.long))
-            if len(selected) != len(kept_list) or not all(self.contains_rows(indices)):
-                raise ValueError('invalid LTM1 retention selection')
-            if any(kind == RELATION and child not in selected for pair in self.reference_pairs(indices).values() for kind, child in pair):
-                raise ValueError('cannot discard a retained relation dependency')
-            if temporal is not None and temporal() is not None and len(kept_list) < len(self):
-                temporal().forget_heads(indices, relations=True)
-            erase = torch.ones(self.capacity, dtype=torch.bool, device=self.refs.device)
-            erase[indices] = False
-            if bool((erase & self.ref_kinds[:, 1].eq(SYMBOL)).any()):
-                self._symbol_epoch += 1
-            for name in self.columns:
-                getattr(self, name)[erase] = -1 if name == 'refs' else 0
-            self._write_count(len(kept_list))
-            self._index()
+            inside = (kept > 0) & (kept < self.capacity)
+            seat = torch.where(inside, kept, 0)
+            keep = torch.zeros(self.capacity, dtype=torch.bool, device=dev).index_fill_(0, seat, True)
+            keep[0] = False
+            require_sentence_tensor(inside.all() & self.ref_kinds[seat].ne(0).all() & keep.sum().eq(n),
+                                    'invalid LTM1 retention selection')
+            held = self.ref_kinds.eq(RELATION)
+            child = torch.where(held, self.refs, 0).clamp(0, self.capacity - 1)
+            require_sentence_tensor(~(keep[:, None] & held & ~keep[child]).any(),
+                                    'cannot discard a retained relation dependency')
+            if temporal is not None and n < len(self):
+                temporal.forget_heads(kept, relations=True)
             self._sort()
+            erase = occupied & ~keep
+            self._bump_symbol((erase & self.ref_kinds[:, 1].eq(SYMBOL)).any())
+            self._erase(erase)
+            self._write_count(n)
+            self._compact_order(keep)
+            self._order_revision = self._topology_revision
 
         def _save_to_state_dict(self, destination, prefix, keep_vars):
             """The relations' state, and the marks of the transitions
             (:meth:`add_transition`), ``transitions`` ``[capacity]``: true at
             each relation row that is a transition."""
             super()._save_to_state_dict(destination, prefix, keep_vars)
-            marks = torch.zeros(self.capacity, dtype=torch.bool)
-            rows = sorted(self.__dict__.get('_transition_rows', ()))
-            if rows:
-                marks[torch.tensor(rows, dtype=torch.long)] = True
-            destination[prefix + 'transitions'] = marks
+            destination[prefix + 'transitions'] = self.transition.detach().to('cpu', copy=True)
 
         def _load_from_state_dict(self, state, prefix, *args, **kwargs):
             import warnings
@@ -3180,7 +3233,6 @@ class Memory(MemoryStore, nn.Module):
             marks = state.pop(prefix+'transitions', None)
             if marks is not None and tuple(marks.shape) != (self.capacity,):
                 raise ValueError('transition marks differ from construction')
-            self.__dict__.pop('_transition_rows', None)
             allowed = {*self.columns, 'count', 'layout_version'}
             for key in tuple(state):
                 if key.startswith(prefix) and key[len(prefix):] not in allowed:
@@ -3220,39 +3272,14 @@ class Memory(MemoryStore, nn.Module):
                 values = state[prefix+name]
                 if not bool(torch.isfinite(values).all() & (values >= 0).all() & (values <= 1).all()):
                     raise ValueError('invalid restored relation '+name)
-            if marks is not None:
-                # A transition is indexed as neither a part nor a kind.
-                marked = (marks.to(device=occupied.device, dtype=torch.bool) & occupied).nonzero().flatten().tolist()
-                if marked:
-                    self.__dict__['_transition_rows'] = set(marked)
+            # A transition is indexed as neither a part nor a kind.
+            restored = (torch.zeros_like(occupied) if marks is None else
+                        marks.to(device=occupied.device, dtype=torch.bool) & occupied)
             super()._load_from_state_dict(state, prefix, *args, **kwargs)
+            self.transition.copy_(restored.to(self.transition.device))
             self.clear_caches()
             self._symbol_epoch += 1
             self.rebuild_caches()
-
-        @staticmethod
-        def _ordered_from_endpoints(endpoints):
-            """Pure-host topological order from cached endpoints (zero GPU reads)."""
-            children = {row: [v for k, v in endpoints[row] if k == RELATION]
-                        for row in sorted(endpoints)}
-            visiting, visited, ordered = set(), set(), []
-            for root in children:
-                pending = [(root, False)]
-                while pending:
-                    row, finished = pending.pop()
-                    if finished:
-                        visiting.remove(row)
-                        visited.add(row)
-                        ordered.append(row)
-                    elif row in visiting:
-                        raise ValueError('cyclic relation reference')
-                    elif row not in visited:
-                        if row not in children:
-                            raise ValueError('dangling relation reference')
-                        visiting.add(row)
-                        pending.append((row, True))
-                        pending.extend((value, False) for value in children[row])
-            return ordered
 
         @staticmethod
         def ordered_rows(refs, kinds):
@@ -3282,13 +3309,13 @@ class Memory(MemoryStore, nn.Module):
 
         @torch.no_grad()
         def _sort(self):
-            """Keep the constructed order slab in dependency order; handles stay stable."""
+            """Keep the constructed order slab in dependency order; handles stay stable.
+
+            Writes keep it current on the device (:meth:`add` appends,
+            removal compacts); only an in-place topology edit reads it anew."""
             if self._order_revision == self._topology_revision:
                 return
-            if self._index_version == self._topology_revision:
-                ordered = self._ordered_from_endpoints(self._endpoints)
-            else:
-                ordered = self.ordered_rows(self.refs, self.ref_kinds)
+            ordered = self.ordered_rows(self.refs, self.ref_kinds)
             self.relation_order.fill_(-1)
             if ordered:
                 self.relation_order[:len(ordered)] = self.relation_order.new_tensor(ordered)
@@ -3301,28 +3328,36 @@ class Memory(MemoryStore, nn.Module):
             packed = torch.cat((rows[:, None], kinds[rows], refs[rows]), dim=1)
             return {row: ((ka, a), (kb, b)) for row, ka, kb, a, b in packed.tolist()}
 
+        def _admitted(self, handles):
+            """``[n]`` bool: which handles name an occupied row."""
+            seat = handles.clamp(0, self.capacity - 1)
+            return (handles > 0) & (handles < self.capacity) & self.ref_kinds[seat].ne(0).all(-1)
+
+        def _handles(self, rows):
+            if torch.is_tensor(rows):
+                return rows.to(device=self.refs.device, dtype=torch.long).flatten()
+            return torch.tensor([int(i) for i in rows], dtype=torch.long, device=self.refs.device)
+
         def reference_pairs(self, rows):
             """Read the requested handles, preserving their order, including after reuse."""
-            if torch.is_tensor(rows):
-                rows = rows.tolist()
-            if self._index_version == self._topology_revision:
-                try:
-                    return {i: self._endpoints[i] for i in rows}
-                except KeyError:
-                    raise IndexError('unavailable relation') from None
-            handles = torch.as_tensor(rows, dtype=torch.long, device=self.refs.device)
-            if not all(self.contains_rows(rows)):
-                raise IndexError('unavailable relation')
-            return self._read_pairs(self.refs, self.ref_kinds, handles)
+            handles = self._handles(rows)
+            seat = handles.clamp(0, self.capacity - 1)
+            packed = torch.cat((handles[:, None], self._admitted(handles).long()[:, None],
+                                self.ref_kinds[seat].long(), self.refs[seat]), dim=1)
+            pairs = {}
+            for row, live, ka, kb, a, b in packed.tolist():
+                if not live:
+                    raise IndexError('unavailable relation')
+                pairs[row] = (ka, a), (kb, b)
+            return pairs
 
         def reference_if_present(self, row):
             """A bounded traversal may reach a symbol that is not a relation."""
             row = int(row)
-            if self._index_version == self._topology_revision:
-                return self._endpoints.get(row)
-            if not self.contains(row):
+            if not 0 < row < self.capacity:
                 return None
-            return tuple(zip(self.ref_kinds[row].tolist(), self.refs[row].tolist()))
+            ka, kb, a, b = torch.cat((self.ref_kinds[row].long(), self.refs[row])).tolist()
+            return None if not (ka and kb) else ((ka, a), (kb, b))
 
         def references(self, row):
             pair = self.reference_if_present(row)
@@ -3333,40 +3368,42 @@ class Memory(MemoryStore, nn.Module):
         def indices(self):
             return self.ref_kinds[:, 0].ne(0).nonzero().flatten()
 
+        def contains_mask(self, rows):
+            """``[n]`` bool on the device: which of ``rows`` are live relations."""
+            return self._admitted(self._handles(rows))
+
         def contains_rows(self, rows):
-            if self._index_version == self._topology_revision:
-                rows = rows.tolist() if torch.is_tensor(rows) else rows
-                return [i in self._endpoints for i in rows]
-            handles = torch.as_tensor(rows, dtype=torch.long, device=self.refs.device)
-            admitted = (handles > 0) & (handles < self.capacity)
-            return (admitted & self.ref_kinds[handles.clamp(0, self.capacity-1)].ne(0).all(-1)).tolist()
+            return self.contains_mask(rows).tolist()
 
         def contains(self, row):
             row = int(row)
-            if self._index_version == self._topology_revision:
-                return row in self._endpoints
             return 0 < row < self.capacity and bool(self.ref_kinds[row].ne(0).all())
 
         def find(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL)):
-            self._index()
-            return self._pairs.get((self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1])))
+            hit = self.match_rows(self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1]))
+            row = int(torch.where(hit.any(), hit.long().argmax(), 0))
+            return row or None
 
+        def _cold_operands(self, rows, column):
+            """The tagged operand ``column`` of the rows of a mask, in row order."""
+            rows = rows.nonzero().flatten()
+            packed = torch.stack((self.ref_kinds[rows, column].long(), self.refs[rows, column]), 1)
+            return tuple(map(tuple, packed.tolist()))
 
         def parts(self, whole):
-            self._index()
-            values = tuple(self._parts.get(self.reference(whole), ()))
+            reference = self.reference(whole)
+            values = self._cold_operands(self._end(1, reference) & ~self.transition, 0)
             return values if isinstance(whole, tuple) else tuple(v for k, v in values if k == SYMBOL)
 
 
         def wholes(self, part):
-            self._index()
-            values = tuple(self._wholes.get(self.reference(part), ()))
+            reference = self.reference(part)
+            values = self._cold_operands(self._end(0, reference) & ~self.transition, 1)
             return values if isinstance(part, tuple) else tuple(v for k, v in values if k == SYMBOL)
 
 
         def rows_referencing(self, kind, value):
-            self._index()
-            return tuple(self._references.get(self.reference(value, kind), ()))
+            return tuple(self.referencing_mask(self.reference(value, kind)).nonzero().flatten().tolist())
 
 
         def stratum(self, row):
@@ -3375,45 +3412,43 @@ class Memory(MemoryStore, nn.Module):
 
         @torch.no_grad()
         def remove(self, part, whole):
+            """Erase one tagged pair on the device; absent, nothing changes."""
             if self._defer_ltm_op('remove', part, whole):
                 return
-            row = self.find(part, whole)
-            if row is None:
-                return
-            if self._references.get((RELATION, row)):
-                raise ValueError('cannot discard a retained relation dependency')
+            from Meaning import require_sentence_tensor
+            left, right = self.reference(part), self.reference(whole)
+            hit = self.match_rows(left, right)
+            require_sentence_tensor(~self._parents_of(hit).any(),
+                                    'cannot discard a retained relation dependency')
             source = getattr(self, '_occurrence_store', None)
             source = None if source is None else source()
             temporal = getattr(source, '_temporal_owner', None)
             if temporal is not None and temporal() is not None:
-                self.retain([i for i in sorted(self._endpoints) if i != row])
+                self.retain((self._occupied() & ~hit).nonzero().flatten())
                 return
-            _, right = self._endpoints[row]
+            self._sort()
             if right[0] == SYMBOL:
-                self._symbol_epoch += 1
-            for name in self.columns:
-                getattr(self, name)[row] = -1 if name == 'refs' else 0
-            self._unindex_row(row)
-            self._write_count(len(self._endpoints))
-            ordered = self._ordered_from_endpoints(self._endpoints)
-            self.relation_order.fill_(-1)
-            if ordered:
-                self.relation_order[:len(ordered)] = self.relation_order.new_tensor(ordered)
-            self._order_revision = self._index_version = self._topology_revision
+                self._bump_symbol(hit.any())
+            self._erase(hit)
+            self.count.sub_(hit.sum())
+            self._compact_order(~hit)
+            self._order_revision = self._topology_revision
 
 
         def remove_symbol(self, symbol):
+            """Erase the rows naming ``symbol``, the row it names, and every
+            relation over them, on the device."""
             if self._defer_ltm_op('remove_symbol', symbol):
                 return
-            removed = set(self.rows_referencing(SYMBOL, symbol))
-            if self.contains(symbol):
-                removed.add(int(symbol))
-            pending = list(removed)
-            while pending:
-                for parent in self.rows_referencing(RELATION, pending.pop()):
-                    if parent not in removed:
-                        removed.add(parent); pending.append(parent)
-            self.retain([i for i in sorted(self._endpoints) if i not in removed])
+            occupied = self._occupied()
+            removed = self.referencing_mask(self.reference(symbol, SYMBOL))
+            symbol = int(symbol)
+            if 0 < symbol < self.capacity:
+                removed[symbol] = removed[symbol] | occupied[symbol]
+            # No dependency chain is longer than the rows with a relation operand.
+            for _ in range(min(self._nonleaf_bound, self.capacity)):
+                removed = removed | (self._parents_of(removed) & occupied)
+            self.retain((occupied & ~removed).nonzero().flatten())
 
 
         def row(self, index):
@@ -3477,6 +3512,7 @@ class Memory(MemoryStore, nn.Module):
             between, edges_buf = self._ensure_delimiters()
             table = between.tolist()
             edges = [tuple(row for row in run if row >= 0) for run in edges_buf.tolist()]
+            endpoints = self._endpoints
             after, pending = [], [] if head is None else [(False, head)]
             while pending:
                 marker, item = pending.pop()
@@ -3486,7 +3522,9 @@ class Memory(MemoryStore, nn.Module):
                     continue
                 kind, name = item
                 if kind == RELATION:
-                    left, right = self.references(name)
+                    if name not in endpoints:
+                        raise IndexError('unavailable relation')
+                    left, right = endpoints[name]
                     run = tuple(row for row in table[name] if row >= 0)
                     pending.extend(((False, right), (True, run), (False, left)))
                 elif kind == OCCURRENCE:
@@ -3525,20 +3563,47 @@ class Memory(MemoryStore, nn.Module):
                     handles.append(self.add(resolve(left), resolve(right), truth_plus=1.))
                 return handles
 
-            self._index()
             entries = []
             named = set()
-            seat = 1
-            for left, right in pairs:
-                left, right = resolve(left), resolve(right)
-                while seat < self.capacity and (seat in named or self._reserved_handle(seat)):
+            reserved_src = getattr(self.handle_reserved, '__self__', None)
+            if (self.handle_reserved is not None
+                    and getattr(self.handle_reserved, '__func__', None) is type(self).contains
+                    and isinstance(reserved_src, type(self))):
+                free = (~reserved_src._occupied()).clone()
+                free[0] = False
+                needed = min(self.capacity - 1, len(pairs) * 3 + 1)
+                candidate_seats = free.nonzero().flatten()[:needed].tolist()
+                if len(candidate_seats) < len(pairs):
+                    candidate_seats = free.nonzero().flatten().tolist()
+                seat_pos = 0
+                for left, right in pairs:
+                    left, right = resolve(left), resolve(right)
+                    while seat_pos < len(candidate_seats) and candidate_seats[seat_pos] in named:
+                        seat_pos += 1
+                    if seat_pos >= len(candidate_seats):
+                        self._overflowed()
+                        return []
+                    seat = candidate_seats[seat_pos]
+                    seat_pos += 1
+                    entries.append((seat, left[0], right[0], left[1], right[1]))
+                    handles.append(seat)
+                    named.update(value for kind, value in (left, right) if kind == SYMBOL)
+            else:
+                seat = 1
+                for left, right in pairs:
+                    left, right = resolve(left), resolve(right)
+                    # The table is empty: no relation names a handle yet.
+                    while seat < self.capacity and (seat in named or self._reserved_handle(seat, referenced=False)):
+                        seat += 1
+                    if seat == self.capacity:
+                        # Inside a brick the break reports the overflow, and
+                        # explains whatever fails for want of these handles.
+                        self._overflowed()
+                        return []
+                    entries.append((seat, left[0], right[0], left[1], right[1]))
+                    handles.append(seat)
+                    named.update(value for kind, value in (left, right) if kind == SYMBOL)
                     seat += 1
-                if seat == self.capacity:
-                    raise OverflowError('LTM1 capacity exhausted; forgetting is required')
-                entries.append((seat, left[0], right[0], left[1], right[1]))
-                handles.append(seat)
-                named.update(value for kind, value in (left, right) if kind == SYMBOL)
-                seat += 1
 
             records = self.refs.new_tensor(entries)
             rows = records[:, 0].contiguous()
@@ -3548,11 +3613,14 @@ class Memory(MemoryStore, nn.Module):
             self.activity.index_fill_(0, rows, self.activity_config.default)
             self.relation_order[:len(entries)].copy_(rows)
             self._write_count(len(entries))
+            handles_mask = self.__dict__.get('_sentence_handles')
+            if handles_mask is not None:
+                handles_mask.index_fill_(0, rows, True)
             for seat, left_kind, right_kind, left_name, right_name in entries:
-                self._index_pair(seat, (left_kind, left_name), (right_kind, right_name))
+                self._nonleaf_bound += RELATION in (left_kind, right_kind)
                 if right_kind == SYMBOL and (left_kind == SYMBOL or right_name in getattr(self, '_class_rows', ())):
                     self._symbol_epoch += 1
-            self._index_version = self._order_revision = self._topology_revision
+            self._order_revision = self._topology_revision
             return handles
 
         @torch.no_grad()
@@ -3567,18 +3635,37 @@ class Memory(MemoryStore, nn.Module):
                 row = self.add(head, leaf, truth_plus=1.)
                 if between is not None:
                     self.hold_between(row, between)
+                if row is not None:
+                    self._chain_tails[row] = row, leaf
                 return RELATION, row
-            cursor = head
-            while True:
-                _, tail = self.references(cursor[1])
-                if tail[0] != RELATION:
-                    break
-                cursor = tail
+            # The store wrote each extension, so it knows the last pair of the
+            # chain without walking the table.
+            known = self._chain_tails.get(head[1])
+            if known is not None:
+                cursor, tail = (RELATION, known[0]), known[1]
+            else:
+                cursor = head
+                while True:
+                    _, tail = self.references(cursor[1])
+                    if tail[0] != RELATION:
+                        break
+                    cursor = tail
+            before = len(self)
             extension = self.add(tail, leaf, truth_plus=1.)
+            if extension is None:
+                return head
             if between is not None:
                 self.hold_between(extension, between)
             self.refs[cursor[1], 1] = extension
             self.ref_kinds[cursor[1], 1] = RELATION
+            # The extension has no relation operand, so it may lead the
+            # dependency order, ahead of the chain that now holds it.
+            count = len(self)
+            if count == before + 1:
+                self.relation_order[:count] = self.relation_order[:count].roll(1)
+                self._order_revision = self._topology_revision
+            self._nonleaf_bound += 1
+            self._chain_tails[head[1]] = extension, leaf
             return head
 
         def expire(self):
@@ -4450,6 +4537,7 @@ _REFERENCE_LEDGER_ATTRS = frozenset({
     'alternative_mention', 'in_window', 'append_path', 'alternative',
     'pack_free_transient_ids', '_detach', '_room', '_support',
     '_allocate_id', '_release_id', '_where',
+    'live_keys', 'tokens_at', 'names_of', 'names_by_tokens', 'table_report',
 })
 
 

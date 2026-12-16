@@ -467,6 +467,18 @@ def stage_expectation(model, *, prefix=None):
     model._word_expectation_mask = accepted
 
 
+def _symbol_bank_cache_key(space, rows, target_device):
+    from Spaces import _concept_alloc_of
+    parts = _concept_alloc_of(space).parts
+    return (
+        tuple(rows),
+        parts._topology_revision,
+        id(parts.truth_plus),
+        parts.truth_plus._version,
+        torch.device(target_device),
+    )
+
+
 def prepare_symbol_bank_host(space, device):
     """Snapshot native CSW symbol indices, ids, and source orders on host."""
     if space is None:
@@ -474,34 +486,39 @@ def prepare_symbol_bank_host(space, device):
     rows = sorted({int(row): int(identity) for (_, identity), row in space._csw_rows.items()}.items())
     if not rows:
         space._staged_symbol_bank_host = None
+        space._staged_symbol_bank_key = None
         return
-    ids = torch.tensor([identity for _, identity in rows], device=device)
+    key = _symbol_bank_cache_key(space, rows, device)
+    if (getattr(space, '_staged_symbol_bank_key', None) == key
+            and getattr(space, '_staged_symbol_bank_host', None) is not None):
+        return
+    raw_ids = [identity for _, identity in rows]
+    ids = torch.tensor(raw_ids, device=device)
     indices = ids.new_tensor([row for row, _ in rows])
-    orders = ids.new_tensor([space._concept_source_order(identity) for _, identity in rows])
+    orders = ids.new_tensor(space._batch_concept_source_orders(raw_ids))
     space._staged_symbol_bank_host = (indices, ids, orders)
+    space._staged_symbol_bank_key = key
 
 
 def stage_symbol_bank(model, owner):
     """Snapshot the native shared index, including every represented order."""
     space = model._concept_owner()
+    basis = space.similarity_codebook
     if torch.compiler.is_compiling() and hasattr(space, '_staged_symbol_bank_host'):
         staged = space._staged_symbol_bank_host
         if staged is None:
             return
         indices, ids, orders = staged
-        basis = space.similarity_codebook
         keys = basis.lookup_rows(indices.to(basis.W.device)).detach()
         owner.set_symbol_bank(keys, identities=ids.to(keys.device), orders=orders.to(keys.device),
                               addresses=indices.to(keys.device))
         return
-    rows = sorted({int(row): int(identity) for (_, identity), row in space._csw_rows.items()}.items())
-    if not rows:
+    prepare_symbol_bank_host(space, basis.W.device)
+    staged = getattr(space, '_staged_symbol_bank_host', None)
+    if staged is None:
         return
-    basis = space.similarity_codebook
-    ids = torch.tensor([identity for _, identity in rows], device=basis.W.device)
-    indices = ids.new_tensor([row for row, _ in rows])
+    indices, ids, orders = staged
     keys = basis.lookup_rows(indices).detach()
-    orders = ids.new_tensor([space._concept_source_order(identity) for _, identity in rows])
     owner.set_symbol_bank(keys, identities=ids, orders=orders, addresses=indices)
 
 

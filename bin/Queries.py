@@ -334,6 +334,69 @@ class ThoughtOperationCandidate:
         return self.operation.semantic_id
 
 
+class _MenuEntry:
+    """Lightweight hot-loop action entry backing :class:`ThoughtMenu`."""
+    __slots__ = ('operation', 'request', 'open_roles')
+
+    def __init__(self, operation, request, open_roles=()):
+        self.operation = operation
+        self.request = request
+        self.open_roles = open_roles
+
+    @property
+    def semantic_id(self):
+        return self.operation.semantic_id
+
+    def __eq__(self, other):
+        if isinstance(other, (_MenuEntry, ThoughtOperationCandidate)):
+            return (self.operation == other.operation
+                    and self.request is other.request
+                    and self.open_roles == other.open_roles)
+        return NotImplemented
+
+
+class ThoughtMenu:
+    """Batch container of legal thought actions over a single step.
+
+    Stores parallel ``operations``, ``requests``, ``open_roles``, and
+    ``semantic_ids`` tuples so the hot chooser avoids rebuilding Python
+    per-candidate dataclass structures while staying iterable and indexable.
+    """
+    __slots__ = ('operations', 'requests', 'open_roles', 'semantic_ids', '_entries')
+
+    def __init__(self, operations, requests, open_roles=None):
+        self.operations = tuple(operations)
+        self.requests = tuple(requests)
+        self.open_roles = (() if open_roles is None else tuple(open_roles)) or ((),) * len(self.operations)
+        self.semantic_ids = tuple(op.semantic_id for op in self.operations)
+        self._entries = None
+
+    def _materialize(self):
+        if self._entries is None:
+            self._entries = tuple(
+                _MenuEntry(op, req, roles)
+                for op, req, roles in zip(self.operations, self.requests, self.open_roles, strict=True)
+            )
+        return self._entries
+
+    def __len__(self):
+        return len(self.operations)
+
+    def __bool__(self):
+        return bool(self.operations)
+
+    def __iter__(self):
+        return iter(self._materialize())
+
+    def __getitem__(self, index):
+        return self._materialize()[index]
+
+    def __contains__(self, item):
+        if item is None:
+            return False
+        return any(entry == item for entry in self._materialize())
+
+
 @dataclass(frozen=True)
 class QueryContext:
     """One selected call's existing readers and controller continuation.
@@ -2715,13 +2778,16 @@ class GrammaticalThoughtRegistry:
         if not all(isinstance(item, ConceptualMeaning) for item in sources):
             raise TypeError('thought candidates require complete root/active/current meanings')
         requests = []
+        seen_forms = {}
         try:
             signature = self.signature_for(candidate)
         except (TypeError, ValueError):
             signature = None
         if signature is not None and signature.operation.semantic_id != 'bind':
-            requests.append(ThoughtOperationCandidate(
-                signature.operation, candidate, signature.open_roles))
+            entry = _MenuEntry(signature.operation, candidate, signature.open_roles)
+            requests.append(entry)
+            seen_forms.setdefault((entry.semantic_id, candidate.role_refs), []).append(
+                (candidate.bindings, candidate.roles, 0))
         seen = {(item.semantic_id, item.open_roles) for item in requests}
 
         def append_form(operation, descriptor, open_roles):
@@ -2738,7 +2804,10 @@ class GrammaticalThoughtRegistry:
                 return
             if operation.semantic_id == 'intuit':
                 request = self.form('intuit', candidate)
-                requests.append(ThoughtOperationCandidate(operation, request, ()))
+                entry = _MenuEntry(operation, request, ())
+                seen_forms.setdefault((operation.semantic_id, request.role_refs), []).append(
+                    (request.bindings, request.roles, len(requests)))
+                requests.append(entry)
                 seen.add(key)
                 return
             bindings = {}
@@ -2753,8 +2822,10 @@ class GrammaticalThoughtRegistry:
             request = self._form_candidate(
                 operation, descriptor, bindings, source=candidate,
                 open_roles=open_roles)
-            requests.append(ThoughtOperationCandidate(
-                operation, request, tuple(open_roles)))
+            entry = _MenuEntry(operation, request, tuple(open_roles))
+            seen_forms.setdefault((operation.semantic_id, request.role_refs), []).append(
+                (request.bindings, request.roles, len(requests)))
+            requests.append(entry)
             seen.add(key)
 
         # Closed forms stay in grammar order, so an untrained controller's
@@ -2771,6 +2842,10 @@ class GrammaticalThoughtRegistry:
                     append_form(operation, descriptor, (role,))
         # Retain alternatives from every serial result, including an older
         # result after a newer operation has changed the active candidate.
+        # Stage all candidates first and batch any role-tensor deduplication
+        # checks across collisions in a single tensor comparison.
+        staged = []
+        pairs_a, pairs_b = [], []
         for source in reversed(result_meanings):
             for semantic_id in self.executable_operation_ids:
                 operation = self._operations_by_id[semantic_id]
@@ -2782,11 +2857,29 @@ class GrammaticalThoughtRegistry:
                 if any(value is None for value in bound.values()):
                     continue
                 request = self._form_candidate(operation, descriptor, bound, source=source)
-                if any(item.semantic_id == semantic_id and item.request.role_refs == request.role_refs
-                       and item.request.bindings == request.bindings
-                       and torch.equal(item.request.roles, request.roles) for item in requests):
+                bucket_key = (semantic_id, request.role_refs)
+                bucket = seen_forms.setdefault(bucket_key, [])
+                same = [prev_roles for prev_bindings, prev_roles, _ in bucket if prev_bindings == request.bindings]
+                if any(prev_roles is request.roles for prev_roles in same):
                     continue
-                requests.append(ThoughtOperationCandidate(operation, request, ()))
+                pair_slice = None
+                if same:
+                    start = len(pairs_a)
+                    for prev_roles in same:
+                        pairs_a.append(request.roles)
+                        pairs_b.append(prev_roles)
+                    pair_slice = (start, len(pairs_a))
+                bucket.append((request.bindings, request.roles, -1))
+                staged.append((operation, request, pair_slice))
+        if pairs_a:
+            eq = (torch.stack(pairs_a) == torch.stack(pairs_b)).flatten(1).all(1).tolist()
+            for operation, request, pair_slice in staged:
+                if pair_slice is not None and any(eq[pair_slice[0]:pair_slice[1]]):
+                    continue
+                requests.append(_MenuEntry(operation, request, ()))
+        else:
+            for operation, request, _ in staged:
+                requests.append(_MenuEntry(operation, request, ()))
         # The active question already has an ordinary history occurrence.
         # Present it as a description operand so the policy can choose
         # what(Q) even when the input itself was a plain part/equal request.
@@ -2807,7 +2900,7 @@ class GrammaticalThoughtRegistry:
                 value = self._description_value(description)
                 request = self._form_candidate(operation, descriptor,
                     {operation.operand_roles[0]: (value, reference)}, source=source)
-                requests.append(ThoughtOperationCandidate(operation, request, ()))
+                requests.append(_MenuEntry(operation, request, ()))
                 break
         legal = []
         for request in requests:
@@ -2843,7 +2936,14 @@ class GrammaticalThoughtRegistry:
 
     def field_candidates(self, requests):
         """Each field operation is offered once; it returns no per-order operand."""
-        return tuple(requests)
+        items = tuple(requests)
+        if not items:
+            return ()
+        return ThoughtMenu(
+            tuple(item.operation for item in items),
+            tuple(item.request for item in items),
+            tuple(item.open_roles for item in items),
+        )
 
     def signature_for(self, meaning, *, work=None, verify_reference=True):
         """Recover one checked operation from a canonical VP and role mask."""
