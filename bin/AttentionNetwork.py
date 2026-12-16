@@ -81,7 +81,10 @@ class AttentionNetwork(nn.Module):
         self.proprio_proj = silent(encoding.proprio_width)
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.lagged_rounds = bool(TheXMLConfig.get('architecture.laggedRounds', default=False))
-        staged = TheXMLConfig.get('architecture.pipelinedRounds', default=False)
+        self.synchronous_rounds = TheXMLConfig.get('architecture.synchronousRounds', default=False)
+        if self.synchronous_rounds and self.lagged_rounds:
+            raise ValueError('synchronousRounds cannot use laggedRounds')
+        staged = self.synchronous_rounds or TheXMLConfig.get('architecture.pipelinedRounds', default=False)
         if self.lagged_rounds and not staged:
             raise ValueError('laggedRounds requires pipelinedRounds')
         if staged:
@@ -152,6 +155,7 @@ class AttentionNetwork(nn.Module):
         nn.Module.__init__(result)
         result.width = self.width
         result.lagged_rounds = self.lagged_rounds
+        result.synchronous_rounds = self.synchronous_rounds
         result.__dict__['_prefix_cache'] = None
         for p_name, p in self._parameters.items():
             result._parameters[p_name] = copy.deepcopy(p, memo)

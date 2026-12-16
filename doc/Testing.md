@@ -5082,3 +5082,106 @@ Merged `origin/claude/host-boundary` (`253ed7a805`) and `origin/codex/attention-
   * `test_sensory_field.py`, `test_item10_sensory_surface.py`, and `test_item11_state_and_wff.py`: **55 passed in 266.33 s** (0 failed, 0 skipped).
   * `bf16` smoke check (`MPS_HOST_BOUNDARY_STEP_A_OK`): verified `BreakPacket` single host read (`reads == 1`), device-side `sound()` stream masking, `preflight_finite_gradients` naming `inputSpace.look_network.ask.weight` on a `bf16` non-finite gradient, and legacy `look_network.*`/`motor_network.*` state-dict key migration onto `inputSpace`/`outputSpace` on MPS.
 * `B=4` / `B=8` MPS `bf16` Inductor steady sweeps remain deferred until Host-Boundary Steps B–D land.
+
+## Synchronous Attention, modality and motor summation (2026-12-16)
+
+Experimental branch from `492110c28`. Keep `synchronousRounds=false`.
+With the switch on, the loop reuses the Stage 3 history format. Grammar
+samples one operator or idle. The sensory and motor columns report
+continuous drives. They are no longer independent draws. The previous
+encoding supplies the next proposal. Start with open lanes. Only a
+released latch can admit a new unit. Action reads prior push receipts,
+and holds emission while words remain or a unit is pending. The grammar
+and the two cortex reads publish through one `IntensionProcess.process`
+pump. A terminal choice closes the lane. The implementation schedules
+independent reads in Python. Device overlap has not been established.
+
+`expectationBeta` is the only mixing dial for synchronous encounters
+(default 0.1, inclusive 0 through 1). The older permeability setting
+continues to apply to the old mode. Keep `sensoryField` independent so
+older readers can run without adding a blink menu entry. The raw
+observation feeds reconstruction. The projected expectation at an
+examined address supplies its stamp. Cognition gates evidence once by
+the current expectation before the live and delayed reads. Diagnostic
+surface readout is separate. At zero motor activation the canvas and
+occupancy stay unchanged. The differentiable activity sum passes credit
+to the gate and none to the stroke weights in the squared-error test.
+The canvas merges equal positions by percept identity within its fixed
+top-k capacity. Multiword placement with learned coordinates still
+requires a behavioral test.
+
+The 24 permutations check a controlled motor-enabled schedule of the
+four stage readers with held draws and zero tolerance, including gradients
+of the selected parameters. Serial commits, arbitrary grammar workloads,
+and hardware concurrency are outside this test. The telescope and Bea
+checks use supplied alternatives and roles. They test preservation and
+modal quantification, without demonstrating spontaneous parsing or
+learned modal reasoning. See [the timing contract](plans/2026-12-15-attention-and-cognition.md).
+
+CPU fp32, eager, one thread, at most two 8 GiB workers. Temporary
+BasicModel_dev4096 copies used `sensoryField=true`, `pipelinedRounds=true`,
+`laggedRounds=false` and changed only `synchronousRounds`. Run
+`bin/bench_sentence_speed.py --model CONFIG --batch-size 4 --warmup-bricks 1 --measure-bricks 1`
+separately with `--mode steady` and `--mode host_reads`. One steady
+sample per setting with other CPU testing in progress.
+
+| B=4 metric | Stage 3 | Synchronous |
+|---|---:|---:|
+| Rounds per sentence | 52 | 52 |
+| Steady seconds per brick | 5.416 | 111.938 |
+| Steady sentences/s | 0.739 | 0.036 |
+| Input reconstruction | 0.65583825 | 0.65553892 |
+| Process tree peak MiB including warmup | 2787.73 | 6746.81 |
+| Host reads per brick | 844 | 4378 |
+| Census process tree peak MiB | 3688.23 | 5973.95 |
+
+Synchronous CPU time increased about 20.7 times. Of the 4378 reads,
+2898 were in the CPU shortcut in `Symbols._tiled_pool_vjp` and 1044 in
+`Layers.active_targets`. Neither count measures Metal queue waits.
+An earlier synchronous B=8 prototype hit the worker guard (8289 MiB
+at sampling, terminated in warmup). Stage 3 B=8 gave 0.579 sentences/s
+at 7009 MiB. No successful synchronous B=8 result is claimed.
+
+MM early used the same age-1.50 reader reloaded separately for each
+policy, two training cases each for form recognition and placed echo,
+then held-out forms and voluntary word echo. Keep the checkpoint's
+surface setting off. Enabling the surface added blink and failed the
+strict menu shape check. The two staged variants initialized three
+missing idle parameters. An early scalar-only run exposed an empty
+occurrence reduction, now padded by the neutral zero.
+
+| Policy | Forms | Echo | Seconds | Peak MiB |
+|---|---:|---:|---:|---:|
+| Ordinary | 8/8 | 19/19 | 40.76 | 1844 |
+| Stage 3 | 8/8 | 18/19 | 32.30 | 1885 |
+| Synchronous | 8/8 | 19/19 | 52.60 | 2383 |
+
+These are independent unseeded retention runs. In a separate Stage 3
+SyntheticMath run, echo went from 18/19 to 19/19 with practice and
+number names passed. No certification of fresh learning follows.
+
+**Gemini check-in.** The main-line opening reconstruction still contributes
+`byte_cost.mean()` to the autograd objective. In motor-enabled loops
+`inputs.next_round()` detaches the state, then the loop restores live
+symbols for credit. Repeated cognitive pumps, look losses and motor
+strokes can therefore retain graphs across rounds. Profile these
+separately. Local Hebbian Sigma/Pi credit reusing the reconstruction
+inverse is a follow-up experiment. This branch leaves learning intact.
+Do not infer from RSS alone which path owns the increase.
+
+**Antigravity.** Start with B=4 bf16 Inductor on both configurations.
+Compare warmup and steady live bytes, kernel overlap, recompiles and
+queue stalls. Check scatter reductions, exact silent writes, motor-gate
+credit, rollover and paired readout. Confirm headroom before increasing
+to B=8. No accelerator run here.
+
+The first bounded run was interrupted at 53/222 while correcting
+an extra keyword passed to legacy chooser wrappers. The isolated
+remember case passed after training its cut. The clean rerun
+`20261216-102215-4aaca3` passed 222/222 across sensory field, sensory
+surface, Stage 3, state and WFF, fullgraph regions (3/3), age-one
+echo/forms and documentation links. Peak worker RSS was 6.75 GiB.
+A temporary copy of the same three fullgraph tests pointing to an
+opt-in synchronous XOR configuration also passed 3/3 (4535 MiB
+process tree peak, one unregistered slow marker warning outside
+the test directory). These exercise Dynamo's eager backend.

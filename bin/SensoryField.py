@@ -13,6 +13,12 @@ def permeability(value):
     return value
 
 
+def encounter(observed, expected, beta):
+    """Preserve the modality and raw comparison. Only activation is mixed."""
+    return Readout(observed, expected, observed - expected,
+                   observed * ((1 - beta) + beta * expected))
+
+
 class Readout(NamedTuple):
     observed: torch.Tensor
     imagined: torch.Tensor
@@ -45,12 +51,17 @@ class SensoryField(NamedTuple):
             return torch.where(mask, 0, t)
         return SensoryField(*(clear(t) for t in self))
 
-    def read(self, pi=0.1):
+    def read(self, pi=0.1, *, beta=None):
         """Signed surprise per pole before blending. Missing sources make no comparison."""
         n = self.obs_count[..., None].float()
         examined = n > 0
         pictured = self.img_count[..., None] > 0
         surprise = torch.where(examined & pictured, self.obs_mean - self.img_mean, 0.)
+        if beta is not None:
+            # Diagnostic only. The cognitive field consumes raw observations.
+            mixed = encounter(self.obs_mean, self.img_mean, beta).experience
+            return Readout(self.obs_mean, self.img_mean, surprise,
+                           torch.where(examined & pictured, mixed, self.obs_mean))
         image = pi * self.img_mean
         mixed = (n * self.obs_mean + image) / (n.clamp_min(1) + pi)
         experience = torch.where(pictured, torch.where(examined, mixed, image), self.obs_mean)
@@ -98,7 +109,7 @@ class Surface(NamedTuple):
         image = projected.field
         return self._replace(field=self.field._replace(img_mean=image.img_mean, img_count=image.img_count))
 
-    def observe(self, row_ids, values, examined, selected):
+    def observe(self, row_ids, values, examined, selected, *, expected=None):
         """Write native [percept, batch, reading, pole] values before ranking.
 
         Duplicate addresses contribute one lane-wise maximum per look.
@@ -126,7 +137,14 @@ class Surface(NamedTuple):
         last = padded.amax(1)
         unique = ((available == 0) | (available == last[:, None])).all(1)
         focus = torch.where(chosen > 0, chosen, torch.where(unique, last, 0))
-        return Surface(SensoryField(mean, count, field.img_mean, field.img_count),
+        image, seen = field.img_mean, field.img_count
+        if expected is not None:
+            predicted = expected[:, :, None, :].expand_as(values).permute(1, 2, 0, 3).flatten(1, 2)
+            aimed = source.new_zeros(batch, size + 1, 2).scatter_reduce(
+                1, index[..., None].expand_as(source), predicted.to(source), 'amax', include_self=False)
+            image, seen = _write(image, seen, aimed[:, :size].reshape_as(image),
+                                 mask[:, :size].reshape_as(seen).bool())
+        return Surface(SensoryField(mean, count, image, seen),
                        self.pages, torch.where(last > 0, focus, self.focus))
 
     def imagine(self, values, lanes):

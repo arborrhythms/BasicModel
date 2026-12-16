@@ -521,7 +521,7 @@ def event_band_asked(owner, down, *, intension=None):
     return band
 
 
-def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None):
+def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None, *, gate=True):
     """Return ``(row_lanes [R, B, 2], down_concepts [V, B, 2])`` without collapsing lanes."""
     geometry = getattr(owner, '_look_geometry', None)
     if geometry is not None and geometry.rows.device == request.device:
@@ -534,7 +534,7 @@ def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None):
         sigma = owner.order_zero
         down_zero = bounded_atanh(down, EPS_LOG) if sigma.nonlinear else down
         zero = geometry.expand_rows(down_zero, sigma.nOutput)
-        row_lanes = rows_asked_lanes(sigma, rows, zero, gate=True, known=past(owner, zero[..., 0]))[:, :, 0, :]
+        row_lanes = rows_asked_lanes(sigma, rows, zero, gate=gate, known=past(owner, zero[..., 0]))[:, :, 0, :]
         full_down = geometry.expand_rows(down[:, :, 0, :], owner.nVectors)
         return row_lanes, full_down
     req = request
@@ -543,7 +543,7 @@ def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None):
         req = req + torch.stack((both, both), -1)
     concepts = _at_concepts(owner, req)
     down = above(owner, concepts, charted=True, previous=previous)
-    row_lanes = rows_asked_lanes(owner.order_zero, rows, down, charted=True, gate=True,
+    row_lanes = rows_asked_lanes(owner.order_zero, rows, down, charted=True, gate=gate,
                                  known=past(owner, down[..., 0]))[:, :, 0, :]
     return row_lanes, down[:, :, 0, :]
 
@@ -553,7 +553,7 @@ def asked_rows_lanes(owner, rows, request, field=None, previous=None):
     return _asked_concepts_and_rows(owner, rows, request, field, previous)[0]
 
 
-def salience(owner, bank, request, *, field=None, previous=None, intension=None, activity=None):
+def salience(owner, bank, request, *, field=None, previous=None, intension=None, activity=None, modality=False):
     """The salience map of ``request`` ``[V, B, 2]`` (and optional conceptual
     ``intension`` ``[B, concept_dim, 2]``) inverted through cognition over every
     occurrence of ``bank``, illuminating ``.what``, ``.where``, ``.when``, and
@@ -561,13 +561,18 @@ def salience(owner, bank, request, *, field=None, previous=None, intension=None,
     rows = getattr(bank, 'row_ids', None)
     if rows is None:
         rows = bank.rows
-    row_lanes, down = _asked_concepts_and_rows(owner, rows, request, field, previous)
+    row_lanes, down = _asked_concepts_and_rows(
+        owner, rows, request, None if modality else field, previous, gate=not modality)
     read = rows_read(owner.basic_percepts, bank).to(row_lanes)
+    if modality:
+        # Address the stamp without scaling it by observation strength.
+        row_lanes = row_lanes.clamp(0, 1)
+        read = (read > 0).to(row_lanes)
     occ_lanes = (row_lanes[:, :, None, :] * read[..., None]).clamp_min(0.)
     occ_state = (occ_lanes.amax(0) if occ_lanes.shape[0] else
                  row_lanes.new_zeros(read.shape[1], read.shape[2], 2)).clamp(0., 1.)
     band = event_band_asked(owner, down, intension=intension)
-    if band is not None and read.shape[2] > 0:
+    if not modality and band is not None and read.shape[2] > 0:
         from LookNetwork import spatial_match
         for_loc = spatial_match(bank, band[..., 0], activity=activity)
         against_loc = spatial_match(bank, band[..., 1], activity=activity)

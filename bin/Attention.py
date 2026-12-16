@@ -141,7 +141,7 @@ class RegisteredRound(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, pending, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None):
+                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False):
     """Arbitrate the latches before running any stage. Done cancels work.
     Reserve the departing unit even if the new look produces no replacement.
     An addressed image owns only its source record and can coexist with a look.
@@ -170,6 +170,41 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         proposal = (selected(sampling.detach()).clamp_min(torch.finfo(logits.dtype).tiny).reciprocal()
                     if temperature > 0 else torch.zeros_like(prob))
         return action, logits, prob, proposal
+
+    if synchronous:
+        # Only grammar (including done and idle) is sampled. Reuse the
+        # existing look and motor columns as continuous field drives.
+        can_emit = act < width
+        drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
+        rest = idle[:, 2]
+        gain = (drive - rest).clamp(0, 1)
+        admissible = opened & ~available & ~pending
+        gain = torch.where(admissible & legal[:, min(act, width-1)] & can_emit, gain, 0.)
+        hold = torch.maximum(idle[:, 1], torch.where(available & ~pending, scores[:, 0], rest))
+        hold = torch.where(admissible & can_emit, torch.maximum(hold, drive), hold)
+        idle = torch.stack((idle[:, 0], hold, rest), -1)
+        c = draw(~percept & (col != act), 1, opened)
+        action, logits, prob, proposal = c
+        done = action.eq(1) | ~opened
+        push = action.eq(pushes) & (trees > pushes)
+        read = ~done & available & (~pending | (push & push_open))
+        gain = torch.where(done, 0., gain)
+        silent = torch.full_like(action, width)
+        actions = torch.stack((torch.where(read, 0, silent), action,
+                               torch.where(done, 1, torch.where(gain > 0, act, silent))), 1)
+        def report(mask, quiet):
+            return torch.cat((scores.masked_fill(~mask, -torch.inf), quiet[:, None]), -1).float()
+        heads = torch.stack((report(col == 0, idle[:, 0]), logits, report(motor, rest)), 1)
+        one, zero = torch.ones_like(prob), torch.zeros_like(prob)
+        stages = StageHistory(actions, heads, torch.stack((one, prob, one), 1),
+                              torch.stack((zero, proposal, zero), 1), torch.zeros_like(actions, dtype=torch.bool))
+        return dict(stages=stages, action=action, look=read, looks=read,
+                    fragment=torch.full_like(action, -1), push=push, stroke=gain > 0,
+                    motor_gain=gain, tree=torch.where((action >= trees) & (action < reverses), action-trees, -1),
+                    reverse=torch.where((action >= reverses) & (action < width), action-reverses, -1),
+                    rule=torch.where((action >= looks) & (action < pushes), action-looks, -1),
+                    eligible=torch.isfinite(logits).sum(-1) > 1, probability=prob, proposal=proposal,
+                    logits=scores.masked_fill(~legal, -torch.inf), scores=scores)
 
     if reserved is not None:
         # Only enqueue can depend on the in-flight receipt. Check it on arrival.
@@ -269,12 +304,13 @@ class ComposeRounds(NamedTuple):
             stroke = choice['stroke']
             if tree_open is not None and options['pipeline'][2] >= 0:
                 stroke = stroke & tree_open[:, options['pipeline'][2]]
-            choice['acting'] = stroke
+            choice['acting'] = choice.get('motor_gain', stroke)
             failed = (rule_failed | (choice['push'] & ~push) | ((choice['tree'] >= 0) & (tree < 0))
                       | ((raw_rev >= 0) & (reverse < 0)))
             failures = torch.stack((choice['looks'] & ~rows, failed, choice['stroke'] & ~stroke), -1)
             stages = stages.record(self.turn, choice['stages']._replace(failed=failures))
-            failed = torch.where(choice['stroke'], failures[:, 2], failed)
+            if 'motor_gain' not in choice:
+                failed = torch.where(choice['stroke'], failures[:, 2], failed)
             choice['penalties'] = failures.long().sum(-1)
         elif learned_legality:
             row_open = torch.ones_like(rows) if open_rows is None else open_rows

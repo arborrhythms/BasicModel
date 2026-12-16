@@ -67,6 +67,42 @@ def paint_canvas(canvas, stroke):
     )
 
 
+def sum_stroke(canvas, stroke, motor):
+    """Commit one stroke per lane. Equal positions share a canvas column.
+
+    A zero write leaves even its address unpublished. The activity sum
+    retains the derivative with respect to pressure at the silent boundary.
+    """
+    ids, strength, where, count = canvas
+    incoming, value, place = stroke
+    live = (incoming[:, 0] >= 0).any(-1)
+    occupied = (ids >= 0).any(-1)
+    same = occupied & (where == place).all(-1)
+    found = same.any(-1)
+    column = torch.where(found, same.long().argmax(-1), count)
+    target = torch.arange(ids.size(1), device=ids.device)[None] == column[:, None]
+    write = target & (live & (motor > 0))[:, None]
+    # Match percept identities even when the top-k ranking changes.
+    old_ids = ids.gather(1, column.clamp_max(ids.size(1)-1)[:, None, None].expand_as(incoming))
+    old = strength.gather(1, column.clamp_max(ids.size(1)-1)[:, None, None].expand_as(value))
+    match = (old_ids.transpose(1, 2) == incoming) & (incoming >= 0)
+    scale = motor[:, None, None].to(value)
+    delta = value * scale
+    summed = old + (match.to(delta) @ delta.transpose(1, 2)).transpose(1, 2)
+    fresh = ~match.any(1, keepdim=True) & (incoming >= 0)
+    candidates = torch.cat((old_ids, torch.where(fresh, incoming, -1)), -1)
+    scores = torch.cat((summed, torch.where(fresh, delta, 0.)), -1)
+    best = scores.masked_fill(candidates < 0, -torch.inf).topk(ids.size(-1), dim=-1).indices
+    selected = torch.where(found[:, None, None], candidates.gather(-1, best), incoming)
+    total = torch.where(found[:, None, None], scores.gather(-1, best), delta).clamp(0, 1)
+    # At zero use a zero-valued differential on the current addressed slot.
+    silent = strength + torch.where(target[..., None], delta - delta.detach(), 0.)
+    return (torch.where(write[..., None], selected, ids),
+            torch.where(write[..., None], total.to(strength), silent),
+            torch.where(write[..., None], place.to(where), where),
+            count + (write.any(-1) & ~found).long())
+
+
 def _combine_evidence(current, previous, repeat):
     """An exact repeat supplies one observation shared across two readings."""
     union = current + previous - current * previous
