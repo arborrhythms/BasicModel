@@ -162,7 +162,7 @@ def _paths(monkeypatch, observations, construction):
     thought and output."""
     import SentencePath
     import SentenceField
-    import ThoughtClosing
+    import ThoughtStream
     from contextlib import nullcontext
     from Layers import Error
     active = torch.tensor([True])
@@ -181,7 +181,7 @@ def _paths(monkeypatch, observations, construction):
         (torch.tensor([0.]), construction, (torch.tensor([[1, 2, -1]]),)))
     # No thought: the path has no field to close.
     monkeypatch.setattr(SentencePath, 'fields', lambda *a, **k: [None])
-    monkeypatch.setattr(ThoughtClosing, 'close', lambda *a, **k: ())
+    monkeypatch.setattr(ThoughtStream, 'resolve_fields', lambda *a, **k: ())
     monkeypatch.setattr(SentenceField, 'publish', lambda *a, **k: None)
     paths = []
     for observation in observations:

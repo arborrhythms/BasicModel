@@ -26,10 +26,13 @@ class View:
             metadata = dict(store.raw_meaning_of(store.index_of_row(head[1])).bindings)
             roles = store.slots.new_zeros(3, store.nDim)
             # Older trial snapshots used a separate header and one row per role.
-            if '_role_mask' in metadata:
+            if '_roles' not in metadata:
                 contents = [head, *contents]
-            raw_mask = tuple(bool(x) for x in metadata.get('_role_mask', metadata.get('_roles')))
-            occupied = [i for i, v in enumerate(raw_mask) if v]
+            occupied = metadata.get('_role_indices')
+            if occupied is None:
+                flags = metadata.get('_role_mask', metadata.get('_roles'))
+                occupied = tuple(i for i, live in enumerate(flags) if live)
+            raw_mask = tuple(i in occupied for i in range(3))
             for role, member in zip(occupied, contents[:len(occupied)], strict=True):
                 roles[role] = store.point_of_row(('ltm', store.address_domain, member[1]))
             children = tuple(meaning(child) for child in contents[len(occupied):])
@@ -63,7 +66,6 @@ class StoreRow:
     def __init__(self, places, make):
         self.places, self._make, self._made, self._bound = int(places), make, {}, None
         self._setup = []
-        self._live_mask = torch.zeros(self.places, dtype=torch.bool, device='cpu')
 
     def __len__(self):
         return self.places
@@ -81,7 +83,6 @@ class StoreRow:
                 store.to(self._device)
             for setup in self._setup:
                 setup(store)
-            self._live_mask[place] = True
         return store
 
     def ideas_of(self, place):
@@ -94,7 +95,7 @@ class StoreRow:
 
     def live_mask(self):
         """Boolean CPU tensor of shape ``[places]`` marking initialized slots."""
-        return self._live_mask
+        return torch.tensor([i in self._made for i in range(self.places)], dtype=torch.bool, device='cpu')
 
     def each(self, setup):
         """Apply ``setup`` to every store of the row, made or not yet."""
@@ -178,9 +179,10 @@ def write(store, meaning, *, key):
         for child in value.constituents: visit(child)
         nodes.append(value)
     visit(meaning)
-    flags = {id(value): (value.role_mask_flags() if hasattr(value, 'role_mask_flags')
-                         else tuple(bool(x) for x in value.role_mask.tolist())) for value in nodes}
-    count = sum(sum(flags[id(value)]) for value in nodes)
+    # The serialized tree needs the operand order, not a second mask per node.
+    masks = torch.stack([value.role_mask for value in nodes]).tolist()
+    count = sum(map(sum, masks))
+    slots = iter(tuple(i for i, live in enumerate(mask) if live) for mask in masks)
     branches = count-1
     if count > store._thought_capacity_bound:
         raise OverflowError('thought structure exceeds the declared sentence bound')
@@ -205,12 +207,12 @@ def write(store, meaning, *, key):
         metadata = {name:quote(item) for name,item in data.items()}
         from EpisodicMemory import tree_entry
         entry = tree_entry(store, value.extension) if value.extension else None
-        role_flags = flags[id(value)]
-        first, *remaining = [i for i, v in enumerate(role_flags) if v]
+        occupied = next(slots)
+        first, *remaining = occupied
         raw_order = getattr(value, 'order', -1)
         item_order = -1 if raw_order is None else int(raw_order)
         root = append(value.roles[first],
-            {'_role_mask': role_flags, '_metadata': metadata}, entry=entry, order=item_order)
+            {'_role_indices': occupied, '_metadata': metadata}, entry=entry, order=item_order)
         operands = [append(value.roles[role], {}) for role in remaining]
         for child in (*operands, *children):
             # The pair store was emptied above (store.expire), so the tree's

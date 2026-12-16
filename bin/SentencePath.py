@@ -51,7 +51,7 @@ class Path:
 
 def fields(model, observation, sid, *, trust):
     """Resolve the scored reference plan without creating an occurrence."""
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     from TimelineRead import request, phase_request
     from ThoughtReferences import bindings
     registry = model.grammatical_thoughts
@@ -304,7 +304,7 @@ def finish(model, state, sid, active, *, trust):
     from SentenceField import publish
     from ThoughtSnapshot import ThoughtSnapshot
     from SentenceCredit import components
-    from ThoughtClosing import close
+    from ThoughtStream import resolve_fields as close
     supervised = _has_answer_supervision(model)
     conceptual = (model._concept_owner() if hasattr(model, '_concept_owner')
                   else getattr(model, 'conceptualSpace', None))
@@ -423,8 +423,8 @@ def objectives(path, active):
 
 def think(model, path, sid, active):
     """Without an answer target the path thinks in its sentence's streams."""
-    from ThoughtClosing import close
-    if torch.compiler.is_compiling() and all(entry is None for entry in path.observation['entries']):
+    from ThoughtStream import resolve_fields as close
+    if all(entry is None for entry in path.observation['entries']):
         return
     here = active.tolist()
     if not any(here):

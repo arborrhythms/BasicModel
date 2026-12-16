@@ -113,30 +113,50 @@ def evaluate(language, tree, *, leaves=None):
     known = held & ~computable
     out = value
     computed = torch.zeros_like(held)
+    if not free(value):
+        # A mask keeps even an idle lane's adapter activations live for
+        # backward. Save the bank once per block and replay only pure kernels.
+        def advance(out, known, computed, steps):
+            for _ in range(steps):
+                left_known = known.gather(1, left.clamp_min(0)) | (left < 0)
+                right_known = known.gather(1, right.clamp_min(0)) | (right < 0)
+                ready = computable & ~known & left_known & right_known
+                # One ready node per stream. C seats bound the number of
+                # advances, even with shared children. Cycles stay unresolved.
+                slot = ready.long().argmax(1, keepdim=True)
+                valid = ready.gather(1, slot)
+                op = operator.gather(1, slot)
+                lhs, rhs = left.gather(1, slot), right.gather(1, slot)
+                def read(index):
+                    return out.gather(1, index.clamp_min(0)[..., None].expand(-1, -1, out.shape[-1]))
+                result, first, second = read(slot), read(lhs), read(rhs)
+                taken = computed.gather(1, slot)
+                for concept, arity, adapter, _ in table:
+                    match = valid & (op == concept) & ((rhs >= 0) if arity == 2 else (rhs < 0))
+                    args = [torch.where(match[..., None], x, .5) for x in (first, second)[:arity]]
+                    result = torch.where(match[..., None], adapter(*args).to(out), result)
+                    taken = taken | match
+                out = out.scatter(1, slot[..., None].expand_as(result), result)
+                computed = computed.scatter(1, slot, taken)
+                known = known.scatter(1, slot, known.gather(1, slot) | valid)
+            return out, known, computed
+
+        seats = held.shape[1]
+        if torch.is_grad_enabled() and not torch.compiler.is_compiling() and seats > 8:
+            from torch.utils.checkpoint import checkpoint
+            from HostReads import checkpoint_context
+            for start in range(0, seats, 8):
+                out, known, computed = checkpoint(
+                    advance, out, known, computed, min(8, seats - start), use_reentrant=False,
+                    context_fn=checkpoint_context)
+        else:
+            out, known, computed = advance(out, known, computed, seats)
+        return out, computed
+
     for _ in range(held.shape[1]):
         left_known = known.gather(1, left.clamp_min(0)) | (left < 0)
         right_known = known.gather(1, right.clamp_min(0)) | (right < 0)
         ready = computable & ~known & left_known & right_known
-        if not free(value):
-            # One ready node per stream. C seats bound the number of
-            # advances, even with shared children. Cycles stay unresolved.
-            slot = ready.long().argmax(1, keepdim=True)
-            valid = ready.gather(1, slot)
-            op = operator.gather(1, slot)
-            lhs, rhs = left.gather(1, slot), right.gather(1, slot)
-            def read(index):
-                return out.gather(1, index.clamp_min(0)[..., None].expand(-1, -1, out.shape[-1]))
-            result, first, second = read(slot), read(lhs), read(rhs)
-            taken = computed.gather(1, slot)
-            for concept, arity, adapter, _ in table:
-                match = valid & (op == concept) & ((rhs >= 0) if arity == 2 else (rhs < 0))
-                args = [torch.where(match[..., None], x, .5) for x in (first, second)[:arity]]
-                result = torch.where(match[..., None], adapter(*args).to(out), result)
-                taken = taken | match
-            out = out.scatter(1, slot[..., None].expand_as(result), result)
-            computed = computed.scatter(1, slot, taken)
-            known = known.scatter(1, slot, known.gather(1, slot) | valid)
-            continue
         if not bool(ready.any()):
             break
         updates = []

@@ -98,16 +98,11 @@ def candidates(registry, root, active, current, records, descriptions=(), *, stm
         running = {name for name in names if flags[name_to_idx[name]]}
     else:
         running = {name for name in names if bool(owner.runs(name))}
-    from Queries import ThoughtMenu
-    return ThoughtMenu(
-        tuple(request.operation for request in requests if request.semantic_id in running),
-        tuple(request.request for request in requests if request.semantic_id in running),
-        tuple(request.open_roles for request in requests if request.semantic_id in running),
-    )
+    return tuple(request for request in requests if request.semantic_id in running)
 
 
 def _candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=()):
-    from Queries import _MenuEntry
+    from Queries import GrammarRequest
     results = slots(records)
     meanings = tuple(result.evidence.get('meaning') for result in results)
     meanings = tuple(value for value in meanings if value is not None)
@@ -130,7 +125,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             mask_len = (sum(operand.role_mask_flags()) if hasattr(operand, 'role_mask_flags')
                         else int(operand.role_mask.sum()))
             if not has_open_slots(operand) and mask_len in (1, 3):
-                requests.append(_MenuEntry(registry.operation_spec('act'),
+                requests.append(GrammarRequest(registry.operation_spec('act'),
                     registry.form('act', operand)))
     if 'infer' in registry.executable_operation_ids:
         for where, premise in premises:
@@ -138,7 +133,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             terms = held_terms(premise)
             if not terms:
                 request = registry.form('infer', premise, open_roles=('argin2',))
-                requests.append(_MenuEntry(registry.operation_spec('infer'),
+                requests.append(GrammarRequest(registry.operation_spec('infer'),
                     request, ('argin2',)))
                 continue
             for term, pair in zip(terms, bindings(premise)['_intuition_firings'], strict=True):
@@ -148,7 +143,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
                 roles = request.roles.clone()
                 roles[2] = term.meaning.roles[term.meaning.role_mask].amax(0)
                 request = with_slots(replace(request, roles=roles, role_refs=refs, bindings=data), (), pair=pair)
-                requests.append(_MenuEntry(registry.operation_spec('infer'), request, ()))
+                requests.append(GrammarRequest(registry.operation_spec('infer'), request, ()))
         for where, rule in premises:
             if not bindings(rule).get('_rule_row') or not bool(rule.role_mask[2]):
                 continue
@@ -158,7 +153,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
                 for operation, operands in (('infer', (premise, rule)),
                                             ('inferBackward', (rule, premise))):
                     request = registry.form(operation, *operands)
-                    requests.append(_MenuEntry(registry.operation_spec('infer'), request, ()))
+                    requests.append(GrammarRequest(registry.operation_spec('infer'), request, ()))
     if 'bind' in registry.executable_operation_ids:
         attempted = {result.evidence.get('binding_role') for result in results
                      if result.semantic_id == 'bind'}
@@ -172,7 +167,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             if kind != 'referent' or role in attempted or (kind, role) not in sites:
                 continue
             operand = replace(current, bindings=dict(bindings(current), _bind_role=role))
-            requests.append(_MenuEntry(registry.operation_spec('bind'),
+            requests.append(GrammarRequest(registry.operation_spec('bind'),
                 registry.form('bind', operand), (role,)))
     if 'recall' not in registry.executable_operation_ids:
         return tuple(requests)
@@ -217,7 +212,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             continue
         seen.add(key)
         request = registry.form('recall', pattern)
-        requests.append(_MenuEntry(registry.operation_spec('recall'), request, ()))
+        requests.append(GrammarRequest(registry.operation_spec('recall'), request, ()))
     return registry.field_candidates(requests)
 
 
@@ -554,7 +549,7 @@ def write(model, meaning, *, row, _active=None, _bound=None):
             return item
         from Meaning import ConceptualMeaning
         original = meaning
-        meaning = ConceptualMeaning(meaning.roles, meaning.role_mask_flags(),
+        meaning = ConceptualMeaning(meaning.roles, meaning.role_mask,
             **{key: remap(value) for key, value in meaning.metadata().items()})
         active.remove(id(original))
     else:
@@ -639,3 +634,60 @@ def commit(model, result, *, row):
         return index
     # The kept question has an idea row; its pending slots live in MTM.
     return index
+
+
+def resolve_fields(model, fields, *, sentence=None, ready=None, images=None, readings=(), work_budget=None):
+    """Resolve outstanding serial requests once. A completed field already owns its answer.
+
+    Explicit query callers consume the results. Only the kept sentence path
+    publishes bindings, episode credit and the resulting field snapshots.
+    """
+    from Output import no_thought_rules
+    from ThoughtAnswer import accepted
+    if ready is None:
+        ready = range(len(fields))
+    budget = getattr(model, 'attention_budget', 32) if work_budget is None else work_budget
+    results = []
+    for row in ready:
+        field = fields[row]
+        if field is None or field.thought_completed:
+            continue
+        if no_thought_rules(model):
+            if sentence is not None:
+                fields[row] = replace(field, thought_completed=True)
+            continue
+        question = field.query if field.query is not None else field.meaning
+        if sentence is None:
+            results.append((row, model.run_selected_thought(question, row=row, work_budget=budget)))
+            continue
+        previous = getattr(model, '_thought_image', None)
+        model._thought_image = None if images is None else images.get(row)
+        try:
+            options = {}
+            if readings and 'act' in model.grammatical_thoughts.executable_operation_ids:
+                program = readings[row]
+                if program is not None:
+                    tree = program.tree
+                    from ReadingMemory import read_occurrences
+                    options['operands'] = tuple(tree.ideas.raw_meaning_of(slot)
+                        for slot, _, address in read_occurrences(model._concept_owner(), tree.ideas, tree.trace.head)
+                        if address is not None)
+            result = model.run_selected_thought(question, row=row, work_budget=budget, **options)
+        finally:
+            if previous is None:
+                del model._thought_image
+            else:
+                model._thought_image = previous
+        results.append((row, result))
+        fields[row] = replace(field, thought_completed=True)
+        if result.records and accepted(result.meaning):
+            # The answer is the binding; retain the original source field's
+            # address separately from the newly concluded inference.
+            if sum(result.meaning.role_mask_flags()) in (1, 3):
+                fields[row] = replace(fields[row], meaning=result.meaning, query=None,
+                                      evidence=evidence_pair(result.meaning))
+        model._end_finished_selected_thought_episodes()
+    if sentence is not None:
+        model._sentence_fields[sentence] = tuple(fields)
+        model._last_closing_thoughts = tuple(results)
+    return tuple(results)

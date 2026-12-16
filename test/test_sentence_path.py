@@ -451,10 +451,10 @@ def test_unsupervised_report_uses_the_kept_thought_and_stays_silent(tmp_path, mo
     monkeypatch.setattr(model.inputSpace.data, 'what', WhatAnswer.silence)
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    import ThoughtClosing
+    import ThoughtStream
     # Supply no concluded episode; arbitrary native chooser draws may
     # otherwise conclude an answer, which is a different reporting case.
-    monkeypatch.setattr(ThoughtClosing, 'close', lambda *args, **kwargs: ())
+    monkeypatch.setattr(ThoughtStream, 'resolve_fields', lambda *args, **kwargs: ())
     generate, commit = model.generate, model._commit_sentence
     reports, committed = [], []
     def generated(*args, **kwargs):

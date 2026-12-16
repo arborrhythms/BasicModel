@@ -16,7 +16,6 @@ from pathlib import Path
 from collections import namedtuple
 from weakref import WeakKeyDictionary, ref as _weakref
 _WHEN_HOST_CACHE = WeakKeyDictionary()
-_PRIMED_LIST_CACHE = WeakKeyDictionary()
 
 
 def _wk_get(cache, obj, default=None):
@@ -6028,43 +6027,6 @@ class BasicModel(BaseModel):
         registry = _boundary_registry(self)
         concept_owner = registry.space if registry is not None else self.conceptualSpace
         from ConceptSpread import rule_order
-        if torch.is_tensor(primed):
-            target = (concept_owner._priming_target()
-                      if hasattr(concept_owner, '_priming_target')
-                      and not torch.compiler.is_compiling() else None)
-            if (target is not None and not torch.compiler.is_compiling()
-                    and not primed.is_inference()):
-                desire = target._desire
-                expected = target._expected_knowing
-                serial = bool(getattr(target, '_serial_concept_path', False))
-                cached = _wk_get(_PRIMED_LIST_CACHE, self)
-                if (cached is not None
-                        and _tensor_tag_matches(cached[0], desire)
-                        and _tensor_tag_matches(cached[1], expected)
-                        and cached[2] == serial):
-                    row_map = cached[3]
-                else:
-                    row_map = {}
-                    _wk_set(_PRIMED_LIST_CACHE, self,
-                            (_tensor_tag(desire), _tensor_tag(expected), serial, row_map))
-                _primed_list = row_map.get(row)
-                if _primed_list is None:
-                    flags = (primed.reshape(-1) > 1.).tolist()
-                    _primed_list = [i for i, v in enumerate(flags) if v]
-                    row_map[row] = _primed_list
-            else:
-                _p_cache = getattr(self, '_cached_primed_list', None)
-                if (not primed.is_inference() and _p_cache is not None
-                        and isinstance(_p_cache[0], tuple)
-                        and _tensor_tag_matches(_p_cache[0], primed)):
-                    _primed_list = _p_cache[1]
-                else:
-                    flags = (primed.reshape(-1) > 1.).tolist()
-                    _primed_list = [i for i, v in enumerate(flags) if v]
-                    if not primed.is_inference() and not torch.compiler.is_compiling():
-                        self._cached_primed_list = (_tensor_tag(primed), _primed_list)
-        else:
-            _primed_list = ()
         return ThoughtGrammarContext(
             word_stream=freeze(stream),
             conceptual_space=ThoughtConceptualCapability(
@@ -6076,8 +6038,7 @@ class BasicModel(BaseModel):
                 memory=self._what_memory(), discourse=discourse, row=row,
                 reference_close=getattr(getattr(concept_owner, 'components', None), 'reference_close', None),
                 reference_decisions=reference_decisions,
-                expected=rule_order(concept_owner, row),
-                primed=_primed_list),
+                expected=rule_order(concept_owner, row)),
             taxonomy=ThoughtTaxonomyCapability(concept_owner),
             work=work, continuation=continuation,
             stm=getattr(self._what_memory(), '_thought_stm', None),
@@ -6089,7 +6050,7 @@ class BasicModel(BaseModel):
     def _completed_query_rows(understanding):
         """Read completed field ownership, independent of sentence staging."""
         return tuple(row for row, field in enumerate(understanding.sentence_states)
-                     if field is not None and any(field.meaning.role_mask_flags()))
+                     if field is not None)
 
     def _resolved_query_rows(self, understanding, questions):
         """Completed current or recalled fields permitted at this answer boundary."""
@@ -6111,7 +6072,7 @@ class BasicModel(BaseModel):
                          and k >= 1 and len(history) >= k else None)
             elif q.relation is WhatRelation.FUTURE:
                 entry = None
-            if entry is not None and any(entry.meaning.role_mask_flags()):
+            if entry is not None:
                 ready.append(b)
         return tuple(ready)
 
@@ -6337,22 +6298,12 @@ class BasicModel(BaseModel):
     def _choose_selected_thought_action(self, root, active, actions, *, row,
                                         level, pressure, evidence=None, work=None):
         """All compatible operations enter the grammar's existing softmax."""
-        from Queries import ThoughtMenu, ThoughtOperationCandidate, _MenuEntry
-        if isinstance(actions, ThoughtMenu):
-            requests = actions.requests
-            operators = actions.semantic_ids
-            actions_seq = actions
-        else:
-            actions_seq = tuple(actions)
-            if not actions_seq or any(
-                    action is not None and not isinstance(action, (ThoughtOperationCandidate, _MenuEntry))
-                    for action in actions_seq):
-                raise ValueError('thought requires legal grammar candidates')
-            # Each request and the active thought are read as whole intensions.
-            requests = tuple(None if a is None else a.request for a in actions_seq)
-            # Each request is scored by its operator's row, and the chooser reads
-            # the row's STM tree as it does for every operator.
-            operators = tuple(None if a is None else a.semantic_id for a in actions_seq)
+        from Queries import GrammarRequest
+        actions_seq = tuple(actions)
+        if not actions_seq or any(a is not None and not isinstance(a, GrammarRequest) for a in actions_seq):
+            raise ValueError('thought requires legal grammar candidates')
+        requests = tuple(None if a is None else a.request for a in actions_seq)
+        operators = tuple(None if a is None else a.semantic_id for a in actions_seq)
         chooser = self._selected_thought_chooser(active)
         # The next sentence may arrive after other owners update. Preserve
         # this decision's forward values while retaining its parameter credit.
@@ -6367,9 +6318,13 @@ class BasicModel(BaseModel):
         stm = getattr(getattr(self, 'conceptualSpace', None), 'stm', None)
         tree = (None if stm is None or not hasattr(stm, 'state')
                 else chooser.tree_read(stm.state, field_symbols(self))[min(int(row), stm.state[0].shape[0] - 1)])
+        from SentenceAttends import select_requests
+        if work is not None and not work.remaining and None in actions_seq:
+            return None
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad):
-            logits = chooser.thought_logits(viewed, requests, operators=operators, tree=tree)
-        chosen, probability, valid = chooser.select_logits(logits, structural=(True,)*len(actions_seq))
+            chosen, probability, valid = select_requests(
+                chooser, None if tree is None else stm.state, int(row), viewed, requests, operators,
+                tree, 1 if work is None else work.remaining)
         if len(actions_seq) == 1:
             from Meaning import require_sentence_tensor
             require_sentence_tensor(valid[0].bool(), 'thought selected an illegal operation')
@@ -6933,22 +6888,6 @@ class BasicModel(BaseModel):
         return SelectedThoughtResult(
             outcome["meaning"], dict(outcome["evidence"]), meter, records,
             outcome.get("result"))
-
-    def _run_selected_sentence_thoughts(self, fields, *, work_budget=None):
-        """Every completed field is offered to the ordinary chooser."""
-        registry = _boundary_registry(self)
-        from Output import no_thought_rules
-        if registry is None or no_thought_rules(self):
-            return ()
-        budget = self.attention_budget if work_budget is None else work_budget
-        results = []
-        for row, field in enumerate(fields):
-            if field is None or getattr(field, 'thought_completed', False):
-                continue
-            question = field.query if field.query is not None else field.meaning
-            results.append((row, self.run_selected_thought(question, row=row,
-                work_budget=budget, registry=registry)))
-        return tuple(results)
 
     def _end_finished_selected_thought_episodes(self):
         """Close detached eval credit for ordinary completed episodes only.
@@ -10121,8 +10060,8 @@ class BasicModel(BaseModel):
             if memory is None or not any(
                     getattr(memory, "in_episode", lambda _row: False)(row)
                     for row in range(len(fields))):
-                selected_thoughts = self._run_selected_sentence_thoughts(
-                    tuple(fields), work_budget=selected_budget)
+                from ThoughtStream import resolve_fields
+                selected_thoughts = resolve_fields(self, tuple(fields), work_budget=selected_budget)
         registry = getattr(self, "grammatical_thoughts", None)
         from Output import no_thought_rules
         without_thought = no_thought_rules(self)
@@ -15784,10 +15723,11 @@ class BasicModel(BaseModel):
         # when a caller owns the epoch loop instead of BasicModel.trainModel.
         if call['train'] and call['optimizer'] is not None:
             self._optimizer = call['optimizer']
+        self._concept_owner().mtm.reference_ledger.finish_requests()
         with self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
-                self.environment.packet.brick(len(call['batch_override'][0]) if call['batch_override'] is not None
+                self.environment.packet.training_brick(len(call['batch_override'][0]) if call['batch_override'] is not None
                                               else call['batchSize'], TheDevice.get()):
             result = self._run_batch_once(**call)
             if result[0] is not None and call['trial_mode'] != 'predict':
@@ -16715,6 +16655,7 @@ class BasicModel(BaseModel):
                         optimizer, "_step_without_finite_preflight"), packet=self.environment.open_packet())
                 if self.ergodic:
                     self.paramUpdate()
+                self.environment.packet.before_step()
                 optimizer.step()
                 _fineweb_step_performed = True
             brick_step_ready = (not getattr(self, '_brick_grad_accum', False)
@@ -21524,6 +21465,7 @@ class BasicModel(BaseModel):
                 packet=self.environment.open_packet())
             if self.ergodic:
                 self.paramUpdate()
+            self.environment.packet.before_step()
             optimizer.step()
         self._project_sentence_parameters(optimizer)
         from ActionLearning import record as record_steps
@@ -22318,7 +22260,7 @@ class BasicModel(BaseModel):
             self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], roots)
         fields = []
         registry = _boundary_registry(self)
-        from ThoughtClosing import closing_question
+        from ThoughtReferences import closing_question
         indices = [None if store is None or clause is None or address in (-1, 0) else store.location(address)
                    for clause, address in zip(view['clauses'], row_addresses, strict=True)]
         metadata = store.closing_metadata(indices) if isinstance(store, LTM0) else {}
@@ -22391,7 +22333,7 @@ class BasicModel(BaseModel):
                 unchanged = (prior.role_refs == value.role_refs and prior.polarity == value.polarity
                     and prior.scope == value.scope and evidence_pair(prior) == evidence_pair(value)
                     and open_slots(prior) == open_slots(value)
-                    and prior.role_mask_flags() == value.role_mask_flags()
+                    and torch.equal(prior.role_mask, value.role_mask)
                     and torch.equal(prior.roles, value.roles))
                 if unchanged:
                     # The input writer now owns the same unchanged meaning's
@@ -22841,10 +22783,7 @@ class BasicModel(BaseModel):
             self.languageSpace._free_transient_ids[:pool.capacity].copy_(packed_free)
             self.languageSpace._free_transient_count = free_count
             pending = self.languageSpace.chunk_journal.pending_ids
-            pending.fill_(-1)
-            pending_values = [entry.symbol if entry.symbol is not None else entry.transient
-                              for entry in pool.entries.values() if entry.pending]
-            pending[:len(pending_values)] = pending.new_tensor(pending_values)
+            pool.reference_ledger.write_pending_ids(pending)
             self.languageSpace.stage_verb_groups(resolver, self.inputSpace._ar_word_concept_ids, stm[0])
             zero_cursor = torch.zeros_like(lang[30]) if len(lang) > 30 else torch.zeros(B, dtype=torch.long, device=words.device)
             lang = (*lang[:30], zero_cursor)

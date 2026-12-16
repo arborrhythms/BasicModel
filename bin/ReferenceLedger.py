@@ -661,6 +661,14 @@ class ReferenceLedger(nn.Module):
         super().__init__()
         self.capacity = int(capacity)
         self._first_transient = int(n_vectors)
+        # Request metadata contains only addresses. Prefixes of completed
+        # bricks survive for pending references and checkpoint consumers.
+        self._request_capacity = max(128, 4 * self.capacity)
+        self._request_shapes = []
+        self._request_start = 0
+        for key in self._request_fields:
+            self.register_buffer('request_' + key, torch.empty(0, 0), persistent=False)
+            self.register_buffer('_saved_' + key, torch.empty(0, 0), persistent=False)
         self.horizon = horizon
         self._close_ticks = _StreamClockTensorMap()
         self._access_clocks = _AccessClockTensorMap(capacity=self.capacity)
@@ -707,6 +715,79 @@ class ReferenceLedger(nn.Module):
     # ------------------------------------------------------------------
     # Device tables: the canonical MTM state.
     # ------------------------------------------------------------------
+    _request_fields = ('cue', 'content', 'predicate')
+
+    @torch.no_grad()
+    def keep_request(self, request):
+        """Own numerical evidence without making it part of semantic metadata."""
+        from Meaning import require_sentence_tensor
+        slot = len(self._request_shapes)
+        row = slot - self._request_start
+        if row == self._request_capacity:
+            raise OverflowError('reference request slab exhausted')
+        shapes = []
+        for key in self._request_fields:
+            value = request.get(key)
+            shapes.append(None if value is None else tuple(value.shape))
+            if value is None:
+                continue
+            require_sentence_tensor(torch.isfinite(value).all(), 'non-finite reference request')
+            name = 'request_' + key
+            slab = getattr(self, name)
+            if not slab.numel() or slab.size(1) < value.numel():
+                width = max(value.numel(), 1)
+                grown = value.new_zeros(self._request_capacity, width)
+                if slab.numel():
+                    grown[:, :slab.size(1)].copy_(slab)
+                setattr(self, name, grown)
+                slab = grown
+            slab[row, :value.numel()].copy_(value.reshape(-1))
+        self._request_shapes.append(tuple(shapes))
+        return ('request_slot', slot)
+
+    def request_payload(self, slot):
+        """Read one request on its owning device, including absent operands."""
+        if type(slot) is not int or not 0 <= slot < len(self._request_shapes):
+            raise KeyError(slot)
+        old = slot < self._request_start
+        row = slot if old else slot - self._request_start
+        prefix = '_saved_' if old else 'request_'
+        return {key: None if shape is None else
+                getattr(self, prefix + key)[row, :math.prod(shape)].reshape(shape).clone()
+                for key, shape in zip(self._request_fields, self._request_shapes[slot], strict=True)}
+
+    def request_site(self, site, like):
+        site = dict(site)
+        handle = site.get('request')
+        if handle is not None:
+            tag, slot = handle
+            if tag != 'request_slot':
+                raise ValueError('unknown reference request')
+            site.update(self.request_payload(slot))
+        for key in self._request_fields:
+            if site.get(key) is not None:
+                site[key] = torch.as_tensor(site[key], device=like.device, dtype=like.dtype)
+        return site
+
+    def finish_requests(self):
+        """Recycle working rows at break without aliasing earlier handles."""
+        end = len(self._request_shapes)
+        start = self._request_start
+        if end == start:
+            return
+        for key in self._request_fields:
+            slab = getattr(self, 'request_' + key)
+            if not slab.numel():
+                continue
+            old = getattr(self, '_saved_' + key)
+            if old.size(0) < end or old.size(1) < slab.size(1):
+                grown = slab.new_zeros(max(2 * old.size(0), end), slab.size(1))
+                grown[:old.size(0), :old.size(1)].copy_(old)
+                setattr(self, '_saved_' + key, grown)
+                old = grown
+            old[start:end].copy_(slab[:end-start])
+        self._request_start = end
+
     @property
     def entries(self):
         return self._entry_table
@@ -950,6 +1031,24 @@ class ReferenceLedger(nn.Module):
     def pending_meaning(self, reference, value):
         pending = self.pending.get(reference)
         return value if pending is None else pending[1]
+
+    def write_pending_ids(self, destination):
+        """The chunk journal tests membership, so no sort or packing is needed."""
+        rows = self.entry_rows
+        ids = torch.where(rows[:, E_SYMBOL] == _NONE, rows[:, E_TRANSIENT], rows[:, E_SYMBOL])
+        valid = self.entry_live & rows[:, E_PENDING].bool() & (ids != _NONE)
+        destination.fill_(-1)
+        destination[:len(ids)].copy_(torch.where(valid, ids, -1))
+
+    def reserve_transients(self, active):
+        """Reserve first-free seats in stream order. A miss consumes no seat."""
+        free_ids, count = self.pack_free_transient_ids()
+        rank = active.long().cumsum(0) - 1
+        granted = active & (rank < count)
+        chosen = free_ids.index_select(0, rank.clamp(0, self.capacity - 1))
+        used = self.transient_used
+        used.logical_or_((~used).long().cumsum(0) <= active.long().sum())
+        return torch.where(granted, chosen, -1)
 
     def _allocate_id(self, requested=None):
         available = ~self.transient_used
@@ -1709,6 +1808,8 @@ class ReferenceLedger(nn.Module):
 
         return dict(
             version=13, pending=copy.deepcopy(self.pending), pending_step=self.pending_step,
+            requests=tuple({k: snapshot(v) for k, v in self.request_payload(slot).items()}
+                           for slot in range(len(self._request_shapes))),
             candidate_counter=self.candidate_counter, field_width=self.field_width,
             transient_ids=snapshot(self.transient_ids), transient_used=snapshot(self.transient_used),
             closes=tuple(self.closes.items()),
@@ -1732,6 +1833,8 @@ class ReferenceLedger(nn.Module):
         """Validate a complete pool before replacing its current context."""
         if state is None:
             self.entries, self.names, self.pending = {}, {}, {}
+            self._request_shapes.clear()
+            self._request_start = 0
             self.pending_step = 0
             self.closes, self.accesses = {}, {}
             self.transient_used.zero_()
@@ -1899,6 +2002,14 @@ class ReferenceLedger(nn.Module):
                 or any(entry.transient is not None for entry in entries.values() if entry.symbol is not None)
                 or not torch.equal(used.cpu(), torch.tensor([int(identity) in claimed for identity in self.transient_ids], device='cpu'))):
             raise ValueError('identity checkpoint transient assignments are inconsistent')
+        self._request_shapes.clear()
+        self._request_start = 0
+        for request in state.get('requests', ()):
+            self.keep_request({key: value.to(self.entry_rows.device) for key, value in request.items()
+                               if value is not None})
+            if len(self._request_shapes) % self._request_capacity == 0:
+                self.finish_requests()
+        self.finish_requests()
         self.transient_used.copy_(used)
         self.entries, self.names = entries, names
         self.pending = copy.deepcopy(state.get('pending', {}))
@@ -1921,7 +2032,7 @@ class ReferenceLedger(nn.Module):
             self.transient_ids.index_select(0, order),
             -1,
         )
-        n_free = avail.sum() if torch.compiler.is_compiling() else int(avail.sum().item())
+        n_free = avail.sum()
         if device is not None:
             packed = packed.to(device=device)
         return packed, n_free

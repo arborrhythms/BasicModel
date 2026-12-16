@@ -136,12 +136,12 @@ def test_open_region_with_only_negation_offers_conclude(monkeypatch):
     from test_item6_2_thinking import world, run, open_part
     from ThoughtReferences import open_slots
     from meaning_fixtures import unsupported as question
-    from Queries import ThoughtOperationCandidate
+    from Queries import GrammarRequest
     import ThoughtStream
     model, registry, store, (a, b, c) = world()
     root = question(open_part(registry, a, 2))
     request = registry.form('not', root)
-    action = ThoughtOperationCandidate(registry.operation_spec('not'), request, ())
+    action = GrammarRequest(registry.operation_spec('not'), request, ())
     monkeypatch.setattr(ThoughtStream, 'candidates', lambda *args, **kwargs: (action,))
     menus = []
     def choose(_root, _active, actions, **kwargs):

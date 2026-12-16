@@ -22,7 +22,7 @@ from math_chain_corpus import ChainDocument
 from ThoughtReferences import bindings, open_slots
 from meaning_fixtures import unsupported as question
 from ThoughtStream import query_pattern
-from Queries import ThoughtOperationCandidate
+from Queries import GrammarRequest
 import ThoughtStream
 
 
@@ -97,7 +97,7 @@ def run(folder, successors=1):
             elif name in licenses and len(reads) == 1:
                 selected = query_request(registry, root, sources[doc, licenses[name]])
         if selected is not None:
-            actions = (*actions, ThoughtOperationCandidate(registry.operation_spec(
+            actions = (*actions, GrammarRequest(registry.operation_spec(
                 registry.signature_for(selected).operation.semantic_id), selected, ()))
         menus.append(dict(target=target, env=env, current=current.role_refs,
             chosen=None if selected is None else registry.signature_for(selected).operation.semantic_id))

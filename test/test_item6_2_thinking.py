@@ -206,7 +206,7 @@ def test_nested_ask_shares_budget_but_recall_returns_no_binding(monkeypatch):
 
 
 def test_omission_is_visible_to_thought_without_writing_a_negative_belief(monkeypatch):
-    from ThoughtClosing import close
+    from ThoughtStream import resolve_fields as close
     from Understanding import SentenceEndState
     from Layers import MeaningExpectation
     model,registry,store,(a,b,c)=world()
@@ -227,8 +227,7 @@ def test_omission_is_visible_to_thought_without_writing_a_negative_belief(monkey
         return SimpleNamespace(records=(), meaning=meaning)
     monkeypatch.setattr(model, 'run_selected_thought', conclude)
     model._sentence_fields = {}
-    close(model, [SentenceEndState(observed)], sentence=0, ready=[0], images={0: image},
-          pending=[SimpleNamespace(prediction=prior, source_occurrences=(store.occurrence_of(source),))])
+    close(model, [SentenceEndState(observed)], sentence=0, ready=[0], images={0: image})
     assert len(seen) == 1 and seen[0] is image
     assert len(store) == 1 and store.row(source)['evidence'] == (1., 0.)
 
@@ -279,14 +278,14 @@ def pending_part(registry, part, whole):
 def credit_chain_world(monkeypatch):
     """An explicit free operand and a recorded first choice."""
     from ThoughtStream import slots
-    from Queries import ThoughtOperationCandidate
+    from Queries import GrammarRequest
     model, registry, store, (a,b,c) = world()
     store.append_relation(a[1], b[1], truth_plus=1.)
     store._concept_owner()._concept_allocator.singletons.add(b[1])
     contained_pair(registry, a, b)
     goal = pending_part(registry, a, b)
     def candidate(name, meaning):
-        return ThoughtOperationCandidate(registry.operation_spec(name),meaning,())
+        return GrammarRequest(registry.operation_spec(name),meaning,())
     direct=candidate('part',registry.form('part',c,a))
     first=candidate('part',registry.form('part',a,b))
     negate=candidate('not',registry.form('not',registry._payload(a)))
@@ -326,7 +325,8 @@ def test_pair_argument_and_conceptual_extent_keep_both_lanes():
 
 @pytest.mark.parametrize('surface', ['?', 'who', 'which', 'unicorn'])
 def test_open_closing_and_later_binding_are_reference_driven(surface):
-    from ThoughtClosing import closing_question, close
+    from ThoughtReferences import closing_question
+    from ThoughtStream import resolve_fields as close
     from ClauseRow import Clause
     from Understanding import SentenceEndState
     model,registry,store,(a,b,c)=world()
@@ -466,7 +466,7 @@ def test_null_binder_candidate_survives_native_journal_and_closing(mode):
     from ReferenceContext import ReferenceBank, prepare_operands
     from test_sentence_references import language_and_program
     from reading_fixtures import finish_reading
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     language, entry = language_and_program(mode)
     window=entry.leaves[None]
     ids=entry.concept_ids[None]

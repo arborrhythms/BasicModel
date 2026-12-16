@@ -10,7 +10,7 @@ from Models import BasicModel
 from SymbolField import SymbolField
 from Understanding import Understanding
 from What import What
-import ThoughtClosing
+import ThoughtStream
 
 
 def case(omitted=False, relation=False):
@@ -98,13 +98,13 @@ def test_sentence_prime_is_cleared_before_thought_and_next_peer_input(tmp_path,m
     from test_compiled_word_chunk import _tiny_canonical_model, _stage_fullgraph_tensor_peer
     model=_tiny_canonical_model(tmp_path,monkeypatch,input_width=16,word_buckets='8',stm_capacity=3,chooser_depth=1)
     model.eval();model.set_sentence_expectation(True)
-    reducer=model._stm_reducer();seen=[];close=ThoughtClosing.close
+    reducer=model._stm_reducer();seen=[];close=ThoughtStream.resolve_fields
     def boundary(*args,**kwargs):
         assert getattr(reducer,'_expectation_prime',None) is None
         assert getattr(reducer,'_symbol_expectation_read',None) is None
         seen.append(True)
         return close(*args,**kwargs)
-    monkeypatch.setattr(ThoughtClosing,'close',boundary)
+    monkeypatch.setattr(ThoughtStream,'resolve_fields',boundary)
     try:
         for words in (['cat','dog'],['dog','cat']):
             assert getattr(reducer,'_expectation_prime',None) is None

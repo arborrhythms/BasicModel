@@ -3,7 +3,7 @@ import torch
 from bench_sentence_speed import _run_host_read_census
 
 
-def test_mask_is_read_once_across_copy_and_close():
+def test_mask_stays_on_device_across_copy_and_close():
     import Comprehension
     import SentenceBoundary
     from Meaning import ConceptualMeaning
@@ -17,10 +17,11 @@ def test_mask_is_read_once_across_copy_and_close():
                 replace(m), Comprehension.detached(m), SentenceBoundary.detached(m))
 
     results, reads = _run_host_read_census(copies)
-    assert reads['total'] <= 1, reads
+    assert reads['total'] == 0, reads
     mask.zero_()
-    flags, reads = _run_host_read_census(lambda: [v.role_mask_flags() for v in results])
-    assert flags == [(True, False, True)] * len(results)
+    flags, reads = _run_host_read_census(lambda: torch.stack([v.role_mask for v in results]))
+    assert flags.tolist() == [[True, False, True]] * len(results)
+    assert all(v.role_mask_flags() == (True, False, True) for v in results)
     assert reads['total'] == 0
     assert all(not v.roles.requires_grad for v in results[-2:])
 
@@ -308,3 +309,16 @@ def test_symbol_match_reads_each_streams_own_keys():
         index, matched = match_symbols(keys, values)
         assert torch.equal(index, want) and matched.all()
         assert not match_symbols(keys, values + 1.)[1].any()
+
+
+def test_symbol_match_broadcast_keys_do_not_require_a_flat_batch_copy():
+    from Expectation import match_symbols
+    keys = torch.rand(1, 24, 7)
+    values = keys[:, ::3].expand(4, -1, -1)
+    bank = torch.arange(24)
+    identities = bank[::3].repeat(4, 1)
+    identities[1::2, ::2] = -1
+    actual = match_symbols(keys.expand(4, -1, -1), values, identities=identities, bank_ids=bank)
+    expected = match_symbols(keys, values, identities=identities, bank_ids=bank)
+    for got, want in zip(actual, expected, strict=True):
+        torch.testing.assert_close(got, want, rtol=0, atol=0)

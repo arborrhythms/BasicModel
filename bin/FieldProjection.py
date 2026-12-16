@@ -79,7 +79,7 @@ def field_seats(reached, blocks, minimum, *, live_caps=None):
             positions = torch.where(group, group.long().cumsum(0) - 1, cap)
             source = index_range(offset + len(group), group.device, offset)[:, None].expand_as(positions)
             packed = positions.new_full((cap + 1, batch), -1)
-            packed.scatter_reduce_(0, positions, source, 'amax')
+            packed.scatter_reduce_(0, positions.clamp_max(cap), source, 'amax')
             rows.append(packed[:cap])
         offset += len(group)
     table = torch.cat(rows) if rows else reached.new_empty((0, batch), dtype=torch.long)

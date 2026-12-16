@@ -1857,16 +1857,11 @@ class SparseSigma4(SelectedSigma):
         selected = _demotion_rows(rows, self.nOutput, self.table.device)
         drop = dormant_reads(self.owner_table(), self.weights(), selected, min_abs_weight)
         # Publish one topology revision for all affected places.
-        host_drop = drop.cpu()
-        table = self._cpu_buf('table').masked_fill(host_drop, -1)
-        held = self._cpu_buf('held').masked_fill(host_drop[:, 0], -1)
         self.table.masked_fill_(drop, -1)
         self.value.view(self.nOutput, self.K).masked_fill_(drop, 0.)
         self.held.masked_fill_(drop[:, 0], -1)
-        self._record_cpu_buf('table', table)
-        self._record_cpu_buf('held', held)
         self._place()
-        return int(host_drop.sum())
+        return int(drop.sum())
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
@@ -2028,12 +2023,9 @@ class SparseSigma4(SelectedSigma):
         ]
         if not zeroed:
             return 0
-        table_cpu = self._cpu_buf('table').clone()
-        table_cpu.view(-1)[torch.tensor(zeroed, dtype=torch.long, device='cpu')] = -1
         flat_dev = self.table.view(-1)
         zero_t = torch.tensor(zeroed, dtype=torch.long, device=flat_dev.device)
         flat_dev[zero_t] = -1
-        self._record_cpu_buf('table', table_cpu)
         self.value.data[zero_t.to(self.value.device)] = 0.
         self._place()
         self._svd_full = None

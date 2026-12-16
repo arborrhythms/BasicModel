@@ -596,6 +596,61 @@ class LookInputs(NamedTuple):
                              opening_before=kept(before.opening_before, self.opening_before))
 
 
+def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, remaining):
+    """Score a rectangular proposal table using the compose chooser.
+
+    Children [B, candidates, arity] are resident STM slots, with -1 for
+    omitted operands. An exhausted or entirely masked lane selects no node.
+    The executor owns the work debit, including the cost of a lookup.
+    """
+    from Memory import STMChunks
+    resident = stm[STMChunks.READ] if isinstance(stm, (list, tuple)) else stm
+    valid = (children >= 0) & (children < resident.shape[1])
+    slots = children.clamp(0, resident.shape[1] - 1).flatten(1)
+    held = resident.gather(1, slots).reshape_as(children)
+    available = ((valid & held.bool()) | children.eq(-1)).all(-1)
+    mask = legal & available & remaining.gt(0)[:, None]
+    logits = chooser.thought_menu(state, requests, rows, stops, mask)
+    chosen, probability, live = chooser.select_logits(logits, structural=None)
+    return torch.where(live, chosen, -1), probability, live
+
+
+def select_requests(chooser, stm, row, active, requests, operators, tree, remaining):
+    """Translate explicit grammatical requests into the resident-node menu.
+
+    A chunk reference names an exact .when, not just a matching payload.
+    Only an omitted operand gets -1. A missing or stale child is illegal.
+    """
+    from Memory import STMChunks
+    state, proposals, rows, stops, columns = chooser.thought_inputs(
+        active, requests, operators=operators, tree=tree)
+    language = getattr(chooser, '_rule_owner', None)
+    legal = torch.ones_like(stops)
+    if language is not None:
+        enabled = language.rule_available.to(state.device).index_select(0, columns.clamp_min(0))
+        legal = stops | ((columns >= 0) & enabled)
+    count = len(requests)
+    if stm is None:
+        # Direct grammar inspection can have no constructed tree.
+        logits = chooser.thought_menu(state, proposals, rows, stops, legal[None])
+        return chooser.select_logits(logits, structural=None)
+    reads = stm[STMChunks.READ][row:row+1]
+    stamps = stm[STMChunks.WHEN][row:row+1]
+    children = rows.new_full((1, count, 3), -1)
+    addressed = [(i, j, ref[1]) for i, request in enumerate(requests) if request is not None
+                 for j, ref in enumerate(request.role_refs)
+                 if ref is not None and ref[0] == 'chunk']
+    if addressed:
+        indices, roles, whens = zip(*addressed)
+        at = rows.new_tensor(indices) * 3 + rows.new_tensor(roles)
+        held = (stamps == stamps.new_tensor(whens)[:, None, :]).all(-1) & (reads > 0)
+        seats = torch.where(held.sum(-1) == 1, held.long().argmax(-1), -2)
+        children.view(-1).index_copy_(0, at, seats)
+    # The serial adapter addresses one stream of the same batched bank.
+    return choose_nodes(chooser, reads, state, proposals, rows, stops,
+                        children, legal[None], rows.new_tensor([remaining]))
+
+
 def _projection_demand(scheduled, names):
     """One host packet at the synchronous dispatch boundary, outside capture.
 
@@ -2079,7 +2134,14 @@ class Attends:
             self._stream_active_hist = final_active_hist
             self._stream_seg_hist = final_seg_hist
             if not torch.compiler.is_compiling():
-                self.model._last_stream_completed = [int(v) for v in self.completed_sentences.cpu().tolist()]
+                from BreakPacket import current
+                from functools import partial
+                packet = current()
+                if packet is None:
+                    self.model._last_stream_completed = self.completed_sentences.tolist()
+                else:
+                    packet.report_counts(self.completed_sentences,
+                                         partial(setattr, self.model, '_last_stream_completed'))
         else:
             self.completed_sentences = None
             self._stream_active_hist = None
@@ -2104,7 +2166,7 @@ class Attends:
         # distinguish the executed turns; the recurrence itself stops at done.
         capturing = torch.compiler.is_compiling()
         pushed_all = self._look_inputs.history.decisions['pushed']
-        if capturing:
+        if capturing or not free(pushed_all):
             walk.taken = budget
             self._round_count = budget + 1
             self._decision_count = self._field_count = walk.taken
@@ -2113,11 +2175,9 @@ class Attends:
             pushed = pushed_all[:walk.taken]
             turns = range(budget)
         else:
-            active_all = self._look_inputs.history.observations['active'].any(-1)
             meta = torch.cat((
                 walk.history.turn.reshape(1).long(),
                 pushed_all.any(-1).long(),
-                active_all.long(),
             )).tolist()
             walk.taken = int(meta[0])
             self._round_count = walk.taken + 1
@@ -2126,7 +2186,6 @@ class Attends:
                 return
             pushed = pushed_all[:walk.taken]
             turns = [i for i, v in enumerate(meta[1:1 + walk.taken]) if v]
-            look_active = meta[1 + budget:1 + budget + walk.taken]
         # The rounds have ended: the tree is computed (``interpret``, left
         # uncompiled in the loop, and each node over it).
         stm, lang, feedback = grammar[2]
@@ -3055,7 +3114,9 @@ class Attends:
             ckpt_args.append(proprio)
         if has_int:
             ckpt_args.append(intension)
-        flat = _torch_checkpoint(_run, *ckpt_args, use_reentrant=False, preserve_rng_state=False)
+        from HostReads import checkpoint_context
+        flat = _torch_checkpoint(_run, *ckpt_args, use_reentrant=False,
+                                 preserve_rng_state=False, context_fn=checkpoint_context)
         present = meta['cf_present']
         n_cf = len(present)
         look_field = object.__new__(_ConceptualField)

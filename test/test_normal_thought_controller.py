@@ -11,6 +11,7 @@ from types import MappingProxyType, SimpleNamespace
 
 import pytest
 import torch
+import ThoughtStream
 
 from Language import Grammar, OperationSelectionLayer
 from Layers import MeaningExpectation, WhatInteractionMemory
@@ -313,7 +314,7 @@ def test_completed_compose_program_enters_normal_controller_before_legacy_thinki
     model.eval()
 
     with model._query_boundary_scope((0,)):
-        selected = model._run_selected_sentence_thoughts(
+        selected = ThoughtStream.resolve_fields(model,
             (sentence_state(language, program(), registry),), work_budget=16)
 
     assert len(selected) == 1
@@ -378,7 +379,7 @@ def test_completed_unary_concept_program_enters_the_normal_controller(
     with model._query_boundary_scope((0,)):
         # The ordinary chooser also pays for its context reads. Give this
         # executor mechanism the normal budget through its conclusion.
-        selected = model._run_selected_sentence_thoughts((entry,), work_budget=32)
+        selected = ThoughtStream.resolve_fields(model, (entry,), work_budget=32)
 
     assert len(selected) == 1
     row, result = selected[0]
@@ -604,8 +605,8 @@ def test_normal_boundary_keeps_selected_prediction_provisional(
                   "semantic_id": "arma", "result_kind": "prediction"},
         work=SimpleNamespace(spent=4))
     monkeypatch.setattr(
-        model, "_run_selected_sentence_thoughts",
-        lambda programs, *, work_budget: ((0, selected),),
+        ThoughtStream, "resolve_fields",
+        lambda model, programs, *, work_budget: ((0, selected),),
     )
 
     derivation = model.resolveAnswer(
@@ -906,8 +907,8 @@ def test_selected_row_cannot_open_a_second_controller_for_another_row(monkeypatc
                   "support_false": 0.0, "incomplete": ()},
         work=SimpleNamespace(spent=3))
     monkeypatch.setattr(
-        model, "_run_selected_sentence_thoughts",
-        lambda programs, *, work_budget: ((0, selected),),
+        ThoughtStream, "resolve_fields",
+        lambda model, programs, *, work_budget: ((0, selected),),
     )
     calls = []
 

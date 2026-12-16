@@ -25,10 +25,10 @@ def _open_whole(registry, part, whole):
 
 @pytest.mark.usefixtures('taught_models')
 def test_native_every_completed_field_reaches_the_chooser(tmp_path, monkeypatch, eager_reading):
-    import ThoughtClosing
+    import ThoughtStream
     from test_parts_of_speech import test_kept_readings_alone_supply_argument_views
     pending, offered, menus, work_rows = [], [], [], []
-    close, run, choose = ThoughtClosing.close, BasicModel.run_selected_thought, BasicModel._choose_selected_thought_action
+    close, run, choose = ThoughtStream.resolve_fields, BasicModel.run_selected_thought, BasicModel._choose_selected_thought_action
     def boundary(model, values, **kwargs):
         pending.extend((id(model), b) for b in kwargs['ready'])
         return close(model, values, **kwargs)
@@ -60,7 +60,7 @@ def test_native_every_completed_field_reaches_the_chooser(tmp_path, monkeypatch,
                     work_rows.append(dict(row=b, spent=meter.spent, remaining=meter.remaining))
         return path_cost(model, state, sid, active, **kwargs)
     monkeypatch.setattr(BasicModel, '_sentence_path_cost', cost)
-    monkeypatch.setattr(ThoughtClosing, 'close', boundary)
+    monkeypatch.setattr(ThoughtStream, 'resolve_fields', boundary)
     monkeypatch.setattr(BasicModel, 'run_selected_thought', offer)
     monkeypatch.setattr(BasicModel, '_choose_selected_thought_action', menu)
     test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_reading)

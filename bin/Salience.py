@@ -75,6 +75,21 @@ def _at_concepts(owner, request):
     return own[:, :, None]
 
 
+def _lower_rows(values, lo, capacity=512):
+    """Static chart of lower-order rows. Padding has neither value nor gradient."""
+    from Meaning import require_sentence_tensor
+    lower = values[:lo]
+    active = lower.detach().amax((1, 2, 3)) > 0
+    if lo <= capacity:
+        ids = index_range(lo, device=values.device)
+    else:
+        require_sentence_tensor(active.sum() <= capacity, 'FieldPi active row capacity exceeded', OverflowError)
+        ids = active.int().topk(capacity, sorted=False).indices.sort().values
+        active = active.index_select(0, ids)
+        lower = lower.index_select(0, ids)
+    return torch.where(active[:, None, None, None], lower, 0.), ids
+
+
 def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
@@ -195,9 +210,14 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                         store, values, addr, delayed_cur, target_order=order,
                         bands=bands, support=support)
                 elif compiling or not free(values):
-                    addr = index_range(N, device=device)[:, None].expand(-1, B)
+                    # Bound the code chart to one million elements per stream.
+                    # A 1,040-wide code admits 512 seats. Narrow codes can
+                    # represent a dense lower order within the same budget.
+                    width = owner.similarity_codebook.W.shape[-1]
+                    capacity = 1 << (max(1, (1 << 20) // width).bit_length() - 1)
+                    lower, ids = _lower_rows(values, lo, capacity)
                     lanes_sub, _ = owner._field_pi_columns(
-                        store, values, addr, delayed_cur, target_order=order,
+                        store, lower, ids[:, None].expand(-1, B), delayed_cur, target_order=order,
                         bands=bands, support=support, pools=pools)
                 else:
                     nz = (values[:lo].detach().amax(dim=(1, 2, 3)) > 0).nonzero().flatten()

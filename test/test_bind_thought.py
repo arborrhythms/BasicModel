@@ -218,7 +218,7 @@ def test_g2_generated_leaf_without_object_uses_same_resolver(monkeypatch, kind, 
     # The live pool now accompanies the chunks. Select the dummy explicitly
     # for this certificate of a forward reference left open by the reading.
     row, plan = keep(f, clause, dummy=True)
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     query = closing_question(f.store.meaning_of(row), plan['prepared_root'],
         program=program, store=f.store, written_rows=plan['written'])
     assert query is not None and open_slots(query) == (('referent', 0),)

@@ -173,11 +173,15 @@ def backward(model, costs, optimizer, strength, *, scale=1.):
     if local is not None:
         parameters += tuple(t.stack._inverse_receipt for t in local.dense if t.stack._inverse_receipt.requires_grad)
     objectives = sides(costs, strength)
-    gradients = _gradients(parameters, objectives['R'], objectives['A'])
+    # Release each pair of engine outputs as its optimizer unit is recorded.
+    # A zip over the autograd tuples retains both complete gradient banks.
+    gradients = list(_gradients(parameters, objectives['R'], objectives['A']))
+    gradients.reverse()
     metadata = units(model)
     receipt = model.__dict__.setdefault('_projection_epoch', {})
     writers = model.__dict__.setdefault('_projection_writers', {})
-    for index, (p, (r, a)) in enumerate(zip(parameters, gradients, strict=True)):
+    for index, p in enumerate(parameters):
+        r, a = gradients.pop()
         if r is None and a is None:
             continue
         if index >= n_weights:

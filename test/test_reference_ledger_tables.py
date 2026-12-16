@@ -140,3 +140,31 @@ def test_restore_rebuilds_tables_from_checkpoint():
     assert list(mtm.entries) == [key, ('ltm', 's', 1)]
     assert mtm.token_of(('ltm', 's', 3)) == key
     assert ledger.table_report() == dict(entries=2, names=3, pending=0, events=0, consistent=True)
+
+
+def test_request_payload_survives_detachment_break_and_checkpoint():
+    from BreakPacket import BreakPacket
+    from HostReads import HostReads, accelerator_rules
+    from Meaning import ConceptualMeaning
+    ledger = _mtm().reference_ledger
+    original = torch.rand(4)
+    cue = original.clone()
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census, packet.brick(1, cue.device):
+        handle = ledger.keep_request(dict(cue=cue, content=cue[:2], predicate=None))
+        meaning = ConceptualMeaning.from_description(cue, bindings={'request': handle}).detached()
+        cue.zero_()
+        census.phase = 'packet'
+    census.assert_boundary()
+    tag, slot = dict(meaning.bindings)['request']
+    assert tag == 'request_slot' and type(slot) is int
+    ledger.finish_requests()
+    other = ledger.keep_request(dict(cue=cue))
+    assert other != handle
+    restored = _mtm().reference_ledger
+    restored.restore(ledger.state())
+    for source in (ledger, restored):
+        payload = source.request_payload(slot)
+        assert torch.equal(payload['cue'], original)
+        assert torch.equal(payload['content'], original[:2])
+        assert payload['predicate'] is None

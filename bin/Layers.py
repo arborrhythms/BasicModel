@@ -7347,7 +7347,6 @@ class SelectedSigma(Layer):
                     d_grp = group[:direct.shape[0]]
                     self.four_routes.data.index_copy_(0, direct.to(routes.device), legacy_routes[d_grp].to(routes))
         self.held.fill_(-1)
-        self._record_cpu_buf('held', torch.full_like(self.held, -1, device='cpu'))
         self._place()
         return self
 
@@ -7383,10 +7382,7 @@ class SelectedSigma(Layer):
         order = [inp, *live] if own else [*live, inp]
         held = order + [-1] * (self.K - len(order))
         new_row = torch.tensor(held, dtype=torch.long, device='cpu')
-        if stated_cpu.data_ptr() != self.stated.data_ptr():
-            stated_cpu[row] = new_row
         self.stated[row] = new_row.to(self.stated.device)
-        self._record_cpu_buf('stated', stated_cpu)
         self.select_stated([row], optimizer)
         return True
 
@@ -7396,11 +7392,8 @@ class SelectedSigma(Layer):
         if not self._stated_enabled:
             return 0
         row, inp = int(row), int(inp)
-        stated_cpu = self._cpu_buf('stated').clone()
-        stated_cpu[row][stated_cpu[row] == inp] = -1
         held = self.stated[row]
         held[held == inp] = -1
-        self._record_cpu_buf('stated', stated_cpu)
         if self.reading:
             self._pending_drops.append((row, inp))
             return 0
@@ -7484,21 +7477,8 @@ class SelectedSigma(Layer):
         return self.nSymbols + self.nOutput
 
     def _cpu_buf(self, name):
-        buf = getattr(self, name)
-        cache = self.__dict__.setdefault('_cpu_buf_cache', {})
-        can_cache = not torch.compiler.is_compiling() and not buf.is_inference()
-        entry = cache.get(name)
-        if can_cache and entry is not None and entry[0] is buf and entry[1] == buf._version:
-            return entry[2]
-        cpu_t = buf.detach() if buf.device.type == 'cpu' else buf.detach().to('cpu')
-        if can_cache:
-            cache[name] = (buf, buf._version, cpu_t)
-        return cpu_t
-
-    def _record_cpu_buf(self, name, cpu_t):
-        buf = getattr(self, name)
-        if not torch.compiler.is_compiling() and not buf.is_inference():
-            self.__dict__.setdefault('_cpu_buf_cache', {})[name] = (buf, buf._version, cpu_t)
+        """Snapshot a column for explicit topology edits and inspection."""
+        return getattr(self, name).detach().cpu()
 
     def _owners_cpu(self):
         if not self.floating:
@@ -7506,11 +7486,6 @@ class SelectedSigma(Layer):
         owners_fn = getattr(self, 'owners', None)
         if owners_fn is None:
             return torch.full((self.nSymbols,), -1, dtype=torch.long, device='cpu')
-        args = getattr(owners_fn, 'args', ())
-        if (getattr(owners_fn, 'func', None) is getattr and len(args) == 2
-                and args[1] == 'owners' and hasattr(args[0], '_cpu_buf')
-                and hasattr(args[0], 'owners')):
-            return args[0]._cpu_buf('owners')
         try:
             o = owners_fn()
             return o.detach() if o.device.type == 'cpu' else o.detach().to('cpu')
@@ -7561,15 +7536,6 @@ class SelectedSigma(Layer):
         upper_between = upper_places[place_source.index_select(0, upper_places) >= nS]
         live_places = live.reshape(-1).nonzero().flatten()
         slot_diagonal = torch.where(diagonal[:, 0], rows * K, -1)
-        topo_cpu = dict(
-            held=held, table=table, holder=holder, symbol_slot=symbol_slot,
-            place_negated=place_negated, place_kind=place_kind,
-            place_source=place_source, place_target=place_target,
-            upper_places=upper_places, lower_places=lower_places,
-            upper_between=upper_between, live_places=live_places,
-            slot_diagonal=slot_diagonal,
-        )
-        self.__dict__['_topo_cpu'] = topo_cpu
         self.holder = holder.to(device)
         self.symbol_slot = symbol_slot.to(device)
         self.place_negated = place_negated.to(device)
@@ -7581,11 +7547,6 @@ class SelectedSigma(Layer):
         self.upper_between = upper_between.to(device)
         self.live_places = live_places.to(device)
         self.slot_diagonal = slot_diagonal.to(device)
-        self._record_cpu_buf('entry_row', torch.arange(nO, device='cpu').repeat_interleave(K))
-        for buf_name in ('holder', 'symbol_slot', 'place_negated', 'place_kind', 'place_source',
-                         'place_target', 'upper_places', 'lower_places', 'upper_between',
-                         'live_places', 'slot_diagonal'):
-            self._record_cpu_buf(buf_name, topo_cpu[buf_name])
         self.depth_upper = self._depth(self.UPPER)
         self.depth_lower = self._depth(self.LOWER)
         cap = self.nOutput * self.K
@@ -7604,13 +7565,9 @@ class SelectedSigma(Layer):
     def _depth(self, kind):
         """The longest chain of the triangle's entries: each slot's level
         raised along its entries until none moves."""
-        topo = self.__dict__.get('_topo_cpu')
-        if topo is not None and topo['place_kind'] is self._cpu_buf('place_kind'):
-            place_kind, place_source, place_target = topo['place_kind'], topo['place_source'], topo['place_target']
-        else:
-            place_kind = self._cpu_buf('place_kind')
-            place_source = self._cpu_buf('place_source')
-            place_target = self._cpu_buf('place_target')
+        place_kind = self._cpu_buf('place_kind')
+        place_source = self._cpu_buf('place_source')
+        place_target = self._cpu_buf('place_target')
         at = (place_kind == kind).nonzero().flatten()
         if not len(at):
             return 0
@@ -7668,17 +7625,9 @@ class SelectedSigma(Layer):
         if held is False:
             return None
         if held is None:
-            _cpu = getattr(self, '_cpu_buf', None)
-            if _cpu is not None:
-                table_cpu = _cpu('table')
-                sym_flat = torch.where(table_cpu >= 0, table_cpu % self.nSymbols, -1).reshape(-1)
-                kind = _cpu('place_kind').tolist()
-                source, target = _cpu('place_source').tolist(), _cpu('place_target').tolist()
-                table, symbols = sym_flat.tolist(), _cpu('held').tolist()
-            else:
-                kind = self.place_kind.tolist()
-                source, target = self.place_source.tolist(), self.place_target.tolist()
-                table, symbols = self.symbol_list().reshape(-1).tolist(), self.held.tolist()
+            kind = self.place_kind.tolist()
+            source, target = self.place_source.tolist(), self.place_target.tolist()
+            table, symbols = self.symbol_list().reshape(-1).tolist(), self.held.tolist()
             nS, K = self.nSymbols, self.K
             leaving = {}
             for u, k in enumerate(kind):
@@ -7722,17 +7671,7 @@ class SelectedSigma(Layer):
         self._compact = None
 
     def _apply(self, fn, *args, **kwargs):
-        prev_cache = self.__dict__.pop('_cpu_buf_cache', None)
         result = super()._apply(fn, *args, **kwargs)
-        if prev_cache:
-            rebuilt = {}
-            for name, (_old_buf, _ver, cpu_t) in prev_cache.items():
-                new_buf = getattr(self, name, None)
-                if (torch.is_tensor(new_buf) and not new_buf.is_floating_point()
-                        and new_buf.shape == cpu_t.shape and new_buf.dtype == cpu_t.dtype):
-                    rebuilt[name] = (new_buf, new_buf._version, cpu_t)
-            if rebuilt:
-                self.__dict__['_cpu_buf_cache'] = rebuilt
         self._products = None
         self._pile_indices = None
         self._pile_unique_symbols = None
@@ -8025,7 +7964,6 @@ class SelectedSigma(Layer):
             is_fresh = (~kept & (given >= 0)).reshape(-1)
             fresh_cpu[places] = is_fresh
             new += int(is_fresh.sum())
-        self._record_cpu_buf('table', table_buf_cpu)
         self._hold(rows_cpu)
         self._roles(before_cpu, fresh_cpu, optimizer)
         return new
@@ -8052,14 +7990,12 @@ class SelectedSigma(Layer):
         ``t``, ``t + nSymbols`` its not-value), at the first place of its
         list that holds nothing, its number at zero. Returns the place."""
         row, read = int(row), int(read)
-        table_cpu = self._cpu_buf('table').clone()
+        table_cpu = self._cpu_buf('table')
         free = (table_cpu[row] < 0).nonzero().flatten()
         if not len(free):
             raise ValueError(f'output {row} has no place for another read')
         place = row * self.K + int(free[0])
-        table_cpu.view(-1)[place] = read
         self.table.view(-1)[place] = read
-        self._record_cpu_buf('table', table_cpu)
         self.value.data[place] = 0.
         self._carry_state(optimizer, torch.tensor([place], device=self.table.device),
                           torch.tensor([-1], device=self.table.device))
@@ -8086,7 +8022,6 @@ class SelectedSigma(Layer):
                 held_cpu[row] = symbol
                 taken.add(symbol)
         self.held.copy_(held_cpu.to(self.held.device))
-        self._record_cpu_buf('held', held_cpu)
 
     def _diagonal_places_cpu(self):
         """Whether each place is its slot's diagonal, flat, on CPU."""
@@ -8184,16 +8119,14 @@ class SelectedSigma(Layer):
         place = int(place)
         if self._cpu_buf('place_kind')[place] == self.DIAGONAL:
             raise ValueError('a diagonal reads its symbol\'s value')
-        table_cpu = self._cpu_buf('table').clone()
+        table_cpu = self._cpu_buf('table')
         flat_cpu = table_cpu.view(-1)
         val_i = int(flat_cpu[place])
         if val_i < 0:
             raise ValueError('that place reads nothing')
         new_i = val_i - self.nSymbols if val_i >= self.nSymbols else val_i + self.nSymbols
-        flat_cpu[place] = new_i
         flat = self.table.view(-1)
         flat[place] = new_i
-        self._record_cpu_buf('table', table_cpu)
         self.value.data[place] = 0.
         self._carry_state(optimizer, torch.tensor([place], device=flat.device),
                           torch.tensor([-1], device=flat.device))
@@ -8222,11 +8155,7 @@ class SelectedSigma(Layer):
         at = places[(self.table.view(-1)[places] >= 0) & zero_entry & (places % self.K > 0)]
         if not len(at):
             return 0
-        at_cpu = at.detach().to('cpu')
-        table_cpu = self._cpu_buf('table').clone()
-        table_cpu.view(-1)[at_cpu] = -1
         self.table.view(-1)[at] = -1
-        self._record_cpu_buf('table', table_cpu)
         self.value.data[at.to(self.value.device)] = 0.
         if self.four_routes is not None:
             self.four_routes.data[at.to(self.four_routes.device)] = 0.
@@ -8240,20 +8169,14 @@ class SelectedSigma(Layer):
         Returns how many."""
         if not 0 <= int(row) < self.nOutput:
             return 0
-        table_cpu = self._cpu_buf('table').clone()
-        held_cpu = self._cpu_buf('held').clone()
         row = int(row)
         owner_row = self._owner_table_cpu()[row] == int(input)
         count = int(owner_row.sum())
         if count:
-            table_cpu[row][owner_row] = -1
             self.table[row][owner_row.to(self.table.device)] = -1
-            self._record_cpu_buf('table', table_cpu)
             self.value.data.view(self.nOutput, self.K)[row][owner_row.to(self.value.device)] = 0.
             if bool(owner_row[0]):
-                held_cpu[row] = -1
                 self.held[row] = -1
-                self._record_cpu_buf('held', held_cpu)
             self._place()
         return count
 
@@ -8266,8 +8189,6 @@ class SelectedSigma(Layer):
         if self.four_routes is not None:
             self.four_routes.data.zero_()
         self.held.fill_(-1)
-        self._record_cpu_buf('table', torch.full_like(self.table, -1, device='cpu'))
-        self._record_cpu_buf('held', torch.full_like(self.held, -1, device='cpu'))
         self._place()
 
     def _carry_state(self, optimizer, places, source):
@@ -8330,7 +8251,6 @@ class SelectedSigma(Layer):
             state_dict[prefix + 'stated'] = self.stated.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
-        self.__dict__.get('_cpu_buf_cache', {}).pop('stated', None)
         self._place()
 
     @torch.no_grad()
@@ -8354,8 +8274,6 @@ class SelectedSigma(Layer):
             self.four_routes.data.copy_(four_routes.to(self.four_routes))
         elif self.four_routes is not None:
             self.four_routes.data.zero_()
-        self._record_cpu_buf('table', table.detach().to('cpu', dtype=self.table.dtype).clone())
-        self._record_cpu_buf('held', held.detach().to('cpu', dtype=self.held.dtype).clone())
         self._place()
 
     # --- the way up and the way back ------------------------------------------
@@ -8520,29 +8438,16 @@ class SelectedSigma(Layer):
         """Compact active places, slots, symbols, and outputs for sparse up evaluation."""
         device = self.table.device
         nS, nO = self.nSymbols, self.nOutput
-        topo = self.__dict__.get('_topo_cpu')
-        if topo is not None and topo['table'] is self._cpu_buf('table') and topo['held'] is self._cpu_buf('held'):
-            flat_table = topo['table'].reshape(-1)
-            held_cpu = topo['held']
-            kind_all = topo['place_kind']
-            place_source_cpu = topo['place_source']
-            place_target_cpu = topo['place_target']
-            entry_row_cpu = self._cpu_buf('entry_row')
-            symbol_slot_cpu = topo['symbol_slot']
-            place_negated_cpu = topo['place_negated']
-            slot_diagonal_cpu = topo['slot_diagonal']
-            holder_cpu = topo['holder']
-        else:
-            flat_table = self._cpu_buf('table').reshape(-1)
-            held_cpu = self._cpu_buf('held')
-            kind_all = self._cpu_buf('place_kind')
-            place_source_cpu = self._cpu_buf('place_source')
-            place_target_cpu = self._cpu_buf('place_target')
-            entry_row_cpu = self._cpu_buf('entry_row')
-            symbol_slot_cpu = self._cpu_buf('symbol_slot')
-            place_negated_cpu = self._cpu_buf('place_negated')
-            slot_diagonal_cpu = self._cpu_buf('slot_diagonal')
-            holder_cpu = self._cpu_buf('holder')
+        flat_table = self._cpu_buf('table').reshape(-1)
+        held_cpu = self._cpu_buf('held')
+        kind_all = self._cpu_buf('place_kind')
+        place_source_cpu = self._cpu_buf('place_source')
+        place_target_cpu = self._cpu_buf('place_target')
+        entry_row_cpu = self._cpu_buf('entry_row')
+        symbol_slot_cpu = self._cpu_buf('symbol_slot')
+        place_negated_cpu = self._cpu_buf('place_negated')
+        slot_diagonal_cpu = self._cpu_buf('slot_diagonal')
+        holder_cpu = self._cpu_buf('holder')
         active_places = (flat_table >= 0).nonzero().flatten()
         held_rows = (held_cpu >= 0).nonzero().flatten()
 
@@ -10316,21 +10221,8 @@ class ConceptStore(Layer):
         self._pending_rows, self._pending_removed = set(), []
 
     def _cpu_buf(self, name):
-        buf = getattr(self, name)
-        cache = self.__dict__.setdefault('_cpu_buf_cache', {})
-        can_cache = not torch.compiler.is_compiling() and not buf.is_inference()
-        entry = cache.get(name)
-        if can_cache and entry is not None and entry[0] is buf and entry[1] == buf._version:
-            return entry[2]
-        cpu_t = buf.detach() if buf.device.type == 'cpu' else buf.detach().to('cpu')
-        if can_cache:
-            cache[name] = (buf, buf._version, cpu_t)
-        return cpu_t
-
-    def _record_cpu_buf(self, name, cpu_t):
-        buf = getattr(self, name)
-        if not torch.compiler.is_compiling() and not buf.is_inference():
-            self.__dict__.setdefault('_cpu_buf_cache', {})[name] = (buf, buf._version, cpu_t)
+        """Snapshot a column for explicit topology edits and inspection."""
+        return getattr(self, name).detach().cpu()
 
     # -- the orders joined: one sparse matrix over the store's rows --------
 
@@ -10471,7 +10363,6 @@ class ConceptStore(Layer):
         if torch.is_tensor(probe):
             self._target_device = probe.device
         self.__dict__.pop('_joined_entries', None)
-        self.__dict__.pop('_cpu_buf_cache', None)
         self.__dict__.pop('_active_owner_cols_cache', None)
         self._stated_pairs = None
         return result
@@ -10569,7 +10460,7 @@ class ConceptStore(Layer):
                                     ramsified=self.ramsified_orders)
         row, col = self._raised(int(row), int(col))
         self._reader(row)
-        stated_cpu = self._cpu_buf('stated').clone()
+        stated_cpu = self._cpu_buf('stated')
         held = stated_cpu[row].tolist()
         symbol = int(col)
         if symbol in held:
@@ -10584,9 +10475,7 @@ class ConceptStore(Layer):
                 return None
             return self.state(tied, col)
         free_slot = held.index(-1)
-        stated_cpu[row, free_slot] = symbol
         self.stated[row, free_slot] = symbol
-        self._record_cpu_buf('stated', stated_cpu)
         self._owners_changed()
         self.select([row])
         return self._index.get((row, col), -1)
@@ -10936,9 +10825,8 @@ class ConceptStore(Layer):
     def remove_edges(self, pairs):
         """Remove ``(row, col)`` pairs from stated lists and Sigma tables."""
         count = 0
-        stated_cpu = self._cpu_buf('stated').clone()
+        stated_cpu = self._cpu_buf('stated')
         owners_cpu = self._cpu_buf('owners')
-        stated_changed = False
         for row, col in pairs:
             found = self.sigma_of(row)
             if found is None:
@@ -10947,16 +10835,12 @@ class ConceptStore(Layer):
             held_cpu = stated_cpu[int(row)]
             mine_cpu = (held_cpu >= 0) & (owners_cpu[held_cpu.clamp_min(0)] == int(col))
             if bool(mine_cpu.any()):
-                held_cpu[mine_cpu] = -1
                 self.stated[int(row)][mine_cpu.to(self.stated.device)] = -1
-                stated_changed = True
                 self._stated_pairs = None
             if self.reading:
                 self._pending_removed.append((sigma, local, int(col)))
                 continue
             count += sigma.remove(local, int(col))
-        if stated_changed:
-            self._record_cpu_buf('stated', stated_cpu)
         return count
 
     def freeze_rows(self, rows):
@@ -11058,7 +10942,6 @@ class ConceptStore(Layer):
             target.copy_(value.to(target))
         for cw_param, cw_val in cand_updates:
             cw_param.data.copy_(cw_val.to(cw_param))
-        self.__dict__.pop('_cpu_buf_cache', None)
         for sigma, held in lists:
             had_four = sigma.four_routes is not None
             sigma.load_lists(held['table'], held['value'], held['held'], held.get('contrary'), held.get('four_routes'))

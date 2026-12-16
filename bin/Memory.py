@@ -1766,8 +1766,6 @@ class Memory(MemoryStore, nn.Module):
             self.__dict__.pop('_next_row_name', None)
             self.__dict__.pop('_names_issued_cache', None)
             self.__dict__.pop('_name_cache', None)
-            self.__dict__.pop('_trust_host_cache', None)
-            self.__dict__.pop('_activity_host_cache', None)
             self.__dict__.pop('_slot_band_flags', None)
 
         def _occupied_referents(self):
@@ -1996,49 +1994,14 @@ class Memory(MemoryStore, nn.Module):
         def _idea_evidence(value):
             return max(value, 0.), max(-value, 0.)
 
-        def _host_scalar_at(self, col_name, cache_name, row):
-            col = getattr(self, col_name)
-            row = int(row)
-            can_cache = not torch.compiler.is_compiling() and not col.is_inference()
-            if can_cache:
-                cached = self.__dict__.get(cache_name)
-                if cached is not None and cached[0] is col and cached[1] == col._version and row in cached[2]:
-                    return cached[2][row]
-                n = max(len(self), row + 1)
-                vals = col[:n].tolist()
-                table = {i: v for i, v in enumerate(vals)}
-                self.__dict__[cache_name] = (col, col._version, table)
-                return table[row]
-            return float(col[row])
-
-        def _record_host_scalar(self, col_name, cache_name, row, value):
-            col = getattr(self, col_name)
-            if torch.compiler.is_compiling() or col.is_inference():
-                return
-            cached = self.__dict__.get(cache_name)
-            # Match the stored precision on cache hits and after a reload.
-            if torch.is_tensor(value) and value.device.type != 'cpu':
-                # A later host query can populate the versioned cache in bulk.
-                return
-            if col.dtype in (torch.float16, torch.float32, torch.float64):
-                import struct
-                fmt = {torch.float16: 'e', torch.float32: 'f', torch.float64: 'd'}[col.dtype]
-                val = struct.unpack(fmt, struct.pack(fmt, value))[0]
-            else:
-                val = float(torch.as_tensor(value, dtype=col.dtype, device='cpu'))
-            if cached is not None and cached[0] is col and cached[1] == col._version:
-                cached[2][int(row)] = val
-            else:
-                self.__dict__[cache_name] = (col, col._version, {int(row): val})
-
         def evidence_of(self, index):
-            return self._idea_evidence(self._host_scalar_at('trust', '_trust_host_cache', index))
+            return self._idea_evidence(float(self.trust[index]))
 
         def sentence_row(self, index):
             """The retained meaning, order and evidence consumed at sentence close."""
             if isinstance(index, tuple):
                 return self.part_row(index[1])
-            trust = self._host_scalar_at('trust', '_trust_host_cache', index)
+            trust = float(self.trust[index])
             return dict(trust=trust, evidence=self._idea_evidence(trust),
                         order=self.order_of_row(index), meaning=self.meaning_of(index))
 
@@ -2047,7 +2010,7 @@ class Memory(MemoryStore, nn.Module):
                 return self.part_row(index[1])
             return dict(self.sentence_row(index), point=self.slots[int(index)],
                         referent=self.referent_of(index),
-                        activity=self._host_scalar_at('activity', '_activity_host_cache', index),
+                        activity=float(self.activity[index]),
                         row_id=self.row_name(index), time=self.entry_time(index).clone(),
                         occurrence=self.occurrence_of(index))
 
@@ -2284,7 +2247,6 @@ class Memory(MemoryStore, nn.Module):
                 cache = self._append_cache_state()
                 self._write_point(row,point)
                 self.trust[row]=value
-                self._record_host_scalar('trust', '_trust_host_cache', row, value)
                 self._write_referent(row, reference)
                 self._write_count(row + 1)
                 if entry is not None:
@@ -3400,6 +3362,23 @@ class Memory(MemoryStore, nn.Module):
             row = int(row)
             return 0 < row < self.capacity and bool(self.ref_kinds[row].ne(0).all())
 
+        def find_rows(self, refs, kinds):
+            """Tagged [..., 2] requests to stable handles, -1 on a miss.
+
+            Match both tags even when a symbol and a relation share a
+            numeric handle. No topology cache or variable-length result.
+            """
+            match = (self.ref_kinds.ne(0).all(-1)
+                     & (self.refs == refs.unsqueeze(-2)).all(-1)
+                     & (self.ref_kinds == kinds.unsqueeze(-2)).all(-1))
+            return torch.where(match.any(-1), match.long().argmax(-1), -1)
+
+        def read_pairs(self, refs, kinds):
+            """Return the handle and both independent stored trust lanes."""
+            rows = self.find_rows(refs, kinds)
+            seats = rows.clamp_min(0)
+            return rows, torch.stack((self.truth_plus[seats], self.truth_minus[seats]), -1)
+
         def find(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL)):
             hit = self.match_rows(self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1]))
             row = int(torch.where(hit.any(), hit.long().argmax(), 0))
@@ -3793,7 +3772,6 @@ class ShortTermMemory(Memory, Layer):
         _mtm_cap = int(TheXMLConfig.space('ConceptualSpace', 'mtmCapacity', default=64) or 64)
         self.register_buffer('pending_ids', torch.full((_mtm_cap,), -1, dtype=torch.long), persistent=False)
         self.register_buffer('_sentence_seen_rows', torch.empty((batch, 0), dtype=torch.long), persistent=False)
-        object.__setattr__(self, '_thought_slot_live', torch.zeros((batch, nodes), dtype=torch.bool, device='cpu'))
         from ThoughtStrata import construct
         object.__setattr__(self, '_thought_stores', construct(batch, nodes, concept_dim,
             episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
@@ -3832,7 +3810,6 @@ class ShortTermMemory(Memory, Layer):
             cap = int(self._sentence_seen_rows.shape[1])
             self.register_buffer('_sentence_seen_rows', torch.full(
                 (batch, cap), -1, dtype=torch.long, device=dev), persistent=False)
-        object.__setattr__(self, '_thought_slot_live', torch.zeros((batch, nodes), dtype=torch.bool, device='cpu'))
         from ThoughtStrata import construct
         stores = construct(
             batch, nodes, self._init_concept_dim,
@@ -4082,9 +4059,6 @@ class ShortTermMemory(Memory, Layer):
             self._assign_live(self, '_live_'+name, value.detach().to(device=device, dtype=target))
         gate = torch.ones(batch, dtype=torch.bool, device=self._buffer.device)
         self.set_state(STMChunks.soft_reset_rows(self.state, gate))
-        if not torch.compiler.is_compiling():
-            from ThoughtChunks import _init_meta_cache
-            _init_meta_cache(self, self.state, batch)
         from ClauseScope import ClauseScope
         self._clause_state = ClauseScope.reset(self._clause_state[:batch].to(self._buffer.device), gate)
 
@@ -4460,25 +4434,17 @@ class ShortTermMemory(Memory, Layer):
     thought_m0_stores = thought_idea_stores
     thought_m1_stores = thought_relation_stores
 
-    def mark_thought_slot(self, row, index, live=True):
-        live_t = self.__dict__.get('_thought_slot_live')
-        if live_t is not None and 0 <= int(row) < live_t.shape[0] and 0 <= int(index) < live_t.shape[1]:
-            live_t[int(row), int(index)] = bool(live)
-
     def clear(self, b=None, *, hard=True):
         if hard and hasattr(self, 'strata'):
             self.strata.clear(b)
         if hard:
             contents = list(self._thought_contents)
-            live_t = self.__dict__.get('_thought_slot_live')
             for row in range(self._init_batch) if b is None else (b,):
                 for store in self._thought_stores[row]:
                     store.expire()
                 # Epoch time can repeat in a different chunk seat. Expired
                 # views must leave with their stores, not match that new tick.
                 contents[row] = (None,) * self.nodes
-                if live_t is not None and 0 <= row < live_t.shape[0]:
-                    live_t[row].zero_()
             self._thought_contents = tuple(contents)
         gate = torch.ones(self._active_batch, dtype=torch.bool, device=self._buffer.device) if b is None else (
             torch.arange(self._active_batch, device=self._buffer.device) == int(b))
@@ -4982,8 +4948,6 @@ class LongTermMemory(Memory, Memory.Ideas):
         if written:
             self.activity[first:end] = self.activity_config.default
         self._write_count(end)
-        self.__dict__.pop('_trust_host_cache', None)
-        self.__dict__.pop('_activity_host_cache', None)
         return range(first, end)
 
     @torch.no_grad()

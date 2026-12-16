@@ -302,7 +302,7 @@ class ThoughtResult:
 
 
 @dataclass(frozen=True)
-class ThoughtOperationCandidate:
+class GrammarRequest:
     """One side-effect-free boundary action proposed by the grammar catalog.
 
     ``semantic_id`` and the structural open-role labels are dispatch metadata,
@@ -332,69 +332,6 @@ class ThoughtOperationCandidate:
     @property
     def semantic_id(self):
         return self.operation.semantic_id
-
-
-class _MenuEntry:
-    """Lightweight hot-loop action entry backing :class:`ThoughtMenu`."""
-    __slots__ = ('operation', 'request', 'open_roles')
-
-    def __init__(self, operation, request, open_roles=()):
-        self.operation = operation
-        self.request = request
-        self.open_roles = open_roles
-
-    @property
-    def semantic_id(self):
-        return self.operation.semantic_id
-
-    def __eq__(self, other):
-        if isinstance(other, (_MenuEntry, ThoughtOperationCandidate)):
-            return (self.operation == other.operation
-                    and self.request is other.request
-                    and self.open_roles == other.open_roles)
-        return NotImplemented
-
-
-class ThoughtMenu:
-    """Batch container of legal thought actions over a single step.
-
-    Stores parallel ``operations``, ``requests``, ``open_roles``, and
-    ``semantic_ids`` tuples so the hot chooser avoids rebuilding Python
-    per-candidate dataclass structures while staying iterable and indexable.
-    """
-    __slots__ = ('operations', 'requests', 'open_roles', 'semantic_ids', '_entries')
-
-    def __init__(self, operations, requests, open_roles=None):
-        self.operations = tuple(operations)
-        self.requests = tuple(requests)
-        self.open_roles = (() if open_roles is None else tuple(open_roles)) or ((),) * len(self.operations)
-        self.semantic_ids = tuple(op.semantic_id for op in self.operations)
-        self._entries = None
-
-    def _materialize(self):
-        if self._entries is None:
-            self._entries = tuple(
-                _MenuEntry(op, req, roles)
-                for op, req, roles in zip(self.operations, self.requests, self.open_roles, strict=True)
-            )
-        return self._entries
-
-    def __len__(self):
-        return len(self.operations)
-
-    def __bool__(self):
-        return bool(self.operations)
-
-    def __iter__(self):
-        return iter(self._materialize())
-
-    def __getitem__(self, index):
-        return self._materialize()[index]
-
-    def __contains__(self, item):
-        if item is None:
-            return False
-        return any(entry == item for entry in self._materialize())
 
 
 @dataclass(frozen=True)
@@ -975,12 +912,12 @@ class ThoughtLTMCapability:
     """Narrow LTM/episode/prediction reader used only at a thought boundary."""
 
     __slots__ = ('__store', '__equal', '__tau', '__memory',
-                 '__discourse', '__row', '__primed', '__expected', '__reference_close', '__reference_decisions')
+                 '__discourse', '__row', '__expected', '__reference_close', '__reference_decisions')
 
     from MemoryActivity import read_stream as _read_stream
 
     def __init__(self, *, store, equal, tau_id,
-                 memory=None, discourse=None, row=0, primed=(), reference_close=None,
+                 memory=None, discourse=None, row=0, reference_close=None,
                  reference_decisions=None, expected=()):
         if not callable(store) or not callable(equal):
             raise TypeError('thought LTM capability requires bounded reader callables')
@@ -990,7 +927,6 @@ class ThoughtLTMCapability:
         object.__setattr__(self, '_ThoughtLTMCapability__memory', memory)
         object.__setattr__(self, '_ThoughtLTMCapability__discourse', discourse)
         object.__setattr__(self, '_ThoughtLTMCapability__row', int(row))
-        object.__setattr__(self, '_ThoughtLTMCapability__primed', tuple(primed))
         object.__setattr__(self, '_ThoughtLTMCapability__expected', tuple(expected))
         object.__setattr__(self, '_ThoughtLTMCapability__reference_close', reference_close)
         object.__setattr__(self, '_ThoughtLTMCapability__reference_decisions', reference_decisions)
@@ -1084,7 +1020,6 @@ class ThoughtLTMCapability:
             found = recall(store,cue,stream=row,max_records=max_records,work=work,references=scoped,
                           excluded=held_rows(store, stm, row), **stm_address(stm, row))
         result = store.cued_rows(description,
-            primed=object.__getattribute__(self, '_ThoughtLTMCapability__primed'),
             references=scoped,
             retrieved=tuple(frame['occurrence'] for frame in self.held_frames()),
             episodic_frames=found['value'],
@@ -2655,7 +2590,7 @@ class GrammaticalThoughtRegistry:
                 and isinstance(reference[1], str)
                 and type(reference[2]) is int and reference[2] >= 0)
 
-    def _candidate_operand(self, sources, role, kind):
+    def _candidate_operand(self, sources, role, kind, *, occupancy=None):
         """Pick one already-held operand without executing a reader.
 
         The order is current candidate, active frame, then root.  It is an
@@ -2666,9 +2601,8 @@ class GrammaticalThoughtRegistry:
         """
         from ThoughtReferences import open_slots
         slot = self._slot_for_operand(role)
-        for source in sources:
-            mask_flags = (source.role_mask_flags() if isinstance(source, ConceptualMeaning)
-                          else tuple(bool(x) for x in source.role_mask.tolist()))
+        for i, source in enumerate(sources):
+            mask_flags = source.role_mask.tolist() if occupancy is None else occupancy[i]
             if (not mask_flags[slot] or
                     any(open_role == slot for _, open_role in open_slots(source))):
                 # A pending site can retain a percept vector and occupancy.
@@ -2777,6 +2711,9 @@ class GrammaticalThoughtRegistry:
         sources = (*reversed(result_meanings), candidate, active, root)
         if not all(isinstance(item, ConceptualMeaning) for item in sources):
             raise TypeError('thought candidates require complete root/active/current meanings')
+        # The serial adapter inspects each resident operand once, irrespective
+        # of the number of operation signatures that can consume it.
+        occupancy = torch.stack([source.role_mask for source in sources]).tolist()
         requests = []
         seen_forms = {}
         try:
@@ -2784,7 +2721,7 @@ class GrammaticalThoughtRegistry:
         except (TypeError, ValueError):
             signature = None
         if signature is not None and signature.operation.semantic_id != 'bind':
-            entry = _MenuEntry(signature.operation, candidate, signature.open_roles)
+            entry = GrammarRequest(signature.operation, candidate, signature.open_roles)
             requests.append(entry)
             seen_forms.setdefault((entry.semantic_id, candidate.role_refs), []).append(
                 (candidate.bindings, candidate.roles, 0))
@@ -2804,7 +2741,7 @@ class GrammaticalThoughtRegistry:
                 return
             if operation.semantic_id == 'intuit':
                 request = self.form('intuit', candidate)
-                entry = _MenuEntry(operation, request, ())
+                entry = GrammarRequest(operation, request, ())
                 seen_forms.setdefault((operation.semantic_id, request.role_refs), []).append(
                     (request.bindings, request.roles, len(requests)))
                 requests.append(entry)
@@ -2815,14 +2752,14 @@ class GrammaticalThoughtRegistry:
                                   descriptor.kinds_for(open_roles)):
                 if role in open_roles:
                     continue
-                bound = self._candidate_operand(sources, role, kind)
+                bound = self._candidate_operand(sources, role, kind, occupancy=occupancy)
                 if bound is None:
                     return
                 bindings[role] = bound
             request = self._form_candidate(
                 operation, descriptor, bindings, source=candidate,
                 open_roles=open_roles)
-            entry = _MenuEntry(operation, request, tuple(open_roles))
+            entry = GrammarRequest(operation, request, tuple(open_roles))
             seen_forms.setdefault((operation.semantic_id, request.role_refs), []).append(
                 (request.bindings, request.roles, len(requests)))
             requests.append(entry)
@@ -2846,13 +2783,13 @@ class GrammaticalThoughtRegistry:
         # checks across collisions in a single tensor comparison.
         staged = []
         pairs_a, pairs_b = [], []
-        for source in reversed(result_meanings):
+        for i, source in enumerate(reversed(result_meanings)):
             for semantic_id in self.executable_operation_ids:
                 operation = self._operations_by_id[semantic_id]
                 descriptor = self.descriptors[semantic_id]
                 if descriptor.continues or semantic_id in ('bind', 'infer', 'act'):
                     continue
-                bound = {role: self._candidate_operand((source,), role, kind)
+                bound = {role: self._candidate_operand((source,), role, kind, occupancy=(occupancy[i],))
                          for role, kind in zip(operation.operand_roles, descriptor.kinds_for(()))}
                 if any(value is None for value in bound.values()):
                     continue
@@ -2876,10 +2813,10 @@ class GrammaticalThoughtRegistry:
             for operation, request, pair_slice in staged:
                 if pair_slice is not None and any(eq[pair_slice[0]:pair_slice[1]]):
                     continue
-                requests.append(_MenuEntry(operation, request, ()))
+                requests.append(GrammarRequest(operation, request, ()))
         else:
             for operation, request, _ in staged:
-                requests.append(_MenuEntry(operation, request, ()))
+                requests.append(GrammarRequest(operation, request, ()))
         # The active question already has an ordinary history occurrence.
         # Present it as a description operand so the policy can choose
         # what(Q) even when the input itself was a plain part/equal request.
@@ -2900,23 +2837,25 @@ class GrammaticalThoughtRegistry:
                 value = self._description_value(description)
                 request = self._form_candidate(operation, descriptor,
                     {operation.operand_roles[0]: (value, reference)}, source=source)
-                requests.append(_MenuEntry(operation, request, ()))
+                requests.append(GrammarRequest(operation, request, ()))
                 break
         legal = []
-        for request in requests:
+        if not requests:
+            return ()
+        masks = torch.stack([item.request.role_mask for item in requests]).tolist()
+        for request, mask in zip(requests, masks, strict=True):
             try:
                 if request.semantic_id == 'isPart':
                     # LTM occurrence provenance is not a taxonomy concept.
                     # Enforce the executor's operand contract before scoring.
-                    if request.open_roles or not all(request.request.role_mask_flags()[slot]
-                                                      for slot in (0, 2)):
+                    if request.open_roles or not (mask[0] and mask[2]):
                         continue
                     for slot in (0, 2):
                         reference = concept_reference(request.request.role_refs[slot])
                         # Closed isPart reads relation/taxonomy evidence by
                         # handle; its operand values are already held.
                         _existing_symbol(self.space, reference)
-                signature = self.signature_for(request.request, verify_reference=False)
+                signature = self._signature(request.request, mask, verify_reference=False)
                 for role, kind in zip(signature.occupied_roles, signature.argument_kinds):
                     if kind != 'description':
                         continue
@@ -2936,20 +2875,15 @@ class GrammaticalThoughtRegistry:
 
     def field_candidates(self, requests):
         """Each field operation is offered once; it returns no per-order operand."""
-        items = tuple(requests)
-        if not items:
-            return ()
-        return ThoughtMenu(
-            tuple(item.operation for item in items),
-            tuple(item.request for item in items),
-            tuple(item.open_roles for item in items),
-        )
+        return tuple(requests)
 
     def signature_for(self, meaning, *, work=None, verify_reference=True):
         """Recover one checked operation from a canonical VP and role mask."""
         if not isinstance(meaning, ConceptualMeaning):
             raise ValueError('thought execution requires a completed meaning')
-        mask_flags = meaning.role_mask_flags()
+        return self._signature(meaning, meaning.role_mask.tolist(), work=work, verify_reference=verify_reference)
+
+    def _signature(self, meaning, mask_flags, *, work=None, verify_reference):
         if not mask_flags[1]:
             raise ValueError('thought meaning has no grammatical VP')
         reference = concept_reference(meaning.role_refs[1])

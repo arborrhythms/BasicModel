@@ -514,18 +514,10 @@ class ReferenceClose(nn.Module):
         # distinguishing content can reconcile two initial names. Mere common
         # kind content at mint time supplies no such evidence.
         keys = list(groups)
-        _base_ge_cache = {}
-        _mem_ge_cache = {}
         def _base_ge(key):
-            if key not in _base_ge_cache:
-                nat = baseline(key)
-                _base_ge_cache[key] = (None if nat is None else (self.coordinates(nat) >= .3).tolist())
-            return _base_ge_cache[key]
-        def _mem_ge(member):
-            mid = id(member)
-            if mid not in _mem_ge_cache:
-                _mem_ge_cache[mid] = (member['content'] >= .3).tolist()
-            return _mem_ge_cache[mid]
+            native = baseline(key)
+            return None if native is None else self.coordinates(native) >= .3
+
         for offset, left in enumerate(keys):
             if left not in groups:
                 continue
@@ -542,11 +534,11 @@ class ReferenceClose(nn.Module):
                 if base_a is None or base_b is None:
                     continue
                 width = min(len(base_a), len(base_b))
-                init_ge = tuple(ba or bb for ba, bb in zip(base_a[:width], base_b[:width]))
+                init_ge = base_a[:width] | base_b[:width]
                 def _filter_new_support(members):
                     return [
                         member for member in members
-                        if any(mv and not iv for mv, iv in zip(_mem_ge(member)[:width], init_ge))
+                        if bool(((member['content'][:width] >= .3) & ~init_ge[:len(member['content'])]).any())
                     ]
                 newer_a, newer_b = _filter_new_support(a), _filter_new_support(b)
                 common = any(any(bool(coverage == 1) for coverage in
@@ -765,8 +757,9 @@ class ReferenceClose(nn.Module):
         from ThoughtReferences import bindings, fill, open_slots
         if ('referent', role) not in open_slots(meaning):
             raise ValueError('bind requires one open referent site')
-        site = dict(dict(bindings(meaning).get('_reference_sites', ())).get(role, ()))
         owner = self.components.owner
+        site = owner.mtm.reference_ledger.request_site(
+            dict(bindings(meaning).get('_reference_sites', ())).get(role, ()), meaning.roles)
         forward = dict(bindings(meaning).get('_forward_references', ())).get(role)
         collections = ()
         if forward is not None:
@@ -784,13 +777,13 @@ class ReferenceClose(nn.Module):
                 collections = tuple(features[row] for row in rows if row in features)
         coordinate_read = (lambda point: point.detach()) if collections or site.get('member_order') == -1 else self.coordinates
         content = coordinate_read(meaning.roles[role] if site.get('content') is None else
-                                   meaning.roles.new_tensor(site['content']))
+                                   site['content'])
         predicate = site.get('predicate')
         predicate = self.predicate_coordinates(meaning.roles[1] if predicate is None else
-                                    meaning.roles.new_tensor(predicate))
+                                    predicate)
         if not site.get('leaves') and not bool(content.any()):
             content = self.expected_content(predicate, site.get('role', role))
-        cue = self.cue(None if site.get('cue') is None else meaning.roles.new_tensor(site['cue']))
+        cue = self.cue(None if site.get('cue') is None else site['cue'])
         records = self.context_records(frames)
         perceived = self.perceived_records(stream)
         records.update({identity: record for identity,record in perceived.items()})
@@ -1011,12 +1004,12 @@ class ReferenceClose(nn.Module):
                         child = node.children[ref[1]]
                         if (child.reference_request or {}).get('forward_identity') == name:
                             continue
-                    held = dict(requests.get(role, ()))
+                    held = self.components.owner.mtm.reference_ledger.request_site(requests.get(role, ()), node.meaning.roles)
                     term = source_leaf(node, name, held)
                     if role not in (0, 2) or term is None:
                         continue
                     def value(key, fallback):
-                        return fallback if held.get(key) is None else term.point.new_tensor(held[key])
+                        return fallback if held.get(key) is None else held[key]
                     request = dict(mode='bind', forward_identity=name, role=role,
                         leaves=term.leaves, content=term.point,
                         cue=value('cue', term.point),
@@ -1360,11 +1353,11 @@ class ReferenceClose(nn.Module):
                 token = mtm.token_of(occurrence)
                 if token != occurrence or token not in accessible_tokens or occurrence in sites:
                     continue
-                request = dict(requests.get(role, ()))
+                request = mtm.reference_ledger.request_site(requests.get(role, ()), value.roles)
                 sites[occurrence] = (token, occurrence, dict(forward_identity=name, role=request.get('role', role),
-                    content=value.roles[role] if request.get('content') is None else value.roles.new_tensor(request['content']),
-                    predicate=value.roles[1] if request.get('predicate') is None else value.roles.new_tensor(request['predicate']),
-                    cue=None if request.get('cue') is None else value.roles.new_tensor(request['cue'])))
+                    content=value.roles[role] if request.get('content') is None else request['content'],
+                    predicate=value.roles[1] if request.get('predicate') is None else request['predicate'],
+                    cue=None if request.get('cue') is None else request['cue']))
         for number, item in enumerate(plan['items']):
             request = item['node'].reference_request
             if request.get('forward_identity') is None:
@@ -1469,38 +1462,8 @@ class ReferenceClose(nn.Module):
         replacements, terms = {}, {}
         minted, anonymous = {}, set()
         attached = {}
-        _req_host = {}
-        _req_flat = []
-        for idx_item, item in enumerate(plan['items']):
-            request = item['node'].reference_request
-            for fname in ('cue', 'content', 'predicate'):
-                t = request.get(fname)
-                if t is not None:
-                    flat = t.detach().reshape(-1)
-                    _req_flat.append((idx_item, fname, tuple(t.shape), flat))
-        if _req_flat:
-            # Group by dtype so a single device->host transfer converts every request vector without changing values.
-            by_dtype = {}
-            for entry in _req_flat:
-                by_dtype.setdefault(entry[3].dtype, []).append(entry)
-            for group in by_dtype.values():
-                joined = torch.cat([e[3] for e in group], 0).detach().cpu().tolist()
-                off = 0
-                for idx_item, fname, shape, flat in group:
-                    n = flat.numel()
-                    vals = joined[off:off + n]
-                    off += n
-                    if len(shape) == 1:
-                        _req_host[(idx_item, fname)] = vals
-                    elif len(shape) == 0:
-                        _req_host[(idx_item, fname)] = vals[0]
-                    elif len(shape) == 2:
-                        cols = shape[1]
-                        _req_host[(idx_item, fname)] = [vals[r * cols:(r + 1) * cols] for r in range(shape[0])]
-                    else:
-                        orig = plan['items'][idx_item]['node'].reference_request[fname]
-                        _req_host[(idx_item, fname)] = orig.detach().cpu().tolist()
-        for idx_item, item in enumerate(plan['items']):
+        ledger = self.components.owner.mtm.reference_ledger
+        for item in plan['items']:
             node, selected = item['node'], item['selected']
             reference = None if isinstance(selected, tuple) and selected[:1] == ('new',) else selected
             if not preview:
@@ -1516,9 +1479,7 @@ class ReferenceClose(nn.Module):
             resolved_bind = (request.get('compose_bind', 0) > 0 and not unresolved
                              and (kind is not None or alias is not None or token is not None))
             site = dict(role=item['role'], leaves=item['leaves'], member_order=item.get('member_order'),
-                cue=_req_host.get((idx_item, 'cue')),
-                content=_req_host.get((idx_item, 'content')),
-                predicate=_req_host.get((idx_item, 'predicate')))
+                request=ledger.keep_request(request))
             meaning = replace(node.meaning, bindings=dict(bindings(node.meaning), _reference_sites=((0, site),)))
             named = request.get('forward_identity') is not None and not resolved_bind
             if resolved_bind:

@@ -14,7 +14,7 @@ import inspect
 import linecache
 import os
 import weakref
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import torch
 from torch.overrides import TorchFunctionMode, resolve_name
@@ -47,6 +47,11 @@ def accelerator_rules():
         yield
     finally:
         _accelerator_rules = before
+
+
+def checkpoint_context():
+    """Replay under the schedule used at save time, even after a probe exits."""
+    return nullcontext(), accelerator_rules() if _accelerator_rules else nullcontext()
 
 
 class HostReads(TorchFunctionMode):
@@ -91,10 +96,10 @@ class HostReads(TorchFunctionMode):
         return sum(n for (where, *_), n in self.reads.items() if where == phase)
 
     def assert_boundary(self):
-        """Fail with call sites for any device read before the packet."""
-        if self.count() or self.count('packet') > 1:
+        """Fail with call sites for any device read outside the packet."""
+        if self.count() or self.count('after') or self.count('packet') > 1:
             offenders = [f'{n} {phase} {site} {how}' for (phase, site, how), n
-                         in self.reads.most_common() if phase in ('brick', 'packet')]
+                         in self.reads.most_common()]
             raise AssertionError('Host reads at brick boundary:\n' + '\n'.join(offenders))
 
     def __torch_function__(self, func, types, args=(), kwargs=None):

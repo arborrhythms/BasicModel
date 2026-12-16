@@ -155,3 +155,14 @@ def test_a_full_relation_table_flags_its_overflow_at_the_break():
         rel.add(30, 40, truth_plus=1.)
     rel.remove(20, 30)
     assert rel.add(30, 40, truth_plus=1.) == 2
+
+
+def test_training_break_exits_before_parameter_step_and_no_double_read():
+    packet = BreakPacket()
+    with packet.training_brick(2, 'cpu'):
+        assert current() is packet
+        packet.require(torch.ones(2, dtype=torch.bool), 'invalid stream', streams=True)
+        packet.read()
+        packet.before_step()
+        assert current() is None
+    assert packet.reads == 1

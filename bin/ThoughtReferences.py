@@ -45,7 +45,6 @@ def open_slots(meaning, *, declared=None, selected=None):
         if cached is not None:
             return cached
 
-    mask_flags = meaning.role_mask_flags() if is_meaning else tuple(bool(x) for x in meaning.role_mask.tolist())
     result = []
     if selected is None:
         named = tuple(ref is not None for ref in meaning.role_refs)
@@ -54,7 +53,7 @@ def open_slots(meaning, *, declared=None, selected=None):
         # A not-yet-written clause carries its chosen native references.
         # Only their presence on occupied operands enters this read.
         slots = tuple(ref not in (-1, 0) for ref in selected)
-        occupied = mask_flags if any(slots) else slots
+        occupied = meaning.role_mask.tolist() if any(slots) else slots
         named = tuple(present and live for present, live in zip(slots, occupied, strict=True))
         any_named = any(named)
     data = bindings(meaning)
@@ -75,13 +74,18 @@ def open_slots(meaning, *, declared=None, selected=None):
             # raw pending site. Its refined working read clears the forward
             # marker; an address alone does not assert a successful bind.
             result.append((kind, role))
-    if not data.get('_chain_view') and (meaning.sentence_kind == 'relation' or
-            (meaning.sentence_kind is None and sum(mask_flags) > 1)):
-        for role in range(3):
-            if (not mask_flags[role] or
-                    (not named[role] and
-                     (meaning.sentence_kind == 'relation' or any_named))):
-                result.append(('relation' if role == 1 else 'referent', role))
+    if not data.get('_chain_view') and not all(named):
+        # A named role is occupied by construction. For a declared relation
+        # the unnamed sites are exactly its holes, independent of their value.
+        holes = ()
+        if meaning.sentence_kind == 'relation':
+            holes = (role for role in range(3) if not named[role])
+        elif meaning.sentence_kind is None:
+            mask = meaning.role_mask.tolist()
+            if sum(mask) > 1:
+                holes = (role for role in range(3) if not mask[role] or (any_named and not named[role]))
+        for role in holes:
+            result.append(('relation' if role == 1 else 'referent', role))
     out = tuple(dict.fromkeys(result))
     if declared is None and selected is None and is_meaning:
         object.__setattr__(meaning, '_open_slots_default', out)
@@ -404,3 +408,103 @@ def from_closing(meaning, *, evidence=(0., 0.), unresolved=False):
     data = slot_bindings(meaning, slots, pair=evidence)
     data['_source_evidence'] = tuple(evidence)
     return replace(meaning, bindings=data)
+
+
+def closing_question(meaning, clause, parsed=None, program=None, *, store=None, written_rows=None,
+                     retained=None):
+    """Preserve a binder's nulls, including a lexical idea with no referent.
+
+    Numerical ideas are already their own conceptual contents. A filled
+    reference remains closed independently of the surface form.
+    """
+    # The numerical journal has not installed its canonical role references.
+    # Its selected native/child refs, rather than those temporary nulls,
+    # determine whether the operation actually left an operand unfilled.
+    index = None if written_rows is None else written_rows.get(id(clause))
+    if isinstance(index, tuple) and index[:1] == ('sym',) and not store.parts.contains(index[1]):
+        return None  # a referenced concept is not a second sentence entry
+    written_meaning = ('meaning', id(clause))
+    if written_rows is not None and written_meaning in written_rows:
+        committed = written_rows[written_meaning]
+    elif retained is not None and index == retained[0]:
+        committed = retained[1]
+    else:
+        committed = None if store is None or index is None else store.raw_meaning_of(index)
+    if committed is not None:
+        # At this boundary the chosen open formation still owns its binder.
+        # The row now closing cannot use its own complement to suppress that
+        # episode. Other retained witnesses still resolve it normally.
+        committed = store.read_reference_bindings(index, committed, exclude=(index,))
+    clause_open = (open_slots(committed) if committed is not None
+                   else open_slots(clause.meaning, selected=clause.refs))
+    if not clause_open:
+        # A headed outer phrase does not close a reference left in one of
+        # its completed constituents. Ask on that existing inner row.
+        for child in clause.children:
+            nested = closing_question(child.meaning, child, store=store, written_rows=written_rows)
+            if nested is not None and has_open_slots(nested):
+                # An enclosing assertion contains the unresolved operand; it
+                # is not independent evidence for that operand's referent.
+                # Keep both current handles when a relation also has an
+                # occurrence beside its Part edge.
+                data = bindings(nested)
+                excluded = list(data.get('_query_exclude', ()))
+                if committed is not None:
+                    excluded.append(store.occurrence_of(index))
+                occurrence = (None if written_rows is None else
+                    written_rows.get(('occurrence', id(clause))))
+                if occurrence is not None:
+                    excluded.append(occurrence)
+                # The inner operand does not carry independent source
+                # authority. Its enclosing close supplies that authority,
+                # just as for a direct root hole.
+                data.update(_query_exclude=tuple(dict.fromkeys(excluded)),
+                            _source_evidence=tuple(clause.evidence))
+                nested = with_slots(replace(nested, bindings=data),
+                    open_slots(nested), pair=clause.evidence)
+                # Inheriting the source's authority can close an unsupported
+                # region without filling any role. Only a remaining question
+                # belongs in the completed field; inspect other children too.
+                if has_open_slots(nested):
+                    return nested
+    source = parsed if parsed is not None else meaning
+    if committed is not None:
+        # The committed row supplies the canonical references.
+        source = committed
+    if (committed is None and parsed is not None and parsed is not meaning
+            and (parsed.role_refs != meaning.role_refs or parsed.constituents != meaning.constituents)
+            and torch.equal(parsed.roles, meaning.roles) and torch.equal(parsed.role_mask, meaning.role_mask)):
+        source = replace(source, role_refs=meaning.role_refs, constituents=meaning.constituents)
+    slots = list(dict.fromkeys((*open_slots(source), *clause_open)))
+    if clause_open:
+        refs = list(source.role_refs)
+        for kind, role in clause_open:
+            if kind != 'evidence':
+                refs[role] = None
+        data = bindings(source)
+        data['_forward_references'] = bindings(clause.meaning).get('_forward_references', ())
+        data['_reference_sites'] = bindings(clause.meaning).get('_reference_sites', ())
+        source = replace(source, role_refs=tuple(refs), bindings=data)
+    forms = () if program is None else (program.lexical_forms or ())
+    lexical = any(isinstance(word, (str, bytes)) and word for word in forms)
+    if lexical and committed is None and clause.relation is None and clause.refs[0] in (-1, 0):
+        source = replace(source, role_refs=(None, *source.role_refs[1:]))
+        slots.append(('referent', 0))
+    pair = evidence_pair(committed) if committed is not None else clause.evidence
+    # Resolve the declared slots against the actual operands before making
+    # the owned question. Evidence and provenance edit only its bindings.
+    data = slot_bindings(source, open_slots(source, declared=slots), pair=pair)
+    data['_source_evidence'] = tuple(pair)
+    event = None
+    if committed is not None:
+        data['_query_occurrence'] = store.occurrence_of(index)
+        data['_source_evidence'] = tuple(clause.evidence)
+        from TimelineRead import request
+        event = request(clause, written_rows, store)
+        if event is not None:
+            data['_query_event'] = event
+    result = source.annotated(extension=meaning.extension, bindings=data)
+    if event is not None and clause.identity.get('case_value') is not None:
+        from TimelineRead import phase_request
+        result = phase_request(result, clause.identity['case_value'])
+    return result

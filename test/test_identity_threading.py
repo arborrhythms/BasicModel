@@ -445,7 +445,7 @@ def test_source_authority_closes_a_nested_region_without_hiding_a_free_role(open
     from dataclasses import replace
     from ClauseRow import Clause
     from Meaning import ConceptualMeaning
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     from ThoughtReferences import has_open_slots, open_slots, with_slots
     value = replace(ConceptualMeaning.from_description(torch.ones(4)),
                     role_refs=(('sym', 1), None, None))
@@ -471,7 +471,7 @@ def test_compose_bind_pending_child_keeps_the_direct_question_role(monkeypatch, 
     from dataclasses import replace
     from ClauseRow import Clause, ClausePredicate, predicate_point
     from Meaning import ConceptualMeaning
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     from ThoughtReferences import bindings, open_slots
     from test_reference_arrivals import world, named, force_named
     resolver, store, atoms, words, _ = world()
@@ -549,7 +549,7 @@ def test_resolved_compose_bind_keeps_the_parent_relation_closed(monkeypatch, rol
     from ClauseRow import Clause, ClausePredicate, predicate_point
     from Meaning import ConceptualMeaning
     from ReferenceContext import SituationFrame
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     from ThoughtReferences import open_slots
     from test_reference_arrivals import world, named, force_named
     from test_medium_term_memory import keep, mention, snapshot, unchanged

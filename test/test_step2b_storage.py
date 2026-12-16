@@ -38,7 +38,7 @@ def test_definition_rejects_a_word_object_and_keeps_both_forms():
 @pytest.mark.parametrize('parsed', (False, True))
 def test_live_zero_evidence_question_opens_after_its_row_is_written(relative, parsed):
     from dataclasses import replace
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     from ThoughtReferences import evidence_pair, has_open_slots, open_slots
     from test_clause_storage import clause_store, idea_clause, part_clause
     store, _ = clause_store()

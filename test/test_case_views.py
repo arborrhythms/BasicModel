@@ -245,7 +245,7 @@ def test_phase_content_checkpoint_copies_and_rejects_invalid_values():
 def test_close_transports_phase_content_as_a_query_constituent(monkeypatch):
     from dataclasses import replace
     from test_modal_timelines import fixture, recording, close
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     from ThoughtReferences import bindings, validate_local_references
     f, action, modifier = fixture(monkeypatch)
     _, frame, row, _ = close(f, recording(f, ('change', ('lower_unary', 'subject'), 'move')),

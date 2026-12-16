@@ -214,7 +214,7 @@ def test_bound_use_does_not_assign_a_kind_before_arrival(monkeypatch):
 
 
 def test_anonymous_parent_keeps_its_raw_open_role_and_query_predicate(monkeypatch):
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     resolver, store, a, words, model = world()
     force_named(resolver, monkeypatch, None)
     clause = equality(a[0], words['x'], words['three'])

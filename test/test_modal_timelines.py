@@ -318,7 +318,7 @@ def test_modal_aliases_preserve_actuality_after_restore_and_forgetting(monkeypat
 
 @pytest.mark.parametrize('post',(False,True))
 def test_fixed_query_reads_event_order_and_never_asserts_the_question(monkeypatch,post):
-    from ThoughtClosing import closing_question
+    from ThoughtReferences import closing_question
     from ThoughtReferences import bindings
     from Queries import ThoughtLTMCapability
     from QueryWork import QueryWorkBudget

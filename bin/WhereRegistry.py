@@ -65,8 +65,9 @@ class WhereRegistry:
         self.axes = tuple((a * AXIS_WIRES, (a + 1) * AXIS_WIRES) for a in range(WHERE_AXES))
         rows = [(lo, *self.boxes[name][0], *self.boxes[name][1])
                 for name, (lo, hi) in self.slices.items() if hi > lo]
-        self._box_table_cpu = torch.tensor(rows, dtype=torch.long, device="cpu").reshape(len(rows), -1)
-        self._box_tables = {('cpu', 0): self._box_table_cpu}
+        self.encoding.register_buffer('box_table',
+            torch.tensor(rows, dtype=torch.long).reshape(len(rows), 1 + 2 * WHERE_AXES),
+            persistent=False)
         self.operations_origin = None
 
     def __getattr__(self, name):
@@ -81,15 +82,7 @@ class WhereRegistry:
 
     def _box_table(self, device):
         """Each live range's first address, origin and shape, ``[R, 1 + 2 * axes]``."""
-        dev = torch.device(device)
-        key = (dev.type, 0 if dev.index is None else dev.index)
-        tables = self.__dict__.get('_box_tables')
-        if tables is not None and key in tables:
-            return tables[key]
-        tbl = self._box_table_cpu.to(dev)
-        if not torch.compiler.is_compiling():
-            self.__dict__.setdefault('_box_tables', {})[key] = tbl
-        return tbl
+        return self.encoding.box_table.to(device)
 
     def place(self, addresses):
         """The place ``[..., axes]`` of each address; an address below zero

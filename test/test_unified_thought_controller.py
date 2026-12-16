@@ -89,13 +89,13 @@ def test_child_context_can_refine_before_returning_its_causal_result(monkeypatch
     # This controller fixture declares its checked System-2 filling. Recall
     # now loads STM only; its no-return contract is tested separately.
     import ThoughtStream
-    from Queries import ThoughtOperationCandidate
+    from Queries import GrammarRequest
     from ThoughtReferences import has_open_slots
     candidates = ThoughtStream.candidates
     def menu(registry, root, active, current, records, descriptions=(), *, stm):
         result = candidates(registry, root, active, current, records, descriptions, stm=stm)
         if root.role_refs == child.role_refs and has_open_slots(current):
-            result = (*result, ThoughtOperationCandidate(registry.operation_spec('part'), registry.form('part', part, whole), ()))
+            result = (*result, GrammarRequest(registry.operation_spec('part'), registry.form('part', part, whole), ()))
         return result
     monkeypatch.setattr(ThoughtStream, 'candidates', menu)
     child_choices = []

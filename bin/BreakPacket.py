@@ -8,7 +8,7 @@ failure. A check made after that read waits for the next brick's packet, or for
 :meth:`BreakPacket.settle`, which the environment calls before it ends an epoch
 or writes a checkpoint. With ``eager`` a check raises where it stands.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar
 
 import torch
@@ -36,6 +36,26 @@ class BreakPacket:
         self.streams, self.device = 0, None
         self._pending, self._flags, self._failed = [], [], None
         self._late, self._was_read = [], False
+        self._reports = []
+
+    @contextmanager
+    def training_brick(self, streams, device):
+        """End the training transaction before the optimizer mutates parameters."""
+        if self.eager or self.device is not None:
+            yield self
+            return
+        with ExitStack() as stack:
+            stack.enter_context(self.brick(streams, device))
+            self._training_scope = stack
+            try:
+                yield self
+            finally:
+                self._training_scope = None
+
+    def before_step(self):
+        scope = getattr(self, '_training_scope', None)
+        if scope is not None:
+            scope.close()
 
     @contextmanager
     def brick(self, streams, device):
@@ -52,7 +72,8 @@ class BreakPacket:
             except Exception as exc:
                 # What failed first may be why the brick could not go on.
                 try:
-                    self.read()
+                    if not self._was_read:
+                        self.read()
                 except Exception as recorded:
                     raise recorded from exc
                 raise
@@ -62,6 +83,7 @@ class BreakPacket:
         finally:
             _open.reset(token)
             self._pending, self._flags, self._failed = [], [], None
+            self._reports.clear()
             self.device = None
 
     def settle(self):
@@ -83,6 +105,14 @@ class BreakPacket:
     def flag(self, failed, raises):
         """Record one device flag; ``raises()`` reports it if it is set."""
         self._flags.append((failed.detach().reshape(()), raises))
+
+    def report_counts(self, counts, publish):
+        """Publish one integer count per stream alongside the checks at break."""
+        if self._was_read or self.device is None:
+            raise RuntimeError('counts require an unread brick packet')
+        if counts.shape != (self.streams,) or counts.is_floating_point():
+            raise ValueError('expected one integer count per stream')
+        self._reports.append((counts.detach().to(device=self.device, dtype=torch.long), publish))
 
     def _fold(self):
         if not self._pending:
@@ -118,15 +148,21 @@ class BreakPacket:
         parts = [] if failed is None else [failed.reshape(-1)]
         if flags:
             parts.append(torch.stack([value.to(self.device) != 0 for value, _ in flags]).long())
+        reports, self._reports = self._reports, []
+        parts.extend(counts for counts, _ in reports)
         self._failed, self._flags, self._was_read = None, [], True
         if not parts:
             return
         self.reads += 1
         values = torch.cat(parts).tolist()
-        for (_, raises), value in zip(flags, values[width:], strict=True):
+        for (_, raises), value in zip(flags, values[width:width + len(flags)], strict=True):
             if value:
                 raises()
         if not any(values[:width]):
+            offset = width + len(flags)
+            for _, publish in reports:
+                publish(values[offset:offset + self.streams])
+                offset += self.streams
             return
         words = width // self.streams
         checks = {code: key for key, code in _codes.items()}

@@ -484,7 +484,7 @@ def test_prepared_reference_keeps_its_order_when_thought_reads_perception(monkey
     if trial:
         from types import SimpleNamespace
         from Meaning import ConceptualMeaning
-        from ThoughtClosing import closing_question
+        from ThoughtReferences import closing_question
         point = ConceptualMeaning.from_description(clause.point)
         meaning = closing_question(point, prepared, point,
             SimpleNamespace(lexical_forms=('x',)), store=store)

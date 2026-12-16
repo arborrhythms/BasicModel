@@ -6,6 +6,7 @@ rules on CPU. No parameters or optimizer choices are changed by this probe.
 """
 from contextlib import contextmanager, nullcontext
 import sys
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from BreakPacket import BreakPacket
@@ -50,8 +51,13 @@ def main():
         for site, n in census.reads.most_common():
             print(n, *site)
 
-    with patch.object(BreakPacket, 'brick', measured):
-        bench_sentence_speed.main()
+    with TemporaryDirectory() as output, patch.object(BreakPacket, 'brick', measured):
+        args = list(sys.argv)
+        for key, value in (('--output', output), ('--mode', 'steady')):
+            if not any(arg == key or arg.startswith(key + '=') for arg in args):
+                args.extend((key, value))
+        with patch.object(sys, 'argv', args):
+            bench_sentence_speed.main()
     if not counts:
         raise AssertionError('No training brick measured after warmup')
     for census in counts:

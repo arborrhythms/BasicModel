@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import torch
+import ThoughtStream
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -916,7 +917,7 @@ def test_resolved_recall_keeps_its_program_after_memory_advances(tmp_path, monke
     m._chart_compose_per_word = lambda: None
     # This ownership check selects a past field explicitly. An untrained
     # parse of the fixture must not replace it with an unrelated thought.
-    monkeypatch.setattr(m, '_run_selected_sentence_thoughts', lambda *a, **kw: ())
+    monkeypatch.setattr(ThoughtStream, 'resolve_fields', lambda *a, **kw: ())
     # The subject is the recall of a past field: each word a look takes is
     # pushed, supplied in the test only (an untaught chooser may push none,
     # and a sentence with nothing on its tree leaves nothing to recall).

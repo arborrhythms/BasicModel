@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+import ThoughtStream
 
 
 def test_interpret_calls_bind_and_bare_forward_choices_share_the_chooser():
@@ -167,7 +168,7 @@ def test_answer_rendering_does_not_reopen_a_completed_closing():
     model, registry, _, part, whole = _catalog_world()
     source = question(registry.form('part', part, whole), (('evidence', -1),))
     field = SentenceEndState(source, query=source, thought_completed=True)
-    assert model._run_selected_sentence_thoughts((field,)) == ()
+    assert ThoughtStream.resolve_fields(model, (field,)) == ()
     assert field.detached().thought_completed
 
 
@@ -189,7 +190,7 @@ def test_past_recall_row_with_empty_current_state_has_boundary_permission():
     permitted = model._resolved_query_rows(understanding, questions)
     assert permitted == (0,)
     with model._query_boundary_scope(permitted):
-        selected = model._run_selected_sentence_thoughts((recalled,), work_budget=16)
+        selected = ThoughtStream.resolve_fields(model, (recalled,), work_budget=16)
     assert [row for row, _ in selected] == [0]
 
 

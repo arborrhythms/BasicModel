@@ -7560,7 +7560,7 @@ class OperationSelectionLayer(nn.Module):
                     rule_kind=torch.where(rule < 0, 0, torch.where(binary, 1, 2)),
                     rule_local=torch.where(rule < 0, 0, torch.where(binary, rule, rule - self.r_reduce)))
 
-    def thought_logits(self, active, requests, *, operators=None, tree=None):
+    def thought_inputs(self, active, requests, *, operators=None, tree=None):
         """Thought locations use the compose scorer and its one categorical law.
 
         Each canonical role is an existing slot. The candidate's own role
@@ -7613,6 +7613,22 @@ class OperationSelectionLayer(nn.Module):
         named = operators if operators is not None else (None,) * count
         columns = self._columns([names.index(name) if name in names else -1 for name in named], state.device)
         rows = torch.where(columns >= 0, self._menu_rows.to(state.device).index_select(0, columns.clamp_min(0)), phase)
+        stops = self._columns([request is None for request in requests], state.device, torch.bool)
+        return state, candidates, rows, stops, columns
+
+    def thought_logits(self, active, requests, *, operators=None, tree=None):
+        """Inspect the same scores used by focused selection."""
+        state, candidates, rows, stops, _ = self.thought_inputs(
+            active, requests, operators=operators, tree=tree)
+        return self.thought_menu(state, candidates, rows, stops)
+
+    def thought_menu(self, state, candidates, rows, stops, legal=None):
+        """Shared catalog, one resident request per lane and menu column.
+
+        State [B, positions, D] and requests [B, positions, candidates, D]
+        keep the same semantic slots as the scalar closing transaction.
+        A missing request is masked independently for each stream.
+        """
         pos = self.chooser._pos_emb(state.shape[1], state.device, state.dtype)
         stop = self.chooser._score(state, state, self.chooser.tool_embedding[:self.chooser.n_copy], pos)
         scores = self.chooser._score(state, candidates, self.chooser.table().index_select(0, rows), pos)
@@ -7623,8 +7639,8 @@ class OperationSelectionLayer(nn.Module):
             # semantic roles on small-width models.
             return values[:, :3].mean(1)+values[:, 3:5].mean(1)+values[:, 5:].mean(1)
         logits = pooled(scores)
-        stops = self._columns([request is None for request in requests], state.device, torch.bool)
-        return torch.where(stops[None], pooled(stop), logits)
+        logits = torch.where(stops[None], pooled(stop), logits)
+        return logits if legal is None else logits.masked_fill(~legal, -torch.inf)
 
     def prime_bias(self, candidates, prime, orders):
         """The uncapped expectation prior in each candidate's own order."""
@@ -13691,7 +13707,7 @@ class LanguageSpace(nn.Module):
                 else:
                     return None
             return ConceptualMeaning(
-                torch.stack(roles), canonical.role_mask_flags(),
+                torch.stack(roles), canonical.role_mask,
                 polarity=canonical.polarity, role_refs=canonical.role_refs,
                 bindings=canonical.bindings, scope=canonical.scope)
 
@@ -13748,7 +13764,7 @@ class LanguageSpace(nn.Module):
                 return None
             try:
                 signature = signature_for(ConceptualMeaning(
-                    canonical.roles, canonical.role_mask_flags(),
+                    canonical.roles, canonical.role_mask,
                     **canonical.metadata()))
             except (RuntimeError, ValueError):
                 return None
@@ -13761,7 +13777,7 @@ class LanguageSpace(nn.Module):
             roles = list(canonical.roles.unbind(0))
             roles[slot] = leaves[operand_index]
             return ConceptualMeaning(
-                torch.stack(roles), canonical.role_mask_flags(),
+                torch.stack(roles), canonical.role_mask,
                 polarity=canonical.polarity, role_refs=canonical.role_refs,
                 bindings=canonical.bindings, scope=canonical.scope)
 

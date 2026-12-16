@@ -1,6 +1,7 @@
 """Device census for the tensor part of reference close and STM evaluation."""
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from BreakPacket import BreakPacket
@@ -35,7 +36,8 @@ def test_reference_seats_and_clock_migration():
     assert seats.tolist() == [[0, 0, 0, -1, 0]]
 
 
-def test_tree_forward_backward_packet_census():
+@pytest.mark.parametrize('seats', [3, 17])
+def test_tree_forward_backward_packet_census(seats):
     # Binary node 0 consumes unary node 1 twice. The second lane has
     # no executable root. A third has a cycle and must not advance.
     layer = SimpleNamespace(ops=[torch.mul], unary_ops=[torch.square],
@@ -48,12 +50,13 @@ def test_tree_forward_backward_packet_census():
         _compose_unary_rules=[SimpleNamespace(method_name='square')])
     tree = [None] * len(C.FIELDS)
     tree[C.VINE] = torch.tensor([[0], [-1], [0]])
-    tree[C.CHILDREN] = torch.full((3, 3, 2), -1, dtype=torch.long)
+    tree[C.CHILDREN] = torch.full((3, seats, 2), -1, dtype=torch.long)
     tree[C.CHILDREN][0, 0] = 1
     tree[C.CHILDREN][0, 1, 0] = 2
     tree[C.CHILDREN][2, 0, 0] = 0
     tree[C.OPERATOR] = torch.tensor([[5, 6, -1], [-1, -1, -1], [6, -1, -1]])
-    values = torch.rand(3, 3, 4, requires_grad=True)
+    tree[C.OPERATOR] = torch.nn.functional.pad(tree[C.OPERATOR], (0, seats - 3), value=-1)
+    values = torch.rand(3, seats, 4, requires_grad=True)
     def run():
         out, mask = evaluate(language, tree, leaves=values)
         return out, mask, torch.autograd.grad(out.sum(), values)[0]
@@ -84,7 +87,7 @@ def test_census_reports_in_brick_scalar_and_duplicate_packet():
 
 
 def test_close_never_reopens_a_completed_field():
-    from ThoughtClosing import close
+    from ThoughtStream import resolve_fields as close
     field = SimpleNamespace(thought_completed=True)
     fields = [field]
     assert not close(SimpleNamespace(_sentence_fields={}), fields, sentence=0, ready=[0])
@@ -118,3 +121,74 @@ def test_timeline_writes_do_not_read_seats():
         census.phase = 'packet'
     census.assert_boundary()
     assert mtm.token_of(event.occurrence) == key
+
+
+def test_stream_counts_and_checks_share_the_break():
+    packet = BreakPacket()
+    completed = []
+    counts = torch.tensor([2, 0, 1])
+    with accelerator_rules(), HostReads() as census, packet.brick(3, counts.device):
+        packet.report_counts(counts, completed.extend)
+        packet.require(counts >= 0, 'negative completion', streams=True)
+        assert not completed
+        census.phase = 'packet'
+    census.assert_boundary()
+    assert completed == [2, 0, 1]
+    assert census.count('packet') == packet.reads == 1
+
+
+def test_census_rejects_reads_after_packet():
+    import pytest
+    counts = torch.ones(2)
+    with accelerator_rules(), HostReads() as census:
+        census.phase = 'after'
+        counts.tolist()
+    with pytest.raises(AssertionError, match='after'):
+        census.assert_boundary()
+
+
+def test_compact_descent_preserves_active_gradients_and_reports_overflow():
+    import pytest
+    from Salience import _lower_rows
+    values = torch.zeros(17, 3, 1, 2)
+    values[[1, 5, 12, 16]] = torch.rand(4, 3, 1, 2) + 1
+    values.requires_grad_()
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census, packet.brick(3, values.device):
+        compact, ids = _lower_rows(values, 15, 4)
+        gradient, = torch.autograd.grad(compact.sum(), values)
+        census.phase = 'packet'
+    census.assert_boundary()
+    assert len(ids.unique()) == len(ids) == 4 and ids.max() < 15
+    expected = values.detach().clone()
+    expected[15:] = 0
+    assert torch.equal(torch.zeros_like(values).index_copy(0, ids, compact), expected)
+    assert torch.equal(gradient, (expected > 0).to(values))
+    with pytest.raises(OverflowError, match='FieldPi'):
+        with packet.brick(3, values.device):
+            _lower_rows(values, 15, 2)
+            assert not packet.sound().any()
+
+
+def test_compact_field_pi_matches_exact_sparse_read_and_backward():
+    from Salience import _lower_rows
+    from test_open_attend import _read_kind
+    owner, (x, y, _), field = _read_kind()
+    store = owner._concept_allocator.layer(0)
+    lo = store.order_start(1)
+    values = torch.zeros_like(field).expand(-1, 2, -1, -1).clone()
+    values[x, 0] = .5
+    values[y, 1] = .25
+    values.requires_grad_()
+
+    def project(compact, ids):
+        out, _ = owner._field_pi_columns(
+            store, compact, ids[:, None].expand(-1, 2), None, target_order=1)
+        return out, torch.autograd.grad(out.sum(), values)[0]
+
+    active = (values[:lo].detach().amax((1, 2, 3)) > 0).nonzero().flatten()
+    expected = project(values.index_select(0, active), active)
+    with accelerator_rules():
+        actual = project(*_lower_rows(values, lo, 4))
+    for got, want in zip(actual, expected, strict=True):
+        torch.testing.assert_close(got, want, rtol=0, atol=0)

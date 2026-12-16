@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+import ThoughtStream
 
 from Layers import WhatInteractionMemory
 from Memory import LTM0
@@ -118,7 +119,7 @@ def test_completed_ask_program_offers_the_same_controller_without_inventing_hole
     from test_thought_model_fixture import force_requested_thought
     force_requested_thought(model)
     with model._query_boundary_scope((0,)):
-        results = model._run_selected_sentence_thoughts((sentence_state(language, entry, registry),), work_budget=128)
+        results = ThoughtStream.resolve_fields(model, (sentence_state(language, entry, registry),), work_budget=128)
     assert len(results) == 1
     result = results[0][1]
     assert result.result.result_kind == "concept"

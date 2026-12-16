@@ -25,7 +25,7 @@ GATHERED = 32
 REQUESTS = 64
 # Derived from a store's own columns: never carried to the other store.
 _DERIVED = {'_name_cache', '_names_issued_cache', '_referent_cache', '_count_cache',
-            '_trust_host_cache', '_activity_host_cache', '_slot_band_flags', '_next_row_name',
+            '_slot_band_flags', '_next_row_name',
             '_episode_present_cache', '_empty_episode_version', '_part_row_band_cache',
             '_query_content', '_observation_revision', '_coordinate_counts', '_coordinate_joint',
             '_tree_holders', '_requests', '_source_event_map', '_source_event_of_row'}

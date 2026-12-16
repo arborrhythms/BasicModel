@@ -582,6 +582,9 @@ def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=Non
 
     D = keys.shape[-1]
     # Copy whole keys by address: a gather would index every coordinate.
+    # Flattening an expanded bank copies every key once per stream.
+    if keys.stride(0) == 0:
+        keys = keys[:1]
     rows = near if keys.shape[0] == 1 else near + torch.arange(len(near), device=near.device)[:, None, None] * K
     chosen = keys.flatten(0, 1).index_select(0, rows.flatten()).reshape(*near.shape, D)
     direct = (values[..., None, :] - chosen).square().sum(-1).sqrt()
@@ -596,7 +599,7 @@ def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=Non
         named = identities != -1
         if B_v * V_n * K <= _MATCH_CDIST_MAX_ELEMS or K <= 256:
             equal = (identities[..., None] == ids[:, None, :]) & (ids[:, None, :] != -1)
-            named_index = equal.long().argmax(-1)
+            named_index = equal.int().argmax(-1)
             named_matched = equal.any(-1)
         else:
             chunk_k = max(256, _MATCH_CDIST_MAX_ELEMS // max(1, B_v * V_n))
@@ -608,7 +611,7 @@ def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=Non
                 eq_c = (identities[..., None] == ids_c) & (ids_c != -1)
                 has_c = eq_c.any(-1)
                 take_c = has_c & ~named_matched
-                named_index = torch.where(take_c, eq_c.long().argmax(-1) + start, named_index)
+                named_index = torch.where(take_c, eq_c.int().argmax(-1) + start, named_index)
                 named_matched = named_matched | has_c
         index = torch.where(named, named_index, index)
         matched = torch.where(named, named_matched, matched)

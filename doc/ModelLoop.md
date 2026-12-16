@@ -83,10 +83,10 @@ remember “the box” while still reading “the box was empty”. Closing the
 sentence has no bearing on eligibility. The operator loop continues after
 `remember`, with the same round budget for reading, thinking and acting.
 
-**Implementation gap.** [ThoughtClosing](../bin/ThoughtClosing.py) and
-[`_run_selected_sentence_thoughts`](../bin/Models.py) still have paths that
-dispatch bounded thought on completed fields. Moving those choices into
-focused attention must also prevent a second execution at close.
+The [serial episode adapter](../bin/ThoughtStream.py) handles outstanding
+requests for sentence paths and explicit answers. A field marked
+`thought_completed` cannot open another episode. Focused attention still
+needs to own the remaining serial choices for unconcluded fields.
 
 ## Registered rounds
 

@@ -81,9 +81,6 @@ class ThoughtSnapshot:
         for owner, values, names in self.saved:
             if '_live_chunk_truth' in values:
                 values['_live_chunk_truth'] = values['_live_chunk_truth'].clone()
-            if '_thought_contents' in names:
-                from ThoughtChunks import _snapshot_meta_cache
-                values['_thought_meta_snap'] = _snapshot_meta_cache(owner)
 
     def restore(self, *, effects_only=False):
         if not effects_only:
@@ -112,8 +109,6 @@ class ThoughtSnapshot:
                 owner.ensure_batch(values['_active_batch'])
                 owner._live_max_depth_host = values['_live_max_depth_host']
                 owner._thought_contents = values['_thought_contents']
-                from ThoughtChunks import _restore_meta_cache
-                _restore_meta_cache(owner, owner.state, values.get('_thought_meta_snap'))
                 continue
             # A trial may introduce a knowing carrier for the first time.
             dynamic=tuple(name for name in vars(owner) if name.startswith('_concept_')) if any(name.startswith('_concept_') for name in names) else ()

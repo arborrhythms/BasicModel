@@ -6,7 +6,6 @@ are addresses beside semantic payloads, never numeric features of those payloads
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
-from functools import lru_cache
 from dataclasses import dataclass, field, replace
 from collections.abc import Mapping
 import math
@@ -137,12 +136,6 @@ def canonical_role_payload(payload, depth, layout, role_mask=None, *, concept_di
     return value, occupied
 
 
-@lru_cache(maxsize=32)
-def _role_mask_template(flags, device):
-    with torch.inference_mode(False):
-        return torch.tensor(flags, device=device, dtype=torch.bool)
-
-
 def _role_layout(payload, depth, layout, role_mask, concept_dim=None):
     """Reorder and pad the supplied roles before validating their occupied values."""
     if layout not in ("stm", "infix"):
@@ -163,36 +156,12 @@ def _role_layout(payload, depth, layout, role_mask, concept_dim=None):
         value = F.pad(value, (0, 0, 0, 3 - depth))
     if role_mask is None:
         occupied = torch.arange(3, device=value.device) < depth
-        if not torch.compiler.is_compiling():
-            occupied._role_mask_host = (depth >= 1, depth >= 2, depth >= 3)
     else:
-        if not torch.is_tensor(role_mask) and hasattr(role_mask, "__len__") and len(role_mask) == 3:
-            host_flags = tuple(bool(x) for x in role_mask)
-        elif torch.is_tensor(role_mask) and not torch.compiler.is_compiling():
-            cached_flags = getattr(role_mask, "_role_mask_host", None)
-            host_flags = cached_flags if isinstance(cached_flags, tuple) and len(cached_flags) == 3 else None
-            # Only read an uncached caller mask once. Carry flags on the
-            # owned clone so from_payload, replace and detach reuse them.
-            if host_flags is None and role_mask.device.type == "cpu" and role_mask.shape == (3,):
-                host_flags = tuple(bool(x) for x in role_mask.tolist())
-        else:
-            host_flags = None
-        if torch.is_tensor(role_mask):
-            occupied = role_mask.to(device=value.device, dtype=torch.bool).clone()
-        elif host_flags is not None and not torch.compiler.is_compiling():
-            occupied = _role_mask_template(host_flags, value.device).clone()
-        else:
-            occupied = torch.as_tensor(role_mask, device=value.device, dtype=torch.bool).clone()
-        if host_flags is not None and not torch.compiler.is_compiling():
-            occupied._role_mask_host = host_flags
+        occupied = torch.as_tensor(role_mask, device=value.device, dtype=torch.bool).clone()
         if occupied.shape != (3,):
             raise ValueError("canonical role mask must have shape [3]")
         if depth < 3:
-            if host_flags is not None:
-                if any(host_flags[depth:]):
-                    raise ValueError("occupied role has no supplied payload")
-            else:
-                require_sentence_tensor(~occupied[depth:].any(), "occupied role has no supplied payload")
+            require_sentence_tensor(~occupied[depth:].any(), "occupied role has no supplied payload")
     return value, occupied
 
 
@@ -293,17 +262,10 @@ class ConceptualMeaning:
     def __post_init__(self):
         if not torch.is_tensor(self.roles) or self.roles.ndim != 2 or self.roles.shape[0] != 3:
             raise ValueError("canonical meaning roles must have shape [3, concept_dim]")
-        # _role_layout already owns the canonical mask and its host
-        # flags. Re-reading the input here doubles every thought transfer.
         roles, mask = _role_layout(self.roles, 3, "infix", self.role_mask)
-        host_flags = None if torch.compiler.is_compiling() else getattr(mask, "_role_mask_host", None)
         roles = torch.where(mask[:, None], roles, torch.zeros_like(roles))
         require_sentence_tensor(torch.isfinite(roles).all(), "non-finite occupied meaning role", FloatingPointError)
-        if host_flags is not None:
-            if not any(host_flags):
-                raise ValueError("a conceptual meaning requires an occupied role")
-        else:
-            require_sentence_tensor(mask.any(), "a conceptual meaning requires an occupied role")
+        require_sentence_tensor(mask.any(), "a conceptual meaning requires an occupied role")
         if self.sentence_kind not in (None, 'idea', 'relation'):
             raise ValueError('sentence kind must be idea, relation or unspecified')
         refs = _owned_tuple(self.role_refs)
@@ -311,11 +273,7 @@ class ConceptualMeaning:
             raise ValueError("role references must contain three canonical entries")
         for index, ref in enumerate(refs):
             if ref is not None:
-                if host_flags is not None:
-                    if not host_flags[index]:
-                        raise ValueError("an absent role cannot carry a semantic reference")
-                else:
-                    require_sentence_tensor(mask[index], "an absent role cannot carry a semantic reference")
+                require_sentence_tensor(mask[index], "an absent role cannot carry a semantic reference")
         object.__setattr__(self, "roles", roles)
         object.__setattr__(self, "role_mask", mask)
         object.__setattr__(self, "polarity", bool(self.polarity))
@@ -327,22 +285,11 @@ class ConceptualMeaning:
                or child.roles.shape[-1] != roles.shape[-1] for child in children):
             raise ValueError("constituents must be complete meanings of the same width")
         object.__setattr__(self, "constituents", children)
-        object.__setattr__(self, "_role_mask_host", host_flags)
         object.__setattr__(self, "_open_slots_default", None)
 
     def role_mask_flags(self) -> tuple[bool, bool, bool]:
-        """Cached host boolean occupancy flags for the three canonical roles."""
-        flags = self.__dict__.get("_role_mask_host")
-        if flags is None:
-            cached = getattr(self.role_mask, "_role_mask_host", None)
-            if isinstance(cached, tuple) and len(cached) == 3:
-                flags = cached
-            else:
-                flags = tuple(bool(x) for x in self.role_mask.tolist())
-                if not torch.compiler.is_compiling():
-                    self.role_mask._role_mask_host = flags
-            object.__setattr__(self, "_role_mask_host", flags)
-        return flags
+        """Inspect occupancy only for serial grammar consumers."""
+        return tuple(self.role_mask.tolist())
 
     def annotated(self, *, bindings=None, extension=..., _evidence_pair_t=..., _source_evidence_t=...):
         """Attach closing metadata to the same, already formed numerical operands."""
@@ -350,8 +297,6 @@ class ConceptualMeaning:
             result = copy(self)
         else:
             result = replace(self)
-            if "_role_mask_host" in self.__dict__:
-                object.__setattr__(result, "_role_mask_host", self.__dict__["_role_mask_host"])
             if "_open_slots_default" in self.__dict__:
                 object.__setattr__(result, "_open_slots_default", self.__dict__["_open_slots_default"])
         if bindings is not None:
@@ -371,18 +316,12 @@ class ConceptualMeaning:
         """Give a published reader independent storage for the established operands."""
         if _owned_metadata.get() is None:
             result = replace(self)
-            if "_role_mask_host" in self.__dict__:
-                object.__setattr__(result, "_role_mask_host", self.__dict__["_role_mask_host"])
             if "_open_slots_default" in self.__dict__:
                 object.__setattr__(result, "_open_slots_default", self.__dict__["_open_slots_default"])
             return result
         result = copy(self)
         object.__setattr__(result, 'roles', self.roles.clone())
         cloned_mask = self.role_mask.clone()
-        host_flags = self.__dict__.get("_role_mask_host")
-        if host_flags is not None and not torch.compiler.is_compiling():
-            cloned_mask._role_mask_host = host_flags
-            object.__setattr__(result, '_role_mask_host', host_flags)
         object.__setattr__(result, 'role_mask', cloned_mask)
         return result
 
@@ -390,8 +329,6 @@ class ConceptualMeaning:
     def from_payload(cls, payload, *, depth, layout, role_mask=None, **metadata):
         roles, occupied = _role_layout(payload, depth, layout, role_mask)
         result = cls(roles, occupied, **metadata)
-        if role_mask is None:
-            object.__setattr__(result, "_role_mask_host", tuple(i < int(depth) for i in range(3)))
         return result
 
     @classmethod
@@ -405,8 +342,6 @@ class ConceptualMeaning:
             if not metadata:
                 return value
             out = replace(value, **metadata)
-            if '_role_mask_host' in value.__dict__ and 'role_mask' not in metadata:
-                object.__setattr__(out, '_role_mask_host', value.__dict__['_role_mask_host'])
             return out
         payload = value if torch.is_tensor(value) else torch.as_tensor(value, dtype=torch.float32)
         if payload.ndim == 1:
@@ -436,9 +371,6 @@ class ConceptualMeaning:
             _evidence_pair_t=None if ev_t is None else ev_t.detach(),
             _source_evidence_t=None if src_t is None else src_t.detach(),
         )
-        host_flags = self.__dict__.get("_role_mask_host")
-        if host_flags is not None:
-            object.__setattr__(out, "_role_mask_host", host_flags)
         return out
 
 

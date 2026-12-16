@@ -36,8 +36,6 @@ def written(store, row, surprise=-1.):
         raise ValueError('write surprise must be unknown or in [0, 1]')
     val = store.activity_config.default if surprise < 0 else surprise
     store.activity[row] = val
-    if hasattr(store, '_record_host_scalar'):
-        store._record_host_scalar('activity', '_activity_host_cache', row, val)
 
 
 @torch.no_grad()
