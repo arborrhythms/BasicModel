@@ -4936,3 +4936,72 @@ Integrated `origin/codex/item10-integrate-sensory-field` (`ff13ac17bc`) into `ma
   * `BASICMODEL_DEVICE=mps MODEL_COMPILE=none MODEL_AMP=off` `test/test_item10_sensory_surface.py`: **6 passed in 29.76 s** (`gate=True` Order-0 look vs `gate=False` *apoha* imagine, model-owned `sensory_readout(sid)`, lane-local `blink` preserving pending receipts). (`test/test_sensory_field.py` had 9 CPU-hardcoded fixture failures on `SensoryField.empty(..., 'cpu')` against default MPS tensors, while all 14 `Surface` cases passed.)
   * `SensoryField` & `Surface` `fullgraph=True` `bf16` Inductor parity (`Surface.open`, `observe` with `int32` scatter / coincident pages / `amax`, `imagine`, `read` at constant `pi=0.1` and `pi=1.0`, lane-local `blink`, and `integrate` gradients vs CPU fp32 reference): passed `MPS_STAGE12_SURFACE_INDUCTOR_BF16_OK` within `1e-4` (noting that passing a varying `pi` across recompiles on one compiled callable promotes `SymFloat + fp32` to `float64` on MPS; fixed `sensory_permeability` per model avoids this).
 * `B=4` / `B=8` steady throughput sweeps are deferred until the host-boundary & Stage 3 architecture lands.
+
+## Registered rounds and documentation review (2026-12-15)
+
+Stage 3 from `5ce6140acc` on the landed Stages 1–2 (`a06e9d410b`).
+Both switches default off. Three-way execution selects before the other
+reads. With `laggedRounds=true` as well, issue overlaps the previous
+command logically. The Python reference executes the reads sequentially
+before commit. No accelerator speedup follows from their independence alone.
+
+**Review of the seven documents.**
+
+| Document | Reconciled behavior and remaining limits |
+| --- | --- |
+| [Architecture](Architecture.md#overview) | Environment outside Model, five Spaces, symbol and language services, three memories and the model-owned field. The diagram describes ownership while memory storage is still distributed. |
+| [Attention](Attention.md#execution-schedules) | Four network responsibilities, prior working memory, timing diagram, configuration and the three-way fallback. |
+| [Model loop](ModelLoop.md#registered-rounds) | Issuing and consuming commands, reserving a receipt and imagining at the old focus. Discovering a handle from imagined edges is proposed. |
+| [Philosophy](Philosophy.md#rehearsing-a-possible-action) | Turning a cup as a hypothetical action, independent confirmation and the limits of rehearsal. |
+| [Expectation retention](ExpectationRetention.md#which-expectation-is-being-tested) | All six local mechanisms remain. Their [earlier interventions](#stage-4-audit-only) do not establish replacement parity. |
+| [Personalities](Personalities.md#shankar-and-the-golden-rule) | Proposed comparison of replay direction and perspective exchange. |
+| [Buddhism](Buddhism.md#agency-and-dependent-coorigination) | Distinguishes possible reciprocal agency from the original witnessed roles. No claim of learned dreaming. |
+
+**Antigravity handoff.** Use the [paired Metal procedure](#synchronous-conceptual-selection-and-projection-on-demand-2026-12-15)
+with `BASICMODEL_DEVICE=mps MODEL_COMPILE=inductor MODEL_AMP=bf16 BASIC_AUTOLOAD=0`.
+At B=4 and B=8 generate separate copies of `data/BasicModel_dev4096.xml`
+with the following architecture settings. Enable `sensoryField` for each
+and repeat with it off. Hold model weights, input and draws fixed per comparison.
+
+| Mode | pipelinedRounds | laggedRounds |
+| --- | --- | --- |
+| Serial | false | false |
+| Three-way fallback | true | false |
+| Registered | true | true |
+
+Run `bin/bench_sentence_speed.py` with `--echo-menu --fixed-schedule --project-on-demand --warmup-bricks 1`.
+Use `--mode rounds --measure-bricks 1` for attribution and separately trace
+`--mode steady --measure-bricks 4`. Check post-warmup graphs, kernel overlap,
+dispatch stalls, peak memory, ticks, simultaneous looks and strokes, empty
+enqueue penalties and sentences/s. Check bf16 reconstruction and gradients,
+int32 scatter, lane rollover, blink and old-focus image writes. Require a
+measured gain before choosing registered execution over three-way.
+
+### CPU integration results
+
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`,
+one thread per worker, at most two workers, 8 GiB RSS and 30 minutes each.
+Compiler tests set their own backends. No fixed training draw or relaxed comparison.
+
+| Final targeted run | Passed | Seconds | Peak worker KiB |
+| --- | ---: | ---: | ---: |
+| Stage 3 and sentence bricks | 33 | 110.14 | 4,129,520 |
+| Conceptual selection, sensory surface, sensory field, age-1.00 echo forms | 52 | 49.43 | 2,599,360 |
+| Sentence fullgraph regions | 3 | 208.31 | 2,839,104 |
+
+[Stage 3](../test/test_item10_stage3.py) compares read results and gradients
+over six three-way and 24 four-way orders. A separate forced schedule compares
+serial and three-way execution. All 24 registered restart orders match the
+registered serial reference for canvas, delayed state, receipts, policy history,
+clause credit, failures, reconstruction and parameter gradients at zero tolerance.
+The CPU eager restart reconstructs the graph from the same pre-sentence state.
+An initial test rebuilding all readers hit the RSS guard. The final test restores
+one independent reader between orders. [Sentence bricks](../test/test_item10_sentence_bricks.py)
+check the prior push mask, decoder storage isolation, refill, early completion
+and rollover. [Selection](../test/test_item10_conceptual_selection.py) checks
+withheld evidence. These are controlled schedules and local regressions.
+They do not certify voluntary echo accuracy, concurrent accelerator kernels
+or the complete training suite. The existing scalar conversion warning in
+the echo forms suite remains.
+
+Documentation review completed. `test/test_doc_links.py` passed 128/128 in 23.00 s (492,752 KiB peak). Total across the eight requested suites was 216 passed with no skips or expected failures.

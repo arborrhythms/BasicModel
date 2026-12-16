@@ -23,7 +23,7 @@ rule across representation, prediction, thinking and output are in
 > **Terminology.** One noun per space: a **percept** is a perceptual thing
 > (PartSpace/WholeSpace, a code within 0 to 1, read for alone; *part* and *whole*
 > are its two subtypes, and a basic percept is a row of the first Pi over its
-> parts and wholes); a **concept** is one signed value a Sigma gives in
+> parts and wholes); a **concept** carries for and against evidence from a Sigma in
 > ConceptualSpace; a **symbol** is a row of a Pi above order zero over
 > concepts, split from its concept and with no dimensions
 > ([Sigma and Pi Layers](#sigma-and-pi-layers)).
@@ -120,7 +120,7 @@ a sentence is the idea under construction — and each word is a
   against which its Figure has meaning, the profile against its base
   (Langacker 1987) and Figure against Ground in language (Talmy 2000). There is a budget for percepts and
   none for conceptual space, though thoughts do shape it. Bracket candidates, restrictors and
-  the identity binding are candidates in the one operation softmax.
+  the identity binding are candidates in the default operation softmax.
   Neither is obliged to narrow: the open read excludes nothing of
   the input, and the symbol `everything` excludes nothing of the domain.
 
@@ -676,25 +676,47 @@ error backward through its layers as the training does.
 
 ## Overview
 
-BasicModel is a bidirectional neural architecture organized as a pipeline of five
-**spaces** plus a symbol host (`SymbolSpace`), each implementing a distinct
-representational transformation:
+The five Spaces describe representations. The four networks describe work
+during a round. The following diagram shows logical ownership and data flow.
+Environment supplies presentations and receives answers outside the Model.
 
-```
-Forward:  InputSpace -> {PartSpace, WholeSpace} -> ConceptualSpace -> SymbolSpace -> OutputSpace
-Reverse:  OutputSpace -> SymbolSpace -> ConceptualSpace -> {PartSpace, WholeSpace} -> InputSpace
+```text
+Environment      input ↓                                           ↑ answer
+┌─ Model ──────────────────────────────────────────────────────────────────────────────────────┐
+│ Sensation   InputSpace (LookNetwork)                     OutputSpace (MotorNetwork)   Action │
+│                       ↕                                           ↑                          │
+│             PartSpace and WholeSpace                              │                          │
+│                       ↕                                           │                          │
+│             SensoryField (observed and imagined)                  │                          │
+│                       ↕                                           │                          │
+│ Cognition   ConceptualSpace ↔ SymbolSpace ↔ LanguageSpace ────────┘                          │
+│                       ↕                                                                      │
+│ Attention   AttentionNetwork and operator loop ↔ STM, MTM, LTM                               │
+└──────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-There is no per-stage feedback loop between the spaces:
+SymbolSpace hosts symbols and LanguageSpace operates on their structure.
+STM, MTM and LTM serve the entire Model. The diagram groups functions,
+while Python registers the look and motor networks on the model. Storage
+for memory is still distributed across the model and its spaces.
+The optional [sensory field](../bin/SensoryField.py) belongs to the Model
+between percepts and concepts. The sentence loop carries its writes and
+`model.sensory_readout()` exposes the completed pass. With it disabled,
+percepts still reach concepts along the original path.
+
+A concept can imply a part that Attention chooses to examine or bind.
+Only an operation needing perceptual detail has to render it. See the
+[choice and execution schedules](Attention.md#execution-schedules) and
+[worked trace](ModelLoop.md#registered-rounds).
 
 - **Perception shares one attention.** The open run reads the whole
   sentence, and each later look is an activity over its percept bank; the
-  looks share `attentionBudget`, and theconstructed binding layers carry their result forward.
+  looks share `attentionBudget`, and the constructed binding layers carry their result forward.
 - **The symbolic loop is grammar over STM**: pairwise grammar operations
   dispatched by the signal router (`LanguageLayer`). `Lift` and `Lower` share
   the GrammarLayer dispatch surface with `Intersection`, `Union`, etc.
 
-The forward pass transforms raw input into predictions; the reverse pass
+The forward pass transforms input into a reading and an optional answer; the reverse pass
 reconstructs the original input from the symbolic representation. Both
 directions are trained together: each sentence's complete paths are compared
 on R + A (reconstruction plus answer cost), and one optimizer takes one step

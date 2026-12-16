@@ -1,6 +1,10 @@
 # The Model Loop
 
-The Basic Model is a model of mind built as a cognitive graph: percepts rise into concepts, and symbols hold the concepts. It does not work by predictive processing. It is not trained to guess what comes next; what it says is read from what it perceives and what it remembers. That allows the development of psychological personas whose minds are free of hallucination and of relative truth.
+The Basic Model reconstructs the presented situation. Percepts rise into
+concepts, and symbols hold the concepts. Local expectation losses help
+train this reading. Voluntary rehearsal can explore a possible future
+without continually predicting the next input. A model can still err,
+so the source of each observation matters.
 
 This document defines the loop the model runs on an input, the attention network that drives the loop, and the operators the loop can choose.
 
@@ -12,7 +16,7 @@ This document defines the loop the model runs on an input, the attention network
 - **Order** — The level of a concept in the graph. Order rises by one every time step, so one order up is one tick later.
 - **STM** — Short-term memory holds up to eight chunks. Each is a well-formed formula (WFF) represented as a tree. The chunk most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)).
 - **MTM, LTM** — Medium-term memory, where things are tried before they are kept, and which manages temporary nodes; long-term memory, which keeps what is remembered.
-- **Round** — One choice of one operator.
+- **Round** — One decision tick. The default chooses one operator. Pipelined schedules can select compatible operations together.
 - **Sentence** — One input in a batch. Each sentence has its own operator budget.
 - **`.state`** — The pair attention writes on a percept: how open the look was to its counting for, and to its counting against ([State](#state)).
 
@@ -21,7 +25,7 @@ Other terms are in the [Glossary](Glossary.md).
 ## The loop
 
 One open-attention round reads the input broadly. Focused attention then
-chooses one operation per round. Reading, composing, thinking and acting can
+chooses work according to the active schedule. Reading, composing, thinking and acting can
 interleave until `done` or the round limit. When the operator loop ends for a
 sentence, the model writes any staged WFF to LTM and delivers the motor output
 accumulated for that sentence.
@@ -45,12 +49,12 @@ contributes no pixel factor to the temporal product.
 
 ### Multiple Focussed Attention Rounds
 
-There are no separate explore and exploit passes. On each round one operator loop chooses one operator from one menu, reading cognition, the field and STM. From one open-attention observation it can build one complex WFF, `S₁ AND S₂ AND S₃`, reusing shared fragments and calling `remember` on the WFF attention selects ([One loop and complex WFFs](#one-loop-and-complex-wffs)).
+There are no separate explore and exploit passes. In the default schedule the loop chooses one operator from one menu, reading cognition, the field and STM. From one open-attention observation it can build one complex WFF, `S₁ AND S₂ AND S₃`, reusing shared fragments and calling `remember` on the WFF attention selects ([One loop and complex WFFs](#one-loop-and-complex-wffs)).
 
 - **Legality** — Learned. Any operator may be chosen; one whose precondition fails does nothing and is charged.
 - **Availability** — Grows with age. Reading and composing come first; `enqueue` and `act` open at age 1, the remaining operators on perception and cognition later.
 - **Ending** — The operator loop ends for the current sentence when attention chooses `done` or reaches the round limit. The answer is what `act` produced, and may be empty.
-- **Cost** — Each operator, that is each round, has a small cost. The cost for each sentence also accounts for illegal choices, for the length of its answer, for doing nothing at all, for the load it puts on memory, and for a WFF that does not reconstruct the open-attention conceptual field.
+- **Cost** — Each operator has a small cost. The cost for each sentence also accounts for illegal choices, for the length of its answer, for doing nothing at all, for the load it puts on memory, and for a WFF that does not reconstruct the open-attention conceptual field.
 
 #### Expected STM traversal for comprehension
 
@@ -84,9 +88,51 @@ sentence has no bearing on eligibility. The operator loop continues after
 dispatch bounded thought on completed fields. Moving those choices into
 focused attention must also prevent a second execution at close.
 
+## Registered rounds
+
+Consider reading “red cup” while beginning a spoken response. The following
+illustrates compatible operations. The tests use supplied schedules and
+simpler inputs. They do not establish learned recognition of cups.
+
+| Tick | Attention issues | Other networks execute |
+| --- | --- | --- |
+| Opening | Look at “red” | The broad reading establishes the conceptual field. |
+| 1 | Enqueue if the look delivers a unit | Sensation reads “red”. |
+| 2 | Idle on a reserved channel | Cognition consumes the receipt or retires a failed enqueue once. |
+| 3 | Look at “cup”, imagine the handle and act | No new evidence from that choice is available yet. |
+| 4 | Select compatible work from the old snapshot | Sensation reads “cup”, Cognition paints at the prior focus and Action uses the earlier reading and cursor. |
+
+A second way to use a full buffer is to issue `enqueue` and `look`
+together. Cognition takes the old unit while Sensation refills the slot.
+The command carries the lane, sentence and issuing tick. A stale command
+cannot write into a new sentence. Credit belongs to the issuing decision.
+`blink` clears the selected sensory records and focus while leaving the
+pending word, STM and motor canvas intact.
+
+With the optional field, call `model.sensory_readout()` after the pass.
+Compare observed and imagined lanes at examined addresses before reading
+the blend. For example, an imagined handle might expose two curved edges
+below a named concept. **Proposed discovery experiment.** Let `cognize()`
+examine these edges together for a previously unnamed opening large enough
+for a finger. That inference can motivate a new look. The imagined edges
+alone cannot establish that this cup has an intact handle.
+
+[Stage 3 tests](../test/test_item10_stage3.py) cover read permutations,
+credit boundaries and CPU eager restart. A registered restart rebuilds
+the graph from the same pre-sentence weights, optimizer, input and random
+state, verifying the carry at the saved tick. Ordinary training checkpoints
+remain at brick breaks. [Lane tests](../test/test_item10_sentence_bricks.py)
+exercise early stop and reuse. [Surface tests](../test/test_item10_sensory_surface.py)
+check that imagination supplies neither a receipt nor a memory admission.
+
 ## Attention
 
-Three networks run in a round. **Attention** chooses the round's operator. **`look`** forms the request when the operator is `look` or a fragment. **`act`** forms the stroke when the operator is `act`. Each has its own layers, and no hidden vector passes between them; they read one shared encoding of the round, computed once. The full specification is in [Attention](Attention.md); the lists below summarize it.
+Cognition maintains concepts and operates on STM. Attention chooses work,
+Sensation forms a request and Action forms a stroke. In three-way execution
+Cognition, Sensation and Action read the committed snapshot after selection. In four-way execution Attention
+issues the next commands while the other networks read the registered
+commands and previously committed Attention memory. See
+[execution schedules](Attention.md#execution-schedules).
 
 ### The shared encoding
 
@@ -100,8 +146,8 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
 ### Attention
 
 - **Reads** — The cognitive state and the STM state, and nothing else.
-- **Operator scores**, to the chooser — One score per operator on the menu, from its hidden state and each operator's read of the pending structure in STM. The chooser applies legality and takes one.
-- **Its own percepts** — Written each round from its hidden state onto the last rows of proprioception. `look` and `act` read them in the same round, and Attention reads them in the next.
+- **Operator scores**, to the chooser — One score per operator on the menu, from its hidden state and each operator's read of the pending structure in STM. The default chooser takes one. Staged choice applies legality and reservations per head.
+- **Its own percepts** — Written each round from its hidden state onto the last rows of proprioception. Synchronous `look` and `act` use this write immediately. Registered consumers read the previous write.
 
 ### `look` and `act`
 
@@ -168,6 +214,7 @@ Three operators, `act`, `remember` and `done`, compute nothing new and exist for
 | Operator | Definition |
 | --- | --- |
 | `look` | Fill the sensory cortex from the input: one look at one place. Alternatively, highlight the root in STM that the model is working on. `look` pumps cognition one step and advances `.when`; this is the tick. |
+| `blink` | Clear selected sensory lanes when the model has a paintable field. |
 | `analyse` | Tell the percepts when to divide wholes. Not yet a loop operator in the code. |
 | `synthesize` | Tell the percepts when to combine parts. Not yet a loop operator in the code. |
 
@@ -357,7 +404,7 @@ A loop operator takes no operands. It acts on the sentences in the batch for whi
 | `remember` | The selected WFF | A closed, unrecorded root and an unused sentence slot | Staged WFF and STM remembered flag |
 | `conceptualize` | The buffer | Percepts in the buffer | Activation |
 | `visualize` | The field, or the root | Nothing | STM, activation |
-| `imagine` | The field | Nothing | STM, activation |
+| `imagine` | Active concepts | Nothing | Imagined record when the surface is enabled |
 | `parts`, `wholes`, `cognize`, `extend`, `intend` | The field | Nothing | Activation |
 | `intersection`, `union` | The field and the root | Nothing | Activation |
 | `noun`, `verb` | The field | Nothing | Activation |
