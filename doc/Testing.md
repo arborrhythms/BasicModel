@@ -5718,3 +5718,101 @@ unwindowed `narrow()`, and zero in-loop `SentenceAttends.py` /
 - `B=4` (`mps_inductor_stage3_b4`, `exit=0`, `conflicts=0`): Warmup brick 0 `513.800s` (`0.008 sent/s`, `graphs=16`, `compile=220.38s`, `loss=0.6585`, `alloc=919 MiB`, `driver=7,347 MiB`); steady brick 1 `296.164s` (`0.014 sent/s`, `graphs=0`, `compile=0.00s`, `loss=0.3816`, `driver=7,403 MiB`); steady brick 2 `237.601s` (`0.017 sent/s`, `graphs=0`, `compile=0.00s`, `loss=0.3746`, `alloc=911 MiB`, `driver=7,403 MiB`). Post-warmup graph recompiles are `0`, though steady Inductor runs `~6.5–8×` slower than eager `bf16` (`0.130 sent/s`) while AOT backward triggers `.item()` → `MPSStream::commitAndWait()` syncs.
 - `B=8` (`mps_inductor_stage3_b8`, `exit=1`): Hit MPS OOM (`10.46 / 10.66 GiB` limit) during warmup inside `GradientProjection.backward` → `CompiledFunction._bwd_fn` (`true_graph_6`) trying to allocate a `264.00 MiB` `(8105, 8, 1, 1, 1040)` `float32` tensor.
 - `test/test_doc_links.py`: re-run after documentation edit.
+
+## Brick host boundary and memory, 2026-12-16
+
+**The whole-brick zero-read test still fails.** The local rollover test covers
+stream planning in Attention, compose and rollover up to root execution.
+The whole-brick probe also includes opening the percept bank, reference and
+memory work, root execution and outstanding thought episodes.
+
+Compared the same `math_chain` workload on `e91a1a6828` and
+`codex/brick-host-retirement`. Each run used the dev4096 XML, one warmup
+brick and one measured brick. The seed below is a benchmark argument.
+The CPU runs used `MODEL_COMPILE=none MODEL_AMP=off OMP_NUM_THREADS=1
+MKL_NUM_THREADS=1`. MPS used eager bf16 with the original 10.66 GiB limit.
+Concurrent jobs and memory pressure varied between runs. These individual
+samples establish feasibility and give no reliable estimate of a speedup.
+
+| Steady S=1, uninstrumented | Main sent/s | Branch sent/s |
+| --- | ---: | ---: |
+| CPU B=8 | 0.398 | 0.425 |
+| MPS B=4 | OOM at 10.62 GiB | 0.046 |
+| MPS B=8 | OOM at 10.65 GiB | 0.074 |
+
+CPU B=8 measured input reconstruction was 0.5167574882507324 on both.
+The earlier CPU sample with concurrent probes was 0.371 sent/s. On MPS,
+checkpointing tree replay let B=4 finish. With 512 lower rows, B=8 finished
+warmup but ran out of memory in `Expectation.match_symbols` while requesting
+another 33 MiB. Tiling the direct distances and limiting the 1040-wide
+chart to 256 rows let both bricks finish. Dense narrow models have a larger
+cap. The overflow test verifies that an overfull chart invalidates the brick.
+These runs do not establish Inductor or S=4/S=8 peak memory.
+
+```sh
+BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python test/probe_brick_host_boundary.py --model data/BasicModel_dev4096.xml --data math_chain --batch-size 8 --warmup-bricks 1 --measure-bricks 1 --seed 1
+```
+
+Set the environment above for the eager measurements. For S=2 add
+`--sentences-per-brick 2` and set the batch size to 4 or 8. Main also needs
+`--mode steady --output <receipt.json>`. The branch supplies defaults for
+these options. Throughput uses `bin/bench_sentence_speed.py` with the same
+arguments, including explicit mode and output. No probe used `--cpu-shortcuts`.
+
+The triplets below count reads before, at and after the packet within
+`BreakPacket.brick`. The training scope ends before the optimizer step.
+Step correction and subsequent reporting outside that scope are excluded.
+The assertion checks all three counts, including the post-packet zero.
+
+| CPU fp32 probe | Main | Branch |
+| --- | --- | --- |
+| S=1 B=8 | stopped above 8 GiB | 681 / 1 / 0 |
+| S=2 B=4 | unmeasured | 588 / 1 / 0 |
+| S=2 B=8 | unmeasured | 102 / 1 / 0 |
+
+Main reached 8,494,384 KiB RSS during the measured fp32 brick. I stopped
+it in `Symbols._pool_field` and ended the separate bf16 baseline after
+40 minutes without a measured result. The default compile attempt was
+interrupted during compilation. No CPU-shortcut count substitutes for
+these missing measurements. The branch counts are development samples
+taken before the final zero-budget admission and cold ledger restore fixes.
+B=8 S=2 started before the last serial adapter cleanup and did not enter
+the same thought paths as B=4. The measured S=2 bricks completed five
+and nine sentences respectively. The counts are workload dependent.
+
+S=1 had 126 reads in open-slot discovery and 90 in signature validation.
+S=2 B=4 went from 935 / 1 / 0 during development to 588 / 1 / 0.
+Window construction no longer reads the device, and the last
+`SentenceAttends` read selects automatic root execution after the loop.
+Occurrence capacity now shares the existing opening lookup transfer.
+
+The serial adapter still has to assemble grammar requests and resolve the
+selected action for each unfinished field. The chooser shares the masked STM
+node scorer with Attention. It has not moved all operations into the focused
+rounds. Other reads include ledger key decoding, reference access, root
+execution and percept staging. The ledger reuses its working request slab.
+Archived payloads stay alive until ledger reset so a retained handle or a
+checkpoint can still resolve them. Long-run archive growth remains open.
+
+**Regression checks.** All 30 sentence-brick tests passed with stricter
+coverage of window setup and rollover. A focused CPU run of
+`test_brick_host_boundary`, `test_item10_host_reads`, `test_device_brick`,
+`test_reference_close`, `test_reference_ledger_tables`, `test_break_packet`,
+`test_candidate_table`, `test_generate_occupation_bucket` and
+`test_unified_thought_controller` passed 102 cases. The four existing
+`mtm_reidentification` cases lack the phase artifact. Direct calls to the
+four assertions failed on main and here. No marker was added. A separate
+full-graph `aot_eager` check verified compact row selection, backward and
+shared-bank matching at B=4 and B=8.
+
+The unified controller and retirement tests now use the grammar request
+and serial episode entry points. A combined run including `test_retire_mode`
+caught two missing zero-budget cutoff histories. Restoring the distinction
+between admission and execution fixed both. The targeted rerun of the
+opening and chain cases with the unified controller and device-brick files
+passed 30 cases. In separate comparisons `test_normal_thought_controller`
+and `test_math_chain_repair` had the same 10 failures and 21 passes on
+both revisions. Eight involve missing `answers_intensity` on the test
+model, one repeats `exist`, and one concerns occurrence provenance.
+
+All 130 documentation link checks passed with the WikiOracle parent docs available.
