@@ -30,33 +30,8 @@ def evidence_pair(meaning):
     return tuple(bindings(meaning).get('_evidence_pair', (0., 0.)))
 
 
-def open_slots(meaning, *, declared=None, selected=None):
-    """An omitted relational operand is open even without an annotation.
-
-    A fused idea has one role. A relational row has three roles, including
-    the ones still to be filled; its occupancy is part of the contract.
-    An annotation cannot preserve an already filled reference.
-    """
-    from Meaning import ConceptualMeaning
-
-    is_meaning = isinstance(meaning, ConceptualMeaning)
-    if declared is None and selected is None and is_meaning:
-        cached = meaning.__dict__.get('_open_slots_default')
-        if cached is not None:
-            return cached
-
+def _declared_slots(data, named, declared=None):
     result = []
-    if selected is None:
-        named = tuple(ref is not None for ref in meaning.role_refs)
-        any_named = any(meaning.role_refs)
-    else:
-        # A not-yet-written clause carries its chosen native references.
-        # Only their presence on occupied operands enters this read.
-        slots = tuple(ref not in (-1, 0) for ref in selected)
-        occupied = meaning.role_mask.tolist() if any(slots) else slots
-        named = tuple(present and live for present, live in zip(slots, occupied, strict=True))
-        any_named = any(named)
-    data = bindings(meaning)
     forward_roles = {role for role, _ in data.get('_forward_references', ())}
     raw_declared = data.get('_open_references', ()) if declared is None else declared
     for kind, role in raw_declared:
@@ -74,11 +49,66 @@ def open_slots(meaning, *, declared=None, selected=None):
             # raw pending site. Its refined working read clears the forward
             # marker; an address alone does not assert a successful bind.
             result.append((kind, role))
+    return result
+
+
+def resident_roles(meanings):
+    """Return occupied and open [nodes, 3] masks without inspecting device values.
+
+    A chain has explicit binding sites. For a declared relation a missing
+    name is a hole. An untyped frame needs at least two occupied roles
+    before it can imply a hole. An occupied placeholder can still be open.
+    """
+    occupied = torch.stack([m.role_mask for m in meanings])
+    rows = []
+    for m in meanings:
+        named = tuple(ref is not None for ref in m.role_refs)
+        data = bindings(m)
+        declared = _declared_slots(data, named)
+        implicit = not data.get('_chain_view')
+        rows.append((*named, *(any(role == i for _, role in declared) for i in range(3)),
+                     implicit and m.sentence_kind == 'relation',
+                     implicit and m.sentence_kind is None))
+    schema = occupied.new_tensor(rows)
+    named, explicit = schema[:, :3], schema[:, 3:6]
+    relation = schema[:, 6:7]
+    inferred = schema[:, 7:8] & (occupied.sum(-1, keepdim=True) > 1)
+    missing = ~occupied | (named.any(-1, keepdim=True) & ~named)
+    return occupied, explicit | (relation & ~named) | (inferred & missing)
+
+
+def open_slots(meaning, *, declared=None, selected=None):
+    """An omitted relational operand is open even without an annotation.
+
+    A fused idea has one role. A relational row has three roles, including
+    the ones still to be filled; its occupancy is part of the contract.
+    An annotation cannot preserve an already filled reference.
+    """
+    from Meaning import ConceptualMeaning
+
+    is_meaning = isinstance(meaning, ConceptualMeaning)
+    if declared is None and selected is None and is_meaning:
+        cached = meaning.__dict__.get('_open_slots_default')
+        if cached is not None:
+            return cached
+
+    if selected is None:
+        named = tuple(ref is not None for ref in meaning.role_refs)
+        any_named = any(meaning.role_refs)
+    else:
+        # A not-yet-written clause carries its chosen native references.
+        # Only their presence on occupied operands enters this read.
+        slots = tuple(ref not in (-1, 0) for ref in selected)
+        occupied = meaning.role_mask.tolist() if any(slots) else slots
+        named = tuple(present and live for present, live in zip(slots, occupied, strict=True))
+        any_named = any(named)
+    data = bindings(meaning)
+    result = _declared_slots(data, named, declared)
     if not data.get('_chain_view') and not all(named):
         # A named role is occupied by construction. For a declared relation
         # the unnamed sites are exactly its holes, independent of their value.
         holes = ()
-        if meaning.sentence_kind == 'relation':
+        if meaning.sentence_kind == 'relation' or (meaning.sentence_kind is None and sum(named) >= 2):
             holes = (role for role in range(3) if not named[role])
         elif meaning.sentence_kind is None:
             mask = meaning.role_mask.tolist()

@@ -65,10 +65,10 @@ def held(stm, row):
     return tuple(result)
 
 
-def recalled(stm, row):
+def recalled(stm, row, *, premises=None):
     """Recalled records are read from their live slot, never the trace copy."""
     result = []
-    for when, meaning in held(stm, row):
+    for when, meaning in (held(stm, row) if premises is None else premises):
         data = bindings(meaning)
         occurrence = data.get('_rule_row')
         if data.get('_evidence_kind') != 'retrieval' or occurrence is None:

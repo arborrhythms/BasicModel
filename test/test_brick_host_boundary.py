@@ -192,3 +192,27 @@ def test_compact_field_pi_matches_exact_sparse_read_and_backward():
         actual = project(*_lower_rows(values, lo, 4))
     for got, want in zip(actual, expected, strict=True):
         torch.testing.assert_close(got, want, rtol=0, atol=0)
+
+
+def test_resident_roles_respect_occupied_placeholders_and_named_holes():
+    from Meaning import ConceptualMeaning
+    from ThoughtReferences import resident_roles, open_slots
+    p = torch.rand(3, 8)
+    named = (('sym', 1), ('sym', 2), None)
+    slots = (
+        ConceptualMeaning(p, (True, False, False)),
+        ConceptualMeaning(p, (True, True, False), role_refs=named),
+        ConceptualMeaning(p, (True, True, True)),
+        ConceptualMeaning(p, (True, True, True), role_refs=named, sentence_kind='relation'),
+        ConceptualMeaning(p, (True, True, True), role_refs=named,
+            bindings={'_chain_view': True, '_open_references': (('referent', 0),)}),
+        ConceptualMeaning(p, (True, True, True), role_refs=named,
+            bindings={'_chain_view': True, '_open_references': (('referent', 0),),
+                      '_bound_roles': (('referent', 0),)}),
+        ConceptualMeaning(p, (True, True, True), role_refs=(*named[:2], ('sym', 3)),
+            bindings={'_forward_references': ((2, 7),), '_open_references': (('referent', 2),)}))
+    with accelerator_rules(), HostReads() as census:
+        occupied, holes = resident_roles(slots)
+    census.assert_boundary()
+    assert torch.equal(occupied, torch.stack([s.role_mask for s in slots]))
+    assert holes.tolist() == [[any(r == i for _, r in open_slots(s)) for i in range(3)] for s in slots]

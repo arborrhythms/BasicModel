@@ -2599,12 +2599,15 @@ class GrammaticalThoughtRegistry:
         execution later resolves typed references or descriptions through the
         descriptor-scoped context.
         """
-        from ThoughtReferences import open_slots
+        from ThoughtReferences import resident_roles
         slot = self._slot_for_operand(role)
-        for i, source in enumerate(sources):
-            mask_flags = source.role_mask.tolist() if occupancy is None else occupancy[i]
-            if (not mask_flags[slot] or
-                    any(open_role == slot for _, open_role in open_slots(source))):
+        if occupancy is None:
+            if not sources:
+                return None
+            occupied, holes = resident_roles(sources)
+            occupancy = (occupied & ~holes).tolist()
+        for source, available in zip(sources, occupancy, strict=True):
+            if not available[slot]:
                 # A pending site can retain a percept vector and occupancy.
                 # That placeholder is not a fixed operand of a new request.
                 continue
@@ -2713,8 +2716,9 @@ class GrammaticalThoughtRegistry:
             raise TypeError('thought candidates require complete root/active/current meanings')
         # The serial adapter inspects each resident operand once, irrespective
         # of the number of operation signatures that can consume it.
-        occupancy = torch.stack([source.role_mask for source in sources]).tolist()
-        candidate_mask = occupancy[-3]
+        from ThoughtReferences import resident_roles
+        occupied, holes = resident_roles(sources)
+        *occupancy, candidate_mask = torch.cat((occupied & ~holes, occupied[-3:-2])).tolist()
         requests = []
         seen_forms = {}
         try:
@@ -2887,10 +2891,10 @@ class GrammaticalThoughtRegistry:
         """Recover one checked operation from a canonical VP and role mask."""
         if not isinstance(meaning, ConceptualMeaning):
             raise ValueError('thought execution requires a completed meaning')
-        return self._signature(meaning, meaning.role_mask.tolist(), work=work, verify_reference=verify_reference)
+        return self._signature(meaning, None, work=work, verify_reference=verify_reference)
 
     def _signature(self, meaning, mask_flags, *, work=None, verify_reference):
-        if not mask_flags[1]:
+        if meaning.role_refs[1] is None or (mask_flags is not None and not mask_flags[1]):
             raise ValueError('thought meaning has no grammatical VP')
         reference = concept_reference(meaning.role_refs[1])
         identity = next((identity for identity in self.identities
@@ -2901,6 +2905,18 @@ class GrammaticalThoughtRegistry:
             self._reference(identity, work=work)
         semantic_id = identity[1]
         operation = self.operation_spec(semantic_id)
+        if mask_flags is None:
+            # A compulsory argument list has one legal mask. Validate the
+            # entire row on the stream. Optional forms need the actual side
+            # for serial taxonomy or implication traversal.
+            descriptor = self.descriptors[semantic_id]
+            if not descriptor.open_operands:
+                mask_flags = ('argin1' in operation.operand_roles, True, 'argin2' in operation.operand_roles)
+                expected = meaning.role_mask.new_tensor(mask_flags)
+                require_sentence_tensor((meaning.role_mask == expected).all(),
+                                        'thought meaning has invalid operand occupancy')
+            else:
+                mask_flags = meaning.role_mask.tolist()
         occupied = tuple(
             role for role in operation.operand_roles
             if mask_flags[self._slot_for_operand(role)])

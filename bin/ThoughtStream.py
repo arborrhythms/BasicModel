@@ -122,9 +122,12 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
         descriptions=descriptions, result_meanings=meanings))
     if 'act' in registry.executable_operation_ids:
         available = (*operands, *meanings, current)
-        counts = torch.stack([operand.role_mask.sum() for operand in available]).tolist()
-        for operand, count in zip(available, counts, strict=True):
-            if count in (1, 3) and not has_open_slots(operand):
+        from ThoughtReferences import resident_roles
+        occupied, holes = resident_roles(available)
+        count = occupied.sum(-1)
+        eligible = ((count == 1) | (count == 3)) & ~holes.any(-1)
+        for operand, offer in zip(available, eligible.tolist(), strict=True):
+            if offer:
                 requests.append(GrammarRequest(registry.operation_spec('act'),
                     registry.form('act', operand)))
     if 'infer' in registry.executable_operation_ids:
@@ -174,7 +177,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
     kind = relation(registry, root)
     patterns = [current]
     from ThoughtChunks import recalled
-    frames = () if stm is None or not hasattr(stm, 'state') else recalled(stm, getattr(registry, '_thought_row', 0))
+    frames = () if stm is None or not hasattr(stm, 'state') else recalled(stm, getattr(registry, '_thought_row', 0), premises=premises)
     excluded = tuple(frame['occurrence'] for frame in frames)
     if kind is None:
         data = bindings(current)
