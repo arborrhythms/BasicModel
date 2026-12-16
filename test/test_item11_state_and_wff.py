@@ -782,10 +782,10 @@ def _make_open_state_three_row_sigma():
     return sigma
 
 
-def test_open_state_attention_full_request_and_min_filter():
+def test_open_state_attention_full_request_and_gain_filter():
     """The request of 1 on everything on a square Sigma, the filter
-    ``min(s, x)``, and one-sided evidence against."""
-    from BasicPercepts import lesser
+    ``s * x``, and one-sided evidence against."""
+    from BasicPercepts import attended_presence
 
     sigma, _ = _square_sigma()
     rows, concepts = [0, 1, 2], [0, 1, 2]
@@ -795,7 +795,7 @@ def test_open_state_attention_full_request_and_min_filter():
                                atol=1e-5, rtol=1e-5)
     x_all = torch.ones(3, 1, 1, 1)
     # Open both ways, a row's presence reaches every pile as with no filter.
-    piles_full = sigma._sums(lesser(torch.ones(3, 1, 1, 2), x_all), rows, concepts, False,
+    piles_full = sigma._sums(attended_presence(torch.ones(3, 1, 1, 2), x_all), rows, concepts, False,
                              piles=True, filtered_presence=True).detach()
     piles_open = sigma._sums(torch.cat((x_all, torch.zeros_like(x_all)), -1), rows, concepts, False,
                              piles=True).detach()
@@ -803,25 +803,33 @@ def test_open_state_attention_full_request_and_min_filter():
     torch.testing.assert_close(piles_open[:, 0, 0], torch.tensor([[1.5, 0.0], [1.0, 0.0], [0.0, 1.0]]),
                                atol=1e-5, rtol=1e-5)
 
-    # Alec's explicit min(s, x) intermediate cap check (without rescaling):
-    # s = [0.6, 0.3], x = 0.4 -> [0.4, 0.3]; s = [0.6, 0.3], x = 0.8 -> [0.6, 0.3].
     s_mid = torch.tensor([[[0.6, 0.3]]])
-    torch.testing.assert_close(lesser(s_mid[:, :, None, :], torch.full((1, 1, 1, 1), 0.4))[:, 0, 0],
-                               torch.tensor([[0.4, 0.3]]), atol=1e-6, rtol=1e-6)
-    torch.testing.assert_close(lesser(s_mid[:, :, None, :], torch.full((1, 1, 1, 1), 0.8))[:, 0, 0],
-                               torch.tensor([[0.6, 0.3]]), atol=1e-6, rtol=1e-6)
+    for strength, expected in ((0.4, [0.24, 0.12]), (0.8, [0.48, 0.24])):
+        read = attended_presence(s_mid[:, :, None, :], torch.full((1, 1, 1, 1), strength))
+        torch.testing.assert_close(read[:, 0, 0], torch.tensor([expected]), atol=1e-6, rtol=1e-6)
+
+    # Both poles retain contrast even when both stimuli exceed the gain.
+    gain = torch.tensor([.25, .125], requires_grad=True)
+    presence = torch.tensor([[.5], [1.]], requires_grad=True)
+    admitted = attended_presence(gain, presence)
+    assert torch.equal(admitted, torch.tensor([[.125, .0625], [.25, .125]]))
+    admitted.sum().backward()
+    assert torch.equal(gain.grad, torch.tensor([1.5, 1.5]))
+    assert torch.equal(presence.grad, torch.full_like(presence, .375))
+    # A loud, less attended stimulus outweighs a quiet fully attended one.
+    assert (admitted[1] > attended_presence(torch.ones(2), .0625)).all()
 
     # One-sided [0, 1] evidence arrives on c2: its pile is (0, w) with opponent weight w = 1.
     only_against = Salience.rows_asked_lanes(
         sigma, rows, torch.tensor([[[0.0, 0.0]], [[0.0, 0.0]], [[0.0, 1.0]]])).detach()
-    piles_against = sigma._sums(lesser(only_against[:, :, None, :], x_all), rows, [2], False,
+    piles_against = sigma._sums(attended_presence(only_against[:, :, None, :], x_all), rows, [2], False,
                                 piles=True, filtered_presence=True).detach()
     torch.testing.assert_close(piles_against[0, 0, 0], torch.tensor([0.0, 1.0]), atol=1e-5, rtol=1e-5)
 
 
 def test_open_state_attention_open_pass_and_delayed_parity(tmp_path, monkeypatch):
     """[1, 1] matches presence & delayed forward bit-for-bit; closed delayed lanes stay closed."""
-    from BasicPercepts import lesser
+    from BasicPercepts import attended_presence
     import Spaces
 
     sigma = _make_open_state_three_row_sigma()
@@ -832,13 +840,13 @@ def test_open_state_attention_open_pass_and_delayed_parity(tmp_path, monkeypatch
     sigma.negation.scale = 0.0
     try:
         unfiltered = sigma(x, [0, 1, 2], [0, 1], paired=True, presence=True)
-        filtered_open = sigma(lesser(torch.ones(3, 1, 1, 2), x[..., 0:1]), [0, 1, 2], [0, 1],
+        filtered_open = sigma(attended_presence(torch.ones(3, 1, 1, 2), x[..., 0:1]), [0, 1, 2], [0, 1],
                               paired=True, filtered_presence=True)
         assert torch.equal(unfiltered, filtered_open)
     finally:
         sigma.negation.scale = saved_scale
     unfiltered_signed = sigma(x, [0, 1, 2], [0, 1], paired=True, presence=True)
-    filtered_open_signed = sigma(lesser(torch.ones(3, 1, 1, 2), x[..., 0:1]), [0, 1, 2], [0, 1],
+    filtered_open_signed = sigma(attended_presence(torch.ones(3, 1, 1, 2), x[..., 0:1]), [0, 1, 2], [0, 1],
                                  paired=True, filtered_presence=True)
     torch.testing.assert_close(unfiltered_signed, filtered_open_signed, atol=1e-6, rtol=1e-6)
 
@@ -890,6 +898,18 @@ def test_open_state_attention_open_pass_and_delayed_parity(tmp_path, monkeypatch
         )
         torch.testing.assert_close(out_unfiltered, out_ones, atol=1e-6, rtol=1e-6)
 
+        # Applying a gain before Sigma must match scaling the input.
+        # The already stored delayed row retains its original strength.
+        for strength in (.5, 1.):
+            values = vals1 * (2 * strength)
+            gains = torch.full((1, 1, 2), .25, device=dev)
+            actual = owner._read_percept_lanes(
+                values, [0], torch.tensor([0], device=dev), publish=False, keep=False, row_filter=gains)
+            reference = owner._read_percept_lanes(
+                values * .25, [0], torch.tensor([0], device=dev), publish=False, keep=False,
+                row_filter=torch.ones_like(gains))
+            assert torch.equal(actual, reference)
+
         # Now close lane 1 at step 0 via keep=True and row_filter=[1, 0]; at step 1 even [1, 1] does not reopen it.
         owner.clear_delay()
         closed_filter = torch.tensor([[[1.0, 0.0]]], device=dev)
@@ -910,8 +930,8 @@ def test_open_state_attention_open_pass_and_delayed_parity(tmp_path, monkeypatch
 
 
 def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, monkeypatch):
-    """Equal LookNetwork starts, gradient into ask_against.weight through min(s, x), and openStateAttention=false."""
-    from BasicPercepts import lesser
+    """Equal LookNetwork starts, gradient into ask_against.weight through s * x, and openStateAttention=false."""
+    from BasicPercepts import attended_presence
     import SentenceAttends
 
     # 1. Equal start on fresh LookNetwork (both concept_dim=0 and concept_dim=8).
@@ -929,10 +949,10 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
         req_after = rr.request(h)
         torch.testing.assert_close(req_after[..., 0], req_after[..., 1])
 
-    # 2. Gradient from a loss on a concept's against pile reaches ask_against.weight through min(s, x).
+    # 2. Gradient from a loss on a concept's against pile reaches ask_against.weight through s * x.
     rr = LookNetwork(rows=2, width=4, concept_dim=0, stack=(0, 0), codebook=None)
     with torch.no_grad():
-        rr.set_ask_start(-2.0)  # s ~ 0.12 < x = 0.9 so min(s, x) = s carries unit slope wrt s
+        rr.set_ask_start(-2.0)  # s ~ 0.12 < x = 0.9 so the request gradient is scaled by 0.9
     sigma = SelectedSigma(2, 2, 3)
     sigma.select([0, 1], torch.tensor([[0, 1, -1], [0, 1, -1]]))
     write_place(sigma, 0, 0, 1.0, negated=True)
@@ -945,7 +965,7 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
         req = rr.request(units)  # [2, 1, 2]
         s = Salience.asked_rows_lanes(owner_ns, [0, 1], req)  # [2, 1, 2]
         x = torch.full((2, 1, 1, 1), 0.9)
-        filtered = lesser(s[:, :, None, :], x)
+        filtered = attended_presence(s[:, :, None, :], x)
         out = sigma(filtered, [0, 1], [0, 1], paired=True, filtered_presence=True)
         loss = -out[0, 0, 0, 1]  # encourage higher against pile on concept 0
         loss.backward()

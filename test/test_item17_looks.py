@@ -733,7 +733,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         model.End()
 
 
-def test_focused_look_reads_each_occurrence_at_its_bounded_salience(monkeypatch):
+def test_focused_look_weights_each_occurrence_by_its_salience(monkeypatch):
     from types import SimpleNamespace
     import SentenceAttends
     from Understanding import ConceptualField
@@ -752,10 +752,10 @@ def test_focused_look_reads_each_occurrence_at_its_bounded_salience(monkeypatch)
 
     monkeypatch.setattr(SentenceAttends, 'read_look', read)
     field, activity, _, _ = SentenceAttends.mapped_look(model, bank, None, own)
-    torch.testing.assert_close(activity, torch.tensor([[.25, .5, 0.]]))
-    torch.testing.assert_close(field.evidence[0, 0], torch.tensor([[.25, .125], [.5, .25], [0., 0.]]))
+    torch.testing.assert_close(activity, torch.tensor([[.2, .45, 0.]]))
+    torch.testing.assert_close(field.evidence[0, 0], torch.tensor([[.2, .1], [.45, .225], [0., 0.]]))
     field.evidence.sum().backward()
-    torch.testing.assert_close(share.grad, torch.tensor([[1.5, 0., 0.]]))
+    torch.testing.assert_close(share.grad, torch.tensor([[1.2, .75, 0.]]))
 
 
 def test_43_a_word_read_at_for_one_and_against_a_trace_is_interpreted():

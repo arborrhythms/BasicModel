@@ -12,6 +12,10 @@ snapshot, with distinct trained heads for choice, request and stroke.
 | Sensation (`look`) | [LookNetwork](../bin/LookNetwork.py) | the shared encoding (last look's place via proprioception) and percept rows | two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` → concept request `[V, B, 2]` |
 | Action (`act`) | [MotorNetwork](../bin/MotorCortex.py) | the shared encoding, on whose proprioceptive rows the place of its own last stroke lies, and the symbols of the cognitive state, which it weighs | concept activations `[B, V, 2]` and the stroke's `.where` |
 
+The [proposed alternation of Attention and Cognition](plans/2026-12-15-attention-and-cognition.md)
+would separate automatic sensory and motor writes from deliberate focus.
+The following schedules describe the current implementation.
+
 ## Execution schedules
 
 ```text

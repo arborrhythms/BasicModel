@@ -5045,3 +5045,27 @@ Branch `claude/host-boundary`, from `e2036e2011`. Steps B (growth only at the br
 - One eager B=8 brick: throughput against `e2036e2011`, and one packet read per optimizer step.
 - A checkpoint saved at `e2036e2011` loads with its optimizer state, and training resumes.
 - A non-finite gradient at `bf16` still stops the step with its parameter group named.
+
+## Multiplicative attention gains (2026-12-15)
+
+Base `925935f79`. The focused occurrence score and the occurrence read
+both use salience times intensity. The Order-0 filter multiplies the
+resulting percept presence independently by the supporting and opposing
+gains. These are two distinct operations. Geometry still uses shared size,
+and an open pass transmits full evidence. [The scheduling proposal](plans/2026-12-15-attention-and-cognition.md)
+is a discussion draft only.
+
+CPU fp32, `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`.
+Two workers maximum, 8 GiB RSS each. Focused checks passed 74/74 in
+105.72 s, peak 2,449,744 KiB. These included the three open-state tests in
+`test_item11_state_and_wff.py`, the focused occurrence gain test in
+`test_item17_looks.py`, and the intension/monotonicity, salience work,
+salience upward, open attend, conceptual selection, sensory surface and
+age-1.00 echo-form suites. A scalar conversion warning remains in
+`test_open_attend.py`. Earlier exploratory workers on superseded code
+were stopped and excluded from these counts.
+
+Sentence fullgraph passed 3/3 in 243.31 s (2,707,488 KiB peak).
+Documentation links and symbol access passed 131/131 in 27.34 s
+(1,183,328 KiB peak). Total 208 targeted CPU checks, no skips or
+expected failures. Accelerator behavior and learning curves remain unmeasured.
