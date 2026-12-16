@@ -289,6 +289,40 @@ check whether coordination resolves the divergence seen in the 1,024-step
 local-gradient probe below, alongside simultaneous updates after all
 comparisons.
 
+**Stability controls for multi-order local updates.** To test what
+prevents coupled orders from creating unstable equilibria or drifting
+after a high-cosine start, ablate five controls on the 1,024-step 2-order
+probe before scaling to all four orders:
+
+1. **Asymmetric layer-wise learning rates ($\mu$PC / Depth-$\mu$P scaling):**
+   normalize each order's step by $1/\text{fan\_in}$ and slow lower
+   shared orders relative to upper orders ($\eta_0 = \alpha \eta_1$ with
+   $\alpha \in \{0.1, 0.25, 0.5\}$ on the 2-order probe) so higher orders
+   do not chase a moving coordinate basis.
+2. **Two-timescale settling (fast activities, slow weights):** compare
+   single-pass updates against $K = 2\text{--}4$ fast bidirectional
+   activity-settling micro-steps and incremental-PC (iPC) small-step
+   interleaving ($\eta_w \ll \eta_x$) across compose rounds.
+3. **Loop contraction and norm decay (damped Gauss-Newton / Oja):**
+   because the downward path uses the tied SVD transpose (no
+   weight-transport mismatch), cap singular values ($\sigma_i \le 1$) or
+   ridge-damp the inverse projection ($\sigma_i / (\sigma_i^2 + \lambda)$)
+   and add small multiplicative weight decay so bidirectional loop gain
+   stays $\le 1$ and norm drift cannot accumulate.
+4. **Per-order precision weighting:** normalize each order's signed
+   discrepancy by its running variance / RMS scale (separately for
+   positive and negative evidence lanes) so dense lower-order fan-in does
+   not dominate sparse higher orders.
+5. **Constant-energy activation + remainder split (Alec, 2026-12-16):**
+   subtract each layer's expectation from its input so the signal
+   decomposes into explained representation plus unexplained remainder
+   ($x_\ell = E_\ell + r_\ell$) under a Parseval / orthogonal energy
+   constraint ($\|E_\ell\|^2 + \|r_\ell\|^2 \approx \|x_\ell\|^2$ with
+   $E_\ell \perp r_\ell$), suppressing cross-layer covariance and energy
+   amplification while passing explained activations upward for
+   composition and keeping the orthogonal remainder as the local surprise
+   signal.
+
 An exploratory 1,024-update CPU probe on two active orders motivates
 these controls. Passing boundary gradients matched the full computation
 exactly in that fixture. Independent local gradients diverged despite
