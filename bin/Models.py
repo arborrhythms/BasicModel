@@ -2966,6 +2966,9 @@ class BaseModel(Mereology, nn.Module):
         """
         if lr is None:
             lr = float(self.cfg["architecture"]["training"]["learningRate"])
+        if getattr(self, "inverse_sigma_pi", False):
+            from InverseLearning import InverseSession
+            self._inverse_session = InverseSession(self, lr)
         params = []
         seen = set()
         for s in self.spaces:
@@ -15685,6 +15688,8 @@ class BasicModel(BaseModel):
         # Word-major sentences use the tied traversal at both training endings,
         # including configurations that retain the older event-loss report.
         # A reporting switch must not turn both compose objectives into zero.
+        if training and hasattr(self, '_inverse_session') and getattr(self, '_brick_grad_first', True):
+            self._inverse_session.clear()
         self._sentence_training = bool(training)
         self._sentence_supplied_answers = None
         self.__dict__.pop("_path_comparisons", None)
@@ -16707,6 +16712,8 @@ class BasicModel(BaseModel):
             brick_step_ready = (not getattr(self, '_brick_grad_accum', False)
                                 or getattr(self, '_brick_grad_last', True))
             if brick_step_ready:
+                if _fineweb_step_performed and hasattr(self, '_inverse_session'):
+                    self._inverse_session.commit()
                 self._project_sentence_parameters(optimizer)
                 if _fineweb_step_performed and getattr(self, '_placement_openings', None):
                     self._place_observations()
@@ -18059,6 +18066,7 @@ class BasicModel(BaseModel):
         # (lexing is analytic cutting); IS-side <lexer> rejected loudly.
         from Spaces import resolve_lexer as _resolve_lexer
         self.lexer = _resolve_lexer()
+        self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", False)
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability

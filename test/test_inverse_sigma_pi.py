@@ -201,3 +201,83 @@ def test_audit_pi_sigma_coverage_accounts_for_all_parameters():
     assert any("LaneKernel" in s for s in subsystems)
     report = format_plausibility_report(audit)
     assert "Total trainable parameters:" in report
+
+
+def test_local_bridge_keeps_input_credit_and_defers_parameter_updates():
+    from InverseLearning import InverseSession
+    from SigmaPi4 import SigmaPi4Layer
+    stage = SigmaPi4Layer(4, 4, 3, reduce_output=True)
+    session = InverseSession(stage, .001)
+    x = torch.rand(8, 2, 4, requires_grad=True)
+    before = stage.pi.raw.detach().clone()
+    y = torch.compile(stage, backend='aot_eager', fullgraph=True)(x)
+    y.sum().backward()
+    assert x.grad.isfinite().all() and x.grad.abs().sum() > 0
+    assert all(p.grad is None and not p.requires_grad for p in stage.parameters())
+    assert torch.equal(before, stage.pi.raw)
+    session.commit()
+    assert stage._inverse_receipt.grad is None
+    assert not torch.equal(before, stage.pi.raw)
+
+
+def test_local_model_optimizer_excludes_inverse_weights(tmp_path):
+    from Models import BaseModel
+    from pathlib import Path
+    from data import Data
+    from InverseLearning import SIGMA_PI_MODULE_CLASSES
+    config = tmp_path / 'inverse.xml'
+    config.write_text((Path(_ROOT) / 'data/MM_early.xml').read_text().replace(
+        '<training>', '<training><inverseSigmaPi>true</inverseSigmaPi>'))
+    model, _ = BaseModel.from_config(str(config), data=Data())
+    try:
+        optimizer = model.getOptimizer()
+        owned = {id(p) for g in optimizer.param_groups for p in g['params']}
+        assert model._inverse_session.dense and model._inverse_session.sparse
+        for layer in model.modules():
+            if type(layer).__name__ in SIGMA_PI_MODULE_CLASSES - {'LinearLayer'}:
+                for p in layer.parameters(recurse=False):
+                    assert not p.requires_grad and id(p) not in owned
+        assert id(model.inputSpace.look_network.first.weight) in owned
+    finally:
+        model.End()
+
+
+def test_projection_collects_local_credit_without_optimizer_ownership():
+    from GradientProjection import backward
+    from InverseLearning import InverseSession
+    from SigmaPi4 import SigmaPi4Layer
+
+    model = torch.nn.Module()
+    model.conceptualSpaces = ()
+    model.upstream = torch.nn.Linear(4, 4)
+    model.stage = SigmaPi4Layer(4, 4, 3, reduce_output=True)
+    model._inverse_session = InverseSession(model, .001)
+    optimizer = torch.optim.Adam(model.upstream.parameters())
+    x = torch.rand(8, 2, 4)
+    before = model.stage.pi.raw.clone()
+    y = model.stage(model.upstream(x).sigmoid())
+    backward(model, {'output': y.square().mean()}, optimizer, 1.)
+    assert model.upstream.weight.grad.isfinite().all()
+    assert model.upstream.weight.grad.abs().sum() > 0
+    assert torch.equal(before, model.stage.pi.raw)
+    optimizer.step()
+    model._inverse_session.commit()
+    assert not torch.equal(before, model.stage.pi.raw)
+    assert all(p.grad is None for p in model.stage.parameters())
+
+
+def test_sparse_input_bridge_reassembles_selected_rows():
+    from test_open_attend import _read_kind
+    cs, _, _ = _read_kind()
+    sigma = cs.order_zero
+    sigma._inverse_local = True
+    sigma.train()
+    sigma.requires_grad_(False)
+    x = torch.rand(2, 1, 1, 2, requires_grad=True)
+    ids = torch.arange(2)
+    rows = torch.tensor([1, 0, 1])
+    output = sigma.read_lanes(x, ids, rows)
+    error = torch.rand_like(output)
+    output.backward(error)
+    expected = error.new_zeros(sigma.nOutput, 1, 1, 2).index_add_(0, rows, error)
+    torch.testing.assert_close(x.grad, sigma.back_rows_lanes(expected, ids))

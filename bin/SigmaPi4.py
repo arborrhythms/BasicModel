@@ -1075,6 +1075,12 @@ class SigmaPi4Layer(Layer):
             owner.noise.update(weight)
 
     def forward(self, lanes: torch.Tensor) -> torch.Tensor:
+        if self.training and torch.is_grad_enabled() and hasattr(self, '_inverse_receipt'):
+            from InverseLearning import _LocalBridge
+            return _LocalBridge.apply(lanes, self._inverse_receipt, self)
+        return self._direct(lanes)
+
+    def _direct(self, lanes):
         rows = self.pi(lanes)
         out = self.sigma(rows)
         if self.reduce_output:
@@ -1088,6 +1094,9 @@ class SigmaPi4Layer(Layer):
 
 def batched_marker_stacks(stacks, value):
     """Leading axis indexes independent free-Pi / Householder stacks."""
+    if hasattr(stacks[0].stages[0], '_inverse_receipt'):
+        return torch.stack([stack(value[i]) for i, stack in enumerate(stacks)])
+
     def reflect(x, maps, reverse):
         vectors = torch.stack([q.vs for q in maps])
         norm = vectors.square().sum(-1, keepdim=True)
@@ -1362,6 +1371,11 @@ class SparsePi4(SparsePiLDU):
             if not len(rows):
                 return dense
             return torch.cat((self._sparse_forward(memberships, inputs, rows), dense))
+        if getattr(self, '_inverse_local', False) and self.training and torch.is_grad_enabled():
+            from InverseLearning import _SparseBridge
+            ids = torch.as_tensor(inputs, device=memberships.device, dtype=torch.long)
+            seats = torch.as_tensor(rows, device=memberships.device, dtype=torch.long)
+            return _SparseBridge.apply(memberships, ids, seats, self, None)
         return self._sparse_forward(memberships, inputs, rows)
 
     def _sparse_forward(self, memberships: torch.Tensor, inputs, rows) -> torch.Tensor:
@@ -1599,6 +1613,18 @@ class SparseSigma4(SelectedSigma):
     def _full_weights(self, inputs):
         w_pos, w_neg = self._full_weights_lanes(inputs)
         return w_pos - w_neg
+
+    def _direct_lanes(self, lanes, inputs, rows, **options):
+        return super().read_lanes(lanes, inputs, rows, **options)
+
+    def read_lanes(self, lanes, inputs, rows, **options):
+        if (getattr(self, '_inverse_local', False) and self.training and torch.is_grad_enabled()
+                and not options.get('presence') and not options.get('filtered_presence')):
+            from InverseLearning import _SparseBridge
+            ids = torch.as_tensor(inputs, device=lanes.device, dtype=torch.long)
+            seats = torch.as_tensor(rows, device=lanes.device, dtype=torch.long)
+            return _SparseBridge.apply(lanes, ids, seats, self, options)
+        return self._direct_lanes(lanes, inputs, rows, **options)
 
     def sums_with_routes(self, values, inputs, rows):
         """Return raw sums and the same gated weights for the return trip."""

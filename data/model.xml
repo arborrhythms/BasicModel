@@ -493,6 +493,7 @@
       <certainty>false</certainty>
 
       <!-- One shared native activation predictor, with local detached E. -->
+      <inverseSigmaPi>false</inverseSigmaPi>
       <sentenceExpectation>true</sentenceExpectation>
       <perceptExpectationGain>0</perceptExpectationGain>
       <symbolExpectationGain>0</symbolExpectationGain>

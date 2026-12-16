@@ -364,7 +364,7 @@ class InverseSigmaPiStackTrainer:
         self.cfg = cfg if cfg is not None else InverseSigmaPiConfig()
         self.stages = list(getattr(stack, "stages", [stack]))
         self.readout_gain: float = 1.0
-        self._rms_state: dict[str, float] = {}
+        self._rms_state = {}
         self.enforce_svd_constraints_()
 
     @torch.no_grad()
@@ -388,11 +388,11 @@ class InverseSigmaPiStackTrainer:
     def _precision_scale(self, key: str, tensor: torch.Tensor) -> torch.Tensor:
         if not self.cfg.precision_normalize:
             return tensor
-        rms = float(tensor.square().mean().sqrt().clamp_min(1e-6))
+        rms = tensor.square().mean().sqrt().clamp_min(1e-6)
         prev = self._rms_state.get(key, rms)
         ema = 0.9 * prev + 0.1 * rms
         self._rms_state[key] = ema
-        return tensor / max(ema, 1e-3)
+        return tensor / ema.clamp_min(1e-3)
 
     @torch.no_grad()
     def forward(self, x_lanes: torch.Tensor) -> torch.Tensor:
@@ -665,7 +665,7 @@ class InverseConceptualOrderTrainer:
         self.store = cs._concept_allocator.layer(0)
         self.cfg = cfg if cfg is not None else InverseSigmaPiConfig()
         self.basic_pi = basic_pi
-        self._rms_state: dict[str, float] = {}
+        self._rms_state = {}
         self.enforce_spectral_cap_()
 
     @torch.no_grad()
@@ -675,6 +675,12 @@ class InverseConceptualOrderTrainer:
         max_norm = 0.0
         sigmas = [self.cs.order_zero, *list(self.store.orders)]
         for sigma in sigmas:
+            if hasattr(sigma, 'full_start') and cap is not None:
+                pos, neg = sigma.candidate_weight, sigma.candidate_against
+                norm = (pos.square() + neg.square()).sum(1, keepdim=True).sqrt()
+                scale = cap / norm.clamp_min(cap)
+                pos.mul_(scale)
+                neg.mul_(scale)
             if sigma.four_routes is not None:
                 sigma.four_routes.clamp_min_(0.0)
                 w = sigma.four_routes.view(sigma.nOutput, sigma.K, 2, 2)
@@ -700,11 +706,11 @@ class InverseConceptualOrderTrainer:
     def _precision_scale(self, key: str, tensor: torch.Tensor) -> torch.Tensor:
         if not self.cfg.precision_normalize:
             return tensor
-        rms = float(tensor.square().mean().sqrt().clamp_min(1e-6))
+        rms = tensor.square().mean().sqrt().clamp_min(1e-6)
         prev = self._rms_state.get(key, rms)
         ema = 0.9 * prev + 0.1 * rms
         self._rms_state[key] = ema
-        return tensor / max(ema, 1e-3)
+        return tensor / ema.clamp_min(1e-3)
 
     @staticmethod
     @torch.no_grad()
@@ -813,11 +819,12 @@ class InverseConceptualOrderTrainer:
         # 1. Bottom-up forward pass across all orders
         o0 = cs.order_zero.read_lanes(percept_lanes, percept_ids, torch.arange(cs.order_zero.nOutput, device=device))
         opening = o0[:cs._order_caps()[0]]
-        field = cs.cs_forward_content(opening)
-        inv_rows = cs._field_inventory_rows().to(device)
-        c_bottom = percept_lanes.new_zeros(V + 1, *field.shape[1:]).index_add(
-            0, torch.where(inv_rows >= 0, inv_rows, V), field
-        )[:V]
+        # Local replay uses physical seats. The live inventory may be
+        # packed differently per stream and must never advance the delay.
+        c_bottom, _, _ = cs._compose_at_rows(
+            opening, cs._order_caps(), torch.arange(V, device=device), packed=False)
+        if field_inputs is None:
+            field_inputs = c_bottom
 
         # Initialize settled concept state (nudge top order if supervision provided, else settle via Salience)
         c_settled = c_bottom.clone()
@@ -876,6 +883,27 @@ class InverseConceptualOrderTrainer:
             lr_0, cfg.weight_decay, cfg.fan_in_normalize
         ))
 
+        def candidates(layer, ids, lanes, delta, rate):
+            if not hasattr(layer, 'full_start'):
+                return
+            # The non-negative routes map same and opposite lanes.
+            start = layer.full_start
+            error = delta[start:start + layer.n_candidates].flatten(1)
+            count = max(1, error.shape[1] * lanes.shape[0])
+            for weights, inputs in ((layer.candidate_weight, lanes),
+                                    (layer.candidate_against, lanes.flip(-1))):
+                if weights is None:
+                    continue
+                valid = (ids >= 0) & (ids < weights.shape[1])
+                if hasattr(layer, 'source_range'):
+                    lo, hi = layer.source_range
+                    valid &= ((ids >= lo) & (ids < hi)) | (ids >= layer._bias_column)
+                change = (error @ inputs.flatten(1).T) * (rate / count)
+                step = torch.zeros_like(weights)
+                step.index_add_(1, ids.clamp(0, weights.shape[1]-1), (change * valid).to(step))
+                updates.append((weights, step))
+
+        candidates(cs.order_zero, percept_ids, percept_lanes, o0_delta, lr_0)
         # --- Higher Orders: SparseSigma4 + SparsePi4 (symbols) ---
         pi = store.symbol_table.pi
         row_offset = cs._order_caps()[0]
@@ -916,8 +944,10 @@ class InverseConceptualOrderTrainer:
                 lr_k, cfg.weight_decay, cfg.fan_in_normalize
             ))
 
+            candidates(sigma_k, in_ids, in_vals, err_k_scaled, lr_k)
+
             # Update SparsePi4 (symbols) from symbol-level discrepancy if live entries exist
-            if k == 0 and int(pi._n) > 0:
+            if k == 0 and sigma_k.floating and int(pi._n) > 0:
                 n_pi = int(pi._n)
                 sym_in = pi.entry_input[:n_pi].clamp(0, c_bottom.shape[0] - 1).to(device)
                 sym_row = pi.entry_row[:n_pi].clamp(0, max(0, sym_vals.shape[0] - 1)).to(device)
@@ -966,6 +996,22 @@ class InverseConceptualOrderTrainer:
                 )
                 updates.append((bpi.raw_values, upd_b))
 
+        # In live lessons the observation is indexed by physical percept,
+        # not by a contiguous prefix. Infer member logs by the minimum-norm
+        # inverse of each observed product, restricted to its active edges.
+        basic = getattr(cs, 'basic_percepts', None)
+        for bank in (getattr(basic, 'pi', None), getattr(basic, 'value_pi', None)):
+            if bank is None or not bank.n_rows:
+                continue
+            ids = percept_ids.clamp(0, bank.n_rows - 1)
+            w = bank.weights().index_select(0, ids)
+            denom = w.square().sum(-1, keepdim=True).clamp_min(1e-6)
+            obs = percept_lanes[..., 0]
+            discrepancy = (membership_log(obs) * r_0[..., 0] * (obs > 0)).flatten(1).mean(1)
+            change = lr_0 * w / denom * (discrepancy * (ids == percept_ids))[:, None]
+            step = torch.zeros_like(bank.raw_values).index_add_(0, ids, change.to(w))
+            updates.append((bank.raw_values, step))
+
         # --- IntuitionLayer local update ---
         intuition = getattr(cs, "intuition", None)
         if intuition is not None and getattr(intuition, "_indices", None):
@@ -977,10 +1023,18 @@ class InverseConceptualOrderTrainer:
                 step_s.index_add_(0, idx_s, (-cfg.lr * cfg.weight_decay) * intuition.sigma.index_select(0, idx_s) + 0.05 * cfg.lr * disc_s.mean())
                 updates.append((intuition.sigma, step_s))
 
+                pi_map = intuition._indices.get("pi", {})
+                if pi_map:
+                    idx_p = torch.tensor(list(pi_map.values()), device=device)
+                    step_p = torch.zeros_like(intuition.pi)
+                    step_p.index_add_(0, idx_p, -cfg.lr * disc_s.mean() *
+                                      intuition.pi.index_select(0, idx_p))
+                    updates.append((intuition.pi, step_p))
+
         # 5. Apply all sparse updates simultaneously, then enforce spectral/nonneg bounds
         for param, step_val in updates:
             if torch.isfinite(step_val).all():
-                param.add_(step_val.clamp(-0.5, 0.5))
+                param.add_(step_val.clamp(-0.5, 0.5)).clamp_min_(0.)
         max_row_norm = self.enforce_spectral_cap_()
 
         return {
@@ -1001,3 +1055,110 @@ __all__ = [
     "givens_local_step",
     "householder_local_step",
 ]
+
+
+class _LocalBridge(torch.autograd.Function):
+    """Only the boundary activation survives. The receipt is a non-parameter
+    leaf so AOT can accumulate repeated calls without mutating Python state.
+    """
+    @staticmethod
+    def forward(ctx, x, receipt, layer):
+        ctx.layer = layer
+        ctx.save_for_backward(x)
+        return layer._direct(x)
+
+    @staticmethod
+    @torch.no_grad()
+    def backward(ctx, error):
+        x, = ctx.saved_tensors
+        layer = ctx.layer
+        # The membership inverse is unsigned and affine. Difference two
+        # inverse proposals so zero error produces exactly zero credit.
+        y = layer._direct(x)
+        dx = layer.reverse(y) - layer.reverse(y - error)
+        a = x.reshape(-1, 2 * layer.pi.nInput)
+        b = error.reshape(a.shape[0], -1)
+        live = b.ne(0).any(-1, keepdim=True)
+        receipt = torch.cat((a * live, b, live.to(a)), -1).sum(0)
+        return dx.to(x), receipt, None
+
+
+class InverseSession:
+    """Own local learning for one optimizer lifetime."""
+    def __init__(self, model, lr):
+        from SigmaPi4 import SigmaPi4Layer, SigmaPi4Stack
+        self.dense = []
+        self.sparse = []
+        for module in model.modules():
+            if type(module).__name__ in SIGMA_PI_MODULE_CLASSES - {'LinearLayer'}:
+                module._inverse_local = True
+                for p in module.parameters(recurse=False):
+                    p.requires_grad_(False)
+                    p.grad = None
+        depth = {id(stage): i for stack in model.modules() if isinstance(stack, SigmaPi4Stack) or type(stack).__name__ == "MotorNetwork"
+                 for i, stage in enumerate(reversed(stack.stages))}
+        for layer in model.modules():
+            if isinstance(layer, SigmaPi4Layer):
+                layer.requires_grad_(False)
+                cfg = InverseSigmaPiConfig(lr=lr * .5 ** depth.get(id(layer), 0),
+                                           use_readout_gain=False, settle_steps=1)
+                trainer = InverseSigmaPiStackTrainer(layer, cfg)
+                size = 2 * layer.pi.nInput + (1 if layer.reduce_output else 2) * layer.sigma.nOutput + 1
+                layer.register_buffer('_inverse_receipt', layer.pi.raw.new_zeros(size, requires_grad=True),
+                                      persistent=False)
+                self.dense.append(trainer)
+        for cs in getattr(model, 'conceptualSpaces', ()):
+            if getattr(cs, 'order_zero', None) is not None:
+                self.sparse.append(InverseConceptualOrderTrainer(
+                    cs, InverseSigmaPiConfig(lr=lr, settle_steps=1)))
+
+    def clear(self):
+        for trainer in self.dense:
+            trainer.stack._inverse_receipt.requires_grad_(True).grad = None
+
+    @torch.no_grad()
+    def commit(self):
+        for trainer in self.dense:
+            layer = trainer.stack
+            receipt = layer._inverse_receipt.grad
+            if receipt is None or not receipt[-1] or not receipt.isfinite().all():
+                continue
+            width = 2 * layer.pi.nInput
+            x = (receipt[:width] / receipt[-1]).reshape(1, 2, -1)
+            y = layer._direct(x)
+            trainer.step(x, y - receipt[width:-1].reshape_as(y))
+        self.clear()
+        for trainer in self.sparse:
+            field = getattr(trainer.cs, '_percept_field', None)
+            if field is not None:
+                rows = getattr(field, 'row_tensor', None)
+                if rows is None:
+                    rows = [key[1] for key in field.keys]
+                trainer.step(field.values.detach(), rows)
+
+
+class _SparseBridge(torch.autograd.Function):
+    """Read immutable sparse routes, retaining only their boundary addresses."""
+    @staticmethod
+    def forward(ctx, x, inputs, rows, module, options):
+        ctx.module = module
+        ctx.shape = x.shape
+        ctx.symbol = options is None
+        ctx.save_for_backward(inputs.clone(), rows.clone())
+        if ctx.symbol:
+            return module._sparse_forward(x, inputs, rows)
+        return module._direct_lanes(x, inputs, rows, **options)
+
+    @staticmethod
+    @torch.no_grad()
+    def backward(ctx, error):
+        ids, rows = ctx.saved_tensors
+        layer = ctx.module
+        # Gather's adjoint sums duplicate requests before the inverse read.
+        index = torch.where((rows >= 0) & (rows < layer.nOutput), rows, layer.nOutput)
+        out = error.new_zeros(layer.nOutput + 1, *error.shape[1:])
+        index = index.reshape(*index.shape, *([1] * (error.ndim - index.ndim)))
+        out.scatter_add_(0, index.expand_as(error), error)
+        dx = (layer.back_logs(out[:-1], ids) if ctx.symbol else
+              layer.back_rows_lanes(out[:-1], ids))
+        return dx.reshape(ctx.shape), None, None, None, None
