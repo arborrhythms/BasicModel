@@ -5069,3 +5069,16 @@ Sentence fullgraph passed 3/3 in 243.31 s (2,707,488 KiB peak).
 Documentation links and symbol access passed 131/131 in 27.34 s
 (1,183,328 KiB peak). Total 208 targeted CPU checks, no skips or
 expected failures. Accelerator behavior and learning curves remain unmeasured.
+
+## Combined Claude Step A and Codex multiplicative-gain integration (2026-12-16)
+
+Merged `origin/claude/host-boundary` (`253ed7a805`) and `origin/codex/attention-gains-and-round-writes` (`9d7d6d7276`) into `main`, and migrated `test/test_item10_stage3.py:102` from `model.look_network` / `model.motor_network` to `model.inputSpace.look_network` / `model.outputSpace.motor_network`.
+
+* **CPU checks (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`):**
+  * `RUN_SLOW=1 RUN_SLOW_FRACTION=1` `test/test_sentence_fullgraph_regions.py`: **3 passed in 144.93 s**.
+  * `test/test_item10_stage3.py` (after the network-path update): **7 passed in 33.56 s**.
+  * 9-suite combined batch (`test_break_packet.py`, `test_item10_conceptual_selection.py`, `test_item10_sensory_surface.py`, `test_sensory_field.py`, `test_item11_state_and_wff.py`, `test_intension_attention_and_monotonicity.py`, `test_item17_looks.py`, `test_sentence_compose.py`, `test_doc_links.py`): **233 passed, 3 failed, 1 skipped, 1 xfailed in 519.06 s**. All 3 failures were pre-existing on `925935f795` in `test/test_item17_looks.py` (`test_56c_the_map_reads_no_parameter_of_its_own`, `test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word`, `test_32a_untaught_a_request_for_a_short_word_lights_the_longer_run`); `test_focused_look_weights_each_occurrence_by_its_salience` and all other suites passed.
+* **Native MPS & `bf16` smoke checks (`mps:0`, `ArborBook.local`):**
+  * `test_sensory_field.py`, `test_item10_sensory_surface.py`, and `test_item11_state_and_wff.py`: **55 passed in 266.33 s** (0 failed, 0 skipped).
+  * `bf16` smoke check (`MPS_HOST_BOUNDARY_STEP_A_OK`): verified `BreakPacket` single host read (`reads == 1`), device-side `sound()` stream masking, `preflight_finite_gradients` naming `inputSpace.look_network.ask.weight` on a `bf16` non-finite gradient, and legacy `look_network.*`/`motor_network.*` state-dict key migration onto `inputSpace`/`outputSpace` on MPS.
+* `B=4` / `B=8` MPS `bf16` Inductor steady sweeps remain deferred until Host-Boundary Steps B–D land.

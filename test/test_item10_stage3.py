@@ -99,7 +99,7 @@ def test_registered_network_read_orders(monkeypatch, tmp_path, lagged):
                 flat = [x for x in tree_flatten(results)[0] if torch.is_tensor(x)]
                 loss = sum(torch.nan_to_num(x.float(), neginf=0.).sum() for x in flat if x.requires_grad)
                 parameters = ((net.first.weight, net.idle_bias) if lagged else
-                              (model.look_network.ask.weight, model.motor_network.selection))
+                              (model.inputSpace.look_network.ask.weight, model.outputSpace.motor_network.selection))
                 grads = torch.autograd.grad(loss, parameters, retain_graph=True, allow_unused=not lagged)
                 actual = [x.detach() for x in flat] + [g for g in grads if g is not None]
                 if expected is None:
