@@ -5279,3 +5279,15 @@ Fresh unseeded MM early runs of `SyntheticMath.py --facts 1 --rounds 1
 before and after practice despite 57/57 boundaries. Inverse took
 34.49 s (1830 MiB), ordinary 32.27 s (1829 MiB). Successful learning
 from scratch remains unverified.
+
+### Per-row brick normalization follow-up
+
+Repeated sparse proposals now read one weight snapshot and average by
+physical row before writing. Dense receipts average their output errors
+by live count as well. Storage is temporary and indexed by touched rows
+at commit, avoiding a full second bank. Four equal upper descents gave
+bit-identical Sigma and symbol Pi weights to one. The normalized inverse
+rerun measured 0.558 sentences/s (14.346 s), 4641 MiB, 1435 host reads,
+508539 non-view calls and 0.68089032 reconstruction. The same checks
+retained 8/8 forms, 19/19 echo and 11/11 names (43.82 s, 1910 MiB).
+Fresh echo remained 0/19 with 57/57 boundaries (28.33 s, 1767 MiB).

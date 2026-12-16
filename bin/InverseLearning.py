@@ -650,6 +650,39 @@ class InverseSigmaPiStackTrainer:
 # Sparse ConceptualSpace + Perception Pi/Sigma trainer
 # ---------------------------------------------------------------------------
 
+class _LocalRows:
+    """One bank's proposals, indexed by physical row for this brick only.
+
+    Each proposal is computed against the same unmodified weights. The mean
+    of capped nonnegative rows is itself capped and nonnegative. Keep only
+    touched rows, with no inventory-sized parameter mirror or checkpoint state.
+    """
+    def __init__(self, weight):
+        self.weight = weight
+        self.rows = []
+        self.proposals = []
+
+    def add(self, rows, proposal):
+        if len(rows):
+            self.rows.append(rows)
+            self.proposals.append(proposal.to(self.weight))
+
+    def apply_local_updates(self):
+        if not self.rows:
+            return
+        ids = torch.cat(self.rows)
+        proposed = torch.cat(self.proposals)
+        rows, index, count = ids.unique(return_inverse=True, return_counts=True)
+        if len(rows) == len(ids):
+            self.weight.index_copy_(0, ids, proposed)
+            return
+        # Average changes relative to the old row to preserve small steps.
+        delta = proposed - self.weight[ids]
+        update = delta.new_zeros(len(rows), *delta.shape[1:]).index_add_(0, index, delta)
+        update /= count.reshape(-1, *([1] * (update.ndim - 1)))
+        self.weight.index_copy_(0, rows, self.weight[rows] + update)
+
+
 class InverseConceptualOrderTrainer:
     """Zero-autograd inverse-remainder trainer across sparse conceptual orders.
 
@@ -667,8 +700,30 @@ class InverseConceptualOrderTrainer:
         self.store = cs._concept_allocator.layer(0)
         self.cfg = cfg if cfg is not None else InverseSigmaPiConfig()
         self.basic_pi = basic_pi
+        self._pending = None
         self._rms_state = {}
         self.enforce_spectral_cap_()
+
+    def _propose(self, layer, name, rows, proposal):
+        weight = getattr(layer, name).view(-1, *proposal.shape[1:])
+        if self._pending is None:
+            weight.index_copy_(0, rows, proposal.to(weight))
+            return
+        key = (layer, name)
+        if key not in self._pending:
+            self._pending[key] = _LocalRows(weight)
+        self._pending[key].add(rows, proposal)
+
+    @torch.no_grad()
+    def apply_brick(self, receipts):
+        self._pending = {}
+        try:
+            for order, receipt in receipts:
+                self.apply_receipt(order, receipt)
+            for bank in self._pending.values():
+                bank.apply_local_updates()
+        finally:
+            self._pending = None
 
     @staticmethod
     def _active(x):
@@ -714,7 +769,8 @@ class InverseConceptualOrderTrainer:
             block[i, j] = (block[i, j] + step.to(w)).clamp_min(0)
             if cap is not None:
                 block *= cap / block.norm(dim=axes, keepdim=True).clamp_min(cap)
-            w.index_copy_(0, r, block)
+            name = 'four_routes' if sigma.four_routes is not None else 'value'
+            self._propose(sigma, name, r, block)
         seats = rows[~sparse] - start
         if len(seats):
             err = d[~sparse].flatten(1)
@@ -729,8 +785,8 @@ class InverseConceptualOrderTrainer:
                 norm = sum(b.square().sum(1, keepdim=True) for b in blocks).sqrt()
                 for b in blocks:
                     b.mul_(cap / norm.clamp_min(cap))
-            pos.index_copy_(0, seats, blocks[0])
-            neg.index_copy_(0, seats, blocks[1])
+            self._propose(sigma, 'candidate_weight', seats, blocks[0])
+            self._propose(sigma, 'candidate_against', seats, blocks[1])
 
     def _percepts(self, ids, obs, decoded, held, down):
         # The decoder reads signed presences. Match by physical address,
@@ -764,7 +820,7 @@ class InverseConceptualOrderTrainer:
             seen = obs[valid, ..., 0]
             change = (membership_log(seen) * err[valid, ..., 0] * (seen > 0)).flatten(1).mean(1)
             step = lr * w * change[:, None] / w.square().sum(1, keepdim=True).clamp_min(1e-6)
-            bank.raw_values[r] = (bank.raw_values[r] + step).clamp_min(0)
+            self._propose(bank, 'raw_values', r, (bank.raw_values[r] + step).clamp_min(0))
 
     def _products(self, cols, logs, values, pools, lr):
         active = self._active(logs) & (cols >= 0) & (cols < len(values))
@@ -786,7 +842,7 @@ class InverseConceptualOrderTrainer:
                 src = field[..., coords.clamp_min(0)].movedim(-2, 0)
                 error = logs[inside][live].unsqueeze(-1)
                 step = (membership_log(src) * error * (src > 0)).flatten(1, -2).mean(1)
-                layer.exponents[r] = (layer.exponents[r] + lr * step * (coords >= 0)).clamp_min(0)
+                self._propose(layer, 'exponents', r, (layer.exponents[r] + lr * step * (coords >= 0)).clamp_min(0))
             if hasattr(layer, 'full_start'):
                 seat = cols - lo - layer.full_start
                 dense = inside & (seat >= 0) & (seat < layer.n_candidates)
@@ -796,7 +852,7 @@ class InverseConceptualOrderTrainer:
                     err = logs[dense].flatten(1)
                     change = err @ (x - 1) / x.size(0)
                     w = layer.candidate_weight
-                    w[seat[dense]] = (w[seat[dense]] + lr * change.to(w)).clamp_min(0)
+                    self._propose(layer, 'candidate_weight', seat[dense], (w[seat[dense]] + lr * change.to(w)).clamp_min(0))
             lo += layer.nOutput
         pi = self.store.symbol_table.pi
         count = int(pi._n)
@@ -809,7 +865,7 @@ class InverseConceptualOrderTrainer:
         x = values[inp[edge]].gather(-1, pi.lane_sources[edge, None, None, :].expand(-1, *values.shape[1:]))
         delta = (membership_log(x) * (x > 0) * logs[lookup[row[edge]]]).flatten(1).mean(1)
         floor = (pi.entry_kind[edge] == pi.DIAGONAL).to(pi.value)
-        pi.value[edge] = torch.maximum(floor, pi.value[edge] + lr * delta)
+        self._propose(pi, 'value', edge, torch.maximum(floor, pi.value[edge] + lr * delta))
 
     @torch.no_grad()
     def apply_receipt(self, order, receipt):
@@ -1286,11 +1342,10 @@ class InverseSession:
                 continue
             width = 2 * layer.pi.nInput
             x = (receipt[:width] / receipt[-1]).reshape(1, 2, -1)
-            trainer.step(x, None, output_error=receipt[width:-1])
-        for owner, order, receipt in self.receipts:
-            for trainer in self.sparse:
-                if owner is trainer.cs:
-                    trainer.apply_receipt(order, receipt)
+            trainer.step(x, None, output_error=receipt[width:-1] / receipt[-1])
+        for trainer in self.sparse:
+            trainer.apply_brick((order, receipt) for owner, order, receipt in self.receipts
+                                if owner is trainer.cs)
         self.clear()
 
 

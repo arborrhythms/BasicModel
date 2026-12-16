@@ -359,3 +359,29 @@ def test_upper_sigma_and_symbol_pi_share_the_same_descent():
     assert set(pi.entry_row[changed].tolist()) == {x, y}
     assert (pi.value[changed] > before[changed]).all()
     assert pi.value.grad is None and sigma.four_routes.grad is None
+
+
+def test_brick_repeated_descent_does_not_multiply_sigma_or_pi_step():
+    import Salience
+    from test_open_attend import _read_kind
+    cs, (_, _, a), values = _read_kind()
+    trainer = InverseConceptualOrderTrainer(cs)
+    sigma = trainer.store.orders[0].four_routes
+    pi = trainer.store.symbol_table.pi.value
+    target = values.detach().clone()
+    target[a, ..., 0] = .125
+    receipts = []
+    Salience.above(cs, target, charted=True, learning=receipts)
+    batch = [(order, data) for _, order, data in receipts]
+    initial = sigma.detach().clone(), pi.detach().clone()
+    trainer.apply_brick(batch)
+    expected = sigma.detach().clone(), pi.detach().clone()
+    assert all(not torch.equal(x, y) for x, y in zip(initial, expected))
+    with torch.no_grad():
+        sigma.copy_(initial[0])
+        pi.copy_(initial[1])
+    trainer._rms_state.clear()
+    trainer.apply_brick(batch * 4)
+    assert torch.equal(sigma, expected[0])
+    assert torch.equal(pi, expected[1])
+    assert trainer._pending is None
