@@ -315,6 +315,11 @@ def held_within(entries):
     return weight_read(entries, 0., 1.)
 
 
+def attended_presence(gain, presence):
+    """Scale a percept independently for the supporting and opposing piles."""
+    return gain * presence
+
+
 def lesser(a, b):
     """The lesser of ``a`` and ``b``; at a tie the derivative reaches both."""
     return torch.where(a < b, a, b) + torch.where(a == b, a - a.detach(), 0.)

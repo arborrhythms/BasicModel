@@ -4,7 +4,7 @@ percept bank, read up again, and what it returns handed to the grammar.
 A look (§21, rules 34, 37, 39, 79 and 80): the request is ``look``'s read
 of the conceptual field (:mod:`LookNetwork`), over concepts; an occurrence's
 activity is its salience, the request carried down by the model's way back
-(:func:`Salience.reverse`), capped at its own activity. Reading the bank with that activity gives
+(:func:`Salience.reverse`), multiplied by its own activity. Reading the bank with that activity gives
 the returned field, and the rows of the first Pi it lit most are what the
 look leaves in the loop's buffer (:func:`returned`), which ``enqueue`` puts in
 STM with the look's word. The request assigns selection
@@ -168,11 +168,9 @@ def publish_look(owner, reading):
     return field
 
 
-def bounded(share, own):
-    """A look's activity over the occurrences ``[B, occurrences]``: the
-    share of its map ``[B, occurrences]`` bounded by the occurrence's own
-    activity ``own`` (which takes a tie)."""
-    return torch.where(share < own, share, own)
+def attended_activity(share, own):
+    """Weight occurrence intensity without clipping louder inputs to a tie."""
+    return share * own
 
 
 def lit_rows(perception):
@@ -208,7 +206,7 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
     evidence is the result of that reading. A ``request`` ``[V, B, 2]`` is
     carried down by the ways back over every occurrence
     (:func:`Salience.salience`, rule 79), and an occurrence's activity is
-    its salience bounded by its own activity. ``lit`` gives what attention
+    its salience times its own activity. ``lit`` gives what attention
     lit directly, the activity ``[B, occurrences]`` and ``.state`` ``[B,
     occurrences, 2]`` of :meth:`CognitiveState.lit_percepts`, with no
     request: nothing is masked (``CognitiveState.everything`` is the open
@@ -231,7 +229,7 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
         return reading[0], activity, lit_rows(reading[1]), reading
     sal = salience(owner, bank, request, field=field, previous=previous, intension=intension, activity=own)
     share = sal.events
-    activity = bounded(share, own)
+    activity = attended_activity(share, own)
     if (basic is not None and getattr(basic, 'state_entries', None) is not None
             and getattr(sal, 'state', None) is not None and getattr(bank, 'table', None) is not None):
         from BasicPercepts import stamp_bank_state
@@ -399,7 +397,7 @@ def request_occurrences(model, bank, request, own, eligible, field=None, *, inte
     rows = model.look_network.rows
     sal = salience(model._concept_owner(), bank, request[:rows], field=field, intension=intension, activity=own)
     share = sal.events
-    activity = bounded(share, own)
+    activity = attended_activity(share, own)
     score = activity
     responsive = score > 0
     if request.shape[0] > rows:

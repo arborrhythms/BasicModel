@@ -30,13 +30,12 @@ A signed weight `w` gives `R = (max(w, 0), max(-w, 0))` (`signed_lanes`). Under 
 
 ## The way up: the filter
 
-Per Alec's explicit cap (`percept_activation = [min(s₀, a), min(s₁, b)]`), implemented via `BasicPercepts.lesser(s, x)`:
-
-```
-P[c, b, o] = Σ_{e : c(e) = c}  min(s[r(e), b, o], x[r(e), b]) · R[e, o]
-```
-
-At all four Boolean corners (`[0, 0]`, `[1, 0]`, `[0, 1]`, `[1, 1]`) and on the open pass `s ≡ [1, 1]`, `min(s, x) == s · x` bit-for-bit; for intermediate values `s ∈ (0, 1)`, `min(s, x)` caps rather than rescales presence, with exact unit slope wrt `s` where a lane limits presence and tie gradients reaching both operands via `lesser`. On delayed/paired inputs already carrying `(a, b)`, the same idempotent cap `[min(s'₀, a), min(s'₁, b)]` applies. The concept's value is made from its two piles exactly as now.
+Each attention lane is a gain. Multiply presence by its for and against
+gains separately before applying the respective Sigma weights. A gain
+of one preserves the evidence and zero closes the lane. At one quarter
+gain, doubling presence from one half to one doubles admitted evidence
+from one eighth to one quarter. The gradient reaching a gain scales
+with the observed presence. Delayed evidence keeps its original gain.
 
 | Pair on a row | What reaches the concepts it feeds |
 | --- | --- |
@@ -49,7 +48,7 @@ At all four Boolean corners (`[0, 0]`, `[1, 0]`, `[0, 1]`, `[1, 1]`) and on the 
 - **Order zero only.** Attention acts where percepts enter. The Σ of every higher order reads symbols unfiltered.
 - **Delayed inputs.** A row read one step back is filtered by the pair it carried at that step. The unit delay therefore stores the pair beside the presence. Reading it at [1, 1] would reopen a lane the earlier look had closed.
 - **Gradient.** `s` is not detached in the filter. A closed lane has a small value, not zero, so the reconstruction loss against the open-attention field can teach the request to open it.
-- **Place.** One `lesser(s, x)` cap in `ConceptualSpace._read_percept_lanes` (under `architecture.openStateAttention`) and one lane-wise pile term `read * coefficients[..., 0, :]` in `SelectedSigma._pile_sums(..., filtered_presence=True)`, before the `index_add`.
+- **Place.** One `BasicPercepts.attended_presence` product in `ConceptualSpace._read_percept_lanes` (under `architecture.openStateAttention`) and one lane-wise pile term `read * coefficients[..., 0, :]` in `SelectedSigma._pile_sums(..., filtered_presence=True)`, before the `index_add`.
 
 ## The way back: the open item
 
@@ -78,10 +77,10 @@ One `scatter_reduce(..., 'amax')` per lane over the edges, the idiom `Salience.t
 ```
 state[b, k, o] = max_r  s[r, b, o] · read[r, b, k]
 events[b, k]   = mean_o state[b, k, o]
-activity[b, k] = min(events[b, k], own[b, k])
+activity[b, k] = events[b, k] * own[b, k]
 ```
 
-`state` is what `BasicPercepts.stamp_bank_state` writes on the bank. `events` is the admission: the mean of the two lanes (Alec, 2026-12-12), bounded by the occurrence's own activity as now (`SentenceAttends.bounded`).
+`state` is what `BasicPercepts.stamp_bank_state` writes on the bank. `events` is the admission: the mean of the two lanes (Alec, 2026-12-12), multiplied by the occurrence's own activity (`SentenceAttends.attended_activity`).
 
 ### Why the greatest, and why relative strength
 
@@ -149,7 +148,7 @@ Both call `Salience.rows_asked_lanes` with the field's evidence in place of a re
 | `Salience.asked_rows_lanes` | The both term added to lane 0 | Added to both lanes |
 | `Salience.salience` | Occurrence pair by a sum over rows, clamped; `SalienceMap.rows` net difference | Greatest over rows (`occ_state`); `events` sum over rows and lanes; `SalienceMap.rows` removed |
 | `RequestRead` | `ask_against_bias` starts at −8, or 3 below the for lane | Starts equal to the for lane (`0` / `val`), weights at zero |
-| `SelectedSigma._pile_sums` | No filter | `min(s, x)` filter (`filtered_presence=True`), at order zero, under the parameter |
+| `SelectedSigma._pile_sums` | No filter | multiplicative filter (`filtered_presence=True`), at order zero, under the parameter |
 | The unit delay on percepts | Stores presence | Stores presence in `_percept_delay_*` and filtered pair in `_percept_pair_*` |
 | `BasicPercepts.stamp_bank_state` | Runs only when `state_entries` exists (`architecture.parallelState`) | Two state wires created whenever `openStateAttention` or `parallelState` is true |
 | `data/model.xml`, `data/model.xsd` | No entry | `<openStateAttention>true</openStateAttention>` |
@@ -256,4 +255,4 @@ Commit `6a84898ab0` rewrote `Salience.rows_asked_lanes` and `Salience.salience` 
 
 Ruling & remaining **C2** items ([todo](../../todo.md)):
 - **Settled (Alec, 2026-12-12):** Use the unclamped **mean** of the two lanes (`events = occ_state.mean(-1)`) — counts both `for` and `against` linearly without saturation (`<= 1`) — and update [ModelLoop](../ModelLoop.md#state) and this spec alongside `Salience.py`.
-- Built: `Salience.rows_asked_lanes` takes each lane down alone by `sigma.back_rows` and opens a row on that lane by the magnitude of the result: the sign of a weight is applied by the way up (the for and against piles), not by the way back, so a row that counts against a concept is opened by either lane of that concept and its presence is capped by the lane the request used. The way back is now a solve, so this spec's checks of the route-by-route way back (the three-row table, no netting, no dilution) are superseded by Alec's ruling of 2026-12-11 that salience is the inverse; `test_item11_state_and_wff.py` tests the inverse on square Sigmas. `back_presence_lanes`, `through_the_reading` and `where_share` are removed.
+- Historical implementation before the independent gates and multiplicative filter. `Salience.rows_asked_lanes` takes each lane down alone by `sigma.back_rows` and opens a row on that lane by the magnitude of the result: the sign of a weight is applied by the way up (the for and against piles), not by the way back, so a row that counts against a concept is opened by either lane of that concept and its presence is capped by the lane the request used. The way back is now a solve, so this spec's checks of the route-by-route way back (the three-row table, no netting, no dilution) are superseded by Alec's ruling of 2026-12-11 that salience is the inverse; `test_item11_state_and_wff.py` tests the inverse on square Sigmas. `back_presence_lanes`, `through_the_reading` and `where_share` are removed.

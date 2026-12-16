@@ -16723,7 +16723,7 @@ class ConceptualSpace(Space):
         return field
 
     def _order_zero_filtered(self, lanes, inputs, rows):
-        """Return both lanes of filtered ``order_zero`` concepts using ``[min(s_0, x), min(s_1, x)]``."""
+        """Return both lanes of filtered ``order_zero`` concepts using ``[s_0 * x, s_1 * x]``."""
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
         return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True)
@@ -16759,8 +16759,8 @@ class ConceptualSpace(Space):
         lanes, and over proprioception's rows where ``proprio`` gives them."""
         own = proprio is not None and bool(self.proprioceptive_rows)
         if row_filter is not None and self.open_state_attention:
-            from BasicPercepts import lesser
-            filtered = lesser(row_filter[:, :, None, :].to(values), values[..., 0:1])
+            from BasicPercepts import attended_presence
+            filtered = attended_presence(row_filter[:, :, None, :].to(values), values[..., 0:1])
             if self.percept_delay:
                 values, inputs = self.delayed_percepts(
                     values, inputs, publish=publish, keep=keep, present_only=present_only,

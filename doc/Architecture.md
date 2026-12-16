@@ -889,15 +889,13 @@ spans several tokens (`ice cream`) is an event of its own at its start. The
 first Pi is read only on the rows the lookup names, and nothing on a look's
 path reads a span of the input again.
 
-**A look is an activity over the bank.** An event's activity in a look is its
-own activity, times its what match, times its where match: a percept is in
-the look to the degree that both what it is and where it stands are salient. Before the where, an event's activity is its share of the
-request capped at its own activity; the share already carries the activity,
-so the two are not multiplied, and an event that two asked rows share is
-counted once. What is not active is absent on both lanes and is never
-evidence against. Attention dims; it does not cut: what lies away from where
-the request looks is lowered by degree, by the radius and the magnitude of
-what asks, with no floor.
+**A look is an activity over the bank.** The match on what, where and
+when determines which requests reach an occurrence. Its mean openness
+multiplies the occurrence’s own activity. At Order 0 the for and against
+gains then multiply the percept presence independently before Sigma sums
+the evidence. At a fixed positive gain, a stronger input still contributes
+more. A completely closed lane transmits nothing. Geometry still uses
+shared size when comparing parts. See the [filter rule](plans/2026-12-10-open-state-attention.md#the-way-up-the-filter).
 
 **The request** is the output of `look`: a mask over all concepts, on the
 two lanes, and learned. It names a place in the tree of concepts, and the

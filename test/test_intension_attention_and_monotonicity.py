@@ -313,7 +313,7 @@ def test_sparse_sigma4_candidate_init_stays_inside_unit_l1_ball():
 
 
 def test_upper_negation_and_order_zero_gate_vs_imagination():
-    from BasicPercepts import lesser
+    from BasicPercepts import attended_presence
     from Salience import rows_asked_lanes
     sigma = SparseSigma4(2, 1, 2, nonlinear=False, n_candidates=1)
     sigma.full_start = 0
@@ -330,7 +330,7 @@ def test_upper_negation_and_order_zero_gate_vs_imagination():
     gate = rows_asked_lanes(sigma, rows, request, gate=True)
     assert torch.equal(gate, request * torch.eye(2)[:, None])
     observed = torch.full((2, 3, 1, 1), .75)
-    admitted = lesser(gate[:, :, None], observed)
+    admitted = attended_presence(gate[:, :, None], observed)
     piles = sigma._sums(admitted, rows, [0], False, piles=True, filtered_presence=True)
     assert torch.equal(piles[0, :, 0], request[0] * .75)
     sigma.source_range = (0, 2)
