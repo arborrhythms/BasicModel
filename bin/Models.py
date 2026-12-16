@@ -6296,7 +6296,7 @@ class BasicModel(BaseModel):
                     reader=reader, work=work, space_id=PrimedSymbolReader.SPACE_LTM))
 
     def _choose_selected_thought_action(self, root, active, actions, *, row,
-                                        level, pressure, evidence=None, work=None):
+                                        level, pressure, evidence=None, work=None, admission=False):
         """All compatible operations enter the grammar's existing softmax."""
         from Queries import GrammarRequest
         actions_seq = tuple(actions)
@@ -6319,12 +6319,16 @@ class BasicModel(BaseModel):
         tree = (None if stm is None or not hasattr(stm, 'state')
                 else chooser.tree_read(stm.state, field_symbols(self))[min(int(row), stm.state[0].shape[0] - 1)])
         from SentenceAttends import select_requests
-        if work is not None and not work.remaining and None in actions_seq:
+        # Admission decides whether a closed field opens an episode. It
+        # executes no operation. A chosen episode with no work records its
+        # cutoff immediately, without granting the executor an extra step.
+        remaining = 1 if admission or work is None else work.remaining
+        if not remaining and None in actions_seq:
             return None
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad):
             chosen, probability, valid = select_requests(
                 chooser, None if tree is None else stm.state, int(row), viewed, requests, operators,
-                tree, 1 if work is None else work.remaining)
+                tree, remaining)
         if len(actions_seq) == 1:
             from Meaning import require_sentence_tensor
             require_sentence_tensor(valid[0].bool(), 'thought selected an illegal operation')
@@ -6417,7 +6421,7 @@ class BasicModel(BaseModel):
             actions = tuple(stream_candidates(registry, meaning, meaning, meaning, (),
                 stm=self.conceptualSpace.stm, **reading_options)) + (None,)
             action = self._choose_selected_thought_action(meaning, meaning, actions,
-                row=row, level=0, pressure=0., work=meter)
+                row=row, level=0, pressure=0., work=meter, admission=True)
             if action is None:
                 return SelectedThoughtResult(meaning, dict(support_true=0., support_false=0.,
                     evidence_kind='bound', incomplete=()), meter, (), None)

@@ -168,3 +168,18 @@ def test_request_payload_survives_detachment_break_and_checkpoint():
         assert torch.equal(payload['cue'], original)
         assert torch.equal(payload['content'], original[:2])
         assert payload['predicate'] is None
+
+
+def test_request_pages_preserve_precision_and_release_history_at_reset():
+    ledger = _mtm().reference_ledger
+    ledger._request_capacity = 2
+    first = torch.rand(3).bfloat16()
+    second = torch.rand(5)
+    third = torch.rand(2)
+    for cue in (first, second, third):
+        ledger.keep_request(dict(cue=cue))
+    for slot, cue in enumerate((first, second, third)):
+        assert torch.equal(ledger.request_payload(slot)['cue'].float(), cue.float())
+    ledger.restore(None)
+    assert not ledger._saved_cue.numel()
+    assert ledger.keep_request(dict(cue=third)) == ('request_slot', 0)

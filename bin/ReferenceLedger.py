@@ -724,7 +724,11 @@ class ReferenceLedger(nn.Module):
         slot = len(self._request_shapes)
         row = slot - self._request_start
         if row == self._request_capacity:
-            raise OverflowError('reference request slab exhausted')
+            from BreakPacket import current
+            if current() is not None:
+                raise OverflowError('reference request slab exhausted')
+            self.finish_requests()
+            row = 0
         shapes = []
         for key in self._request_fields:
             value = request.get(key)
@@ -734,9 +738,10 @@ class ReferenceLedger(nn.Module):
             require_sentence_tensor(torch.isfinite(value).all(), 'non-finite reference request')
             name = 'request_' + key
             slab = getattr(self, name)
-            if not slab.numel() or slab.size(1) < value.numel():
-                width = max(value.numel(), 1)
-                grown = value.new_zeros(self._request_capacity, width)
+            dtype = torch.promote_types(slab.dtype, value.dtype) if slab.numel() else value.dtype
+            if not slab.numel() or slab.size(1) < value.numel() or slab.dtype != dtype:
+                width = max(slab.size(1), value.numel(), 1)
+                grown = value.new_zeros(self._request_capacity, width, dtype=dtype)
                 if slab.numel():
                     grown[:, :slab.size(1)].copy_(slab)
                 setattr(self, name, grown)
@@ -769,6 +774,13 @@ class ReferenceLedger(nn.Module):
                 site[key] = torch.as_tensor(site[key], device=like.device, dtype=like.dtype)
         return site
 
+    def _reset_requests(self):
+        self._request_shapes.clear()
+        self._request_start = 0
+        for key in self._request_fields:
+            name = '_saved_' + key
+            setattr(self, name, getattr(self, name).new_empty(0, 0))
+
     def finish_requests(self):
         """Recycle working rows at break without aliasing earlier handles."""
         end = len(self._request_shapes)
@@ -780,7 +792,7 @@ class ReferenceLedger(nn.Module):
             if not slab.numel():
                 continue
             old = getattr(self, '_saved_' + key)
-            if old.size(0) < end or old.size(1) < slab.size(1):
+            if old.size(0) < end or old.size(1) < slab.size(1) or old.dtype != slab.dtype:
                 grown = slab.new_zeros(max(2 * old.size(0), end), slab.size(1))
                 grown[:old.size(0), :old.size(1)].copy_(old)
                 setattr(self, '_saved_' + key, grown)
@@ -1833,8 +1845,7 @@ class ReferenceLedger(nn.Module):
         """Validate a complete pool before replacing its current context."""
         if state is None:
             self.entries, self.names, self.pending = {}, {}, {}
-            self._request_shapes.clear()
-            self._request_start = 0
+            self._reset_requests()
             self.pending_step = 0
             self.closes, self.accesses = {}, {}
             self.transient_used.zero_()
@@ -2002,9 +2013,15 @@ class ReferenceLedger(nn.Module):
                 or any(entry.transient is not None for entry in entries.values() if entry.symbol is not None)
                 or not torch.equal(used.cpu(), torch.tensor([int(identity) in claimed for identity in self.transient_ids], device='cpu'))):
             raise ValueError('identity checkpoint transient assignments are inconsistent')
-        self._request_shapes.clear()
-        self._request_start = 0
-        for request in state.get('requests', ()):
+        requests = state.get('requests', ())
+        for request in requests:
+            if not isinstance(request, dict) or set(request) != set(self._request_fields):
+                raise ValueError('invalid reference request record')
+            for value in request.values():
+                if value is not None and (not torch.is_tensor(value) or not torch.isfinite(value).all()):
+                    raise ValueError('invalid reference request payload')
+        self._reset_requests()
+        for request in requests:
             self.keep_request({key: value.to(self.entry_rows.device) for key, value in request.items()
                                if value is not None})
             if len(self._request_shapes) % self._request_capacity == 0:
@@ -2035,4 +2052,5 @@ class ReferenceLedger(nn.Module):
         n_free = avail.sum()
         if device is not None:
             packed = packed.to(device=device)
+            n_free = n_free.to(device=device)
         return packed, n_free
