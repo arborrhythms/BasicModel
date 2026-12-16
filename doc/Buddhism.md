@@ -149,6 +149,28 @@ speech that remains would support or refute this. The experiment is
 specified and not yet run
 ([Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30)).
 
+## Agency and dependent coorigination
+
+In “Alec helps Bea,” Bea is the grammatical object. Receiving help may
+change what Bea is able to do. If Bea then helps Alec, her action changes
+his circumstances in turn. One interpretation of dependent coorigination
+is that each participant helps condition the other’s capacity to act.
+In that sense, attending to what Bea can do next can restore agency to
+the person described only as the object of the first sentence.
+
+```text
+Witnessed    Alec helps Bea → Bea has new possibilities
+Replay       Begin with those possibilities → trace their conditions
+Supposition  Bea chooses to help Alec → consider effects on Alec
+```
+
+Backward replay alone leaves the original agent unchanged. The third
+line introduces a new hypothetical action. [Shankar’s proposed comparison](Personalities.md#shankar-and-the-golden-rule)
+separates those operations. The [model’s observed and imagined records](ModelLoop.md#registered-rounds)
+make their sources inspectable during a pass. Whether dreaming teaches
+perspective exchange is an empirical question. The interpretation of
+agency goes beyond that test.
+
 ## Why this is relatively safer for children
 
 An argument from the design, not a measured outcome.

@@ -683,6 +683,36 @@ determined content is, not merely how *settled* it is. The epistemic and
 contemplative luminosities coincide in magnitude and differ only in the
 sign-weighting.
 
+## Rehearsing a possible action
+
+Consider a cup beside a full jug. The relation *beside* can guide
+Attention without visualizing either object. An open look might show
+the rim and leave the handle hidden. Cognition can entertain a handle
+on the far side. The expected handle remains an implication. An
+independent look can confirm it or reveal that it is broken.
+
+**Proposed planning experiment.** Suppose I turn the cup. Apply a learned
+turning relation to a copy of the situation. Ask `imagine()` to render
+the resulting handle position. If its sweep intersects the jug, consider
+moving the jug first. Compare the alternatives before acting.
+
+```text
+Observed cup and jug → committed situation → choose where to look
+                             ↓ suppose a turn
+                       imagined handle arc → examine clearance
+                             ↓ alternative
+                       suppose moving the jug → examine again
+```
+
+Keep the hypothetical movement and its consequences together. Returning
+to the original scene must leave the jug in its observed position.
+Learning an implication of a supposition differs from learning that the
+event occurred. Test the latter against a fresh observation. The
+[registered loop](ModelLoop.md#registered-rounds) supplies a delay and
+[the sensory field](ExpectationRetention.md#which-expectation-is-being-tested)
+preserves sources. Neither capability by itself demonstrates a planner
+or requires continuous prediction of the next stimulus.
+
 ## Expectation as a Gain; Attention as Exclusion
 
 In the first formulation, of 2026-09-20, the expected idea was to

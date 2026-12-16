@@ -121,11 +121,30 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
 
 - **Shankar**, named for the Advaita scholar, takes the Golden Rule perspective by
   exchanging the subject and object of an action. On perceiving “Alec helps Bea,”
-  Shankar can consider “Bea helps Alec.” The first describes the observation; the
+  the proposed Shankar could consider “Bea helps Alec.” The first describes the observation; the
   second lets Shankar consider the same action from the other participant's position.
   The proposed [dreaming experiment](plans/2026-12-15-imagination-and-expectation.md#shankar-and-golden-rule-learning-in-dreams)
   asks whether replaying an encounter backward helps Shankar discover
   how the person acted upon can in turn act on the original subject.
+
+### Shankar and the Golden Rule
+
+**Proposed experiment.** Preserve a witnessed episode in which Alec helps
+Bea. During a dream, replay the outcome first. What could Bea now do
+because of the help? Separately let Bea occupy the acting role and imagine
+a reciprocal act. Run four conditions on matched episodes.
+
+| Replay order | Roles preserved | Roles exchanged |
+| --- | --- | --- |
+| Forward | Alec helps Bea | Suppose Bea helps Alec |
+| Backward | Trace Bea’s changed situation to Alec’s act | Trace a supposed benefit to Alec back to Bea’s possible act |
+
+Score two answers independently on unfamiliar encounters. Can Shankar
+identify who helped whom? Can Shankar consider a helpful act from the
+other position? Keep imagined episodes out of the witness count. No
+result on [sensory source separation](../test/test_item10_sensory_surface.py)
+establishes Golden Rule learning. See the [agency interpretation](Buddhism.md#agency-and-dependent-coorigination)
+and [voluntary rehearsal](Philosophy.md#rehearsing-a-possible-action).
 
 **The first comparison: the math corpus (Alec, 2026-11-30).** "creat and
 test the models in conjunction with the math corpus, on the basis of what you

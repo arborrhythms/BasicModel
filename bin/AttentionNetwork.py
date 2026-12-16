@@ -80,7 +80,11 @@ class AttentionNetwork(nn.Module):
         self.tail_proj = silent(8)
         self.proprio_proj = silent(encoding.proprio_width)
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
-        if TheXMLConfig.get('architecture.pipelinedRounds', default=False):
+        self.lagged_rounds = bool(TheXMLConfig.get('architecture.laggedRounds', default=False))
+        staged = TheXMLConfig.get('architecture.pipelinedRounds', default=False)
+        if self.lagged_rounds and not staged:
+            raise ValueError('laggedRounds requires pipelinedRounds')
+        if staged:
             self.idle_head = nn.Parameter(torch.zeros(3, self.width))
             self.idle_bias = nn.Parameter(torch.zeros(3))
             self.progress_idle = nn.Parameter(torch.zeros(4, 3))
@@ -147,6 +151,7 @@ class AttentionNetwork(nn.Module):
         memo[id(self)] = result
         nn.Module.__init__(result)
         result.width = self.width
+        result.lagged_rounds = self.lagged_rounds
         result.__dict__['_prefix_cache'] = None
         for p_name, p in self._parameters.items():
             result._parameters[p_name] = copy.deepcopy(p, memo)
@@ -287,7 +292,10 @@ class AttentionNetwork(nn.Module):
         state ``stm`` (:class:`Memory.STMChunks`; ``None`` where the path
         keeps no tree): the scores of the menu, its own percepts, and the
         shared encoding it read (:class:`AttentionRound`)."""
-        encoded = self.encoding(cognitive_state, stm)
+        return self.decide(self.encoding(cognitive_state, stm), stm)
+
+    def decide(self, encoded, stm):
+        """Score a shared committed encoding without running the encoder twice."""
         h = self.units(encoded)
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
         return AttentionRound(self.scores(h, stm), self.percepts(h), encoded, idle)

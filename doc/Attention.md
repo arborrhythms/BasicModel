@@ -1,14 +1,40 @@
 # Attention, `look` and `act`
 
-A round of the sentence loop runs three networks. Attention chooses the round's operator. `look` forms the request of a look. `act` forms a motor stroke. Each has its own layers; no hidden vector passes from one to another. They read one shared encoding of the round, computed once in [Attends._choose_round](../bin/SentenceAttends.py). The design and its acceptance checks are in the [plan](plans/2026-12-10-attention-look-act.md).
+[The Model](Architecture.md#overview) runs four networks. Cognition supplies
+the committed conceptual field. Attention selects work. Sensation forms
+the request and Action forms a stroke. They share an encoding of the
+snapshot, with distinct trained heads for choice, request and stroke.
 
 | Network | Class | Reads | Gives |
 | --- | --- | --- | --- |
+| Cognition | [CognitiveState](../bin/CognitiveState.py) and [graph operations](../bin/SentenceAttends.py) | concepts, delays, STM and confirmed receipts | updated concepts, tree and memory proposals |
 | Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` and its own percepts `[B, own]` |
-| `look` | [LookNetwork](../bin/LookNetwork.py) | the shared encoding (last look's place via proprioception) and percept rows | two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` → concept request `[V, B, 2]` |
-| `act` | [MotorNetwork](../bin/MotorCortex.py) | the shared encoding, on whose proprioceptive rows the place of its own last stroke lies, and the symbols of the cognitive state, which it weighs | concept activations `[B, V, 2]` and the stroke's `.where` |
+| Sensation (`look`) | [LookNetwork](../bin/LookNetwork.py) | the shared encoding (last look's place via proprioception) and percept rows | two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` → concept request `[V, B, 2]` |
+| Action (`act`) | [MotorNetwork](../bin/MotorCortex.py) | the shared encoding, on whose proprioceptive rows the place of its own last stroke lies, and the symbols of the cognitive state, which it weighs | concept activations `[B, V, 2]` and the stroke's `.where` |
 
-The [imagination and expectation proposal](plans/2026-12-15-imagination-and-expectation.md) places conceptual expectation before operator selection and renders selected implications in sensory space on demand. The sections below describe the live reader.
+## Execution schedules
+
+```text
+Default     Attention → one selected operation → commit
+Three-way   Attention → [Cognition | Sensation | Action] → commit
+Four-way    [Attention issues next | Cognition | Sensation | Action] → commit
+```
+
+Use `pipelinedRounds=true` for three-way execution. Adding
+`laggedRounds=true` registers the commands for the next tick. Both
+default off. The three choices have independent idle scores. A pending
+unit can depart while a look refills its slot. A done choice cancels
+siblings in its own command. Reservations keep incompatible writes apart.
+The [registered trace](ModelLoop.md#registered-rounds) explains timing.
+
+For example, seeing a cup can activate its handle in Cognition. Attention
+can choose to examine that part from the committed concepts and priming
+alone. Sensation decides which percepts to request. With `projectOnDemand`
+enabled, eager dispatch skips unused projections on thought-only ticks.
+Whole-loop capture retains masked work. [Selection tests](../test/test_item10_conceptual_selection.py)
+check independent head gradients, withheld evidence and reconstruction.
+[Stage 3 tests](../test/test_item10_stage3.py) check read order. Physical
+kernel overlap requires a device trace.
 
 ## The shared encoding
 
@@ -30,7 +56,7 @@ The subjective state is one modality: a record of the previous mental state, wri
 
 | Rows | Count | What they hold |
 | --- | --- | --- |
-| `operators` | the menu | The operator the last round drew. |
+| `operators` | the menu | The primary operator for the previous round. Stage history retains all three choices. |
 | `did_not_run`, `words_left`, `unit_pending`, `motor_room` | 4 | The chosen operator did not run; words are left unread; a unit was looked at and is not yet enqueued; there is room for a stroke. |
 | `now` | `WHEN_WIRES` | The present of the clock, in the encoder's code. |
 | `where` | `2*WHERE_WIRES` | The place last attended (`CarriedState.last_where`), as the where code of its two occupied endpoints (`Proprioception.where_code`). |
@@ -55,9 +81,9 @@ percepts = sigmoid(write · h + write_bias)
 
 `AttentionNetwork.forward(cognitive_state, stm)` returns an `AttentionRound`: the scores, the percepts, and the encoding it read. Its width is `architecture.attentionWidth`.
 
-- The scores cover every operator of the one menu. `read_scores` ([TreeRead](../bin/TreeRead.py)) adds each operator's read of the pending structure of STM, the tree's rows in prefix order. [ComposeRounds.choose](../bin/Attention.py) takes the scores and applies legality; under learned legality nothing is masked, and Attention learns what cannot run from the proprioceptive rows.
+- The scores cover every operator of the one menu. `read_scores` ([TreeRead](../bin/TreeRead.py)) adds each operator's read of the pending structure of STM, the tree's rows in prefix order. [ComposeRounds.choose](../bin/Attention.py) takes the scores and applies legality; under learned legality invalid operations can incur a cost, subject to the schedule’s write reservations, and Attention learns from proprioceptive feedback.
 - `tail_proj`, `proprio_proj`, `stm_proj` and `op_head` start at zero, so every score starts at zero.
-- The percepts are Attention's working memory. The loop seats them in the last proprioceptive rows, `AttentionNetwork.own` of them: the width of the write head, read from `architecture.attentionPercepts` when the network is built. `look` and `act` read them in the same round, and Attention reads them in the next. The write is not detached: a loss on the next round's scores, or on the same round's request, reaches `write`. The head starts silent: weights zero, bias `architecture.requestReadStart`.
+- The percepts are Attention's working memory. The loop seats them in the last proprioceptive rows, `AttentionNetwork.own` of them: the width of the write head, read from `architecture.attentionPercepts` when the network is built. In synchronous execution `look` and `act` read them in the same round. Registered execution uses the previously committed memory. Attention reads its own write on the next round. The write is not detached: a loss on the next round's scores, or on the same round's request, reaches `write`. The head starts silent: weights zero, bias `architecture.requestReadStart`.
 
 ### Residual into Attention
 
@@ -84,6 +110,11 @@ In [BaseModel.objective_parameter_groups](../bin/Models.py), `look_network` and 
 
 | Parameter | Meaning |
 | --- | --- |
+| `architecture.pipelinedRounds` | Enable compatible same-tick choices. Default false. |
+| `architecture.laggedRounds` | Issue next-tick commands. Requires pipelined rounds. Default false. |
+| `architecture.projectOnDemand` | Skip unused projections outside whole-loop capture. Default false. |
+| `architecture.sensoryField` | Keep observed and imagined records and enable blink. Default false. |
+| `architecture.sensoryPermeability` | Read-time weight of the mean image, above zero and at most one. Default 0.1. |
 | `architecture.attentionWidth` | Width of Attention's hidden state. |
 | `architecture.requestReadWidth` | Width of `look`'s hidden state. |
 | `architecture.requestReadStart` | Start bias of the request's ask and of Attention's write head. |

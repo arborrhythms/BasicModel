@@ -9,12 +9,31 @@ content. At the percept level the residual is signed and is computed beside
 the observed signal, which the forward path carries unchanged
 ([Percept arrivals](#percept-arrivals)).
 
-Expectation is not prediction: it is an aid to understanding and supplies
-missing data, and it works on percepts and on the field, never on a whole
-sentence or on an idea, which is a computed value (Alec, 2026-11-17). Nothing
-estimates a sentence. No read is made at a sentence's close or for the next
-row of a document, no sentence is taken as a target, and nothing answers what
-comes next.
+## Which expectation is being tested?
+
+The committed conceptual field represents implications of the present
+situation. Attention may act on them directly. A deliberately supposed
+situation can also have implications, as in the [rehearsal example](Philosophy.md#rehearsing-a-possible-action).
+A command register delays execution by a tick. It introduces no target
+for what the world will present next.
+
+The [six interventions](Testing.md#stage-4-audit-only) and their
+[tests](../test/test_item10_expectation_audit.py) distinguish the
+following signals. All six remain in place.
+
+| Mechanism | Signal that a replacement would have to preserve |
+| --- | --- |
+| OccurrenceCredit | Reconstruction of the examined window and gradient to the request, even when detaching it leaves the error value unchanged. |
+| LookForecast | A concealed region estimated from visible context. Withheld detail stays out of the estimate. |
+| ConceptExpectation | Prefix-dependent omitted properties. The current Sleep admission guard also controls S0 and S1 replay. |
+| PerceptExpectation | Arrival history, residual and local learning, even when attended content is unchanged. |
+| SymbolExpectation | Distinct readings of equal present input given different prior fields, with document resets. |
+| IdeaRead | A separate loss from the opening observation to the eventual semantic root. The detached teacher isolates its gradients. |
+
+The last signal compares two readings within the same sentence. Temporal
+relations and local prediction losses do not require a continuous stream of
+next-input targets. Before retiring a mechanism, compare its learning,
+state, gradient and replay effects as well as its forward result.
 
 `SymbolExpectation` owns one activation predictor used during
 composition for the field of symbols produced by the grammar (`SymbolField`).
@@ -88,14 +107,20 @@ read the attenuated whole, and the estimate when they ask what was expected;
 salience, retention, orienting and the predictor's training read the residual
 lanes.
 
-Expected activation separately primes selection. It is never added to
-comprehension, so top-down expectation reaches perception only through
-attention, biasing where the reading looks, never as content: a hallucination
-here is a concept conceived without perceptual evidence, not a percept
-predicted into existence. One exception is proposed: an image made
-deliberately by `imagine()` leaves a faint trace in perception through a
-[semi-permeable filter](plans/2026-12-15-imagination-and-expectation.md#the-filter-between-imagination-and-perception),
-which cannot reverse clear evidence (Alec, 2026-12-15). The shipped defaults are two zero gains
+Expected activation primes selection. With `sensoryField=true`,
+[the model](Architecture.md#overview) also holds an observed record and
+a separate imagined record. A look supplies presence through independent
+Order-0 gates. An image can mark an opposing percept as expected absent.
+`blink` restarts both means on selected lanes. The
+[filter](plans/2026-12-15-imagination-and-expectation.md#the-filter-between-imagination-and-perception)
+compares the sources before blending at examined addresses. At read time,
+each observation has unit weight and the **mean** image has one fixed
+weight (`sensoryPermeability`, default 0.1). Repetition alone cannot
+increase that weight. With no observation the image is attenuated.
+[Filter tests](../test/test_sensory_field.py) cover contrary and ambiguous
+evidence. The blend never supplies a word receipt.
+
+The shipped defaults are two zero gains
 (`perceptExpectationGain`, `symbolExpectationGain`), and `expectationPrime=true` (Alec). The
 selection prime is separate from the gains, and
 a nonzero gain must first pass the zero-gain
