@@ -89,7 +89,7 @@ def test_checks_after_the_break_wait_for_the_next_one():
             pass
 
 
-def test_a_failed_stream_is_not_committed_and_the_parameters_do_not_move(monkeypatch, tmp_path):
+def test_a_failed_brick_commits_nothing_and_the_parameters_do_not_move(monkeypatch, tmp_path):
     from Assessment import begin_echo_lesson
     from data import SentenceStreamDataset
     from test_item10_sentence_bricks import _install_space_cut
@@ -112,25 +112,43 @@ def test_a_failed_stream_is_not_committed_and_the_parameters_do_not_move(monkeyp
         stream = SentenceStreamDataset(texts, 2)
         monkeypatch.setattr(data, 'has_supervised_outputs', False)
         monkeypatch.setattr(data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': stream})())
-        commit, observe, offered = model._commit_sentence, model._sentence_observation, []
+        publish, observe, offered = model._publish_sentence_close, model._sentence_observation, []
 
         def failing(state, sid, active, observation):
             require_sentence_tensor(torch.tensor([True, False]), 'injected', streams=True)
-            return commit(state, sid, active, observation)
+            return publish(state, sid, active, observation)
 
         def observed(state, sid, active, **kwargs):
             if kwargs.get('admit'):
                 offered.append(active.tolist())
             return observe(state, sid, active, **kwargs)
 
-        monkeypatch.setattr(model, '_commit_sentence', failing)
+        monkeypatch.setattr(model, '_publish_sentence_close', failing)
         monkeypatch.setattr(model, '_sentence_observation', observed)
         steps = []
         monkeypatch.setattr(optimizer, 'step', lambda *a, **kw: steps.append(1))
         with pytest.raises(ValueError, match=r'injected \(streams \[1\]\)'):
             model.runEpoch(optimizer=optimizer, batchSize=2, split='train', max_batches=1)
-        assert offered == [[True, False]]
+        # The break was read before the commit: no stream was written.
+        assert offered == []
         assert not steps
         assert model.environment.packet.reads == 1
     finally:
         model.End()
+
+
+def test_a_failed_stream_is_masked_out_of_a_commit_made_before_the_break():
+    """A step that does not end the brick (accumulated gradients) commits
+    before the packet is read: the failed stream is not among the written."""
+    from types import SimpleNamespace
+    from Environment import Environment
+    from Models import BasicModel
+    environment, written = Environment(), []
+    model = SimpleNamespace(environment=environment,
+                            _commit_sentence=lambda state, sid, active, seen: written.append(active.tolist()))
+    with pytest.raises(ValueError, match='injected'):
+        with environment.packet.brick(2, torch.device('cpu')):
+            require_sentence_tensor(torch.tensor([True, False]), 'injected', streams=True)
+            BasicModel._commit_sound(model, None, 0, torch.tensor([True, True]), None)
+            assert written == [[True, False]]
+            environment.packet.read()

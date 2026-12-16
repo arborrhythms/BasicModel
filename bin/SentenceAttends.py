@@ -50,6 +50,7 @@ def staged_clauses(record):
              for k in range(valid.shape[1]) if bool(valid[b, k])]
             for b in range(valid.shape[0])]
 import torch
+from HostReads import free
 from RoundTensors import choose_each
 from torch.nn import functional as F
 
@@ -1262,7 +1263,7 @@ class Attends:
         open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         budget = walk.history.actions.shape[1]
         capturing = torch.compiler.is_compiling()
-        fixed_schedule = (capturing or self.present.device.type != 'cpu'
+        fixed_schedule = (capturing or not free(self.present)
                           or getattr(self.model, '_fixed_round_schedule', False))
         enabled_tree = self.model.languageSpace.enabled_tree_operators()
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
@@ -2700,7 +2701,7 @@ class Attends:
         if regions and own_rows is not None:
             own_rows = own_rows.contiguous()
         # Inactive lanes have no fixation window to grade; keep accelerator and captured paths free of scalar polls.
-        idle = not torch.compiler.is_compiling() and rows.device.type == 'cpu' and not rows.any()
+        idle = free(rows) and not rows.any()
         anticipated = (None if self.look_credit is None or idle else
                        self.look_credit.forecast(request, current, previous, attended=attended,
                                                  activity=own, intension=intension))

@@ -186,3 +186,28 @@ def test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it(tmp_pat
         assert 'lower' in taken and checked >= len(seen)
     finally:
         model.End(); model.symbolSpace.soft_reset()
+
+
+def test_the_walk_without_reads_computes_the_same_tree_and_gradient(built):
+    """An accelerator walks the tree in fixed shapes: the same nodes, values
+    and leaf gradients as the walk that reads, for random trees."""
+    from HostReads import accelerator_rules
+    language = built.languageSpace
+    generator = torch.Generator().manual_seed(int(torch.randint(2**31, ())))
+    for _ in range(3):
+        tree, taken = grow(language, generator)
+        assert any(name != 'push' for name in taken)
+        found = []
+        for fixed in (False, True):
+            leaves = tree[C.BUFFER].detach().clone().requires_grad_()
+            if fixed:
+                with accelerator_rules():
+                    values, computed = evaluate(language, tree, leaves=leaves)
+            else:
+                values, computed = evaluate(language, tree, leaves=leaves)
+            gradient, = torch.autograd.grad((values * C.held(tree)[..., None]).square().sum(), leaves)
+            found.append((values.detach(), computed, gradient))
+        (values, computed, gradient), (fixed_values, fixed_computed, fixed_gradient) = found
+        assert computed.any() and torch.equal(computed, fixed_computed)
+        torch.testing.assert_close(fixed_values, values)
+        torch.testing.assert_close(fixed_gradient, gradient)

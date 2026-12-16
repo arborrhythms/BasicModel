@@ -1,5 +1,7 @@
 """Training provenance, independent of whether a model has learned well."""
 from types import SimpleNamespace
+
+from Environment import Environment
 import pytest
 import torch
 
@@ -10,7 +12,7 @@ def _host():
     data = SimpleNamespace(source_manifest=dict(dataset='text', corpus=FINEWEB_CORPUS,
         shards=[dict(path='fixture.parquet', size=123)]), source_addresses={'train': addresses})
     program = SimpleNamespace(leaves=torch.empty(2, 4, device='meta'))
-    return SimpleNamespace(inputSpace=SimpleNamespace(data=data),
+    return SimpleNamespace(inputSpace=SimpleNamespace(data=data), environment=Environment(),
         _last_understanding=SimpleNamespace(sentence_fields={0: (program, program),
             1: (program, None)}, sentence_states=(program, program)))
 
@@ -32,10 +34,10 @@ def test_unaddressed_or_unfinished_presentations_do_not_claim_fineweb_training()
     from LearningEvaluation import record_fineweb_training
     model = _host()
     record_fineweb_training(model, split='train', source_rows=[[-1, 400], [None]])
-    assert model.environment.fineweb_training_progress.get('sentences', 0) == 0
+    assert model.environment.fineweb_training_progress is None
     model._last_understanding.sentence_fields = {0: (None, None)}
     record_fineweb_training(model, split='train', source_rows=[0, 1])
-    assert model.environment.fineweb_training_progress.get('sentences', 0) == 0
+    assert model.environment.fineweb_training_progress is None
 
 
 def test_learning_gate_uses_recorded_sentences_not_epochs_or_batch_estimates():

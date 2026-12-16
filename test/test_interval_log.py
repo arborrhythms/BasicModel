@@ -13,7 +13,7 @@ def test_disabled_interval_does_no_collection(monkeypatch):
     from util import TheXMLConfig
     monkeypatch.setattr(TheXMLConfig, 'training', lambda key, default=None: 0)
     monkeypatch.setattr(IntervalLog, 'captured_metrics', lambda *_: (_ for _ in ()).throw(AssertionError('unexpected read')))
-    assert IntervalLog.observe_interval(SimpleNamespace(), training=True, split='train') is None
+    assert IntervalLog.observe_interval(SimpleNamespace(environment=SimpleNamespace(train_batches_seen=0)), training=True, split='train') is None
 
 
 def test_interval_is_read_only_and_records_probe_cost(tmp_path, monkeypatch):

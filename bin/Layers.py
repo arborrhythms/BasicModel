@@ -13,6 +13,7 @@ import collections
 import numpy as np
 from RoundTensors import index_range, as_index
 import torch
+from HostReads import free
 import math
 import random
 import uuid
@@ -8940,8 +8941,7 @@ class SelectedSigma(Layer):
     def active_targets(self, targets):
         """Test each order after higher orders have moved its targets."""
         active = targets.detach().amax(-1) > 0
-        if (hasattr(self, 'full_start') and not torch.compiler.is_compiling()
-                and targets.device.type == 'cpu' and not active.any()):
+        if hasattr(self, 'full_start') and free(targets) and not active.any():
             return None
         return active
 
@@ -9961,7 +9961,7 @@ def _order_field_pi_sparse(
     if not indices.numel() or not field.size(-1):
         return stated.clone(memory_format=torch.contiguous_format)
     active = indices[:, 0] >= 0
-    if field.device.type == 'cpu' and not bool(active.any()):
+    if free(field) and not bool(active.any()):
         return stated.clone(memory_format=torch.contiguous_format)
     mask = (indices >= 0) & active[:, None]
     vals = field[..., indices.masked_fill(~mask, 0)]
@@ -9991,7 +9991,7 @@ def _order_field_pi_sparse_grad(
             dy.clone(memory_format=torch.contiguous_format),
         )
     active = indices[:, 0] >= 0
-    if field.device.type == 'cpu' and not bool(active.any()):
+    if free(field) and not bool(active.any()):
         return (
             field.new_zeros(field.shape),
             exponents.new_zeros(exponents.shape),
@@ -10129,12 +10129,12 @@ class OrderFieldPi(Layer):
         if not self.n_candidates:
             return symbols, None
         weights = self.receptive_weights().to(field)
-        if not torch.compiler.is_compiling() and field.device.type == 'cpu' and not self.candidate_weight.is_inference():
+        if free(field) and not self.candidate_weight.is_inference():
             w = self.candidate_weight
             key = (id(w), w._version, field.dtype, hasattr(self, 'full_start'))
             cached = self.__dict__.get('_fractional_weights')
             if cached is None or cached[0] != key:
-                cached = (key, bool((weights.detach() < 1).all()))
+                cached = (key, bool((weights.detach() < 1).all()))  # free(field)
                 self.__dict__['_fractional_weights'] = cached
             pooled = _CpuDensePi.apply(field, weights, cached[1])
         else:

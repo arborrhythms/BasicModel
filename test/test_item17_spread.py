@@ -309,9 +309,10 @@ def test_57d_the_percepts_stage_is_registered_beside_the_concepts():
     terms = {}
     registry = SimpleNamespace(error=lambda name, value, baseline, **kw: terms.__setitem__(name, (value, kw)))
     mask = torch.tensor([True])
+    from Environment import Clock
     from Memory import ModelState
     from Proprioception import CarriedState
-    stm, carried = ModelState(), CarriedState()
+    stm, carried = ModelState(Clock()), CarriedState()
     model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm,
                                                                               proprioception=carried)))
     carried.begin_looks(torch.zeros(1, 1, 2, dtype=torch.long), mask, like=stm.when_code)

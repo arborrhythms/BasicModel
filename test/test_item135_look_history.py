@@ -396,8 +396,9 @@ def test_proprioception_reads_the_last_round_from_the_loops_own_history():
     place = rows(3)
     state = dict(words_left=torch.tensor([True, False]), unit_pending=torch.tensor([False, True]),
                  motor_room=torch.tensor([True, True]))
+    from Environment import Clock
     from Memory import ModelState
-    now = ModelState().when_code.cpu()
+    now = ModelState(Clock()).when_code.cpu()
     first = last_round(rounds, now=now, **state)
     assert first.shape == (2, width(3)) and not first.requires_grad
     assert torch.equal(first[:, place['now']], now.expand(2, -1))

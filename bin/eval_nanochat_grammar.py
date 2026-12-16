@@ -500,7 +500,7 @@ def build_eval_model(model_path, checkpoint=None, *, autoload=True):
     load_path = Path(checkpoint).resolve() if checkpoint is not None else None
     explicit_checkpoint = load_path is not None
     if load_path is None and autoload and _autoload_from_xml(model_path):
-        candidate = Path(model._checkpoint_path()).resolve()
+        candidate = Path(model.environment.checkpoint_path(model)).resolve()
         if candidate.exists():
             load_path = candidate
     loaded_path = None

@@ -23,6 +23,7 @@ it where its code holds what the members share and not what their nearest
 neighbours add.
 """
 import torch
+from HostReads import free
 
 from Layers import SparsePiLDU
 
@@ -310,12 +311,12 @@ def _field_shape(a, c, orders):
 
 @torch.library.custom_op("basicmodel::pool_field_grad", mutates_args=())
 def _pool_field_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=a.device.type == 'cpu' and not torch.compiler.is_compiling())
+    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=free(a))
 
 
 @torch.library.custom_op("basicmodel::pool_activity_grad", mutates_args=())
 def _pool_activity_grad(a: torch.Tensor, c: torch.Tensor, dy: torch.Tensor, orders: int) -> torch.Tensor:
-    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=a.device.type == 'cpu' and not torch.compiler.is_compiling(), orders=orders)[0]
+    return _tiled_pool_vjp(a, c, dy, cpu_shortcut=free(a), orders=orders)[0]
 
 
 @_pool_activity_grad.register_fake
@@ -341,7 +342,7 @@ def _tiled_pool_vjp(a, c, dy, *, cpu_shortcut, orders=0):
             factors = 1 - a * part
             grad = dy[..., start:stop]
             zero = factors == 0
-            if cpu_shortcut and not bool(zero.any()):
+            if cpu_shortcut and not bool(zero.any()):  # free(a)
                 g = grad * (factors.prod(0) / factors)
             else:
                 one = torch.ones_like(factors[:1])

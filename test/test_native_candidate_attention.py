@@ -62,7 +62,7 @@ def test_native_attention_checkpoint_and_missing_legacy_parameters(tmp_path):
     gc.collect()
     legacy = torch.load(path, map_location='cpu', weights_only=False)
     legacy['state_dict'] = {key: value for key, value in legacy['state_dict'].items()
-                            if not key.startswith('look_network.')}
+                            if not key.startswith('inputSpace.look_network.')}
     legacy['state_dict']['candidate_attention.readout.bias'] = torch.tensor([0.125])
     # The context's map and the request's start (retired in the eleventh
     # pass, rule 80) are dropped as the linear chooser's keys are.

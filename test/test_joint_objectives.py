@@ -16,7 +16,8 @@ def test_shared_grammar_operators_belong_to_the_diagnostic_set():
     from Models import BaseModel
     op = torch.nn.Linear(2, 2, bias=False)
     head = torch.nn.Linear(2, 2, bias=False)
-    owner = SimpleNamespace(outputSpace=head, synthesis_parameters=lambda: ())
+    head.motor_network = None
+    owner = SimpleNamespace(outputSpace=head, inputSpace=SimpleNamespace(look_network=None), synthesis_parameters=lambda: ())
     optimizer = torch.optim.SGD([*op.parameters(), *head.parameters()], lr=.1)
     groups = BaseModel.objective_parameter_groups(owner, optimizer)
     assert {id(p) for p in groups['reconstruction']} == {id(p) for p in op.parameters()}
@@ -181,6 +182,8 @@ def test_model_parameter_ownership_and_backward_dispatch():
     reader = torch.nn.Module()
     reader.register_parameter('weight', head)
     owner = torch.nn.Module()
+    reader.motor_network = None
+    owner.inputSpace = SimpleNamespace(look_network=None)
     owner.outputSpace, owner.synthesis_parameters, owner.errors = reader, lambda: (), Error()
     owner.conceptualSpaces = []
     owner._concept_owner = lambda: None

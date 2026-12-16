@@ -45,7 +45,7 @@ def metric(optimizer, parameter, like, rows=None):
         return torch.ones_like(like)
     if torch.is_tensor(step):
         if step.device.type == 'cpu':
-            step_val = float(step)
+            step_val = float(step)  # free(step)
             if not step_val:
                 return torch.ones_like(like)
             denom = 1 - group['betas'][1] ** step_val

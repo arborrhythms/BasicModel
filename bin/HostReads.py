@@ -11,7 +11,9 @@ host, is one read.
 """
 import collections
 import inspect
+import linecache
 import os
+from contextlib import contextmanager
 
 import torch
 from torch.overrides import TorchFunctionMode, resolve_name
@@ -23,6 +25,28 @@ _FACTORIES = {'tensor', 'zeros', 'ones', 'full', 'empty', 'arange', 'eye', 'rand
               'from_numpy', 'linspace', 'randperm', 'frombuffer', 'scalar_tensor', 'tril_indices', 'triu_indices'}
 _SIZED = {'nonzero', 'unique', 'masked_select', 'argwhere', 'unique_consecutive'}
 
+_accelerator_rules = False
+
+
+def free(value):
+    """Whether reading ``value`` in Python costs no wait, so that a shortcut
+    decided by its values may be taken: eager code on the CPU. The census
+    skips a read whose line names this rule, in its code or in a ``# free(x)``
+    note inside the branch the rule opened."""
+    return (not torch.compiler.is_compiling() and not _accelerator_rules
+            and value.device.type == 'cpu')
+
+
+@contextmanager
+def accelerator_rules():
+    """Run CPU code by the rules of an accelerator: no such shortcut is taken."""
+    global _accelerator_rules
+    before, _accelerator_rules = _accelerator_rules, True
+    try:
+        yield
+    finally:
+        _accelerator_rules = before
+
 
 class HostReads(TorchFunctionMode):
     """Count accelerator reads by ``(phase, site, how)``."""
@@ -30,6 +54,7 @@ class HostReads(TorchFunctionMode):
     def __init__(self, host=()):
         super().__init__()
         self.reads = collections.Counter()
+        self.stacks = collections.Counter()
         self.phase = 'brick'
         self._host = {}
         for value in host:
@@ -48,9 +73,17 @@ class HostReads(TorchFunctionMode):
         while frame is not None and ('/torch/' in frame.f_code.co_filename
                                      or frame.f_code.co_filename == __file__):
             frame = frame.f_back
+        if frame is not None and 'free(' in linecache.getline(frame.f_code.co_filename, frame.f_lineno):
+            return
         site = '?' if frame is None else (
             f'{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}:{frame.f_code.co_name}')
         self.reads[self.phase, site, how] += 1
+        calls = []
+        while frame is not None:
+            if '/torch/' not in frame.f_code.co_filename:
+                calls.append(f'{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}:{frame.f_code.co_name}')
+            frame = frame.f_back
+        self.stacks[self.phase, tuple(calls)] += 1
 
     def count(self, phase='brick'):
         return sum(n for (where, *_), n in self.reads.items() if where == phase)

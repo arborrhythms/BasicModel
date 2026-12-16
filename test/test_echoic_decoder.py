@@ -39,8 +39,10 @@ def test_generate_chooser_belongs_to_output():
     chooser.extend(1, 3)
     policy = SimpleNamespace(parameters=lambda: (chooser.generate_embedding, chooser.feature_projection.weight))
     reader = torch.nn.Linear(2, 1)
+    reader.motor_network = None
     language = SimpleNamespace(generate_parameters=policy.parameters)
     model = SimpleNamespace(languageSpace=language, outputSpace=reader,
+                            inputSpace=SimpleNamespace(look_network=None),
         synthesis_parameters=lambda: tuple(policy.parameters()), conceptualSpaces=())
     optimizer = SimpleNamespace(param_groups=[{'params': [*policy.parameters(), *reader.parameters()]}])
     owners = BasicModel.objective_parameter_groups(model, optimizer)

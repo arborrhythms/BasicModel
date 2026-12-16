@@ -7,6 +7,7 @@ from weakref import ref as _weakref
 import numpy as np
 from RoundTensors import index_range
 import torch
+from HostReads import free
 from Layers import bounded_atanh as _bounded_atanh, cube_chart, cube_unchart, assert_cube
 import torch.nn as nn
 import torch.nn.functional as F
@@ -7737,9 +7738,9 @@ class OperationSelectionLayer(nn.Module):
         # original columns for legality masks, variant routing and journals.
         replay = only_rule is not None
         selected_ops = None
-        if replay and not torch.compiler.is_compiling() and x.device.type == 'cpu':
+        if replay and free(x):
             kind, local = only_rule
-            requests = torch.stack((kind, local, active.long()), -1).tolist()
+            requests = torch.stack((kind, local, active.long()), -1).tolist()  # free(x)
             replay = all(k or not live_row for k, _, live_row in requests)
             if replay:
                 selected_ops = {(k, op) for k, op, live_row in requests if live_row}

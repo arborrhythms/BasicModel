@@ -154,12 +154,14 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
 
 
 def test_weights_path_environment_override_is_project_relative(monkeypatch):
+    from Environment import Environment
     model = Models.BaseModel()
+    environment = Environment()
     monkeypatch.setenv("BASIC_WEIGHTS_PATH", "output/isolated-15m.ckpt")
     expected = os.path.join(
         Models.ProjectPaths.PROJECT_DIR, "output", "isolated-15m.ckpt")
-    assert model._checkpoint_path() == os.path.abspath(expected)
-    assert model._checkpoint_path(suffix="emergency").endswith(
+    assert environment.checkpoint_path(model) == os.path.abspath(expected)
+    assert environment.checkpoint_path(model, suffix="emergency").endswith(
         "isolated-15m.emergency.ckpt")
 
 

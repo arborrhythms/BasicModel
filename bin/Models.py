@@ -4759,6 +4759,9 @@ class BaseModel(Mereology, nn.Module):
         if hasattr(self, 'omission'):
             for key, value in self.omission.state_dict().items():
                 state.setdefault('omission.' + key, value.clone())
+        # A bare model may have no spaces, and a space no network.
+        look, motor = (self._modules[space]._modules.get(name) if self._modules.get(space) is not None else None
+                       for space, name in (('inputSpace', 'look_network'), ('outputSpace', 'motor_network')))
         if getattr(self, 'attention_network', None) is not None:
             # Proprioception holds the place of the last look and of the
             # last stroke, which ``look`` and ``act`` read on its rows.
@@ -4771,13 +4774,13 @@ class BaseModel(Mereology, nn.Module):
                 if sigma is not None and getattr(module, 'proprioceptive_rows', 0):
                     if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), self.attention_network.own):
                         TheMessage(f"[{self.name}] Widened {name}.order_zero to proprioception's seats")
-            if self.outputSpace.motor_network is not None:
-                self.outputSpace.motor_network.adopt_checkpoint(state, 'outputSpace.motor_network.')
-        if self.inputSpace.look_network is not None:
-            for name, value in self.inputSpace.look_network.state_dict().items():
+            if motor is not None:
+                motor.adopt_checkpoint(state, 'outputSpace.motor_network.')
+        if look is not None:
+            for name, value in look.state_dict().items():
                 state.setdefault('inputSpace.look_network.' + name, value.clone())
-        if self.outputSpace.motor_network is not None:
-            for name, value in self.outputSpace.motor_network.state_dict().items():
+        if motor is not None:
+            for name, value in motor.state_dict().items():
                 state.setdefault('outputSpace.motor_network.' + name, value.clone())
 
         retired_attention = [key for key in state if key.startswith(
@@ -4787,7 +4790,7 @@ class BaseModel(Mereology, nn.Module):
         attention_transforms = {}
         # Earlier checkpoints appended the previously predicted word to this input.
         first_key = 'inputSpace.look_network.first.weight'
-        reader = self.inputSpace.look_network
+        reader = look
         if reader is not None and first_key in state:
             width = reader.first.in_features
             if state[first_key].shape[1] == width + reader.rows:
@@ -22087,24 +22090,31 @@ class BasicModel(BaseModel):
                 for b, meaning in enumerate(view['meanings'])
                 if meaning is not None and bool(active[b])}
 
-    @kept_close
-    def _commit_sentence(self, state, sid, active, observation):
-        """Publish the sentence's path (its ``observation``) before the next
-        sentence's perception."""
+    def _publish_sentence_close(self, state, sid, active, observation):
+        """What the sentence's own costs read of its close. It stays on the
+        device and changes no memory; the commit follows the brick's break."""
+        from Interpret import SilenceLayer
+        from SentenceField import kept_field as keep_field, publish
         self._publish_sentence_scratch(state)
-        from SentenceField import kept_field as keep_field
-        packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
+        kept_field = keep_field(observation['record'].understanding_field)
+        publish(self, kept_field)
+        self._last_sentence_understanding = replace(self._last_sentence_understanding,
+                                                   understanding_field=kept_field)
+        self._sentence_silence = SilenceLayer.silent(state[1][11][:, sid], active)
+
+    def _commit_sound(self, state, sid, active, observation):
+        """Commit the streams none of whose checks has failed."""
+        packet = self.environment.open_packet()
         if packet is not None and len(active) == packet.streams:
             active = active & packet.sound()
-        if torch.compiler.is_compiling():
-            from SentenceField import publish
-            from Interpret import SilenceLayer
-            kept_field = keep_field(observation['record'].understanding_field)
-            publish(self, kept_field)
-            self._last_sentence_understanding = replace(self._last_sentence_understanding,
-                                                       understanding_field=kept_field)
-            self._sentence_silence = SilenceLayer.silent(state[1][11][:, sid], active)
-            return state
+        return self._commit_sentence(state, sid, active, observation)
+
+    @kept_close
+    def _commit_sentence(self, state, sid, active, observation):
+        """Write the sentence's path (its ``observation``) to the memories, at
+        the break and before the next sentence's perception."""
+        self._publish_sentence_scratch(state)
+        from SentenceField import kept_field as keep_field
         streams = range(len(active))
         view = self._sentence_observation(state, sid, active, admit=True, kept=observation)
         # Admission may allocate native addresses, but it must not re-read
@@ -23451,7 +23461,7 @@ class BasicModel(BaseModel):
                     if not torch.compiler.is_compiling() and bool(r_valid.any()):
                         self._pending_direct_remembers = tuple(
                             t.detach() for t in remembered[:REM_VALID + 1])
-                chosen = self._commit_sentence(chosen, sid, present, observation)
+                self._publish_sentence_close(chosen, sid, present, observation)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:
                     loss, observed = opening_cost
@@ -23481,6 +23491,7 @@ class BasicModel(BaseModel):
                     else:
                         self._sentence_train_step(sentence_loss)
                         self._single_sentence_steps += 1
+                        chosen = self._commit_sound(chosen, sid, present, observation)
                         if not getattr(self, '_brick_grad_accum', False) or getattr(self, '_brick_grad_last', True):
                             self._place_observations()
                         if looks is not None:
@@ -23513,6 +23524,8 @@ class BasicModel(BaseModel):
                         _pcs = getattr(self, '_path_comparisons', None)
                         if isinstance(_pcs, list) and len(_pcs) > 4:
                             del _pcs[:-4]
+                elif not torch.compiler.is_compiling():
+                    chosen = self._commit_sound(chosen, sid, present, observation)
             finally:
                 self._sentence_close_errors = previous_close_errors
                 if single:

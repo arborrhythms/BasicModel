@@ -24,6 +24,7 @@ if str(_BIN) not in sys.path:
 from Attention import ComposeRounds  # noqa: E402
 from AttentionNetwork import AttentionNetwork  # noqa: E402
 from CognitiveState import CognitiveState  # noqa: E402
+from Environment import Clock
 from Memory import ModelState, STMChunks, ShortTermMemory  # noqa: E402
 from MotorCortex import MotorNetwork, empty_canvas  # noqa: E402
 from Proprioception import (  # noqa: E402
@@ -82,7 +83,7 @@ def _record(rounds, **carried):
     with what is ``carried`` of the place of the last look, the last
     stroke and the look history."""
     return last_round(rounds, words_left=torch.tensor([True, False]), unit_pending=torch.tensor([False, True]),
-                      motor_room=torch.ones(B, dtype=torch.bool), now=ModelState().when_code.cpu(), **carried)
+                      motor_room=torch.ones(B, dtype=torch.bool), now=ModelState(Clock()).when_code.cpu(), **carried)
 
 
 def _silent(net):
@@ -689,38 +690,38 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows():
     own, width, place = net.attention.own, net.look.width, record_rows(MENU)
     old_seats = 128
     saved = {'attention_network.proprio_proj.weight': torch.randn(8, old_seats),
-             'look_network.proprio_proj.weight': torch.randn(width, old_seats),
-             'look_network.state_weight': torch.randn(width, 2 * WHERE_WIRES + WHEN_WIRES),
-             'motor_network.proprio_proj.weight': torch.randn(width, old_seats),
-             'motor_network.stroke_proj.weight': torch.randn(width, WHERE_WIRES),
-             'motor_network.first.weight': torch.randn(width, 2 * D + 2)}
+             'inputSpace.look_network.proprio_proj.weight': torch.randn(width, old_seats),
+             'inputSpace.look_network.state_weight': torch.randn(width, 2 * WHERE_WIRES + WHEN_WIRES),
+             'outputSpace.motor_network.proprio_proj.weight': torch.randn(width, old_seats),
+             'outputSpace.motor_network.stroke_proj.weight': torch.randn(width, WHERE_WIRES),
+             'outputSpace.motor_network.first.weight': torch.randn(width, 2 * D + 2)}
     state = {key: value.clone() for key, value in saved.items()}
     retired = adopt_checkpoint(state, MENU, own)
-    assert retired == ['look_network.state_weight', 'motor_network.stroke_proj.weight']
+    assert retired == ['inputSpace.look_network.state_weight', 'outputSpace.motor_network.stroke_proj.weight']
     assert not set(retired) & set(state)
-    for name in ('attention_network', 'look_network', 'motor_network'):
+    for name in ('attention_network', 'inputSpace.look_network', 'outputSpace.motor_network'):
         new, old = state[name + '.proprio_proj.weight'], saved[name + '.proprio_proj.weight']
         assert new.shape == (old.shape[0], SEATS)
-        kept = place['now'].start if name == 'look_network' else place['now'].stop
+        kept = place['now'].start if name == 'inputSpace.look_network' else place['now'].stop
         assert torch.equal(new[:, :kept], old[:, :kept]) and torch.equal(new[:, SEATS - own:],
                                                                          old[:, old_seats - own:])
-    look = state['look_network.proprio_proj.weight']
-    torch.testing.assert_close(look[:, place['where']], saved['look_network.state_weight'][:, :2 * WHERE_WIRES])
+    look = state['inputSpace.look_network.proprio_proj.weight']
+    torch.testing.assert_close(look[:, place['where']], saved['inputSpace.look_network.state_weight'][:, :2 * WHERE_WIRES])
     # The now was a column of the record already: the two weights on it add.
     torch.testing.assert_close(
-        look[:, place['now']], saved['look_network.proprio_proj.weight'][:, place['now']]
-        + saved['look_network.state_weight'][:, 2 * WHERE_WIRES:])
-    torch.testing.assert_close(state['motor_network.proprio_proj.weight'][:, place['stroke']],
-                               saved['motor_network.stroke_proj.weight'])
+        look[:, place['now']], saved['inputSpace.look_network.proprio_proj.weight'][:, place['now']]
+        + saved['inputSpace.look_network.state_weight'][:, 2 * WHERE_WIRES:])
+    torch.testing.assert_close(state['outputSpace.motor_network.proprio_proj.weight'][:, place['stroke']],
+                               saved['outputSpace.motor_network.stroke_proj.weight'])
     # Conversion of the old record predates Sigma-Pi. The old trunk
     # has no equivalent memberships, so loading must leave those intact.
     first = net.act.stages[0].pi.raw.detach().clone()
-    net.act.adopt_checkpoint(state, 'motor_network.')
-    assert not any(key.startswith('motor_network.') for key in state)
-    net.look.load_state_dict({key.split('.', 1)[1]: value for key, value in state.items()
-                              if key.startswith('look_network.')}, strict=False)
-    net.act.load_state_dict({key.split('.', 1)[1]: value for key, value in state.items()
-                             if key.startswith('motor_network.')}, strict=False)
+    net.act.adopt_checkpoint(state, 'outputSpace.motor_network.')
+    assert not any(key.startswith('outputSpace.motor_network.') for key in state)
+    net.look.load_state_dict({key.split('.', 2)[2]: value for key, value in state.items()
+                              if key.startswith('inputSpace.look_network.')}, strict=False)
+    net.act.load_state_dict({key.split('.', 2)[2]: value for key, value in state.items()
+                             if key.startswith('outputSpace.motor_network.')}, strict=False)
     assert torch.equal(net.look.proprio_proj.weight, look) and torch.equal(net.act.stages[0].pi.raw, first)
     # The order-zero Sigma has an input for each seat, after the percepts': one saved with 128 seats
     # keeps the record's inputs, moves Attention's own with the last seats, and a read of a not-value
@@ -811,17 +812,17 @@ def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_net
         model.save_weights(str(checkpoint))
         saved = torch.load(checkpoint, weights_only=False)
         state = saved['state_dict']
-        present = [key for key in state if key.startswith('look_network.')]
-        assert {key[len('look_network.'):] for key in present} == set(kept)
+        present = [key for key in state if key.startswith('inputSpace.look_network.')]
+        assert {key[len('inputSpace.look_network.'):] for key in present} == set(kept)
         for key in present:
-            state['request_read.' + key[len('look_network.'):]] = state.pop(key)
-        assert not any(key.startswith('look_network.') for key in state)
+            state['request_read.' + key[len('inputSpace.look_network.'):]] = state.pop(key)
+        assert not any(key.startswith('inputSpace.look_network.') for key in state)
         manifest = saved.get(Models.OPTIMIZER_PARAM_NAMES_KEY)
         for leaf in (manifest or {}).get('leaves', ()):
             for group in leaf['param_groups']:
                 for entry in group:
-                    if entry['name'].startswith('look_network.'):
-                        entry['name'] = 'request_read.' + entry['name'][len('look_network.'):]
+                    if entry['name'].startswith('inputSpace.look_network.'):
+                        entry['name'] = 'request_read.' + entry['name'][len('inputSpace.look_network.'):]
         torch.save(saved, checkpoint)
         with torch.no_grad():
             for parameter in reader.parameters():
@@ -832,7 +833,7 @@ def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_net
         assert model.inputSpace.look_network is reader
         for name, value in reader.state_dict().items():
             assert torch.equal(value, kept[name]), name
-        assert any(f'Moved {len(present)} request_read.* checkpoint keys to look_network.*' in message
+        assert any(f'Moved {len(present)} checkpoint keys to the spaces that own them' in message
                    for message in messages)
         assert not any(key.startswith('request_read.') for key in model.state_dict())
     finally:
