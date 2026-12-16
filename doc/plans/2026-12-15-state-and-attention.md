@@ -65,64 +65,107 @@ The current [bank](../../bin/BasicPercepts.py) has separate state wires.
 exercise components of the representation. Full modal reasoning and the
 learning experiments below remain to be demonstrated.
 
-## The proposed write is A(c)
+## Modality and the realization of the encounter
 
-At the moment of perception attention stamps `.state`. At the next order
-the encounter supplies **activation**. In the simplest case, where a
-single part and its expectation already share the receiving concept's
-coordinates, test the following rule independently on each truth lane.
+**Proposed rule.** At perception, write the observer's expectation about
+concept $c$ into the occurrence alongside its content, place and time.
 
 $$
-A(c) = \frac{(1-\alpha) A(p) + (1+\alpha) E(p)}{2}
+\mathrm{.state}(p)=E(c)=(E^+(c),E^-(c))
 $$
 
+The lanes say whether presence and absence are admitted as possibilities.
+Open awareness admits both (1, 1). Necessity (1, 0) and necessary absence
+(0, 1) are relative to the alternatives the observer admits. The pair
+(0, 0) excludes the object from consideration. Intermediate values express
+graded expectations. Whether they track empirical likelihood is a question
+for calibration. Conceptual operations may transform modality in a derived
+reading while preserving the original occurrence.
+
+**The truth lanes record the jointly realized actuality.** They carry
+activation outside the represented modal content. For evidence from $p$
+aligned with $c$, apply one model parameter $0 \leq \phi \leq 1$ to
+both lanes independently.
+
 $$
-\mathrm{surprise} = A(c)-E(p)
-                  = \frac{1-\alpha}{2}\bigl(A(p)-E(p)\bigr)
+A^\pm(c)=(1-\phi)A^\pm(p)+\phi E^\pm(c)
 $$
 
-Here $p$ is the presented part and $c$ the concept being activated.
-$E(p)$ is expected content for that part under the current reading.
-It is distinct from the attention that selected the reading. With
-$-1 \leq \alpha \leq 1$, the result stays within the unit interval.
-At equal participation ($\alpha=0$), agreement at 0.6 yields activation
-0.6 and zero surprise. Opposite pairs (1, 0) and (0, 1) yield activation
-(0.5, 0.5) and signed surprise (0.5, −0.5). Neither result changes
-the perceptual stamp. Propagate the activation upward. Keep the signed
-difference beside it for local learning.
+For several parts, first express the bottom-up contribution in the
+receiving concept's coordinates. Mix once at the encounter. Do not
+repeat the mixture at every order. Keep the original observation
+available for reconstruction. An excluded object or missing observation
+is outside this comparison.
 
-**Several parts.** A whole need not have the coordinates of any one
-part. Test the weighted combination for each aligned part at the receiving
-edge, record surprise there, then apply the existing Sigma–Pi composition
-to obtain $A(c)$. In this case the right side of the first equation gives
-one input to that composition. The second equation applies to that input
-in the part's coordinates. Never subtract a part's expectation directly
-from an unrelated whole. Compare separately with composing first and
-combining the two resulting contributions in the concept's coordinates.
-Nonlinear composition can distinguish these two hypotheses.
+$\phi$ expresses the efficacy of Will relative to the inertia of both
+participants. Open awareness exerts no Will ($\phi=0$), so the observer
+can witness an unfamiliar object faithfully without foreknowledge.
+At equal participation ($\phi=1/2$), evidence (0, 1) meeting expectation
+(1, 0) yields activation (0.5, 0.5). The modality remains (1, 0).
+At $\phi=1$ expectation determines activation entirely. Agreement at
+(0.8, 0.2) preserves that pair at every setting.
 
-**Experimental controls.** Begin with fixed equal participation, then
-test intermediate values and both endpoints. When $\alpha=1$ experienced
-surprise vanishes even for a wrong expectation. Keep the independent
-discrepancy available as a check. Where expectation is unavailable,
-pass the activation through at full strength. Do not treat an unprovided
-expectation as a prediction of zero. Apply the rule once per relationship
-and check an identity chain with agreement at every link. The activation
-and original stamp should both be preserved.
+### Hallucination and the possibility of changing the world
 
-This tests a new forward rule. Compare it to the current forward pass
-with the learning rule held constant before changing credit assignment.
-The earlier gradient probe did not test this interpolation.
+Under the assumption that the world stays fixed, $\phi$ governs how
+much hallucination the interaction produces. The signed shift is
+
+$$
+A^\pm(c)-A^\pm(p)=\phi\bigl(E^\pm(c)-A^\pm(p)\bigr).
+$$
+
+The same Will can supply unsupported presence and suppress contrary
+evidence. With exact agreement there is no shift, however strong the Will.
+
+The philosophical hypothesis of dependent co-origination leaves open
+whether some of this shift occurs in the world itself, in proportion to
+the individual's effective inertia relative to the other participant's.
+The equation describes one realization. It cannot distinguish subjective
+distortion from a change in the world. Action can change the environment
+through ordinary causal means. A direct effect of Will beyond those means
+remains speculative. The model introduces no second coefficient or external
+write. Only a fresh observation can provide additional external evidence.
+
+## Timing of the encounter
+
+**Attention sets the cognitive field.** The same attended field guides
+one grammatical operation, sensory reception and motor expression.
+On every active round these three read the field already committed
+for this round while Attention shapes the field for the next.
+
+```text
+                 committed attended cognitive field
+                ┌─────────┬─────────────┬─────────┐
+                ▼         ▼             ▼         ▼
+             Attention   operator()   look()     act()
+             next focus  one rule     sensation  expression
+                └─────────┴─────────────┴─────────┘
+                                ▼
+                            cognize()
+                                ▼
+                   next committed cognitive field
+```
+
+For example, while grammar enqueues a buffered word, `look()` uses
+`imagine()` on the current field to compare the sensory projection with
+the observation. This keeps reconstruction available during thought.
+At the same time `act()` applies the motor network to the current motor
+region. Attention can learn to quiet that region to prevent babbling.
+Neither looking nor acting consumes the grammatical choice.
+
+At integration, `cognize()` uses the **current** $E(c)$ for both
+`.state` and the $\phi$ mixture. Attention's concurrent change of focus
+cannot retroactively alter this encounter, redirect the selected rule
+or authorize a stroke. Publish the integrated field once for the next
+round. See the [schedule and timing test](2026-12-15-attention-and-cognition.md#which-expectation-belongs-to-the-encounter).
 
 ## Experiment 1 — can one open the other at perception?
 
-Keep the present perceptual stamp rule fixed for the conceptual experiment.
-In a separate ablation vary **`.state` and attention** at a new encounter. Present the same source
-again under a different focus. Preserve the first reading. Score the new
-reading and how it changes the observer's next choice. Keep the open
-pass, location, coverage, weights, sensory permeability and schedule
-fixed. Keep expectation as content distinct from the openness with which
-that content is sought.
+Test the proposed write against the earlier alternatives below. Hold the
+source, location, coverage, weights, sensory permeability and schedule
+fixed. Vary $\phi$ independently of the modal pair. Verify that the
+original stamp survives each change and that increasing $\phi$ cannot
+erase the independent discrepancy used to assess the reading.
 
 | Condition | Intervention at the encounter | Discriminating observation |
 | --- | --- | --- |
@@ -189,7 +232,7 @@ a new look. It cannot rewrite the look that led to it.
 1. Compare the existing open-attention input reconstruction with a
    diagnostic read at every order. Require exact parity of outputs,
    gradients, original stamps, delays and receipts with diagnostics on.
-2. Enable the proposed activation write at one order at a time, then at every eligible order. Use cases with identical words and different attachments, and the
+2. As a separate depth ablation, move the mixture to one order at a time, then repeat it at every eligible order. Use cases with identical words and different attachments, and the
    same relation expressed with different incidental detail. Test whether
    conceptual discrepancy distinguishes errors that sensory fidelity
    alone misses. Score each coherent reading against its own implications.

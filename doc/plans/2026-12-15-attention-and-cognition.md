@@ -1,80 +1,42 @@
 # Alternating Attention and Cognition
 
 **Discussion draft. No scheduling or network change has been made.**
-The [multiplicative evidence rule](2026-12-10-open-state-attention.md#the-way-up-the-filter)
-can be evaluated independently of this proposal.
-
-The companion [state and attention experiment](2026-12-15-state-and-attention.md)
-asks how a perceptual reading supports modal alternatives and local
-learning across orders. Test it independently of the timing change.
 
 ## What happens on every round?
 
-Consider hearing a loud crash while reading. A weakly attended sound can
-outweigh a quiet, closely attended sound. Turning to identify the source is
-a further decision. A person can also prepare to speak and remain silent.
+**Attention sets the cognitive field.** One grammatical operation,
+Sensation and Action all take their direction from that field.
+While they work, Attention prepares the next change of emphasis.
+The field carries this influence between rounds. There is no separate
+`attend()` operator or pair of sensory and motor policy heads.
 
-The proposal separates three events that currently tend to coincide.
+```text
+{Attention ∥ operator() ∥ look() ∥ act()} → cognize() → repeat
+```
 
-1. **Write.** On every active tick, Attention supplies graded inputs to
-   Sensation and Action. Each can be exactly zero. There is no menu entry
-   for whether to perform these writes.
-2. **Read.** Sensation and Action each transform their input in the context
-   of the committed conceptual field. The two transformations can proceed
-   independently of one another and of Attention's next decision.
-3. **Commit.** Cognition integrates the results and any deliberate focus.
-   We need to decide which results become observations or outward actions.
-   A prepared response alone is insufficient evidence that a word was said.
-
-In this document `attend()` names Attention's recurring computation,
-`look()` names Sensation's processing, `act()` names Action's processing,
-and `cognize()` names the integration phase. These are **roles in a proposed
-schedule**. The existing operators of the same names retain their current
-meaning. In particular, a focused look still denotes a deliberate sampling
-operation in today's [model loop](../ModelLoop.md#registered-rounds).
+These are four concurrent computations within the existing architecture.
+`operator()` stands for the selected grammar operation. It adds no network.
+In the [current loop](../ModelLoop.md#registered-rounds), focused sampling
+and emission still involve decisions. In this proposal every active
+round runs both `look()` and `act()` alongside one grammar operation,
+including during extended thought.
 
 ## Timing and ownership
 
-The [current implementation](../Attention.md#execution-schedules) has a shared
-encoding. Attention writes its own working-memory rows when proprioception
-is active. Focused look and stroke decisions determine when the respective
-networks use those inputs. Stage 3 can overlap compatible selections and
-can register a command. The proposed change is to make the two input
-writes intrinsic to every active pass, including a thought-only pass.
+All four computations read one immutable snapshot. Each contributes
+separately to the integration step.
 
-```text
-                     committed conceptual field
-                                │
-                ┌───────────────┼───────────────┐
-                ▼               ▼               ▼
-Phase A      attend()         look()           act()
-             next writes      sensory result   motor result
-             focus proposal   prior request    prior preparation
-                └───────────────┼───────────────┘
-                                ▼
-Phase B                     cognize()
-                 integrate once and publish together
-                                │
-                          next snapshot
-```
+| Computation | Work on the committed field |
+| --- | --- |
+| Attention | Read the situation and propose how to shape the next field. |
+| Grammar | Use the current focus to select and execute one legal operation on the available operands. |
+| Sensation | Use `imagine()` to project the current field. In `look()`, compare that projection with external input for reconstruction. |
+| Action | Apply the motor network to the current motor region. Its activation determines expression or silence. |
 
-**Recommended first comparison.** All three readers see the same immutable
-state, including Attention's last committed writes. Cognition sees their
-results together. A new write takes effect on the next pass. The first
-pass starts from open reception and silent motor preparation. No invented
-previous command is needed. Cognition remains the only publisher of the
-next snapshot. Each reader may use a private workspace.
-
-| Decision | Registered reads, as drawn | Same-pass alternative |
-| --- | --- | --- |
-| When can a new request affect sensation? | Next pass | After Attention completes this pass |
-| What can run together? | Attention, Sensation and Action | Sensation and Action after Attention |
-| Main risk | An extra pass to react to a surprise | A dependency through Attention on every pass |
-| What to measure | Total ticks to the first useful response | Time on the longest dependency chain |
-
-Reading the current write while computing it would violate the diagram.
-The choice of delay is independent of whether the networks eventually
-share graph nodes. Neither arrangement requires predicting the next input.
+`cognize()` integrates these contributions and publishes the next field
+once. Start with open reception and a silent motor region. Waiting for
+Attention's new write before choosing the current operator, looking or
+acting would put Attention back on the critical path.
 
 **Ownership.** Environment stays outside Model. Model owns the sensory
 field between percepts and concepts, the motor canvas, the loop and the
@@ -84,30 +46,45 @@ concepts and priming. A new push cannot authorize a stroke on the same
 snapshot. A new look cannot overwrite the unit being enqueued.
 See [Architecture](../Architecture.md#overview).
 
+## Which expectation belongs to the encounter?
+
+When testing the [modality and activation rule](2026-12-15-state-and-attention.md#modality-and-the-realization-of-the-encounter),
+pair each observation with the **committed** $E(c)$ that governed its
+look. Carry that pair together to the barrier. In parallel, `act()`
+reads the committed motor region, grammar operates on the current
+focus and Attention proposes the next field change.
+
+At the barrier, `cognize()` records the modality and mixes the aligned
+truth lanes once for the current encounter.
+
+$$
+\mathrm{.state}(p)=E(c),\qquad
+A^\pm(c)=(1-\phi)A^\pm(p)+\phi E^\pm(c)
+$$
+
+Only then publish the updated cognitive field.
+Keep the raw observation available for reconstruction. A pass without
+a new observation creates no external witness.
+
+**Timing test.** Suppose the committed expectation is (1, 0), the
+observation is (0, 1), and $\phi=1/2$. While the look runs, Attention
+changes its next request to (0, 1). This encounter must still record
+(1, 0) and realize (0.5, 0.5). Using the new request would erase the
+disagreement. Vary the next focus alone and verify that the current
+operator, reading and stroke remain unchanged.
+
 ## What a zero write means
 
-Start with separate, independently trainable sensory and motor inputs
-on the conceptual graph. Use zero as the neutral write. The receiver
-still runs. A neutral request leaves ordinary bottom-up reception available.
-A zero motor contribution spends no canvas capacity, advances no cursor
-and earns no credit for speech. A zero write replaces the previous control
-value. It preserves independent state such as an accepted word or prior stroke.
-Inactive and finished lanes make no writes.
+Attention learns to suppress unwanted babbling by quieting the motor
+region. Verify that zero activation yields silence even with learned
+biases. It spends no canvas capacity, advances no cursor and earns no
+credit for speech. Check that the model can also learn to resume speech.
+A previously committed stroke or accepted word survives motor silence.
 
-A zero **control** differs from a zero **truth-lane gain**, which admits
-no evidence on that lane. An examined absence differs from both and
-counts as an observation. A low gain can attenuate a strong input without
-capping it. For example, an intensity of one at quarter gain exceeds an
-intensity of one eighth at full gain. This example holds the other factors
-fixed. A fully closed lane cannot be overcome by increasing intensity.
-
-**Open question about the graph.** A common conceptual representation could
-support both a request for detail and preparation of a response. Try two
-addressed regions of the existing graph first. Compare a shared population
-with distinct readouts only after testing whether suppressing one output
-can leave the other unchanged. Sharing representations does not imply
-tying their gradients, addresses or truth lanes. No new prediction network
-is proposed.
+Open awareness admits both possibilities. Excluding an object with
+`.state` (0, 0) differs from observing its absence. Continuous looking
+must preserve these distinctions and keep imagined detail separate
+from external evidence.
 
 ## Focused attention and System 2
 
@@ -122,42 +99,33 @@ For example, suppose the reader has just enqueued “cup”.
 
 | Pass | Parallel reads | Cognition at the boundary |
 | --- | --- | --- |
-| First | A crash enters broad reception. Attention still reads the cup. Action prepares no speech. | The new evidence changes the committed situation. |
-| Second | Attention requests detail about the sound. Sensation reads the previous control. Action can prepare a warning. | Publish the request and keep the existing word receipt. |
-| Third | Sensation examines the requested place while Attention can reconsider. Action reads the previous preparation. | Compare the new observation with any imagined source and decide what to retain. |
+| First | Grammar binds the cup to a phrase. A crash enters broad reception while the motor region is quiet. | Integrate the binding and the sound together. |
+| Second | Attention shifts emphasis toward the sound while grammar, Sensation and Action still use the current focus. | Publish the new emphasis and preserve the word receipt. |
+| Third | The new focus guides the next rule, the sensory projection and any warning expressed by the motor network. | Compare the observation with the imagined source and retain the result. |
 
-The example illustrates latency. The model has not demonstrated this task.
-If the delay costs a critical response, compare the same-pass alternative.
-Whether a sufficiently strong signal should interrupt a current focus is
-a separate decision from how evidence is weighted.
+This is a proposed latency test. The model has yet to demonstrate it.
 
 ## Decisions to discuss before implementation
 
-- **External effects.** Should every nonzero motor write immediately paint,
-  or should speech require a separate commitment? Start with preparation
-  and explicit emission so rehearsal cannot speak accidentally. Compare a
-  direct graded motor write with exactly silent zero as a second experiment.
-- **Sampling.** Should ordinary reception examine every available address,
-  or only new environmental events? Begin with newly supplied observations.
-  Repeated computation on an unchanged input must not count as repeated
-  independent observations or increase LTM trust.
-- **Focus.** Should the menu retain directed sampling and emission, or only
-  operations on concepts and STM? Test the former first. Keep the existing
-  three-way schedule as the comparison until we know the cost of continuous
-  writes and whether voluntary silence and reading survive.
-- **Cost.** Distinguish writing an input from executing a full inverse.
-  A zero input can still have a learning gradient. Skipping work requires
-  a forward and backward equivalence check, including at zero.
+- **Sampling.** Which addresses does each look examine? Reuse the
+  sensory projection for reconstruction where the inputs agree. Looking
+  repeatedly at unchanged input must never manufacture independent
+  observations or raise LTM trust.
+- **Cost.** Measure continuous motor work and the incremental cost of
+  looking. A zero input can still have a learning gradient. Skipping any
+  work requires forward and backward equivalence, including at zero.
+- **Termination.** Specify when the final stroke becomes visible to
+  the environment and how to cancel unpublished writes on rollover.
 
 ## Experiments required for a decision
 
-1. Instrument both receivers during idle, thought, enqueue and focused
-   rounds. Check exactly one write per active lane, independent silence,
-   gradients to each writer and no dependence on withheld observations.
-2. Hold the input, weights and draws fixed. Compare all six orders of
-   Phase A with serial snapshot execution. Compare outputs, gradients,
-   delay, credit, cursor and receipts exactly. Reject any dependence on
-   which reader finished first.
+1. Count one grammatical operation, one look and one motor evaluation
+   per active round. Check gradients through the shared field, silence
+   during rehearsal and no dependence on withheld observations.
+2. Hold input, weights and draws fixed. Compare all 24 orders of the
+   four computations with serial execution on the same snapshot. Compare
+   operator choices, outputs, gradients, modality, delay, credit, cursor
+   and receipts exactly. Reject dependence on completion order.
 3. Verify lane rollover, early completion, checkpoint replay and `blink()`.
    Preserve separate observed and imagined histories, Order-0 same-lane
    look and lane-swapping imagination. A stale write cannot cross a
@@ -167,8 +135,8 @@ a separate decision from how evidence is weighted.
    competing stimuli, delayed recall, voluntary echo, deliberate silence
    and hypothetical rehearsal. Count useful actions, extra passes and
    false admissions. Score the issuing decision once.
-5. Compare serial, existing Stage 3, registered alternating and same-pass
-   schedules on the same inputs. Measure wall time, active ticks, time to
+5. Compare the serial reference, [existing Stage 3](../Attention.md#execution-schedules)
+   and the proposed alternation on the same inputs. Measure wall time, active ticks, time to
    first correct response, peak memory and actual device overlap.
    Per-tick speed alone cannot decide between them.
 
