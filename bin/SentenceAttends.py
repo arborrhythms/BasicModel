@@ -990,7 +990,7 @@ class Attends:
 
         # The motor network reads exactly the live state and the shared
         # encoding. Only the canvas placement uses the cursor and grid.
-        articulation = getattr(self, 'articulation', None)
+        articulation = None if isinstance(inputs, CognitiveState) else getattr(self, 'articulation', None)
         if articulation is not None:
             # An admitted word can be selected only once read into STM.
             # The visual cue already occupies its native sensory row.

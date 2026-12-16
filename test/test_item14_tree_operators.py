@@ -618,7 +618,7 @@ def test_direct_act_maps_live_cognitive_symbols_via_motor_network(tmp_path, monk
     try:
         gate = torch.tensor([True])
         rows = vocabulary(looks)
-        assert len(rows) == 4          # the three words and the space
+        assert len(rows) == 3          # the three nominated words
         assert looks._walk_state.motor_network is model.motor_network
         cog, _ = cognitive_with_row(looks, rows[1])
         # A live word competes with the network's own proposals. Check
@@ -630,13 +630,15 @@ def test_direct_act_maps_live_cognitive_symbols_via_motor_network(tmp_path, monk
         calls = []
         with model.motor_network.register_forward_hook(lambda net, args, out: calls.append(out)):
             painted_out = looks._act(cog, gate, unpainted(tree), encoded=model.shared_encoding(cog))
-        (concepts, where), = calls
+        (out,) = calls
+        concepts, where = out[:2]
+        pressure = out[2] if len(out) > 2 else 1.0
         assert concepts[0, :, 0, 0].argmax().item() == rows[1]
         basic = range(len(owner.basic_percepts.index))
         lit = Salience.reverse(owner, concepts.transpose(0, 1), basic, charted=True, present_only=True)
         ids, strength = strongest(basic, lit.amax(2))
         assert filled(painted_out) == [tuple(ids[0].tolist())]
-        assert torch.equal(painted_out[1][:, 0], strength)
+        assert torch.equal(painted_out[1][:, 0], strength * (pressure.to(strength) if torch.is_tensor(pressure) else pressure))
         assert torch.equal(painted_out[2][:, 0], where)
         assert int(painted_out[3][0]) == 1
     finally:

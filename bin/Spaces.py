@@ -16708,9 +16708,18 @@ class ConceptualSpace(Space):
         n0 = self._field_caps()[0] if publish else self._order_caps()[0]
         addresses = (self._field_inventory_rows() if publish else
                      torch.arange(self.nVectors, device=perception.values.device))
-        field = self._read_percept_rows(perception, addresses[:n0], publish=publish, keep=keep, present_only=keep)
+        want_pooled = bool(publish and keep and self.percept_delay and perception.values.shape[2] > 1)
+        result = self._read_percept_rows(
+            perception, addresses[:n0], publish=publish, keep=keep, present_only=keep,
+            return_pooled=want_pooled,
+        )
+        field, pooled = result if want_pooled else (result, None)
         if publish:
             object.__setattr__(self, '_cs_order0_raw', field.detach())
+            object.__setattr__(
+                self, '_cs_order0_pooled',
+                None if pooled is None else (perception, pooled, addresses[:n0]),
+            )
         return field
 
     def _order_zero_filtered(self, lanes, inputs, rows):
@@ -16720,11 +16729,12 @@ class ConceptualSpace(Space):
         return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True)
 
     def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False, row_filter=None,
-                           proprio=None):
+                           proprio=None, return_pooled=False):
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
         return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep,
-                                        present_only=present_only, row_filter=row_filter, proprio=proprio)
+                                        present_only=present_only, row_filter=row_filter, proprio=proprio,
+                                        return_pooled=return_pooled)
 
     def _with_proprioception(self, values, inputs, proprio, *, filtered=False):
         """``values`` ``[P, B, E, 2]`` of the rows ``inputs`` with, after
@@ -16744,7 +16754,7 @@ class ConceptualSpace(Space):
         return torch.cat((values, own)), inputs
 
     def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False, row_filter=None,
-                            proprio=None):
+                            proprio=None, return_pooled=False):
         """One Sigma step over the given percept rows and their evidence
         lanes, and over proprioception's rows where ``proprio`` gives them."""
         own = proprio is not None and bool(self.proprioceptive_rows)
@@ -16760,14 +16770,19 @@ class ConceptualSpace(Space):
             if own:
                 values, inputs = self._with_proprioception(values, inputs, proprio, filtered=True)
             if torch.is_grad_enabled() and values.shape[1] > 1:
-                return torch.cat([self._order_zero_filtered(values[:, b:b+1], inputs,
+                out = torch.cat([self._order_zero_filtered(values[:, b:b+1], inputs,
                                    rows[:, b] if rows.ndim == 2 else rows)
                                    for b in range(values.shape[1])], 1)
-            return self._order_zero_filtered(values, inputs, rows)
+            else:
+                out = self._order_zero_filtered(values, inputs, rows)
+            return (out, None) if return_pooled else out
         if self.percept_delay:
             values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep, present_only=present_only)
         if own:
             values, inputs = self._with_proprioception(values, inputs, proprio)
+        pooled_extra = bool(return_pooled and values.shape[2] > 1)
+        if pooled_extra:
+            values = torch.cat((values, values.detach().amax(2, keepdim=True)), dim=2)
         if torch.is_grad_enabled() and values.shape[1] > 1:
             # The shared LDU weights accumulate gradients in stream order.
             # A single batched reduction changes optimizer momentum by roundoff.
@@ -16776,7 +16791,11 @@ class ConceptualSpace(Space):
                                for b in range(values.shape[1])], 1)
         else:
             field = self.order_zero_field(values, inputs, rows)
-        return field
+        if not return_pooled:
+            return field
+        if not pooled_extra:
+            return field, None
+        return field[:, :, :-1].clone(), field[:, :, -1].detach().clone()
 
     @torch.no_grad()
     def stash_refinement(self):
@@ -17311,14 +17330,28 @@ class ConceptualSpace(Space):
                     B_cur = int(field.shape[1])
                     n_out = min(int(oz.nOutput), int(self._concept_delay_opening.shape[0]))
                     if n_out > 0 and B_cur <= int(self._concept_delay_opening.shape[1]):
-                        pooled_percepts = reading.values.detach().amax(2, keepdim=True)
-                        inputs = (reading.row_tensor if getattr(reading, 'row_tensor', None) is not None
-                                  else pooled_percepts.new_tensor([k[1] for k in reading.keys], dtype=torch.long))
-                        if inputs.numel():
-                            rows_oz = torch.arange(n_out, device=pooled_percepts.device)
-                            pooled_oz = self.order_zero_field(pooled_percepts, inputs, rows_oz)[:, :, 0]
+                        cached = self.__dict__.get('_cs_order0_pooled', None)
+                        if cached is not None and cached[0] is reading:
+                            pooled_col, row_addr = cached[1], cached[2]
+                            dest = pooled_col.new_zeros((n_out + 1, B_cur, 2))
+                            addr = row_addr[:pooled_col.shape[0]].to(pooled_col.device)
+                            if addr.ndim == 1:
+                                addr = addr[:, None].expand(-1, B_cur)
+                            valid = (addr >= 0) & (addr < n_out)
+                            idx = torch.where(valid, addr, n_out)
+                            src = torch.where(valid[..., None], pooled_col[:, :B_cur].to(dest), dest.new_zeros(()))
+                            dest.scatter_(0, idx[:, :B_cur, None].expand(-1, -1, 2), src)
                             self._concept_delay_opening[:n_out, :B_cur].copy_(
-                                pooled_oz.to(self._concept_delay_opening))
+                                dest[:n_out].to(self._concept_delay_opening))
+                        else:
+                            pooled_percepts = reading.values.detach().amax(2, keepdim=True)
+                            inputs = (reading.row_tensor if getattr(reading, 'row_tensor', None) is not None
+                                      else pooled_percepts.new_tensor([k[1] for k in reading.keys], dtype=torch.long))
+                            if inputs.numel():
+                                rows_oz = torch.arange(n_out, device=pooled_percepts.device)
+                                pooled_oz = self.order_zero_field(pooled_percepts, inputs, rows_oz)[:, :, 0]
+                                self._concept_delay_opening[:n_out, :B_cur].copy_(
+                                    pooled_oz.to(self._concept_delay_opening))
         return field
 
     def _publish_levels(self, acts, selected):

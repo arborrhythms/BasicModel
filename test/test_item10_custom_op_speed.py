@@ -285,3 +285,31 @@ def test_paired_order_pool_keeps_each_orders_saturation_and_gradient(dtype):
         actual = fn(codes, fields)
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
         torch.testing.assert_close(torch.autograd.grad(actual, fields, dy), grads, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize('orders', [0, 2])
+def test_pool_vjp_sub_tiling_matches_reference(monkeypatch, dtype, orders):
+    import Symbols
+    from Symbols import _tiled_pool_vjp
+    dev = 'mps' if (torch.backends.mps.is_available() and torch.get_default_device().type == 'mps') else 'cpu'
+    if orders > 1:
+        a = torch.rand(9, 2, 3, 2, orders, 1, dtype=dtype, device=dev)
+        c = torch.rand(9, 1, 1, 1, 1, 70, dtype=dtype, device=dev)
+        a[:2, 0, 0, 0, 0] = c[:2, ..., 0] = 1
+        a[:2, 1, 1, 1, 1] = c[:2, ..., 33] = 1
+    else:
+        a = torch.rand(9, 2, 3, 2, 1, dtype=dtype, device=dev)
+        c = torch.rand(9, 1, 1, 1, 70, dtype=dtype, device=dev)
+        a[:2, 0, 0, 0] = c[:2, ..., 0] = c[0, ..., 40] = 1
+    dy = torch.randn(a.shape[1:-1] + (70,), dtype=dtype, device=dev)
+    with torch.no_grad():
+        ref = _tiled_pool_vjp(a, c, dy, cpu_shortcut=False, orders=orders)
+        monkeypatch.setattr(Symbols, '_POOL_VOLUME_LIMIT', a.numel() * 4)
+        got = _tiled_pool_vjp(a, c, dy, cpu_shortcut=False, orders=orders)
+    tol = 8 * torch.finfo(dtype).eps
+    torch.testing.assert_close(got[0], ref[0], rtol=tol, atol=tol)
+    if orders == 0:
+        torch.testing.assert_close(got[1], ref[1], rtol=tol, atol=tol)
+    else:
+        assert got[1] is None and ref[1] is None

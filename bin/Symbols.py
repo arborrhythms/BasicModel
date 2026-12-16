@@ -275,15 +275,22 @@ class SymbolTable:
 
 # Keep the tile boundary opaque in both AOT graphs. Horizontal fusion
 # across all coordinate tiles would retain the full seat-by-place volume.
+_POOL_VOLUME_LIMIT = 1 << 20
+
+
 def _pool_tile(a):
-    return 32 * max(1, min(4, (1 << 20) // max(1, a.numel() * 32)))
+    return 32 * max(1, min(4, _POOL_VOLUME_LIMIT // max(1, a.numel() * 32)))
+
+
+def _pool_sub_tile(a, limit):
+    return max(1, min(limit, _POOL_VOLUME_LIMIT // max(1, a.numel())))
 
 
 @torch.library.custom_op("basicmodel::pool_field", mutates_args=())
 def _pool_field(a: torch.Tensor, c: torch.Tensor, orders: int) -> torch.Tensor:
     # Use a single workspace for all seat-by-place products. A flat
     # prefix keeps the last, short tile contiguous for the reduction.
-    tile = _pool_tile(a)
+    tile = _pool_sub_tile(a, _pool_tile(a))
     workspace = a.new_empty(a.numel() * min(tile, c.size(-1)))
     one = a.new_ones(())
     parts = []
@@ -328,44 +335,88 @@ def _tiled_pool_vjp(a, c, dy, *, cpu_shortcut, orders=0):
     if full < c.size(-1):
         spans.append((full, c.size(-1)))
     for start, stop in reversed(spans):
-        part = c[..., start:stop]
-        factors = 1 - a * part
-        grad = dy[..., start:stop]
         group = min(32, stop - start)
-        zero = factors == 0
-        if cpu_shortcut and not bool(zero.any()):
-            g = grad * (factors.prod(0) / factors)
-        else:
-            one = torch.ones_like(factors[:1])
-            left = torch.cat((one, factors[:-1])).cumprod(0)
-            right = torch.cat((one, factors[1:].flip(0))).cumprod(0).flip(0)
-            # One flag per legacy group. Broadcast across its coordinates
-            # instead of repeating the flag vector on the device.
-            shape = (-1, group)
-            groups = (stop - start) // group
-            # Never let a saturated sibling change another order's VJP.
-            if orders > 1:
-                saturated = zero.reshape(-1, orders, groups, group).any((0, 3))
+        if a.numel() * (stop - start) <= _POOL_VOLUME_LIMIT:
+            part = c[..., start:stop]
+            factors = 1 - a * part
+            grad = dy[..., start:stop]
+            zero = factors == 0
+            if cpu_shortcut and not bool(zero.any()):
+                g = grad * (factors.prod(0) / factors)
             else:
-                saturated = zero.reshape(-1, groups, group).any((0, 2))
-            exclusive = (left * right).unflatten(-1, shape)
-            del left, right
-            quotient = (factors.prod(0) / factors.masked_fill(zero, 1)).unflatten(-1, shape)
-            g = grad * torch.where(saturated[..., None], exclusive, quotient).flatten(-2)
-            del exclusive, quotient
-        del factors, zero
-        if stop - start == group:
-            da.add_((g * part).sum(-1, keepdim=True))
-        else:
-            # Reassociation loses cancellation at fp32 and bf16. Consume
-            # the at-most-four reduced vectors in reverse split order.
-            partials = (g * part).unflatten(-1, (-1, group)).sum(-1)
-            for contribution in reversed(partials.unbind(-1)):
-                da.add_(contribution.unsqueeze(-1))
-            del partials
-        if dc is not None:
-            dc[..., start:stop] = (g * a).sum_to_size(part.shape)
-        del g
+                one = torch.ones_like(factors[:1])
+                left = torch.cat((one, factors[:-1])).cumprod(0)
+                right = torch.cat((one, factors[1:].flip(0))).cumprod(0).flip(0)
+                # One flag per legacy group. Broadcast across its coordinates
+                # instead of repeating the flag vector on the device.
+                shape = (-1, group)
+                groups = (stop - start) // group
+                # Never let a saturated sibling change another order's VJP.
+                if orders > 1:
+                    saturated = zero.reshape(-1, orders, groups, group).any((0, 3))
+                else:
+                    saturated = zero.reshape(-1, groups, group).any((0, 2))
+                exclusive = (left * right).unflatten(-1, shape)
+                del left, right
+                quotient = (factors.prod(0) / factors.masked_fill(zero, 1)).unflatten(-1, shape)
+                g = grad * torch.where(saturated[..., None], exclusive, quotient).flatten(-2)
+                del exclusive, quotient
+            del factors, zero
+            if stop - start == group:
+                da.add_((g * part).sum(-1, keepdim=True))
+            else:
+                # Reassociation loses cancellation at fp32 and bf16. Consume
+                # the at-most-four reduced vectors in reverse split order.
+                partials = (g * part).unflatten(-1, (-1, group)).sum(-1)
+                for contribution in reversed(partials.unbind(-1)):
+                    da.add_(contribution.unsqueeze(-1))
+                del partials
+            if dc is not None:
+                dc[..., start:stop] = (g * a).sum_to_size(part.shape)
+            del g
+            continue
+        # Sub-tile large batches column-by-column inside each legacy 32-column
+        # group so intermediates stay within ~4 MiB without changing group saturation.
+        for g_start in reversed(range(start, stop, group)):
+            g_stop = min(g_start + group, stop)
+            sub = _pool_sub_tile(a, g_stop - g_start)
+            sat = None
+            for j0 in range(g_start, g_stop, sub):
+                j1 = min(j0 + sub, g_stop)
+                zero_j = (1 - a * c[..., j0:j1]) == 0
+                if orders > 1:
+                    s_j = zero_j.reshape(-1, orders, j1 - j0).any((0, 2))
+                else:
+                    s_j = zero_j.any()
+                sat = s_j if sat is None else (sat | s_j)
+            if orders > 1:
+                sat = sat.unsqueeze(-1)
+            fast_group = bool(cpu_shortcut and not bool(sat.any()))
+            group_da = a.new_zeros(a.shape)
+            for j0 in range(g_start, g_stop, sub):
+                j1 = min(j0 + sub, g_stop)
+                part_j = c[..., j0:j1]
+                factors = 1 - a * part_j
+                grad = dy[..., j0:j1]
+                if fast_group:
+                    g_j = grad * (factors.prod(0) / factors)
+                else:
+                    zero = factors == 0
+                    one = torch.ones_like(factors[:1])
+                    left = torch.cat((one, factors[:-1])).cumprod(0)
+                    right = torch.cat((one, factors[1:].flip(0))).cumprod(0).flip(0)
+                    exclusive = left * right
+                    del left, right
+                    quotient = factors.prod(0) / factors.masked_fill(zero, 1)
+                    g_j = grad * torch.where(sat, exclusive, quotient)
+                    del zero, exclusive, quotient
+                del factors
+                group_da.add_((g_j * part_j).sum(-1, keepdim=True))
+                if dc is not None:
+                    dc[..., j0:j1] = (g_j * a).sum_to_size(part_j.shape)
+                del g_j
+            da.add_(group_da)
+            del group_da
     return da, dc
 
 
