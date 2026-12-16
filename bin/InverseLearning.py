@@ -429,7 +429,7 @@ class InverseSigmaPiStackTrainer:
         return out_pad.index_select(0, torch.where(valid_ids, ids, sigma.nInput))
 
     @torch.no_grad()
-    def step(self, x_lanes: torch.Tensor, y_target: torch.Tensor) -> dict[str, float]:
+    def step(self, x_lanes: torch.Tensor, y_target: torch.Tensor | None, *, output_error=None) -> dict[str, float]:
         """Perform one zero-autograd forward + inverse-remainder local update step."""
         cfg = self.cfg
         L = len(self.stages)
@@ -466,6 +466,8 @@ class InverseSigmaPiStackTrainer:
         y_raw = cur
         gain = self.readout_gain if cfg.use_readout_gain else 1.0
         y_pred = y_raw * gain
+        if output_error is not None:
+            y_target = y_pred - output_error.reshape_as(y_pred)
         loss = float((y_pred - y_target).square().mean())
 
         # Local scalar readout gain update (outside sigma <= 1 bidirectional stack).
@@ -667,6 +669,162 @@ class InverseConceptualOrderTrainer:
         self.basic_pi = basic_pi
         self._rms_state = {}
         self.enforce_spectral_cap_()
+
+    @staticmethod
+    def _active(x):
+        return x.flatten(1).ne(0).any(1)
+
+    def _sigma_rows(self, sigma, rows, delta, ids, inputs, lr):
+        """Only contract the two live axes. No [inventory,K,B,E,2] gather."""
+        live = self._active(delta)
+        rows, delta = rows[live], delta[live]
+        used = self._active(inputs) & (ids >= 0) & (ids < sigma.nInput)
+        if hasattr(sigma, 'source_range'):
+            lo, hi = sigma.source_range
+            used &= ((ids >= lo) & (ids < hi)) | (ids >= sigma._bias_column)
+        ids, inputs = ids[used], inputs[used]
+        if not len(rows) or not len(ids):
+            return
+        x, d = inputs.float().flatten(1, -2), delta.float().flatten(1, -2)
+        start = getattr(sigma, 'full_start', sigma.nOutput)
+        sparse = (rows < start) | (rows >= start + getattr(sigma, 'n_candidates', 0))
+        r = rows[sparse]
+        cap = self.cfg.svd_s_max
+        if len(r):
+            table = sigma.table[r]
+            symbol = table.clamp_min(0) % sigma.nSymbols
+            if sigma.floating:
+                symbol = sigma.owners().to(ids.device)[symbol]
+            table = torch.where(table >= 0, symbol, -1)
+            pos = ids.new_full((sigma.nInput + 1,), len(ids))
+            pos[ids] = torch.arange(len(ids), device=ids.device)
+            slot = pos[torch.where((table >= 0) & (table < sigma.nInput), table, sigma.nInput)]
+            i, j = (slot < len(ids)).nonzero(as_tuple=True)
+            src, err = x[slot[i, j]], d[sparse][i]
+            rate = lr / x.size(1) / (table >= 0).sum(1)[i].clamp_min(1)
+            if sigma.four_routes is not None:
+                w = sigma.four_routes.view(sigma.nOutput, sigma.K, 2, 2)
+                step = (src.transpose(1, 2) @ err) * rate[:, None, None]
+                axes = (1, 2)
+            else:
+                w = sigma.value.view(sigma.nOutput, sigma.K)
+                step = ((src[..., 0]-src[..., 1]) * (err[..., 0]-err[..., 1])).sum(1) * rate
+                axes = (1,)
+            block = w[r]
+            block[i, j] = (block[i, j] + step.to(w)).clamp_min(0)
+            if cap is not None:
+                block *= cap / block.norm(dim=axes, keepdim=True).clamp_min(cap)
+            w.index_copy_(0, r, block)
+        seats = rows[~sparse] - start
+        if len(seats):
+            err = d[~sparse].flatten(1)
+            pos, neg = sigma.candidate_weight, sigma.candidate_against
+            blocks = []
+            for w, v in ((pos, x), (neg, x.flip(-1))):
+                block = w[seats]
+                step = (err @ v.flatten(1).T) * (lr / err.size(1) / len(ids))
+                block.index_add_(1, ids, step.to(w))
+                blocks.append(block.clamp_min_(0))
+            if cap is not None:
+                norm = sum(b.square().sum(1, keepdim=True) for b in blocks).sqrt()
+                for b in blocks:
+                    b.mul_(cap / norm.clamp_min(cap))
+            pos.index_copy_(0, seats, blocks[0])
+            neg.index_copy_(0, seats, blocks[1])
+
+    def _percepts(self, ids, obs, decoded, held, down):
+        # The decoder reads signed presences. Match by physical address,
+        # excluding padding and unobserved rows from both learning rules.
+        if not len(decoded):
+            return
+        order = decoded.argsort()
+        loc = order[torch.searchsorted(decoded[order], ids).clamp_max(len(order)-1)]
+        active = (ids >= 0) & (decoded[loc] == ids) & self._active(obs)
+        if not active.any():
+            return
+        ids, obs = ids[active], obs[active]
+        diff = signed_lanes(held[loc[active]]) - obs
+        if not diff.isfinite().all():
+            return
+        lr = self.cfg.lr * self.cfg.layer_lr_ratio ** len(self.store.orders)
+        err = self._precision_scale("percept", diff).clamp(-1, 1)
+        # A larger denominator lowers the reconstructed presence. Strengthen
+        # an active route when its reconstruction overshoots the observation.
+        rows = self._active(down).nonzero().flatten()
+        self._sigma_rows(self.cs.order_zero, rows, down[rows], ids, err, lr)
+        basic = getattr(self.cs, "basic_percepts", None)
+        for bank in (getattr(basic, "pi", None), getattr(basic, "value_pi", None)):
+            if bank is None:
+                continue
+            valid = ids < bank.n_rows
+            r = ids[valid]
+            if not len(r):
+                continue
+            w = bank.raw_values[r].clamp_min(0) * bank.mask[r]
+            seen = obs[valid, ..., 0]
+            change = (membership_log(seen) * err[valid, ..., 0] * (seen > 0)).flatten(1).mean(1)
+            step = lr * w * change[:, None] / w.square().sum(1, keepdim=True).clamp_min(1e-6)
+            bank.raw_values[r] = (bank.raw_values[r] + step).clamp_min(0)
+
+    def _products(self, cols, logs, values, pools, lr):
+        active = self._active(logs) & (cols >= 0) & (cols < len(values))
+        cols, logs = cols[active], logs[active]
+        if not len(cols):
+            return
+        logs = self._precision_scale("products", logs).clamp(-2, 2)
+        # A field product supersedes its stated symbol on promoted seats.
+        stated = torch.ones_like(cols, dtype=torch.bool)
+        lo = 0
+        for layer, field in zip((p for p in self.store.field_pi if p.nOutput), pools):
+            inside = (cols >= lo) & (cols < lo + layer.nOutput)
+            r = cols[inside] - lo
+            coords = layer.coordinates[r]
+            live = coords[:, 0] >= 0
+            stated[inside] = ~live
+            r, coords = r[live], coords[live]
+            if len(r):
+                src = field[..., coords.clamp_min(0)].movedim(-2, 0)
+                error = logs[inside][live].unsqueeze(-1)
+                step = (membership_log(src) * error * (src > 0)).flatten(1, -2).mean(1)
+                layer.exponents[r] = (layer.exponents[r] + lr * step * (coords >= 0)).clamp_min(0)
+            if hasattr(layer, 'full_start'):
+                seat = cols - lo - layer.full_start
+                dense = inside & (seat >= 0) & (seat < layer.n_candidates)
+                stated &= ~dense
+                if dense.any():
+                    x = field.flatten(0, -2)
+                    err = logs[dense].flatten(1)
+                    change = err @ (x - 1) / x.size(0)
+                    w = layer.candidate_weight
+                    w[seat[dense]] = (w[seat[dense]] + lr * change.to(w)).clamp_min(0)
+            lo += layer.nOutput
+        pi = self.store.symbol_table.pi
+        count = int(pi._n)
+        if not count or not stated.any():
+            return
+        row, inp = pi.entry_row[:count], pi.entry_input[:count]
+        lookup = cols.new_full((pi.nOutput,), -1)
+        lookup[cols[stated]] = torch.arange(len(cols), device=cols.device)[stated]
+        edge = ((lookup[row] >= 0) & (inp >= 0) & (inp < len(values))).nonzero().flatten()
+        x = values[inp[edge]].gather(-1, pi.lane_sources[edge, None, None, :].expand(-1, *values.shape[1:]))
+        delta = (membership_log(x) * (x > 0) * logs[lookup[row[edge]]]).flatten(1).mean(1)
+        floor = (pi.entry_kind[edge] == pi.DIAGONAL).to(pi.value)
+        pi.value[edge] = torch.maximum(floor, pi.value[edge] + lr * delta)
+
+    @torch.no_grad()
+    def apply_receipt(self, order, receipt):
+        """Consume the actual opening descent once, after the optimizer succeeds."""
+        if order == 0:
+            self._percepts(*receipt)
+            return
+        rows, residual, ids, inputs, cols, logs, values, pools = receipt
+        if not residual.any() or not residual.isfinite().all():
+            return
+        k = self.store._order_of_sigma.index(order)
+        lr = self.cfg.lr * self.cfg.layer_lr_ratio ** (len(self.store.orders) - 1 - k)
+        error = self._precision_scale(f"sigma{order}", residual).clamp(-1, 1)
+        self._sigma_rows(self.store.orders[k], rows, error, ids, inputs, lr)
+        self._products(cols, logs, values, pools, lr)
 
     @torch.no_grad()
     def enforce_spectral_cap_(self) -> float:
@@ -1089,6 +1247,8 @@ class InverseSession:
         from SigmaPi4 import SigmaPi4Layer, SigmaPi4Stack
         self.dense = []
         self.sparse = []
+        self.recording = False
+        self.receipts = []
         for module in model.modules():
             if type(module).__name__ in SIGMA_PI_MODULE_CLASSES - {'LinearLayer'}:
                 module._inverse_local = True
@@ -1113,6 +1273,7 @@ class InverseSession:
                     cs, InverseSigmaPiConfig(lr=lr, settle_steps=1)))
 
     def clear(self):
+        self.receipts.clear()
         for trainer in self.dense:
             trainer.stack._inverse_receipt.requires_grad_(True).grad = None
 
@@ -1125,16 +1286,12 @@ class InverseSession:
                 continue
             width = 2 * layer.pi.nInput
             x = (receipt[:width] / receipt[-1]).reshape(1, 2, -1)
-            y = layer._direct(x)
-            trainer.step(x, y - receipt[width:-1].reshape_as(y))
+            trainer.step(x, None, output_error=receipt[width:-1])
+        for owner, order, receipt in self.receipts:
+            for trainer in self.sparse:
+                if owner is trainer.cs:
+                    trainer.apply_receipt(order, receipt)
         self.clear()
-        for trainer in self.sparse:
-            field = getattr(trainer.cs, '_percept_field', None)
-            if field is not None:
-                rows = getattr(field, 'row_tensor', None)
-                if rows is None:
-                    rows = [key[1] for key in field.keys]
-                trainer.step(field.values.detach(), rows)
 
 
 class _SparseBridge(torch.autograd.Function):

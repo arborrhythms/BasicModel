@@ -584,7 +584,10 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     else:
         if concepts is None:
             concepts = field_concepts(cs, field)
-        held = reverse(cs, concepts, rows, charted=True, present_only=not is_held)
+        session = getattr(model, '_inverse_session', None)
+        learning = session.receipts if session is not None and session.recording else None
+        held = reverse(cs, concepts, rows, charted=True, present_only=not is_held,
+                       learning=learning)
         value = concepts
     kept = kept.to(device=held.device)
     has_rows = bool(len(rows))

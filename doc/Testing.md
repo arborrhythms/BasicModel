@@ -5208,3 +5208,74 @@ with 4.10 GiB peak worker RSS. This was a targeted experimental
 branch check. The full default sweep was not run.
 
 Unfiltered documentation rerun passed 130/130 (including two filenames matched by the hardware filter), for 182 distinct CPU checks.
+
+## Active Sigma and Pi during opening reconstruction (2026-12-16)
+
+Follow-up to the [inverse trial](#inverse-sigma-pi-live-trial-2026-12-16).
+The opening reconstruction now supplies detached local operands to the
+successful optimizer step. The live session no longer replays the
+physical inventory. The separate trainer remains a reference experiment.
+At upper orders Sigma shares the two-lane error already sent down and
+Pi shares the requested log change and its source field. At Order 0 the
+observation joins the decoder's signed presence by physical percept ID.
+The update uses the direction of the normalized inverse, increasing a
+route when it reconstructs too much. A sensory product uses its observed
+log and a minimum-norm estimate of member contributions. Dense stages
+outside this descent retain their separate input bridge and local fit,
+with one redundant forward removed. Unwitnessed intuition rules receive
+no pooled global update. Leave the switch off.
+
+An initial MM run indexed a permanent seat beyond the 64 candidates
+as candidate 92. Using both ends of the candidate interval fixed it.
+The first B=8 steady sample before the final local-rule changes gave
+0.612 inverse and 0.598 ordinary sentences/s. A separate diagnostic
+compared parameters at each sparse commit. The measured brick changed
+447 positive and 447 opposing candidate weights at Order 0. No change
+was detected in the inspected upper or Pi banks on those two bricks.
+The controlled nonzero residual tests in
+`test/test_inverse_sigma_pi.py` demonstrate upper Sigma and symbol Pi
+learning on the same descent, isolated field Pi updates, exact read
+parity, a smaller single-route reconstruction error and no second
+commit. Passing these checks does not imply all banks learn on text.
+
+Repeated the previous CPU protocol with BasicModel_dev4096, B=8, one
+warmup and one measured brick per process. Only the inverse flag differs.
+The replay column is the recorded prior run at `69644e2d2`. The new
+columns are independent runs with the same one-thread CPU settings.
+
+| Metric | Previous replay | Shared descent | Ordinary |
+|---|---:|---:|---:|
+| Steady sentences/s | 0.359 | 0.601 | 0.679 |
+| Steady seconds | 22.262 | 13.305 | 11.786 |
+| Process tree peak MiB including warmup | 5136.22 | 4539.13 | 5087.34 |
+| Input reconstruction | 0.68093210 | 0.68089032 | 0.67991954 |
+| Host reads | 1469 | 1435 | 1439 |
+| Non-view ATen calls | 513557 | 508527 | 511369 |
+
+This sample took 40% less time than the old replay and 13% more
+than ordinary. One brick cannot establish a stable speedup or RSS
+advantage. Detached fields remain live until commit. Row selection
+at commit can synchronize an accelerator. The eager dispatch count
+does not measure compiled graph size.
+
+MM early retention, reloading the same age-1.50 reader independently
+in each mode and teaching two forms and two placed echoes, gave 8/8
+held-out forms, 19/19 echoes and 11/11 number names in both runs.
+The inverse session recorded activity in two dense trainers and one
+conceptual trainer. Inverse took 48.89 s (1926 MiB), ordinary 48.97 s
+(1889 MiB). These are unseeded retention checks.
+
+Bounded CPU run `20261216-095235-a6f30a` passed 183/183 cases
+(inverse, Sigma4/Pi4, Sigma4, open attention, sentence fullgraph
+and links, CPU selection with `-k 'not mps'`). Fullgraph passed 3/3
+ordinary and 3/3 inverse. Peak worker RSS was 4.24 GiB. This is a
+targeted run. Antigravity should check MPS bf16 Inductor B=4/8
+conditional outputs, active row gathers, queue waits at commit,
+steady graph count, memory over consecutive bricks and AMP step
+discard before considering default enablement.
+
+Fresh unseeded MM early runs of `SyntheticMath.py --facts 1 --rounds 1
+--through 'number names'` both stopped at single-word echo, 0/19
+before and after practice despite 57/57 boundaries. Inverse took
+34.49 s (1830 MiB), ordinary 32.27 s (1829 MiB). Successful learning
+from scratch remains unverified.

@@ -8949,7 +8949,7 @@ class SelectedSigma(Layer):
         return not self.negation.scale or getattr(self, 'four_routes', None) is not None
 
     def back_targets(self, lanes_sub, cols, act_rows, target_act, active_act, *,
-                     charted, transpose, log_dtype):
+                     charted, transpose, log_dtype, with_error=False):
         """Read the active targets and project the masked residual to input columns."""
         full = hasattr(self, 'full_start')
         if self.uses_lane_routes():
@@ -8960,9 +8960,9 @@ class SelectedSigma(Layer):
                 stand = self.sums(lanes_sub, cols, act_rows, piles=True)
             target = bounded_atanh(target_act.to(log_dtype), EPS_LOG) if charted else target_act.to(log_dtype)
             residual = torch.where(active_act[..., None], target - stand.to(log_dtype), 0.).to(lanes_sub.dtype)
-            if reuse:
-                return self.back_lanes(residual, act_rows, full_routes=routes)
-            return self.back_lanes(residual, act_rows)
+            result = (self.back_lanes(residual, act_rows, full_routes=routes) if reuse
+                      else self.back_lanes(residual, act_rows))
+            return (*result, residual) if with_error else result
         stand = self.sums(lanes_sub, cols, act_rows, reduce_lanes=True)
         wanted = target_act[..., 0] - target_act[..., 1]
         if charted and self.nonlinear:
@@ -8975,9 +8975,13 @@ class SelectedSigma(Layer):
         difference = difference.to(lanes_sub.dtype)
         if full or transpose:
             # Pivot-free Sigma, explicit transpose mode, or missing held pivots falls back to normalized transpose.
-            return self.back_lanes(signed_lanes(torch.where(active_act, difference, 0.)), act_rows)
-        changed_cols, signed = self.back_sparse(torch.where(active_act, difference, 0.))
-        return changed_cols, signed_lanes(signed)
+            result = self.back_lanes(signed_lanes(torch.where(active_act, difference, 0.)), act_rows)
+        else:
+            changed_cols, signed = self.back_sparse(torch.where(active_act, difference, 0.))
+            result = changed_cols, signed_lanes(signed)
+        if with_error:
+            return (*result, signed_lanes(torch.where(active_act, difference, 0.)))
+        return result
 
     def back_lanes(self, sums, active_rows, known=None, *, gate=False):
         """Transpose a concept's two residuals onto the lower-order input lanes.

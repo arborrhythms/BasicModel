@@ -73,7 +73,7 @@ def _at_concepts(owner, request):
     return own[:, :, None]
 
 
-def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1):
+def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -183,6 +183,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         transpose_path = transpose or sigma.uses_lane_routes() or not layout['held_uniq_owners'].shape[0]
 
         def descend():
+            pools = [] if learning is not None else None
             next_values, next_trace = values, delayed_trace
             if full and has_field_pi:
                 if geometry is not None:
@@ -194,22 +195,24 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     addr = index_range(N, device=device)[:, None].expand(-1, B)
                     lanes_sub, _ = owner._field_pi_columns(
                         store, values, addr, delayed_cur, target_order=order,
-                        bands=bands, support=support)
+                        bands=bands, support=support, pools=pools)
                 else:
                     nz = (values[:lo].detach().amax(dim=(1, 2, 3)) > 0).nonzero().flatten()
                     if nz.numel():
                         lanes_sub, _ = owner._field_pi_columns(
                             store, values.index_select(0, nz), nz[:, None].expand(-1, B),
-                            delayed_cur, target_order=order, bands=bands, support=support)
+                            delayed_cur, target_order=order, bands=bands, support=support, pools=pools)
                     else:
                         lanes_sub = store.product_columns(values, read_rows, delayed_cur)
             elif full:
                 lanes_sub = store.product_columns(values, read_rows, delayed_cur)
             else:
                 lanes_sub = columns(cols, delayed_cur)
-            changed_cols, changed_vals = sigma.back_targets(
+            projected = sigma.back_targets(
                 lanes_sub, cols, act_rows, target_act, active_act,
-                charted=charted, transpose=transpose_path, log_dtype=log_dtype)
+                charted=charted, transpose=transpose_path, log_dtype=log_dtype,
+                with_error=learning is not None)
+            changed_cols, changed_vals = projected[:2]
             if next_trace is not None and has_delayed:
                 d_src = changed_cols - room - 1
                 d_mask = (changed_cols > room) & (d_src >= 0) & (d_src < N)
@@ -258,7 +261,11 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     upd_sub = torch.exp((torch.log(own_sub.to(log_dtype).clamp_min(tiny)) + moved_log).clamp(-88.0, 12.0)).to(own_sub.dtype)
                     upd_sub = torch.where(moved_log == 0, own_sub, upd_sub)
                     next_values = values.index_put((in_rows,), upd_sub)
-            return (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
+            result = (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
+            if learning is not None:
+                result += (projected[2].detach(), lanes_sub.detach(), changed_cols.clone(),
+                           logs_sub.detach(), *pools)
+            return result
 
         if full and compiling:
             # Both branches must return one memory layout, whatever layout the request has.
@@ -267,11 +274,24 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
 
             def unchanged():
                 kept = (values, delayed_trace) if (return_delayed and has_delayed) else (values,)
+                if learning is not None:
+                    shape = (len(cols), *values.shape[1:])
+                    kept += (torch.zeros_like(target_act), values.new_zeros(shape), cols,
+                             values.new_zeros(shape, dtype=log_dtype))
+                    if has_field_pi:
+                        kept += tuple(values.new_zeros((*values.shape[1:], layer.nInput))
+                                      for i, layer in enumerate(store.field_pi) if i < order and layer.nOutput)
                 return tuple(part.clone(memory_format=torch.contiguous_format) for part in kept)
 
             result = torch.cond(active_act.any(), changed, unchanged, ())
         else:
             result = descend()
+        if learning is not None:
+            # Only the opening reconstruction supplies these detached operands.
+            # Keep mutations outside torch.cond and the optimizer outside the graph.
+            error, inputs, changed, logs, *fields = result[1 + int(return_delayed and has_delayed):]
+            learning.append((owner, order, (act_rows, error, cols, inputs, changed, logs,
+                                            values.detach(), fields)))
         values = result[0]
         if return_delayed and has_delayed:
             delayed_trace = result[1]
@@ -364,7 +384,7 @@ def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, presen
 
 
 def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only=False,
-            return_delayed=False, checkpointed=False):
+            return_delayed=False, checkpointed=False, learning=None):
     """The model's way back from the concepts to the basic percepts, the one
     that attention's request and the reconstruction both take: the concepts
     of every order ``concepts`` ``[V, B, readings, 2]`` taken down the
@@ -380,10 +400,19 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only
     if return_delayed:
         concepts, delayed_trace = above(owner, concepts, charted=charted, previous=previous, return_delayed=True)
     else:
-        concepts = above(owner, concepts, charted=charted, previous=previous)
+        concepts = above(owner, concepts, charted=charted, previous=previous, learning=learning)
     known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
     percepts = rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known,
                           checkpointed=checkpointed)
+    if learning is not None:
+        field = owner._percept_field
+        ids = getattr(field, 'row_tensor', None)
+        if ids is None:
+            ids = torch.tensor([key[1] for key in field.keys], device=concepts.device)
+        n = owner.order_zero.nOutput
+        learning.append((owner, 0, (ids.clone(), field.values.detach(), torch.as_tensor(
+            rows, device=concepts.device, dtype=torch.long), percepts.detach(),
+            concepts[:n].detach())))
     return (percepts, delayed_trace) if return_delayed else percepts
 
 

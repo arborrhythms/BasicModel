@@ -281,3 +281,81 @@ def test_sparse_input_bridge_reassembles_selected_rows():
     output.backward(error)
     expected = error.new_zeros(sigma.nOutput, 1, 1, 2).index_add_(0, rows, error)
     torch.testing.assert_close(x.grad, sigma.back_rows_lanes(expected, ids))
+
+
+def test_opening_descent_drives_active_routes_once_without_replay(monkeypatch):
+    from types import SimpleNamespace
+    import Salience
+    from InverseLearning import InverseSession
+    from test_open_attend import _kind
+
+    cs, sigma, (x, y, _), concepts = _kind()
+    model = torch.nn.Module()
+    model.conceptualSpaces = (cs,)
+    session = InverseSession(model, .01)
+    trainer, = session.sparse
+    concepts[x, 0, 0, 0] = .3
+    obs = torch.tensor([[[[.4, 0.]]]])
+    cs._percept_field = SimpleNamespace(row_tensor=torch.tensor([0]), values=obs)
+    concepts[y:] = 0.
+    before = sigma.four_routes.detach().view(sigma.nOutput, -1).clone()
+    # Decode in a different order from the observation and include a spare.
+    expected = Salience.reverse(cs, concepts, [1, 0])
+    held = Salience.reverse(cs, concepts, [1, 0], learning=session.receipts)
+    assert torch.equal(expected, held)
+    assert torch.equal(before, sigma.four_routes.view_as(before))
+    def replay(*args, **kwargs):
+        raise AssertionError("optimizer must not replay the opening")
+    monkeypatch.setattr(Salience, 'above', replay)
+    monkeypatch.setattr(trainer, 'step', replay)
+    session.commit()
+    after = sigma.four_routes.detach().view_as(before).clone()
+    assert (before != after).any(1).nonzero().flatten().tolist() == [x]
+    session.commit()
+    assert torch.equal(after, sigma.four_routes.view_as(before))
+    monkeypatch.undo()
+    final = Salience.reverse(cs, concepts, [1, 0])
+    assert abs(final[1].item() - .4) < abs(expected[1].item() - .4)
+
+
+def test_product_receipts_touch_only_witnessed_rows():
+    from test_open_attend import _read_kind
+    cs, _, values = _read_kind()
+    trainer = InverseConceptualOrderTrainer(cs)
+    layer = trainer.store.field_pi[0]
+    with torch.no_grad():
+        layer.coordinates[:2, 0] = 0
+        layer.exponents[:2, 0] = .5
+    field = torch.full((1, 1, 2, layer.nInput), .75)
+    before = layer.exponents.detach().clone()
+    logs = torch.zeros(2, 1, 1, 2)
+    logs[1] = .25
+    with torch.no_grad():
+        trainer._products(torch.arange(2), logs, values, [field], .01)
+    assert (before != layer.exponents).nonzero().tolist() == [[1, 0]]
+    assert layer.exponents[1, 0] < before[1, 0]
+
+
+def test_upper_sigma_and_symbol_pi_share_the_same_descent():
+    import Salience
+    from test_open_attend import _read_kind
+    cs, (x, y, a), values = _read_kind()
+    trainer = InverseConceptualOrderTrainer(cs)
+    sigma = trainer.store.orders[0]
+    pi = trainer.store.symbol_table.pi
+    before = pi.value.detach().clone()
+    routes = sigma.four_routes.detach().clone()
+    target = values.detach().clone()
+    target[a, ..., 0] = .125
+    receipts = []
+    expected = Salience.above(cs, target, charted=True)
+    result = Salience.above(cs, target, charted=True, learning=receipts)
+    assert torch.equal(result, expected)
+    for owner, order, receipt in receipts:
+        assert owner is cs
+        trainer.apply_receipt(order, receipt)
+    assert not torch.equal(routes, sigma.four_routes)
+    changed = (before != pi.value).nonzero().flatten()
+    assert set(pi.entry_row[changed].tolist()) == {x, y}
+    assert (pi.value[changed] > before[changed]).all()
+    assert pi.value.grad is None and sigma.four_routes.grad is None

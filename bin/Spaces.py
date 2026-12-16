@@ -17149,7 +17149,7 @@ class ConceptualSpace(Space):
                 names[b, :len(row)] = torch.tensor(row, device=pair.device)
         return out, names
 
-    def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None):
+    def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None, pools=None):
         """Pool selected seats per source order, independently for each stream.
 
         Full and indexed products share the symbol columns. The bias and
@@ -17205,6 +17205,8 @@ class ConceptualSpace(Space):
                 # cross-modal (word + pixel) coordinates meet in one monotone Pi.
                 pooled = simultaneous(pooled.permute(3, 0, 1, 2), support).permute(1, 2, 3, 0)
                 stated_cols = simultaneous(stated_cols, support)
+            if pools is not None:
+                pools.append(pooled.detach())
             symbols, _ = layer(pooled, stated_cols)
             results.append(symbols)
             lo = hi
