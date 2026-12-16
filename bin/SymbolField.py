@@ -20,7 +20,17 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
         identities=identities, bank_ids=bank_addresses,
         key_orders=bank_orders, value_orders=orders)
     inputs = owner._prediction_inputs((keys, context, source), orders=bank_orders)
-    logits = owner._inter_predictor(*inputs)
+    # With the fixed schedule every round evaluates the bank, including
+    # idle lanes. The predictor owns no mutable state and its inputs are
+    # detached snapshots. Retain those, not one hidden vector per key
+    # per round. Captured callers leave rematerialization to the compiler.
+    if (torch.is_grad_enabled() and not torch.compiler.is_compiling()
+            and keys.shape[0] * keys.shape[1] >= 4096):
+        from torch.utils.checkpoint import checkpoint
+        logits = checkpoint(owner._inter_predictor, *inputs, use_reentrant=False,
+                            preserve_rng_state=False)
+    else:
+        logits = owner._inter_predictor(*inputs)
     return keys, logits, context, source, occupied
 
 

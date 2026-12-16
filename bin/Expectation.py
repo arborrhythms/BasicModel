@@ -554,8 +554,16 @@ def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=Non
         if value_orders is None:
             all_same = (orders == orders[:, :1]).all(-1)
 
+    def distances_to(bank):
+        # cdist makes expanded inputs contiguous. A shared inventory can
+        # serve all stream queries in one matrix without replicating keys.
+        if bank.stride(0) == 0 and B_v > 1:
+            return torch.cdist(values.flatten(0, 1), bank[0],
+                               compute_mode='use_mm_for_euclid_dist').reshape(B_v, V_n, bank.shape[1])
+        return torch.cdist(values, bank, compute_mode='use_mm_for_euclid_dist')
+
     if B_v * V_n * K <= _MATCH_CDIST_MAX_ELEMS or K <= 256:
-        distances = torch.cdist(values, keys, compute_mode='use_mm_for_euclid_dist')
+        distances = distances_to(keys)
         if key_valid is not None:
             distances = distances.masked_fill(~key_valid[:, None, :], torch.inf)
         if orders is not None:
@@ -568,7 +576,7 @@ def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=Non
         cand_vals, cand_idxs = [], []
         for start in range(0, K, chunk_k):
             stop = min(K, start + chunk_k)
-            d = torch.cdist(values, keys[:, start:stop], compute_mode='use_mm_for_euclid_dist')
+            d = distances_to(keys[:, start:stop])
             if key_valid is not None:
                 d = d.masked_fill(~key_valid[:, None, start:stop], torch.inf)
             if orders is not None:

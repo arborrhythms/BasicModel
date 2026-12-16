@@ -105,8 +105,20 @@ def simultaneous(values, support):
              else support.split(tile, dim=1))
     absent = ~support
     masks = (absent,) if len(masks) == 1 else absent.split(tile, dim=1)
+    def strongest_at(values, mask):
+        return values.unsqueeze(2).masked_fill(mask[None, ..., None], -torch.inf).amax(3)
+
+    # amax normally saves its full masked input for tie gradients. Keep
+    # the shared values and interval masks and recreate one tile at a time.
+    replay = (not torch.compiler.is_compiling() and torch.is_grad_enabled()
+              and values.requires_grad and values.numel() * support.shape[1] > (1 << 20))
     for mask in masks:
-        pieces.append(values.unsqueeze(2).masked_fill(mask[None, ..., None], -torch.inf).amax(3))
+        if replay:
+            from torch.utils.checkpoint import checkpoint
+            pieces.append(checkpoint(strongest_at, values, mask, use_reentrant=False,
+                                     preserve_rng_state=False))
+        else:
+            pieces.append(strongest_at(values, mask))
     strongest = pieces[0] if len(pieces) == 1 else torch.cat(pieces, dim=2)
     return strongest.masked_fill(absent.all(-1)[None, ..., None], 0)
 

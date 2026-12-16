@@ -322,3 +322,54 @@ def test_symbol_match_broadcast_keys_do_not_require_a_flat_batch_copy():
     expected = match_symbols(keys, values, identities=identities, bank_ids=bank)
     for got, want in zip(actual, expected, strict=True):
         torch.testing.assert_close(got, want, rtol=0, atol=0)
+
+
+def test_anticipation_checkpoint_has_exact_parameter_gradients():
+    from types import SimpleNamespace
+    from Expectation import ActivationPredictor
+    from SymbolField import _anticipate_core
+    from HostReads import HostReads, accelerator_rules
+    keys = torch.rand(1024, 8)
+    orders = torch.arange(len(keys)) % 2
+    predictor = ActivationPredictor(8, hidden=16)
+    owner = SimpleNamespace(_inter_predictor=predictor, _bank_keys=keys, _bank_order_count=2,
+        _bank_orders=orders, _bank_addresses=torch.arange(len(keys)),
+        _prediction_inputs=lambda inputs, orders: (*inputs, orders))
+    values = keys[:6].expand(4, -1, -1)
+    identities = torch.arange(6).expand(4, -1)
+    lanes = torch.rand(4, 6, 2)
+    weights = tuple(predictor.parameters())
+    with accelerator_rules(), HostReads() as census:
+        bank, actual, context, source, _ = _anticipate_core(
+            owner, lanes, values, orders[:6].expand(4, -1), identities)
+        gradients = torch.autograd.grad(actual.sum(), weights)
+    census.assert_boundary()
+    expected = predictor(bank, context, source, orders)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    torch.testing.assert_close(gradients, torch.autograd.grad(expected.sum(), weights), rtol=0, atol=0)
+
+
+def test_simultaneous_replay_preserves_tied_gradients():
+    from ConceptEvidence import simultaneous
+    # Repeated evidence forces shared maxima and the last stream is absent.
+    x = torch.randint(0, 3, (1025, 2, 17, 2)).float().requires_grad_()
+    support = torch.rand(2, 17, 17) > .5
+    support[1].zero_()
+    saved = []
+    def pack(t):
+        saved.append(t.numel())
+        return t
+    with torch.autograd.graph.saved_tensors_hooks(pack, lambda t: t):
+        actual = simultaneous(x, support)
+    assert max(saved) <= x.numel()
+    # Original eager tile schedule, including its reduction order. Splitting
+    # the inventory instead would change the floating-point sum of ties.
+    tile = max(1, (1 << 20) // x.numel())
+    absent = ~support
+    expected = torch.cat([x.unsqueeze(2).masked_fill(mask[None, ..., None], -torch.inf).amax(3)
+                          for mask in absent.split(tile, dim=1)], dim=2)
+    expected = expected.masked_fill(absent.all(-1)[None, ..., None], 0.)
+    dy = torch.rand_like(expected)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    torch.testing.assert_close(torch.autograd.grad(actual, x, dy),
+                               torch.autograd.grad(expected, x, dy), rtol=0, atol=0)
