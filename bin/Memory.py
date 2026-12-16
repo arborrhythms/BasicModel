@@ -4450,6 +4450,7 @@ _REFERENCE_LEDGER_ATTRS = frozenset({
     'alternative_mention', 'in_window', 'append_path', 'alternative',
     'pack_free_transient_ids', '_detach', '_room', '_support',
     '_allocate_id', '_release_id', '_where',
+    'live_keys', 'tokens_at', 'names_of', 'table_report',
 })
 
 
