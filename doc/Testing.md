@@ -4926,3 +4926,13 @@ The graph tests explicitly select their capture backends.
 - The open-state request regression in `test_item11_state_and_wff.py` and both where-gradient checks in `test_item17_looks_round2.py` passed 3/3 in 5.29 s, peak 1,011,024 KiB.
 - `test_sentence_fullgraph_regions.py` passed 3/3 on final source in 227.02 s, peak 2,868,480 KiB.
 - `test_doc_links.py` passed 127/127 in 27.37 s, peak 519,888 KiB.
+
+### MPS bf16 Inductor component verification (Stages 1–2, 2026-12-15)
+
+Integrated `origin/codex/item10-integrate-sensory-field` (`ff13ac17bc`) into `main`:
+
+* **CPU sanity suite (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`):** `test_item10_conceptual_selection.py`, `test_item10_sensory_surface.py`, `test_sensory_field.py`, and `test_doc_links.py` passed **158 passed in 69.98 s** (0 failed, 0 skipped).
+* **MPS device & `bf16` Inductor component checks (`mps:0`, `ArborBook.local`):**
+  * `BASICMODEL_DEVICE=mps MODEL_COMPILE=none MODEL_AMP=off` `test/test_item10_sensory_surface.py`: **6 passed in 29.76 s** (`gate=True` Order-0 look vs `gate=False` *apoha* imagine, model-owned `sensory_readout(sid)`, lane-local `blink` preserving pending receipts). (`test/test_sensory_field.py` had 9 CPU-hardcoded fixture failures on `SensoryField.empty(..., 'cpu')` against default MPS tensors, while all 14 `Surface` cases passed.)
+  * `SensoryField` & `Surface` `fullgraph=True` `bf16` Inductor parity (`Surface.open`, `observe` with `int32` scatter / coincident pages / `amax`, `imagine`, `read` at constant `pi=0.1` and `pi=1.0`, lane-local `blink`, and `integrate` gradients vs CPU fp32 reference): passed `MPS_STAGE12_SURFACE_INDUCTOR_BF16_OK` within `1e-4` (noting that passing a varying `pi` across recompiles on one compiled callable promotes `SymFloat + fp32` to `float64` on MPS; fixed `sensory_permeability` per model avoids this).
+* `B=4` / `B=8` steady throughput sweeps are deferred until the host-boundary & Stage 3 architecture lands.
