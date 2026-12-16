@@ -38,6 +38,7 @@ class Omission(nn.Module):
         self.register_buffer('observations', torch.zeros(2, 2, dtype=torch.long))
         # Whether the last draw drew nothing without a random number.
         self.idle = True
+        self._next_draw = (id(self.rates), None if self.rates.is_inference() else self.rates._version, False)
 
     @staticmethod
     def rate(visible, omitted, target, limit):
@@ -54,7 +55,14 @@ class Omission(nn.Module):
         empty = torch.zeros_like(valid)
         protected = torch.full((len(valid),), -1, device=valid.device, dtype=torch.long)
         # This branch consumes no RNG, including when explicitly disabled.
-        self.idle = not training or self.target == 1 or not bool(self.rates.any())
+        self.idle = not training or self.target == 1
+        if not self.idle:
+            # The break decides whether the next draw consumes RNG. Direct
+            # edits and restored policies have no matching decision.
+            owner, version, enabled = self._next_draw
+            if id(self.rates) != owner or self.rates.is_inference() or self.rates._version != version:
+                enabled = bool(self.rates.any())
+            self.idle = not enabled
         if self.idle:
             return Draw(torch.zeros_like(words), empty, protected, drawn=False)
         protected = one_of(words)
@@ -93,6 +101,14 @@ class Omission(nn.Module):
                                    self.target, self.limit))
         if self.target == 1:
             self.rates.zero_()
+        elif not torch.compiler.is_compiling() and not self.rates.is_inference():
+            from BreakPacket import current
+            packet = current()
+            if packet is not None and not packet._was_read:
+                owner, version = id(self.rates), self.rates._version
+                def publish(enabled):
+                    self._next_draw = owner, version, enabled
+                packet.report_bit(self.rates.any(), publish)
 
     def report(self):
         return dict(word_rate=float(self.rates[0]), form_rate=float(self.rates[1]),

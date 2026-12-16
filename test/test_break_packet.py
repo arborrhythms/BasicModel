@@ -166,3 +166,23 @@ def test_training_break_exits_before_parameter_step_and_no_double_read():
         packet.before_step()
         assert current() is None
     assert packet.reads == 1
+
+
+def test_omission_decision_and_counts_share_the_next_break():
+    from Omission import Omission
+    from HostReads import accelerator_rules
+    policy = Omission(.5, .5, 1)
+    valid = torch.ones(2, 3, 4, dtype=torch.bool)
+    packet = BreakPacket()
+    received = []
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(2, valid.device):
+            drawn = policy.draw(valid, training=True)
+            assert not drawn.drawn
+            policy.observe(valid, valid, drawn)
+            packet.report_counts(torch.tensor([1, 2]), received.extend)
+            census.phase = 'packet'
+        census.phase = 'after'
+        assert policy.draw(valid, training=True).drawn
+    census.assert_boundary()
+    assert packet.reads == census.count('packet') == 1 and received == [1, 2]

@@ -114,6 +114,15 @@ class BreakPacket:
             raise ValueError('expected one integer count per stream')
         self._reports.append((counts.detach().to(device=self.device, dtype=torch.long), publish))
 
+    def report_bit(self, bit, publish):
+        """One decision for the next brick, delivered with this break."""
+        if self._was_read or self.device is None:
+            raise RuntimeError('a decision requires an unread brick packet')
+        if bit.ndim or bit.dtype != torch.bool:
+            raise ValueError('expected one boolean decision')
+        self._reports.append((bit.detach().to(device=self.device, dtype=torch.long).reshape(1),
+                              lambda values: publish(bool(values[0]))))
+
     def _fold(self):
         if not self._pending:
             return self._failed
@@ -160,9 +169,10 @@ class BreakPacket:
                 raises()
         if not any(values[:width]):
             offset = width + len(flags)
-            for _, publish in reports:
-                publish(values[offset:offset + self.streams])
-                offset += self.streams
+            for report, publish in reports:
+                stop = offset + report.numel()
+                publish(values[offset:stop])
+                offset = stop
             return
         words = width // self.streams
         checks = {code: key for key, code in _codes.items()}
