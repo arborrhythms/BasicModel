@@ -28,7 +28,8 @@ def test_reset_replays_the_matching_opening_across_bricks(batch, monkeypatch):
         observed.append(field.shape)
         return result
     monkeypatch.setattr(cs, 'cs_reverse_presence', read)
-    model = SimpleNamespace(spaces=[cs], inputSpace=SimpleNamespace(_end_of_stream=[]),
+    model = SimpleNamespace(spaces=[cs], inputSpace=SimpleNamespace(_end_of_stream=[], look_network=None),
+                            outputSpace=SimpleNamespace(motor_network=None),
                             _clear_recall_history=lambda rows: None)
     for length in (2, 3):
         raw = torch.tensor([[49, 48, 49][:length]] * batch)

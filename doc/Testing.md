@@ -4661,3 +4661,34 @@ Integrated three blocking fixes onto `main` after `4eacde3132`:
   * CPU `test/test_item10_custom_op_speed.py`: **26 passed in 13.23 s** (0 failed).
   * MPS (`BASICMODEL_DEVICE=mps MODEL_COMPILE=none MODEL_AMP=off`): **25 passed, 1 failed in 10.59 s** — all sub-tiling checks passed; `test_paired_order_pool_keeps_each_orders_saturation_and_gradient[dtype0]` failed by `1 ULP` (`1.19e-7` at `rtol=0, atol=0`, reproduced in standalone eager MPS between `FieldPi.field` and `FieldPi.order_fields` `prod(0)` with unchanged tile size `128`).
   * **Real `B=8` MPS `bf16` Inductor warmup (`bench_sentence_speed.py --model data/BasicModel_dev4096.xml --batch-size 8 --warmup-bricks 1 --measure-bricks 0 --fixed-schedule --mode steady`):** `Symbols._tiled_pool_vjp` no longer OOMs; warmup progressed further (`13m0s`) into `_compiled_backward` → `true_graph_5` and hit the next MPS watermark OOM at `empty_strided((8105, 8, 1, 1, 1040), dtype=torch.float32)` trying to allocate `264.00 MiB` (`MPS allocated: 10.53 GiB / 10.66 GiB`).
+
+## Host boundary, Step A: environment, network ownership and break packet (2026-12-15)
+
+Branch `claude/host-boundary`, from `e2036e2011`. Steps B (growth only at the brick break), C (tensor tables) and D (lockstep thought) are not started, and the final census gate is not added: it would fail.
+
+**What changed.** [Environment](../bin/Environment.py) holds what is outside the model, `InputSpace` owns `look_network`, `OutputSpace` owns `motor_network`, and older checkpoints load under the new keys. Checks made in a brick go to one [BreakPacket](../bin/BreakPacket.py) read before the optimizer step ([ownership](Componentization.md#the-model-and-its-environment)).
+
+**Seeded bricks** (`BasicModel_dev4096.xml`, B=8, two bricks, CPU, fp32): `input_reconstruction` is `0.661331057548523` then `0.6816046237945557`, equal to `e2036e2011` in every digit.
+
+**In-brick reads.** [HostReads](../bin/HostReads.py) finds 432 in the second brick and 116 in its break, with CPU-only shortcuts left out. It counts `nonzero`, `unique` and copies, which earlier censuses missed, so do not compare it with their totals. It runs on the CPU path; a brick under `accelerator_rules()` did not finish in two hours, so the count on an accelerator's own schedule is unmeasured. The largest groups are the compose loop (`Salience.descend` 64, `TreeEvaluation.evaluate` 57), the path score (about 80), thinking (about 75, of which the choice is 38), the memory commit (about 65) and input presentation (about 42).
+
+**Tried and left out.**
+
+- A tree walk of fixed shape made no read, with equal values and gradients, but took 0.17 s against 0.006 s at 64 nodes.
+- Writing memory after the optimizer step made a failed brick write nothing, but reversed the commit-then-step order that `test_sentence_compose.py` checks and left `memory.link_coverage` and the new sentence's replay out of that step's loss. It needs a decision in Step B.
+
+**Tests (CPU, eager unless named).**
+
+- `test_sentence_fullgraph_regions.py` 3/3 and `test_doc_links.py`, on the final code: 130 passed.
+- 155 affected files at `e27bd59f47`, 1,922 cases: every failure also fails at `e2036e2011` except three, all repaired and rerun. That commit still wrote memory after the step; the final order has had only the targeted files, the seeded bricks and fullgraph.
+- 191 further files that touch a moved member, at `ce79dd3dbd`: 46 failures not seen in the first list, of which 36 also fail at `e2036e2011`. Nine were stand-in models without an `environment` or a network, repaired and rerun.
+- Unexplained: `test_expectation_off_keeps_every_sentence_closing_in_ltm` failed once in that run (`change has no extension contract`) and passed in every later run.
+- A complete `make test` was not run.
+
+**For Antigravity (MPS `bf16`).**
+
+- Fullgraph Inductor warmup and one steady brick at B=4, then B=8: zero recompiles after warmup, as before.
+- One eager B=8 brick: throughput against `e2036e2011`, and one packet read per optimizer step.
+- A checkpoint saved at `e2036e2011` loads with its optimizer state, and training resumes.
+- A non-finite gradient at `bf16` still stops the step with its parameter group named.
+
