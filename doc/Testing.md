@@ -4896,3 +4896,33 @@ off and on at B=4 and B=8 using matched menus, then check a motor-enabled
 look, imagine, blink and enqueue sequence, peak allocation, graph guards
 and int32 scatter support. Keep the feature off by default and leave
 Stage 3 pending until device verification.
+
+## Integrating synchronous selection and the sensory field (2026-12-15)
+
+Integrated Stage 1 (`09330122aa`) and Stage 2 (`2dfad2ca19`) on `e2036e2011`.
+The model retains the completed field at the percept-to-concept boundary.
+`model.sensory_readout(sid)` returns observed, imagined, surprise and experience.
+Order-0 look uses independent gates. Imagination explicitly uses the
+lane-swapping transpose to represent expected absence. Upper orders retain
+negation. The combined fixed-schedule regression checks both routing modes
+and both sources after the pass. Blink clears selected lanes while preserving
+pending receipts. Both switches default off. On-demand dispatch skips unused
+projections outside whole-loop capture, which still runs the masked path.
+
+**Antigravity handoff.** Repeat the [Stage 1 trace](#synchronous-conceptual-selection-and-projection-on-demand-2026-12-15)
+at B=4 and B=8 with MPS bf16 Inductor. Compare both settings of
+`projectOnDemand` with the surface off and again with `architecture.sensoryField=true`
+in a separate configuration. Check reconstruction, request and location gradients,
+traversals on thought-only ticks, dispatch waits, steady throughput, peak allocations
+and zero new graphs after warmup. Exercise int32 scatter, scatter-reduce and
+coincident addresses, then look, imagine, blink one lane and enqueue the prior
+receipt. Compare all four readouts at permeability 0.1 and 1.
+
+**CPU integration checks.** `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 PYTHONPATH=bin`.
+Two workers maximum, one thread each, 8 GiB RSS and 30 minutes per worker.
+The graph tests explicitly select their capture backends.
+
+- `test_item10_conceptual_selection.py`, `test_item10_sensory_surface.py`, `test_sensory_field.py`, `test_intension_attention_and_monotonicity.py` and `test_grounded_number_lesson.py` passed 46/46 in 50.01 s, peak 2,035,360 KiB.
+- The open-state request regression in `test_item11_state_and_wff.py` and both where-gradient checks in `test_item17_looks_round2.py` passed 3/3 in 5.29 s, peak 1,011,024 KiB.
+- `test_sentence_fullgraph_regions.py` passed 3/3 on final source in 227.02 s, peak 2,868,480 KiB.
+- `test_doc_links.py` passed 127/127 in 27.37 s, peak 519,888 KiB.

@@ -126,7 +126,7 @@ def test_flag_off_matches_implicit_default_exactly(tmp_path, monkeypatch):
     initial = torch.get_rng_state()
     implicit = run({})
     torch.set_rng_state(initial)
-    explicit = run(dict(sensoryField=False))
+    explicit = run(dict(sensoryField=False, projectOnDemand=False))
     torch.testing.assert_close(implicit, explicit, atol=0, rtol=0)
 
 
@@ -152,3 +152,36 @@ def test_enabling_blink_preserves_checkpoint_menu_and_feedback(tmp_path, monkeyp
             new.End()
     finally:
         old.End()
+
+
+def test_model_retains_both_sources_after_on_demand_look_and_imagination(tmp_path, monkeypatch):
+    import Salience
+    from test_item18_expect import lesson, read
+    from test_item17_places import nominate
+    from test_item14_tree_operators import supplied
+
+    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine done',
+                   dict(sensoryField=True, sensoryPermeability=.5, projectOnDemand=True))
+    try:
+        nominate(model, ('alpha',))
+        model._fixed_round_schedule = True
+        assert model.project_on_demand
+        supplied(model, monkeypatch, ['imagine'])
+        routes = []
+        project = Salience.rows_asked_lanes
+
+        def record(*args, **kwargs):
+            routes.append(kwargs.get('gate'))
+            return project(*args, **kwargs)
+
+        monkeypatch.setattr(Salience, 'rows_asked_lanes', record)
+        with torch.no_grad():
+            read(model, 'alpha')
+        assert True in routes and False in routes
+        report = model.sensory_readout()
+        assert report.observed.any() and report.imagined.any()
+        assert not hasattr(model.inputSpace, 'sensory_readout')
+        field = model._sentence_look_fields[0].surface.field
+        torch.testing.assert_close(report, field.read(.5), atol=0, rtol=0)
+    finally:
+        model.End()

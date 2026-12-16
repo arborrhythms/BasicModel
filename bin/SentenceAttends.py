@@ -1118,7 +1118,10 @@ class Attends:
             field = IntensionProcess.process(owner, field, include_wholes=False, include_parts=True)
             if buffer is not None:
                 percepts = range(len(owner.basic_percepts.index))
-                values = rows_asked_lanes(owner.order_zero, percepts, field, charted=True, known=past(owner, field[..., 0]))
+                # Imagination paints expected absence across negative weights.
+                # Only a bottom-up look uses the independent presence gates.
+                values = rows_asked_lanes(owner.order_zero, percepts, field, charted=True,
+                                          known=past(owner, field[..., 0]), gate=False)
                 if buffer.surface is not None:
                     # An image can be inspected but never replaces the word,
                     # its concept at arrival, or the evidence used by memory.
