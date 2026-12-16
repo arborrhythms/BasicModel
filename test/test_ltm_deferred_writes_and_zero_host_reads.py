@@ -236,3 +236,35 @@ def test_ltm_read_only_during_sentence_and_flushed_at_reset():
         assert called_rows == [[2]]
     finally:
         MemoryActivity.written_complete = orig_mod_wc
+
+
+def test_relation_tables_are_device_masks_and_close_nested_removal_without_reads():
+    from Memory import Relations
+    rel = Relations(capacity=64)
+    a = rel.add(40, 41, truth_plus=1.0)
+    b = rel.add(42, 43, truth_plus=1.0)
+    ab = rel.add((rel.RELATION, a), (rel.RELATION, b), ref_kinds=(rel.RELATION, rel.RELATION))
+    top = rel.add((rel.RELATION, ab), 44, ref_kinds=(rel.RELATION, rel.SYMBOL))
+    keep = rel.add(45, 46, truth_plus=1.0)
+    hop = rel.add_transition(7, 8)
+    # The transition is a relation row, marked on the device and read as no part.
+    assert bool(rel.transition[hop]) and rel.transition_rows() == frozenset({hop})
+    assert rel.parts((rel.OCCURRENCE, 8)) == () and rel.wholes((rel.OCCURRENCE, 7)) == ()
+    assert rel.rows_referencing(rel.SYMBOL, 41) == (a,)
+    assert rel.match_rows((rel.SYMBOL, 40), (rel.SYMBOL, 41)).nonzero().flatten().tolist() == [a]
+    epoch = rel._symbol_epoch
+    # Removing symbol 41 takes its pair and both relations built over it.
+    with count_host_reads() as counts:
+        rel.remove_symbol(41)
+    assert counts == {"bool": 0, "tolist": 0, "item": 0}
+    assert len(rel) == 3
+    assert not any(rel.contains(row) for row in (a, ab, top))
+    assert rel.contains(b) and rel.contains(keep) and rel.contains(hop)
+    assert rel._symbol_epoch == epoch + 1
+    order = rel.relation_order[:len(rel)].tolist()
+    assert sorted(order) == sorted([b, keep, hop]) and rel.relation_order[len(rel)].item() == -1
+    # Cold views agree with the device table, including across a checkpoint.
+    state = rel.state_dict()
+    restored = Relations(capacity=64)
+    restored.load_state_dict(state)
+    assert restored._endpoints == rel._endpoints and restored.transition_rows() == frozenset({hop})
