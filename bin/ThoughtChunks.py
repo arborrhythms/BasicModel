@@ -32,16 +32,17 @@ def _index_with_slot(stm, when, row):
     index = chunks.locate(state, when, band=chunks.WHEN)
     stamps = state[chunks.WHEN][row]
     live = (state[chunks.READ][row] > 0) & (stamps == stamps.new_tensor(when)).all(-1)
-    slot = int(torch.where(live.sum() > 1, -2, index[row]))
-    if slot == -2:
-        raise ValueError('multiple thought chunks occupy the same .when address')
-    if slot < 0:
-        raise ValueError('thought chunk is absent at its .when address')
-    return index, slot
-
-
-def _index(stm, when, row):
-    return _index_with_slot(stm, when, row)[0]
+    from Meaning import require_sentence_tensor
+    require_sentence_tensor(live.sum() <= 1, 'multiple thought chunks occupy the same .when address')
+    require_sentence_tensor(live.any(), 'thought chunk is absent at its .when address')
+    # The semantic view already owns its physical seat. Verify that the
+    # device address still names that seat before using the view. A time
+    # reused by a different tree node cannot inherit a thought's metadata.
+    for slot, item in enumerate(stm._thought_contents[row]):
+        if item is not None and item[0] == tuple(when):
+            require_sentence_tensor(live[slot], 'thought chunk has no retained semantic reference')
+            return index, slot
+    raise ValueError('thought chunk has no retained semantic reference')
 
 
 def held(stm, row):

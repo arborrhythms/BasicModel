@@ -158,8 +158,6 @@ class ReferenceClose(nn.Module):
             value = self.store.raw_meaning_of(location).role_refs[0]
             if value is not None and value[0] == 'sym':
                 return None if self.components.owner.interpret.no_object(value[1]) else self.components.owner.__dict__.get('_recurring_readings', {}).get(value[1], value[1])
-            mtm = self.components.owner.mtm
-            token = mtm.token_of(self.store.occurrence_of(location))
             if token is None:
                 identity = self.store.referent_of(location)
                 token = mtm.token_of(identity)
@@ -273,7 +271,22 @@ class ReferenceClose(nn.Module):
         return torch.cat((refs.flatten(-2), identities[..., None],
                           STMChunks.orders(chunks)[..., None], resolved[..., None]), -1)
 
-    def accessible(self, chunks, *, stream=None, include_pool=True, seats=None):
+    def access_pages(self, chunks):
+        """Resolve one bounded STM snapshot for all the serial preview readers."""
+        from ReferenceLedger import _NONE
+        ledger = self.components.owner.mtm.reference_ledger
+        seats = self.seat_references(chunks)
+        keys = ledger.ordered_codes('entry', ledger.entry_live)
+        # The variable-length clause adapter still needs native addresses.
+        # A single packed view preserves the incoming order for every lane.
+        values = torch.cat((keys, seats.flatten())).tolist()
+        retained = ledger._decode('entry', (v for v in values[:len(keys)] if v != _NONE))
+        width = seats.size(-1)
+        stride = seats.size(1) * width
+        return [([values[i:i + width] for i in range(start, start + stride, width)], retained)
+                for start in (len(keys) + b * stride for b in range(len(seats)))]
+
+    def accessible(self, chunks, *, stream=None, include_pool=True, seats=None, page=None):
         """Read identities from shared chunks, optionally adding the live MTM
         pool. ``seats``: their :meth:`seat_references`, where already read."""
         from Memory import STMChunks
@@ -285,12 +298,15 @@ class ReferenceClose(nn.Module):
         records, tokens = {}, []
         # MTM indexes the two tagged references and the fallback identity.
         # Read their bounded STM seats together, keeping the value tensors live.
-        seats = self.seat_references(chunks) if seats is None else seats
         orders = set()
-        pages = seats.tolist()
+        if page is None:
+            seats = self.seat_references(chunks) if seats is None else seats
+            pages = seats.tolist()
+        else:
+            pages = [page[0]]
         keys = iter(pool.reference_ledger._decode('entry', (row[-1] for page in pages for row in page)))
-        for b, page in enumerate(pages):
-            for position, (left_kind, left, right_kind, right, identity, order, _) in enumerate(page):
+        for b, stream_page in enumerate(pages):
+            for position, (left_kind, left, right_kind, right, identity, order, _) in enumerate(stream_page):
                 if order > 0:
                     orders.add(order)
                 token = next(keys)
@@ -305,7 +321,7 @@ class ReferenceClose(nn.Module):
                         if row is not None:
                             tokens.extend(pool.tokens_at(store.occurrence_of(row)))
         if include_pool:
-            tokens.extend(pool.live_keys())
+            tokens.extend(pool.live_keys() if page is None else page[1])
         # A retained, unpooled idea can start a collection on its next link.
         from MemoryLink import chunk_candidates
         for order in orders:
@@ -1135,9 +1151,9 @@ class ReferenceClose(nn.Module):
     from MemoryActivity import read_stream as _read_stream
     @_read_stream('stream')
     def preview(self, clause, chunks, *, document=None, position=None, stream=None, reading=None,
-                episode=None, retained=None):
+                episode=None, retained=None, page=None):
         """One decision per constituent, reading the retained chunk field."""
-        records = self.accessible(chunks,stream=stream,include_pool=True)
+        records = self.accessible(chunks, stream=stream, include_pool=True, page=page)
         individuals = self.individuals(records)
         pending_names = self.pending_names(clause, individuals, stream)
         items, cost = [], self.policy.new_zeros(())

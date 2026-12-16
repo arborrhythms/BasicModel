@@ -182,9 +182,9 @@ def exist(context, arguments):
             ids = value.new_tensor([reference[1]], dtype=torch.long)
             node = Node(ConceptSet(ids, value.new_tensor([[1., 0.]])))
             description = ConceptualMeaning.from_description(
-                value, extension=(node,), role_refs=(reference, None, None))
+                value, extension=(node,), role_refs=(reference, None, None), sentence_kind='idea')
         else:
-            description = ConceptualMeaning.from_description(value)
+            description = ConceptualMeaning.from_description(value, sentence_kind='idea')
         found = context.ltm.existence_evidence(description, max_records=context.max_records, work=context.work)
         return dict(found, value=value.detach(), result_kind='concept', evidence_kind='existence')
     extent = context.conceptual_space.extent(value)

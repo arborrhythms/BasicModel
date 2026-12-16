@@ -25,7 +25,7 @@ def materialize(result):
         if frames:
             meaning = frames[0]['meaning']
         elif torch.is_tensor(evidence.get('value')) and evidence['value'].ndim == 1:
-            meaning = ConceptualMeaning.from_description(evidence['value'])
+            meaning = ConceptualMeaning.from_description(evidence['value'], sentence_kind='idea')
         elif result.semantic_id in ('recall', 'ask', 'infer', 'intuit'):
             # An empty or cut-off read has no returned content. Its request
             # can name a temporary question occurrence; treating that as an
@@ -39,7 +39,9 @@ def materialize(result):
         # before storing its meaning, whose open slots correctly carry zero trust.
         meaning = fill(meaning, evidence, witnesses=evidence.get('witnesses', ()),
                        operation=result.semantic_id)
-    if sum(meaning.role_mask_flags()) == 2:
+    # The native existence reader produces one complete idea. Only
+    # untyped results need classification by their occupied operands.
+    if meaning.sentence_kind is None and sum(meaning.role_mask_flags()) == 2:
         meaning = replace(meaning, sentence_kind='relation')
     data = bindings(meaning)
     data['_producing_operation'] = result.semantic_id

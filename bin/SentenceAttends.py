@@ -615,6 +615,31 @@ def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, re
     return torch.where(live, chosen, -1), probability, live
 
 
+def choose_resident(chooser, reads, stamps, state, proposals, rows, stops,
+                    columns, enabled, remaining, at, whens, occupied):
+    """Focused selection over [stream, operation, role] operand addresses.
+
+    A repeated stamp is ambiguous even if the two seats have the same
+    value. Only genuinely omitted operands bypass residency checks.
+    """
+    runs = enabled.index_select(0, columns.clamp_min(0))
+    legal = stops | ((columns >= 0) & runs)
+    # Resolve all referenced roles against the same incoming STM snapshot.
+    # Avoid allocating a node cross product for unnamed operands.
+    width = occupied.shape[1] * occupied.shape[2]
+    children = rows.new_full((len(reads), width + 1), -1)
+    if at.shape[1]:
+        matches = (whens[:, :, None] == stamps[:, None]).all(-1) & (reads[:, None] > 0)
+        seats = torch.where(matches.sum(-1) == 1, matches.long().argmax(-1), -2)
+        # Padding belongs to the discarded column. All valid roles have
+        # exactly one position in the flattened request table.
+        children.scatter_(1, torch.where(at >= 0, at, width), seats)
+    children = children[:, :width].reshape_as(occupied)
+    valid = (children.eq(-1) | occupied).all(-1)
+    return choose_nodes(chooser, reads, state, proposals, rows, stops, children,
+                        valid & legal[None], remaining)
+
+
 def select_requests(chooser, stm, row, active, requests, operators, tree, remaining):
     """Translate explicit grammatical requests into the resident-node menu.
 
@@ -625,31 +650,26 @@ def select_requests(chooser, stm, row, active, requests, operators, tree, remain
     state, proposals, rows, stops, columns = chooser.thought_inputs(
         active, requests, operators=operators, tree=tree)
     language = getattr(chooser, '_rule_owner', None)
-    legal = torch.ones_like(stops)
-    if language is not None:
-        enabled = language.rule_available.to(state.device).index_select(0, columns.clamp_min(0))
-        legal = stops | ((columns >= 0) & enabled)
-    count = len(requests)
+    if language is None:
+        enabled = stops.new_ones(1)
+        columns = torch.zeros_like(columns)
+    else:
+        enabled = language.rule_available.to(state.device)
     if stm is None:
         # Direct grammar inspection can have no constructed tree.
+        legal = stops | ((columns >= 0) & enabled.index_select(0, columns.clamp_min(0)))
         logits = chooser.thought_menu(state, proposals, rows, stops, legal[None])
         return chooser.select_logits(logits, structural=None)
     reads = stm[STMChunks.READ][row:row+1]
     stamps = stm[STMChunks.WHEN][row:row+1]
-    children = rows.new_full((1, count, 3), -1)
-    addressed = [(i, j, ref[1]) for i, request in enumerate(requests) if request is not None
+    addressed = [(i * 3 + j, *ref[1]) for i, request in enumerate(requests) if request is not None
                  for j, ref in enumerate(request.role_refs)
                  if ref is not None and ref[0] == 'chunk']
-    if addressed:
-        indices, roles, whens = zip(*addressed)
-        at = rows.new_tensor(indices) * 3 + rows.new_tensor(roles)
-        held = (stamps == stamps.new_tensor(whens)[:, None, :]).all(-1) & (reads > 0)
-        seats = torch.where(held.sum(-1) == 1, held.long().argmax(-1), -2)
-        children.view(-1).index_copy_(0, at, seats)
-    # The serial adapter addresses one stream of the same batched bank.
-    return choose_nodes(chooser, reads, state, proposals, rows, stops,
-                        children, legal[None], rows.new_tensor([remaining]))
-
+    at = rows.new_tensor([[item[0] for item in addressed]])
+    whens = stamps.new_tensor([item[1:] for item in addressed]).reshape(1, len(addressed), stamps.size(-1))
+    occupied = torch.stack([(request if request is not None else active).role_mask for request in requests])[None]
+    return choose_resident(chooser, reads, stamps, state, proposals, rows, stops, columns,
+                           enabled, rows.new_tensor([remaining]), at, whens, occupied)
 
 def _projection_demand(scheduled, names):
     """One host packet at the synchronous dispatch boundary, outside capture.

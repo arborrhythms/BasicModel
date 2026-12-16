@@ -107,3 +107,27 @@ def test_capped_field_seats_do_not_overflow_into_another_order():
         rows, caps = read(reached, (4, 1), 1, live_caps=(1, 1))
         assert caps == (1, 1)
         assert rows.tolist() == [[0, 1], [4, 4]]
+
+
+def test_resident_choice_rejects_stale_duplicate_and_unoccupied_roles():
+    from Language import OperationSelectionLayer
+    from SentenceAttends import choose_resident
+    chooser = OperationSelectionLayer(d_model=8)
+    reads = torch.tensor([[1, 0], [1, 1], [1, 0], [1, 0], [1, 0]])
+    stamps = torch.ones(5, 2, 4)
+    stamps[2, 0] = 0
+    state = torch.rand(5, 6, 8)
+    requests = torch.rand(5, 6, 2, 8)
+    at = torch.tensor([[0], [0], [0], [0], [-1]])
+    whens = torch.ones(5, 1, 4)
+    occupied = torch.ones(5, 2, 3, dtype=torch.bool)
+    occupied[3, 0, 0] = False
+    args = (chooser, reads, stamps, state, requests, torch.tensor([0, 1]),
+            torch.tensor([False, False]), torch.tensor([0, 1]), torch.tensor([True, False]),
+            torch.ones(5, dtype=torch.long), at, whens, occupied)
+    with checked_brick():
+        actual = choose_resident(*args)
+    assert actual[0].tolist() == [0, -1, -1, -1, 0]
+    assert actual[2].tolist() == [True, False, False, False, True]
+    compiled = torch.compile(choose_resident, backend='aot_eager', fullgraph=True)
+    torch.testing.assert_close(compiled(*args), actual, atol=0, rtol=0)

@@ -927,11 +927,15 @@ class ReferenceLedger(nn.Module):
         live.index_copy_(0, seat, torch.where(valid, columns is not None, live.index_select(0, seat)))
         return seat
 
-    def _ordered(self, kind, mask):
-        """Decode a cold report in insertion order, with fixed device shape."""
+    def ordered_codes(self, kind, mask):
+        """Live addresses in insertion order with unused seats padded."""
         rows = getattr(self, kind + '_rows')
         order = torch.where(mask, rows[:, -1], _BIG).argsort()
-        codes = torch.where(mask, rows[:, 0], _NONE)[order].tolist()
+        return torch.where(mask, rows[:, 0], _NONE)[order]
+
+    def _ordered(self, kind, mask):
+        """Decode a cold report in insertion order."""
+        codes = self.ordered_codes(kind, mask).tolist()
         return self._decode(kind, (code for code in codes if code != _NONE))
 
     def _entry_row(self, key, token):
