@@ -51,6 +51,7 @@ class LaneStreamPlan(NamedTuple):
     stops_brick: torch.Tensor  # [B] bool: True when finishing this lane signals brick stop
     target: int                # configured sentencesPerBrick
     max_packed: int            # max(1, max(count))
+    max_words: int = 0         # widest manifest interval, zero if unavailable
 
     def to(self, device) -> LaneStreamPlan:
         """Move tensor fields to ``device`` if needed."""
@@ -62,7 +63,7 @@ class LaneStreamPlan(NamedTuple):
             self.count.to(device=device),
             self.stops_brick.to(device=device),
             self.target,
-            self.max_packed,
+            self.max_packed, self.max_words,
         )
 
 
@@ -92,6 +93,7 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None) -> Lan
     stops_brick = torch.tensor(brick.stops_brick, dtype=torch.bool)
     sep_bytes = brick.separator.encode("ascii", errors="replace")
 
+    max_words = 1
     for b, items in enumerate(brick.lane_texts):
         counts[b] = len(items)
         if not items:
@@ -118,6 +120,7 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None) -> Lan
                 e_idx = max(s_idx, inside[-1] + 1)
                 starts[b, j] = s_idx
                 ends[b, j] = e_idx
+                max_words = max(max_words, e_idx - s_idx)
                 prev_end = e_idx
 
     return LaneStreamPlan(
@@ -126,7 +129,7 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None) -> Lan
         count=counts,
         stops_brick=stops_brick,
         target=int(brick.target),
-        max_packed=max(1, int(counts.max().item()) if counts.numel() else 1),
+        max_packed=S, max_words=max_words,
     )
 
 
@@ -226,7 +229,7 @@ def build_stream_window(bank, full_live: torch.Tensor, occ_word_scope: torch.Ten
     S = int(plan.starts.shape[1])
     if W_full == 0 or O_full == 0 or S <= 1:
         return None
-    W_win = max(1, int((plan.ends - plan.starts).clamp_min(0).max().item()))
+    W_win = plan.max_words or W_full
     if W_win >= W_full:
         return None
 
@@ -243,9 +246,8 @@ def build_stream_window(bank, full_live: torch.Tensor, occ_word_scope: torch.Ten
     w_slots = torch.arange(W_full, device=device)[None, None, :]
     sent_live = full_live[:, None, :] & in_plan & (w_slots >= lo) & (w_slots < hi)
     occ_mask = (occ_word_scope[:, None, :, :] & sent_live[:, :, :, None]).any(2)  # [B, S, O_full]
-    O_win = max(1, int(occ_mask.sum(-1).max().item()))
-    if O_win >= O_full:
-        O_win = O_full
+    # A bank without opening geometry can still window the word axis.
+    O_win = min(O_full, getattr(bank, 'stream_occurrences', 0) or O_full)
 
     o_slots = torch.arange(O_full, device=device)[None, None, :]
     order_key = torch.where(occ_mask, o_slots, O_full + o_slots)

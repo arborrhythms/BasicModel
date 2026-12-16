@@ -49,9 +49,26 @@ def accelerator_rules():
         _accelerator_rules = before
 
 
+class _ReplayRules:
+    """A checkpoint can be replayed by several gradient requests."""
+
+    def __init__(self):
+        self.rules = _accelerator_rules
+        self.previous = []
+
+    def __enter__(self):
+        global _accelerator_rules
+        self.previous.append(_accelerator_rules)
+        _accelerator_rules = self.rules
+
+    def __exit__(self, *exc):
+        global _accelerator_rules
+        _accelerator_rules = self.previous.pop()
+
+
 def checkpoint_context():
     """Replay under the schedule used at save time, even after a probe exits."""
-    return nullcontext(), accelerator_rules() if _accelerator_rules else nullcontext()
+    return nullcontext(), _ReplayRules()
 
 
 class HostReads(TorchFunctionMode):

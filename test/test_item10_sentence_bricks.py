@@ -807,6 +807,17 @@ def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path)
         model.End()
 
 
+def _loop_reads(hr):
+    """Include opening, all compose branches and rollover through final receipt publication."""
+    import inspect
+    from SentenceAttends import Attends
+    lines, start = inspect.getsourcelines(Attends._run_compose_loop_body)
+    close = start + next(i for i, line in enumerate(lines) if 'executor = getattr(self.model,' in line)
+    return {key: count for key, count in hr.reads.items()
+            if key[1].startswith('StreamBrick.py:') or
+            (key[1].startswith('SentenceAttends.py:') and int(key[1].split(':')[1]) < close)}
+
+
 def test_stream_brick_rollover_emits_zero_sentence_attends_host_reads(monkeypatch, tmp_path):
     """Multi-sentence rollover executes fixed-schedule compose without SentenceAttends host reads."""
     from pathlib import Path
@@ -851,13 +862,7 @@ def test_stream_brick_rollover_emits_zero_sentence_attends_host_reads(monkeypatc
         monkeypatch.setattr(Attends, 'run', wrapped_run)
         with accelerator_rules():
             model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
-        # Verify zero host reads inside the compose/rollover loop (lines < 2075);
-        # post-loop summary extraction reads completion/taken scalars at brick end.
-        loop_reads = {
-            k: v for k, v in hr.reads.items()
-            if k[1].startswith('SentenceAttends.py:') and int(k[1].split(':')[1]) < 2075
-        }
-        assert loop_reads == {}
+        assert _loop_reads(hr) == {}
         assert sum(model._last_stream_completed or ()) >= 2
     finally:
         model.End()
@@ -1009,17 +1014,7 @@ def test_stream_brick_window_parity_and_host_reads(monkeypatch, tmp_path):
 
         assert windows_seen, "expected active-sentence windowing to activate on S=2"
         assert parity_checks, "expected windowed vs unwindowed parity checks to execute"
-        loop_reads = {
-            k: v for k, v in hr.reads.items()
-            if k[1].startswith('SentenceAttends.py:') and int(k[1].split(':')[1]) < 2075
-        }
-        assert loop_reads == {}
-        stream_reads = {
-            k: v for k, v in hr.reads.items()
-            if k[1].startswith('StreamBrick.py:') and any(
-                fn in str(k) for fn in ('slice_stream_bank', 'unpad_'))
-        }
-        assert stream_reads == {}
+        assert _loop_reads(hr) == {}
     finally:
         model.End()
 

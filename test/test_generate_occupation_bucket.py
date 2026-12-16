@@ -154,6 +154,7 @@ def test_match_symbols_chunked_matches_unchunked(monkeypatch):
     )
 
     monkeypatch.setattr(Expectation, "_MATCH_CDIST_MAX_ELEMS", 1)
+    monkeypatch.setattr(Expectation, "_MATCH_DIRECT_MAX_ELEMS", 1)
     chk_idx, chk_match = Expectation.match_symbols(
         keys, values, identities=identities, bank_ids=bank_ids,
         key_valid=key_valid, key_orders=key_orders, value_orders=value_orders,
@@ -197,3 +198,22 @@ def test_ensure_aligned_active_rows_grows_within_order_block():
 
     # Higher order grows inside its own block.
     assert model._ensure_aligned_active_rows(98386) == 98385 + 256
+
+
+@pytest.mark.parametrize("count", [47, 1031])
+def test_shared_symbol_bank_matches_materialized_reads_and_gradients(count):
+    width = 16
+    predictor = Expectation.ActivationPredictor(width, hidden=8)
+    context = torch.rand(3, 2, width * 2)
+    activation = torch.rand(3, count, 2)
+    orders = torch.arange(count) % 2
+    keys = torch.rand(1, count, width).expand(3, -1, -1)
+    observed = keys[:, :5].clone()
+    observed[:, 1] = -1
+
+    def run(bank):
+        result = predictor(bank, context, activation, orders)
+        gradients = torch.autograd.grad(result.sum(), tuple(predictor.parameters()))
+        return result, gradients, Expectation.match_symbols(bank, observed)
+
+    torch.testing.assert_close(run(keys), run(keys.contiguous()))

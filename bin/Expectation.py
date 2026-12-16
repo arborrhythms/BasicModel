@@ -275,7 +275,10 @@ class ActivationPredictor(nn.Module):
             raise ValueError('activation predictor requires native keys and field/STM context')
         # The norm of each key (as F.normalize takes it); no copy of the
         # bank is made or kept.
-        norm = keys.square().sum(-1).sqrt().clamp_min(1e-12)
+        # The symbol bank is expanded over streams. Reduce and cast it
+        # before broadcasting, including the keys saved for backward.
+        bank = keys[:1] if keys.stride(0) == 0 else keys
+        norm = bank.square().sum(-1).sqrt().clamp_min(1e-12)
         activation = (keys.new_zeros(*keys.shape[:2], 2) if activation is None else activation.detach())
         if activation.shape != (*keys.shape[:2], 2):
             raise ValueError('symbol activation must retain both evidence lanes')
@@ -296,7 +299,7 @@ class ActivationPredictor(nn.Module):
         # keys: a three-operand einsum may hold [B, orders, keys, lanes, D]
         # at once (4.2 GB for the production bank).
         mix = (activation / norm[..., None])[:, None] * same_f[None, :, :, None]
-        field = torch.einsum('bonl,bnd->bold', mix, keys)
+        field = torch.einsum('bonl,bnd->bold', mix, bank)
         mass = torch.einsum('bnl,on->bol', activation.to(same_f), same_f)
         # Weak observations still locate a centroid. Clipping the sum
         # to one instead makes low-activity contexts almost identical.
@@ -306,14 +309,14 @@ class ActivationPredictor(nn.Module):
         if keys.shape[1] <= 1024:
             if keys.shape[1] == 0:
                 return keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
-            every = torch.einsum('bnd,bcld->bncl', keys.to(query), query)
+            every = torch.einsum('bnd,bcld->bncl', bank.to(query), query)
             every = every / norm[:, :, None, None]
             similarity = every[:, index_range(keys.shape[1], device=key_orders.device), key_orders.clamp(0, count - 1)]
             similarity = similarity * ((key_orders >= 0) & (key_orders < count))[None, :, None]
             return self.local(torch.cat((activation, similarity), -1))
         scores = []
         for start in range(0, keys.shape[1], 1024):
-            key = keys[:, start:start + 1024]
+            key = bank[:, start:start + 1024]
             orders = key_orders[start:start + 1024]
             # Each key against every order's query, then its own order's:
             # the backward keeps the bank as it is held, not a copy for each
@@ -525,6 +528,7 @@ def symbol_activations(keys, values, occupied, lanes=None, *, identities=None, b
 MATCH_CANDIDATES = 8
 # Bound single-call torch.cdist / boolean match intermediates to ~64 MiB fp32.
 _MATCH_CDIST_MAX_ELEMS = 16 * 1024 * 1024
+_MATCH_DIRECT_MAX_ELEMS = 1024 * 1024
 
 
 def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=None,
@@ -586,8 +590,16 @@ def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=Non
     if keys.stride(0) == 0:
         keys = keys[:1]
     rows = near if keys.shape[0] == 1 else near + torch.arange(len(near), device=near.device)[:, None, None] * K
-    chosen = keys.flatten(0, 1).index_select(0, rows.flatten()).reshape(*near.shape, D)
-    direct = (values[..., None, :] - chosen).square().sum(-1).sqrt()
+    # Only the small distance table survives each tile. index_select
+    # owns the temporary so subtraction and squaring can reuse its storage.
+    bank = keys.flatten(0, 1)
+    step = max(1, _MATCH_DIRECT_MAX_ELEMS // max(1, B_v * V_n * D))
+    parts = []
+    for tile in rows.split(step, dim=-1):
+        delta = bank.index_select(0, tile.flatten()).reshape(*tile.shape, D)
+        parts.append(delta.sub_(values[..., None, :]).square_().sum(-1))
+        del delta
+    direct = torch.cat(parts, -1).sqrt()
     direct = torch.where(torch.isinf(near_dist), torch.inf, direct)
     distance, position = direct.min(-1)
     index = near.gather(-1, position[..., None])[..., 0]

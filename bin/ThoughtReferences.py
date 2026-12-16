@@ -180,13 +180,14 @@ def _two_floats(pair):
 
 
 def _pack_evidence_tensor(pair, msg):
+    from HostReads import free
     from Meaning import _owned_metadata, require_sentence_tensor
     if _owned_metadata.get() is None:
         return None
     if torch.is_tensor(pair):
         if pair.ndim != 1 or pair.shape[0] != 2:
             raise ValueError(msg)
-        if pair.device.type == 'cpu':
+        if free(pair):
             return None
         t = pair.detach().to(dtype=torch.float32)
     elif isinstance(pair, (tuple, list)):
@@ -194,7 +195,7 @@ def _pack_evidence_tensor(pair, msg):
             raise ValueError(msg)
         a, b = pair
         ta, tb = torch.is_tensor(a), torch.is_tensor(b)
-        dev = a.device if (ta and a.device.type != 'cpu') else (b.device if (tb and b.device.type != 'cpu') else None)
+        dev = a.device if ta and not free(a) else (b.device if tb and not free(b) else None)
         if dev is None:
             return None
         t = torch.stack((

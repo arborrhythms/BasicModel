@@ -192,7 +192,10 @@ def write(store, meaning, *, key):
     store.to(device=meaning.roles.device, dtype=meaning.roles.dtype)
     def append(point, bindings, entry=None, order=-1):
         value = ConceptualMeaning.from_description(point.detach()).annotated(bindings=bindings)
-        row = store.append_meaning(value, entry=entry, order=order)
+        # A retained role is already one point. Its references belong to
+        # the enclosing tree, so there is no LTM operand to rediscover.
+        row = store._append_point(value.roles[0], (0., 0.), store._reference_value(None),
+                                  entry, -1., value, order=order)
         return OCCURRENCE, store.row_name(row)
     def retain(value):
         children = [retain(child) for child in value.constituents]

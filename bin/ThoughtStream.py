@@ -121,10 +121,10 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
     requests = list(registry.controller_candidates(root, active, current,
         descriptions=descriptions, result_meanings=meanings))
     if 'act' in registry.executable_operation_ids:
-        for operand in (*operands, *meanings, current):
-            mask_len = (sum(operand.role_mask_flags()) if hasattr(operand, 'role_mask_flags')
-                        else int(operand.role_mask.sum()))
-            if not has_open_slots(operand) and mask_len in (1, 3):
+        available = (*operands, *meanings, current)
+        counts = torch.stack([operand.role_mask.sum() for operand in available]).tolist()
+        for operand, count in zip(available, counts, strict=True):
+            if count in (1, 3) and not has_open_slots(operand):
                 requests.append(GrammarRequest(registry.operation_spec('act'),
                     registry.form('act', operand)))
     if 'infer' in registry.executable_operation_ids:
@@ -644,13 +644,18 @@ def resolve_fields(model, fields, *, sentence=None, ready=None, images=None, rea
     """
     from Output import no_thought_rules
     from ThoughtAnswer import accepted
+    if sentence is None:
+        from Models import _boundary_registry
+        registry = _boundary_registry(model)
+        if registry is None:
+            return ()
     if ready is None:
         ready = range(len(fields))
     budget = getattr(model, 'attention_budget', 32) if work_budget is None else work_budget
     results = []
     for row in ready:
         field = fields[row]
-        if field is None or field.thought_completed:
+        if field is None or getattr(field, 'thought_completed', False):
             continue
         if no_thought_rules(model):
             if sentence is not None:
@@ -658,7 +663,7 @@ def resolve_fields(model, fields, *, sentence=None, ready=None, images=None, rea
             continue
         question = field.query if field.query is not None else field.meaning
         if sentence is None:
-            results.append((row, model.run_selected_thought(question, row=row, work_budget=budget)))
+            results.append((row, model.run_selected_thought(question, row=row, work_budget=budget, registry=registry)))
             continue
         previous = getattr(model, '_thought_image', None)
         model._thought_image = None if images is None else images.get(row)

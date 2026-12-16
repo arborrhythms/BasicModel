@@ -113,6 +113,7 @@ class PerceptBank:
     # start in a unified sentence+image bank ``(O_text, K_text, R_text)``.
     image_rows: tuple = ()
     image_offset: tuple = None
+    stream_occurrences: int = field(default=0, init=False, repr=False, compare=False)
     # Derived from this table’s spans. Replacing its geometry starts a fresh scope.
     scope: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     part_support: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
@@ -2596,6 +2597,7 @@ class BasicPercepts(nn.Module):
         own = torch.cat((parts, runs, spelled), 1)
         context = torch.cat((whole_spans.to(device), brackets, learned), 1)
         spans, _own, counts = merge_occurrences(own, context)
+        stream_occurrences = 0
         # The precise live width preserves attention's draw among equal
         # nominations, including the RNG consumed when the table is over capacity
         # (replay parity holds within a mode: compiled traces use full width).
@@ -2604,7 +2606,20 @@ class BasicPercepts(nn.Module):
                 seats, limit = spans.shape[1], text.shape[1]
             else:
                 ends = torch.where(spans[..., 0] < 0, text.shape[1], spans[..., 1])
-                seats, limit = torch.stack((counts.max(), ends.max())).tolist()
+                plan = options.get('stream_plan')
+                if plan is not None and plan.max_packed > 1 and len(plan.starts) == len(spans):
+                    # Size the window with the existing opening transfer. Count
+                    # every bracket, including those later masked by attention.
+                    plan = plan.to(device)
+                    slots = torch.arange(brackets.shape[1], device=device)
+                    selected = (slots >= plan.starts[..., None]) & (slots < plan.ends[..., None])
+                    inside, around = extent_members(spans, brackets)
+                    hits = torch.bmm(selected.float(), (inside | around).float()) > 0
+                    seats, limit, stream_occurrences = torch.stack((
+                        counts.max(), ends.max(), hits.sum(-1).amax().clamp_min(1))).tolist()
+                    del inside, around, hits
+                else:
+                    seats, limit = torch.stack((counts.max(), ends.max())).tolist()
         else:
             seats = limit = 0
         spans = spans[:, :seats]
@@ -2688,6 +2703,9 @@ class BasicPercepts(nn.Module):
         bank = PerceptBank(rows, self.bank_codes(rows).to(device), spans, token, time, table.to(dtype),
                            activity, brackets.clone(), when.clone(), self.width, self.identity_width,
                            when_band, registry, surface_width=surface.shape[-1])
+        if stream_occurrences:
+            repeats = spans.shape[1] // max(1, seats)
+            object.__setattr__(bank, 'stream_occurrences', stream_occurrences * repeats)
         object.__setattr__(bank, 'scope', holds | containing)
         object.__setattr__(bank, 'part_support', support)
         return bank

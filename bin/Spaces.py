@@ -16448,6 +16448,7 @@ class ConceptualSpace(Space):
         when = event_intervals(self, extents.shape[:2], device=extents.device)
         source = getattr(getattr(model, 'perceptualSpace', None), '_forward_input', None) or {}
         bank = basic.lookup(percepts, extents, rows,
+            stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
             dtype=self.similarity_codebook.W.dtype, when=when,
             delivered=(getattr(model.inputSpace, '_delivered_length', None)

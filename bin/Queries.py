@@ -2714,10 +2714,11 @@ class GrammaticalThoughtRegistry:
         # The serial adapter inspects each resident operand once, irrespective
         # of the number of operation signatures that can consume it.
         occupancy = torch.stack([source.role_mask for source in sources]).tolist()
+        candidate_mask = occupancy[-3]
         requests = []
         seen_forms = {}
         try:
-            signature = self.signature_for(candidate)
+            signature = self._signature(candidate, candidate_mask, verify_reference=True)
         except (TypeError, ValueError):
             signature = None
         if signature is not None and signature.operation.semantic_id != 'bind':
@@ -2840,10 +2841,15 @@ class GrammaticalThoughtRegistry:
                 requests.append(GrammarRequest(operation, request, ()))
                 break
         legal = []
-        if not requests:
-            return ()
-        masks = torch.stack([item.request.role_mask for item in requests]).tolist()
-        for request, mask in zip(requests, masks, strict=True):
+        for request in requests:
+            # Only the original frame carries externally supplied occupancy.
+            # All constructed forms have exactly the grammar's bound slots.
+            if request.request is candidate:
+                mask = candidate_mask
+            else:
+                roles = request.operation.operand_roles
+                mask = ('argin1' in roles and 'argin1' not in request.open_roles, True,
+                        'argin2' in roles and 'argin2' not in request.open_roles)
             try:
                 if request.semantic_id == 'isPart':
                     # LTM occurrence provenance is not a taxonomy concept.

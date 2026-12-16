@@ -22570,7 +22570,7 @@ class BasicModel(BaseModel):
                         if ('referent', role) in opened and isinstance(index, int):
                             identity = slot_key(store.row_name(index), role)
                             entries.append((identity, current.roles[role].detach().to(like), False, -1))
-                        elif current.role_refs[role] is not None and current.role_mask_flags()[role]:
+                        elif current.role_refs[role] is not None:  # Meaning requires named roles to be occupied.
                             reference = current.role_refs[role]
                             target = store.location(reference)
                             identity = (int(reference[1]) if reference[0] == 'sym' else

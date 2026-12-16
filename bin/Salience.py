@@ -211,10 +211,12 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                         bands=bands, support=support)
                 elif compiling or not free(values):
                     # Bound the code chart to one million elements per stream.
-                    # A 1,040-wide code admits 512 seats. Narrow codes can
+                    # Reserve extra room for wide codes. Narrow codes can
                     # represent a dense lower order within the same budget.
                     width = owner.similarity_codebook.W.shape[-1]
                     capacity = 1 << (max(1, (1 << 20) // width).bit_length() - 1)
+                    if width >= 1024:
+                        capacity = min(capacity, 256)
                     lower, ids = _lower_rows(values, lo, capacity)
                     lanes_sub, _ = owner._field_pi_columns(
                         store, lower, ids[:, None].expand(-1, B), delayed_cur, target_order=order,
