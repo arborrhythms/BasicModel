@@ -71,6 +71,7 @@ def sleep(
     model,
     *,
     max_repeats: Optional[int] = None,
+    naming_cues=(),
     transition_steps: int = 0,
     verb_steps: int = 0,
     batch_size: int = 8,
@@ -97,6 +98,9 @@ def sleep(
         if basis is None:
             basis = getattr(getattr(getattr(model, "wholeSpace", None), "subspace", None), "basis", None)
 
+        if naming_cues:
+            from GroundedSequence import consolidate_naming
+            consolidate_naming(model, cues=naming_cues)
         contradictions = []
         clarifications: list[str] = []
         consistency = 1.0

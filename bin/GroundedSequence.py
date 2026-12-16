@@ -3,8 +3,38 @@
 import torch
 
 
+def teach_definitions(model, pairs):
+    """Declare the lexical and sensory premises of explicit naming lessons.
+
+    Only training presentations supply the witnesses. Sleep reads their
+    reciprocal transitions and publishes unambiguous definitions.
+    """
+    if getattr(model, '_open_sentence_slot', None) is not None:
+        raise RuntimeError('definitions require a closed sentence')
+    from Corpus import admit_training_forms
+    from ScalarPercepts import declare
+    from Sleep import sleep
+    owner, store = model._concept_owner(), model.symbolSpace.ltm_store
+    if store is None or getattr(owner, '_online_learning_frozen', False):
+        raise RuntimeError('naming lessons require a writable memory')
+    words = {}
+    with torch.no_grad():
+        for raw, parts in admit_training_forms(model, [word for word, _ in pairs]):
+            words[raw] = owner.interpret.declare_word(
+                parts, model.wholeSpace.property_rows_for_bytes(raw), form=raw)
+        for text, value in pairs:
+            word = words[text.encode()]
+            obj = declare(owner, value)
+            left, right = (record(store, owner.similarity_codebook.lookup_rows([owner.symbol_seat(c)])[0], c)
+                           for c in (word, obj))
+            store.parts.add_transition(left, right)
+            store.parts.add_transition(right, left)
+        owner.admit_pending()
+    sleep(model, naming_cues=tuple(words.values()))
+
+
 def observed(model):
-    """Recognize a single admitted word or pixel in each isolated opening."""
+    """Recognize a single admitted word, scalar or pixel in each isolated opening."""
     if not getattr(getattr(model, 'inputSpace', None), 'scene_shape', None):
         return ()
     owner = model._concept_owner()
@@ -22,7 +52,10 @@ def observed(model):
         cue = None
         scalars = model.inputSpace._scalar_values
         if scalars is not None and scalars[stream] is not None:
-            result.append(None)
+            from ScalarPercepts import observed_atom
+            atom = observed_atom(model, stream)
+            row = owner._concept_allocator.brought.get(atom)
+            result.append(owner.concept_id_at_row(row) if not words and row is not None else None)
             continue
         if len(words) == 1 and words[0] >= 0 and not scene:
             cue = words[0]
@@ -145,7 +178,7 @@ def answer(model, cue, like, stream):
 
 
 @torch.no_grad()
-def consolidate_naming(model):
+def consolidate_naming(model, *, cues=None):
     """At supervised close, consolidate repeated reciprocal sensory practice.
 
     Only known, isolated cues participate. Require the same unique partner
@@ -159,15 +192,17 @@ def consolidate_naming(model):
     store = model.symbolSpace.ltm_store
     if store is None or getattr(owner, '_online_learning_frozen', False):
         return
-    cues = set(observed(model)) - {None}
+    cues = set(observed(model) if cues is None else cues) - {None}
     if not cues:
         return
     words = owner._word_definition_ids()
     alloc = owner._concept_allocator
-    pixels = {owner.concept_id_at_row(row) for atom, row in alloc.brought.items()
-              if owner.basic_percepts.is_value(atom)}
-    pixels.discard(None)
-    if not pixels:
+    from ScalarPercepts import place_row
+    place = place_row(owner)
+    objects = {owner.concept_id_at_row(row) for atom, row in alloc.brought.items()
+              if owner.basic_percepts.is_value(atom) or atom == place}
+    objects.discard(None)
+    if not objects:
         return
 
     def identity(name):
@@ -186,7 +221,7 @@ def consolidate_naming(model):
     counts = Counter()
     for left, right in edges.values():
         a, b = identity(left[1]), identity(right[1])
-        if (a in words and b in pixels) or (b in words and a in pixels):
+        if (a in words and b in objects) or (b in words and a in objects):
             counts[a, b] += 1
             partners[a].add(b)
             partners[b].add(a)

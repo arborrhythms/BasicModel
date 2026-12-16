@@ -102,6 +102,8 @@ def opening(model, concepts, live):
     origins = {}
     for atom, seat in owner._concept_allocator.brought.items():
         origins[seat] = atom if seat not in origins else None
+    from ScalarPercepts import place_row, observed_atom
+    place = place_row(owner)
     table = []
     for word in sorted(owner._word_definition_ids()):
         seat = owner.symbol_seat(word)
@@ -112,7 +114,7 @@ def opening(model, concepts, live):
         value = -1
         if len(objects) == 1 and len(owner.definitions.words(objects[0])) == 1:
             peer = origins.get(owner.symbol_seat(objects[0]))
-            if peer is not None and owner.basic_percepts.is_value(peer):
+            if peer is not None and (owner.basic_percepts.is_value(peer) or peer == place):
                 value = peer
         table.append((word, seat, atom, value))
     if not table:
@@ -124,6 +126,12 @@ def opening(model, concepts, live):
     valid = labels[where] == ids
     sensory = torch.zeros_like(valid)
     scene = getattr(model.inputSpace, '_scene_value_reading', None)
+    if getattr(model, '_scalar_present', None) or getattr(model, '_scalar_empty', None):
+        atoms = [observed_atom(model, b) for b in range(len(ids))]
+        scalar = ids.new_tensor([a if a is not None else -1 for a in atoms])[:, None]
+        if scene is not None and scene[0].shape == scalar.shape:
+            scalar = torch.where(scalar >= 0, scalar, scene[0])
+        scene = (scalar,)
     if scene is not None and scene[0].shape == (len(ids), 1):
         # Read the admitted intensity percept. No grader or raw pixel value
         # is available to the motor network.

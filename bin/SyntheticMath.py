@@ -1,4 +1,5 @@
 """A finite-vocabulary math teacher. Facts and labels are computed at presentation time."""
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from hashlib import sha256
@@ -293,6 +294,7 @@ def prepare_word_boundaries(model, seed, rounds):
 ECHO_LEARNING_RATE = 3e-4
 
 
+
 def prepare_echo(model, optimizer, *, seed, count, rounds):
     """Limit only the early motor lesson's step size, retaining optimizer state."""
     rates = [(group, group['lr']) for group in getattr(optimizer, 'param_groups', ())]
@@ -369,11 +371,41 @@ def practice_recall(model, optimizer, cases, *, rounds):
         yield _text_row(model, cases, previous_input=True)
 
 
+@contextmanager
+def lexical_practice(model, optimizer):
+    """For a reader who can already speak, fit only lexical selection.
+
+    Keep the regular teacher, objectives and optimizer. Suppressing gradients
+    at step time also prevents momentum drift on the established reader.
+    """
+    def select(opt, args, kwargs):
+        for group in opt.param_groups:
+            for parameter in group['params']:
+                if parameter is not model.motor_network.selection:
+                    parameter.grad = None
+    hooks = []
+    try:
+        for opt in model._optimizer_leaves(optimizer):
+            hooks.append(opt.register_step_pre_hook(select))
+        yield
+    finally:
+        for hook in hooks:
+            hook.remove()
+
+
+def teach_examples(model, cases, optimizer):
+    """Teach paired premises at the boundary and isolate the voluntary questions."""
+    import torch
+    from pretrain_to_age import teach
+    questions = [replace(c, answer=torch.tensor([[c.answer]])) if isinstance(c.answer, float) else c
+                 for c in cases]
+    if questions:
+        teach(model, questions, optimizer)
+
+
 def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-1], review=False):
     """Teach the first missed skill, recheck prior skills, then give a separate exam."""
     from Assessment import assess_math_examples
-    from pretrain_to_age import teach
-    import torch
     if through not in STAGES or rounds < 1 or facts_per_round < 1:
         raise ValueError('invalid course target or budget')
     shape = model.inputSpace.scene_shape
@@ -382,6 +414,8 @@ def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-
         raise ValueError('the synthetic course needs word and intensity inputs and outputs')
     optimizer = model.getOptimizer()
     if review:
+        from pretrain_to_age import begin_review
+        begin_review(model, optimizer)
         # Keep the student's optimizer moments and continue at the early
         # language rate while alternating modalities and reviewing speech.
         for group in getattr(optimizer, 'param_groups', ()):
@@ -411,12 +445,12 @@ def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-
             if attempt == rounds:
                 return dict(status='learning', first_unmet=prior, history=history)
             training = examples(prior, 'train', seed + attempt + index * rounds, facts_per_round, shape)
-            supervised = [replace(case, answer=torch.tensor([[case.answer]]))
-                          if isinstance(case.answer, float) else case for case in training]
-            teach(model, supervised, optimizer)
-            if review:
-                review_batch(model, prior_lessons, ('echo', 'recognise a form', 'one word'), optimizer,
-                             4 * (index * rounds + attempt))
+            lexical = review and prior in ('number names', 'feelings') and model.age.item() >= 1
+            with lexical_practice(model, optimizer) if lexical else nullcontext():
+                teach_examples(model, training, optimizer)
+                if review:
+                    review_batch(model, prior_lessons, ('echo', 'recognise a form', 'one word'), optimizer,
+                                 4 * (index * rounds + attempt))
     exam = {stage: assess_math_examples(model, examples(stage, 'test', seed, facts_per_round, shape))
             for stage in stages}
     passed = all(row['correct'] for checks in exam.values() for row in checks)

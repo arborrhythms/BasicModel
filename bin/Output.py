@@ -179,8 +179,12 @@ def intensity(model, construction):
         basic = owner.basic_percepts
         grounded = [source == 'grounded' for source in getattr(construction.derivation, 'row_sources', ())]
         if (getattr(model, 'answers_intensity', False) and len(grounded) == len(values) and any(grounded)
-                and values[0].numel() == 1 and len(activity) and basic._value_count_host()):
+                and values[0].numel() == 1 and len(activity)):
             atoms = [r for r in basic.promoted_rows if r < len(activity) and basic.is_value(r)]
+            from ScalarPercepts import motor_levels, place_row
+            place = place_row(owner)
+            if place is not None and place < len(activity) and owner.concept_of_basic_percept(place) is not None:
+                atoms.append(place)
             if atoms and activity.shape[2]:
                 strength = activity[atoms].amax(2).to(torch.float32)
                 peak = strength.amax(0)
@@ -189,7 +193,7 @@ def intensity(model, construction):
                 # Decode competing native values with the spelling decoder's
                 # graded selectivity, so numeric error reaches the stroke.
                 weights = (strength / peak.clamp_min(torch.finfo(strength.dtype).tiny)).pow(sharpness)
-                felt = (weights * basic.felt(atoms).to(weights)[:, None]).sum(0) / weights.sum(0).clamp_min(1.)
+                felt = (weights * motor_levels(owner, atoms).to(weights)[:, None]).sum(0) / weights.sum(0).clamp_min(1.)
                 live = values.new_tensor(grounded, dtype=torch.bool) & (peak > 0)
                 values = torch.where(live.reshape_as(values), felt.to(values).reshape_as(values), values)
         return torch.where(spoken.reshape(-1, *([1] * (values.ndim - 1))), values, 0.)

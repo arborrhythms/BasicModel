@@ -34,12 +34,68 @@ def bare(owner, points):
     return (basic.bin_of(points[..., :basic.width]) >= 0) & ~points[..., basic.width:].ne(0).any(-1)
 
 
+def place_row(owner, *, admit=False):
+    """The scalar address survives even when there is no positive what."""
+    registry = getattr(owner, 'where_registry', None)
+    if registry is None or 'scalar' not in registry.slices:
+        return None
+    from Places import definition_keys, admit as reserve
+    # The grid is fixed for the registry's lifetime. Cache its host key,
+    # never the row, since publication and checkpoint load change the index.
+    key = getattr(registry, '_scalar_place_key', None)
+    if key is None or admit:
+        where = registry.grid[registry.slices['scalar'][0]].to(owner.similarity_codebook.W)
+        if key is None:
+            key, = definition_keys(where[None], (1 - where)[None], None)
+            registry._scalar_place_key = key
+        if admit:
+            return reserve(owner, where, 1 - where, key=key)
+    return owner.basic_percepts.index.get(key)
+
+
+def motor_levels(owner, atoms):
+    """Decode the native scalar chart. Image levels already use linear intensity."""
+    basic = owner.basic_percepts
+    place = place_row(owner)
+    native = [r for r in atoms if r != place]
+    values = basic.felt(native)
+    image = set(basic.level_seats.tolist())
+    linear = values.new_tensor([basic.occurrences[r][0][0] in image for r in native], dtype=torch.bool)
+    decoded = torch.where(linear, values, number(values.masked_fill(linear, 0.)).to(values))
+    if place not in atoms:
+        return decoded
+    at = atoms.index(place)
+    return torch.cat((decoded[:at], decoded.new_zeros(1), decoded[at:]))
+
+
+def observed_atom(model, stream):
+    """Return a native address only for an observed scalar."""
+    entry = getattr(model, '_scalar_present', {}).get(stream)
+    if entry is not None:
+        return entry['percept']
+    return getattr(model, '_scalar_empty', {}).get(stream)
+
+
 def perceive(owner, value):
     felt = _felt(owner, value)
     if not float(felt) > 0:
         return None
     # Expose the native sensory row without declaring a concept.
     return owner.basic_percepts.observe(owner.basic_percepts.perceive_value(felt.to(owner.basic_percepts.value_codes)))
+
+
+def declare(owner, value):
+    """Seat an explicitly taught scalar once, reusing the native address."""
+    atom = place_row(owner, admit=True) if value == 0 else perceive(owner, value)
+    if atom is None:
+        raise ValueError('unavailable scalar address')
+    row = owner.concept_of_basic_percept(atom)
+    obj = None if row is None else owner.concept_id_at_row(row)
+    if obj is None:
+        obj = owner.new_concept(order=0)
+        owner._concept_allocator.symbol_types.setdefault(obj, set()).add('value' if value else 'place')
+        owner.bring_concept(atom, owner._csw_concept_row(0, obj))
+    return obj
 
 
 def concepts(owner):
@@ -159,6 +215,7 @@ def decode(owner, field, percepts=()):
 
 def join(model, sid, field):
     model.__dict__.pop('_scalar_present', None)
+    model.__dict__.pop('_scalar_empty', None)
     values = getattr(model.inputSpace, '_scalar_values', None)
     if values is None or sid != 0 or all(value is None for value in values):
         return field
@@ -196,6 +253,7 @@ def join(model, sid, field):
     rows = sorted({item['percept'] for item in (present or {}).values()})
     if place is not None:
         rows.append(place)
+        model._scalar_empty = {i: place for i, v in enumerate(values) if v == 0}
     lanes = points.new_zeros(len(rows), B, 1, 2)
     index = {row: i for i, row in enumerate(rows)}
     for batch, item in (present or {}).items():

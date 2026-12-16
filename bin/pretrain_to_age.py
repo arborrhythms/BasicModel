@@ -21,12 +21,46 @@ def save_checkpoint(model, path):
 
 
 def teach(model, cases, optimizer, *, previous_input=False):
+    # Explicit definitions have two witnessed premises, not a question
+    # with its answer already in the input. Publish them between sentences.
+    paired = [c for c in cases if getattr(c, 'task', None) == 'paired word and feeling']
+    if paired:
+        from GroundedSequence import teach_definitions
+        teach_definitions(model, [(c.text['text'], c.text['scalar']) for c in paired])
+        cases = [c for c in cases if getattr(c, 'task', None) != 'paired word and feeling']
+        if not cases:
+            return
     teacher = getattr(model, 'teacher', None)
     if teacher is not None and hasattr(teacher, 'teach_stage'):
         return teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
     # Small students without a Teacher use the identical staging contract.
     from Teacher import Teacher
     return Teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
+
+
+@torch.no_grad()
+def begin_review(model, optimizer):
+    """Warm-start the independent gates once when reviewing older lessons.
+
+    Before the split the positive request opened both percept poles. Start
+    the newly independent negative gate with the same learned aperture.
+    No parameters are tied and loading for inference never rewrites a head.
+    """
+    if not getattr(model, '_legacy_state_gate', False):
+        return
+    reader = model.look_network
+    reader.ask_against.load_state_dict(reader.ask.state_dict())
+    reset = list(reader.ask_against.parameters())
+    if reader.ask_against_bias is not None:
+        reset.extend((reader.ask_bias, reader.ask_against_bias))
+    else:
+        reset.append(reader.ask.bias)
+    # Reopen both gates at neutral odds before independent practice.
+    reader.set_ask_start(0.)
+    for opt in getattr(optimizer, 'optimizers', (optimizer,)):
+        for param in reset:
+            opt.state.pop(param, None)
+    model._legacy_state_gate = False
 
 
 def review_batch(model, lessons, earlier, optimizer, start):
@@ -114,6 +148,8 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
             report['resumed_from'] = str(Path(resume).resolve())
         optimizer = model.getOptimizer()
         model._optimizer = optimizer
+        if review:
+            begin_review(model, optimizer)
         attempts = dict(prior_attempts or {})
         previous_attempts = attempts.copy()
         if previous_attempts:

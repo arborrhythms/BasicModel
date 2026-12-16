@@ -16426,8 +16426,12 @@ class ConceptualSpace(Space):
         basic = self.basic_percepts
         basic._refresh_pi()
         # Sensory rows participate before any named concept exists.
-        rows = sorted(basic.promoted_rows.union(i for i in range(len(basic.index))
-                      if i not in basic.place_rows and i not in basic.conjunctions and not basic.is_value(i)))
+        # A scalar extent is appended independently by ScalarPercepts.join.
+        # Its empty what would otherwise match every text occurrence.
+        from ScalarPercepts import place_row
+        rows = sorted(basic.promoted_rows.difference((place_row(self),)).union(
+            i for i in range(len(basic.index))
+            if i not in basic.place_rows and i not in basic.conjunctions and not basic.is_value(i)))
         model = self._model
         from Occurrence import event_intervals
         when = event_intervals(self, extents.shape[:2], device=extents.device)
