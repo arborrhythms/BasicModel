@@ -182,6 +182,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                        else previous)
         transpose_path = transpose or sigma.uses_lane_routes() or not layout['held_uniq_owners'].shape[0]
 
+        cond_branch = full and compiling
         def descend():
             pools = [] if learning is not None else None
             next_values, next_trace = values, delayed_trace
@@ -263,12 +264,17 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     next_values = values.index_put((in_rows,), upd_sub)
             result = (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
             if learning is not None:
-                result += (projected[2].detach(), lanes_sub.detach(), changed_cols.clone(),
-                           logs_sub.detach(), *pools)
+                if cond_branch:
+                    result += (projected[2].detach(), lanes_sub.detach(), logs_sub.detach(), *pools)
+                else:
+                    result += (projected[2].detach(), lanes_sub.detach(), changed_cols.clone(),
+                               logs_sub.detach(), *pools)
             return result
 
-        if full and compiling:
+        if cond_branch:
             # Both branches must return one memory layout, whatever layout the request has.
+            # Keep constant int64 `changed_cols` outside `torch.cond` so backward's tangent
+            # count matches the floating-point outputs returned by the conditional subgraph.
             def changed():
                 return tuple(part.contiguous() for part in descend())
 
@@ -276,7 +282,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 kept = (values, delayed_trace) if (return_delayed and has_delayed) else (values,)
                 if learning is not None:
                     shape = (len(cols), *values.shape[1:])
-                    kept += (torch.zeros_like(target_act), values.new_zeros(shape), cols,
+                    kept += (torch.zeros_like(target_act), values.new_zeros(shape),
                              values.new_zeros(shape, dtype=log_dtype))
                     if has_field_pi:
                         kept += tuple(values.new_zeros((*values.shape[1:], layer.nInput))
@@ -289,7 +295,12 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         if learning is not None:
             # Only the opening reconstruction supplies these detached operands.
             # Keep mutations outside torch.cond and the optimizer outside the graph.
-            error, inputs, changed, logs, *fields = result[1 + int(return_delayed and has_delayed):]
+            rest = result[1 + int(return_delayed and has_delayed):]
+            if cond_branch:
+                error, inputs, logs, *fields = rest
+                changed = sigma._back_lanes_layout(device)[3]
+            else:
+                error, inputs, changed, logs, *fields = rest
             learning.append((owner, order, (act_rows, error, cols, inputs, changed, logs,
                                             values.detach(), fields)))
         values = result[0]
