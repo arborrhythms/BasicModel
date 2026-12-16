@@ -12,7 +12,7 @@ sys.path.insert(0, str(_project / "bin"))
 
 import torch
 
-from Models import Normalizer
+from Environment import Normalizer
 from data import TheData
 
 
@@ -46,7 +46,8 @@ def test_normalizer_matches_thedata():
 def test_model_attaches_normalizer_to_every_space():
     """Every space on a constructed model has a non-None .normalizer."""
     import os
-    from Models import BaseModel, Normalizer
+    from Environment import Normalizer
+    from Models import BaseModel
 
     config_path = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

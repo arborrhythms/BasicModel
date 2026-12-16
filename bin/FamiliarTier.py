@@ -555,7 +555,7 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     seen = torch.where(positive, rows, -1).T
     if model.training:
         owner.observe_open_field(acts, active_streams=present)
-    if getattr(model, '_diagnostics_enabled', True):
+    if model.environment.diagnostics_enabled:
         model._last_open_attention = dict(sentence=int(sid), brackets=brackets.detach().clone(),
             field_rows=addresses.detach().clone(), seen=seen)
     if device_rows and return_evidence:

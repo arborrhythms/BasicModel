@@ -74,7 +74,7 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
         assert batches_seen == [2] and steps_seen
         assert any('reconstruction' in names for names in objectives)
         assert data.train_input is original_inputs and data.has_supervised_outputs
-        assert model._training_step_count == 1
+        assert model.environment.training_step_count == 1
     finally:
         model.End()
 
@@ -101,10 +101,10 @@ def test_checkpoint_certifies_sampled_and_evaluation_reading(tmp_path, eager_rea
     try:
         assert model.load_weights(str(tmp_path / 'run/reader.ckpt'), require_match=True)
         assert model.inputSpace.data is model.outputSpace.data is data
-        before = model._training_step_count
+        before = model.environment.training_step_count
         data.load('xor')
         model.runEpoch(optimizer=model.getOptimizer(), batchSize=4, split='train', max_batches=1)
-        assert model._training_step_count == before + 1
+        assert model.environment.training_step_count == before + 1
     finally:
         model.End()
 
@@ -146,8 +146,8 @@ def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tm
         def capture(credit, registry):
             register(credit, registry)
             cost = Error._value(registry._terms['attention.next_observation']).sum()
-            parameters = (model.look_network.ask.weight, model.look_network.ask_against.weight,
-                          model.look_network.first.weight)
+            parameters = (model.inputSpace.look_network.ask.weight, model.inputSpace.look_network.ask_against.weight,
+                          model.inputSpace.look_network.first.weight)
             content, place, caller, *choices = torch.autograd.grad(
                 cost, (*parameters, *policy), allow_unused=True, retain_graph=True)
             assert all(value is None for value in choices)

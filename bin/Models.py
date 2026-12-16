@@ -1545,28 +1545,6 @@ class _BodyStage(nn.Module):
 # -- End inlined-from-Pipeline section -------------------------------
 
 
-class Normalizer:
-    """Thin wrapper over TheData's min/max scaling.
-
-    Spaces hold a reference to an instance of this class (set during
-    model construction) and call ``self.normalizer.{normalize,denormalize}``
-    instead of reaching into the TheData global. Keeps the forward/reverse
-    contract free of module-level data coupling.
-    """
-
-    def __init__(self, source):
-        """Hold the underlying TheData-like object as ``_source``."""
-        self._source = source
-
-    def normalize(self, x, which="input"):
-        """Forward to ``_source.normalize``; ``which`` selects input/output bounds."""
-        return self._source.normalize(x, which=which)
-
-    def denormalize(self, x, which="input"):
-        """Forward to ``_source.denormalize``; ``which`` selects input/output bounds."""
-        return self._source.denormalize(x, which=which)
-
-
 # Higher-order-concept shape descriptors (RuleSpec / StepInfo / HoCShape)
 # moved to bin/Mereology.py alongside the measure family that consumes
 # them (Contiguous / Continuous / Peaceful / Area / Luminosity).
@@ -1577,6 +1555,14 @@ def sentence_memory_limit(value=1):
     if isinstance(value, bool) or not str(value).strip().isdecimal() or int(value) < 1:
         raise ValueError("memoriesPerSentence must be a positive integer")
     return int(value)
+
+
+def look_and_act_networks(model):
+    """The networks of ``look`` and ``act`` from the spaces that own them;
+    None for a bare model, which has no such space."""
+    reading, acting = getattr(model, 'inputSpace', None), getattr(model, 'outputSpace', None)
+    return (None if reading is None else reading.look_network,
+            None if acting is None else acting.motor_network)
 
 
 class BaseModel(Mereology, nn.Module):
@@ -1593,8 +1579,6 @@ class BaseModel(Mereology, nn.Module):
     reversible    = False
     plot           = False
     _optimizer     = None
-    checkpoint_every_batches = 0
-    _training_step_count = 0
     # Class-level defaults for ``serial`` / ``concept_order_limit`` so that
     # BasicModel()
     # constructed directly (without going through ``init_config``)
@@ -1761,6 +1745,8 @@ class BaseModel(Mereology, nn.Module):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        from Environment import Environment
+        self.environment = Environment()
         # Every construction route has an explicit optional numeric modality.
         # The configured field reader replaces this slot with its module.
         self.numeric_percepts = None
@@ -2243,7 +2229,7 @@ class BaseModel(Mereology, nn.Module):
         # Exposed as a model.xml parameter (live-wiring directive): default
         # false keeps every established path byte-identical until the
         # temporal/supervised curriculum trains the synthesis adapter.
-        self.answer_synthesis = self.grammar_phases.vector and bool(TheXMLConfig.get(
+        self.answer_synthesis = self.environment.grammar_phases.vector and bool(TheXMLConfig.get(
             "architecture.answerSynthesis", default=False))
         # <synthesisBindings>: how many perceptual context slots a derivation
         # may NAME as bindings for output synthesis (spec 5.3: context reaches
@@ -2462,8 +2448,8 @@ class BaseModel(Mereology, nn.Module):
         self.numeric_percepts = None
         from GrammarPhases import SUBSTRATE
         if (str(TheXMLConfig.get('architecture.data.dataType', default='numeric')) == 'numeric'
-                and not self.grammar_phases.per_word
-                and not (self.grammar_phases.operators & SUBSTRATE)):
+                and not self.environment.grammar_phases.per_word
+                and not (self.environment.grammar_phases.operators & SUBSTRATE)):
             from NumericPercepts import NumericPercepts
             self.numeric_percepts = NumericPercepts(self, int(self.inputSpace.inputShape[0]) * int(self.inputSpace.inputShape[1]))
         # The kinds of answer this model gives (``architecture.outputText``,
@@ -2580,7 +2566,7 @@ class BaseModel(Mereology, nn.Module):
 
         # Every retained serial grammar reading uses its tied inverse.
         self.reconstruction_scope = self._understanding_reconstruction_scope()
-        self.reconstruct_in_loop = self.grammar_phases.per_word and self.reconstruction_scope == 'understanding'
+        self.reconstruct_in_loop = self.environment.grammar_phases.per_word and self.reconstruction_scope == 'understanding'
         self.detached_reverse = False  # diagnostic; no student runtime exists
         self._recon_keep_ideas = self.reconstruct_in_loop
         self._recon_completed = False
@@ -2640,11 +2626,11 @@ class BaseModel(Mereology, nn.Module):
         if _emb_legacy is not None:
             object.__setattr__(_emb_legacy, "_model", self)
 
-        self.checkpoint_every_batches = int(os.environ.get(
+        self.environment.checkpoint_every_batches = int(os.environ.get(
             "BASIC_CHECKPOINT_EVERY_BATCHES",
             _t("checkpointEveryBatches", 0) or 0,
         ))
-        self._training_step_count = 0
+        self.environment.training_step_count = 0
 
         # Separate physical capacity from logical occupancy before autoload.
         # Legacy checkpoints have no active_mask key; VectorQuantize's load
@@ -2673,7 +2659,7 @@ class BaseModel(Mereology, nn.Module):
             # Load from the same resolved path used by autosave. Previously an
             # empty <weightsPath> loaded "" while saving used the output-dir
             # fallback, so an autosaved run could never resume.
-            wpath = self._checkpoint_path()
+            wpath = self.environment.checkpoint_path(self)
             # Checkpoint tensors include lazily registered grammar state.
             # Materialize those destination modules before loading an existing
             # file; doing it afterward would silently discard learned keys.
@@ -2723,9 +2709,10 @@ class BaseModel(Mereology, nn.Module):
             getattr(discourse, 'predictor', None), getattr(discourse, '_inter_predictor', None),
             getattr(discourse, 'word_predictor', None), getattr(self, 'percept_expectation', None),
             *(getattr(cs, 'idea_stack', None) for cs in getattr(self, 'conceptualSpaces', ()))])
+        look, motor = look_and_act_networks(self)
         output = parameters([getattr(self, 'outputSpace', None),
             getattr(self, 'answer_attention', None),
-            getattr(self, 'motor_network', None),
+            motor,
             *(getattr(cs, 'intuition', None) for cs in getattr(self, 'conceptualSpaces', ())),
             *(getattr(cs, 'intuit_map', None) for cs in getattr(self, 'conceptualSpaces', ()))])
         synthesis = getattr(self, 'synthesis_parameters', None)
@@ -2765,7 +2752,7 @@ class BaseModel(Mereology, nn.Module):
         # ``act`` all reach its STM embedding; without it ``look`` and
         # ``act`` read the embedding detached and Attention's credit alone
         # trains it.
-        attention = parameters([getattr(self, 'look_network', None), getattr(self, 'shared_encoding', None)])
+        attention = parameters([look, getattr(self, 'shared_encoding', None)])
         compose = ((parameters([getattr(operation, 'chooser', None)]) - generate)
                    | parameters([getattr(self, 'attention_network', None)]))
         decoder = generate | parameters([getattr(op, 'gl', op) for op in
@@ -2993,9 +2980,10 @@ class BaseModel(Mereology, nn.Module):
         # the ``self.spaces`` walk above misses their params -- collect them
         # explicitly (deduped). Absent / gate-off => the attr is None => no
         # extra params => byte-identical optimizer state.
-        for _att_name in ("answer_attention", "shared_encoding", "look_network", "attention_network", "motor_network",
-                          "percept_expectation"):
-            _att = getattr(self, _att_name, None)
+        look, motor = look_and_act_networks(self)
+        for _att in (getattr(self, "answer_attention", None), getattr(self, "shared_encoding", None),
+                     look, getattr(self, "attention_network", None),
+                     motor, getattr(self, "percept_expectation", None)):
             if _att is not None:
                 for p in _att.parameters():
                     if p.requires_grad and p.data_ptr() not in seen:
@@ -3767,61 +3755,6 @@ class BaseModel(Mereology, nn.Module):
                 f"tensor(s) for larger configured inventories")
         return padded
 
-    def _checkpoint_path(self, suffix=None):
-        """Resolve the configured checkpoint path, optionally adding a suffix.
-
-        ``BASIC_WEIGHTS_PATH`` is an explicit run-local override. Relative
-        override paths resolve from the project root (so ``output/foo.ckpt``
-        is stable regardless of the XML's directory); XML paths retain their
-        historical config-directory semantics when the override is unset.
-
-        Falls back to ``output/<config-stem>.ckpt`` when no ``weightsPath``
-        is set in the XML. Config-specific names prevent unrelated BasicModel
-        architectures from silently sharing ``output/BasicModel.ckpt``.
-        The ``suffix`` is inserted before the extension so emergency /
-        autosave variants can coexist with the canonical checkpoint.
-        """
-        override = os.environ.get("BASIC_WEIGHTS_PATH", "").strip()
-        if override:
-            expanded = os.path.expanduser(override)
-            path = (expanded if os.path.isabs(expanded)
-                    else os.path.join(ProjectPaths.PROJECT_DIR, expanded))
-            path = os.path.abspath(path)
-        else:
-            path = TheXMLConfig.get("architecture.weightsPath", None)
-            if path:
-                path = self._resolve_artifact_path(path)
-            else:
-                config_path = getattr(self, "_config_path", None)
-                stem = (Path(config_path).stem if config_path
-                        else str(self.name))
-                path = ProjectPaths.output_path(f"{stem}.ckpt")
-        if suffix:
-            root, ext = os.path.splitext(path)
-            path = f"{root}.{suffix}{ext or '.ckpt'}"
-        return path
-
-    def save_training_checkpoint(self, reason="checkpoint", suffix=None):
-        """Save the model checkpoint (single integrated artifact).
-
-        Resolves the .ckpt path (with optional suffix) and writes the
-        full bundle via ``save_weights``: parameters, buffers,
-        embeddings, and BPE state. ``reason`` appears in the log only;
-        the on-disk filename is unaffected.
-        """
-        path = self._checkpoint_path(suffix=suffix)
-        TheMessage(f"[{self.name}] Saving training checkpoint ({reason})")
-        self.save_weights(path)
-        return path
-
-    def _maybe_save_periodic_checkpoint(self):
-        interval = int(getattr(self, "checkpoint_every_batches", 0) or 0)
-        if interval <= 0:
-            return
-        step = int(getattr(self, "_training_step_count", 0) or 0)
-        if step > 0 and step % interval == 0:
-            self.save_training_checkpoint(reason=f"batch {step}")
-
     def _assert_finite_train_state(self, what):
         """Fail at the update site when a parameter or gradient goes non-finite.
 
@@ -4165,7 +4098,6 @@ class BaseModel(Mereology, nn.Module):
         """
         if path is None:
             path = os.path.join(ProjectPaths.OUTPUT_DIR, "weights.ckpt")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
         # Sleep before the save, so that what is saved holds its result:
         # consolidation, and the one forgetting pass of LTM (Alec, 2026-12-11).
         if getattr(self, "symbolSpace", None) is not None and callable(getattr(self, "sleep", None)):
@@ -4189,18 +4121,7 @@ class BaseModel(Mereology, nn.Module):
             "optimizer_state": (
                 optimizer.state_dict() if optimizer is not None else None),
             "training_state": {
-                "training_step_count": int(getattr(
-                    self, "_training_step_count", 0) or 0),
-                "fineweb_training_progress": copy.deepcopy(getattr(
-                    self, "_fineweb_training_progress", None)),
-                "word_observation_serial": int(getattr(self, "_word_observation_serial", 0)),
-                "train_batches_seen": int(getattr(
-                    self, "_train_batches_seen", 0) or 0),
-                "epoch_batches_seen": int(getattr(
-                    self, "_epoch_batches_seen", 0) or 0),
-                "checkpoint_batch_size": getattr(
-                    self, "_checkpoint_batch_size", None),
-                "corpus_cursor": copy.deepcopy(getattr(self, '_checkpoint_corpus_cursor', None)),
+                **self.environment.training_state(),
                 "torch_rng_state": torch.get_rng_state(),
                 "python_rng_state": random.getstate(),
                 "numpy_rng_state": np.random.get_state(),
@@ -4226,7 +4147,7 @@ class BaseModel(Mereology, nn.Module):
         bundle['grammar_catalog'] = catalog(self)
         bundle = stamp_checkpoint_schema(
             bundle, optimizer_param_names=optimizer_manifest)
-        util.atomic_torch_save(bundle, path)
+        self.environment.write_checkpoint(bundle, path)
         TheMessage(f"[{self.name}] Weights saved to {path}")
 
     def _collect_vocab_extras(self):
@@ -4789,26 +4710,10 @@ class BaseModel(Mereology, nn.Module):
         """
         if path is None:
             path = os.path.join(ProjectPaths.OUTPUT_DIR, "weights.ckpt")
-        if not os.path.exists(path):
+        saved = self.environment.read_checkpoint(path)
+        if saved is None:
             TheMessage(f"[{self.name}] No checkpoint at {path}, starting fresh")
             return False
-        # Always inspect/migrate on CPU before any tensor reaches the live
-        # accelerator. In particular, a schema-1 checkpoint can contain GiB-
-        # scale retired WS concept/analysis tables; mapping it to MPS first
-        # would defeat the reset migration's peak-memory guarantee. mmap keeps
-        # those soon-to-be-discarded storages file-backed while filtering.
-        try:
-            saved = torch.load(
-                path, map_location="cpu", weights_only=False, mmap=True)
-        except (TypeError, RuntimeError) as exc:
-            # Older torch lacks the keyword; legacy non-zip serialization can
-            # expose it but reject mmap. Do not mask unrelated corruption.
-            detail = str(exc).lower()
-            if not any(token in detail for token in (
-                    "mmap", "memory map", "zip", "keyword")):
-                raise
-            saved = torch.load(
-                path, map_location="cpu", weights_only=False)
         migration = migrate_wholespace_checkpoint(
             saved, dict(self.state_dict()),
             where_slices=(dict(self.where_registry.slices)
@@ -4841,21 +4746,21 @@ class BaseModel(Mereology, nn.Module):
             legacy_whole_structure = None
             training_state = {}
 
-        # ``look``'s network was saved as ``request_read`` before it took
-        # its present name; its keys move first, so that every migration
-        # below reads the present names.
-        renamed_look = [key for key in state if key.startswith('request_read.')]
-        for key in renamed_look:
-            state['look_network.' + key[len('request_read.'):]] = state.pop(key)
-        if renamed_look:
-            TheMessage(f"[{self.name}] Moved {len(renamed_look)} request_read.* checkpoint keys to look_network.*")
+        # Each network moved to the space that owns it. Its keys move first,
+        # so that every migration below reads the present names.
+        from Environment import moved_key
+        moved = {key: name for key in state if (name := moved_key(key)) != key}
+        for key, name in moved.items():
+            state[name] = state.pop(key)
+        if moved:
+            TheMessage(f"[{self.name}] Moved {len(moved)} checkpoint keys to the spaces that own them")
         if optimizer_manifest is not None:
             optimizer_manifest = copy.deepcopy(optimizer_manifest)
             for leaf in optimizer_manifest.get('leaves', ()):
                 for group in leaf.get('param_groups', ()):
                     for entry in group:
-                        if isinstance(entry, dict) and str(entry.get('name', '')).startswith('request_read.'):
-                            entry['name'] = 'look_network.' + entry['name'][len('request_read.'):]
+                        if isinstance(entry, dict):
+                            entry['name'] = moved_key(str(entry.get('name', '')))
 
         retired_readers = [key for key in state if key.startswith('comparison_reader.')]
         for key in retired_readers:
@@ -4864,6 +4769,7 @@ class BaseModel(Mereology, nn.Module):
         if hasattr(self, 'omission'):
             for key, value in self.omission.state_dict().items():
                 state.setdefault('omission.' + key, value.clone())
+        look, motor = look_and_act_networks(self)
         if getattr(self, 'attention_network', None) is not None:
             # Proprioception holds the place of the last look and of the
             # last stroke, which ``look`` and ``act`` read on its rows.
@@ -4876,23 +4782,23 @@ class BaseModel(Mereology, nn.Module):
                 if sigma is not None and getattr(module, 'proprioceptive_rows', 0):
                     if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), self.attention_network.own):
                         TheMessage(f"[{self.name}] Widened {name}.order_zero to proprioception's seats")
-            if getattr(self, 'motor_network', None) is not None:
-                self.motor_network.adopt_checkpoint(state, 'motor_network.')
-        if getattr(self, 'look_network', None) is not None:
-            for name, value in self.look_network.state_dict().items():
-                state.setdefault('look_network.' + name, value.clone())
-        if getattr(self, 'motor_network', None) is not None:
-            for name, value in self.motor_network.state_dict().items():
-                state.setdefault('motor_network.' + name, value.clone())
+            if motor is not None:
+                motor.adopt_checkpoint(state, 'outputSpace.motor_network.')
+        if look is not None:
+            for name, value in look.state_dict().items():
+                state.setdefault('inputSpace.look_network.' + name, value.clone())
+        if motor is not None:
+            for name, value in motor.state_dict().items():
+                state.setdefault('outputSpace.motor_network.' + name, value.clone())
 
         retired_attention = [key for key in state if key.startswith(
             ('candidate_attention.', 'attention_context.', 'request_start.',
-             'look_network.say.', 'look_network.second.', 'look_network.place.',
-             'look_network.where.', 'look_network.where_end.', 'look_network.when.'))]
+             'inputSpace.look_network.say.', 'inputSpace.look_network.second.', 'inputSpace.look_network.place.',
+             'inputSpace.look_network.where.', 'inputSpace.look_network.where_end.', 'inputSpace.look_network.when.'))]
         attention_transforms = {}
         # Earlier checkpoints appended the previously predicted word to this input.
-        first_key = 'look_network.first.weight'
-        reader = getattr(self, 'look_network', None)
+        first_key = 'inputSpace.look_network.first.weight'
+        reader = look
         if reader is not None and first_key in state:
             width = reader.first.in_features
             if state[first_key].shape[1] == width + reader.rows:
@@ -4900,8 +4806,8 @@ class BaseModel(Mereology, nn.Module):
                 attention_transforms[first_key] = (first_key, 1, tuple(range(width)))
         if reader is not None:
             reader_state = reader.state_dict()
-            for key in [k for k in list(state) if k.startswith('look_network.')]:
-                sub = key[len('look_network.'):]
+            for key in [k for k in list(state) if k.startswith('inputSpace.look_network.')]:
+                sub = key[len('inputSpace.look_network.'):]
                 target = reader_state.get(sub)
                 if target is None:
                     state.pop(key)
@@ -5585,21 +5491,7 @@ class BaseModel(Mereology, nn.Module):
         self._pending_optimizer_reset_wholespace = (
             reset_wholespace_optimizer)
         self._pending_optimizer_require_match = bool(require_match)
-        self._training_step_count = int(
-            training_state.get("training_step_count", 0) or 0)
-        from LearningEvaluation import validated_progress
-        self._fineweb_training_progress = validated_progress(
-            training_state.get("fineweb_training_progress"))
-        self._word_observation_serial = int(training_state.get("word_observation_serial", 0))
-        self._train_batches_seen = int(
-            training_state.get("train_batches_seen", 0) or 0)
-        self._epoch_batches_seen = int(
-            training_state.get("epoch_batches_seen", 0) or 0)
-        self._resume_batches_to_skip = self._epoch_batches_seen
-        self._checkpoint_batch_size = training_state.get(
-            "checkpoint_batch_size")
-        self._resume_corpus_cursor = copy.deepcopy(training_state.get('corpus_cursor'))
-        self._checkpoint_corpus_cursor = copy.deepcopy(self._resume_corpus_cursor)
+        self.environment.restore_training(training_state)
         saved_manifest = training_state.get("data_manifest")
         live_manifest = getattr(
             getattr(getattr(self, "inputSpace", None), "data", None),
@@ -5610,10 +5502,10 @@ class BaseModel(Mereology, nn.Module):
                 f"[{self.name}] Checkpoint data manifest does not match "
                 f"the loaded corpus: saved={saved_manifest}, "
                 f"live={live_manifest}")
-            if require_match or self._resume_corpus_cursor is not None:
+            if require_match or self.environment.resume_corpus_cursor is not None:
                 raise ValueError(message)
             TheMessage(message)
-        if self._resume_corpus_cursor is not None:
+        if self.environment.resume_corpus_cursor is not None:
             from CorpusCheckpoint import restore
             restore(self, training_state.get('corpus_runtime'))
         elif getattr(self, 'percept_expectation', None) is not None:
@@ -7187,7 +7079,7 @@ class BasicModel(BaseModel):
             setattr(self, '_' + name, value)
 
     def _make_input_space(self, rawInputShape, spaceShape, inputShape, model_type):
-        return InputSpace(rawInputShape, spaceShape, inputShape, model_type=model_type, data=self.data)
+        return InputSpace(rawInputShape, spaceShape, inputShape, model_type=model_type, data=self.environment.data)
 
     def _make_perceptual_space(self, inputShape, spaceShape, outputShape):
         demuxed = TheXMLConfig.space("InputSpace", "demuxed")
@@ -7247,7 +7139,7 @@ class BasicModel(BaseModel):
         if network is not None:
             network.__dict__.pop('_prefix_cache', None)
         from SentenceBoundary import released
-        teacher = self.__dict__.get('teacher')
+        teacher = self.environment.teacher
         if teacher is not None:
             teacher.end_batch()
         registry = self.__dict__.get('_sentence_cost_registry')
@@ -7270,7 +7162,7 @@ class BasicModel(BaseModel):
                      '_last_sentence_field', '_pending_direct_remembers'):
             if name in self.__dict__:
                 self.__dict__[name] = None
-        rr = self.__dict__.get('look_network') or getattr(self, 'look_network', None)
+        rr = self.inputSpace.look_network
         if rr is not None and hasattr(rr, 'clear_caches'):
             rr.clear_caches()
 
@@ -7314,7 +7206,7 @@ class BasicModel(BaseModel):
             outputData = outputs.materialize(mode="activation")
         else:
             outputData = outputs.materialize()
-        outputData = self.normalizer.denormalize(outputData, which="output")
+        outputData = self.environment.normalizer.denormalize(outputData, which="output")
         if self.plot:
             TheReport.plotActivations(figure=1, symbols=symbols)
         return outputData
@@ -8002,7 +7894,7 @@ class BasicModel(BaseModel):
                     with store.clause_assertions(trust=trust) as rows:
                         with torch.no_grad(), self._runtime_batch([text]):
                             from What import What
-                            inp = self.inputSpace.prepInput(list(self.data.train_input))
+                            inp = self.inputSpace.prepInput(list(self.environment.data.train_input))
                             self.runBatch(train=False, batchNum=0, batchSize=1, split='runtime',
                                 batch_override=(inp, torch.empty(1, 0, device=inp.device)), source_rows=[0],
                                 questions=(What.present(0, split='runtime'),))
@@ -8066,7 +7958,7 @@ class BasicModel(BaseModel):
 
         with torch.no_grad(), self._runtime_batch([text], document_keys=None if document_key is None else [document_key]):
             inputTensor = self.inputSpace.prepInput(
-                list(self.data.train_input))
+                list(self.environment.data.train_input))
             execution = self.forward(inputTensor, incoming_trust=incoming_trust)
             self._last_understanding = self._capture_understanding(execution)
             forwardInput, _symbols, _predictions, _ = execution
@@ -9001,7 +8893,7 @@ class BasicModel(BaseModel):
         # an environment lookup or constructs a SubSpaceView while captured.
         self._debug_peer_mutation = (
             os.environ.get("BASICMODEL_DEBUG_PEER_MUTATION", "0") == "1")
-        self._diagnostics_enabled = (
+        self.environment.diagnostics_enabled = (
             os.environ.get("BASICMODEL_DIAGNOSTICS", "1").strip().lower()
             not in ("0", "false", "no", "off"))
         self._compiled_word_loop_compile = None
@@ -9238,8 +9130,7 @@ class BasicModel(BaseModel):
         """Open one reading of the input: every reader of a form until the
         next reading, and the Reset that closes it, names this reading
         (ConceptualSpace.reading)."""
-        self._word_observation_serial = int(getattr(self, "_word_observation_serial", 0)) + 1
-        return self._word_observation_serial
+        return self.environment.observe_word()
 
     @_sentence_query_mask
     def forward(self, inputData, *, incoming_trust=None):
@@ -9367,7 +9258,7 @@ class BasicModel(BaseModel):
             from dataclasses import replace
             field = self._numeric_field
             carriers = {'field': replace(field, evidence=field.evidence.clone())}
-        elif self.concept_binding == 'aligned' and not self.grammar_phases.vector:
+        elif self.concept_binding == 'aligned' and not self.environment.grammar_phases.vector:
             carriers = {'ir_mask_positions': carriers['ir_mask_positions'], 'field':
                 self._concept_owner()._cs_open_field}
         # The answer path's seed (spec 5.3) is the terminal idea: the
@@ -11659,7 +11550,7 @@ class BasicModel(BaseModel):
         closing = self.__dict__.get("_sentence_close_errors")
         if closing is not None:
             return closing
-        teacher = self.__dict__.get("teacher")
+        teacher = self.environment.teacher
         if teacher is not None and getattr(teacher, "errors", None) is not None:
             return teacher.errors
         return TheError
@@ -11721,7 +11612,7 @@ class BasicModel(BaseModel):
         attached, let it open its provenance lesson too."""
         self.errors.reset()
         self.errors.attach(self.loss)
-        teacher = getattr(self, "teacher", None)
+        teacher = self.environment.teacher
         if teacher is None:
             return None
         return teacher.begin_batch(
@@ -11731,10 +11622,10 @@ class BasicModel(BaseModel):
     def _runtime_batch(self, inputs, outputs=None, *, context=None, document_keys=None):
         """Stage interactive data; through the Teacher adapter when attached
         (it also installs the interactive context), else directly on Data."""
-        teacher = getattr(self, "teacher", None)
+        teacher = self.environment.teacher
         if teacher is not None:
             return teacher.runtime_batch(inputs, outputs, context=context, document_keys=document_keys)
-        return self.data.runtime_batch(inputs, outputs, context=context, document_keys=document_keys)
+        return self.environment.data.runtime_batch(inputs, outputs, context=context, document_keys=document_keys)
 
     def _what_report_state(self):
         return self.__dict__.setdefault("_what_report", {
@@ -11748,7 +11639,7 @@ class BasicModel(BaseModel):
         (spec section 11 'Grammar and performance': present reconstruction,
         past recall, future completion, supervised answer quality, both
         primary losses and sentences/s are reported SEPARATELY)."""
-        if not getattr(self, "_diagnostics_enabled", True):
+        if not self.environment.diagnostics_enabled:
             return
         report = self._what_report_state()
         report["batches"] += 1
@@ -11756,15 +11647,16 @@ class BasicModel(BaseModel):
             report["sentences"] += int(sentences)
         if seconds:
             report["seconds"] += float(seconds)
-        # Every question of the batch shares the two costs. Read each once.
-        answer, recon = (float(cost.detach()) if torch.is_tensor(cost) else 0. for cost in (answer_cost, recon_cost))
+        # Every question of the batch shares the two costs. Their sums stay
+        # on the device until ``what_report`` reads them.
+        answer, recon = (cost.detach() if torch.is_tensor(cost) else 0. for cost in (answer_cost, recon_cost))
         for question in question_batch(questions):
             fam = report["families"].setdefault(question.relation.value, {
                 "batches": 0, "answer_cost_sum": 0.0,
                 "reconstruction_cost_sum": 0.0})
             fam["batches"] += 1
-            fam["answer_cost_sum"] += answer
-            fam["reconstruction_cost_sum"] += recon
+            fam["answer_cost_sum"] = fam["answer_cost_sum"] + answer
+            fam["reconstruction_cost_sum"] = fam["reconstruction_cost_sum"] + recon
 
     def _record_thinking(self, result):
         report = self._what_report_state()
@@ -11780,8 +11672,8 @@ class BasicModel(BaseModel):
             n = max(1, fam["batches"])
             out["families"][name] = {
                 "batches": fam["batches"],
-                "answer_construction": fam["answer_cost_sum"] / n,
-                "input_reconstruction": fam["reconstruction_cost_sum"] / n,
+                "answer_construction": float(fam["answer_cost_sum"]) / n,
+                "input_reconstruction": float(fam["reconstruction_cost_sum"]) / n,
             }
         th = report["thinking"]
         episodes = max(1, th["episodes"])
@@ -12308,7 +12200,7 @@ class BasicModel(BaseModel):
         teach_concept_lessons(self)
         self._optimizer   = self.getOptimizer(lr=lr)
         lesson = self.cfg['architecture']['data']['readingOrderLesson']
-        if lesson and not getattr(self, '_resume_corpus_cursor', None):
+        if lesson and not self.environment.resume_corpus_cursor:
             from pretrain_reading import load_lesson, measure, qualifies, train_reader
             spec = load_lesson(os.path.join(ProjectPaths.DATA_DIR, lesson))
             readiness = measure(self, spec['validation'], spec['batch_size'])
@@ -13011,7 +12903,7 @@ class BasicModel(BaseModel):
                 current = set(self.perceptualSpace.fuse_parts(ordered))
                 if word is None:
                     triple = owner.interpret_word(ordered, sorted(wholes), key=key,
-                        occurrence=(int(getattr(self, '_word_observation_serial', 0)), b, p),
+                        occurrence=(int(self.environment.word_observation_serial), b, p),
                         reading=owner.reading(b))
                     if triple is None:
                         continue
@@ -14426,7 +14318,7 @@ class BasicModel(BaseModel):
         from Meaning import require_sentence_tensor
         log_probabilities = getattr(self._reconstruction_stack(), '_choice_log_probabilities', None)
         operations = (actions[..., 0] == 1) | (actions[..., 0] == 2)
-        require_sentence_tensor((~operations | (columns >= 0)).all(), 'reading operations require a choice column')
+        require_sentence_tensor((~operations | (columns >= 0)), 'reading operations require a choice column', streams=True)
         probabilities = None
         if log_probabilities is not None:
             probabilities = action_rows(log_probabilities.detach(), columns, operations, fill=-torch.inf).exp()
@@ -15269,10 +15161,10 @@ class BasicModel(BaseModel):
         if getattr(self, "reconstruct_in_loop", False):
             self._validate_reconstruction_bank()
         # Teacher objective addresses are a separate student query seam. This
-        # records corpus/document/sentence/span codes on ``self.teacher.lesson``
+        # records corpus/document/sentence/span codes on ``self.environment.teacher.lesson``
         # without reading or changing the event's subjective .where/.when
         # bands, and without placing Python metadata inside the compiled body.
-        teacher = getattr(self, "teacher", None)
+        teacher = self.environment.teacher
         if teacher is not None:
             lesson = teacher.bind_input(
                 in_sub,
@@ -15881,7 +15773,9 @@ class BasicModel(BaseModel):
         if call['train'] and call['optimizer'] is not None:
             self._optimizer = call['optimizer']
         with self._sentence_run(training=call['train'], optimizer=call['optimizer'],
-                split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']):
+                split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
+                self.environment.packet.brick(len(call['batch_override'][0]) if call['batch_override'] is not None
+                                              else call['batchSize'], TheDevice.get()):
             result = self._run_batch_once(**call)
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
@@ -16541,8 +16435,8 @@ class BasicModel(BaseModel):
             }
             self._record_what_batch(
                 what_questions, lossOut,
-                lossIn if (torch.is_tensor(lossIn) and float(lossIn.detach()) != 0.0)
-                else lossRev,
+                torch.where(lossIn.detach() != 0, lossIn.detach(), lossRev.detach())
+                if torch.is_tensor(lossIn) else lossRev,
                 sentences=len(what_questions))
 
             # Trial-split: on a PURE next-idea PREDICTION trial, zero the
@@ -16769,8 +16663,7 @@ class BasicModel(BaseModel):
 
         if train:
             _every = int(getattr(self, "branch_diagnostics_every", 0) or 0)
-            if (_every > 0 and int(getattr(
-                    self, "_training_step_count", 0) or 0) % _every == 0):
+            if (_every > 0 and self.environment.training_step_count % _every == 0):
                 self._sample_gradient_diagnostics(gradient_objectives, optimizer)
             step_before = {}
             if not totalLoss.requires_grad:
@@ -16806,7 +16699,7 @@ class BasicModel(BaseModel):
                     optimizer, self.named_parameters(),
                     epoch_gradients=getattr(self, '_epoch_objective_gradients', None),
                     cache_for_step=hasattr(
-                        optimizer, "_step_without_finite_preflight"))
+                        optimizer, "_step_without_finite_preflight"), packet=self.environment.open_packet())
                 if self.ergodic:
                     self.paramUpdate()
                 optimizer.step()
@@ -16838,9 +16731,7 @@ class BasicModel(BaseModel):
                 self._normalize_perceptual_embedding()
                 self._advance_codebook_parameter_versions()
             # Sentence updates never advance this public batch counter.
-            self._training_step_count = (
-                int(getattr(self, "_training_step_count", 0) or 0) + 1
-            )
+            self.environment.training_step_count += 1
             from LearningEvaluation import record_fineweb_training
             if _fineweb_step_performed:
                 record_fineweb_training(self, split=split, source_rows=source_rows)
@@ -17109,10 +17000,10 @@ class BasicModel(BaseModel):
             ):
                 if _tensor_key in self.__dict__:
                     self.__dict__[_tensor_key] = None
-            if getattr(self, "look_network", None) is not None and hasattr(self.look_network, "clear_caches"):
-                self.look_network.clear_caches()
-            if getattr(self, "motor_network", None) is not None and hasattr(self.motor_network, "clear_caches"):
-                self.motor_network.clear_caches()
+            if self.inputSpace.look_network is not None and hasattr(self.inputSpace.look_network, "clear_caches"):
+                self.inputSpace.look_network.clear_caches()
+            if self.outputSpace.motor_network is not None and hasattr(self.outputSpace.motor_network, "clear_caches"):
+                self.outputSpace.motor_network.clear_caches()
         else:
             for b, done in enumerate(hard_eos):
                 if not done:
@@ -17129,10 +17020,10 @@ class BasicModel(BaseModel):
                 "_last_sentence_field", "_pending_direct_remembers",
             ):
                 self.__dict__.pop(_scratch_key, None)
-            if getattr(self, "look_network", None) is not None and hasattr(self.look_network, "clear_caches"):
-                self.look_network.clear_caches()
-            if getattr(self, "motor_network", None) is not None and hasattr(self.motor_network, "clear_caches"):
-                self.motor_network.clear_caches()
+            if self.inputSpace.look_network is not None and hasattr(self.inputSpace.look_network, "clear_caches"):
+                self.inputSpace.look_network.clear_caches()
+            if self.outputSpace.motor_network is not None and hasattr(self.outputSpace.motor_network, "clear_caches"):
+                self.outputSpace.motor_network.clear_caches()
         # Clear the per-row eos diagnostic. ``_end_of_stream`` is a
         # host-side ``list[bool]`` post-§8c; resize lazily if the cursor
         # batch grew beyond the AR forward()'s previous sizing.
@@ -17482,12 +17373,12 @@ class BasicModel(BaseModel):
 
         self.train(training)
         self.outputSpace.clearBatchResults()
-        resume_cursor = getattr(self, '_resume_corpus_cursor', None)
+        resume_cursor = self.environment.resume_corpus_cursor
         if resume_cursor is None:
-            resume_cursor = getattr(self, '_checkpoint_corpus_cursor', None)
+            resume_cursor = self.environment.checkpoint_corpus_cursor
         resuming_corpus = training and split == 'train' and resume_cursor is not None
         resuming_epoch = training and split == 'train' and (resuming_corpus or
-            getattr(self, '_epoch_batches_seen', 0) > 0 or getattr(self, '_resume_batches_to_skip', 0) > 0)
+            self.environment.epoch_batches_seen > 0 or self.environment.resume_batches_to_skip > 0)
         ss = self.symbolSpace
         if ss is not None and getattr(ss, 'expectation', None) is not None:
             if not resuming_epoch:
@@ -17640,10 +17531,9 @@ class BasicModel(BaseModel):
         # valid when each saved batch consumed one deterministic tick.
         resume_skip = 0
         if training and split == "train":
-            resume_skip = max(int(getattr(self, "_resume_batches_to_skip", 0) or 0),
-                              int(getattr(self, "_epoch_batches_seen", 0) or 0))
-            saved_batch_size = getattr(
-                self, "_checkpoint_batch_size", None)
+            resume_skip = max(self.environment.resume_batches_to_skip,
+                              self.environment.epoch_batches_seen)
+            saved_batch_size = self.environment.checkpoint_batch_size
             if (resume_skip and saved_batch_size is not None
                     and int(saved_batch_size) != int(batchSize)):
                 raise ValueError(
@@ -17655,8 +17545,8 @@ class BasicModel(BaseModel):
                     raise ValueError('sentence checkpoint requires its sentence corpus cursor')
                 ds.restore_cursor(resume_cursor)
                 resume_skip = 0
-                self._resume_batches_to_skip = 0
-                self._resume_corpus_cursor = None
+                self.environment.resume_batches_to_skip = 0
+                self.environment.resume_corpus_cursor = None
 
         consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
 
@@ -17703,9 +17593,9 @@ class BasicModel(BaseModel):
             except ValueError:
                 global_max = None
             if not hasattr(self, "_train_batches_seen"):
-                self._train_batches_seen = 0
+                self.environment.train_batches_seen = 0
         with ctx:
-            step = int(getattr(self, '_epoch_batches_seen', 0)) * B_eff if resuming_corpus else 0
+            step = int(self.environment.epoch_batches_seen) * B_eff if resuming_corpus else 0
             batches_run = 0
             sentences_run = 0
             max_brick_w = 0
@@ -17766,12 +17656,12 @@ class BasicModel(BaseModel):
                         f"processed, ds.all_done={ds.all_done()}).")
                     break
                 if (global_max is not None
-                        and self._train_batches_seen >= global_max):
+                        and self.environment.train_batches_seen >= global_max):
                     TheMessage(
                         f"runEpoch({split}): hit BASIC_MAX_BATCHES="
                         f"{global_max} cumulative cap; cursor exiting "
                         f"early ({batches_run} batches this epoch, "
-                        f"{self._train_batches_seen} total).")
+                        f"{self.environment.train_batches_seen} total).")
                     break
                 if use_stream_bricks:
                     from StreamBrick import build_lane_stream_plan, stream_round_budget
@@ -17790,7 +17680,7 @@ class BasicModel(BaseModel):
                     inputTensor = self.inputSpace.prepInput(brick.joined_texts)
                     outputTensor = sentence_stub_output
                     B_step = B_eff
-                    teacher = getattr(self, "teacher", None)
+                    teacher = self.environment.teacher
                     if teacher is not None:
                         teacher.stage_batch_sources(split, brick.all_sources)
                     if max_batches is not None and max_batches > 0:
@@ -17858,13 +17748,9 @@ class BasicModel(BaseModel):
                         int(getattr(self.inputSpace, "_occurrence_width", 0) or 0))
                     if (training and split == "train"
                             and not getattr(self, "_preflight_active", False)):
-                        self._train_batches_seen += 1
-                        self._epoch_batches_seen = int(getattr(
-                            self, "_epoch_batches_seen", 0) or 0) + 1
-                        self._checkpoint_batch_size = int(batchSize)
-                        self._checkpoint_corpus_cursor = copy.deepcopy(consumed_cursor)
+                        self.environment.consumed(batchSize, consumed_cursor)
                         __import__('IntervalLog').observe_interval(self, training=training, split=split)
-                        self._maybe_save_periodic_checkpoint()
+                        self.environment.save_periodic(self)
                     continue
                 first_tick = _pull_tick()
                 if first_tick is None:
@@ -17872,7 +17758,7 @@ class BasicModel(BaseModel):
                 if resume_skip > 0:
                     consumed_cursor = first_tick[4]
                     resume_skip -= 1
-                    self._resume_batches_to_skip = resume_skip
+                    self.environment.resume_batches_to_skip = resume_skip
                     continue
                 multi_brick = (use_sentence_cursor and training and split == "train"
                                and brick_sentences > 1)
@@ -17882,7 +17768,7 @@ class BasicModel(BaseModel):
                     if max_batches is not None:
                         brick_limit = min(brick_limit, max(1, int(max_batches) - batches_run))
                     if global_max is not None:
-                        brick_limit = min(brick_limit, max(1, int(global_max) - self._train_batches_seen))
+                        brick_limit = min(brick_limit, max(1, int(global_max) - self.environment.train_batches_seen))
                     first_stage = _tick_stage(first_tick[3])
                     while len(brick_ticks) < brick_limit:
                         nxt = _pull_tick()
@@ -17954,7 +17840,7 @@ class BasicModel(BaseModel):
                             inputTensor = self.inputSpace.prepInput(inp_items)
                             outputTensor = self.outputSpace.prepOutput(out_items)
 
-                        teacher = getattr(self, "teacher", None)
+                        teacher = self.environment.teacher
                         if teacher is not None:
                             teacher.stage_batch_sources(split, source_rows)
 
@@ -18041,17 +17927,13 @@ class BasicModel(BaseModel):
                             int(getattr(self.inputSpace, "_occurrence_width", 0) or 0))
                         if (training and split == "train"
                                 and not getattr(self, "_preflight_active", False)):
-                            self._train_batches_seen += 1
-                            self._epoch_batches_seen = int(getattr(
-                                self, "_epoch_batches_seen", 0) or 0) + 1
-                            self._checkpoint_batch_size = int(batchSize)
-                            self._checkpoint_corpus_cursor = copy.deepcopy(consumed_cursor)
+                            self.environment.consumed(batchSize, consumed_cursor)
                             if at_brick_end:
                                 __import__('IntervalLog').observe_interval(self, training=training, split=split)
                                 # Save after the outer cursor count advances so a resumed
                                 # checkpoint's progress metadata describes the update it
                                 # actually contains, not the preceding batch.
-                                self._maybe_save_periodic_checkpoint()
+                                self.environment.save_periodic(self)
                 finally:
                     self._brick_grad_accum = False
                     self._brick_grad_first = True
@@ -18092,9 +17974,7 @@ class BasicModel(BaseModel):
                 f"B={B_eff}, W={max_brick_w or self.occurrence_capacity}{_wu_text}).")
 
         if training and split == "train" and cursor_all_done:
-            self._epoch_batches_seen = 0
-            self._resume_batches_to_skip = 0
-            self._checkpoint_corpus_cursor = None
+            self.environment.begin_epoch()
 
         if inputChunks:
             if outputChunks[0].dim() == 0:
@@ -18173,7 +18053,7 @@ class BasicModel(BaseModel):
         self.nSymbolSlots = int(nSymbols)
         self.nOutput = nOutput
         self.nWords = nWords
-        self.data = data
+        self.environment.data = data
         self.model_type = model_type
         # Phase 4b (rev. 2026-06-09): <lexer> lives on WholeSpace
         # (lexing is analytic cutting); IS-side <lexer> rejected loudly.
@@ -18215,7 +18095,7 @@ class BasicModel(BaseModel):
         # ``useGrammar`` XML knob retired 2026-05-13: derived from the
         # configured grammar instead. See ``_derive_use_grammar``.
         from GrammarPhases import GrammarPhases
-        self.grammar_phases = GrammarPhases.configured()
+        self.environment.grammar_phases = GrammarPhases.configured()
         # ``<reconstruct>`` enum retired (A1: schema element +
         # ``reconstructEnum`` removed). C3 (spec sec 7): reconstruction is
         # now UNCONDITIONALLY concepts-seeded in ``runBatch``, so there is
@@ -18269,11 +18149,11 @@ class BasicModel(BaseModel):
         # writes an XML syntax tree (one per batch row) to syntaxOutPath
         # at the end of each forward pass. See doc/Language.md
         # "POS side-channel" for the format.
-        self._write_syntax = bool(TheXMLConfig.get(
+        self.environment.write_syntax = bool(TheXMLConfig.get(
             "architecture.writeSyntax"))
-        self._syntax_out_path = TheXMLConfig.get(
+        self.environment.syntax_out_path = TheXMLConfig.get(
             "architecture.syntaxOutPath")
-        self._syntax_truncated = False
+        self.environment.syntax_truncated = False
 
         # --- Dimensional-governance knobs (A1/A2, 2026-06-06) ---
         # ``<reconstruct>`` enum RETIRED (A1, 2026-06-09): the schema element
@@ -18296,7 +18176,7 @@ class BasicModel(BaseModel):
             TheXMLConfig.get("architecture.sigmaPi"))
 
         teacher_data = data if data is not None else TheData
-        self.teacher = Teacher(
+        self.environment.attach_data(teacher_data, Teacher(
             teacher_data,
             enabled=bool(TheXMLConfig.training(
                 "teacherReconstruction", default=False)),
@@ -18316,17 +18196,16 @@ class BasicModel(BaseModel):
                 "nWhere": canonical_shape("OutputSpace")[0],
                 "nWhen": canonical_shape("OutputSpace")[1],
             },
-        )
+        ))
         # The model owns its data authority, loss registry and loss
         # composition (What spec 12.16); Teacher is an optional adapter for
         # source provenance / lessons / interactive context and may be
-        # detached (``model.teacher = None``) without breaking training.
-        self.data = teacher_data
+        # detached (``model.environment.teacher = None``) without breaking training.
         # ``errors`` is a PROPERTY (below): the shared registry must not be an
         # instance attribute, or ``copy.deepcopy(model)`` would recurse into
         # the non-leaf loss tensors another batch left in it (Teacher shields
         # it the same way in its ``__deepcopy__``).
-        self.loss = self.teacher.loss
+        self.loss = self.environment.teacher.loss
         # Optional swappable loss head fed STM snapshots during the
         # body forward (Phase 3, 2026-05-12). Installed by
         # ``embed.py embed_pretrain`` for CBOW-over-STM pretraining;
@@ -18437,7 +18316,7 @@ class BasicModel(BaseModel):
             conceptOutputShape = [nConcepts, concept_dim + obj_concept]
 
         # -- Grammar path: progressive bottleneck per conceptual order --
-        if self.grammar_phases.vector:
+        if self.environment.grammar_phases.vector:
             n_stages = self.bindingDepth
             self._level_shapes_list = tuple(self._level_shapes(
                 nPercepts, percept_dim + obj_percept, n_stages))
@@ -18453,6 +18332,7 @@ class BasicModel(BaseModel):
         # has a concreteSpace/wholeSpace to populate. The j-iteration
         # count reported to runBatch is still the configured value.
         T = max(1, int(n_stages))
+        from Environment import Clock
         from Memory import ShortTermMemory, MediumTermMemory, ModelState
         import weakref
         self.stm = ShortTermMemory(
@@ -18477,7 +18357,7 @@ class BasicModel(BaseModel):
         # so resolve the selector here with the same legacy fallback. Indexed
         # sparse codebook reads are safe only on the canonical word-serial
         # path; a parallel CS has differentiable dense inventory consumers.
-        _serial_requested = self.grammar_phases.per_word
+        _serial_requested = self.environment.grammar_phases.per_word
         _aligned_codebook_sources = bool(
             _share_concept_dictionary
             and _serial_meta
@@ -18493,7 +18373,7 @@ class BasicModel(BaseModel):
             {} if _share_concept_dictionary else None)
         for t in range(T):
             is_last = (t == T - 1)
-            if self.grammar_phases.vector:
+            if self.environment.grammar_phases.vector:
                 # A pass changes attention, not the perceptual dimension.
                 n_t = nPercepts
                 # In the aligned serial model PS/WS recurse at their native
@@ -18557,7 +18437,7 @@ class BasicModel(BaseModel):
             # blocks + inert tail live inside it; concept_order_limit parses after
             # create, so read the XML directly).
             _so_v = self.concept_order_limit
-            _ser_v = self.grammar_phases.per_word
+            _ser_v = self.environment.grammar_phases.per_word
             if (getattr(self, 'concept_binding', 'mixing') == 'aligned'):
                 # Canonical aligned models address concepts by CS inventory
                 # row. Every stage therefore owns the full preallocated CS
@@ -18668,7 +18548,9 @@ class BasicModel(BaseModel):
                 if _stm_owner_ref() is not None else None)
         for _stm_stores in self.stm._thought_stores:
             _stm_stores.each(_stm_external)
-        self.stm.model_state = ModelState()
+        # A model built anew starts at the beginning of time.
+        self.environment.clock = Clock()
+        self.stm.model_state = ModelState(self.environment.clock)
 
         # §6d reference-partitioned codebook update law (GrammarOpsPass;
         # author 2026-06-11): percepts are shaped by the parallel pass,
@@ -18850,7 +18732,7 @@ class BasicModel(BaseModel):
         outputInputShape = [output_n, int(_term_cs_shape[1])]
         self.outputSpace = OutputSpace(outputInputShape, spaceShape_output, outputShape,
                                        vectors=self.perceptualSpace.vocabulary,
-                                       field_capacity=self.conceptualSpaces[0].nVectors, data=self.data)
+                                       field_capacity=self.conceptualSpaces[0].nVectors, data=self.environment.data)
 
         self._symbol_shape = (nPercepts, percept_dim + obj_percept)
 
@@ -18975,7 +18857,7 @@ class BasicModel(BaseModel):
         self.inputSpace.set_word_space(self.symbolSpace)
 
         # Phase 1: wire a Normalizer onto every space so spaces can call
-        # self.normalizer.{normalize,denormalize} instead of the TheData global.
+        # self.environment.normalizer.{normalize,denormalize} instead of the TheData global.
         # Phase G of doc/specs/2026-05-21-wordsubspace-stm-layer-refactor.md
         # retired the per-SubSpace ``symbolSpace`` back-pointer; the
         # SymbolSubSpace reference lives on each ``Space`` via the routing
@@ -18983,12 +18865,11 @@ class BasicModel(BaseModel):
         # constructor wires P/C/S spaces; here we mirror that wiring onto
         # every other space (InputSpace / OutputSpace / ModalSpace) so
         # ``space.symbolSpace`` is non-None project-wide.
-        self.normalizer = Normalizer(self.data)
         for space in self.spaces:
-            space.normalizer = self.normalizer
+            space.normalizer = self.environment.normalizer
             sub = getattr(space, 'subspace', None)
             if sub is not None:
-                sub.normalizer = self.normalizer
+                sub.normalizer = self.environment.normalizer
             if (space is not self.symbolSpace and (not isinstance(space, WholeSpace)) and (getattr(space, 'symbolSpace', None) is None) and hasattr(space, 'attach_symbolSpace')):
                 space.attach_symbolSpace(self.symbolSpace)
 
@@ -19045,7 +18926,7 @@ class BasicModel(BaseModel):
         # ownership diagnostics as an explicitly compiled model.
         self._debug_peer_mutation = (
             os.environ.get("BASICMODEL_DEBUG_PEER_MUTATION", "0") == "1")
-        self._diagnostics_enabled = (
+        self.environment.diagnostics_enabled = (
             os.environ.get("BASICMODEL_DIAGNOSTICS", "1").strip().lower()
             not in ("0", "false", "no", "off"))
         # Fullgraph sentence products consumed by the eager loss/diagnostic
@@ -19094,7 +18975,7 @@ class BasicModel(BaseModel):
             rate=float(TheXMLConfig.training('perceptExpectationRate', .05)),
             epsilon=self.expectation_epsilon, saturation=self.expectation_saturation)
 
-        self.word_brackets = self.grammar_phases.per_word
+        self.word_brackets = self.environment.grammar_phases.per_word
         self._install_unit_span_fn()
 
         # Phase 2: Sequential pipeline is the only path.
@@ -19137,7 +19018,7 @@ class BasicModel(BaseModel):
         a CachePoint module and no longer a per-stage list lookup.
         """
         T = len(self.conceptualSpaces)
-        use_grammar_merge = (self.grammar_phases.vector)
+        use_grammar_merge = (self.environment.grammar_phases.vector)
 
         # PartSpace quantize: matches legacy's percept_quantize logic.
         # Reversible+invertible configurations skip codebook quantization to
@@ -19317,7 +19198,7 @@ class BasicModel(BaseModel):
             return self.outputSpace(sub)
         if field is None:
             field = getattr(self, '_numeric_field', None)
-        if field is None and self.grammar_phases.vector:
+        if field is None and self.environment.grammar_phases.vector:
             from SentenceField import knowing
             field = knowing(self)
         if field is None:
@@ -19387,8 +19268,8 @@ class BasicModel(BaseModel):
         self._perceptual_reading = None
         self._reading_heads = None
         native = getattr(self.perceptualSpace, '_forward_input', None)
-        if (self.numeric_percepts is None and not self.grammar_phases.vector
-                and self.look_network is not None and pass_idx == len(self.body_stages) - 1
+        if (self.numeric_percepts is None and not self.environment.grammar_phases.vector
+                and self.inputSpace.look_network is not None and pass_idx == len(self.body_stages) - 1
                 and native is not None and (torch.is_tensor(native.get('unit_spans'))
                                             or native.get('word_intervals') is not None)):
             from ReadingMemory import named_extents
@@ -21619,7 +21500,8 @@ class BasicModel(BaseModel):
         else:
             preflight_finite_gradients(optimizer, self.named_parameters(),
                 epoch_gradients=getattr(self, '_epoch_objective_gradients', None),
-                cache_for_step=hasattr(optimizer, '_step_without_finite_preflight'))
+                cache_for_step=hasattr(optimizer, '_step_without_finite_preflight'),
+                packet=self.environment.open_packet())
             if self.ergodic:
                 self.paramUpdate()
             optimizer.step()
@@ -22127,7 +22009,7 @@ class BasicModel(BaseModel):
             return None
         answer = self._forward_head(None, sentence_state=(root, slots, depth),
                                     understanding=observation['record'], field=observation.get('answer_field'))
-        pred = self.normalizer.denormalize(answer.materialize(), which='output')
+        pred = self.environment.normalizer.denormalize(answer.materialize(), which='output')
         pred = self._align_output_pred(pred, target)
         if pred is None:
             raise RuntimeError('sentence answer and supplied target do not align')
@@ -22232,6 +22114,9 @@ class BasicModel(BaseModel):
         sentence's perception."""
         self._publish_sentence_scratch(state)
         from SentenceField import kept_field as keep_field
+        packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
+        if packet is not None and len(active) == packet.streams:
+            active = active & packet.sound()
         if torch.compiler.is_compiling():
             from SentenceField import publish
             from Interpret import SilenceLayer
@@ -22795,7 +22680,7 @@ class BasicModel(BaseModel):
 
     def set_diagnostics(self, enabled: bool):
         """Toggle optional non-causal diagnostic recording on BasicModel."""
-        self._diagnostics_enabled = bool(enabled)
+        self.environment.diagnostics_enabled = bool(enabled)
 
     @property
     def _last_sentence_credit(self):
@@ -22857,7 +22742,7 @@ class BasicModel(BaseModel):
             from PrependedSymbols import refresh_words
             refresh_words(self, sid)
             word_slots = torch.arange(W, device=words.device)
-            if not self.grammar_phases.vector:
+            if not self.environment.grammar_phases.vector:
                 for w in range(W):
                     gate = active[:, w]
                     if not torch.compiler.is_compiling() and not bool(gate.any()):
@@ -23501,7 +23386,7 @@ class BasicModel(BaseModel):
                     self._sentence_done_fields.pop(sid, None)
             from SentenceCredit import path_costs
             audit = dict(path_costs(parts), sentence=sid)
-            if getattr(self, '_diagnostics_enabled', True):
+            if self.environment.diagnostics_enabled:
                 audit.update(
                     actions=actions, reader=dict(mse=parts[:, 2],
                         predictions=observation.get('answer_predictions')),
@@ -26069,7 +25954,7 @@ class BasicModel(BaseModel):
             if not isinstance(user_msg, str):
                 raise TypeError("answer_query requires text or a completed meaning")
             with self._runtime_batch([user_msg]):
-                inputs = self.inputSpace.prepInput(list(self.data.train_input))
+                inputs = self.inputSpace.prepInput(list(self.environment.data.train_input))
                 understanding = self.understand(inputs)
                 programs = understanding.sentence_states
                 if not programs or programs[0] is None:
@@ -26522,7 +26407,7 @@ class BasicModel(BaseModel):
                 body_sub.set_event(_restore_ev)
         pred = head_sub.materialize() if head_sub is not None else None
         if pred is not None:
-            pred = self.normalizer.denormalize(pred, which="output")
+            pred = self.environment.normalizer.denormalize(pred, which="output")
 
         # WholeSpace owns properties only. The public symbolic state is the
         # symbols' two lanes, published by SymbolSpace (none where the field
@@ -26561,9 +26446,9 @@ class BasicModel(BaseModel):
             self._predicted_head = head_result['heads']
 
         # Optional syntax tree dump.
-        if self._write_syntax:
+        if self.environment.write_syntax:
             try:
-                self.write_syntax_tree(self._syntax_out_path)
+                self.write_syntax_tree(self.environment.syntax_out_path)
             except Exception as e:
                 import sys
                 print(f"[writeSyntax] error: {e}", file=sys.stderr)
@@ -26771,8 +26656,8 @@ class BasicModel(BaseModel):
             return '?'
 
         os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
-        mode = 'w' if not getattr(self, '_syntax_truncated', False) else 'a'
-        self._syntax_truncated = True
+        mode = 'w' if not self.environment.syntax_truncated else 'a'
+        self.environment.syntax_truncated = True
 
         try:
             from Language import TheGrammar
@@ -27760,7 +27645,7 @@ class ModelFactory:
         m.run(_t("numTrials", 1), num_epochs, batch_size, lr=rate,
               checkpoint_after=_autosave)
         if _autosave:
-            m.save_training_checkpoint(reason="final autosave")
+            m.environment.save_checkpoint(m, reason="final autosave")
 
         return [(m.name, m.rCorrect, m)]
 BasicModelFactory = ModelFactory

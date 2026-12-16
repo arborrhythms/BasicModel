@@ -349,6 +349,8 @@ def test_output_ownership_excludes_understanding_and_expectation():
     model, registry, store, refs = setup()
     owner = model._concept_owner()
     model.conceptualSpaces = torch.nn.ModuleList([owner])
+    model.inputSpace, model.outputSpace = torch.nn.Module(), torch.nn.Module()
+    model.inputSpace.look_network = model.outputSpace.motor_network = None
     parameters = (list(owner.intuit_map.parameters())
                   + list(owner.intuition.parameters()))
     optimizer = SimpleNamespace(param_groups=[dict(params=parameters)])
@@ -480,7 +482,7 @@ def test_answer_adapter_reads_live_reference_plan_and_credits_fired_weights_and_
     observation=dict(meanings=[conclusion],clauses=[None],record=record)
     object.__setattr__(model,'inputSpace',SimpleNamespace(data=SimpleNamespace(what=lambda _:None)))
     model._sentence_answer_questions=(None,)
-    model.teacher=SimpleNamespace(errors=Error())
+    model.environment.teacher=SimpleNamespace(errors=Error())
     model.answer_probe=torch.nn.Linear(D,1,bias=False)
     with torch.no_grad():model.answer_probe.weight.fill_(1/D)
     def read(state,sentence,active,view,registry):

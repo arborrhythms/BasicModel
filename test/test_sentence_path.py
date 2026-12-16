@@ -385,7 +385,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
         # Start with a visible stroke so the supervised step exercises paint
         # and its derivative rather than the empty-canvas noise penalty.
         with torch.no_grad():
-            model.motor_network.emit_bias.zero_()
+            model.outputSpace.motor_network.emit_bias.zero_()
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
         monkeypatch.setattr(model.inputSpace.data, 'what', lambda question: WhatAnswer(question, "beta"))
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
@@ -407,13 +407,13 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
         # What the stroke reads of the field: the symbols it weighs and
         # the shared encoding's summaries of them.
         symbols = []
-        project = model.motor_network.project_concepts
+        project = model.outputSpace.motor_network.project_concepts
         def capture_symbols(cognitive_state, *, encoded, **given):
             symbols.extend((cognitive_state.symbols, encoded.fields))
             return project(cognitive_state, encoded=encoded, **given)
-        monkeypatch.setattr(model.motor_network, 'project_concepts', capture_symbols)
+        monkeypatch.setattr(model.outputSpace.motor_network, 'project_concepts', capture_symbols)
         output = SentencePath.output
-        weight = model.motor_network.stages[0].pi.raw
+        weight = model.outputSpace.motor_network.stages[0].pi.raw
         gradients = []
         def capture_output(*args, **kwargs):
             cost, construction, trace = output(*args, **kwargs)

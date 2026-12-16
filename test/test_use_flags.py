@@ -59,7 +59,7 @@ class TestOrthogonalFlags(unittest.TestCase):
                 with self.subTest(cfg=cfg):
                     m = _load(cfg)
                     self.assertEqual(
-                        m.grammar_phases.vector, expect_gr == "all",
+                        m.environment.grammar_phases.vector, expect_gr == "all",
                         f"{cfg}: vector operators expected {expect_gr!r}")
 
 

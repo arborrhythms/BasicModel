@@ -91,7 +91,7 @@ def test_basic_model_xml_parameter_hierarchy_and_retired_scorer(tmp_path):
         owner = model._concept_owner()
         chooser_params = sum(p.numel() for p in model._stm_reducer().parameters())
         attention_params = (
-            sum(p.numel() for p in model.look_network.parameters())
+            sum(p.numel() for p in model.inputSpace.look_network.parameters())
             + sum(p.numel() for p in model.answer_attention.parameters())
         )
         ce_params = sum(p.numel() for p in owner.concept_expectation.parameters())

@@ -46,6 +46,12 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 - **Review before landing** [the reciprocal naming handoff](doc/plans/handoff/2026-12-15-item11-for-claude.md), including the sleep budget, upper Sigma checkpoint fields and event-band snapshot.
 
 1. **Bounded CPU verification sweeps:** Run default `BASICMODEL_DEVICE=cpu make test` on integrated commits (respecting [Testing](doc/Testing.md) memory caps) and track remaining failure counts against [Testing](doc/Testing.md). (The 5 open clusters from `f91e47f95a` — XOR stopping gate under `collapseEveryOrder=no`, `Salience.above` non-finite gradient, missing sentence programs, 11 `chunk_fixtures` failures, and intension-only look failures — are resolved on `main`; see [Testing](doc/Testing.md#claude-cpu-sweep-root-cause-fixes-2026-12-14).)
+2. **Host boundary** (`claude/host-boundary`, paused after Step A at Alec's request, 2026-12-15; [receipts](doc/Testing.md#host-boundary-step-a-environment-network-ownership-and-break-packet-2026-12-15)):
+   - **Step A, submitted:** `Environment` outside the model, the look and act networks in their spaces, one break packet for a brick's checks.
+   - **Step B, not started:** vocabulary, chunk, concept and layout growth only at the brick break. Decide whether the memory commit also moves after the optimizer step; that changes the step's loss.
+   - **Step C, not started:** tensor tables for `ReferenceLedger`, `Memory.Relations` and the Spaces.
+   - **Step D, not started, needs C:** the thought menu as `[B, candidates]` over STM nodes.
+   - **Census gate, not added:** 432 in-brick reads remain.
 
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor)
 

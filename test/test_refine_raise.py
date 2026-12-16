@@ -26,7 +26,7 @@ def field_case(raw, patience=2, second=False):
     cs.mereology_refine_patience = patience
     from clock_fixtures import install
     object.__setattr__(cs, '_model', install(SimpleNamespace(
-        _training_step_count=0, conceptualSpace=cs), tick=1))
+        environment=SimpleNamespace(training_step_count=0), conceptualSpace=cs), tick=1))
     _mint_row(cs, 0, 100)
     other = _mint_row(cs, 0, 110)
     individual = _mint_row(cs, 1, 101)
@@ -64,7 +64,7 @@ def field_case(raw, patience=2, second=False):
 
 
 def observe(cs, field, step):
-    cs._model._training_step_count = step
+    cs._model.environment.training_step_count = step
     return cs.refine_over_collected(field=field)
 
 
@@ -145,7 +145,7 @@ def test_context_observer_cannot_bypass_refinement_before_assigning_a_kind():
     observe_candidate(cs, 1, {context: 1.}, focal=alternative)
     before = cs._concept_allocator.next_id
     for step in range(3):
-        cs._model._training_step_count = step
+        cs._model.environment.training_step_count = step
         cs.observe_open_field(field.detach())
         assigned = [entry for entry in cs.mtm.entries.values() if entry.order == 2]
         assert not assigned
@@ -171,7 +171,7 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
     cs.mereology_refine_patience = 2
     from clock_fixtures import install
     object.__setattr__(cs, '_model', install(SimpleNamespace(
-        _training_step_count=0, conceptualSpace=cs), tick=1))
+        environment=SimpleNamespace(training_step_count=0), conceptualSpace=cs), tick=1))
     # A concept of order zero is never both: the individual (order one) is
     # both across the two witnesses, reading one for and the other against.
     _mint_row(cs, 0, 100)
@@ -235,7 +235,7 @@ def test_scattered_reading_does_not_allocate_a_class(run):
             initial = float(loss.detach())
         loss.backward()
         optimizer.step()
-        cs._model._training_step_count += 1
+        cs._model.environment.training_step_count += 1
     assert initial > .1
     native, extents = binary_features(cs, torch.tensor([[49, 49]]), property_rows=readers)
     read = cs.cs_read_memberships(native, extents)

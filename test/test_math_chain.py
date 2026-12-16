@@ -259,7 +259,7 @@ def test_text_target_preserves_the_live_batch_attention_and_source(monkeypatch):
         spent = [(meter.spent, dict(meter.counts)) for meter in meters]
         words, prior = model._attention_words, model._word_expectation
         objective = model._objective_query
-        lesson = model.teacher.lesson
+        lesson = model.environment.teacher.lesson
         stats = list(model._word_unit_stats)
         live = model.inputSpace._ar_embedded.detach().clone()
         memory = model._what_memory()
@@ -273,7 +273,7 @@ def test_text_target_preserves_the_live_batch_attention_and_source(monkeypatch):
         assert model._attention_meters is meters and len(meters) == 2
         assert [(meter.spent, dict(meter.counts)) for meter in meters] == spent
         assert model._attention_words is words and model._word_expectation is prior
-        assert model._objective_query is objective and model.teacher.lesson is lesson
+        assert model._objective_query is objective and model.environment.teacher.lesson is lesson
         assert model._word_unit_stats == stats
         assert memory.batch == 2 and memory._what_slots is histories
         torch.testing.assert_close(model.inputSpace._ar_embedded, live)

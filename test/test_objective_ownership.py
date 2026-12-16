@@ -20,6 +20,7 @@ def test_answer_vocabulary_alias_keeps_perceptual_owner():
     vocabulary = torch.nn.Linear(2, 2, bias=False)
     output = torch.nn.Linear(2, 1, bias=False)
     output.add_module('_vocabulary', vocabulary)
+    output.motor_network = None
     model = SimpleNamespace(outputSpace=output, synthesis_parameters=lambda: ())
     optimizer = torch.optim.SGD(output.parameters(), lr=.1)
     groups = BasicModel.objective_parameter_groups(model, optimizer)

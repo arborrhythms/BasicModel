@@ -273,11 +273,12 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
         from types import MethodType
         language.program_meaning = MethodType(LanguageSpace.program_meaning, language)
     from SentenceStrata import SentenceStrata
+    from Environment import Clock, Environment
     from Memory import ModelState, ShortTermMemory
     from Proprioception import CarriedState
     previous = getattr(getattr(owner, 'conceptualSpace', None), 'stm', None)
     short_term = ShortTermMemory(batch=1, capacity=8, concept_dim=width)
-    short_term.model_state = getattr(previous, 'model_state', None) or ModelState()
+    short_term.model_state = getattr(previous, 'model_state', None) or ModelState(Clock())
     short_term.proprioception = getattr(previous, 'proprioception', None) or CarriedState()
     short_term.strata = SentenceStrata(1, len(entry.leaves), 8, width)
     owner.conceptualSpace = SimpleNamespace(_ltm_consolidation=store is not None,
@@ -288,8 +289,11 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     from clock_fixtures import install
     if not hasattr(owner, '_sentence_ticks'):
         install(owner, tick=int(getattr(owner, 'when_time', 0)))
-    short_term.model_state.when_time = owner.when_time
-    short_term.model_state.when_code = owner.when_code
+    if not hasattr(owner, 'environment'):
+        owner.environment = Environment()
+    clock = owner.environment.clock = Clock()
+    clock.when_time, clock.when_code = owner.when_time, owner.when_code
+    short_term.model_state = ModelState(clock)
     owner._sentence_ticks[sid] = owner._advance_when_time() if active else owner.present()
     owner.__dict__.setdefault('_sentence_episodes', {})
     if discourse is not None:

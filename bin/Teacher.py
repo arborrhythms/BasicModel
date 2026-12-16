@@ -227,7 +227,7 @@ class Teacher:
     def teach_math(self, model, **options):
         """Train this student on generated mathematics and assess transfer."""
         from SyntheticMath import teach_course
-        if model.teacher is not self:
+        if model.environment.teacher is not self:
             raise ValueError('use the teacher that owns the student')
         return teach_course(model, **options)
 
@@ -353,7 +353,7 @@ class Teacher:
         ``Error`` may contain non-leaf tensors from the last batch, and a
         lesson may retain detached request tensors. Neither is model state.
         Rebuild the request-local pieces while preserving shared identities
-        through ``memo`` so ``copied_model.loss is copied_model.teacher.loss``.
+        through ``memo`` so ``copied_model.loss is copied_model.environment.teacher.loss``.
         """
         existing = memo.get(id(self))
         if existing is not None:
@@ -637,7 +637,7 @@ class Teacher:
     def bind_input(self, subspace, *, word_mask=None):
         """Expose the objective query on the Teacher/student boundary.
 
-        The returned lesson is available as ``model.teacher.lesson``. This
+        The returned lesson is available as ``model.environment.teacher.lesson``. This
         method deliberately performs no assignment to ``subspace`` and does
         not inspect its subjective coordinate bands.
         """

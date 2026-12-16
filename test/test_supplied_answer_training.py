@@ -29,7 +29,7 @@ def _sentence(supplied):
     lang[6], lang[10], lang[11] = root[:, None], slots.flatten(1)[:, None], torch.ones(2, 1, dtype=torch.long)
     model = SimpleNamespace(word_brackets=True, outputSpace=head,
         loss=ModelLoss(reconstruction_scale=1., what_scale=1., where_scale=1., when_scale=1.),
-        normalizer=SimpleNamespace(denormalize=lambda value, **kw: value),
+        environment=SimpleNamespace(normalizer=SimpleNamespace(denormalize=lambda value, **kw: value)),
         inputSpace=SimpleNamespace(data=SimpleNamespace(has_supervised_outputs=supplied)),
         _sentence_supplied_answers=torch.zeros(2, 1) if supplied else None,
         _sentence_training=True, _sentence_answer_questions=(),

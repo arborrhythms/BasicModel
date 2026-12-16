@@ -117,7 +117,7 @@ def train_prefix(config, output):
         model.save_weights(str(target))
         (output / 'initial-checkpoint.json').write_text(json.dumps(dict(
             path=str(target.resolve()), sha256=file_digest(target),
-            cursor=getattr(model, '_checkpoint_corpus_cursor', None)), indent=2) + '\n')
+            cursor=model.environment.checkpoint_corpus_cursor), indent=2) + '\n')
         return native(model, *args, **kwargs)
 
     BasicModel.runEpoch = with_initial_checkpoint

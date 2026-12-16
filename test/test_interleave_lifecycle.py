@@ -77,13 +77,13 @@ def test_failed_open_read_leaves_the_input_and_teacher_address(tmp_path,monkeypa
     monkeypatch.setattr(model,'_attention_supplied_reading',SourceOrder(),raising=False)
     take_no_rule(model,monkeypatch)
     raw=model.inputSpace.prepInput(['the wug sat']);saved=raw.clone()
-    model.teacher.stage_batch_sources('validation',[0])
+    model.environment.teacher.stage_batch_sources('validation',[0])
     def fail(*args,**kwargs):raise RuntimeError('open failed')
     original=ModelAttention.read_code_field
     monkeypatch.setattr(ModelAttention,'read_code_field',fail)
     with pytest.raises(RuntimeError,match='open failed'):model(raw)
     torch.testing.assert_close(raw,saved,rtol=0,atol=0)
-    assert model.teacher._staged_source_rows==[0]
+    assert model.environment.teacher._staged_source_rows==[0]
     monkeypatch.setattr(ModelAttention,'read_code_field',original)
     with torch.no_grad():model(raw)
     assert model._attention_words.accepted.sum()==3

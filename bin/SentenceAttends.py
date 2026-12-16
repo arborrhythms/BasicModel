@@ -51,6 +51,7 @@ def staged_clauses(record):
              for k in range(valid.shape[1]) if bool(valid[b, k])]
             for b in range(valid.shape[0])]
 import torch
+from HostReads import free
 from RoundTensors import choose_each
 from torch.nn import functional as F
 
@@ -308,7 +309,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     """Read the requested field at the current field ``field`` and score the
     still eligible occurrences on it; with them, the look's activity over
     the occurrences and each row's value under its map."""
-    rows = model.look_network.rows
+    rows = model.inputSpace.look_network.rows
     has_tail = len(request) > rows
     options = {} if previous is None else dict(previous=previous)
     if field_caps is not None:
@@ -396,7 +397,7 @@ def request_occurrences(model, bank, request, own, eligible, field=None, *, inte
     2]`` as a look's is."""
     from LookNetwork import spatial_match
     from Salience import salience
-    rows = model.look_network.rows
+    rows = model.inputSpace.look_network.rows
     sal = salience(model._concept_owner(), bank, request[:rows], field=field, intension=intension, activity=own)
     share = sal.events
     activity = bounded(share, own)
@@ -1358,7 +1359,7 @@ class Attends:
         open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         budget = walk.history.actions.shape[1]
         capturing = torch.compiler.is_compiling()
-        fixed_schedule = (capturing or self.present.device.type != 'cpu'
+        fixed_schedule = (capturing or not free(self.present)
                           or getattr(self.model, '_fixed_round_schedule', False))
         enabled_tree = self.model.languageSpace.enabled_tree_operators()
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
@@ -2504,7 +2505,7 @@ class Attends:
             live = live & ~state.delimiters
         from Articulation import opening
         self.articulation = (opening(model, concepts, live) if has_act and getattr(model, "answers_text", False)
-                             and getattr(model, 'motor_network', None) is not None else None)
+                             and model.outputSpace.motor_network is not None else None)
         word_slots = torch.arange(W, device=own.device)[None]
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
         if raw_stream_plan is not None:
@@ -2525,8 +2526,8 @@ class Attends:
             occ_word_scope=occ_word_scope,
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
-            read=model.look_network, attention_network=getattr(model, 'attention_network', None),
-            motor_network=getattr(model, 'motor_network', None),
+            read=model.inputSpace.look_network, attention_network=getattr(model, 'attention_network', None),
+            motor_network=model.outputSpace.motor_network,
             motor_text_grid=motor_text_grid,
             held=held, ladders=ladders,
             has_remember=has_remember,
@@ -2947,7 +2948,7 @@ class Attends:
         if regions and own_rows is not None:
             own_rows = own_rows.contiguous()
         # Inactive lanes have no fixation window to grade; keep accelerator and captured paths free of scalar polls.
-        idle = not torch.compiler.is_compiling() and rows.device.type == 'cpu' and not rows.any()
+        idle = free(rows) and not rows.any()
         anticipated = (None if self.look_credit is None or idle else
                        self.look_credit.forecast(request, current, previous, attended=attended,
                                                  activity=own, intension=intension))
@@ -3148,7 +3149,7 @@ class Attends:
         asked = None
         if request is not None:
             from Salience import concepts_asked
-            asked = concepts_asked(owner, request[:model.look_network.rows].detach(), previous).transpose(0, 1)
+            asked = concepts_asked(owner, request[:model.inputSpace.look_network.rows].detach(), previous).transpose(0, 1)
         if graph is None:
             return prime(model, owner, observed, before, rows, asked=asked)
         return prime(model, owner, observed, before, rows, asked=asked, graph=graph)

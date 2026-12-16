@@ -557,8 +557,8 @@ def test_model_trains_with_teacher_detached(synth_config):
     """12.16 closed: the model owns its data authority, loss registry and loss
     composition; Teacher is an optional provenance adapter."""
     m = _build(synth_config)
-    assert m.errors is not None and m.loss is not None and m.data is not None
-    m.teacher = None
+    assert m.errors is not None and m.loss is not None and m.environment.data is not None
+    m.environment.teacher = None
     opt = m.getOptimizer(lr=1e-3)
     batch = _batch(m)
     result, _ = m.runBatch(train=True, batchSize=2, split="train",

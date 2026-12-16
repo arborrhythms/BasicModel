@@ -5015,3 +5015,33 @@ Merged `origin/codex/item10-integrate-stage3` (`47ff5bc951`) into `main`:
   * `test/test_sensory_field.py` (including `backend='inductor'` on MPS after Codex's device-agnostic fixture fix): **17 passed in 27.63 s** (0 failed, 0 skipped).
   * `test/test_item10_stage3.py` (three-way and 24-order registered replay parity on MPS at zero tolerance): **7 passed in 193.02 s** (0 failed, 0 skipped).
 * `B=4` / `B=8` `bf16` Inductor throughput sweeps remain deferred until Claude's host-boundary refactor lands.
+
+## Host boundary, Step A: environment, network ownership and break packet (2026-12-15)
+
+Branch `claude/host-boundary`, from `e2036e2011`. Steps B (growth only at the brick break), C (tensor tables) and D (lockstep thought) are not started, and the final census gate is not added: it would fail.
+
+**What changed.** [Environment](../bin/Environment.py) holds what is outside the model, `InputSpace` owns `look_network`, `OutputSpace` owns `motor_network`, and older checkpoints load under the new keys. Checks made in a brick go to one [BreakPacket](../bin/BreakPacket.py) read before the optimizer step ([ownership](Componentization.md#the-model-and-its-environment)).
+
+**Seeded bricks** (`BasicModel_dev4096.xml`, B=8, two bricks, CPU, fp32): `input_reconstruction` is `0.661331057548523` then `0.6816046237945557`, equal to `e2036e2011` in every digit.
+
+**In-brick reads.** [HostReads](../bin/HostReads.py) finds 432 in the second brick and 116 in its break, with CPU-only shortcuts left out. It counts `nonzero`, `unique` and copies, which earlier censuses missed, so do not compare it with their totals. It runs on the CPU path; a brick under `accelerator_rules()` did not finish in two hours, so the count on an accelerator's own schedule is unmeasured. The largest groups are the compose loop (`Salience.descend` 64, `TreeEvaluation.evaluate` 57), the path score (about 80), thinking (about 75, of which the choice is 38), the memory commit (about 65) and input presentation (about 42).
+
+**Tried and left out.**
+
+- A tree walk of fixed shape made no read, with equal values and gradients, but took 0.17 s against 0.006 s at 64 nodes.
+- Writing memory after the optimizer step made a failed brick write nothing, but reversed the commit-then-step order that `test_sentence_compose.py` checks and left `memory.link_coverage` and the new sentence's replay out of that step's loss. It needs a decision in Step B.
+
+**Tests (CPU, eager unless named).**
+
+- `test_sentence_fullgraph_regions.py` 3/3 and `test_doc_links.py`, on the final code: 130 passed.
+- 155 affected files at `e27bd59f47`, 1,922 cases: every failure also fails at `e2036e2011` except three, all repaired and rerun. That commit still wrote memory after the step; the final order has had only the targeted files, the seeded bricks and fullgraph.
+- 191 further files that touch a moved member, at `ce79dd3dbd`: 46 failures not seen in the first list, of which 36 also fail at `e2036e2011`. Nine were stand-in models without an `environment` or a network, repaired and rerun.
+- Unexplained: `test_expectation_off_keeps_every_sentence_closing_in_ltm` failed once in that run (`change has no extension contract`) and passed in every later run.
+- A complete `make test` was not run.
+
+**For Antigravity (MPS `bf16`).**
+
+- Fullgraph Inductor warmup and one steady brick at B=4, then B=8: zero recompiles after warmup, as before.
+- One eager B=8 brick: throughput against `e2036e2011`, and one packet read per optimizer step.
+- A checkpoint saved at `e2036e2011` loads with its optimizer state, and training resumes.
+- A non-finite gradient at `bf16` still stops the step with its parameter group named.

@@ -7,9 +7,11 @@ def install(model, tick=0):
     from Models import BasicModel
     from RowTime import encoder
     if isinstance(model, BasicModel):
+        from Environment import Clock
         from Memory import ModelState
         from Proprioception import CarriedState
-        model.conceptualSpace.stm.model_state = ModelState()
+        model.environment.clock = Clock()
+        model.conceptualSpace.stm.model_state = ModelState(model.environment.clock)
         # The clock's owner and the carried state are built together.
         model.conceptualSpace.stm.proprioception = CarriedState()
         model.set_present(tick)

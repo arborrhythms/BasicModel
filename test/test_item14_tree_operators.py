@@ -619,7 +619,7 @@ def test_direct_act_maps_live_cognitive_symbols_via_motor_network(tmp_path, monk
         gate = torch.tensor([True])
         rows = vocabulary(looks)
         assert len(rows) == 3          # the three nominated words
-        assert looks._walk_state.motor_network is model.motor_network
+        assert looks._walk_state.motor_network is model.outputSpace.motor_network
         cog, _ = cognitive_with_row(looks, rows[1])
         # A live word competes with the network's own proposals. Check
         # the winning concept and the entire rendered stroke, including
@@ -628,7 +628,7 @@ def test_direct_act_maps_live_cognitive_symbols_via_motor_network(tmp_path, monk
         from SentenceAttends import strongest
         owner = looks._walk_state.owner
         calls = []
-        with model.motor_network.register_forward_hook(lambda net, args, out: calls.append(out)):
+        with model.outputSpace.motor_network.register_forward_hook(lambda net, args, out: calls.append(out)):
             painted_out = looks._act(cog, gate, unpainted(tree), encoded=model.shared_encoding(cog))
         (out,) = calls
         concepts, where = out[:2]
@@ -650,7 +650,7 @@ def test_direct_act_accumulates_sequential_strokes_and_keeps_gradients(tmp_path,
     try:
         gate = torch.tensor([True])
         rows = vocabulary(looks)
-        assert model.motor_network is not None
+        assert model.outputSpace.motor_network is not None
         cog, sym_leaf = cognitive_with_row(looks, rows[0], requires_grad=True)
         canvas = unpainted(tree)
         capacity = canvas[0].shape[1]
@@ -661,7 +661,7 @@ def test_direct_act_accumulates_sequential_strokes_and_keeps_gradients(tmp_path,
         assert len(filled(canvas)) == 2
         canvas[1].sum().backward()
         assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
-        assert model.motor_network.stages[0].pi.raw.grad is not None
+        assert model.outputSpace.motor_network.stages[0].pi.raw.grad is not None
     finally:
         model.End()
 

@@ -136,7 +136,7 @@ def main():
         # backward compiler. Nested compiler passes overlap those intervals.
         timers = ('_compile.compile_inner', 'backward._backward_impl')
         offsets = [len(compilation_time_metrics.get(name, ())) for name in timers]
-        updates = getattr(model, '_training_step_count', 0)
+        updates = model.environment.training_step_count
         sync(device)
         start = time.perf_counter()
         result = original(model, *a, **kw)
@@ -147,7 +147,7 @@ def main():
         present = getattr(model.inputSpace, '_sentence_present_mask', None)
         sentences = (int(present.sum()) if torch.is_tensor(present) else int(kw.get('batchSize') or 0)) if training else 0
         row = dict(seconds=seconds,
-                   updates=getattr(model, '_training_step_count', 0) - updates,
+                   updates=model.environment.training_step_count - updates,
                    graphs=counters['stats'].get('unique_graphs', 0) - before.get('unique_graphs', 0),
                    train=training, batch_size=kw.get('batchSize'),
                    sentences=sentences)

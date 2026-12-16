@@ -30,7 +30,7 @@ def teach(model, cases, optimizer, *, previous_input=False):
         cases = [c for c in cases if getattr(c, 'task', None) != 'paired word and feeling']
         if not cases:
             return
-    teacher = getattr(model, 'teacher', None)
+    teacher = model.environment.teacher
     if teacher is not None and hasattr(teacher, 'teach_stage'):
         return teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
     # Small students without a Teacher use the identical staging contract.
@@ -48,7 +48,7 @@ def begin_review(model, optimizer):
     """
     if not getattr(model, '_legacy_state_gate', False):
         return
-    reader = model.look_network
+    reader = model.inputSpace.look_network
     reader.ask_against.load_state_dict(reader.ask.state_dict())
     reset = list(reader.ask_against.parameters())
     if reader.ask_against_bias is not None:

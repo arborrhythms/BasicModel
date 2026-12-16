@@ -45,8 +45,8 @@ def test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear(tmp_
         first = create()
         first.runEpoch(optimizer=object(), batchSize=1, max_batches=2)
         assert observed == [0, 1]
-        assert first._epoch_batches_seen == 2
-        saved_cursor = first._checkpoint_corpus_cursor
+        assert first.environment.epoch_batches_seen == 2
+        saved_cursor = first.environment.checkpoint_corpus_cursor
         assert saved_cursor['steps'] == [2]
         first._concept_owner()._priming_seen[0, 3] = 1.75
         first.symbolSpace.expectation._expectation_documents[0] = ('observed-document', 5)
@@ -87,7 +87,7 @@ def test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear(tmp_
 
         resumed = create()
         assert resumed.load_weights(str(checkpoint), require_match=True)
-        assert resumed._resume_corpus_cursor == saved_cursor
+        assert resumed.environment.resume_corpus_cursor == saved_cursor
         restored_store = resumed.symbolSpace.ltm_store
         assert restored_store.location(occurrence) == row
         for key,value in relation_state.items():
@@ -128,8 +128,8 @@ def test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear(tmp_
         resumed.runEpoch(optimizer=object(), batchSize=1)
         assert observed == list(range(6))
         assert batch_numbers == [0, 1, 2, 3, 4, 5]
-        assert resumed._checkpoint_corpus_cursor is None
-        assert resumed._epoch_batches_seen == 0
+        assert resumed.environment.checkpoint_corpus_cursor is None
+        assert resumed.environment.epoch_batches_seen == 0
         assert restored_store.location(occurrence) == row
         assert restored_store.parts.find(left,right) == handle
         for key,value in relation_state.items():
@@ -210,7 +210,7 @@ def test_real_next_batch_matches_checkpoint_losses_and_kept_programs(tmp_path, m
         first = create()
         optimizer = first.getOptimizer(lr=.001)
         first.runEpoch(optimizer=optimizer, batchSize=1, max_batches=1)
-        assert first._checkpoint_corpus_cursor is not None
+        assert first.environment.checkpoint_corpus_cursor is not None
         checkpoint = tmp_path/'real.ckpt'
         first.save_weights(str(checkpoint))
         saved = detached(first.state_dict())

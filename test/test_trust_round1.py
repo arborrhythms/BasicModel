@@ -300,7 +300,8 @@ def test_aligned_serial_sentence_names_each_unit_and_a_mark_is_a_word(monkeypatc
     for space in (ps, ws):
         space.nWhat = 8
         space.subspace = SimpleNamespace(what=SimpleNamespace(lookup_rows=lambda rows: torch.zeros(*rows.shape, 8)))
-    model = SimpleNamespace(inputSpace=isp, wholeSpace=ws, perceptualSpace=ps,
+    from Environment import Environment
+    model = SimpleNamespace(inputSpace=isp, wholeSpace=ws, perceptualSpace=ps, environment=Environment(),
         conceptualSpaces=[owner], _aligned_serial_word_mode=lambda: True)
     # The older text interface is its own method on the model since the
     # sentence-wide reference resolution (0cd9b82890); the stand-in carries it.
@@ -309,6 +310,7 @@ def test_aligned_serial_sentence_names_each_unit_and_a_mark_is_a_word(monkeypatc
     # The explicit serial fixture supplies a name for each distinct unit.
     for word in dict.fromkeys(words):
         owner.interpret.declare_word([words.index(word) + 1], [], form=word)
+    owner._model.environment = model.environment
     BasicModel.begin_reading(owner._model)
     BasicModel._stage_serial_concept_rows(model)
     # No character is set apart by rule: with no cut learned no unit is a

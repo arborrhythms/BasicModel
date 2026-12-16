@@ -42,7 +42,7 @@ def load_model(config, checkpoint, *, minimum_sentences=MIN_FINEWEB_SENTENCES):
         raise
     model.eval()
     model.set_sigma(0)
-    model.checkpoint_every_batches = 0
+    model.environment.checkpoint_every_batches = 0
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model.reconstruction_placement = 'eager'

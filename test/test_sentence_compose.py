@@ -133,7 +133,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
                 torch.testing.assert_close(actual.meaning.role_mask, occupied)
                 assert not hasattr(actual, 'actions')
         assert [e[0] for e in events] == ['commit', 'step'] * 2
-        assert model._training_step_count == 2
+        assert model.environment.training_step_count == 2
         assert set(scored) == {0, 1}
         if not compiled:
             assert perceived and perceived == sorted(perceived)

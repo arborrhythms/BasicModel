@@ -99,6 +99,7 @@ def test_temporal_practice_resolves_only_the_previous_input_of_each_episode():
         observed.append((q.where, q.offset, data.what(q).what))
         return object(), None
     model = SimpleNamespace(inputSpace=SimpleNamespace(data=data, prepInput=lambda rows: torch.ones(1)),
+                            environment=SimpleNamespace(teacher=None),
                             train=lambda: None, End=lambda: None, understand=lambda x: None,
                             begin_presentation=lambda: None, flush_word_buffers=lambda: None,
                             dispatch_soft_reset=lambda: None, post_tick_compact=lambda: None,
@@ -133,7 +134,7 @@ def test_guided_scene_training_reads_each_cue_before_the_same_field():
         return object(), None
 
     model = SimpleNamespace(inputSpace=SimpleNamespace(data=data, prepInput=prepare),
-                            teacher=Teacher(data), train=lambda: None, End=lambda: None,
+                            environment=SimpleNamespace(teacher=Teacher(data)), train=lambda: None, End=lambda: None,
                             understand=lambda x: None, begin_presentation=lambda: None,
                             flush_word_buffers=lambda: None, dispatch_soft_reset=lambda: None,
                             post_tick_compact=lambda: None, dispatch_per_row_reset=lambda mask: None,

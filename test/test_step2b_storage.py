@@ -150,7 +150,7 @@ def test_truth_ingestion_restores_caller_recall_and_isolates_each_source(failure
         mtm=caller_pool,
         _concept_owner=lambda: owner,
         eval=lambda: None, set_sigma=lambda value: None, _what_memory=lambda: None,
-        conceptualSpaces=(), data=SimpleNamespace(train_input=['source']),
+        conceptualSpaces=(), environment=SimpleNamespace(data=SimpleNamespace(train_input=['source'])),
         _runtime_batch=lambda *args, **kwargs: nullcontext(),
         inputSpace=SimpleNamespace(prepInput=lambda values: torch.zeros(1, 4)))
     model._clear_recall_history = MethodType(BasicModel._clear_recall_history, model)

@@ -160,7 +160,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
     try:
         att_net = model.attention_network
         assert isinstance(att_net, AttentionNetwork)
-        rr, motor, shared = model.look_network, model.motor_network, model.shared_encoding
+        rr, motor, shared = model.inputSpace.look_network, model.outputSpace.motor_network, model.shared_encoding
         op_layer = model._stm_reducer()
         assert att_net.encoding is shared and rr.encoding is shared
         assert att_net.width == att_net.first.out_features
@@ -214,7 +214,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
 def test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_state(tmp_path, monkeypatch):
     model = _small_model(tmp_path, monkeypatch)
     try:
-        rr = model.look_network
+        rr = model.inputSpace.look_network
         op_layer = model._stm_reducer()
         counts = {"rr_units": 0, "chooser_score_menu": 0}
         orig_units = rr.units
@@ -254,9 +254,9 @@ def test_basic_model_xml_ownership_of_the_three_networks():
 
         optimizer = model.getOptimizer(lr=0.001)
         owners = model.objective_parameter_groups(optimizer)
-        look_params = {id(p) for module in (model.look_network, model.shared_encoding)
+        look_params = {id(p) for module in (model.inputSpace.look_network, model.shared_encoding)
                        for p in module.parameters()}
-        assert id(model.look_network.tail_proj.weight) in look_params
+        assert id(model.inputSpace.look_network.tail_proj.weight) in look_params
         assert id(model.shared_encoding.stm_node.weight) in look_params
         attention_params = {id(p) for p in model.attention_network.parameters()}
         assert attention_params

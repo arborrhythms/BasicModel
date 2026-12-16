@@ -143,7 +143,7 @@ def test_text_answer_is_not_scored_against_the_head(model, monkeypatch):
 def test_training_step_runs_for_each_question_family(model, trial_mode):
     opt = model.getOptimizer(lr=1e-4)
     batch = _batch(model, rows=2)
-    before = int(getattr(model, "_training_step_count", 0) or 0)
+    before = int(model.environment.training_step_count or 0)
     result, _ = model.runBatch(train=True, batchSize=2, split="train",
                                optimizer=opt, batch_override=batch,
                                trial_mode=trial_mode)
@@ -151,7 +151,7 @@ def test_training_step_runs_for_each_question_family(model, trial_mode):
                 else WhatRelation.SUPERVISED)
     assert all(q.relation is expected for q in model._active_what_questions)
     assert torch.isfinite(result.lossIn) and torch.isfinite(result.lossOut)
-    assert int(model._training_step_count) == before + 1
+    assert int(model.environment.training_step_count) == before + 1
 
 
 def test_desired_answer_never_becomes_the_recorded_response(model):

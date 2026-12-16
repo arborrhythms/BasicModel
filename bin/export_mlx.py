@@ -158,7 +158,7 @@ def forward_core(model, staged):
         head = model._forward_head(body)
         out = head.materialize() if head is not None else None
         if out is not None:
-            out = model.normalizer.denormalize(out, which='output')
+            out = model.environment.normalizer.denormalize(out, which='output')
     finally:
         model.mask_rate = _saved_mask_rate
     return out

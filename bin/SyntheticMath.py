@@ -381,7 +381,7 @@ def lexical_practice(model, optimizer):
     def select(opt, args, kwargs):
         for group in opt.param_groups:
             for parameter in group['params']:
-                if parameter is not model.motor_network.selection:
+                if parameter is not model.outputSpace.motor_network.selection:
                     parameter.grad = None
     hooks = []
     try:
@@ -516,7 +516,7 @@ def main(argv=None):
     try:
         if args.resume and not model.load_weights(str(args.resume), require_match=True):
             raise ValueError(f'could not restore {args.resume}')
-        report = model.teacher.teach_math(model, seed=args.seed, facts_per_round=args.facts,
+        report = model.environment.teacher.teach_math(model, seed=args.seed, facts_per_round=args.facts,
                                          rounds=args.rounds, through=args.through, review=args.review)
         if args.save:
             save_checkpoint(model, args.save)

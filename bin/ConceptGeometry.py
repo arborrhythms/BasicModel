@@ -30,7 +30,7 @@ def prepare_geometry(model, owner):
     Holes and grammar reservations need no prefix assumption. Padding reads
     an admitted row so no unassigned code ever reaches a norm or projection.
     """
-    reader = getattr(model, 'look_network', None)
+    reader = model.inputSpace.look_network
     layers = getattr(getattr(owner, '_concept_allocator', None), '_layers', None)
     if not layers or not getattr(reader, 'concept_dim', 0) or not hasattr(owner, '_order_caps'):
         return

@@ -370,10 +370,10 @@ class MotorNetwork(nn.Module):
 
 
 def install(model):
-    """Install ``model.motor_network``, ``act``'s own network."""
+    """Install ``model.outputSpace.motor_network``, ``act``'s own network."""
     from util import TheXMLConfig
 
-    model.motor_network = None
+    model.outputSpace.motor_network = None
     owner = model._concept_owner() if hasattr(model, '_concept_owner') else None
     if owner is None or not hasattr(owner, 'similarity_codebook') or not model.attention_budget:
         return
@@ -383,7 +383,7 @@ def install(model):
     width = int(TheXMLConfig.get('architecture.requestReadWidth'))
     device = owner.similarity_codebook.W.device
     with torch.random.fork_rng(devices=[]):
-        model.motor_network = MotorNetwork(
+        model.outputSpace.motor_network = MotorNetwork(
             int(owner.nVectors),
             width,
             encoding=encoding,

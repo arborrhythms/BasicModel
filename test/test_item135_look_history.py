@@ -222,7 +222,7 @@ def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_pat
             if args[-1] is not None and torch.is_grad_enabled():
                 errors = result[1][5]
                 first = errors[0].sum()
-                gradient, = torch.autograd.grad(first, model.look_network.ask.weight, retain_graph=True)
+                gradient, = torch.autograd.grad(first, model.inputSpace.look_network.ask.weight, retain_graph=True)
                 assert gradient.isfinite().all() and gradient.abs().sum() > 0
             captured.append((result, args[3].detach().clone()))
             return result
@@ -396,8 +396,9 @@ def test_proprioception_reads_the_last_round_from_the_loops_own_history():
     place = rows(3)
     state = dict(words_left=torch.tensor([True, False]), unit_pending=torch.tensor([False, True]),
                  motor_room=torch.tensor([True, True]))
+    from Environment import Clock
     from Memory import ModelState
-    now = ModelState().when_code.cpu()
+    now = ModelState(Clock()).when_code.cpu()
     first = last_round(rounds, now=now, **state)
     assert first.shape == (2, width(3)) and not first.requires_grad
     assert torch.equal(first[:, place['now']], now.expand(2, -1))

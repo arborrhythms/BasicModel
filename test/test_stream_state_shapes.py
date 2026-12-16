@@ -16,7 +16,8 @@ def _attention_model(keys):
         definitions=SimpleNamespace(word=lambda **kwargs: None),
         interpret=SimpleNamespace(word_for_form=lambda form: None),
         similarity_codebook=None, priming_weights=lambda **kwargs: None)
-    return SimpleNamespace(
+    from Environment import Environment
+    return SimpleNamespace(environment=Environment(),
         inputSpace=SimpleNamespace(
             _ar_embedded_N=keys, _word_active_mask=torch.ones(batch, words, dtype=torch.bool),
             _ar_word_part_offsets=spans),

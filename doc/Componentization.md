@@ -37,6 +37,14 @@
      attribute writes (`other._attr = ...`) across space/memory boundaries outside `SubSpace`
      bridges.
 
+### The model and its environment
+
+[Environment](../bin/Environment.py) (`model.environment`) holds what is outside the model: the data and corpus cursor, the teacher, the grammar phases, the normalizer, the `when` clock, the training counters, the syntax log, and checkpoint reading and writing. It is a plain object, not a module. `Model` keeps the three memories, Attention and its loop, the `SensoryField`, and what spans spaces. `InputSpace` owns `look_network` and `OutputSpace` owns `motor_network`. Older checkpoints load through `moved_key` in the same file, which also renames their optimizer manifest.
+
+A *brick* is the device work up to the gradient preflight. Checks made in it go to the environment's [BreakPacket](../bin/BreakPacket.py), as one bit per stream and check, and are read together once, just before the optimizer step. The first failed check is raised there with the failed streams named, and no parameter moves. A sentence is still written to memory inside the brick, before the step; a stream with a failed check is left out of that commit. `MODEL_EAGER_CHECKS=1` raises each check where it is made.
+
+[HostReads](../bin/HostReads.py) counts value reads on a CPU run. `free(x)` says whether a shortcut may be decided by reading `x`; `accelerator_rules()` turns those shortcuts off, so a CPU census follows the path an accelerator takes.
+
 ### Ownership Audit (`XOR_grammar.xml`, CPU eager, 2 steps: Baseline -> Workstream 3 Hardening)
 
 Measured on `BaseModel.from_config('data/XOR_grammar.xml')` after two training batches + `End()` / `dispatch_per_row_reset` (counts exclude internal PyTorch `nn.Module` hook dictionaries):

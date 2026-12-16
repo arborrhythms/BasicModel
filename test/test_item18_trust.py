@@ -257,7 +257,7 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
         model.infer('hello hello')
     else:
         with model._runtime_batch(['hello hello']):
-            inputs = model.inputSpace.prepInput(list(model.data.train_input))
+            inputs = model.inputSpace.prepInput(list(model.environment.data.train_input))
             model.runBatch(train=True, optimizer=model.getOptimizer(lr=.001), batchSize=1,
                 split='runtime', batch_override=(inputs, torch.empty(1, 0)), source_rows=[0],
                 questions=(What.present(0, split='runtime'),))

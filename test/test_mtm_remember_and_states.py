@@ -252,7 +252,7 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
     )
     try:
         att_net = model.attention_network
-        rr = model.look_network
+        rr = model.inputSpace.look_network
         groups = model.objective_parameter_groups(model.getOptimizer())
         att_ids = {id(p) for p in groups["attention"]}
         assert id(rr.tail_proj.weight) in att_ids
@@ -322,9 +322,9 @@ def test_ltm_compaction_and_long_run_scratch_cleanup(tmp_path, monkeypatch):
         assert ltm.rows_for_source_event(("s", 0)) == ()
         assert ltm.rows_for_source_event(("s", 1)) == (0,)
 
-        model.look_network.clear_caches()
+        model.inputSpace.look_network.clear_caches()
         assert model.shared_encoding._field_cache == {}
         assert model.shared_encoding._inv_norm_cache is None
-        assert model.look_network._inv_norm_cache is None
+        assert model.inputSpace.look_network._inv_norm_cache is None
     finally:
         model.End()

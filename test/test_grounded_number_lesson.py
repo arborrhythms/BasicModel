@@ -64,7 +64,7 @@ def test_review_migrates_the_legacy_aperture_once_without_tying_parameters():
     from LookNetwork import LookNetwork
     from pretrain_to_age import begin_review
     reader = LookNetwork(rows=4, width=4, concept_dim=0, stack=(0, 0))
-    model = SimpleNamespace(look_network=reader, _legacy_state_gate=True)
+    model = SimpleNamespace(inputSpace=SimpleNamespace(look_network=reader), _legacy_state_gate=True)
     opt = torch.optim.Adam(reader.parameters())
     with torch.no_grad():
         reader.ask.weight.fill_(.5)
@@ -84,7 +84,7 @@ def test_lexical_review_preserves_reader_momentum_and_releases_hook():
     from Optimizer import Optimizer
     from SyntheticMath import lexical_practice
     reader, selection = [torch.nn.Parameter(torch.ones(2)) for _ in range(2)]
-    model = SimpleNamespace(motor_network=SimpleNamespace(selection=selection),
+    model = SimpleNamespace(outputSpace=SimpleNamespace(motor_network=SimpleNamespace(selection=selection)),
                             _optimizer_leaves=BaseModel._optimizer_leaves)
     opt = Optimizer(torch.optim.Adam([reader, selection]))
 

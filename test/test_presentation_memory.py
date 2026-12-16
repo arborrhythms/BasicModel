@@ -31,7 +31,7 @@ def test_document_driver_begins_each_document_and_clears_nothing_between_epochs(
     model = SimpleNamespace(inputSpace=SimpleNamespace(data=data, prepInput=lambda values: values),
         outputSpace=SimpleNamespace(prepOutput=lambda values: values),
         symbolSpace=SimpleNamespace(expectation=SimpleNamespace(reset=lambda: None)),
-        _what_memory=lambda: None, train=lambda _: None, teacher=None,
+        _what_memory=lambda: None, train=lambda _: None, environment=SimpleNamespace(teacher=None),
         begin_presentation=begin_presentation, runBatch=batch,
         flush_word_buffers=lambda: None, dispatch_per_row_reset=lambda _: None,
         dispatch_soft_reset=lambda: None, post_tick_compact=lambda: None)

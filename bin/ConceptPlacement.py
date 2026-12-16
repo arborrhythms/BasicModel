@@ -1,6 +1,7 @@
 """Initial places and same-order pulls in [0, 1]^d; preserves graded parthood."""
 import math
 import torch
+from HostReads import free
 from torch.nn.functional import normalize
 
 
@@ -185,7 +186,7 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
 
     target = codes if delta is None else (codes + float(rate) * delta)
     edges = None
-    if rel is not None and not compiling and codes.device.type == 'cpu':
+    if rel is not None and free(codes):
         # Avoid a dense graph's potentially larger int64 edge list.
         if torch.count_nonzero(rel) <= 8 * n:
             edges = rel.nonzero(as_tuple=True)

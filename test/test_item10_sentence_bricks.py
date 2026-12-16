@@ -466,7 +466,7 @@ def test_multi_sentence_brick_streams_lanes_and_skips_ltm(monkeypatch):
     model = student()
     try:
         begin_echo_lesson(model, include_act=True)
-        model.teacher = None
+        model.environment.teacher = None
         model.train()
         model.ergodic = False
         model._install_unit_span_fn()
@@ -583,7 +583,7 @@ def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp
     model._tensor_peer_while_eager = True
     try:
         begin_echo_lesson(model, include_act=True)
-        model.teacher = None
+        model.environment.teacher = None
         model.train()
         model.ergodic = False
         model._install_unit_span_fn()

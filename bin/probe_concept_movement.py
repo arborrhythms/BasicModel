@@ -162,7 +162,7 @@ def replay(model, initial, records):
     for name, table in variants.items():
         geometry.placement.copy_(table)
         geometry.placement_dirty.fill_(True)
-        for reader in (model.shared_encoding, model.look_network, model.motor_network):
+        for reader in (model.shared_encoding, model.inputSpace.look_network, model.outputSpace.motor_network):
             reader.clear_caches()
         state = _State(model)
         names = [opening(model, state, word(i)) for i in range(11)]

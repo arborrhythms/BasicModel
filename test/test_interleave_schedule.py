@@ -26,7 +26,7 @@ def test_one_native_read_retains_shared_owner(tmp_path,monkeypatch,training,eage
         architecture_overrides={'answerSynthesis':False})
     model._tensor_peer_while_eager=True
     model._chart_compose_per_word=lambda:None
-    model.checkpoint_every_batches=0
+    model.environment.checkpoint_every_batches=0
     owner=model._concept_owner();cache=owner.similarity_codebook.W
     opt=model.getOptimizer(lr=1e-3) if training else None
     opens=[];original=ModelAttention.read_code_field
@@ -42,7 +42,7 @@ def test_one_native_read_retains_shared_owner(tmp_path,monkeypatch,training,eage
             split='validation',batch_override=(raw,torch.empty(1,0)),
             questions=(What.present(0,split='validation'),))
     assert len(opens)==(4 if training else 2)
-    assert model._training_step_count==(4 if training else 0)
+    assert model.environment.training_step_count==(4 if training else 0)
     assert model._concept_owner() is owner
     assert owner.similarity_codebook.W is cache
     current=owner.similarity_codebook.getW()

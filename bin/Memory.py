@@ -1462,18 +1462,32 @@ class STMAttendHistory(NamedTuple):
 
 
 class ModelState(torch.nn.Module):
-    """STM's clock, and what the active sentence's looks cost. The state
-    carried from step to step is proprioception's
+    """The clock STM reads, and what the active sentence's looks cost. The
+    clock is the environment's (:class:`Environment.Clock`), presented here by
+    reference. The state carried from step to step is proprioception's
     (:class:`Proprioception.CarriedState`, ``stm.proprioception``)."""
-    def __init__(self):
+    def __init__(self, clock):
         super().__init__()
-        from RowTime import encoder
-        tick = torch.zeros((), dtype=torch.long)
-        # BasicModel serializes the tick under the existing checkpoint key.
-        self.register_buffer('when_time', tick, persistent=False)
-        self.register_buffer('when_code', encoder().encode(tick).float(), persistent=False)
+        # Read here, owned outside: it is no submodule and is not saved here.
+        self.__dict__['clock'] = clock
         self.look_costs = None
         self.opening_concept_cost = None
+
+    def _apply(self, fn, recurse=True):
+        self.clock._apply(fn, recurse)
+        return super()._apply(fn, recurse)
+
+    @property
+    def when_time(self):
+        return self.clock.when_time
+
+    @property
+    def when_code(self):
+        return self.clock.when_code
+
+    @when_code.setter
+    def when_code(self, value):
+        self.clock.when_code = value
 
 
 class _CountedRows:

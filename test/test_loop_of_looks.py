@@ -207,12 +207,13 @@ def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_r
 def test_the_path_keeps_its_forecast_field_and_look_cost_gradient():
     from types import SimpleNamespace
     from LookForecast import ForecastTrial
+    from Environment import Clock
     from Memory import ModelState
 
     streams, concepts = 2, 3
     active = torch.ones(streams, dtype=torch.bool)
     owner = SimpleNamespace(_expected_knowing=torch.zeros(streams, concepts, 2))
-    stm = ModelState()
+    stm = ModelState(Clock())
     model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm)))
     trial = object.__new__(ForecastTrial)
     trial.owner = owner

@@ -13,7 +13,7 @@ def test_disabled_interval_does_no_collection(monkeypatch):
     from util import TheXMLConfig
     monkeypatch.setattr(TheXMLConfig, 'training', lambda key, default=None: 0)
     monkeypatch.setattr(IntervalLog, 'captured_metrics', lambda *_: (_ for _ in ()).throw(AssertionError('unexpected read')))
-    assert IntervalLog.observe_interval(SimpleNamespace(), training=True, split='train') is None
+    assert IntervalLog.observe_interval(SimpleNamespace(environment=SimpleNamespace(train_batches_seen=0)), training=True, split='train') is None
 
 
 def test_interval_is_read_only_and_records_probe_cost(tmp_path, monkeypatch):
@@ -21,7 +21,7 @@ def test_interval_is_read_only_and_records_probe_cost(tmp_path, monkeypatch):
     output = tmp_path/'intervals.jsonl'
     monkeypatch.setattr(TheXMLConfig, 'training', lambda key, default=None:
         {'intervalLogEveryBatches': 2, 'intervalLogFile': str(output)}.get(key, default))
-    model = SimpleNamespace(_train_batches_seen=2, _config_path=tmp_path/'model.xml', weights=torch.randn(3))
+    model = SimpleNamespace(environment=SimpleNamespace(train_batches_seen=2), _config_path=tmp_path/'model.xml', weights=torch.randn(3))
     model.save_weights = lambda path: torch.save(model.weights, path)
     monkeypatch.setattr(IntervalLog, 'captured_metrics', lambda model: {'reconstruction_loss': .25})
     def process(command, **options):
@@ -46,7 +46,7 @@ def test_failed_probes_are_not_reported_as_measurements(tmp_path, monkeypatch):
     from util import TheXMLConfig
     monkeypatch.setattr(TheXMLConfig, 'training', lambda key, default=None:
         {'intervalLogEveryBatches':1,'intervalLogFile':str(tmp_path/'log')}.get(key,default))
-    model=SimpleNamespace(_train_batches_seen=0,_config_path=tmp_path/'model.xml',save_weights=lambda path: Path(path).touch())
+    model=SimpleNamespace(environment=SimpleNamespace(train_batches_seen=0),_config_path=tmp_path/'model.xml',save_weights=lambda path: Path(path).touch())
     monkeypatch.setattr(IntervalLog,'captured_metrics',lambda _: {})
     monkeypatch.setattr(IntervalLog.subprocess,'run',lambda *a,**k: SimpleNamespace(returncode=1))
     report=IntervalLog.observe_interval(model,training=True,split='train')
