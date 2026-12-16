@@ -30,8 +30,8 @@ separately to the integration step.
 | --- | --- |
 | Attention | Read the situation and propose how to shape the next field. |
 | Grammar | Use the current focus to select and execute one legal operation on the available operands. |
-| Sensation | Use `imagine()` to project the current field. In `look()`, compare that projection with external input for reconstruction. |
-| Action | Apply the motor network to the current motor region. Its activation determines expression or silence. |
+| Sensation | Use `imagine()` to project the current field via the SVD transpose matmul (no matrix inversion). In `look()`, compare that projection with external input for reconstruction. |
+| Action | Apply the motor network weighted by the current motor-region activation, summing onto `MotorCortex`. Zero activation gives silence with no backward gradient into stroke weights. |
 
 `cognize()` integrates these contributions and publishes the next field
 once. Start with open reception and a silent motor region. Waiting for
@@ -54,37 +54,41 @@ look. Carry that pair together to the barrier. In parallel, `act()`
 reads the committed motor region, grammar operates on the current
 focus and Attention proposes the next field change.
 
-At the barrier, `cognize()` records the modality and mixes the aligned
-truth lanes once for the current encounter.
+At the barrier, `cognize()` records the pure imagined expectation in `.state`
+and applies the unified $\beta$ interaction once to the truth lanes:
 
 $$
 \mathrm{.state}(p)=E(c),\qquad
-A^\pm(c)=(1-\phi)A^\pm(p)+\phi E^\pm(c)
+A^\pm_{\mathrm{out}}(c)=(1-\beta)A^\pm(p)+\beta\bigl(A^\pm(p)\cdot E^\pm(c)\bigr)
 $$
 
-Only then publish the updated cognitive field.
-Keep the raw observation available for reconstruction. A pass without
-a new observation creates no external witness.
+Only then publish the updated cognitive field. Keep the raw observation
+available for reconstruction, and feed white-noise input ($A > 0$) when
+observing pure expectation during dreams. A pass without a new observation
+creates no external witness.
 
 **Timing test.** Suppose the committed expectation is (1, 0), the
-observation is (0, 1), and $\phi=1/2$. While the look runs, Attention
+observation is (0, 1), and $\beta=1/2$. While the look runs, Attention
 changes its next request to (0, 1). This encounter must still record
-(1, 0) and realize (0.5, 0.5). Using the new request would erase the
-disagreement. Vary the next focus alone and verify that the current
+`.state = (1, 0)` and realize `(0, 0.5)` (preserving the raw `( -1, +1 )`
+disagreement). Using the new request would wrongly yield `(0, 1)` and erase
+the disagreement. Vary the next focus alone and verify that the current
 operator, reading and stroke remain unchanged.
 
 ## What a zero write means
 
-Attention learns to suppress unwanted babbling by quieting the motor
-region. Verify that zero activation yields silence even with learned
-biases. It spends no canvas capacity, advances no cursor and earns no
-credit for speech. Check that the model can also learn to resume speech.
-A previously committed stroke or accepted word survives motor silence.
+**Summing `act()` onto `MotorCortex` (Alec, 2026-12-16).** Weight each round's
+stroke by the committed motor-region activation $m_t \in [0, 1]$ and
+accumulate strokes by summing onto `MotorCortex` (clamped to `[0, 1]`, or
+probabilistic union). When Attention quiets the motor region ($m_t = 0$):
+- The forward stroke is exact zero — spending no canvas capacity, advancing no cursor, and preventing babbling even with learned biases.
+- Backward gradients into stroke weights are exact zero ($\partial L/\partial \text{stroke}_t \propto m_t = 0$), while gradients through $m_t$ stay non-zero whenever an answer is owed so the model can still resume speech.
+Multi-word order rests on the `.where` coordinates rather than a discrete slot counter.
 
 Open awareness admits both possibilities. Excluding an object with
 `.state` (0, 0) differs from observing its absence. Continuous looking
-must preserve these distinctions and keep imagined detail separate
-from external evidence.
+and dreaming on white noise must preserve these distinctions and keep
+imagined detail separate from external evidence.
 
 ## Focused attention and System 2
 
@@ -105,16 +109,19 @@ For example, suppose the reader has just enqueued “cup”.
 
 This is a proposed latency test. The model has yet to demonstrate it.
 
-## Decisions to discuss before implementation
+## Decisions still open before implementation
 
 - **Sampling.** Which addresses does each look examine? Reuse the
   sensory projection for reconstruction where the inputs agree. Looking
   repeatedly at unchanged input must never manufacture independent
   observations or raise LTM trust.
-- **Cost.** Measure continuous motor work and the incremental cost of
-  looking. A zero input can still have a learning gradient. Skipping any
-  work requires forward and backward equivalence, including at zero.
-- **Termination.** Specify when the final stroke becomes visible to
+- **Cost & tape memory.** Downward projection uses the SVD transpose
+  matmul (no matrix inversion). Measure the matmul cost per round, and
+  keep backward memory bounded across rounds (e.g., via attended-slice
+  projection, activation checkpointing, or [local bidirectional Sigma–Pi
+  updates](2026-12-15-state-and-attention.md#experiment-4--can-each-encounter-teach-locally)
+  without long autograd tapes).
+- **Termination.** Specify when the final summed canvas becomes visible to
   the environment and how to cancel unpublished writes on rollover.
 
 ## Experiments required for a decision

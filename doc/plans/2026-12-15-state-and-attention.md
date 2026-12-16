@@ -67,8 +67,10 @@ learning experiments below remain to be demonstrated.
 
 ## Modality and the realization of the encounter
 
-**Proposed rule.** At perception, write the observer's expectation about
-concept $c$ into the occurrence alongside its content, place and time.
+**Locked rule (unifying $\pi$ and $\phi$, Alec 2026-12-16).** At perception, write
+the observer's pure imagined/expected modality about concept $c$ into
+`.state(p)` alongside content, place and time — never overwriting
+`.state(p)` with blended activation:
 
 $$
 \mathrm{.state}(p)=E(c)=(E^+(c),E^-(c))
@@ -82,49 +84,50 @@ graded expectations. Whether they track empirical likelihood is a question
 for calibration. Conceptual operations may transform modality in a derived
 reading while preserving the original occurrence.
 
-**The truth lanes record the jointly realized actuality.** They carry
-activation outside the represented modal content. For evidence from $p$
-aligned with $c$, apply one model parameter $0 \leq \phi \leq 1$ to
-both lanes independently.
+**The truth lanes record the realized encounter.** Integrate the earlier
+sensory permeability ($\pi$) and Will/encounter mixing ($\phi$) into a
+single parameterized multiplicative interaction $0 \leq \beta \leq 1$ applied
+to both lanes independently:
 
 $$
-A^\pm(c)=(1-\phi)A^\pm(p)+\phi E^\pm(c)
+A^\pm_{\mathrm{out}}(c)
+=(1-\beta)A^\pm(p)+\beta\bigl(A^\pm(p)\cdot E^\pm(c)\bigr)
+=A^\pm(p)\cdot\bigl((1-\beta)+\beta E^\pm(c)\bigr)
 $$
 
 For several parts, first express the bottom-up contribution in the
-receiving concept's coordinates. Mix once at the encounter. Do not
+receiving concept's coordinates. Mix once at the encounter (avoiding any
+double-blend between `SensoryField` readout and cognize). Do not
 repeat the mixture at every order. Keep the original observation
 available for reconstruction. An excluded object or missing observation
 is outside this comparison.
 
-$\phi$ expresses the efficacy of Will relative to the inertia of both
-participants. Open awareness exerts no Will ($\phi=0$), so the observer
-can witness an unfamiliar object faithfully without foreknowledge.
-At equal participation ($\phi=1/2$), evidence (0, 1) meeting expectation
-(1, 0) yields activation (0.5, 0.5). The modality remains (1, 0).
-At $\phi=1$ expectation determines activation entirely. Agreement at
-(0.8, 0.2) preserves that pair at every setting.
+$\beta$ governs how strongly expectation gates bottom-up activation:
+- **Open awareness / hallucination off ($\beta = 0$):** $A_{\mathrm{out}} = A(p)$ — completely unbiased bottom-up perception regardless of $E(c)$.
+- **Full expectation gating ($\beta = 1$):** $A_{\mathrm{out}} = A(p)\cdot E(c)$ — `.state = (0, 0)` excludes with zero leakage, and `(1, 1)` passes $A(p)$ unchanged.
+- **Waking balance ($0 < \beta < 1$):** At $\beta=1/2$, unexpected evidence `(0, 1)` meeting expectation `(1, 0)` realizes `(0, 0.5)` while `.state` remains `(1, 0)` and the raw discrepancy `(-1, +1)` stays intact. Unattended unexpected events ($A=1, E=0$) break through at $(1-\beta)$, whereas awake silence ($A=0$) cannot fabricate presence ($0\cdot(\dots)=0$).
 
-### Hallucination and the possibility of changing the world
+### Hallucination and dreaming on white noise
 
-Under the assumption that the world stays fixed, $\phi$ governs how
-much hallucination the interaction produces. The signed shift is
+Under fixed external input $A(p)$, the signed attenuation from expectation is
 
 $$
-A^\pm(c)-A^\pm(p)=\phi\bigl(E^\pm(c)-A^\pm(p)\bigr).
+A^\pm_{\mathrm{out}}(c)-A^\pm(p)=-\beta\,A^\pm(p)\bigl(1-E^\pm(c)\bigr).
 $$
 
-The same Will can supply unsupported presence and suppress contrary
-evidence. With exact agreement there is no shift, however strong the Will.
+Because multiplicative gating produces zero output on empty input ($A=0$),
+purely endogenous imagination or **dreaming** requires supplying **white-noise
+input** ($A > 0$) onto the sensory surface alongside high $\beta$. The
+multiplicative term $A \cdot E$ then sculpts the dreamed scene directly out
+of the noise without a separate additive hallucination equation. This
+preserves exact exclusion at `(0, 0)` while allowing expectation to take
+sensory form from noise.
 
 The philosophical hypothesis of dependent co-origination leaves open
-whether some of this shift occurs in the world itself, in proportion to
-the individual's effective inertia relative to the other participant's.
-The equation describes one realization. It cannot distinguish subjective
-distortion from a change in the world. Action can change the environment
-through ordinary causal means. A direct effect of Will beyond those means
-remains speculative. The model introduces no second coefficient or external
-write. Only a fresh observation can provide additional external evidence.
+whether some of this interaction occurs in the world itself, in proportion
+to effective inertia relative to the environment. The equation describes
+one realization. Only action or a fresh observation supplies new external
+evidence.
 
 ## Timing of the encounter
 
@@ -154,7 +157,7 @@ region. Attention can learn to quiet that region to prevent babbling.
 Neither looking nor acting consumes the grammatical choice.
 
 At integration, `cognize()` uses the **current** $E(c)$ for both
-`.state` and the $\phi$ mixture. Attention's concurrent change of focus
+`.state` and the $\beta$ interaction. Attention's concurrent change of focus
 cannot retroactively alter this encounter, redirect the selected rule
 or authorize a stroke. Publish the integrated field once for the next
 round. See the [schedule and timing test](2026-12-15-attention-and-cognition.md#which-expectation-belongs-to-the-encounter).
@@ -162,10 +165,10 @@ round. See the [schedule and timing test](2026-12-15-attention-and-cognition.md#
 ## Experiment 1 — can one open the other at perception?
 
 Test the proposed write against the earlier alternatives below. Hold the
-source, location, coverage, weights, sensory permeability and schedule
-fixed. Vary $\phi$ independently of the modal pair. Verify that the
-original stamp survives each change and that increasing $\phi$ cannot
-erase the independent discrepancy used to assess the reading.
+source, location, coverage, weights and schedule fixed. Vary $\beta$
+independently of the modal pair. Verify that the original `.state(p)`
+stamp survives each change and that varying $\beta$ cannot erase the
+independent discrepancy used to assess the reading.
 
 | Condition | Intervention at the encounter | Discriminating observation |
 | --- | --- | --- |
@@ -272,9 +275,19 @@ learners. Compare at equal encounters and at equal wall time.
 | Independent local reconstruction | Each order learns only its own relationship from a local discrepancy with detached neighbors |
 | Local learning with Sleep | The same local rule during waking and replay, retaining source and trust |
 
-Begin with autograd inside each local relationship. Test a direct weight
-rule separately. Start with simultaneous updates after all comparisons.
-Earlier updates would change the situation seen by later orders.
+**Bidirectional local updates without autograd (Alec, 2026-12-16).**
+Every Sigma–Pi relationship already computes four quantities directly:
+(1) forward activation, (2) inverse expectation (via the SVD transpose
+matmul — no linear inversion), (3) the signed discrepancy between them,
+and (4) the connecting weights between the two orders. Test whether those
+four quantities suffice for a direct local weight-update rule with
+separate updates for positive and negative evidence, replacing long
+cross-round autograd graphs and tapes with bidirectional perception,
+imagination and local learning on the same graph. Begin with both a
+single-pass rule and an inference-settled or Sleep-coordinated update to
+check whether coordination resolves the divergence seen in the 1,024-step
+local-gradient probe below, alongside simultaneous updates after all
+comparisons.
 
 An exploratory 1,024-update CPU probe on two active orders motivates
 these controls. Passing boundary gradients matched the full computation
