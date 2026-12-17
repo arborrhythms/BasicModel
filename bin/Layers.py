@@ -7824,15 +7824,15 @@ class SelectedSigma(Layer):
     @torch.no_grad()
     def pairs(self):
         """Every entry, ``(output, input, W)`` in the table's order."""
-        owner_flat = self._owner_table_cpu().reshape(-1)
-        nz = (owner_flat >= 0).nonzero().flatten()
-        if not nz.numel():
+        # The revisioned layout already pairs live physical places with
+        # their owners. Gather only those weights in the same order.
+        _, _, addresses, _, places, _ = self._host_view()
+        if not addresses:
             return ()
-        w_flat = self.weights().detach().reshape(-1)
-        w_live = w_flat.index_select(0, nz.to(w_flat.device)).cpu().tolist()
-        i_live = owner_flat.index_select(0, nz).tolist()
-        r_live = (nz // self.K).tolist()
-        return tuple(zip(r_live, i_live, w_live))
+        weights = self.weights().reshape(-1)
+        live = weights.index_select(0, places.to(weights.device)).tolist()
+        return tuple((row, source, weight)
+                     for (row, source), weight in zip(addresses, live, strict=True))
 
     def inputs_read(self, row):
         """The inputs output ``row`` reads, in its list's order."""
@@ -12181,13 +12181,62 @@ class ConceptAllocator:
                 and 'definition' not in self.parts.readings(edge,
                     lambda ref: self.symbol_types.get(ref[1], ()) if ref[0] == self.parts.SYMBOL else ()))
 
+    def _resident_part_edges(self, declared):
+        """The structural_pair predicate over the positive LTM1 lanes.
+
+        Explicit constituents are unconditional. Coalesce them with learned
+        pairs by address so an edge has one vote regardless of provenance.
+        """
+        from Memory import SYMBOL, NULL_CONCEPT
+        store = self.parts
+        count = store._known_count()
+        if count == 0:
+            return declared
+        if count is None:
+            rows = torch.arange(store.capacity, device=store.refs.device)
+        else:
+            rows = store._occupied().long().argsort(descending=True, stable=True)[:count]
+        refs = store.refs.index_select(0, rows)
+        part, whole = refs.unbind(-1)
+        live = (store.ref_kinds.index_select(0, rows) == SYMBOL).all(-1)
+        live &= (part != whole) & (refs != NULL_CONCEPT).all(-1)
+        live &= store.truth_plus.index_select(0, rows) > 0
+        if self.order_from_row is not None:
+            seats = self.layer(0).concept_rows(refs)
+            ends = refs.new_tensor(self.order_blocks()).cumsum(0)[:-1]
+            lower, upper = torch.bucketize(seats, ends, right=True).unbind(-1)
+            live &= (seats < 0).any(-1) | (lower < upper)
+
+        def typed(ids, kind):
+            names = refs.new_tensor(sorted(key for key, kinds in self.symbol_types.items()
+                                           if kind in kinds) + [-1])
+            return names[torch.searchsorted(names[:-1], ids.contiguous())] == ids
+
+        live &= ~(typed(part, 'object') & typed(whole, 'word'))
+        parents = torch.cat((declared[0], torch.where(live, whole, -1)))
+        children = torch.cat((declared[1], torch.where(live, part, -1)))
+        index = children.argsort(stable=True)
+        index = index[parents[index].argsort(stable=True)]
+        parents, children = parents[index], children[index]
+        duplicate = torch.zeros_like(parents, dtype=torch.bool)
+        duplicate[1:] = (parents[1:] == parents[:-1]) & (children[1:] == children[:-1])
+        # Preserve sorted order for the two searchsorted joins in Extension.
+        parents = parents.masked_fill(duplicate, -1)
+        index = parents.argsort(stable=True)
+        return parents[index], children.masked_fill(duplicate, -1)[index]
+
     def symbolic_part_edges(self):
-        """The live symbolic (whole, member) edges in ascending whole order."""
+        """Live symbolic (whole, member) edges with vacant prefix seats in bricks."""
+        from BreakPacket import current
         from Memory import SYMBOL
         edges = {(whole, ref[1]): -1
                  for whole, records in self.layer()._constituents.items()
                  for role, ref in records
                  if role == 'part' and isinstance(ref, tuple) and ref[0] == 'sym'}
+        if ((torch.compiler.is_compiling() or current() is not None)
+                and (self.order_from_row is None or self.order_blocks is not None)):
+            declared = self.parts.refs.new_tensor(sorted(edges)).reshape(-1, 2).T.contiguous()
+            return self._resident_part_edges(declared.unbind(0))
         for (part, whole), row in self.parts._pairs.items():
             key = (whole[1], part[1])
             if (part[0] == whole[0] == SYMBOL and key not in edges

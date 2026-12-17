@@ -9364,6 +9364,9 @@ class InputSpace(Space):
         # (one complete sentence per batch row).
         self._sentence_end_mask = None
         self._sentence_present_mask = None
+        self._delivered_presence = None
+        self._interval_capacity = None
+        self._ar_empty_lexicon = False
         # Optional pre-built embedding bypass: callers stage a tensor
         # here so forward() skips
         # the lex/embed step on that call.  None during training.
@@ -9544,6 +9547,9 @@ class InputSpace(Space):
         """Drop request-scoped per-row sentence layout masks."""
         self._sentence_end_mask = None
         self._sentence_present_mask = None
+        self._delivered_presence = None
+        self._interval_capacity = None
+        self._ar_empty_lexicon = False
 
     def sentence_unit_count(self, sentence, trailing_space=False):
         """Units of one sentence surface under the live tiling (the unit
@@ -9843,7 +9849,7 @@ class InputSpace(Space):
                 raw = getattr(sub, "_raw_surface", None)
                 if torch.is_tensor(raw) and raw.dim() == 2:
                     # Deliver on the live device (raw may be the CPU host slab).
-                    return raw.long().unsqueeze(1).to(TheDevice.get())
+                    return raw.to(device=torch.device(TheDevice.get()), dtype=torch.long).unsqueeze(1)
                 # Fallback (pre-embedded caches): rebuild from the batch rows.
                 rows = getattr(self, "_last_sentences", None)
                 if rows:
@@ -10121,6 +10127,13 @@ class InputSpace(Space):
                 device=dev, dtype=torch.bool)
         self._sentence_end_mask = end
         self._sentence_present_mask = any_active
+        # The stem, its serial carrier and the forward can each install
+        # this layout. The input manifest lasts for the entire delivery.
+        delivered = getattr(self, '_delivered_presence', None)
+        if delivered is not None and len(delivered) == len(active):
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(any_active == any_active.new_tensor(delivered),
+                                    'word layout disagrees with supplied rows', streams=True)
 
     def finalize_stem(self, sub, ps):
         """Model-orchestrated stem bookkeeping for TEXT mode (2026-06-07).
@@ -10283,6 +10296,11 @@ class InputSpace(Space):
         )
         max_words = 0
         max_occurrences = 0
+        interval_count = 0
+        scalars = getattr(self, "_scalar_values", None)
+        # This is input structure, available from the delivered byte rows
+        # before embedding. Use it for sizing the serial reading allowance.
+        present = []
         if batch_rows:
             import Meronomy
             fn = getattr(self, "_unit_span_fn", None)
@@ -10293,8 +10311,10 @@ class InputSpace(Space):
                         (text.encode("utf-8") if isinstance(text, str)
                          else bytes(text))
                         for text in host_tokens[b] if text is not None)
-                    words_b = len(fn(raw)) if fn is not None else len(
-                        Meronomy.percept_spans(raw))
+                    from StreamBrick import interval_capacity
+                    units = fn(raw) if fn is not None else Meronomy.percept_spans(raw)
+                    words_b = len(units)
+                    interval_count = max(interval_count, interval_capacity(units, len(raw)))
                 pixels_b = (
                     len(scenes[b])
                     if scenes is not None and b < len(scenes) and scenes[b] is not None
@@ -10302,6 +10322,11 @@ class InputSpace(Space):
                 )
                 max_words = max(max_words, words_b)
                 max_occurrences = max(max_occurrences, words_b + pixels_b)
+                present.append(words_b > 0 or
+                    (scenes is not None and b < len(scenes) and scenes[b] is not None) or
+                    (scalars is not None and b < len(scalars) and scalars[b] is not None))
+        self._delivered_presence = tuple(present) if host_tokens is not None else None
+        self._interval_capacity = interval_count if host_tokens is not None else None
         if max_occurrences > capacity:
             raise SentenceTooLong(
                 "sentence has %d occurrences exceeding occurrenceCapacity=%d; "
@@ -14870,8 +14895,13 @@ class ConceptualSpace(Space):
         capacity = None if capacity_raw is None else int(capacity_raw)
         # Unseated relation handles live in LTM1's own allocation. Their
         # monotonic numbers are not reserved concept-bank coordinates.
-        unseated = sum(self._concept_row_of(symbol) is None
-                       for symbol in alloc.parts.indices().tolist())
+        unseated = 0
+        if len(alloc.parts):
+            # Intersect relation handles with occupied concept seats on
+            # device. Only the scalar extent is needed by the allocator.
+            handles = torch.arange(alloc.parts.capacity, device=alloc.parts.ref_kinds.device)
+            seats = alloc.layer(0).concept_rows(handles)
+            unseated = int((alloc.parts._occupied() & (seats < 0)).sum())
         return nxt, nxt + n - int(alloc.reclaimed_seats) - unseated - len(alloc.reserved_word_symbols), capacity
 
     def _preflight_concept_row(self, order=0, *, context="word admission", count=1):
@@ -16461,6 +16491,8 @@ class ConceptualSpace(Space):
         bank = basic.lookup(percepts, extents, rows,
             stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
+            interval_capacity=getattr(model.inputSpace, '_interval_capacity', None),
+            shared_encoding=True,
             dtype=self.similarity_codebook.W.dtype, when=when,
             delivered=(getattr(model.inputSpace, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
@@ -16660,7 +16692,11 @@ class ConceptualSpace(Space):
                     from dataclasses import replace as _dc_replace
                     object.__setattr__(self, '_percept_field', _dc_replace(pf, keys=bank.row_keys))
             return out
-        return self._cs_read_bank_impl(bank, activity, publish=publish, fixation=fixation, keep=keep)
+        from BreakPacket import current
+        field_caps = (self._look_field_caps(bank.rows)
+                      if publish and not torch.compiler.is_compiling() and current() is not None else None)
+        return self._cs_read_bank_impl(bank, activity, publish=publish, fixation=fixation,
+                                       keep=keep, field_caps=field_caps)
 
     def _open_read(self):
         """A read that keeps a gradient, in a model in training, opens the sentence: no
@@ -21287,20 +21323,20 @@ class WholeSpace(Space):
         if (IS_concepts is None or getattr(self, "_online_learning_frozen", False)
                 or not float(getattr(self, "boundary_learning_rate", 0.) or 0.) > 0.):
             return
+        self._apply_boundary_observation(self.boundary_observation(IS_concepts))
+
+    def boundary_observation(self, IS_concepts):
+        """Prepare candidate cuts from the admitted host bytes, before a walk."""
         u = IS_concepts[:, 0] if IS_concepts.ndim == 3 else IS_concepts
         idx = u.detach().long().clamp(0, 255).cpu()
         current, slab = self._unit_tiling_from_predicates(idx)
-        self._observe_candidate_tilings(idx, slab, current)
+        return self._boundary_candidates(idx, slab, current)
 
     def _observe_candidate_tilings(self, byte_idx, slab, current):
-        """Accrue, per candidate column present in the batch, the surfaces
-        of the wholes its tiling yields (host-side counters).  A candidate
-        is a column whose bytes stand as wholes of their own beside the
-        current mask (key ``("atom", c)``); the current tiling is the
-        baseline (key ``("current",)``)."""
-        if getattr(self, "_online_learning_frozen", False):
-            return
-        tab = self.__dict__.setdefault("_boundary_evidence", {})
+        if not getattr(self, '_online_learning_frozen', False):
+            self._apply_boundary_observation(self._boundary_candidates(byte_idx, slab, current))
+
+    def _boundary_candidates(self, byte_idx, slab, current):
         vals = byte_idx.tolist()
         slab, columns = slab
         atom_on, discard_on = (mask[columns] for mask in self._predicate_masks_host_cached())
@@ -21319,6 +21355,14 @@ class WholeSpace(Space):
         candidates = [(("current",), current.tolist())]
         candidates.extend((("atom", col), spans) for col, spans in
                           zip(columns[selected].tolist(), proposed, strict=True))
+        return vals, candidates
+
+    def _apply_boundary_observation(self, observation):
+        """Charge the actual reading only. Target-only passes contribute nothing."""
+        if getattr(self, '_online_learning_frozen', False):
+            return
+        vals, candidates = observation
+        tab = self.__dict__.setdefault("_boundary_evidence", {})
         # A column missing from a batch would have left its tiling
         # unchanged. Count those presentations too, including the ones
         # before a candidate's first occurrence. Otherwise the learner
@@ -21939,7 +21983,7 @@ class WholeSpace(Space):
             basis.teach(0, ids, basis.members.new_ones(len(ids)), steps=1, rate=1.)
             self.member_cut.admit(ids)
 
-    def stage_analysis_spans(self, IS_concepts, *, padded=False):
+    def stage_analysis_spans(self, IS_concepts, *, padded=False, admitted=False):
         """Host-eager division of the unity into PARTS (Phase 4b).
 
         Runs in the eager stem (``Models._lex_embed_stem``) so the
@@ -21961,7 +22005,8 @@ class WholeSpace(Space):
             return None
         u = IS_concepts[:, 0] if IS_concepts.ndim == 3 else IS_concepts
         idx = u.detach().long().clamp(0, 255)
-        self.admit_property_bytes(idx)
+        if not admitted:
+            self.admit_property_bytes(idx)
         spans = WholeSpace._stage_type_run_spans(self, IS_concepts, padded=padded)
         fine = self._device_unit_tiling(idx, padded=padded)
         object.__setattr__(self, "_staged_unit_spans", fine)

@@ -389,3 +389,65 @@ def test_reading_in_order_before_and_after_the_lesson(tmp_path, monkeypatch):
     # runs give one sample, not several.
     print(dict(of=dict(two=len(minimal()[1]), lesson=len(LESSON), held=len(HELD_OUT)),
                runs=records, samples='one: the starts seed nothing the measure reads'))
+
+
+def test_device_prefixes_match_sequential_visits_with_prior_cones():
+    from BasicPercepts import BasicPercepts, WHERE_WIRES
+    from HostReads import HostReads, accelerator_rules
+    from Places import _meet_tensor
+    basic = BasicPercepts(None, 2, 1, 32)
+    wires = torch.zeros(2, 3, WHERE_WIRES)
+    wires[..., 0] = torch.tensor([[.2500001, .4, .2500002], [.4, .2500003, .5]])
+    live = torch.tensor([[True, True, True], [False, True, True]])
+    what = torch.rand(2, 3, 3)
+    seen = {}
+    for step in range(2):
+        with accelerator_rules(), HostReads() as reads:
+            points, keys, seats = _meet_tensor(None, basic, wires, live, what, visits=True)
+        reads.assert_boundary()
+        assert seats.tolist() == [0, 1, 0, -1, 0, 2]
+        for at, seat in enumerate(seats.tolist()):
+            if seat < 0:
+                continue
+            wire = wires.flatten(0, 1)[at]
+            assert torch.equal(keys[at], (wire * 1e6).round().long())
+            pair = torch.cat((wire, 1 - wire))
+            seen[seat] = torch.minimum(seen.get(seat, pair), pair)
+            assert torch.equal(seen[seat], points[at])
+        wires[0, 0, 0] = .25000005
+
+
+def test_place_graph_changes_only_at_sound_break(monkeypatch):
+    from types import SimpleNamespace
+    from BasicPercepts import BasicPercepts, WHERE_WIRES
+    from BreakPacket import BreakPacket
+    from HostReads import HostReads, accelerator_rules
+    import Places
+
+    direct = SimpleNamespace(basic_percepts=BasicPercepts(None, 2, 1, 32))
+    staged = SimpleNamespace(basic_percepts=BasicPercepts(None, 2, 1, 32))
+    wires = torch.zeros(2, 3, WHERE_WIRES)
+    wires[..., 0] = torch.tensor([[.2500001, .4, .2500002], [.4, .2500003, .5]])
+    live = torch.tensor([[True, True, True], [False, True, True]])
+    what = torch.rand(2, 3, 3)
+    bank = SimpleNamespace(registry=object(), token=live, identity_width=2)
+    monkeypatch.setattr(Places, 'readings', lambda bank: (wires, live, what))
+    for step in range(2):
+        Places.meet(direct, bank)
+        packet = BreakPacket()
+        with accelerator_rules(), HostReads() as reads:
+            with packet.brick(2, wires.device):
+                before = len(staged.basic_percepts.index)
+                Places.meet(staged, bank)
+                assert len(staged.basic_percepts.index) == before
+                reads.phase = 'packet'
+        reads.assert_boundary()
+        assert packet.reads == 1
+        first, second = direct.basic_percepts, staged.basic_percepts
+        assert first.index == second.index
+        assert first._observations == second._observations
+        assert first._place_cone_rows == second._place_cone_rows
+        torch.testing.assert_close(first.place_cones, second.place_cones, rtol=0, atol=0)
+        for seat in first.place_rows:
+            torch.testing.assert_close(first.place_rows[seat], second.place_rows[seat], rtol=0, atol=0)
+        what = what.flip(1)

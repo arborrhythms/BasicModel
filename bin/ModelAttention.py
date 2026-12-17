@@ -178,6 +178,12 @@ def native_word_poles(model, spans, forms, known):
     raw = getattr(model, '_staged_concepts_in', None)
     if not all(torch.is_tensor(value) for value in (ids, positions, raw)):
         return owner.similarity_codebook.W.new_zeros(*known.shape, 2)
+    if (fi.get('pool_word_ids') is not None and not owner.definitions.word_ids
+            and not owner.interpret.objectless()):
+        # Unknown pooled units cannot nominate a word or a definition.
+        from Meaning import require_sentence_tensor
+        require_sentence_tensor(~known.any(), 'a pooled word needs an admitted definition')
+        return owner.similarity_codebook.W.new_zeros(*known.shape, 2)
     if 'native_indices' not in fi:
         ids, positions = canonical_native_events(model, ids, positions, spans)
         fi['native_indices'], fi['native_part_spans'] = ids, positions
@@ -247,12 +253,19 @@ def stage_input(model):
         model._attention_meters=tuple(QueryWorkBudget(model.attention_budget) for _ in range(B))
     present = getattr(isp, '_sentence_present_mask', None)
     stream_plan = getattr(model, '_active_stream_plan', None)
-    if stream_plan is not None:
+    if stream_plan is not None and len(pending) == B:
+        from Meaning import require_sentence_tensor
+        limits = stream_plan.count.new_tensor([m.remaining + m.spent for m in pending])
+        require_sentence_tensor(limits == stream_plan.count * model.attention_budget,
+                                'packed sources disagree with the stream allowance')
+    elif stream_plan is not None:
         counts = stream_plan.count.to(torch.long).tolist()
         for meter, count in zip(model._attention_meters, counts, strict=True):
             meter.size_for_presentation(model.attention_budget, count)
     elif torch.is_tensor(present):
-        counts = present.to(torch.long).tolist()
+        counts = getattr(isp, '_delivered_presence', None)
+        if counts is None or len(counts) != B:
+            counts = present.to(torch.long).tolist()
         for meter, count in zip(model._attention_meters, counts, strict=True):
             meter.size_for_presentation(model.attention_budget, count)
     # Zero is no chosen operation: no walk is opened, so no word is looked
@@ -368,19 +381,17 @@ def stage_input(model):
         model._last_gist=(model._open_read*live[...,None]).sum(1)/unit_counts.clamp_min(1)[:,None]
         poles=native_word_poles(model,spans,forms,known)
         model._attention_native_poles=poles
-    # The last occupied column sizes word storage. Only actual units count
-    # towards the batch's turn allowance, including on rows with gaps.
-    # Transfer both scalars together at the existing sizing boundary.
-    width, max_units = torch.stack((occupied_width(live),
-        unit_counts.amax() if B else unit_counts.new_zeros(()))).tolist()
-    live_width = max(1, width)
+    # The admitted slab supplies the static storage bound. The longest
+    # live sequence determines the actual allowance on device, including
+    # layouts with gaps. A padded column never grants another turn.
+    live_width = W
+    max_units = unit_counts.amax() if B else unit_counts.new_zeros(())
     stream_plan = getattr(model, '_active_stream_plan', None)
+    packed = 1 if stream_plan is None else max(1, int(stream_plan.max_packed))
+    budget = min(model.attention_budget * packed, 4 * W + 8 * packed)
+    actual_budget = (4 * max_units + 8 * packed).clamp_max(budget)
     if stream_plan is not None:
-        from StreamBrick import stream_round_budget
-        budget = stream_round_budget(model.attention_budget, max_units, stream_plan.max_packed)
-        model._active_stream_budget = int(budget)
-    else:
-        budget = min(model.attention_budget, 4 * max_units + 8)
+        model._active_stream_budget = budget
     model._attention_word_concepts=torch.where(known,concepts,-1)
     from Memory import ShortTermMemory
     stm = getattr(model.conceptualSpace, 'stm', model.conceptualSpace)
@@ -391,7 +402,7 @@ def stage_input(model):
             here = active[:, :live_width]
             reading_spans=torch.where(here[...,None],reading_spans,0)
         if stream_plan is not None:
-            limit = torch.full((B,), budget, dtype=torch.long, device=spans.device)
+            limit = actual_budget.expand(B)
             action_width = max(int(model.attention_budget), int(budget))
         else:
             spent = (spans.new_tensor([meter.spent for meter in model._attention_meters])
@@ -399,7 +410,7 @@ def stage_input(model):
             limit=spans.new_tensor([meter.spent + meter.remaining for meter in model._attention_meters])-spent
             action_width = model.attention_budget
         return SentenceReading(chooser, keys[:, :live_width], reading_spans, known[:, :live_width],
-            poles[:, :live_width], limit.clamp(0, budget), W, history, action_width=action_width,
+            poles[:, :live_width], torch.minimum(limit.clamp_min(0), actual_budget), W, history, action_width=action_width,
             delimiters=delimiters[:, :live_width])
     model._attention_spans=spans
     model._attention_forms=(forms,ids,keys,live)

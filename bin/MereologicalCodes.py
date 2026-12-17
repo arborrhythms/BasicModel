@@ -354,7 +354,10 @@ class MereologicalCodes(nn.Module):
         identity = getattr(getattr(getattr(model, 'perceptualSpace', None), 'percept_store', None), 'identity', None)
         # What the concepts read: the order-zero Sigma's entries, learned in place.
         sigma = getattr(self.owner, 'order_zero', None)
-        reads = None if sigma is None else (id(sigma.value), sigma.value._version, sigma.nnz)
+        # A moved edge invalidates the form even if the number of edges
+        # is unchanged. Use topology versions without decoding the table.
+        reads = None if sigma is None else (
+            id(sigma.value), sigma.value._version, sigma._topology)
         basic = self.owner.basic_percepts
         # A row's where and when entries are learned in place.
         entries = tuple((id(e), e._version) for e in (basic.where_entries, basic.when_entries,

@@ -272,19 +272,41 @@ class ReferenceClose(nn.Module):
                           STMChunks.orders(chunks)[..., None], resolved[..., None]), -1)
 
     def access_pages(self, chunks):
-        """Resolve one bounded STM snapshot for all the serial preview readers."""
+        """Fixed-width seat and ledger addresses for all preview lanes.
+
+        Do not decode inactive or empty streams. A stale seat must not seed
+        either the native identity fallback or the two typed references.
+        """
+        from Memory import STMChunks
         from ReferenceLedger import _NONE
         ledger = self.components.owner.mtm.reference_ledger
         seats = self.seat_references(chunks)
+        live = chunks[STMChunks.READ] > 0
+        empty = seats.new_tensor([-1, -1, -1, -1, -1, -1, _NONE])
+        seats = torch.where(live[..., None], seats, empty)
         keys = ledger.ordered_codes('entry', ledger.entry_live)
-        # The variable-length clause adapter still needs native addresses.
-        # A single packed view preserves the incoming order for every lane.
-        values = torch.cat((keys, seats.flatten())).tolist()
+        return seats, keys
+
+    def _typed_pages(self, pages, streams):
+        """Resolve addresses only for the variable-length clause reader."""
+        from ReferenceLedger import _NONE
+        seats, keys = pages
+        ledger = self.components.owner.mtm.reference_ledger
+        selected = seats.index_select(0, seats.new_tensor(streams))
+        from MemoryLink import unpooled
+        free = unpooled(ledger, self.store.address_domain, selected[..., 0], selected[..., 1])
+        packed = torch.cat((selected, free[..., None]), -1)
+        values = torch.cat((keys, packed.flatten())).tolist()
         retained = ledger._decode('entry', (v for v in values[:len(keys)] if v != _NONE))
-        width = seats.size(-1)
+        width = packed.size(-1)
         stride = seats.size(1) * width
-        return [([values[i:i + width] for i in range(start, start + stride, width)], retained)
-                for start in (len(keys) + b * stride for b in range(len(seats)))]
+        result = {}
+        for b, row in enumerate(streams):
+            start = len(keys) + b * stride
+            offsets = range(start, start + stride, width)
+            result[row] = ([values[i:i + width - 1] for i in offsets], retained,
+                           [values[i + width - 1] for i in offsets])
+        return result
 
     def accessible(self, chunks, *, stream=None, include_pool=True, seats=None, page=None):
         """Read identities from shared chunks, optionally adding the live MTM
@@ -325,7 +347,7 @@ class ReferenceClose(nn.Module):
         # A retained, unpooled idea can start a collection on its next link.
         from MemoryLink import chunk_candidates
         for order in orders:
-            for address, record in chunk_candidates(self.components.owner, 'reference', order, stream).items():
+            for address, record in chunk_candidates(self.components.owner, 'reference', order, stream, page=page).items():
                 records.setdefault(address[-1], (store.location(address), dict(record, identity=address)))
         unique_tokens = tuple(dict.fromkeys(tokens))
         window_tokens = []
@@ -399,7 +421,7 @@ class ReferenceClose(nn.Module):
         return dict(tuple(records.items())[-self.components.source_capacity:])
 
     def occurrences(self, row):
-        frame = __import__('ReferenceContext').SituationFrame.from_row(self.store.row(row))
+        frame = __import__('ReferenceContext').SituationFrame.from_store(self.store, row)
         return tuple(('sym', context['identity']) if isinstance(context['identity'], int)
                      else context['identity'] or self.store.occurrence_of(location)
                      for location, context in self.context_records((frame,)).values())
@@ -449,11 +471,11 @@ class ReferenceClose(nn.Module):
         def current_value(token):
             # Several retained uses can name one unchanged live collection.
             # This working read lasts only for this interpretation.
-            return self.token_value(token)
+            return pool.value_of(pool.entries[token])
         def contracts(identity, members):
             result = set()
             for member in members:
-                entry = pool.entries.get(pool.token_of(member['token']))
+                entry = pool.entries.get(member['token'])
                 metadata = {} if entry is None else entry.refinement
                 order = metadata.get('member_order')
                 if order is None:
@@ -593,7 +615,7 @@ class ReferenceClose(nn.Module):
         # the appropriate order without merging those two collections.
         pool = self.components.owner.mtm
         for candidate in tuple(result.values()):
-            entry = pool.entries.get(pool.token_of(candidate.get('token')))
+            entry = pool.entries.get(candidate.get('token'))
             if entry is not None and entry.symbol is not None:
                 value = point(self.components.owner, entry.symbol)
                 result.setdefault(entry.symbol, dict(value=value, content=self.coordinates(value),
@@ -625,7 +647,7 @@ class ReferenceClose(nn.Module):
             owner = self.components.owner
             groups = {}
             for identity, candidate in individuals.items():
-                entry = owner.mtm.entries.get(owner.mtm.token_of(candidate.get('token') or identity))
+                entry = owner.mtm.entries.get(candidate.get('token') or owner.mtm.token_of(identity))
                 order = (entry.refinement.get('member_order') if entry is not None else None)
                 if order is None:
                     order = candidate.get('member_order')
@@ -686,7 +708,7 @@ class ReferenceClose(nn.Module):
             order = member_order
             if order is None:
                 owner = self.components.owner
-                entry = owner.mtm.entries.get(owner.mtm.token_of(candidate.get('token') or identity))
+                entry = owner.mtm.entries.get(candidate.get('token') or owner.mtm.token_of(identity))
                 order = (entry.refinement.get('member_order', -1) if entry is not None
                          else owner._concept_source_order(identity))
             features.append(torch.stack((candidate_coverage,request_coverage,
@@ -699,7 +721,7 @@ class ReferenceClose(nn.Module):
 
     def continuity(self, candidate, value, *, stream, where, coordinate_read):
         pool = self.components.owner.mtm
-        token = pool.token_of(candidate.get('token'))
+        token = candidate.get('token')
         entry = pool.entries.get(token)
         zeros = value.new_zeros(())
         from RowTime import encoder
@@ -1153,7 +1175,8 @@ class ReferenceClose(nn.Module):
     def preview(self, clause, chunks, *, document=None, position=None, stream=None, reading=None,
                 episode=None, retained=None, page=None):
         """One decision per constituent, reading the retained chunk field."""
-        records = self.accessible(chunks, stream=stream, include_pool=True, page=page)
+        records = ({} if clause is None else
+                   self.accessible(chunks, stream=stream, include_pool=True, page=page))
         individuals = self.individuals(records)
         pending_names = self.pending_names(clause, individuals, stream)
         items, cost = [], self.policy.new_zeros(())
@@ -1176,8 +1199,10 @@ class ReferenceClose(nn.Module):
             content = self.coordinates(node.point)
             predicate = self.predicate_coordinates(request.get('predicate'))
             cue = self.cue(request.get('cue'))
-            if not self.has_word(node) and not bool(content.any()):
-                content = self.expected_content(predicate, role)
+            if not self.has_word(node):
+                # Elision is a property of the current content, not a
+                # reason to bring the candidate point back to the host.
+                content = torch.where(content.any(), content, self.expected_content(predicate, role))
             menu = individuals
             if introductions and node.composition is not None:
                 # A trial-local introduction is constructed from its operands.
@@ -1185,8 +1210,11 @@ class ReferenceClose(nn.Module):
                 menu = {key: record for key, record in individuals.items()
                         if key not in introductions or not self._term_depends_on(
                             introductions[key], node.composition, local_bindings)}
-            if (request.get('sign_leaf') or request.get('no_op_leaf')):
+            if (mode != 'mint' and 'compose_bind' in request) or request.get('sign_leaf') or request.get('no_op_leaf'):
+                # A compose bind carries its own chooser decision. The
+                # close consumes that handle without scoring a second menu.
                 choices, phi = (), self.policy.new_empty((0, FEATURES))
+                logits = self.policy.new_empty(0)
             else:
                 choices, phi, logits = self.score(content, predicate, cue, role, menu,
                     stream=stream, asserted=site['asserted'], member_order=order)
@@ -1255,7 +1283,10 @@ class ReferenceClose(nn.Module):
             if selected is not None:
                 candidate = individuals.get(selected, {})
                 pool = self.components.owner.mtm
-                entry = pool.entries.get(pool.token_of(candidate.get('token') or selected))
+                token = candidate.get('token')
+                if token is None and selected not in introductions:
+                    token = pool.token_of(selected)
+                entry = pool.entries.get(token)
                 if isinstance(selected, int) and candidate.get('token') is None:
                     selected_order = member_order(self.components.owner,
                         Occurrence((), concept=selected), stream=stream)
@@ -1284,7 +1315,7 @@ class ReferenceClose(nn.Module):
         self._arrival_plan(clause, plan, individuals, stream=stream)
         from MemoryLink import preview as preview_links
         preview_links(self, plan, clause, reading, stream=stream, when=position,
-                      episode=episode, retained=retained)
+                      episode=episode, retained=retained, page=page)
         return plan
 
     @staticmethod
@@ -1351,10 +1382,11 @@ class ReferenceClose(nn.Module):
         # A posting locates a site; it does not bring its token into focus.
         # Use the occurrence records before the read-time split/merge pass,
         # which may represent an accessible token under another group key.
-        accessible_tokens = {mtm.token_of(store.occurrence_of(location))
-                             for location, _ in plan['records'].values()
-                             if isinstance(location, int)}
-        for address in sorted(store._forward_addresses(names)) if store is not None and names else ():
+        postings = sorted(store._forward_addresses(names)) if store is not None and names else ()
+        accessible_tokens = ({record.get('token') or mtm.token_of(store.occurrence_of(location))
+                              for location, record in plan['records'].values()
+                              if isinstance(location, int)} if postings else set())
+        for address in postings:
             location = store.location(address)
             if not isinstance(location, int):
                 continue
@@ -1485,7 +1517,7 @@ class ReferenceClose(nn.Module):
             if not preview:
                 item['reference'] = reference
             request = node.reference_request
-            token = self.components.owner.mtm.token_of(reference)
+            token = None if reference is None else self.components.owner.mtm.token_of(reference)
             unresolved = (selected in anonymous or (token is not None
                           and self.components.owner.mtm.entries[token].pending))
             if unresolved and request.get('forward_identity') is None and node.subject_word_id >= 0:
@@ -1573,22 +1605,19 @@ class ReferenceClose(nn.Module):
                 # enclosing relation's same role as well. Preserve the
                 # predicate/complement when thought asks for that referent.
                 meaning = value.meaning
-                meaning_flags = meaning.role_mask_flags()
                 data = bindings(meaning)
                 forwards = dict(data.get('_forward_references', ()))
                 sites = dict(data.get('_reference_sites', ()))
                 opened = list(data.get('_open_references', ()))
                 for role, ref in enumerate(refs):
                     if (value.relation is None or role not in (0, 2)
-                            or not meaning_flags[role]
                             or not (isinstance(ref, tuple) and ref[:1] == ('clause',))):
                         continue
                     child = children[ref[1]].meaning
-                    if child.role_mask_flags() != (True, False, False):
-                        continue
                     marks = bindings(child)
                     name = dict(marks.get('_forward_references', ())).get(0)
-                    if name is None:
+                    if (name is None or not meaning.role_mask_flags()[role]
+                            or child.role_mask_flags() != (True, False, False)):
                         continue
                     forwards[role] = name
                     opened.append(('referent', role))
@@ -1723,9 +1752,13 @@ class ReferenceClose(nn.Module):
         retained = tuple(envelope(self.store, side)
             for left, right, _, _, null in getattr(self.components.owner, '_kept_definition_witnesses', ())
             if null for side in (left, right) if side[0] == OCCURRENCE)
-        for item in plan['items']:
-            if item['mode'] == 'bind':
-                mtm.keep_access(item['reference'], stream)
+        selected = tuple(item['reference'] for item in plan['items']
+                         if item['mode'] == 'bind' and item['reference'] is not None)
+        if selected:
+            ledger = mtm.reference_ledger
+            for key in ledger.tokens_for(selected):
+                if key is not None:
+                    ledger._keep_access_key(key, stream)
         for number, item in enumerate(plan['items']):
             node = item['written_node']
             location = written.get(id(node), row if node is plan['prepared_root'] else None)
@@ -1772,7 +1805,6 @@ class ReferenceClose(nn.Module):
                 closed_mentions.add(reference)
             elif isinstance(reference, tuple) and reference[:1] == ('ltm',):
                 kind = self._derivation_symbol(occurrence)
-                token = mtm.token_of(reference)
                 if kind is None and item['mode'] != 'mint' and not item.get('anonymous'):
                     kind = self._derivation_symbol(reference)
                 if item['mode'] == 'mint' or item.get('own_object'):
@@ -1813,14 +1845,15 @@ class ReferenceClose(nn.Module):
             # A joined site's earlier identity is settled for this round.
             # Planning and committing both guard it: another kept refinement
             # in this close may have joined it since the plan was made.
-            if mtm.token_of(token) != token:
-                item['reference'] = mtm.token_of(token)
+            current = mtm.token_of(token)
+            if current != token:
+                item['reference'] = current
                 continue
             selected = item.get('candidate_occurrence') or allocated.get(item['selected'], item['selected'])
             native = allocated.get(item['selected'], item['selected'])
             native_token = (native_tokens.get(native) or plan['individuals'].get(native, {}).get('token')
                             if isinstance(native, int) else None)
-            if native_token is not None and native_token != mtm.token_of(token):
+            if native_token is not None and native_token != current:
                 # Native individuals now have working entries too. A pending
                 # singleton joins that accessible value rather than creating
                 # a second, independently mutable value for the same choice.
@@ -1847,12 +1880,13 @@ class ReferenceClose(nn.Module):
                     and selected != token and mtm.token_of(token) is not None):
                 from RowTime import present_tick
                 when = present_tick(self.store)
-                if mtm.token_of(selected) not in (None, mtm.token_of(token)):
+                target, source = mtm.reference_ledger.tokens_for((selected, token))
+                if target not in (None, source):
                     if token in mtm.entries and mtm.entries[token].occurrences == (token,):
                         mtm.merge(token, selected, when=when)
                     else:
                         selected = None
-                elif mtm.token_of(selected) == mtm.token_of(token):
+                elif target == source:
                     # Re-observing an existing member is no new use.
                     pass
                 else:

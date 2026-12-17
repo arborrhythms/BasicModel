@@ -111,6 +111,9 @@ class Reading:
     parse_order: Any = None
     tree: Any = field(default=None, repr=False)
     action_index: Any = field(default=None, repr=False)
+    # Structural fact from this reading's input inventory. Later admission
+    # can add words to the model but cannot change the source inventory.
+    empty_lexicon: bool = False
 
     @property
     def _tensor_fields(self):
@@ -152,6 +155,8 @@ class Reading:
         object.__setattr__(self, 'concept_ids', ids)
         check_indices(self.word_ids, lambda value: (value > 0) | (value == -1),
                       'program word IDs must be positive identities or -1, aligned to leaves')
+        if self.empty_lexicon and self.word_ids is not None:
+            require((self.word_ids == -1).all(), 'empty lexicon supplied a word identity')
         check_indices(self.reference_ids, lambda value: value != 0,
                       'program reference IDs must be native addresses or -1, aligned to leaves')
         check_indices(self.reference_orders, lambda value: value >= -1,
@@ -312,7 +317,7 @@ class SentenceEndState:
     query: Any = None
     order: int = 0
     evidence: tuple = (0., 0.)
-    trust: float = 0.
+    trust: float | torch.Tensor = 0.
     thought_completed: bool = False
 
     def __post_init__(self):
@@ -320,10 +325,24 @@ class SentenceEndState:
         import math
         if type(self.order) is not int or self.order < -1:
             raise ValueError('completed field order must be nonnegative or unknown (-1)')
-        if len(self.evidence) != 2 or any(not math.isfinite(float(x)) or not 0 <= float(x) <= 1 for x in self.evidence):
-            raise ValueError('completed evidence requires two finite poles in [0, 1]')
-        if not math.isfinite(float(self.trust)) or not -1 <= float(self.trust) <= 1:
-            raise ValueError('completed source trust must be a finite scalar in [-1, 1]')
+        from Meaning import require_sentence_tensor
+        def bounded(value, lower, message):
+            if not torch.is_tensor(value):
+                if not math.isfinite(float(value)) or not lower <= float(value) <= 1:
+                    raise ValueError(message)
+                return value
+            if value.numel() != 1:
+                raise ValueError(message)
+            scalar = value.detach().reshape(()).clone()
+            require_sentence_tensor(torch.isfinite(scalar) & (scalar >= lower) & (scalar <= 1), message)
+            return scalar
+
+        poles = 'completed evidence requires two finite poles in [0, 1]'
+        if len(self.evidence) != 2:
+            raise ValueError(poles)
+        object.__setattr__(self, 'evidence', tuple(bounded(x, 0., poles) for x in self.evidence))
+        object.__setattr__(self, 'trust', bounded(self.trust, -1.,
+            'completed source trust must be a finite scalar in [-1, 1]'))
         if not isinstance(self.meaning, ConceptualMeaning):
             raise TypeError('a sentence end state requires a conceptual field')
         if len(self.refs) != 3 or any(type(ref) is not int or ref == 0 for ref in self.refs):

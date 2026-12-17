@@ -9,6 +9,39 @@ import torch
 from FieldLogic import TRUTH_ACTION, reduce
 
 
+def _resident():
+    from BreakPacket import current
+    return torch.compiler.is_compiling() or current() is not None
+
+
+def _coordinates(names):
+    """Sorted identity axis and a scatter destination for every source.
+
+    A brick keeps one seat per possible name. Group equal keys, right align
+    live groups and fill the unused prefix with -1. A cold field exposes
+    just the occupied axis. Negative inputs always name padding in a brick.
+    """
+    if not _resident():
+        return names.unique(sorted=True, return_inverse=True)
+    if not names.numel():
+        return names, names
+    ordered, source = names.sort(stable=True)
+    first = ordered >= 0
+    first[1:] &= ordered[1:] != ordered[:-1]
+    count = first.long().cumsum(0)
+    slots = (count + len(names) - count[-1] - 1).clamp_min(0)
+    axis = names.new_full(names.shape, -1).scatter_reduce(0, slots, ordered, 'amax')
+    return axis, torch.empty_like(source).scatter(0, source, slots)
+
+
+def _joined_coordinates(names, values):
+    ids, inverse = _coordinates(names)
+    index = inverse.reshape(-1, *([1] * (values.ndim - 1))).expand_as(values)
+    joined = values.new_zeros(len(ids), *values.shape[1:]).scatter_reduce(
+        0, index, values, 'amax', include_self=False)
+    return ids, joined.masked_fill((ids < 0).reshape(-1, *([1] * (values.ndim - 1))), 0.)
+
+
 @dataclass(frozen=True)
 class ConceptSet:
     ids: torch.Tensor
@@ -63,7 +96,7 @@ def combine(operands, operation):
         first = operands[0]
         return ConceptSet(first.ids,torch.zeros_like(first.values),True)
     operands = present
-    ids = torch.cat([item.ids for item in operands]).unique(sorted=True)
+    ids, _ = _coordinates(torch.cat([item.ids for item in operands]))
     values = torch.stack([item.aligned(ids) for item in operands], 1)
     return ConceptSet(ids, reduce(values, operation=operation, dim=1))
 
@@ -176,7 +209,7 @@ def _profile_identity(owner, lhs, rhs, candidate, reference, *, upward=False, re
     # A differing represented witness is a counterexample; unread profiles withhold.
     from CodeMereology import identity
     poles = identity(left, right)
-    ids = torch.cat((candidate.ids, reference.ids)).unique(sorted=True)
+    ids, _ = _coordinates(torch.cat((candidate.ids, reference.ids)))
     strength = torch.maximum(candidate.aligned(ids), reference.aligned(ids)).amax(-1, keepdim=True)
     return ConceptSet(ids, strength * poles)
 
@@ -280,6 +313,21 @@ def _stored_values(owner, ids, values):
     else:
         require_sentence_tensor(~(active & (ids == 0)).any(), 'invalid tagged relation reference')
         parents, children = read_edges()
+        if _resident():
+            # Every active atomic name emits itself. A defined name emits
+            # one candidate per structural edge, with inactive edges masked.
+            # This uses O(names + edges) rows even for repeated names.
+            live_ids = torch.where(active, ids, -1)
+            if not len(parents) or not len(ids):
+                return _joined_coordinates(live_ids, values)
+            parents, children = parents.to(ids.device), children.to(ids.device)
+            sources, votes = _joined_coordinates(live_ids, values)
+            at = torch.searchsorted(sources, parents.contiguous()).clamp_max(len(sources) - 1)
+            enabled = (sources[at] == parents) & (parents >= 0)
+            related = torch.searchsorted(parents, sources).clamp_max(len(parents) - 1)
+            atoms = torch.where(parents[related] == sources, -1, sources)
+            emitted = torch.where(enabled, children, -1)
+            return _joined_coordinates(torch.cat((atoms, emitted)), torch.cat((votes, votes[at])))
     if len(parents):
         if parents.device != ids.device:
             parents = parents.to(ids.device)
@@ -320,6 +368,8 @@ def stored_field(owner, field):
 def _interpreted_values(owner, ids, values, stream):
     """Denote each source once and join equal references on each evidence lane."""
     targets = owner.interpret.denoted_ids(ids, batch=stream)
+    if _resident():
+        return _joined_coordinates(torch.where(ids >= 0, targets, -1), values)
     keys, inverse = targets.unique(sorted=True, return_inverse=True)
     if not len(keys):
         return keys, values.new_zeros(0, *values.shape[1:])
@@ -335,7 +385,10 @@ def _interpreted_values(owner, ids, values, stream):
 def interpreted(owner, source, *, stream=0):
     """Read the same declared word-to-object links as the native interpretation."""
     valid = source.ids >= 0
-    ids, values = _interpreted_values(owner, source.ids[valid], source.values[valid], stream)
+    if _resident():
+        ids, values = _interpreted_values(owner, source.ids, source.values, stream)
+    else:
+        ids, values = _interpreted_values(owner, source.ids[valid], source.values[valid], stream)
     return ConceptSet(ids, values, source.missing)
 
 
@@ -463,7 +516,9 @@ class Node:
 
 def as_field(sets, *, where, when):
     from Understanding import ConceptualField
-    ids = torch.cat([value.ids for value in sets]).unique(sorted=True)
+    ids = torch.cat([value.ids for value in sets])
+    if ids.numel() > 1:
+        ids, _ = _coordinates(ids)
     evidence = torch.stack([value.aligned(ids) for value in sets], 1)[:, :, None]
     # A set has one extent. The realization's separate extents still locate
     # words in the generated surface; these bounds describe the whole idea.
@@ -504,8 +559,11 @@ def reading(model, program, field, row, positions, *, install=True, evaluation=N
     owner, language = model._concept_owner(), model.languageSpace
     ids = field.concept_ids if field.concept_ids.ndim == 1 else field.concept_ids[:,row]
     valid = ids >= 0
-    ids = ids[valid]
-    values = field.evidence[valid,row]
+    if _resident():
+        values = field.evidence[:, row].masked_fill(~valid[:, None, None], 0.)
+    else:
+        ids = ids[valid]
+        values = field.evidence[valid,row]
     # Leaves read the observed field in fixation order. Keep its addresses
     # on the device across the entire grammatical traversal.
     positions = torch.as_tensor(positions, dtype=torch.long, device=values.device)

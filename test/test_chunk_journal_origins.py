@@ -208,3 +208,20 @@ def test_shift_alias_records_real_operation_and_closing_writes_it(monkeypatch, m
                      for item in (introduction, use)]
     assert first != second
     assert f.cs.mtm.token_of(first) == f.cs.mtm.token_of(second) == first
+
+
+def test_device_journal_orders_first_mentions_with_integer_aliases():
+    from ChunkJournal import journal_associations
+    from HostReads import HostReads, accelerator_rules
+    from Memory import MediumTermMemory
+    from ReferenceLedger import _NONE
+
+    ledger = MediumTermMemory(capacity=8, n_vectors=32).reference_ledger
+    ledger.open(14, kind=2, when=1, value=torch.ones(4))
+    ledger.open(11, kind=3, when=2, value=torch.ones(4))
+    mentioned = torch.tensor([24, 14, 0, -1, 24, 25, 11, 14])
+    with accelerator_rules(), HostReads() as reads:
+        ordered, codes = journal_associations(ledger, mentioned)
+    reads.assert_boundary()
+    assert ordered.tolist() == [14, 11, 24, 25, 0, 0, 0, 0]
+    assert codes[:4].tolist() == [ledger._codes.lookup(14), ledger._codes.lookup(11), _NONE, _NONE]

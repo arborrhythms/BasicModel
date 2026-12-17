@@ -230,8 +230,8 @@ def test_kept_close_scopes_active_streams_without_minting():
     model = SimpleNamespace(_concept_owner=lambda:cs)
     @kept_close
     def update(model, state, sid, active):
-        assert cs._mtm_active_streams == set(active.nonzero().flatten().tolist())
-        return model._concept_owner()._mtm_active_streams.copy()
+        assert cs._mtm_active_streams is active
+        return set(model._concept_owner()._mtm_active_streams.nonzero().flatten().tolist())
     assert update(model, None, 0, torch.tensor([False,False])) == set()
     assert update(model, None, 0, torch.tensor([True,False])) == {0}
     pending = [entry for entry in cs.mtm.entries.values() if entry.symbol is None]

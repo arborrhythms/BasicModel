@@ -131,3 +131,115 @@ def test_resident_choice_rejects_stale_duplicate_and_unoccupied_roles():
     assert actual[2].tolist() == [True, False, False, False, True]
     compiled = torch.compile(choose_resident, backend='aot_eager', fullgraph=True)
     torch.testing.assert_close(compiled(*args), actual, atol=0, rtol=0)
+
+
+def test_focused_unnamed_operands_offer_the_same_ordered_menu_without_reads():
+    from test_normal_thought_controller import _catalog_world
+    from Meaning import ConceptualMeaning, share_meaning_metadata
+    from BreakPacket import BreakPacket
+    model, registry, *_ = _catalog_world()
+    v = torch.rand(model.shared_grammar.d_model)
+    root = ConceptualMeaning.from_description(v, sentence_kind='idea')
+    newer = ConceptualMeaning.from_description(v * .25, sentence_kind='idea')
+    options = dict(result_meanings=(newer, newer), emissions=(root, newer))
+    expected = registry.controller_candidates(root, root, root, **options)
+    packet = BreakPacket()
+    with share_meaning_metadata(), accelerator_rules(), HostReads() as census:
+        with packet.brick(1, v.device):
+            candidates = registry.controller_candidates(root, root, root, focused=True, **options)
+            census.phase = 'packet'
+    census.assert_boundary()
+    actual = [item for item in candidates if item.enabled is None or bool(item.enabled)]
+    assert [item.semantic_id for item in actual] == [item.semantic_id for item in expected]
+    for item, reference in zip(actual, expected, strict=True):
+        assert item.request.role_refs == reference.request.role_refs
+        torch.testing.assert_close(item.request.roles, reference.request.roles, rtol=0, atol=0)
+
+
+def test_stale_focus_cannot_supply_a_point_or_an_emission():
+    from test_normal_thought_controller import _catalog_world
+    from Meaning import ConceptualMeaning, share_meaning_metadata
+    from BreakPacket import BreakPacket
+    model, registry, *_ = _catalog_world()
+    root = ConceptualMeaning.from_description(torch.rand(model.shared_grammar.d_model), sentence_kind='idea')
+    stale = ConceptualMeaning.from_description(root.roles[0] + 1, sentence_kind='idea')
+    expected = registry.controller_candidates(root, root, root, emissions=(root,))
+    packet = BreakPacket()
+    with share_meaning_metadata(), accelerator_rules(), HostReads() as census:
+        with packet.brick(1, root.roles.device):
+            proposed = registry.controller_candidates(root, root, root, focused=True,
+                result_meanings=(stale,), emissions=(stale, root), premises=(((), stale),),
+                matched=torch.zeros(1, dtype=torch.bool))
+            census.phase = 'packet'
+    census.assert_boundary()
+    actual = [item for item in proposed if item.enabled is None or bool(item.enabled)]
+    assert [item.semantic_id for item in actual] == [item.semantic_id for item in expected]
+    for item, reference in zip(actual, expected, strict=True):
+        torch.testing.assert_close(item.request.roles, reference.request.roles, rtol=0, atol=0)
+
+
+def test_focus_repeated_existence_closes_only_the_same_operand():
+    from SentenceAttends import choose_nodes, repeated_existence
+    from Language import OperationSelectionLayer
+    from types import SimpleNamespace as NS
+    from Meaning import ConceptualMeaning
+    chooser = OperationSelectionLayer(d_model=8)
+    with torch.no_grad():
+        chooser.chooser.mlp[-1].weight.zero_()
+        chooser.chooser.mlp[-1].bias.zero_()
+    value = torch.rand(8)
+    previous = ConceptualMeaning.from_description(value, role_refs=(('sym', 4), None, None))
+    changed = ConceptualMeaning.from_description(value + 1, role_refs=previous.role_refs)
+    renamed = ConceptualMeaning.from_description(value, role_refs=(('sym', 5), None, None))
+    state = torch.rand(4, 6, 8)
+    requests = torch.rand(4, 6, 2, 8)
+    reads = torch.ones(4, 2)
+    rows = torch.tensor([0, 1])
+    stops = torch.tensor([False, True])
+    children = torch.full((4, 2, 3), -1, dtype=torch.long)
+    legal = torch.ones(4, 2, dtype=torch.bool)
+    remaining = torch.tensor([1, 2, 3, 0])
+    with checked_brick():
+        repeats = torch.cat([repeated_existence((NS(semantic_id='exist', request=v), None), previous)
+                             for v in (previous.detached(), changed, renamed, previous)])
+        args = (chooser, reads, state, requests, rows, stops, children, legal, remaining, repeats)
+        actual = choose_nodes(*args)
+    assert actual[0].tolist() == [1, 0, 0, -1]
+    assert actual[2].tolist() == [True, True, True, False]
+    assert actual[1][0].tolist() == [0., 1.]
+    compiled = torch.compile(choose_nodes, backend='aot_eager', fullgraph=True)
+    torch.testing.assert_close(compiled(*args), actual, rtol=0, atol=0)
+
+
+def test_signed_occurrence_winners_share_the_selected_work_budget():
+    from ExtendedRecall import occurrence_winners
+    scores = torch.tensor([[1., .5], [1., 0.], [.75, 0.], [0., .75]]).expand(4, -1, -1)
+    trust = torch.tensor([.5, -.5, 1., 1.]).expand(4, -1)
+    work = torch.tensor([4, 2, 0, 3])
+    limit = torch.tensor([4, 4, 2, 1])
+    with checked_brick():
+        rows, winners, values, cutoff = occurrence_winners(trust, scores, limit, work)
+    assert rows.tolist() == [[0, 1, 2, 3], [0, 1, -1, -1], [-1] * 4, [0, -1, -1, -1]]
+    assert winners.tolist() == [[0, 1, 2, 3], [0, 1, 0, 1], [-1] * 4, [0, -1, 0, 0]]
+    assert values.tolist() == [[.5, .5, .75, .75], [.5] * 4, [0.] * 4, [.5, 0., .5, .25]]
+    assert cutoff.tolist() == [0, 2, 2, 1]
+    compiled = torch.compile(occurrence_winners, backend='aot_eager', fullgraph=True)
+    torch.testing.assert_close(compiled(trust, scores, limit, work),
+                               (rows, winners, values, cutoff), rtol=0, atol=0)
+
+
+def test_occurrence_ties_follow_window_order_even_when_admitted_in_reverse():
+    from ExtendedRecall import occurrence_winners
+    # Exact for buys the later occurrence first. Exact against then admits
+    # the earlier occurrence, which wins the tied luminous for lane.
+    scores = torch.tensor([[[.5, 1.], [1., 0.]]])
+    trust = torch.tensor([[1., .5]])
+    room = torch.tensor([2])
+    with checked_brick():
+        rows, winners, values, cutoff = occurrence_winners(trust, scores, room, room)
+        empty = occurrence_winners(trust[:, :0], scores[:, :0], room, room)
+    assert rows.tolist() == [[1, 0, -1, -1]]
+    assert winners.tolist() == [[1, 0, 0, 0]]
+    assert values.tolist() == [[.5, 1., .5, 1.]]
+    assert cutoff.tolist() == [0]
+    assert [part.tolist() for part in empty] == [[[-1] * 4], [[-1] * 4], [[0.] * 4], [0]]

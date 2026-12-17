@@ -233,3 +233,200 @@ def test_replaying_joint_imagination_preserves_both_query_gradients():
     gradients = torch.autograd.grad(actual, (a, b), dy)
     torch.testing.assert_close(actual, reference, rtol=0, atol=0)
     torch.testing.assert_close(gradients, expected, rtol=0, atol=0)
+
+
+def test_focus_idea_roundtrip_reads_no_occupancy_from_device():
+    from Meaning import ConceptualMeaning
+    from ThoughtStrata import construct, write
+    from BreakPacket import BreakPacket
+    from ThoughtReferences import with_slots
+
+    value = torch.rand(8)
+    stores = construct(1, 2, 8, episodic_concepts=1)
+    meaning = with_slots(ConceptualMeaning.from_description(value, sentence_kind='idea'), ())
+    slot = stores[0][0]
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(1, value.device):
+            restored = write(slot, meaning, key=None, point=True).read()
+            census.phase = 'packet'
+    census.assert_boundary()
+    torch.testing.assert_close(restored.roles, meaning.roles, rtol=0, atol=0)
+    assert torch.equal(restored.role_mask, meaning.role_mask)
+
+
+def test_reference_preview_keeps_fixed_device_pages_and_masks_evicted_seats():
+    from test_reference_close import fixture
+    from ReferenceLedger import _NONE
+    resolver, store, atoms = fixture()
+    pool = resolver.components.owner.mtm
+    key = pool.open(('ltm', store.address_domain, 7), kind=5, when=1, value=atoms[0])
+    chunks = C.empty(2, 4, len(atoms[0]), order_caps=(1, 1))
+    chunks[C.REFS][:, 0, 0, 0] = C.OCCURRENCE
+    chunks[C.REFS][:, 0, 0, 1] = 7
+    chunks[C.READ][0, 0] = 1
+    with accelerator_rules(), HostReads() as census:
+        seats, codes = resolver.access_pages(chunks)
+    census.assert_boundary()
+    assert seats.shape == (*chunks[C.READ].shape, 7)
+    assert codes.shape == (pool.reference_ledger.capacity,)
+    assert seats[0, 0, -1] == pool.reference_ledger._codes.lookup(key)
+    assert (seats[1, :, -1] == _NONE).all()
+
+
+def test_completed_field_keeps_signed_trust_and_validates_at_break():
+    from Meaning import ConceptualMeaning
+    from Understanding import SentenceEndState
+    value = ConceptualMeaning.from_description(torch.ones(8))
+    weight = torch.tensor(-.5)
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as reads:
+        with packet.brick(1, weight.device):
+            state = SentenceEndState(value, trust=weight, evidence=(weight.clamp_min(0), -weight))
+            saved = state.detached()
+            weight.zero_()
+            reads.phase = 'packet'
+    reads.assert_boundary()
+    assert packet.reads == 1
+    assert saved.trust == -.5 and saved.evidence == (0., .5)
+    with pytest.raises(ValueError, match='source trust'):
+        with packet.brick(1, weight.device):
+            SentenceEndState(value, trust=torch.tensor(2.))
+            assert packet.reads == 1
+
+
+def test_requested_transient_and_known_payloads_need_no_selection_read():
+    pool = _mtm(capacity=4)
+    ledger = pool.reference_ledger
+    key = _open(pool, 0)
+    alias = ('ltm', 's', 2)
+    pool.bind(key, alias, kind=5, when=1)
+    requested = int(ledger.transient_ids[-1])
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(1, ledger.transient_ids.device):
+            assert ledger.tokens_for((key, alias)) == [key, key]
+            assert ledger._allocate_id(requested) == requested
+            census.phase = 'packet'
+    census.assert_boundary()
+    before = ledger.transient_used.clone()
+    with pytest.raises(RuntimeError, match='already in use'):
+        with packet.brick(1, before.device):
+            ledger._allocate_id(requested)
+            assert packet.reads == 1
+    assert torch.equal(ledger.transient_used, before)
+
+
+def test_stored_extension_merges_members_and_ignores_padding_on_device():
+    from Extension import _stored_values
+    parents = torch.tensor([4, 4, 7])
+    children = torch.tensor([1, 2, 2])
+    owner = SimpleNamespace(_concept_allocator=SimpleNamespace(
+        symbolic_part_edges=lambda: (parents, children)))
+    ids = torch.tensor([4, 7, 5, -1, 8])
+    votes = torch.tensor([[.2, .7], [.6, .1], [.5, .4], [1., 1.], [0., 0.]], requires_grad=True)
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(1, ids.device):
+            names, lanes = _stored_values(owner, ids, votes)
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert names[names >= 0].tolist() == [1, 2, 5]
+    assert not lanes[names < 0].any()
+    assert torch.equal(lanes[names >= 0], torch.tensor([[.2, .7], [.6, .7], [.5, .4]]))
+    lanes.sum().backward()
+    assert votes.grad.tolist() == [[1., 2.], [1., 0.], [1., 1.], [0., 0.], [0., 0.]]
+
+
+def test_journal_publication_uses_held_then_operation_then_original():
+    from ChunkJournal import publication_values
+    held = torch.tensor([[11., 12.]])
+    journal = torch.tensor([[1., 4., 2., 3., 5., 6.]], requires_grad=True)
+    sources = torch.tensor([[[0, 0, 1, -1], [0, 1, 2, 0]],
+                            [[-1, -1, -1, -1], [0, 2, 2, -1]]])
+    base = torch.full((2, 2, 2), .5)
+    with accelerator_rules(), HostReads() as census:
+        values = publication_values(sources, held, journal, base)
+    census.assert_boundary()
+    assert values.tolist() == [[[2., 4.], [11., 12.]], [[.5, .5], [5., 6.]]]
+    values.sum().backward()
+    assert journal.grad.tolist() == [[0., 1., 1., 0., 1., 1.]]
+
+
+def test_overlap_reservation_covers_nested_and_repeated_forms():
+    from BasicPercepts import run_capacity
+    import itertools
+    forms = (b'aa', b'aaa', b'aba', b'ab', b'ba')
+    for width in range(8):
+        capacity = run_capacity(forms, width)
+        for units in itertools.product(b'ab', repeat=width):
+            raw = bytes(units)
+            count = sum(raw.startswith(form, i) for form in forms for i in range(width))
+            assert count <= capacity
+    assert run_capacity((b'ab',), 8) == 4
+    assert run_capacity((b'aa',), 8) == 7
+
+
+def test_large_field_factor_keeps_neutral_rows_and_tie_derivatives():
+    from BasicPercepts import field_factor, lesser
+    lanes = torch.rand(8, 256, 4, 2, requires_grad=True)
+    rows = torch.rand(65, 4, 2)
+    rows[0] = 0.
+    rows[1] = lanes[0, 0].detach()
+    rows.requires_grad_()
+    with accelerator_rules(), HostReads() as census:
+        actual = field_factor(lanes, rows)
+    census.assert_boundary()
+    total = rows.sum((-1, -2))[:, None, None]
+    shared = lesser(lanes[None], rows[:, None, None]).sum((-1, -2))
+    expected = torch.where(total > 0, shared / total.clamp_min(torch.finfo(rows.dtype).tiny), 1.)
+    assert torch.equal(actual, expected)
+    assert torch.equal(actual[0], torch.ones_like(actual[0]))
+    assert torch.equal(torch.autograd.grad(actual.sum(), rows)[0],
+                       torch.autograd.grad(expected.sum(), rows)[0])
+
+
+def test_new_thought_store_allocates_in_the_writers_device_scope():
+    from ThoughtStrata import construct
+    stores = construct(1, 2, 8, episodic_concepts=1)
+    like = torch.ones(8)
+    with accelerator_rules(), HostReads() as reads:
+        store = stores[0].ideas_of(0, device=like.device)
+        store.episodic_values[0].copy_(like[:1])
+        store.activity.index_copy_(0, like.new_zeros(1, dtype=torch.long), like[:1])
+    reads.assert_boundary()
+    assert stores[0][0] is store
+    assert store.slots.device == store.parts.refs.device == like.device
+
+
+def test_masked_silence_keeps_live_rows_and_stable_occurrence_names():
+    from Interpret import SilenceLayer
+    from Memory import LTM0
+    from Occurrence import operand_name
+    from architecture import WHERE_WIRES, WHEN_WIRES
+    width = WHERE_WIRES + WHEN_WIRES
+    reference, actual = (LTM0(width, capacity=5, episodic_concepts=2) for _ in range(2))
+    for store in (reference, actual):
+        store.append_idea(torch.ones(width), trust=.5)
+    depth = torch.tensor([-1, 1, 3, -1, -1, 0])
+    active = torch.tensor([True, True, True, False, True, True])
+    expected = [-1] * len(depth)
+    for lane in (0, 4):
+        row = SilenceLayer.write(reference, reference.slots[0])
+        expected[lane] = operand_name(reference.row_name(row))
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(len(depth), depth.device):
+            heads = SilenceLayer.write_masked(actual, SilenceLayer.silent(depth, active))
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert packet.reads == 1 and heads.tolist() == expected
+    assert len(reference) == len(actual) == 3
+    for name in (*reference.columns, 'names_issued'):
+        assert torch.equal(getattr(reference, name), getattr(actual, name)), name
+    before = actual.row_names.clone()
+    with pytest.raises(OverflowError, match='LTM0 construction capacity'):
+        with packet.brick(3, depth.device):
+            SilenceLayer.write_masked(actual, torch.ones(3, dtype=torch.bool))
+            assert packet.reads == 1
+    assert len(actual) == 3 and torch.equal(before, actual.row_names)

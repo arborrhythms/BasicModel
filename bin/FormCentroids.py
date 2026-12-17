@@ -338,7 +338,10 @@ def candidates(whole_space, bank, *, owner=None):
     if owner is not None:
         basic = owner.basic_percepts
         cand_rows = None
-        if torch.compiler.is_compiling() and hasattr(owner, '_form_percept_row_map'):
+        if not basic.words:
+            rows = torch.full_like(bank.rows, -1)
+            cand_rows = ()
+        elif torch.compiler.is_compiling() and hasattr(owner, '_form_percept_row_map'):
             row_map, cand_rows = owner._form_percept_row_map
             row_map = row_map.to(bank.rows.device)
             cap = max(int(row_map.shape[0]) - 1, 0)
@@ -362,7 +365,7 @@ def candidates(whole_space, bank, *, owner=None):
         bank.terminal_valid, properties.coefficients().detach(), basis.getW().detach())
 
 
-def stage(whole_space, *, basic=None, word_rows=None):
+def stage(whole_space, *, basic=None, word_rows=None, candidates=None):
     """Read the existing WholeSpace table once outside the compose loop."""
     counts = getattr(whole_space, '_staged_word_primitive_counts', None)
     basis = getattr(getattr(whole_space, 'subspace', None), 'what', None)
@@ -371,7 +374,7 @@ def stage(whole_space, *, basic=None, word_rows=None):
         return None
     counts = counts.sum(-2)
     if basic is not None:
-        weights, codes = basic.word_weights(counts, word_rows)
+        weights, codes = basic.word_weights(counts, word_rows, candidates=candidates)
         weights = torch.diag_embed(weights)
         prefix = torch.cat((weights.new_zeros(weights.shape[0], 1, weights.shape[-1]), weights.cumsum(1)), 1)
         return BasicSpanWholes(prefix, codes)

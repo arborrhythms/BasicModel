@@ -30,7 +30,9 @@ class SentenceField:
     def __init__(self, model, active, sentence_ids, sid):
         self.model = model
         self.scope = active & (sentence_ids == sid)
-        self.positions = self.scope.any(0).nonzero().flatten()
+        # Keep the admitted word axis through the walk. A masked column
+        # has no arrival turn, no support and no admission.
+        self.positions = torch.arange(active.shape[1], device=active.device)
         live = self.scope.index_select(1, self.positions)
         B, W = live.shape
         from PrependedSymbols import word_view

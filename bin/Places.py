@@ -86,7 +86,7 @@ def _publish_places(owner, plus, minus, promoted):
     return made
 
 
-def _meet_tensor(owner, basic, c, has, what):
+def _meet_tensor(owner, basic, c, has, what, *, visits=False):
     """Compiled fullgraph tensor update of pre-allocated place-cone buffers."""
     B, K, width = c.shape
     iw = int(basic.identity_width)
@@ -115,6 +115,18 @@ def _meet_tensor(owner, basic, c, has, what):
     obs = torch.cat((c, 1 - c, what.detach().float()), -1).reshape(N, -1)
     split = 2 * width + iw
     storage = basic._place_cone_bits.view(torch.float32)
+    if visits:
+        # The inverse can already read newly admitted rows. Keep the precise
+        # prefix at every visit, even when two observations round to one
+        # address. No content or feature vectors go into the report.
+        positions = torch.arange(N, device=c.device)
+        prior = torch.where(matches_prev, positions[None], -1).amax(1)
+        parent = torch.where(has_prev, prior, positions)
+        wires = obs[:, :2 * width]
+        initial = storage.index_select(0, safe_seat)[:, :2 * width]
+        wires = torch.where(has_existing[:, None], torch.minimum(wires, initial), wires)
+        prefixes = cone_prefixes(wires, parent, 2 * width, (N - 1).bit_length())
+
     cur_parts = storage[:, :split].clone()
     cur_wholes = storage[:, split:].clone()
     is_new_seat = valid_seat & ~has_existing
@@ -137,90 +149,58 @@ def _meet_tensor(owner, basic, c, has, what):
     write_src = slot_match.long().argmax(0)
     keys_buf.copy_(torch.where(has_write[:, None], qkeys.index_select(0, write_src), keys_buf))
     basic._place_cone_used.add_(novel.long().sum().clamp_max((M - used).clamp_min(0)))
+    if visits:
+        return prefixes, qkeys, torch.where(valid_seat, seat, -1)
     return []
 
 
 def meet(owner, bank, *, promoted=None):
     """Read the bank into the bounded table of place cones."""
     basic = getattr(owner, 'basic_percepts', None)
-    if basic is None or bank.registry is None or not bank.token.shape[1]:
+    if basic is None or bank.registry is None or not bank.token.numel():
         return []
     c, has, what = readings(bank)
     if torch.compiler.is_compiling():
         return _meet_tensor(owner, basic, c, has, what)
-    promoted = None if promoted is None else set(promoted)
-    made = sync_compiled_places(owner, promoted=promoted)
-    iw = bank.identity_width
-    c = c.detach().float()
-    width, readings_per_page = c.shape[-1], c.shape[1]
-    # Both host and compiled paths share the same quantized int64 key table.
-    qrows = _quantize_keys(c).tolist()
-    has_rows = has.tolist()
-    visits, positions, prior_rows, predecessors = [], [], [], []
-    last, depth = {}, {}
-    room = len(basic._place_cone_keys) - len(basic._place_cone_rows)
-    for b, (occ_row, qpage) in enumerate(zip(has_rows, qrows)):
-        for k, (occupied, wires) in enumerate(zip(occ_row, qpage)):
-            if not occupied:
-                continue
-            key = _host_key(wires)
-            at = len(visits)
-            if key in last:
-                before = last[key]
-            elif key in basic._place_cone_rows:
-                prior_rows.append(basic._place_cone_rows[key])
-                before = -len(prior_rows)
-            elif room > 0:
-                room -= 1
-                before = at
-            else:
-                # The original occurrence still carries its where wires.
-                continue
-            depth[key] = depth.get(key, 0) + int(before != at)
-            predecessors.append(before)
-            visits.append((b, key))
-            positions.append(b * readings_per_page + k)
-            last[key] = at
-    if not visits:
-        return made
+    from BreakPacket import current
+    packet = current()
+    made = [] if packet is not None else sync_compiled_places(owner, promoted=promoted)
+    prefixes, qkeys, seats = _meet_tensor(owner, basic, c, has, what, visits=True)
+    width = c.shape[-1]
+    plus, minus = prefixes.split(width, 1)
+    options = {} if promoted is None else dict(promoted=set(promoted))
 
-    registry = basic._place_cone_rows
-    for key in last:
-        if key not in registry:
-            registry[key] = len(registry)
-    storage = basic.place_cone_storage(len(registry))
-    if registry:
-        keys_t = basic._place_cone_keys
-        keys_ver = None if torch.compiler.is_compiling() or keys_t.is_inference() else getattr(keys_t, '_version', None)
-        keys_state = basic.__dict__.get('_place_cone_keys_state')
-        cur_base = (id(keys_t), keys_ver, c.device)
-        if keys_state is not None and keys_state[:3] == cur_base and keys_ver is not None:
-            prev_uploaded = keys_state[3]
-        else:
-            prev_uploaded = 0
-        total_reg = len(registry)
-        if total_reg > prev_uploaded:
-            new_items = list(registry.items())[prev_uploaded:]
-            row_ids = [seat for _k, seat in new_items]
-            key_rows = torch.tensor([[round(v * 1e6) for v in k] for k, _s in new_items],
-                                    dtype=torch.int64, device=c.device)
-            keys_t.index_copy_(0, key_rows.new_tensor(row_ids), key_rows)
-            basic._place_cone_used.fill_(total_reg)
-        new_ver = None if torch.compiler.is_compiling() or keys_t.is_inference() else getattr(keys_t, '_version', None)
-        basic.__dict__['_place_cone_keys_state'] = (id(keys_t), new_ver, c.device, total_reg)
-    observations = torch.cat((c, 1 - c, what.detach().float()), -1).flatten(0, 1)
-    seats = torch.tensor(positions, dtype=torch.long, device=c.device)
-    points = observations.index_select(0, seats)
-    if prior_rows:
-        points = torch.cat((points, storage.index_select(0, seats.new_tensor(prior_rows))), 0)
-    parents = seats.new_tensor([len(visits) - 1 - p if p < 0 else p for p in predecessors]
-                               + list(range(len(visits), len(points))))
-    points = cone_prefixes(points, parents, 2 * width + iw, max(depth.values()).bit_length())
-    storage.index_copy_(0, seats.new_tensor([registry[key] for key in last]),
-                        points.index_select(0, seats.new_tensor(list(last.values()))))
-    # Each occurrence sees only its own prefix, even on a repeated address.
-    plus, minus, _ = points[:len(visits)].split((width, width, basic.width), -1)
-    return made + _publish_places(owner, plus, minus, promoted)
+    # The cone address and the first-Pi definition have different rounding
+    # rules. Preserve the binary32 prefix for Python decimal key rounding.
+    # Only structural addresses travel at the break. The weight initializer
+    # reads the device prefix itself, never a reconstructed host vector.
+    import struct
+    keys = torch.cat((seats[:, None], qkeys, prefixes.contiguous().view(torch.int32).long()), 1)
+    stride = keys.shape[1]
+    bits = struct.Struct('=' + str(2 * width) + 'i')
+    values = struct.Struct('=' + str(2 * width) + 'f')
+
+    def publish(data):
+        registry = basic._place_cone_rows
+        for visit, offset in enumerate(range(0, len(data), stride)):
+            seat = data[offset]
+            if seat < 0:
+                continue
+            start = offset + 1
+            if seat == len(registry):
+                registry[_host_key(data[start:start + width])] = seat
+            point = values.unpack(bits.pack(*data[start + width:offset + stride]))
+            key = ('place', tuple(round(v, 6) for v in point[:width]),
+                   tuple(round(v, 6) for v in point[width:]), ())
+            row = admit(owner, plus[visit], minus[visit], key=key, **options)
+            if row is not None:
+                made.append(row)
+
+    if packet is None:
+        publish(keys.flatten().tolist())
+    else:
+        packet.report_place_keys(keys, publish)
+    return made
 
 
 def admit(owner, plus, minus, *, key=None, promoted=None):

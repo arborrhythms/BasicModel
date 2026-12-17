@@ -332,22 +332,18 @@ def field_factor(lanes, entries):
     entry`` over the wires' two lanes, ``[R, B, A]``, for ``lanes`` ``[B,
     A, wires, 2]`` and ``entries`` ``[R, wires, 2]`` (at zero or above). One
     where a row's entries sum to nothing."""
-    total = entries.sum((-1, -2))                                              # [R]
-    R = entries.shape[0]
-    # Small forward-only reads can keep every row on device. The gradient
-    # path below preserves the disconnected result when no row participates.
-    if torch.compiler.is_compiling() or R * lanes.numel() <= 1 << 20:
+    # Bound the temporary row x occurrence product independently of how
+    # many rows carry a place. The neutral row contributes no derivative.
+    tile = max(1, (1 << 20) // max(1, lanes.numel()))
+    def factor(rows):
+        total = rows.sum((-1, -2))
         present = total > 0
         denominator = torch.where(present, total, 1.)[:, None, None]
-        shared = lesser(lanes[None], entries[:, None, None]).sum((-1, -2))
+        shared = lesser(lanes[None], rows[:, None, None]).sum((-1, -2))
         return torch.where(present[:, None, None], shared / denominator, 1.).to(lanes)
-    out = lanes.new_ones(R, *lanes.shape[:2])
-    live = (total > 0).nonzero().flatten()
-    if len(live):
-        e = entries.index_select(0, live)
-        shared = lesser(lanes[None], e[:, None, None]).sum((-1, -2))          # [L, B, A]
-        out = out.index_copy(0, live, shared / total.index_select(0, live)[:, None, None])
-    return out
+    if entries.shape[0] <= tile:
+        return factor(entries)
+    return torch.cat([factor(rows) for rows in entries.split(tile)])
 
 
 def place_factor_by_axis(lanes, entries):
@@ -420,6 +416,32 @@ def least_of_greater(x, c, chunk=1 << 24):
     taken = x.reshape(-1)[base[None] + least]
     kept = c.gather(1, least.reshape(R, -1)).reshape(R, B, A)
     return torch.maximum(taken, kept)
+
+
+def run_capacity(patterns, width):
+    """Bound overlapping matches without reading the surface.
+
+    At a given start every matching pattern is a prefix of the longest
+    one. Also, if no suffix can start a pattern until offset d, consecutive
+    starts must be at least d apart. Both facts depend only on the inventory.
+    """
+    available = {p for p in patterns if 1 < len(p) <= width}
+    if not available:
+        return 0
+    shortest = min(map(len, available))
+    prefixes = {p[:end] for p in available for end in range(1, len(p) + 1)}
+    simultaneous = max(sum(p[:i] in available for i in range(shortest, len(p) + 1))
+                       for p in available)
+    gap = shortest
+    for p in available:
+        if gap == 1:
+            break
+        for offset in range(1, gap):
+            suffix = p[offset:]
+            if suffix in prefixes or any(suffix[:i] in available for i in range(shortest, len(suffix))):
+                gap = offset
+                break
+    return simultaneous * (1 + (width - shortest) // gap)
 
 
 def merge_occurrences(own, context):
@@ -2491,7 +2513,7 @@ class BasicPercepts(nn.Module):
                 result[n] = code.detach().to(result)
         return result.clamp(0., 1.)
 
-    def _run_extents(self, part_ids, part_spans, keys):
+    def _run_extents(self, part_ids, part_spans, keys, *, patterns=None):
         """Where each run of several parts among ``keys`` is found as an
         ordered, adjacent run of the part events: its span, for each
         stream."""
@@ -2506,6 +2528,8 @@ class BasicPercepts(nn.Module):
             count = part_ids.shape[1] - len(run) + 1
             if len(run) < 2 or count < 1 or (set(run) <= atoms and run not in ordered):
                 continue
+            if patterns is not None:
+                patterns.append(run)
             match = valid[:, :count].clone()
             for offset, pid in enumerate(run):
                 match &= valid[:, offset:offset + count] & (part_ids[:, offset:offset + count] == pid)
@@ -2547,7 +2571,7 @@ class BasicPercepts(nn.Module):
         known_forms = set(learned).union(words)
         known = torch.tensor([form in known_forms for form in forms], device=text.device, dtype=torch.bool)
         spelled, learned, keys = spelling_occurrences(surface, spellings, groups, rank, known, len(nominated))
-        return spelled, learned, keys, text.shape[1]
+        return spelled, learned, keys, text.shape[1], candidates
 
     def lookup(self, percepts, brackets, rows, **options):
         """The one lookup of a sentence (:class:`PerceptBank`): its
@@ -2585,11 +2609,13 @@ class BasicPercepts(nn.Module):
         device = (raw[:, 0] if raw.ndim == 3 else raw).device
         brackets = brackets.to(device)
         parts = part_spans.to(device)
-        runs = self._run_extents(part_ids.to(device), parts, keys)
+        patterns = []
+        runs = self._run_extents(part_ids.to(device), parts, keys, patterns=patterns)
+        candidates = ()
         text = raw[:, 0] if raw.ndim == 3 else raw
         identity = getattr(self.native, 'identity', None)
         if not raw.is_floating_point():
-            spelled, learned, known, width = self._spelling_geometry(
+            spelled, learned, known, width, candidates = self._spelling_geometry(
                 text, rows, identity, options.get('delivered'))
         else:
             spelled = learned = parts[:, :0]
@@ -2598,30 +2624,53 @@ class BasicPercepts(nn.Module):
         context = torch.cat((whole_spans.to(device), brackets, learned), 1)
         spans, _own, counts = merge_occurrences(own, context)
         stream_occurrences = 0
-        # The precise live width preserves attention's draw among equal
-        # nominations, including the RNG consumed when the table is over capacity
-        # (replay parity holds within a mode: compiled traces use full width).
-        if spans.numel():
-            if torch.compiler.is_compiling():
-                seats, limit = spans.shape[1], text.shape[1]
-            else:
-                ends = torch.where(spans[..., 0] < 0, text.shape[1], spans[..., 1])
-                plan = options.get('stream_plan')
-                if plan is not None and plan.max_packed > 1 and len(plan.starts) == len(spans):
-                    # Size the window with the existing opening transfer. Count
-                    # every bracket, including those later masked by attention.
-                    plan = plan.to(device)
-                    slots = torch.arange(brackets.shape[1], device=device)
-                    selected = (slots >= plan.starts[..., None]) & (slots < plan.ends[..., None])
-                    inside, around = extent_members(spans, brackets)
-                    hits = torch.bmm(selected.float(), (inside | around).float()) > 0
-                    seats, limit, stream_occurrences = torch.stack((
-                        counts.max(), ends.max(), hits.sum(-1).amax().clamp_min(1))).tolist()
-                    del inside, around, hits
-                else:
-                    seats, limit = torch.stack((counts.max(), ends.max())).tolist()
-        else:
+        # The row metadata from the delivery bounds the device table.
+        # Runs and spellings may cross a bracket. Reserve their separate
+        # nominations for every window. Learned and spelled occurrences
+        # are disjoint masks of the same list of length/position pairs.
+        from BreakPacket import current
+        bound = options.get('interval_capacity')
+        plan = options.get('stream_plan')
+        if not spans.numel():
             seats = limit = 0
+        elif torch.compiler.is_compiling() or current() is not None:
+            from Meaning import require_sentence_tensor
+            seats, limit = spans.shape[1], text.shape[1]
+            if options.get('element_input') and bound is not None:
+                extras = (run_capacity(patterns, part_ids.shape[1]) +
+                          run_capacity(candidates, width))
+                seats = min(seats, max(1, bound + extras))
+                if options.get('delivered') is not None:
+                    limit = min(limit, options['delivered'])
+                if plan is not None and plan.max_packed > 1 and getattr(plan, 'max_occurrences', 0):
+                    stream_occurrences = min(seats, plan.max_occurrences + extras)
+                require_sentence_tensor(spans[..., 1] <= limit, 'percept outside delivered bytes',
+                                        OverflowError, streams=True)
+            if options.get('shared_encoding'):
+                # A spelling can nominate a seat at every byte even if it
+                # never occurs. The shared encoder bounds actual occurrences
+                # across the whole lane. The opening look uses a window,
+                # but round selection still encodes the full lane.
+                from LookNetwork import PERCEPT_SEATS
+                width_per_seat = self.parallel_state_width if self.parallel_state else 1
+                capacity = PERCEPT_SEATS // width_per_seat
+                seats = min(seats, capacity)
+                stream_occurrences = min(stream_occurrences or seats, seats)
+            require_sentence_tensor(counts <= seats, 'percept interval capacity exceeded',
+                                    OverflowError, streams=True)
+        else:
+            # Compact inspection and standalone reads preserve exact extents.
+            ends = torch.where(spans[..., 0] < 0, text.shape[1], spans[..., 1])
+            sizes = [counts.max(), ends.max()]
+            if plan is not None and plan.max_packed > 1 and len(plan.starts) == len(spans):
+                plan = plan.to(device)
+                slots = torch.arange(brackets.shape[1], device=device)
+                selected = (slots >= plan.starts[..., None]) & (slots < plan.ends[..., None])
+                inside, around = extent_members(spans, brackets)
+                hits = torch.bmm(selected.float(), (inside | around).float()) > 0
+                sizes.append(hits.sum(-1).amax().clamp_min(1))
+            seats, limit, *window = torch.stack(sizes).tolist()
+            stream_occurrences = window[0] if window else 0
         spans = spans[:, :seats]
         real = spans[..., 1] > spans[..., 0]
         holds, containing = extent_members(spans, brackets)
@@ -3375,6 +3424,9 @@ class BasicPercepts(nn.Module):
         rows = word_rows[..., None]
         # The parts witness is the actual admitted basic occurrence at this
         # word; the property witness stays live through the native reader.
+        if candidates is not None and not candidates:
+            codes = self.lookup_rows(word_rows, valid=valid, candidates=candidates)
+            return codes.new_zeros(word_rows.shape), codes
         presence = self.property_presence(counts.unsqueeze(-2), rows).squeeze(-2).squeeze(-1)
         weights = presence * valid
         return weights, self.lookup_rows(word_rows, valid=valid, candidates=candidates)

@@ -77,3 +77,52 @@ def capture_limits(work, max_nodes, max_records):
         return max_nodes, max_records
     share = max(1, work.remaining // 3)
     return min(max_nodes, share), min(max_records, share)
+
+
+class AttentionWork:
+    """Device charges of one trial against its original per-stream meters.
+
+    Only the retained trial publishes. Iteration is a cold inspection of
+    the provisional charges and never modifies the source meters.
+    """
+    def __init__(self, meters, present, looks):
+        import torch
+        from Meaning import require_sentence_tensor
+        self.meters = meters
+        self.present = present
+        self.looks = torch.where(present, looks.detach().long(), 0)
+        self.reads = torch.zeros_like(self.looks)
+        self.available = self.looks.new_tensor([meter.remaining for meter in meters]) - self.looks
+        require_sentence_tensor((self.looks >= 0) & (self.available >= 0),
+                                'invalid attention work allowance', QueryWorkExhausted, streams=True)
+
+    def __len__(self):
+        return len(self.meters)
+
+    def __iter__(self):
+        import torch
+        from copy import copy
+        counts = torch.stack((self.looks, self.reads), 1).tolist()
+        for original, (looks, reads) in zip(self.meters, counts, strict=True):
+            view = copy(original)
+            view._counts = original._counts.copy()
+            view.require('look', looks)
+            view.require('space-read', reads)
+            yield view
+
+    def allowed(self):
+        return self.present & (self.available > self.reads)
+
+    def charge_read(self, active):
+        # Functional update keeps a speculative copy independent.
+        self.reads = self.reads + active.long()
+
+    def publish(self, packet):
+        from Meaning import require_sentence_tensor
+        require_sentence_tensor(self.reads <= self.available,
+                                'attention read exceeds allowance', QueryWorkExhausted, streams=True)
+        def charge(kind, counts):
+            for meter, count in zip(self.meters, counts, strict=True):
+                meter.require(kind, count)
+        packet.report_counts(self.looks, lambda counts: charge('look', counts))
+        packet.report_counts(self.reads, lambda counts: charge('space-read', counts))

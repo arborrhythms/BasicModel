@@ -1,10 +1,7 @@
 """One kept-close linking rule for reference, event and state occurrences."""
 from dataclasses import dataclass, replace
-from weakref import WeakKeyDictionary
 
 import torch
-
-_CAND_HOST_CACHE = WeakKeyDictionary()
 
 from ConceptualMatch import match
 from MemberRead import share_percept_reads
@@ -61,7 +58,21 @@ def candidate_eligible(owner, identity, record, *, kind, order, stream, allow_pr
          and owner._concept_source_order(entry.symbol) == order))
 
 
-def chunk_candidates(owner, kind, order, stream):
+def unpooled(ledger, domain, kinds, members):
+    """Whether a primary endpoint may be offered outside its collection."""
+    from Memory import STMChunks as chunks
+    occurrence = kinds == chunks.OCCURRENCE
+    eligible = occurrence | (kinds == chunks.RELATION)
+    base = ledger._codes.lookup(('ltm', domain, 0))
+    if base is None:
+        return eligible
+    codes = torch.where(occurrence, base, ledger._codes.lookup(('sym', 0))) + members
+    structural = (members >= 0) & (members < ledger._codes._LOW)
+    seats = ledger.resolve_seats(codes, members, torch.zeros_like(eligible), eligible)
+    return eligible & (~structural | (seats < 0))
+
+
+def chunk_candidates(owner, kind, order, stream, *, page=None):
     """Read unpooled retained members through the Ideas/LongTermMemory common reader."""
     from Memory import STMChunks as chunks
     stm = getattr(owner, 'stm', None)
@@ -85,29 +96,28 @@ def chunk_candidates(owner, kind, order, stream):
               if entry.refinement.get('member_kind', 'reference') == kind
               and entry.refinement.get('member_order') == order
               for address in entry.occurrences}
-    read_t = state[chunks.READ]
-    refs_t = state[chunks.REFS]
-    def _tkey(t):
-        base = t._base if t._base is not None else t
-        return (id(base), getattr(base, '_version', None), t.shape, t.storage_offset())
-    state_ver = (_tkey(read_t), _tkey(state[chunks.ROWS]), _tkey(state[chunks.RULE]),
-                 _tkey(state[chunks.CHILDREN]), _tkey(state[chunks.OPERATOR]), _tkey(state[chunks.BLOCK_ENDS]), _tkey(refs_t))
-    cand_cache = _CAND_HOST_CACHE.get(owner)
-    if cand_cache is None or cand_cache[0] != state_ver:
-        table = torch.stack((
-            (read_t > 0).to(torch.long),
-            chunks.orders(state),
-            refs_t[:, :, 0, 0].to(torch.long),
-            refs_t[:, :, 0, 1].to(torch.long),
-        ), -1).tolist()
-        _CAND_HOST_CACHE[owner] = (state_ver, table)
+    # Read only this stream. Resolve the entire address column against
+    # names, direct keys and event actors before decoding member payloads.
+    ledger = owner.mtm.reference_ledger
+    prefix = ('ltm', store.address_domain) if wanted == chunks.OCCURRENCE else ('sym',)
+    base = ledger._codes.lookup((*prefix, 0))
+    if page is None:
+        kinds, members = state[chunks.REFS][stream, :, 0].long().unbind(-1)
+        eligible = ((state[chunks.READ][stream] > 0) & (chunks.orders(state)[stream] == order)
+                    & (kinds == wanted) & unpooled(ledger, store.address_domain, kinds, members))
+        offers = torch.stack((eligible.long(), members), -1).tolist()
     else:
-        table = cand_cache[1]
-    for index, (is_read, slot_order, ref_kind, member) in enumerate(table[stream]):
-        if not is_read or slot_order != order or ref_kind != wanted:
+        # The trial's fixed-width page is immutable until commitment.
+        # Never reuse it for a post-admission or post-link read.
+        offers = ((free and seat[5] == order and seat[0] == wanted, seat[1])
+                  for seat, free in zip(page[0], page[2], strict=True))
+    for index, (keep, member) in enumerate(offers):
+        if not keep:
             continue
-        address = ('ltm', store.address_domain, member) if wanted == chunks.OCCURRENCE else ('sym', member)
-        if address in pooled or owner.mtm.token_of(address) is not None:
+        address = (*prefix, member)
+        if address in pooled:
+            continue
+        if (base is None or not 0 <= member < ledger._codes._LOW) and owner.mtm.token_of(address) is not None:
             continue
         result[address] = dict(value=owner.mtm.read_member(address, live=True),
             role=0, position=(index, 0), in_stm=True)
@@ -115,13 +125,13 @@ def chunk_candidates(owner, kind, order, stream):
 
 
 @share_percept_reads
-def menu(owner, occurrence, candidates, *, value, where, when, stream, projected=None):
+def menu(owner, occurrence, candidates, *, value, where, when, stream, projected=None, page=None):
     pool, resolver = owner.mtm, owner.components.reference_close
     site = occurrence if isinstance(occurrence, Occurrence) else Occurrence(occurrence)
     order = member_order(owner, site, stream=stream)
     coordinates = (lambda point: point.detach()) if site.kind == 'percept' else resolver.coordinates
     query = coordinates(value)
-    candidates = {**chunk_candidates(owner, site.kind, order, stream), **candidates}
+    candidates = {**chunk_candidates(owner, site.kind, order, stream, page=page), **candidates}
     # The pool and recent STM chunks are the same menu, with no preferred store.
     for key, entry in pool.entries.items():
         if entry.order is not None or not pool.in_window(entry, stream):
@@ -239,9 +249,10 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
         else:
             target = pool.append_path(None, selected, kind=site.kind, when=when,
                 where=where, stream=stream, order=order)
-        pool.record_link(target, selected, stream, kind=site.kind, order=order)
+        if site.kind == 'reference':
+            pool.reference_ledger._record_key(target, selected, stream, kind=site.kind, order=order)
     with torch.enable_grad():
-        covered_before = None if target is None else pool.value_of(target, live_candidate=True)
+        covered_before = None if target is None else pool.value_of(pool.entries[target], live_candidate=True)
     if target is not None:
         metadata = pool.entries[target].refinement
         if metadata.get('member_kind', site.kind) != site.kind or metadata.get('member_order', order) != order:
@@ -273,13 +284,15 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
         refinement = dict(entry.refinement)
         refinement['members'] = tuple(dict.fromkeys((*refinement.get('members', ()), (site.address, site.concept))))
         pool.entries[target] = replace(entry, refinement=refinement)
-    pool.record_link(target, site.address, stream, kind=site.kind, order=order)
+    # append_path already recorded the clock for other collection kinds.
+    if site.kind == 'reference':
+        pool.reference_ledger._record_key(target, site.address, stream, kind=site.kind, order=order)
     pool.record_reading(target, stream, (1., 0.))
     model = getattr(owner, '_model', None)
     errors = getattr(model, '_sentence_close_errors', None)
     if errors is not None:
         with torch.enable_grad():
-            actual = pool.value_of(target, live_candidate=True) if covered_before is None else covered_before
+            actual = pool.value_of(pool.entries[target], live_candidate=True) if covered_before is None else covered_before
             # Content coordinates exclude form and location without detaching.
             derived = getattr(owner.similarity_codebook, 'mereology', None)
             start = 0 if derived is None or site.kind == 'percept' else derived.percept_event_width
@@ -326,7 +339,7 @@ def state_eligible(clause):
         and not dict(clause.meaning.bindings).get('_question'))
 
 
-def preview(resolver, plan, clause, reading, *, stream, when, episode=None, retained=None):
+def preview(resolver, plan, clause, reading, *, stream, when, episode=None, retained=None, page=None):
     """The ordinary sentence departure includes every proposed link menu."""
     from ThoughtReferences import has_open_slots
     owner = resolver.components.owner
@@ -355,7 +368,8 @@ def preview(resolver, plan, clause, reading, *, stream, when, episode=None, reta
             proposed.append((('event', record['action']), record['result'], node.where,
                              closing.event_order(node, context=state, **witnesses)))
         pending.extend((*node.children, *node.companions))
-    if reading is not None and reading.word_ids is not None:
+    if (reading is not None and reading.word_ids is not None
+            and not getattr(reading, 'empty_lexicon', False)):
         for index, word in enumerate(reading.word_ids.tolist()):
             if word in owner.basic_percepts.words:
                 from torch.nn.functional import pad
@@ -369,16 +383,21 @@ def preview(resolver, plan, clause, reading, *, stream, when, episode=None, reta
     for key, value, where, order in proposed:
         if value is None: continue
         choices, features, logits = menu(owner, Occurrence((), kind=key[0], order=order), {},
-            value=value, where=where, when=when, stream=stream, projected=projected)
+            value=value, where=where, when=when, stream=stream, projected=projected, page=page)
         index, decision = resolver.choose(plan, choices, features, logits)
         decision['link'] = key
         selected = None if index is None else choices[index]
         plan['link_choices'][key] = selected
         coordinates = (lambda point: point) if key[0] == 'percept' else resolver.coordinates
         projected_key = (key[0], selected)
-        covered = (value if selected is None else projected[projected_key] if projected_key in projected else
-            owner.mtm.value_of(selected) if owner.mtm.token_of(selected) is not None else
-            owner.mtm.read_member(selected))
+        if selected is None:
+            covered = value
+        elif projected_key in projected:
+            covered = projected[projected_key]
+        else:
+            token = owner.mtm.token_of(selected)
+            covered = (owner.mtm.read_member(selected) if token is None else
+                       owner.mtm.value_of(owner.mtm.entries[token]))
         plan['link_coverage'].append((coordinates(value), coordinates(covered)))
         if selected is not None:
             # These collections read the maximum of their members. Later

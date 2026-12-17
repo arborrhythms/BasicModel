@@ -539,8 +539,11 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             introduction=introductions.get(node.get('identity_handle', 0)) is node,
             result_composition=None if action is None else composition(
                 node['children'][1] if getattr(node['rule'], 'relation_kind', None) == 'equal' else node),
-            result=None if action is None else frames[action,
-                1 if getattr(node['rule'], 'relation_kind', None) == 'equal' else 2].clone(),
+            # The operation just supplied the same fused point to its
+            # composition. Equality instead publishes the right operand.
+            result=(None if action is None else
+                    frames[action, 1].clone() if getattr(node['rule'], 'relation_kind', None) == 'equal'
+                    else node['composed_value'] if numerics is not None else frames[action, 2].clone()),
             applied=applied,
             before=None if source_action is None else frames[source_action, subject_slot].clone(), basis=basis,
             verb_meaning=None if source_action is None else frames[source_action, cue_slot].clone(),

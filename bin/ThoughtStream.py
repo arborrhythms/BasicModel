@@ -65,7 +65,8 @@ def query_pattern(goal, kind, left, right, values=None, excluded=()):
     roles = goal.roles.clone()
     if values is not None:
         roles[0] = values.to(roles)
-    mask = (left is not None, goal.role_mask_flags()[1], right is not None)
+    mask = goal.role_mask.clone()
+    mask[0], mask[2] = left is not None, right is not None
     data = bindings(goal)
     data['_query_relation'] = kind
     data['_query_exclude'] = tuple(excluded)
@@ -74,14 +75,21 @@ def query_pattern(goal, kind, left, right, values=None, excluded=()):
                     (('referent', 2),) if right is None else (), pair=(0., 0.), source_evidence=(0., 0.))
 
 
-def candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=()):
+def candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=(),
+               focused=False, chooser=None):
     """The thought operations that can be taken next: those of
     :func:`_candidates` whose operator runs (``LanguageSpace.runs``, the
     flags set by ``rulesAvailable`` and raised by ``make_available``)."""
     requests = _candidates(registry, root, active, current, records, descriptions,
-                           stm=stm, operands=operands)
+                           stm=stm, operands=operands, focused=focused)
     owner = getattr(registry, '_rule_owner', None)
     if owner is None:
+        return requests
+    # A closed field always has its stop column. Its resident chooser
+    # already masks unavailable operations against this exact rule table.
+    # An open field still needs the advancing operations for can_conclude.
+    if (focused and getattr(chooser, '_rule_owner', None) is owner
+            and not has_open_slots(current)):
         return requests
     names = list(dict.fromkeys(request.semantic_id for request in requests))
     if not names:
@@ -103,15 +111,23 @@ def candidates(registry, root, active, current, records, descriptions=(), *, stm
     return tuple(request for request in requests if request.semantic_id in running)
 
 
-def _candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=()):
+def _candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=(), focused=False):
     from Queries import GrammarRequest
     results = slots(records)
     meanings = tuple(result.evidence.get('meaning') for result in results)
     meanings = tuple(value for value in meanings if value is not None)
-    premises = ()
+    premises, matched = (), None
+    focused = (focused and current.role_refs[1] is None and not has_open_slots(current)
+               and all(m.role_refs[k] is None for m in (root, active, current, *meanings)
+                       for k in (0, 2)))
     if stm is not None and hasattr(stm, 'state'):
-        from ThoughtChunks import held
-        premises = held(stm, getattr(registry, '_thought_row', 0))
+        from ThoughtChunks import held, focused_points
+        row = getattr(registry, '_thought_row', 0)
+        points = focused_points(stm, row) if focused else None
+        if points is None:
+            premises = held(stm, row)
+        else:
+            premises, matched = points
         resident = dict(premises)
         meanings = tuple(resident[when] if when in resident else value
             for value in meanings
@@ -120,26 +136,19 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
     # Existing grammatical alternatives also bind to each result slot.
     # Every operator the registry offers is a candidate, an open root or not:
     # what holds one back is only what it reads.
+    emissions = ((*operands, *meanings, current)
+                 if 'act' in registry.executable_operation_ids else ())
     requests = list(registry.controller_candidates(root, active, current,
-        descriptions=descriptions, result_meanings=meanings))
-    if 'act' in registry.executable_operation_ids:
-        available = (*operands, *meanings, current)
-        from ThoughtReferences import resident_roles
-        occupied, holes = resident_roles(available)
-        count = occupied.sum(-1)
-        eligible = ((count == 1) | (count == 3)) & ~holes.any(-1)
-        for operand, offer in zip(available, eligible.tolist(), strict=True):
-            if offer:
-                requests.append(GrammarRequest(registry.operation_spec('act'),
-                    registry.form('act', operand)))
+        descriptions=descriptions, result_meanings=meanings, emissions=emissions,
+        focused=focused, premises=premises, matched=matched))
     if 'infer' in registry.executable_operation_ids:
-        for where, premise in premises:
+        for index, (where, premise) in enumerate(premises):
             from Intuition import held_terms
             terms = held_terms(premise)
             if not terms:
                 request = registry.form('infer', premise, open_roles=('argin2',))
                 requests.append(GrammarRequest(registry.operation_spec('infer'),
-                    request, ('argin2',)))
+                    request, ('argin2',), None if matched is None else matched[index]))
                 continue
             for term, pair in zip(terms, bindings(premise)['_intuition_firings'], strict=True):
                 request = registry.form('infer', premise, premise)
@@ -575,7 +584,16 @@ def write(model, meaning, *, row, _active=None, _bound=None):
                                 entry=for_meaning(store, meaning), order=idea_order)
 
 
-def commit(model, result, *, row):
+def same_operands(left, right):
+    """An unchanged result may retain the original operand tensors."""
+    if left is right or (left.roles is right.roles and left.role_mask is right.role_mask):
+        return True
+    if left.roles.shape != right.roles.shape:
+        return False
+    return bool((left.role_mask == right.role_mask).all() & (left.roles == right.roles).all())
+
+
+def commit(model, result, *, row, admitted=None):
     """Publish only the kept walk, after both complete trials were compared."""
     components = getattr(model._concept_owner(), 'components', None)
     derived = {}
@@ -599,6 +617,10 @@ def commit(model, result, *, row):
     store = getattr(getattr(model, 'symbolSpace', None), 'ltm_store', None)
     occurrence = bindings(result.meaning).get('_query_occurrence')
     prior = None if store is None or occurrence is None else store.location(occurrence)
+    # An unresolved working read never rewrites its source. There is no
+    # reason to materialize the prior meaning or compare its tensor content.
+    if prior is not None and (prior == admitted or has_open_slots(result.meaning)):
+        return prior
     if prior is not None:
         retained = store.meaning_of(prior)
         current = result.meaning
@@ -607,16 +629,11 @@ def commit(model, result, *, row):
                 and retained.sentence_kind == current.sentence_kind
                 and evidence_pair(retained) == evidence_pair(current)
                 and open_slots(retained) == open_slots(current)
-                and torch.equal(retained.role_mask, current.role_mask)
-                and torch.equal(retained.roles, current.roles)):
+                and same_operands(retained, current)):
             # Any selected operation can leave the source unchanged. Reuse
             # that entry by its content, including a chain whose predicate
             # is not executable; preserve its original entry time.
             return prior
-    if prior is not None and has_open_slots(result.meaning):
-        # An unresolved working read does not rewrite its source or create
-        # another copy of the same question.
-        return prior
     if prior is not None and components is not None and model.training:
         for kind, role in bindings(result.meaning).get('_bound_roles', ()):
             reference = result.meaning.role_refs[role]

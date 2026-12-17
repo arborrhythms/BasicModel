@@ -292,3 +292,14 @@ def test_incomplete_stream_keeps_a_scoring_journal_but_cannot_admit_a_reading():
     assert committed[0][0] is not None and committed[0][1] is None
     assert sum(admit for _, admit in recorded) == 1
     assert clock_reads == [7, 7, 7]
+
+    # In normal admission only the winning stream has a lexical request.
+    # Its already captured parse owns the sole action index and trial tree.
+    from Models import _admit_reading
+    recorded.clear()
+    selected = _admit_reading(host, scored[0][0])
+    assert _admit_reading(host, None) is None
+    assert selected.action_index is scored[0][0].action_index
+    assert torch.equal(selected.reference_ids, committed[0][0].reference_ids)
+    assert recorded == [([2], True)]
+    assert clock_reads == [7, 7, 7]

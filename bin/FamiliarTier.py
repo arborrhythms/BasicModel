@@ -14,7 +14,7 @@ def kept_close(method):
             return method(model, state, sid, active, *args, **kwargs)
         owner = model._concept_owner()
         streams = getattr(owner, '_mtm_active_streams', None)
-        owner._mtm_active_streams = set(active.nonzero().flatten().tolist())
+        owner._mtm_active_streams = active
         try:
             from ConceptTrust import defer_word_views
             with defer_word_views(owner):
@@ -647,7 +647,7 @@ def commit_read_words(owner, reading, *, batch, document, position, clause=None,
     A grammar's participant selection does not erase a word that was read.
     The observed lexical order supplies this occurrence's witness.
     """
-    if reading is None or reading.word_ids is None:
+    if reading is None or reading.word_ids is None or getattr(reading, 'empty_lexicon', False):
         return
     pool, store = owner.mtm, owner._closed_clause_store()
     retained, pending = {}, [clause]

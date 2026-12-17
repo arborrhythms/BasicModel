@@ -56,6 +56,21 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
 
 - GPU/MPS Inductor `bf16` fullgraph gates (`B=8`, `conflicts=0`, `0` OOM, `sent/s` tracking), Sleep/WikiOracle trust-set consolidation verification on MPS, and `Teacher`/`Assessment` end-to-end training runs on MPS.
 
+### For Gemini review (2026-12-16)
+
+**Gemini, please decide where the packed grammar should cross the host boundary
+in light of the upcoming Viterbi optimizations.** The opt-in work on
+`antigravity/viterbi-bellman-sigmapi` (`368678f18`) separates credit by
+sentence segment and follows resident parent and child links. Can the same
+device trace supply the selected roots, actions and operand addresses for
+loss and retention, with Python decoding only for inspection at the final
+break? If a typed consumer must run before backward, identify that dependency
+and decide whether it justifies a separate sentence-break transfer. That
+would change the current single-packet requirement. Keep gradient and
+overflow checks before the optimizer step in either design.
+
+See [Open issues](#open-issues) and the [CPU evidence](doc/Testing.md#item-2-device-work-and-sentence-break-2026-12-16).
+
 ### For Gemini review (2026-12-14)
 
 Training makes the compose loop stop after one operator
@@ -100,6 +115,8 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
+- **Item 2 packed parse and memory publication.** S=2 B=8 reached 2 / 1 / 0 before the masked silence change. `BasicModel._program_entries` downloads the chosen parse before loss and `_commit_sentence` still decodes silence when writes interleave with trees. [Gemini decision requested](#for-gemini-review-2026-12-16) on the Viterbi boundary. Keep this open until the full probe passes 0 / 1 / 0, with mixed-lane coverage for failed, silent, partial and completed streams.
+- **First-Pi inverse fixture.** `test_item17_sparse_ldu.py::test_the_first_pis_way_back_is_the_percept_each_row_keeps` reaches an empty brought inventory and fails at `~place_rows` on both `e1e8a881a1` and this branch. Investigate why the lesson supplies no witnesses.
 - **Sentence throughput experiment** (`d444ecbfb5`). Replace folded independent slots with physical row turnover and per-lane clocks before enabling multi-sentence training. Measure saved tensors, padding normalization, memory and whole-loop recompiles on dependent documents. [CPU measurements](doc/Testing.md#sentence-slots-and-registered-compose-stages-2026-12-14).
 - **Stage policy** (`d444ecbfb5`). The 121-case probe pushed on 60/60 greedy paths but spent all 720 rounds without a stroke. Recover voluntary act and stop and check the compiled full loop before enabling the switch.
 - **Ergodic zero initialization**. An unseeded run of `test_parameter_draw_escapes_zero_symmetry_and_learns_clean_target[False]` had zero initial Pi gradient with exploration enabled. The same check passed in the final suite.
@@ -200,10 +217,10 @@ Standing rules:
     - Growth: finish moving MTM pending rows/sweeps, vocabulary, chunk, concept, relation rows and layout growth to brick breaks (`Environment` owns the break packet; keep memory commit before the optimizer step masked by packet soundness).
     - **Experimental:** [MTM as the resident cache of LTM ideas](doc/Testing.md#mtm-as-the-resident-cache-of-ltm-ideas-experimental-2026-12-16) (`claude/mtm-cache-and-split-commit`) moves LTM idea reads and writes to the break. Explain one intermittent failure, then run the complete suite and MPS.
     - Tables: key lookup in `ReferenceLedger`, Python payload/timeline/reference-request/capacity/extension migration, and LTM pair reads still return to Python, and a full ledger table doubles in place instead of flagging the packet. The Space catalogs remain Python.
-    - Thought: finish integrating the masked resident-node chooser into focused rounds. The serial adapter still handles outstanding requests. Preserve witnesses, work and child returns, and never reopen a concluded field.
+    - Thought: focused selection masks stale operands and settles identical repeated existence reads. The serial adapter still decodes actions and publishes typed results. Preserve witnesses, work and child returns, and never reopen a concluded field.
     - [x] Mask automatic root publication and test shared-node gradients. Reject ambiguous resident timestamps, compact request archives at break and defer slab exhaustion to the packet. See [Item 2 measurements](doc/Testing.md#item-2-accelerator-boundary-follow-up-2026-12-16).
-    - [ ] Finish device selection and execution for the remaining thought operations. Remove the serial candidate, action and slot transfers and the variable-length reference preview. Percept staging and clause construction still read the host.
-    - **Exit gate open.** Pre-packet reads fell to 351 at S=1 B=8, 294 at S=2 B=4 and 85 at S=2 B=8. Run `test/probe_brick_host_boundary.py --model data/BasicModel_dev4096.xml --data math_chain --batch-size 8 --seed 1 --warmup-bricks 1 --measure-bricks 1`. Require zero reads before and after the single packet and unchanged reconstruction. Repeat at S=2 with B=4 and B=8.
+    - [ ] Finish device selection and execution for the remaining thought operations. Remove serial candidate, action and slot transfers. Keep the masked reference preview on device through typed page consumption. Percept staging and clause construction still read the host.
+    - **Exit gate open.** [Device work and sentence break](doc/Testing.md#item-2-device-work-and-sentence-break-2026-12-16) tracks the remaining parse, silence, reference and thought transfers and the effect of place publication on reconstruction. Run `test/probe_brick_host_boundary.py --model data/BasicModel_dev4096.xml --data math_chain --batch-size 8 --seed 1 --warmup-bricks 1 --measure-bricks 1`. Require zero reads before and after the single packet and unchanged reconstruction. Repeat at S=2 with B=4 and B=8.
 - **Word index retirement complete (2026-12-14).** [WordIdentity](bin/WordIdentity.py) derives name and seat indices from definitions. The legacy checkpoint reader discards pending reservations.
 - **0.5. Test & Corpus Harness, and Curriculum:** Frozen math/staged corpora, byte-exact checkpoint resume (`test/test_corpus_checkpoint.py`), bounded test memory/worker compliance, and joint exit with Item 1.
   - [ ] **Synthetic multimodal math corpus & `Teacher()`/`Assessment()` (`0.70 → 2.00`):** Build staged curriculum from single words / intensities / pixels to sentences with delimiters ([brief](doc/plans/2026-11-28-item1-1-math-corpus.md), [age-chart.json](data/lessons/age-chart.json)); close voluntary `act()` echo (`age 1.00`), reciprocal naming (`age 1.50`), and parthood discovery ([Teacher.py](bin/Teacher.py), [Assessment.py](bin/Assessment.py), [SyntheticMath.py](bin/SyntheticMath.py)). See the [CPU consolidation and luminosity checks](doc/plans/2026-12-13-item1-residual-closure.md).

@@ -31,11 +31,22 @@ def matches(store, forest, *, start=None, stop=None):
         if not len(field.ids) or field.missing:
             return ConceptSet(indices,values.new_zeros(len(indices),2),field.missing)
         ids = field.ids
-        orders = ids.new_tensor([0 if owner is None else -1 if cid < 0
-            or owner._concept_row_of(cid) is None
-            else owner._row_order(owner._concept_row_of(cid)) for cid in ids.tolist()])
-        positive,present = product(concepts,values,ids,field.values,orders)
-        negative,_ = product(concepts,-values,ids,field.values,orders)
+        if owner is None:
+            orders = torch.where(ids >= 0, 0, -1)
+            count = 1
+        elif not hasattr(owner._concept_allocator, 'layer'):
+            # External stores can supply orders without physical seat blocks.
+            orders = ids.new_tensor([owner._concept_allocator.order_of(cid) if cid >= 0 else -1
+                                     for cid in ids.tolist()])
+            count = len(owner._order_caps())
+        else:
+            seats = owner._concept_allocator.layer(0).concept_rows(ids)
+            caps = owner._order_caps()
+            ends = seats.new_tensor(caps).cumsum(0)[:-1]
+            orders = torch.where(seats >= 0, torch.bucketize(seats, ends, right=True), -1)
+            count = len(caps)
+        positive,present = product(concepts,values,ids,field.values,orders,order_count=count)
+        negative,_ = product(concepts,-values,ids,field.values,orders,order_count=count)
         poles = reduce(torch.stack((positive,negative),-1),operation='intersection',dim=1,mask=present)
         return ConceptSet(indices,poles)
     def visit(node):
@@ -85,15 +96,48 @@ def forest(owner, meaning, *, work=None):
     return generated.extension[0]
 
 
+def signed_occurrences(trust, scores):
+    """Apply signed occurrence trust once to both independent match lanes."""
+    oriented = torch.where(trust[..., None] < 0, scores.flip(-1), scores)
+    lanes = oriented * trust.abs()[..., None]
+    return lanes, lanes * oriented.eq(1)
+
+
+def occurrence_winners(trust, matches, limits, remaining):
+    """Select bounded witnesses for [B, occurrences, poles] on the device.
+
+    Buy each distinct winner once in exact-for, exact-against, for, against
+    order. Its other lanes remain available even after the budget runs out.
+    Cutoff codes are 0 complete, 1 record limit and 2 work exhausted.
+    """
+    lanes, exact = signed_occurrences(trust, matches)
+    scores = torch.cat((exact, lanes), -1)
+    # An empty window still has a silent row. No witness can name it.
+    if not scores.size(1):
+        scores = scores.new_zeros(scores.size(0), 1, 4)
+    best = scores.argmax(1)
+    offers = scores.gather(1, best[..., None].expand(-1, -1, 4))
+    order = torch.arange(4, device=scores.device)
+    valid = offers.diagonal(dim1=1, dim2=2) > 0
+    duplicate = ((best[:, :, None] == best[:, None, :]) & valid[:, None, :]
+                 & (order[:, None] > order[None])).any(-1)
+    distinct = valid & ~duplicate
+    room = torch.minimum(limits, remaining)
+    admitted = distinct & (distinct.long().cumsum(1) <= room[:, None])
+    rows = torch.where(admitted, best, -1)
+    values = torch.where(admitted[..., None], offers, 0.).amax(1)
+    wins = admitted[..., None] & (offers == values[:, None, :]) & (values[:, None, :] > 0)
+    missing = scores.size(1)
+    winner = torch.where(wins, best[..., None], missing).amin(1)
+    cutoff = torch.where(distinct.sum(1) > room, torch.where(limits <= remaining, 1, 2), 0)
+    return rows, torch.where(winner == missing, -1, winner), values, cutoff
+
+
 def existence(store, results):
     """Brightest witnessed row, plus the exact-content part usable as proof."""
-    indices, scores = results.ids, results.values
-    trust = store.trust[indices]
-    lanes = torch.where(trust[:,None] < 0,scores.flip(-1),scores) * trust.abs()[:,None]
-    exact = torch.where(scores == 1, torch.ones_like(scores),0.)
-    exact = torch.where(trust[:,None] < 0,exact.flip(-1),exact) * trust.abs()[:,None]
-    zero = scores.new_zeros(2)
-    return (lanes.amax(0),exact.amax(0)) if len(indices) else (zero,zero)
+    lanes, exact = signed_occurrences(store.trust[results.ids], results.values)
+    zero = results.values.new_zeros(2)
+    return (lanes.amax(0), exact.amax(0)) if len(results.ids) else (zero, zero)
 
 
 def orient_relation(meaning, result):

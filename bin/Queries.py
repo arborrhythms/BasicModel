@@ -4,7 +4,7 @@ Relation identities link grammatical compose/inverse faces and thought interface
 These immutable definitions do not create a second VP embedding or a tool-only
 semantic store. Native references are addresses; numerical payloads stay in CS.
 """
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from types import MappingProxyType
 from typing import Callable
 import re
@@ -314,6 +314,8 @@ class GrammarRequest:
     operation: object
     request: ConceptualMeaning
     open_roles: tuple = ()
+    # A transient legality mask for focused selection, never part of Meaning.
+    enabled: torch.Tensor | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         semantic_id = getattr(self.operation, 'semantic_id', None)
@@ -918,7 +920,7 @@ class ThoughtLTMCapability:
 
     def __init__(self, *, store, equal, tau_id,
                  memory=None, discourse=None, row=0, reference_close=None,
-                 reference_decisions=None, expected=()):
+                 reference_decisions=None, expected=(), expected_scores=None):
         if not callable(store) or not callable(equal):
             raise TypeError('thought LTM capability requires bounded reader callables')
         object.__setattr__(self, '_ThoughtLTMCapability__store', store)
@@ -927,7 +929,8 @@ class ThoughtLTMCapability:
         object.__setattr__(self, '_ThoughtLTMCapability__memory', memory)
         object.__setattr__(self, '_ThoughtLTMCapability__discourse', discourse)
         object.__setattr__(self, '_ThoughtLTMCapability__row', int(row))
-        object.__setattr__(self, '_ThoughtLTMCapability__expected', tuple(expected))
+        object.__setattr__(self, '_ThoughtLTMCapability__expected',
+                           tuple(expected) if expected_scores is None else expected_scores)
         object.__setattr__(self, '_ThoughtLTMCapability__reference_close', reference_close)
         object.__setattr__(self, '_ThoughtLTMCapability__reference_decisions', reference_decisions)
 
@@ -944,7 +947,13 @@ class ThoughtLTMCapability:
         from Memory import SYMBOL
         rows = []
         index_limit = min(max_records, work.remaining // 4)
-        for row in object.__getattribute__(self, '_ThoughtLTMCapability__expected')[:index_limit]:
+        expected = object.__getattribute__(self, '_ThoughtLTMCapability__expected')
+        if not index_limit:
+            return ()
+        # A typed implication proof alone needs the bounded host addresses.
+        ranked = (expected.argsort(descending=True, stable=True)[:index_limit].tolist()
+                  if torch.is_tensor(expected) else expected[:index_limit])
+        for row in ranked:
             if not work.consume('index'):
                 break
             cid = owner.concept_id_at_row(row)
@@ -1061,44 +1070,34 @@ class ThoughtLTMCapability:
         if stamp is not None and cached is not None and cached[0] == stamp:
             has_content = cached[1]
         else:
-            has_content = start < len(store) and bool(values[start:len(store)].any())
+            has_content = (start < len(store) and not getattr(store, 'empty_episodes', lambda: False)()
+                           and bool(values[start:len(store)].any()))
             if stamp is not None:
                 store.__dict__['_query_content'] = stamp, has_content
         results = matches(store,forest(owner,description,work=work) if has_content else ())
-        trust = store.trust[results.ids]
-        degrees = torch.where(trust[:,None] < 0,results.values.flip(-1),results.values)*trust.abs()[:,None]
-        exact_degrees = degrees * torch.where(trust[:,None] < 0,
-            results.values.flip(-1),results.values).eq(1)
-        # Only the four lane winners can be acquired. Transfer their full
-        # evidence together so a budget cutoff can still use the other lanes
-        # of an admitted witness. matches returns consecutive window rows.
-        addressed = {}
-        incomplete = []
-        if len(degrees) and has_content:
-            scores = torch.cat((exact_degrees, degrees), 1)
-            if scores.element_size() < 4:
-                scores = scores.float()
-            best = scores.argmax(0)
-            packet = torch.cat((best[:, None].to(scores), scores.index_select(0, best)), 1)
-            for lane, (offset, *values) in enumerate(packet.tolist()):
-                row = start + int(offset)
-                if values[lane] <= 0 or row in addressed:
-                    continue
-                if len(addressed) >= max_records:
-                    incomplete.append('record_limit')
-                elif not work.consume('record'):
-                    incomplete.append('work_budget')
-                else:
-                    addressed[row] = values
-                    from MemoryActivity import accessed
-                    accessed(store, row)
-
-        # Match tensor argmax's first-row tie break, independent of admission order.
-        ordered = sorted(addressed)
+        addressed, incomplete = [], []
+        values, winners = [0.] * 4, [-1] * 4
+        if len(results.ids) and has_content:
+            from ExtendedRecall import occurrence_winners
+            from MemoryActivity import accessed
+            rows, best, degrees, cutoff = occurrence_winners(
+                store.trust[results.ids][None], results.values[None],
+                results.ids.new_tensor([max_records]), results.ids.new_tensor([work.remaining]))
+            # Only the typed proof adapter needs occurrence objects. Keep
+            # offsets relative to the bounded window and retain fp64 inputs.
+            facts = torch.cat((rows[0], best[0], cutoff, degrees[0].to(
+                torch.float64 if degrees.dtype == torch.float64 else torch.float32))).tolist()
+            addressed = [start + int(offset) for offset in facts[:4] if offset >= 0]
+            winners = [int(offset) for offset in facts[4:8]]
+            values = facts[9:]
+            if facts[8]:
+                incomplete.append('record_limit' if facts[8] == 1 else 'work_budget')
+            work.require('record', len(addressed))
+            for row in addressed:
+                accessed(store, row)
         def admitted(lane):
-            row = max(ordered, key=lambda r: addressed[r][lane], default=None)
-            value = addressed[row][lane] if row is not None else 0.
-            return value, (store.occurrence_of(row),) if value > 0 else ()
+            offset = winners[lane]
+            return values[lane], (store.occurrence_of(start + offset),) if offset >= 0 else ()
         exact, exact_witnesses = zip(admitted(0), admitted(1))
         luminous, existence_witnesses = zip(admitted(2), admitted(3))
         proof = pervasion(owner,description,work=work,max_records=max_records)
@@ -2699,7 +2698,8 @@ class GrammaticalThoughtRegistry:
         return with_slots(result, tuple(('referent', self._slot_for_operand(role))
                                        for role in open_roles))
 
-    def controller_candidates(self, root, active, candidate, *, descriptions=(), result_meanings=()):
+    def controller_candidates(self, root, active, candidate, *, descriptions=(),
+                              result_meanings=(), emissions=(), focused=False, premises=(), matched=None):
         """Return catalog-derived executable requests without touching readers.
 
         The completed parse provides values and typed provenance, not a menu
@@ -2711,14 +2711,66 @@ class GrammaticalThoughtRegistry:
         preserves the selected source's mode, polarity, bindings and scope
         while replacing only its grammar-owned VP and bound role assignment.
         """
-        sources = (*reversed(result_meanings), candidate, active, root)
+        # Several records can name the same live STM node. Bind from that
+        # node once, in newest-first order. Distinct occurrences with equal
+        # payloads must still pass the provenance and value comparison below.
+        residents = tuple(dict.fromkeys(reversed(result_meanings)))
+        sources = (*residents, candidate, active, root)
         if not all(isinstance(item, ConceptualMeaning) for item in sources):
             raise TypeError('thought candidates require complete root/active/current meanings')
         # The serial adapter inspects each resident operand once, irrespective
         # of the number of operation signatures that can consume it.
         from ThoughtReferences import resident_roles
-        occupied, holes = resident_roles(sources)
-        *occupancy, candidate_mask = torch.cat((occupied & ~holes, occupied[-3:-2])).tolist()
+        occupied, holes = resident_roles((*sources, *emissions))
+        n = len(sources)
+        if matched is not None:
+            # A result record refers to the current view by identity. A
+            # stale view cannot fill a role or enter the emission menu.
+            views = tuple(view for _, view in premises)
+            index = matched.new_tensor([views.index(m) if m in views else len(views)
+                                        for m in (*sources, *emissions)], dtype=torch.long)
+            available = torch.cat((matched, matched.new_ones(1))).index_select(0, index)
+            occupied = occupied & available[:, None]
+        live = occupied[:n] & ~holes[:n]
+        count = occupied[n:].sum(-1)
+        emit = ((count == 1) | (count == 3)) & ~holes[n:].any(-1)
+        # An unnamed operand has no Python provenance to transfer. Pick the
+        # first usable source per role in parallel, independently of its value.
+        # Native address selection still requires the typed adapter below.
+        dense = (focused and candidate.role_refs[1] is None
+                 and all(m.role_refs[k] is None for m in sources for k in (0, 2)))
+        if dense:
+            first = live.long().argmax(0)
+            points = torch.stack([m.roles for m in sources])
+            selected = points.gather(0, first[None, :, None].expand(1, -1, points.size(-1)))[0]
+            supplied = live.any(0)
+            candidate_mask = None
+        else:
+            packed = torch.cat((live, occupied[n-3:n-2], emit[:, None].expand(-1, 3))).tolist()
+            occupancy, candidate_mask = packed[:n], packed[n]
+            emit = [row[0] for row in packed[n+1:]]
+
+        def bind(source, operation, descriptor, opened, index=None):
+            values, enabled = {}, None
+            for role, kind in zip(operation.operand_roles, descriptor.kinds_for(opened)):
+                if role in opened:
+                    continue
+                if dense:
+                    if kind not in ('concept', 'meaning'):
+                        return None, None
+                    slot = self._slot_for_operand(role)
+                    ok = supplied[slot] if index is None else live[index, slot]
+                    enabled = ok if enabled is None else enabled & ok
+                    values[role] = (selected[slot] if index is None else source.roles[slot], None)
+                else:
+                    bound = (self._candidate_operand(sources, role, kind, occupancy=occupancy)
+                             if index is None else self._candidate_operand(
+                                 (source,), role, kind, occupancy=(occupancy[index],)))
+                    if bound is None:
+                        return None, None
+                    values[role] = bound
+            return values, enabled
+
         requests = []
         seen_forms = {}
         try:
@@ -2752,19 +2804,13 @@ class GrammaticalThoughtRegistry:
                 requests.append(entry)
                 seen.add(key)
                 return
-            bindings = {}
-            for role, kind in zip(operation.operand_roles,
-                                  descriptor.kinds_for(open_roles)):
-                if role in open_roles:
-                    continue
-                bound = self._candidate_operand(sources, role, kind, occupancy=occupancy)
-                if bound is None:
-                    return
-                bindings[role] = bound
+            bindings, enabled = bind(candidate, operation, descriptor, open_roles)
+            if bindings is None:
+                return
             request = self._form_candidate(
                 operation, descriptor, bindings, source=candidate,
                 open_roles=open_roles)
-            entry = GrammarRequest(operation, request, tuple(open_roles))
+            entry = GrammarRequest(operation, request, tuple(open_roles), enabled)
             seen_forms.setdefault((operation.semantic_id, request.role_refs), []).append(
                 (request.bindings, request.roles, len(requests)))
             requests.append(entry)
@@ -2787,41 +2833,49 @@ class GrammaticalThoughtRegistry:
         # Stage all candidates first and batch any role-tensor deduplication
         # checks across collisions in a single tensor comparison.
         staged = []
-        pairs_a, pairs_b = [], []
-        for i, source in enumerate(reversed(result_meanings)):
+        pairs_a, pairs_b, prior = [], [], []
+        for i, source in enumerate(residents):
             for semantic_id in self.executable_operation_ids:
                 operation = self._operations_by_id[semantic_id]
                 descriptor = self.descriptors[semantic_id]
                 if descriptor.continues or semantic_id in ('bind', 'infer', 'act'):
                     continue
-                bound = {role: self._candidate_operand((source,), role, kind, occupancy=(occupancy[i],))
-                         for role, kind in zip(operation.operand_roles, descriptor.kinds_for(()))}
-                if any(value is None for value in bound.values()):
+                bound, enabled = bind(source, operation, descriptor, (), i)
+                if bound is None:
                     continue
                 request = self._form_candidate(operation, descriptor, bound, source=source)
                 bucket_key = (semantic_id, request.role_refs)
                 bucket = seen_forms.setdefault(bucket_key, [])
-                same = [prev_roles for prev_bindings, prev_roles, _ in bucket if prev_bindings == request.bindings]
-                if any(prev_roles is request.roles for prev_roles in same):
+                same = [(roles, index) for previous, roles, index in bucket if previous == request.bindings]
+                if any(roles is request.roles for roles, _ in same):
                     continue
                 pair_slice = None
                 if same:
                     start = len(pairs_a)
-                    for prev_roles in same:
+                    for prev_roles, index in same:
+                        prior.append(index)
                         pairs_a.append(request.roles)
                         pairs_b.append(prev_roles)
                     pair_slice = (start, len(pairs_a))
-                bucket.append((request.bindings, request.roles, -1))
-                staged.append((operation, request, pair_slice))
+                bucket.append((request.bindings, request.roles, len(requests) + len(staged)))
+                staged.append((operation, request, pair_slice, enabled))
         if pairs_a:
-            eq = (torch.stack(pairs_a) == torch.stack(pairs_b)).flatten(1).all(1).tolist()
-            for operation, request, pair_slice in staged:
-                if pair_slice is not None and any(eq[pair_slice[0]:pair_slice[1]]):
+            eq = (torch.stack(pairs_a) == torch.stack(pairs_b)).flatten(1).all(1)
+            if dense:
+                # An unavailable earlier proposal cannot suppress a live one.
+                masks = [item.enabled for item in requests] + [item[-1] for item in staged]
+                yes = eq.new_ones(())
+                eq = eq & torch.stack([yes if masks[i] is None else masks[i] for i in prior])
+            else:
+                eq = eq.tolist()
+        for operation, request, pair_slice, enabled in staged:
+            if pair_slice is not None:
+                subset = eq[slice(*pair_slice)]
+                if dense:
+                    enabled = enabled & ~subset.any()
+                elif any(subset):
                     continue
-                requests.append(GrammarRequest(operation, request, ()))
-        else:
-            for operation, request, _ in staged:
-                requests.append(GrammarRequest(operation, request, ()))
+            requests.append(GrammarRequest(operation, request, (), enabled))
         # The active question already has an ordinary history occurrence.
         # Present it as a description operand so the policy can choose
         # what(Q) even when the input itself was a plain part/equal request.
@@ -2881,6 +2935,12 @@ class GrammaticalThoughtRegistry:
                 # polarity contract before the request enters the softmax.
                 continue
             legal.append(request)
+        if emissions:
+            operation = self.operation_spec('act')
+            for operand, offer in zip(emissions, emit, strict=True):
+                if dense or offer:
+                    legal.append(GrammarRequest(operation, self.form('act', operand),
+                                                enabled=offer if dense else None))
         return self.field_candidates(legal)
 
     def field_candidates(self, requests):

@@ -95,3 +95,19 @@ def test_incidental_suffix_does_not_pay_for_fragmenting_two_words(tmp_path):
     # Each pair of x atoms adds three addresses. In a fourteen-byte
     # window six addresses cost 24 bits and the shared tail saves 16.
     assert owner.atom_level[ord('x')] <= before[ord('x')]
+
+
+def test_admitted_cuts_are_charged_once_without_reading_the_walk(tmp_path):
+    from HostReads import HostReads, accelerator_rules
+    owner, idx, *_ = fixture(tmp_path, 'normal')
+    owner.boundary_learning_rate = 1.
+    owner.observe_boundaries(idx)
+    expected = owner.__dict__.pop('_boundary_evidence')
+    distinct = owner.__dict__.pop('_boundary_distinct')
+    observation = owner.boundary_observation(idx[:, None])
+    assert '_boundary_evidence' not in vars(owner)
+    with accelerator_rules(), HostReads() as census:
+        owner._apply_boundary_observation(observation)
+    census.assert_boundary()
+    assert owner._boundary_evidence == expected
+    assert owner._boundary_distinct == distinct

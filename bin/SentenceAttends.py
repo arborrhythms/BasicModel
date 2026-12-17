@@ -223,7 +223,7 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
                 and getattr(bank, 'table', None) is not None and bank.table.shape[1] > 0):
             from BasicPercepts import stamp_bank_state
             bank = stamp_bank_state(bank, state, basic=basic)
-        reading = read_look(owner, activity, bank, opening=opening)
+        reading = read_look(owner, activity, bank, opening=opening, field_caps=field_caps)
         if return_state:
             attended = _lit_state(state, activity) if open_state else own.new_zeros((len(own), 2))
             return reading[0], activity, lit_rows(reading[1]), reading, attended
@@ -596,7 +596,25 @@ class LookInputs(NamedTuple):
                              opening_before=kept(before.opening_before, self.opening_before))
 
 
-def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, remaining):
+def repeated_existence(actions, previous):
+    """Compare consecutive reads of the same signed, addressed operand.
+
+    Only immediate repeats qualify. An intervening operation may have changed
+    the tree, its bindings, or the accessible occurrence window.
+    """
+    def repeats(action):
+        if action is not None and action.semantic_id == 'exist':
+            value = action.request
+            if (value.role_refs == previous.role_refs and value.polarity == previous.polarity
+                    and value.scope == previous.scope and not value.constituents
+                    and not previous.constituents):
+                return (value.role_mask == previous.role_mask).all() & (value.roles == previous.roles).all()
+        return previous.role_mask.new_zeros(())
+    return torch.stack([repeats(action) for action in actions])[None]
+
+
+def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, remaining,
+                 repeats=None, cutoff_only=False):
     """Score a rectangular proposal table using the compose chooser.
 
     Children [B, candidates, arity] are resident STM slots, with -1 for
@@ -610,13 +628,23 @@ def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, re
     held = resident.gather(1, slots).reshape_as(children)
     available = ((valid & held.bool()) | children.eq(-1)).all(-1)
     mask = legal & available & remaining.gt(0)[:, None]
-    logits = chooser.thought_menu(state, requests, rows, stops, mask)
+    # A field with unresolved operands can settle an unchangeable read,
+    # but cannot voluntarily stop while another operation could advance it.
+    scoreable = mask & ~stops[None] if cutoff_only else mask
+    logits = chooser.thought_menu(state, requests, rows, stops, scoreable)
     chosen, probability, live = chooser.select_logits(logits, structural=None)
+    if repeats is not None:
+        # Test the actual winner. Removing every repeated candidate before
+        # the choice could send the field into an unrelated side effect.
+        finish = mask & stops[None]
+        settle = live & repeats.gather(1, chosen.clamp_min(0)[:, None])[:, 0] & finish.any(1)
+        chosen = torch.where(settle, finish.long().argmax(1), chosen)
+        probability = torch.where(settle[:, None], finish.to(probability), probability)
     return torch.where(live, chosen, -1), probability, live
 
 
 def choose_resident(chooser, reads, stamps, state, proposals, rows, stops,
-                    columns, enabled, remaining, at, whens, occupied):
+                    columns, enabled, remaining, at, whens, occupied, offered=None, repeats=None, cutoff_only=False):
     """Focused selection over [stream, operation, role] operand addresses.
 
     A repeated stamp is ambiguous even if the two seats have the same
@@ -636,19 +664,28 @@ def choose_resident(chooser, reads, stamps, state, proposals, rows, stops,
         children.scatter_(1, torch.where(at >= 0, at, width), seats)
     children = children[:, :width].reshape_as(occupied)
     valid = (children.eq(-1) | occupied).all(-1)
+    if offered is not None:
+        valid = valid & offered
     return choose_nodes(chooser, reads, state, proposals, rows, stops, children,
-                        valid & legal[None], remaining)
+                        valid & legal[None], remaining, repeats, cutoff_only)
 
 
-def select_requests(chooser, stm, row, active, requests, operators, tree, remaining):
+def choose_thought(chooser, stm, row, active, actions, tree, remaining, previous=None, cutoff_only=False):
     """Translate explicit grammatical requests into the resident-node menu.
 
     A chunk reference names an exact .when, not just a matching payload.
     Only an omitted operand gets -1. A missing or stale child is illegal.
     """
     from Memory import STMChunks
+    requests = tuple(None if a is None else a.request for a in actions)
+    operators = tuple(None if a is None else a.semantic_id for a in actions)
     state, proposals, rows, stops, columns = chooser.thought_inputs(
         active, requests, operators=operators, tree=tree)
+    offered = None
+    if any(a is not None and a.enabled is not None for a in actions):
+        yes = stops.new_ones(())
+        offered = torch.stack([yes if a is None or a.enabled is None else a.enabled
+                               for a in actions])[None]
     language = getattr(chooser, '_rule_owner', None)
     if language is None:
         enabled = stops.new_ones(1)
@@ -658,7 +695,8 @@ def select_requests(chooser, stm, row, active, requests, operators, tree, remain
     if stm is None:
         # Direct grammar inspection can have no constructed tree.
         legal = stops | ((columns >= 0) & enabled.index_select(0, columns.clamp_min(0)))
-        logits = chooser.thought_menu(state, proposals, rows, stops, legal[None])
+        logits = chooser.thought_menu(state, proposals, rows, stops,
+                                      legal[None] if offered is None else legal[None] & offered)
         return chooser.select_logits(logits, structural=None)
     reads = stm[STMChunks.READ][row:row+1]
     stamps = stm[STMChunks.WHEN][row:row+1]
@@ -668,8 +706,9 @@ def select_requests(chooser, stm, row, active, requests, operators, tree, remain
     at = rows.new_tensor([[item[0] for item in addressed]])
     whens = stamps.new_tensor([item[1:] for item in addressed]).reshape(1, len(addressed), stamps.size(-1))
     occupied = torch.stack([(request if request is not None else active).role_mask for request in requests])[None]
+    repeats = None if previous is None else repeated_existence(actions, previous)
     return choose_resident(chooser, reads, stamps, state, proposals, rows, stops, columns,
-                           enabled, rows.new_tensor([remaining]), at, whens, occupied)
+                           enabled, rows.new_tensor([remaining]), at, whens, occupied, offered, repeats, cutoff_only)
 
 def _projection_demand(scheduled, names):
     """One host packet at the synchronous dispatch boundary, outside capture.
@@ -934,11 +973,6 @@ class Attends:
             self.begin(stack)
             if self._walk_state is not None:
                 owner = self._walk_state.owner
-                rows = self._walk_state.bank.rows
-                self._native_field_caps = (
-                    owner._bucketed_look_field_caps(rows)
-                    if getattr(model, '_compiled_sentence_regions', None)
-                    else owner._look_field_caps(rows))
                 if not torch.compiler.is_compiling():
                     owner._mark_owner_sparse_dynamic(self.present.device)
                 self._run_compose_loop()
@@ -2770,12 +2804,18 @@ class Attends:
         # unit and no request, consults no chooser and takes no round; what
         # it returned is the loop's first buffer.
         from CognitiveState import CognitiveState
+        # Opening and later fixations use the same inventory. A stream
+        # window changes occurrences, never the reachable definitions.
+        self._native_field_caps = (
+            owner._bucketed_look_field_caps(bank.rows)
+            if getattr(model, '_compiled_sentence_regions', None)
+            else owner._look_field_caps(bank.rows))
         if stream_window is not None:
             win_bank0, win_own0, w_idx0, w_valid0, o_idx0, o_valid0 = slice_stream_bank(
                 stream_window, bank, init_sent, cur_own)
             wide = CognitiveState.from_open(held).with_percepts(win_own0).everything()
             _, win_looked, lit, win_open = mapped_look(
-                model, win_bank0, None, win_own0, lit=wide.lit_percepts(), opening=True)
+                model, win_bank0, None, win_own0, lit=wide.lit_percepts(), opening=True, field_caps=self._native_field_caps)
             looked = _scatter_dim(win_looked, o_idx0, o_valid0, stream_window.O_full, dim=1, fill_value=0.)
             open_reading = (
                 unpad_conceptual_field(win_open[0], bank, owner, w_idx0, w_valid0, stream_window.W_full),
@@ -2788,7 +2828,7 @@ class Attends:
             )
         else:
             wide = CognitiveState.from_open(held).with_percepts(cur_own).everything()
-            _, looked, lit, open_reading = mapped_look(model, bank, None, cur_own, lit=wide.lit_percepts(), opening=True)
+            _, looked, lit, open_reading = mapped_look(model, bank, None, cur_own, lit=wide.lit_percepts(), opening=True, field_caps=self._native_field_caps)
         owner._open_read()
         publish_look(owner, open_reading)
         percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)

@@ -33,7 +33,7 @@ class FeatureTable:
 
     def refresh(self, owner, basic, device):
         sigma = getattr(owner, 'order_zero', None)
-        reads = None if sigma is None else (id(sigma.value), sigma.value._version, sigma.nnz)
+        reads = None if sigma is None else (id(sigma.value), sigma.value._version, sigma._topology)
         revision = (reads, id(basic), basic.revision, device)
         if revision == self.revision:
             return

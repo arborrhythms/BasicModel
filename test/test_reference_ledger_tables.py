@@ -234,3 +234,44 @@ def test_break_reclaims_request_storage_without_renumbering_live_handles():
     assert ledger.keep_request(dict(cue=cue))[1] > slot
     with pytest.raises(KeyError):
         ledger.request_payload(slot)
+
+
+def test_journal_identity_codes_match_typed_lookup_with_holes_and_collisions():
+    from HostReads import HostReads, accelerator_rules
+    from ReferenceLedger import E_NATIVE, _NONE
+    mtm = _mtm()
+    ledger = mtm.reference_ledger
+    a, b = _open(mtm, 0), _open(mtm, 1)
+    first, second = (mtm.entries[k].transient for k in (a, b))
+    ids = torch.tensor([first, second, 999, first])
+    expected = [mtm.token_of(i) for i in ids.tolist()]
+    with accelerator_rules(), HostReads() as census:
+        codes = ledger.identity_codes(ids)
+    census.assert_boundary()
+    assert ledger._decode('entry', codes.tolist()) == expected == [a, b, None, a]
+    # An ambiguous integer alone cannot choose either actor.
+    ledger.entry_rows[1, E_NATIVE] = first
+    assert ledger.identity_codes(ids).tolist() == [_NONE, codes[1].item(), _NONE, _NONE]
+    ledger.entry_rows[1, E_NATIVE] = _NONE
+    mtm.forget(a)
+    assert ledger._decode('entry', ledger.identity_codes(ids).tolist()) == [None, b, None, None]
+
+
+def test_batched_reference_resolution_retains_alias_and_event_precedence():
+    from HostReads import accelerator_rules, HostReads
+    from ReferenceLedger import _NONE
+    mtm = _mtm(capacity=4)
+    ledger = mtm.reference_ledger
+    first, later = _open(mtm, 0), _open(mtm, 1)
+    name, shared = ('ltm', 's', 11), ('ltm', 's', 15)
+    mtm.bind(later, name, kind=5, when=2)
+    for key in (first, later):
+        mtm.entries[key] = mtm.entries[key].with_actual(events=(
+            Event(shared, 3, 0, 3), Event(name, 3, 0, 3), Event(later, 3, 0, 3)))
+    refs = (first, shared, name, later, None, ('ltm', 's', 999), mtm.entries[first].transient)
+    with accelerator_rules(), HostReads() as census:
+        codes = ledger.token_codes(refs)
+    census.assert_boundary()
+    own, other = map(ledger._codes.lookup, (first, later))
+    assert codes.tolist() == [own, own, other, other, _NONE, _NONE, own]
+    assert ledger.tokens_for(refs) == [first, first, later, later, None, None, first]

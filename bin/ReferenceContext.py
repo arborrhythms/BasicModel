@@ -23,7 +23,7 @@ class SituationAddress:
 
     def read(self, store):
         index = None if store is None else store.location(self.occurrence)
-        return None if index is None else replace(SituationFrame.from_row(store.row(index)),
+        return None if index is None else replace(SituationFrame.from_store(store, index),
             symbol_ids=self.symbols, activations=self.activations)
 
 
@@ -50,6 +50,15 @@ class SituationFrame:
                        time=None if self.time is None else self.time.detach().clone())
 
     @classmethod
+    def from_store(cls, store, index):
+        """Read the situation without inspecting activity or evidence."""
+        if not isinstance(index, int) or not hasattr(store, 'order_of_row'):
+            return cls.from_row(store.row(index))
+        return cls.from_row(dict(meaning=store.meaning_of(index), row_id=store.row_name(index),
+                                 point=store.slots[index], order=store.order_of_row(index),
+                                 time=store.entry_time(index).clone(), occurrence=store.occurrence_of(index)))
+
+    @classmethod
     def from_row(cls, row):
         meaning = row['meaning']
         if meaning is None or row.get('row_id', -1) == -1:
@@ -61,7 +70,7 @@ class SituationFrame:
         occupied = torch.zeros_like(meaning.role_mask)
         if point is not None:
             roles[0] = point; occupied[0] = True
-        return cls(int(occupied.sum()), roles.detach(),
+        return cls(int(point is not None), roles.detach(),
                    occupied, row['row_id'], None if point is None else point.detach().clone(),
                    order=int(row.get('order', -1)), time=row.get('time'), occurrence=row.get('occurrence'))
 

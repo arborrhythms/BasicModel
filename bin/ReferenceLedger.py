@@ -1122,10 +1122,19 @@ class ReferenceLedger(nn.Module):
 
     def _allocate_id(self, requested=None):
         available = ~self.transient_used
-        if requested is not None:
-            available &= self.transient_ids == int(requested)
         if not len(available):
             raise RuntimeError('identity transient id pool is empty')
+        if requested is not None and isinstance(requested, int):
+            # The introducing journal already owns this handle. Only
+            # availability, not its address, depends on the live slab.
+            from Meaning import require_sentence_tensor
+            grant = available & (self.transient_ids == requested)
+            require_sentence_tensor(grant.any(),
+                'identity transient id pool exhausted or requested id already in use', RuntimeError)
+            self.transient_used.logical_or_(grant)
+            return requested
+        if requested is not None:
+            available &= self.transient_ids == int(requested)
         # One packet: whether a seat is free, the first, and its identity.
         first = available.long().argmax()
         free, index, identity = torch.stack((available.any().long(), first, self.transient_ids[first])).tolist()
@@ -1241,34 +1250,83 @@ class ReferenceLedger(nn.Module):
         unique = (identities >= 0) & (identity.sum(-1) == 1)
         return torch.where(candidate | occurrence, found, torch.where(unique, identity.long().argmax(-1), -1))
 
+    def journal_codes(self, identities):
+        """Resolve journal mentions without first decoding their integer ids.
+
+        Structural addresses are tuples. Only generic scalar aliases can
+        override an integer identity. They use the same interner as token_of.
+        """
+        aliases = [(key, record[0]) for key, record in self._codes._generic.items()
+                   if isinstance(key, int) and 0 < key <= _BIG]
+        if not aliases:
+            return self.identity_codes(identities)
+        names, codes = identities.new_tensor(aliases).T
+        direct = torch.where(identities[..., None] == names, codes, _NONE).amax(-1)
+        return self.identity_codes(identities, direct)
+
+    def identity_codes(self, identities, direct=None):
+        """Resolve integer identities in parallel, including optional key aliases."""
+        rows = self.entry_rows
+        ids = identities[..., None]
+        mask = self.entry_live & ((rows[:, E_NATIVE] == ids) | (rows[:, E_SYMBOL] == ids)
+                                  | (rows[:, E_TRANSIENT] == ids)) & (ids != _NONE)
+        result = torch.where(mask.sum(-1) == 1, torch.where(mask, rows[:, E_KEY], _NONE).amax(-1), _NONE)
+        if direct is not None:
+            hit = self.name_live & (self.name_rows[:, N_MENTION] == direct[..., None])
+            result = torch.where(hit.any(-1), torch.where(hit, self.name_rows[:, N_TOKEN], _NONE).amax(-1), result)
+            known = (self.entry_live & (rows[:, E_KEY] == direct[..., None])).any(-1)
+            result = torch.where(known, direct, result)
+        return result
+
+    def token_codes(self, references):
+        """Resolve one immutable batch against the live device tables.
+
+        Direct keys and aliases win. Only an integer can name a native
+        identity and only an occurrence can fall back to an actor event.
+        """
+        codes = [self._codes.lookup(ref) for ref in references]
+        codes = self.entry_rows.new_tensor([_NONE if code is None else code for code in codes])
+        integer = self.entry_rows.new_tensor([
+            ref if isinstance(ref, int) and _NONE < ref <= _BIG else _NONE for ref in references])
+        addressed = integer == _NONE
+        seats = self.resolve_seats(codes, integer, torch.zeros_like(addressed), addressed)
+        matches = self.entry_rows[:, E_KEY].index_select(0, seats.clamp_min(0))
+        events = torch.where((seats >= 0) & (codes != _NONE), matches, _NONE)
+        return torch.where(addressed, events, self.identity_codes(integer, codes))
+
+    def tokens_for(self, references):
+        """Materialize keys together only for the typed payload consumer."""
+        # A typed caller can already hold the exact payload key. A
+        # detached name, actor event or native id still needs resolution.
+        result, unresolved = [], []
+        for ref in references:
+            if not self.entries:
+                result.append(None)
+                continue
+            if self._codes.lookup(ref) is not None:
+                if ref in self.entries:
+                    result.append(ref)
+                    continue
+                name = self.names.get(ref)
+                if name is not None and name.token in self.entries:
+                    result.append(name.token)
+                    continue
+            elif not isinstance(ref, int):
+                result.append(None)
+                continue
+            unresolved.append((len(result), ref))
+            result.append(None)
+        if unresolved:
+            indices, aliases = zip(*unresolved)
+            keys = self._decode('entry', self.token_codes(aliases).tolist())
+            for i, key in zip(indices, keys, strict=True):
+                result[i] = key
+        return result
+
     def token_of(self, occurrence):
-        """Resolve a key, name, identity or actor event by masked matches on device."""
-        code = self._codes.lookup(occurrence)
-        if code is None and not isinstance(occurrence, int):
+        if not isinstance(occurrence, int) and self._codes.lookup(occurrence) is None:
             return None
-        rows, live = self.entry_rows, self.entry_live
-        nothing = torch.zeros_like(live)
-        if code is None:
-            key_hit, name_hit = nothing, torch.zeros_like(self.name_live)
-        else:
-            key_hit = live & (rows[:, E_KEY] == code)
-            name_hit = self.name_live & (self.name_rows[:, N_MENTION] == code)
-        integer = isinstance(occurrence, int) and _NONE < occurrence <= _BIG
-        if integer:
-            identity = live & ((rows[:, E_NATIVE] == occurrence) | (rows[:, E_SYMBOL] == occurrence)
-                               | (rows[:, E_TRANSIENT] == occurrence))
-            actor = nothing
-        else:
-            identity = nothing
-            actor = nothing if code is None else self._event_seats(code)
-        oldest = torch.where(actor, rows[:, E_BIRTH], _BIG).argmin()
-        fallback = identity if integer else actor & (rows[:, E_BIRTH] == rows[:, E_BIRTH].gather(0, oldest.reshape(1)))
-        def matched(mask, column):
-            return torch.where(mask, column, _NONE).amax()
-        result = torch.where(fallback.sum() == 1, matched(fallback, rows[:, E_KEY]), _NONE)
-        result = torch.where(name_hit.any(), matched(name_hit, self.name_rows[:, N_TOKEN]), result)
-        result = torch.where(key_hit.any(), matched(key_hit, rows[:, E_KEY]), result)
-        return self._decode('entry', [int(result)])[0]
+        return self.tokens_for((occurrence,))[0]
 
     def keep_access(self, reference, stream):
         """Mark an actual use at the kept close before another seat is opened."""
@@ -1282,7 +1340,8 @@ class ReferenceLedger(nn.Module):
     def _room(self, retain=()):
         """Free one seat at capacity by masked lexicographic argmin eviction."""
         rows, live = self.entry_rows, self.entry_live
-        if int(live.sum()) < self.capacity:
+        # A live entry requires a prior insertion, even after restore.
+        if self._births < self.capacity or int(live.sum()) < self.capacity:
             return
         device = rows.device
         protected = [self._codes.lookup(key) for key in map(self.token_of, retain) if key is not None]
@@ -1514,6 +1573,9 @@ class ReferenceLedger(nn.Module):
         key = self.token_of(reference)
         if key is None:
             raise ValueError('link count requires a retained collection')
+        return self._record_key(key, occurrence, stream, kind=kind, order=order)
+
+    def _record_key(self, key, occurrence, stream, *, kind=None, order=None):
         entry = self.entries[key]
         refinement = dict(entry.refinement)
         mentions = dict(refinement.get('mentions', {}))
@@ -1585,8 +1647,7 @@ class ReferenceLedger(nn.Module):
         pending = kind is None if pending is None else pending
         if type(pending) is not bool or (pending and kind not in (None, NULL_CONCEPT)):
             raise ValueError('a pending identity has no resolved kind other than the null concept')
-        if self.token_of(occurrence) != occurrence:
-            self._detach(occurrence)
+        # A direct entry always wins over a mention or actor alias.
         if occurrence in self.entries:
             entry = self.entries[occurrence]
             self.entries[occurrence] = entry.with_actual(
@@ -1597,6 +1658,7 @@ class ReferenceLedger(nn.Module):
             )
             self.names[occurrence] = Name(occurrence, reading)
             return occurrence
+        self._detach(occurrence)
         self._room(retain)
         identity = self._allocate_id(transient)
         self.entries[occurrence] = Token(
@@ -1622,16 +1684,16 @@ class ReferenceLedger(nn.Module):
             entry, occurrences=members, count=entry.count + 1,
             when=when, where=self._where(where, entry.where),
         )
-        return self.record_link(key, occurrence, stream, kind=kind, order=order)
+        return self._record_key(key, occurrence, stream, kind=kind, order=order)
 
     def bind(self, antecedent, occurrence, *, kind, when, value=None, reading=None, where=None):
-        token = self.token_of(antecedent)
+        token, previous_token = self.tokens_for((antecedent, occurrence))
         if token is None:
             return self.open(occurrence, kind=kind, when=when, value=value, reading=reading, where=where)
         previous = self.reading_of(occurrence)
         if previous is not None:
             reading = previous
-        if self.token_of(occurrence) != token:
+        if previous_token != token:
             self._detach(occurrence)
         entry = self.entries[token]
         uses = entry.occurrences
@@ -1826,15 +1888,26 @@ class ReferenceLedger(nn.Module):
     def close(self, store, *, stream=None, references=()):
         """Advance once after a kept sentence; staging and reads never call this."""
         self.pending_step += 1
+        if not self.pending and not self.entries and not self.accesses:
+            self.closes[stream] = self.closes.get(stream, 0) + 1
+            return
         expired = self.pending_live & (self.pending_step - self.pending_rows[:, P_STEP] > self.horizon)
-        for key in self._ordered('pending', expired):
+        # Expiring requests and updating clocks do not rebind entries.
+        # Resolve all references against that same pre-close snapshot.
+        references = tuple(references)
+        pending = self.ordered_codes('pending', expired)
+        live = self.ordered_codes('entry', self.entry_live & (self.entry_rows[:, E_CANDIDATE] == 0))
+        resolved = self.token_codes(references)
+        packed = torch.cat((pending, live, resolved)).tolist()
+        start = len(pending)
+        end = start + len(live)
+        for key in self._decode('pending', (v for v in packed[:start] if v != _NONE)):
             del self.pending[key]
         count = self.closes.get(stream, 0) + 1
         self.closes[stream] = count
-        for key in self.live_keys(self.entry_rows[:, E_CANDIDATE] == 0):
+        for key in self._decode('entry', (v for v in packed[start:end] if v != _NONE)):
             self.accesses.setdefault(key, {stream: count})
-        for reference in references:
-            key = self.token_of(reference)
+        for reference, key in zip(references, self._decode('entry', packed[end:]), strict=True):
             if key is not None:
                 self.accesses.setdefault(key, {})[stream] = count
                 entry = self.entries[key]
