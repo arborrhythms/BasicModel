@@ -43,6 +43,8 @@ the order-zero Sigma has an input for each
 the opening, so a concept of order zero holds an entry on one as on a
 percept's row (doc/plans/2026-12-11-time-proprioception-and-implicit-raising.md).
 """
+from typing import NamedTuple
+
 import torch
 import torch.nn.functional as F
 
@@ -121,6 +123,22 @@ def where_code(registry, where):
     that has attended no place reads nothing."""
     start, end = where.unbind(-1)
     return registry.band(torch.stack((start, end - 1), -1)).detach().flatten(1)
+
+
+class MotorJunctions(NamedTuple):
+    """Bottom motor activity addressed in the native basic percept inventory."""
+    ids: torch.Tensor
+    activity: torch.Tensor
+    where: torch.Tensor
+    pressure: torch.Tensor
+
+    def feedback(self, accepted, capacity):
+        """Feed back the place, strongest articulated row and emitted strength."""
+        peak, at = self.activity.max(1, keepdim=True)
+        address = self.ids.gather(1, at)
+        strength = (peak * self.pressure[:, None]).clamp(0., 1.)
+        signal = torch.cat((self.where, (address + 1).to(strength) / max(1, capacity), strength), 1)
+        return torch.where(accepted[:, None], signal, 0.).detach()
 
 
 def last_stroke(canvas):

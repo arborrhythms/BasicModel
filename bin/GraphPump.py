@@ -13,12 +13,13 @@ class Pump(NamedTuple):
     # A one-step teacher for the deliberate highlight. The recurrent
     # projection and the policy's local credit have different lifetimes.
     request: torch.Tensor
+    completed: tuple | None = None
 
     def reset(self, mask, opening):
         return Pump(torch.where(mask[None, :, None], opening.expected, self.expected),
                     torch.where(mask[None, :, None], opening.focus, self.focus),
                     torch.where(mask[:, None], 0., self.feedback),
-                    torch.where(mask[None, :, None], opening.request, self.request))
+                    torch.where(mask[None, :, None], opening.request, self.request), self.completed)
 
 
 def opening(model, walk, inputs, live):
@@ -37,7 +38,7 @@ def opening(model, walk, inputs, live):
         expected = torch.stack((signed.relu().amax(2), (-signed).relu().amax(2)), -1).clamp_max(1)
     focus = current.transpose(0, 1).detach().contiguous()
     return Pump(expected.to(current), focus,
-                current.new_zeros(len(current), WHERE_WIRES), focus)
+                current.new_zeros(len(current), WHERE_WIRES + 2), focus)
 
 
 def gate(percepts, expected, beta):
@@ -52,10 +53,11 @@ def attend(current, emphasis, selected):
     return (current + torch.where(selected[None, :, None, None], emphasis, 0.)).clamp(0., 1.)
 
 
-def output(canvas, ids, activity, where, pressure):
+def output(canvas, junctions, capacity):
     """Accept a motor junction write and return only this pump's feedback."""
     from MotorCortex import sum_stroke
     from Meaning import require_sentence_tensor
+    ids, activity, where, pressure = junctions
     valid = (ids >= 0) & (activity > 0)
     strength = torch.where(valid, activity, 0.)
     drive = torch.where(valid.any(1), pressure, 0.)
@@ -68,8 +70,7 @@ def output(canvas, ids, activity, where, pressure):
     accepted = write & room
     stroke = (torch.where(valid, ids, -1)[:, None], strength[:, None], where[:, None])
     canvas = sum_stroke(canvas, stroke, torch.where(room, drive, 0.))
-    value = (drive[:, None] * strength.amax(1, keepdim=True)).clamp(0., 1.)
-    return canvas, torch.where(accepted[:, None], where * value, 0.).detach()
+    return canvas, junctions._replace(activity=strength).feedback(accepted, capacity)
 
 
 def descend(reader, inputs, before, previous_stm, buffer, active, rows, tree, encoded,
@@ -128,11 +129,13 @@ def descend(reader, inputs, before, previous_stm, buffer, active, rows, tree, en
         where, pressure = brush
         motor = activity if articulation is None else articulation.activity(activity)
         ids, power = strongest(all_rows, motor)
-        canvas, feedback = output(canvas, ids, power, where, acting * pressure.flatten())
+        from Proprioception import MotorJunctions
+        junctions = MotorJunctions(ids, power, where, acting * pressure.flatten())
+        canvas, feedback = output(canvas, junctions, owner.basic_percepts.capacity)
         buffer = buffer._replace(painted=canvas)
     else:
         from architecture import WHERE_WIRES
-        feedback = source.new_zeros(len(active), WHERE_WIRES)
+        feedback = source.new_zeros(len(active), WHERE_WIRES + 2)
     if 'imagine' in enabled and buffer.surface is not None:
         image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'))
         buffer = buffer._replace(surface=buffer.surface.commit_image(image))
@@ -179,11 +182,38 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
         unit_pending=buffer.unit >= 0,
         motor_room=torch.ones_like(active) if canvas is None else canvas[3] < canvas[0].size(1),
         now=now, where=where_code(model.where_registry, inputs.where),
-        stroke=outgoing.feedback, looked=looks(inputs.history.occurrences),
+        stroke=outgoing.feedback[:, :-2], looked=looks(inputs.history.occurrences),
         motor_fill=None if canvas is None else canvas[3][:, None] / canvas[0].size(1))
     blink = reader._blink_column
     if blink is not None:
         record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
     own = reader._walk_state.attention_network.own
+    # Reserve the first two spare rows after the established public record.
+    record = torch.cat((record, outgoing.feedback[:, -2:]), 1)
     new = seated(record, rounds.seats[:, SEATS - own:])[..., 0]
     return rounds._replace(seats=torch.where((active & (step > 0))[:, None], new.to(rounds.seats), 0.))
+
+
+def blank_segments(canvas, segments):
+    return tuple(x.new_full((len(x), segments, *x.shape[1:]), -1 if i == 0 else 0)
+                 for i, x in enumerate(canvas))
+
+
+def seal(archive, canvas, segment, finished):
+    """Seal only a completed segment, before rollover clears its cursor."""
+    mask = (torch.arange(archive[0].size(1), device=segment.device) == segment[:, None]) & finished[:, None]
+    return tuple(torch.where(mask.reshape(*mask.shape, *([1] * (new.ndim - 1))), new[:, None], old)
+                 for old, new in zip(archive, canvas, strict=True))
+
+
+def collect(archive):
+    """Pack completed strokes in segment order without coalescing equal addresses."""
+    counts = archive[3]
+    width = archive[0].size(2)
+    live = (torch.arange(width, device=counts.device) < counts[..., None]).flatten(1)
+    index = torch.where(live, live.long().cumsum(1) - 1, live.size(1))
+    def pack(values, fill):
+        source = values.flatten(1, 2)
+        wide = source.new_full((len(source), source.size(1) + 1, source.size(2)), fill)
+        return wide.scatter(1, index[..., None].expand_as(source), source)[:, :-1]
+    return pack(archive[0], -1), pack(archive[1], 0.), pack(archive[2], 0.), counts.sum(1)

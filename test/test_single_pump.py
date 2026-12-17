@@ -5,20 +5,23 @@ from HostReads import HostReads, accelerator_rules
 
 def test_silent_junction_cannot_advance_or_replay_a_stroke():
     from GraphPump import output
+    from Proprioception import MotorJunctions
+    def write(canvas, *args):
+        return output(canvas, MotorJunctions(*args), 4)
     ids = torch.full((2, 3, 1), -1, dtype=torch.long)
     canvas = ids, torch.zeros_like(ids).float(), torch.zeros(2, 3, 2), torch.zeros(2, dtype=torch.long)
     at = torch.tensor([[1., 0.], [1., 0.]])
     power = torch.tensor([[0.4], [0.7]], requires_grad=True)
     permit = torch.tensor([1., 0.], requires_grad=True)
     with accelerator_rules(), HostReads() as census:
-        first, feedback = output(canvas, torch.tensor([[1], [2]]), power, at, permit)
-        paused, quiet = output(first, torch.tensor([[2], [1]]), power, at.flip(1), permit * 0)
-        repeated, _ = output(paused, torch.tensor([[1], [2]]), power, at, permit)
-        final, _ = output(repeated, torch.tensor([[2], [1]]), power, at.flip(1), permit)
+        first, feedback = write(canvas, torch.tensor([[1], [2]]), power, at, permit)
+        paused, quiet = write(first, torch.tensor([[2], [1]]), power, at.flip(1), permit * 0)
+        repeated, _ = write(paused, torch.tensor([[1], [2]]), power, at, permit)
+        final, _ = write(repeated, torch.tensor([[2], [1]]), power, at.flip(1), permit)
     census.assert_boundary()
     assert first[3].tolist() == [1, 0] and final[3].tolist() == [2, 0]
     assert final[0][0, :, 0].tolist() == [1, 2, -1]
-    assert torch.equal(feedback[0], at[0] * .4) and not feedback[1].any()
+    assert torch.equal(feedback[0], torch.tensor([1., 0., .5, .4])) and not feedback[1].any()
     assert not quiet.any()
     for a,b in zip(first,paused,strict=True):
         assert torch.equal(a,b)
@@ -28,7 +31,6 @@ def test_silent_junction_cannot_advance_or_replay_a_stroke():
 
 def test_encounter_keeps_raw_sources_and_delayed_modality():
     from GraphPump import gate
-    from types import SimpleNamespace
     from dataclasses import make_dataclass
     Field = make_dataclass('Field', ['values'])
     evidence = torch.tensor([[[[0.,1.]]], [[[1.,0.]]]])
@@ -130,3 +132,53 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
         assert called == [True] and not session.receipts
     finally:
         model.End()
+
+
+def test_explicit_highlight_preserves_unrelated_implicit_activity():
+    from GraphPump import attend
+    source = torch.zeros(3, 2, 1, 2)
+    source[0, :, 0, 1] = .625
+    highlight = torch.zeros_like(source, requires_grad=True)
+    with torch.no_grad():
+        highlight[1, :, 0, 0] = .5
+    combined = attend(source, highlight, torch.tensor([True, False]))
+    assert torch.equal(combined[0], source[0])
+    assert combined[1, 0, 0, 0] == .5
+    assert torch.equal(combined[:, 1], source[:, 1])
+    combined.sum().backward()
+    assert not highlight.grad[:, 1].any() and highlight.grad[1, 0, 0, 0] > 0
+
+
+def test_completed_canvas_survives_rollover_and_omits_partial_lane():
+    from GraphPump import blank_segments, seal, collect
+
+    first = torch.tensor([[[1], [-1]], [[2], [-1]]])
+    ink = torch.rand(2, 2, 1, requires_grad=True)
+    where = torch.ones_like(ink)
+    count = torch.tensor([1, 1])
+    with accelerator_rules(), HostReads() as census:
+        page = (first, ink, where, count)
+        archive = blank_segments(page, 2)
+        archive = seal(archive, page, torch.tensor([0, 0]), torch.tensor([True, False]))
+        other = (first + 4, ink * 2, where, count)
+        archive = seal(archive, other, torch.tensor([1, 0]), torch.tensor([True, True]))
+        ids, values, _, counts = collect(archive)
+    census.assert_boundary()
+    assert counts.tolist() == [2, 1]
+    assert ids[..., 0].tolist() == [[1, 5, -1, -1], [6, -1, -1, -1]]
+    values.sum().backward()
+    assert ink.grad[..., 0].tolist() == [[3., 0.], [2., 0.]]
+
+
+def test_stop_suppresses_parallel_emission_and_read():
+    from Attention import stage_choices
+
+    # look, done, push, act, imagine
+    scores = torch.tensor([[1., 0., 0., 3., 4.], [1., 5., 0., 3., 4.]])
+    valid = torch.ones_like(scores, dtype=torch.bool)
+    live = torch.ones(2, dtype=torch.bool)
+    choice = stage_choices(scores, valid, torch.zeros(2, 3), ~live, live, live,
+                           ~live, 2, 2, 3, 5, 3, 0., synchronous=True, single_pump=True)
+    assert choice['look'].tolist() == [True, False]
+    assert choice['stroke'].tolist() == [True, False]
+    assert choice['tree'].tolist() == [1, -1]

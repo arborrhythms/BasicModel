@@ -1622,6 +1622,8 @@ class Attends:
         if pump:
             import GraphPump
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
+            if stream_carry is not None and buffer.painted is not None and s.has_act:
+                opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
             rounds = (self._compose_rounds, opening)
         else:
             rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer,
@@ -2189,10 +2191,15 @@ class Attends:
                     surface=detach_carry(buffer.surface),
                 )
             if pump:
+                canvas = buffer.painted
                 rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
                     rounds, inputs, grammar, slots, buffer, stream_carry)
                 if stream_carry is not None:
                     reset = stream_carry[0] != loop_state[-1][0]
+                    if carry.completed is not None:
+                        finished = stream_carry[1] > loop_state[-1][1]
+                        completed = GraphPump.seal(carry.completed, canvas, loop_state[-1][0], finished)
+                        outgoing = outgoing._replace(completed=completed)
                     outgoing = outgoing.reset(reset, GraphPump.opening(self.model, s, inputs, next_live))
                 from GraphPump import register
                 rounds = register(self, rounds, state, inputs, buffer, outgoing, active,
@@ -2326,7 +2333,8 @@ class Attends:
                 mtm_bl.sync_from_carry(final_pool_carry)
         self._compose_rounds = scheduled[0]
         self._failed_ops = final_slots[2]
-        self._painted = buffer.painted
+        self._painted = (GraphPump.collect(scheduled[1].completed)
+                         if pump and scheduled[1].completed is not None else buffer.painted)
         self.surface = buffer.surface
         self._motor_output = self.model.languageSpace.motor_output_enabled()
         walk.accepted, walk.descended, walk.values = reading
@@ -3150,25 +3158,26 @@ class Attends:
             # state too: the place of the last look, the place of the last
             # stroke and the look history.
             from Proprioception import SEATS, last_round, last_stroke, looks, seated, where_code
-            occurrences = inputs.history.occurrences
-            motor_fill = (buffer.painted[3][:, None] / buffer.painted[0].shape[1]
-                          if buffer.painted is not None and s.has_act else None)
-            record = last_round(
-                rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
-                motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
-                else torch.ones_like(words_left),
-                now=self.model.conceptualSpace.stm.model_state.when_code,
-                where=where_code(self.model.where_registry, inputs.where),
-                stroke=None if buffer.painted is None else last_stroke(buffer.painted),
-                looked=None if occurrences is None else looks(occurrences), motor_fill=motor_fill)
             if getattr(self.model, 'single_pump', False):
-                # register() already installed the accepted feedback and
-                # clock. No previous canvas column is a new emission.
-                record = rounds.seats[:, :record.shape[1]]
-            # Keep all old proprioceptive positions, including reverse rules.
-            blink = getattr(self, '_blink_column', None)
-            if blink is not None and not getattr(self.model, 'single_pump', False):
-                record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
+                # register() has already written the last accepted motor
+                # junctions. A quiet pump leaves no stale stroke to replay.
+                record = rounds.seats[:, :SEATS - s.attention_network.own]
+            else:
+                occurrences = inputs.history.occurrences
+                motor_fill = (buffer.painted[3][:, None] / buffer.painted[0].shape[1]
+                              if buffer.painted is not None and s.has_act else None)
+                record = last_round(
+                    rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
+                    motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
+                    else torch.ones_like(words_left),
+                    now=self.model.conceptualSpace.stm.model_state.when_code,
+                    where=where_code(self.model.where_registry, inputs.where),
+                    stroke=None if buffer.painted is None else last_stroke(buffer.painted),
+                    looked=None if occurrences is None else looks(occurrences), motor_fill=motor_fill)
+                # Keep all old proprioceptive positions, including reverse rules.
+                blink = getattr(self, '_blink_column', None)
+                if blink is not None:
+                    record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
             cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - s.attention_network.own:]))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
@@ -3300,6 +3309,8 @@ class Attends:
                 options['pipeline'] += (image, reserved)
             if getattr(s.attention_network, 'synchronous_rounds', False):
                 options['pipeline'] = (*options['pipeline'][:3], None, None, True)
+                if getattr(self.model, 'single_pump', False):
+                    options['pipeline'] += (True,)
         rounds = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,

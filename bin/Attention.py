@@ -141,7 +141,7 @@ class RegisteredRound(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, pending, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False):
+                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False):
     """Arbitrate the latches before running any stage. Done cancels work.
     Reserve the departing unit even if the new look produces no replacement.
     An addressed image owns only its source record and can coexist with a look.
@@ -178,7 +178,9 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
         rest = idle[:, 2]
         gain = (drive - rest).clamp(0, 1)
-        admissible = opened & ~available & ~pending
+        # The pump reads committed operands. A pending/arriving unit
+        # cannot authorize an articulation, but older operands still can.
+        admissible = opened if single_pump else opened & ~available & ~pending
         gain = torch.where(admissible & legal[:, min(act, width-1)] & can_emit, gain, 0.)
         hold = torch.maximum(idle[:, 1], torch.where(available & ~pending, scores[:, 0], rest))
         hold = torch.where(admissible & can_emit, torch.maximum(hold, drive), hold)
