@@ -191,7 +191,7 @@ def reconstruct(language, record, programs, positions, stm=None):
         for step_kind, _, step_word in reading.steps:
             if step_kind == 3:
                 swapped.symmetric_difference_update((step_word,))
-        swapped_frames = {}
+        swapped_frames, swapped_counts = {}, {}
         if swapped and getattr(program, 'operation_values', None) is not None:
             binary_ops = language._tree_layer(2).ops
             for idx in sorted(swapped):
@@ -205,7 +205,15 @@ def reconstruct(language, record, programs, positions, stm=None):
                 new_left, new_right = raw[1:2][None], raw[0:1][None]
                 if callable(content):
                     new_left, new_right = content(new_left), content(new_right)
-                out = adapter(new_left, new_right)[0, 0]
+                # The swapped sides keep their own words: the fold's counts
+                # are exchanged with them.
+                counts = getattr(program, 'operand_counts', None)
+                if counts is not None and callable(getattr(impl, 'compose_blocks', None)):
+                    swapped_counts[idx] = counts[idx].flip(0)
+                    out = impl.compose_blocks(impl.compose, new_left, new_right,
+                                              counts=tuple(swapped_counts[idx].unbind()))[0, 0]
+                else:
+                    out = adapter(new_left, new_right)[0, 0]
                 swapped_frames[idx] = torch.stack((raw[1], raw[0], out.to(raw)), 0)
         # The compose forest is oldest first; STM's occupied slots are newest first.
         pending = [(node, values[depth-1-i:depth-i],
@@ -256,7 +264,8 @@ def reconstruct(language, record, programs, positions, stm=None):
                 frame, coordinates=coordinates,
                 case_bank=None if bank is None else bank.for_stream(b), live_witness=native_exact,
                 action_context=action_context(program, index, face),
-                **inverse_context(program, index))
+                **dict(inverse_context(program, index), **(
+                    {'counts': tuple(swapped_counts[index].unbind())} if index in swapped_counts else {})))
             for role, (child, (value, domain)) in enumerate(zip(reading.operands[index], children, strict=True)):
                 operand = frame[role:role+1]
                 if band is not None:

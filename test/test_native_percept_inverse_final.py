@@ -34,8 +34,8 @@ def test_completed_native_forest_has_exact_leaves_and_live_source_pullback(monke
                 pair=surface.compose_blocks(surface.compose,leaves[:1],leaves[1:2],counts=(1,1))
                 a,b=pair,leaves[2:3]
                 counts=(2,1)
-                if postposed:
-                    a,b=transpose.compose(a,b);counts=tuple(reversed(counts))
+                # The fold is recorded as it was made; a swap that follows
+                # exchanges its sides, with their counts, after it.
                 parent=surface.compose_blocks(surface.compose,a,b,counts=counts)
                 fold=len(actions);actions.append([1,0,-1])
                 if postposed:
@@ -43,11 +43,14 @@ def test_completed_native_forest_has_exact_leaves_and_live_source_pullback(monke
                     # the fold's two sides are exchanged after it is made.
                     actions.append([3,0,fold])
                 unary=len(actions);actions.append([2,0,-1])
-                root=absorb.compose(parent)
+                # STM then holds the swapped fold, and the unary reads it.
+                held=(surface.compose_blocks(surface.compose,b,a,counts=tuple(reversed(counts)))
+                      if postposed else parent)
+                root=absorb.compose(held)
                 frames=[leaves.new_zeros(3,D) for _ in actions]
                 frames[2]=torch.cat((leaves[:1],leaves[1:2],pair))
                 frames[fold]=torch.cat((a,b,parent))
-                frames[unary]=torch.cat((parent,parent,root))
+                frames[unary]=torch.cat((held,held,root))
                 numbers=leaves.new_ones(len(actions),2);numbers[fold]=numbers.new_tensor(counts)
                 program=SimpleNamespace(tree=None,actions=torch.tensor(actions),operation_values=torch.stack(frames),
                     operand_counts=numbers,form_wholes=None)

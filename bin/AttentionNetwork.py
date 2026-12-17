@@ -114,8 +114,9 @@ class AttentionNetwork(nn.Module):
             # every learned weight is the stacks'.
             self.op_head = sigma_pi_stack(self.width, menu_size, min(self.width, max(32, min(menu_size, 64))))
             self.register_parameter('op_bias', None)
-            self.value_head = (sigma_pi_stack(self.width, 1, min(self.width, 32))
-                               if self.viterbi_credit else None)
+            # An absent head is a registered empty slot, so a copy keeps it.
+            self.register_module('value_head', sigma_pi_stack(self.width, 1, min(self.width, 32))
+                                 if self.viterbi_credit else None)
         else:
             self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
             self.op_bias = nn.Parameter(torch.zeros(menu_size))
@@ -126,7 +127,7 @@ class AttentionNetwork(nn.Module):
             nn.init.zeros_(self.value_head.weight)
             nn.init.zeros_(self.value_head.bias)
         else:
-            self.value_head = None
+            self.register_module('value_head', None)
         # A direct, initially indifferent connection from unit_pending.
         self.pending_gain = nn.Parameter(torch.zeros(()))
         self.progress_menu = nn.Parameter(torch.zeros(3, menu_size))

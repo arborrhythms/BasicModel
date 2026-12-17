@@ -91,7 +91,6 @@ def test_native_surface_dispatch_keeps_nested_counts_and_inverts(postposed):
             # A swap follows the binary rule whose node it swaps and names
             # that rule's action: the node's two sides are exchanged.
             actions += [(3, indices['swap'], len(actions) - 1)]
-        swapped = {word for kind, _, word in actions if kind == 3}
         stack, operation_values, operand_counts = [], [], []
         for at, (kind, operation, word) in enumerate(actions):
             values, counts = parent.new_zeros(3, width), (1, 1)
@@ -100,8 +99,8 @@ def test_native_surface_dispatch_keeps_nested_counts_and_inverts(postposed):
             elif kind == 3:
                 pass
             else:
-                if at in swapped:
-                    stack[-2:] = reversed(stack[-2:])
+                # The fold is recorded as it was made; the swap that names
+                # it exchanges its sides, with their counts, afterwards.
                 (b, nb), (a, na) = stack.pop(), stack.pop()
                 counts = na, nb
                 result = forward('surface', a, b, counts)
