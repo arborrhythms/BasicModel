@@ -16655,7 +16655,11 @@ class ConceptualSpace(Space):
                     from dataclasses import replace as _dc_replace
                     object.__setattr__(self, '_percept_field', _dc_replace(pf, keys=bank.row_keys))
             return out
-        return self._cs_read_bank_impl(bank, activity, publish=publish, fixation=fixation, keep=keep)
+        from BreakPacket import current
+        field_caps = (self._look_field_caps(bank.rows)
+                      if publish and not torch.compiler.is_compiling() and current() is not None else None)
+        return self._cs_read_bank_impl(bank, activity, publish=publish, fixation=fixation,
+                                       keep=keep, field_caps=field_caps)
 
     def _open_read(self):
         """A read that keeps a gradient, in a model in training, opens the sentence: no
@@ -21938,7 +21942,7 @@ class WholeSpace(Space):
             basis.teach(0, ids, basis.members.new_ones(len(ids)), steps=1, rate=1.)
             self.member_cut.admit(ids)
 
-    def stage_analysis_spans(self, IS_concepts, *, padded=False):
+    def stage_analysis_spans(self, IS_concepts, *, padded=False, admitted=False):
         """Host-eager division of the unity into PARTS (Phase 4b).
 
         Runs in the eager stem (``Models._lex_embed_stem``) so the
@@ -21960,7 +21964,8 @@ class WholeSpace(Space):
             return None
         u = IS_concepts[:, 0] if IS_concepts.ndim == 3 else IS_concepts
         idx = u.detach().long().clamp(0, 255)
-        self.admit_property_bytes(idx)
+        if not admitted:
+            self.admit_property_bytes(idx)
         spans = WholeSpace._stage_type_run_spans(self, IS_concepts, padded=padded)
         fine = self._device_unit_tiling(idx, padded=padded)
         object.__setattr__(self, "_staged_unit_spans", fine)

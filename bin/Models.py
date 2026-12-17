@@ -9267,14 +9267,20 @@ class BasicModel(BaseModel):
             self._delivery_seated = delivery[0]
             self._delivery_longest = self._longest_unit(delivery[1])
             ws = getattr(self, 'wholeSpace', None)
-            if (hasattr(ws, 'boundary_observation') and not getattr(ws, '_online_learning_frozen', False)
-                    and float(getattr(ws, 'boundary_learning_rate', 0.) or 0.) > 0.):
-                # Match the byte truncation in InputSpace._lex_batch and the
-                # two trailing pad positions used by the analysis stem.
+            # Property declaration changes the grouping used by the cut.
+            # Admit only the bytes delivered to the analysis stem and take
+            # the candidate observation after that declaration.
+            if hasattr(ws, 'admit_property_bytes'):
                 width = 1 << (delivery[2] + 1).bit_length()
                 if self.inputSpace.byte_mode:
                     width = min(width, self.inputSpace.outputShape[0])
-                self._delivery_cuts = (delivery[0], ws.boundary_observation(delivery[0][..., :width]))
+                surface = delivery[0][..., :width]
+                ws.admit_property_bytes(surface.long().clamp(0, 255))
+                cuts = None
+                if (not getattr(ws, '_online_learning_frozen', False)
+                        and float(getattr(ws, 'boundary_learning_rate', 0.) or 0.) > 0.):
+                    cuts = ws.boundary_observation(surface)
+                self._delivery_cuts = delivery[0], cuts
             identity = getattr(self.perceptualSpace.percept_store, 'identity', None)
             if identity is not None:
                 identity.prepare_forms(self)
@@ -13000,7 +13006,10 @@ class BasicModel(BaseModel):
             names, percepts = basic.word_row_index(labels, part_ids.device)
             basic_rows = torch.where(admitted, basic_word_rows(words, names, percepts), -1)
             readable = torch.where(basic_rows >= 0, words, -1)
-            object_ids, object_rows, object_orders = owner.interpret.sentence_objects(readable)
+            if names.numel():
+                object_ids, object_rows, object_orders = owner.interpret.sentence_objects(readable)
+            else:
+                object_ids = object_rows = object_orders = torch.full_like(readable, -1)
             # A word with no object stands for itself.
             literal = (readable >= 0) & (object_ids < 0)
             word_rows = owner._concept_allocator.layer(0).concept_rows(readable)
@@ -13024,7 +13033,7 @@ class BasicModel(BaseModel):
             # one read of the device; under capture, where there is none,
             # the live label table stands for them.
             support = owner._ordered_fold_support((), ())
-            read = (tuple(labels) if torch.compiler.is_compiling()
+            read = (() if not names.numel() else tuple(labels) if torch.compiler.is_compiling()
                     else ids[ids >= 0].unique().tolist())
             for name in read:
                 label = labels.get(name)
@@ -13416,6 +13425,8 @@ class BasicModel(BaseModel):
             named = resolved.read(rows[:batch, :width])
             return tuple((tuple(named[b]) + (None,) * (width - len(named[b]))) if b < len(named)
                          else empty[b] for b in range(batch))
+        if not resolved:
+            return empty
         retained = rows[:batch, :width].detach().to("cpu").tolist()
         forms = []
         for b in range(batch):
@@ -14341,7 +14352,6 @@ class BasicModel(BaseModel):
                     name = pool.reading_of(key)
                     if name is not None:
                         transient_replacements[entry.transient] = name
-        transient_bounds = None
         entries = []
         for b, (n, L, name_floor, may_have_identities, *source_positions) in enumerate(metadata):
             if not n:
@@ -14370,23 +14380,7 @@ class BasicModel(BaseModel):
                     # A handle introduced by this walk need not have an MTM
                     # entry/name yet. It remains in the identity/operand
                     # journal, never as a supposedly allocated concept ID.
-                    if (not torch.compiler.is_compiling() and (
-                            transient_bounds is None or transient_bounds[0] is not reserved
-                            or (not reserved.is_inference() and transient_bounds[1] != reserved._version))):
-                        transient_bounds = (
-                            reserved,
-                            None if reserved.is_inference() else reserved._version,
-                            int(reserved[0]),
-                            int(reserved[-1]),
-                        )
-                    elif transient_bounds is None or transient_bounds[0] is not reserved:
-                        transient_bounds = (
-                            reserved,
-                            None,
-                            int(reserved[0]),
-                            int(reserved[-1]),
-                        )
-                    transient = (selected_ids >= transient_bounds[2]) & (selected_ids <= transient_bounds[3])
+                    transient = (selected_ids >= reserved[0]) & (selected_ids <= reserved[-1])
                     # Stable handles need not be dense physical row numbers:
                     # an admitted concept can lie inside this numeric range.
                     transient &= concept_owner._concept_allocator.layer(0).concept_rows(selected_ids) < 0
@@ -14979,12 +14973,17 @@ class BasicModel(BaseModel):
                 width = 1 << (delivered + 1).bit_length()
                 analysis_input = analysis_input[..., :width]
             _pad_spans = self.word_brackets or (torch.is_tensor(analysis_input) and analysis_input.device.type != 'cpu')
-            _spans = (_ss.stage_analysis_spans(analysis_input, padded=_pad_spans)
-                      if hasattr(_ss, "stage_analysis_spans") else None)
             cuts = self.__dict__.pop('_delivery_cuts', None)
+            admitted = (cuts is not None and delivered is not None
+                        and cuts[0] is getattr(self.inputSpace, '_last_host_slab', None))
+            _spans = None
+            if hasattr(_ss, 'stage_analysis_spans'):
+                if admitted:
+                    _spans = _ss.stage_analysis_spans(analysis_input, padded=_pad_spans, admitted=True)
+                else:
+                    _spans = _ss.stage_analysis_spans(analysis_input, padded=_pad_spans)
             if hasattr(_ss, "observe_boundaries") and not target_only:
-                if (cuts is not None and delivered is not None
-                        and cuts[0] is getattr(self.inputSpace, '_last_host_slab', None)):
+                if admitted and cuts[1] is not None:
                     _ss._apply_boundary_observation(cuts[1])
                 else:
                     _ss.observe_boundaries(analysis_input)
@@ -21612,11 +21611,9 @@ class BasicModel(BaseModel):
                          torch.where(arrived, lang[28][..., 2], 0).sum(-1)) * mask)
         # The host clause reader consumes one bounded depth per stream.
         # Zero denotes an active partial reading, -1 an absent stream.
-        row_depths = torch.where(active, depths.clamp_min(0), -1).tolist()
-        # A row whose trees did not reduce to one has no program to read.
-        entries = tuple(entry if row_depths[b] > 0 else None
-                        for b, entry in enumerate(programs.get(sid, (None,) * B)))
         if kept is not None:
+            entries = tuple(program if original is not None else None
+                            for program, original in zip(sid_programs, kept_entries, strict=True))
             # Admission assigns durable references. The path already
             # interpreted these operands and scored its reference choices.
             keys = ('payloads', 'depths', 'meanings', 'observed', 'observed_depths',
@@ -21628,6 +21625,8 @@ class BasicModel(BaseModel):
                      if getattr(self, '_component_reading', False) else ())
             return dict(view, entries=entries, mask=mask, roles=roles,
                         layout='infix' if infix else 'stm', reference_plans=plans, **parse_costs)
+        row_depths = torch.where(active, depths.clamp_min(0), -1).tolist()
+        entries = tuple(entry if row_depths[b] > 0 else None for b, entry in enumerate(sid_programs))
         disc = getattr(self.symbolSpace, 'expectation', None)
         clauses = []
         registry = _boundary_registry(self)
@@ -21710,13 +21709,15 @@ class BasicModel(BaseModel):
                                 self.languageSpace._compose_unary_rules, field=field, stream=b,
                                 nodes=fragments[b] if b < len(fragments) else (), preview=True)
                     episode = select(field, resolver.store.episodic_capacity, active)
-            pages = resolver.access_pages(self.conceptualSpace.stm.state)
+            populated = [b for b, clause in enumerate(clauses) if clause is not None]
+            pages = (resolver._typed_pages(resolver.access_pages(self.conceptualSpace.stm.state), populated)
+                     if populated else {})
             for b, clause in enumerate(clauses):
                 document, position = address_at(self, b, int(sid))
                 kept = None if comprehensions is None else comprehensions[b]
                 plans.append(resolver.preview(clause,
                     tuple(value[b:b+1] for value in self.conceptualSpace.stm.state),
-                    document=document, position=position, stream=b, reading=entries[b], page=pages[b],
+                    document=document, position=position, stream=b, reading=entries[b], page=pages.get(b),
                     episode=None if episode is None else tuple(value[b] for value in episode),
                     retained=None if kept is None or kept.root is None else (kept.store, kept.root)))
             result['reference_plans'] = plans
@@ -22464,6 +22465,8 @@ class BasicModel(BaseModel):
             return None
         batch, count = sources.shape
         owner = self._concept_owner()
+        if not owner.definitions.word_ids and not owner.interpret.objectless() and not owner.basic_percepts.words:
+            return None
         surfaces = [[owner.word_surface_for_row(word) for word in row] for row in words.tolist()]
         orders = sorted({owner._concept_source_order(identity)
                          for row in surfaces for surface in row if surface is not None
@@ -22515,7 +22518,10 @@ class BasicModel(BaseModel):
         predicted = torch.zeros(B, device=like.device, dtype=torch.bool)
         components = getattr(self._concept_owner(), 'components', None)
         queries = []
-        active_streams = active.tolist() if disc is not None else [False] * B
+        retained_ids = set()
+        contexts = getattr(disc, '_inter_context', None)
+        active_streams = (active.tolist() if disc is not None and (contexts is None or any(contexts))
+                          else [False] * B)
         for b in range(B):
             query = like.new_zeros(D)
             frames = (() if not active_streams[b] else
@@ -22602,9 +22608,13 @@ class BasicModel(BaseModel):
                 for entry in entries:
                     unique.pop(entry[0], None)
                     unique[entry[0]] = entry
-                for i, (identity, point, relative, order) in enumerate(tuple(unique.values())[-C:]):
+                entries = tuple(unique.values())[-C:]
+                for i, (identity, point, relative, order) in enumerate(entries):
                     ids[b, i], values[b, i], valid[b, i], relations[b, i] = identity, point, True, relative
                     orders[b, i] = order
+            # The frame reader already owns the exact admitted identities.
+            # Do not read them back from the tensor just populated above.
+            retained_ids.update(item[0] for item in entries)
             queries.append(query)
         types = self._sentence_reference_types(like)
         cases = None
@@ -22616,13 +22626,12 @@ class BasicModel(BaseModel):
             cases = stage_case_bank(self._concept_owner(), required, limit=self.reconstruction_basis_limit)
             if self.languageSpace.verb_action() is not None and components is not None:
                 from CaseSelection import stage_event_cases
-                frames = [() if disc is None or not bool(active[b]) else
+                frames = [() if not active_streams[b] else
                           tuple(disc.situation_references(b))[-window:] for b in range(B)]
                 cases = stage_event_cases(cases, components.reference_close, frames,
                                           limit=self.reconstruction_basis_limit)
-        inventory = torch.tensor(() if components is None else components.individual_ids,
-                                 dtype=torch.long, device=like.device)
-        inventory = torch.unique(torch.cat((inventory, ids[valid])))
+        inventory = ids.new_tensor(sorted(retained_ids.union(
+            () if components is None else components.individual_ids)))
         interpreter, associations, lexical_capacity, literals = None, None, 0, None
         if getattr(self, '_component_reading', False):
             owner = self._concept_owner()
@@ -22630,10 +22639,9 @@ class BasicModel(BaseModel):
             pairs = set()
             # Existing lexical associations identify candidate occurrences;
             # the situation still bounds which of those can be read here.
-            retained = set(ids[valid].tolist())
             for word in owner.definitions.word_ids:
                 pairs.update((int(word), int(target)) for target in
-                             owner.definitions.objects(word) if target in retained)
+                             owner.definitions.objects(word) if target in retained_ids)
             associations = ids.new_tensor(sorted(pairs)).reshape(-1, 2)
             lexical_capacity = max(collections.Counter(word for word, _ in pairs).values(), default=0)
             arguments = self.languageSpace.parts_of_speech
@@ -23396,7 +23404,8 @@ class BasicModel(BaseModel):
             if sentence_field is not None:
                 self.inputSpace._ar_grammar_leaf_mask = sentence_field.grammar_leaves(source_leaf_mask)
                 if not torch.compiler.is_compiling():
-                    self._sentence_read_order = sentence_field.source_orders()
+                    # _sentence_leaf_positions reads the live field directly.
+                    self._sentence_read_order = None
             elif looks is not None and not torch.compiler.is_compiling():
                 orders = looks.source_orders()
                 self._sentence_read_order = tuple(orders[b] for b in range(B))

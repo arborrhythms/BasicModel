@@ -239,9 +239,10 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
         else:
             target = pool.append_path(None, selected, kind=site.kind, when=when,
                 where=where, stream=stream, order=order)
-        pool.record_link(target, selected, stream, kind=site.kind, order=order)
+        if site.kind == 'reference':
+            pool.reference_ledger._record_key(target, selected, stream, kind=site.kind, order=order)
     with torch.enable_grad():
-        covered_before = None if target is None else pool.value_of(target, live_candidate=True)
+        covered_before = None if target is None else pool.value_of(pool.entries[target], live_candidate=True)
     if target is not None:
         metadata = pool.entries[target].refinement
         if metadata.get('member_kind', site.kind) != site.kind or metadata.get('member_order', order) != order:
@@ -273,13 +274,15 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
         refinement = dict(entry.refinement)
         refinement['members'] = tuple(dict.fromkeys((*refinement.get('members', ()), (site.address, site.concept))))
         pool.entries[target] = replace(entry, refinement=refinement)
-    pool.record_link(target, site.address, stream, kind=site.kind, order=order)
+    # append_path already recorded the clock for other collection kinds.
+    if site.kind == 'reference':
+        pool.reference_ledger._record_key(target, site.address, stream, kind=site.kind, order=order)
     pool.record_reading(target, stream, (1., 0.))
     model = getattr(owner, '_model', None)
     errors = getattr(model, '_sentence_close_errors', None)
     if errors is not None:
         with torch.enable_grad():
-            actual = pool.value_of(target, live_candidate=True) if covered_before is None else covered_before
+            actual = pool.value_of(pool.entries[target], live_candidate=True) if covered_before is None else covered_before
             # Content coordinates exclude form and location without detaching.
             derived = getattr(owner.similarity_codebook, 'mereology', None)
             start = 0 if derived is None or site.kind == 'percept' else derived.percept_event_width

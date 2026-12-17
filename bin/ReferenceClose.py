@@ -272,19 +272,33 @@ class ReferenceClose(nn.Module):
                           STMChunks.orders(chunks)[..., None], resolved[..., None]), -1)
 
     def access_pages(self, chunks):
-        """Resolve one bounded STM snapshot for all the serial preview readers."""
+        """Fixed-width seat and ledger addresses for all preview lanes.
+
+        Do not decode inactive or empty streams. A stale seat must not seed
+        either the native identity fallback or the two typed references.
+        """
+        from Memory import STMChunks
         from ReferenceLedger import _NONE
         ledger = self.components.owner.mtm.reference_ledger
         seats = self.seat_references(chunks)
+        live = chunks[STMChunks.READ] > 0
+        empty = seats.new_tensor([-1, -1, -1, -1, -1, -1, _NONE])
+        seats = torch.where(live[..., None], seats, empty)
         keys = ledger.ordered_codes('entry', ledger.entry_live)
-        # The variable-length clause adapter still needs native addresses.
-        # A single packed view preserves the incoming order for every lane.
-        values = torch.cat((keys, seats.flatten())).tolist()
+        return seats, keys
+
+    def _typed_pages(self, pages, streams):
+        """Resolve addresses only for the variable-length clause reader."""
+        from ReferenceLedger import _NONE
+        seats, keys = pages
+        ledger = self.components.owner.mtm.reference_ledger
+        selected = seats.index_select(0, seats.new_tensor(streams))
+        values = torch.cat((keys, selected.flatten())).tolist()
         retained = ledger._decode('entry', (v for v in values[:len(keys)] if v != _NONE))
         width = seats.size(-1)
         stride = seats.size(1) * width
-        return [([values[i:i + width] for i in range(start, start + stride, width)], retained)
-                for start in (len(keys) + b * stride for b in range(len(seats)))]
+        return {row: ([values[i:i + width] for i in range(start, start + stride, width)], retained)
+                for row, start in zip(streams, (len(keys) + b * stride for b in range(len(streams))))}
 
     def accessible(self, chunks, *, stream=None, include_pool=True, seats=None, page=None):
         """Read identities from shared chunks, optionally adding the live MTM
@@ -449,11 +463,11 @@ class ReferenceClose(nn.Module):
         def current_value(token):
             # Several retained uses can name one unchanged live collection.
             # This working read lasts only for this interpretation.
-            return self.token_value(token)
+            return pool.value_of(pool.entries[token])
         def contracts(identity, members):
             result = set()
             for member in members:
-                entry = pool.entries.get(pool.token_of(member['token']))
+                entry = pool.entries.get(member['token'])
                 metadata = {} if entry is None else entry.refinement
                 order = metadata.get('member_order')
                 if order is None:
@@ -593,7 +607,7 @@ class ReferenceClose(nn.Module):
         # the appropriate order without merging those two collections.
         pool = self.components.owner.mtm
         for candidate in tuple(result.values()):
-            entry = pool.entries.get(pool.token_of(candidate.get('token')))
+            entry = pool.entries.get(candidate.get('token'))
             if entry is not None and entry.symbol is not None:
                 value = point(self.components.owner, entry.symbol)
                 result.setdefault(entry.symbol, dict(value=value, content=self.coordinates(value),
@@ -625,7 +639,7 @@ class ReferenceClose(nn.Module):
             owner = self.components.owner
             groups = {}
             for identity, candidate in individuals.items():
-                entry = owner.mtm.entries.get(owner.mtm.token_of(candidate.get('token') or identity))
+                entry = owner.mtm.entries.get(candidate.get('token') or owner.mtm.token_of(identity))
                 order = (entry.refinement.get('member_order') if entry is not None else None)
                 if order is None:
                     order = candidate.get('member_order')
@@ -686,7 +700,7 @@ class ReferenceClose(nn.Module):
             order = member_order
             if order is None:
                 owner = self.components.owner
-                entry = owner.mtm.entries.get(owner.mtm.token_of(candidate.get('token') or identity))
+                entry = owner.mtm.entries.get(candidate.get('token') or owner.mtm.token_of(identity))
                 order = (entry.refinement.get('member_order', -1) if entry is not None
                          else owner._concept_source_order(identity))
             features.append(torch.stack((candidate_coverage,request_coverage,
@@ -699,7 +713,7 @@ class ReferenceClose(nn.Module):
 
     def continuity(self, candidate, value, *, stream, where, coordinate_read):
         pool = self.components.owner.mtm
-        token = pool.token_of(candidate.get('token'))
+        token = candidate.get('token')
         entry = pool.entries.get(token)
         zeros = value.new_zeros(())
         from RowTime import encoder
@@ -1153,7 +1167,8 @@ class ReferenceClose(nn.Module):
     def preview(self, clause, chunks, *, document=None, position=None, stream=None, reading=None,
                 episode=None, retained=None, page=None):
         """One decision per constituent, reading the retained chunk field."""
-        records = self.accessible(chunks, stream=stream, include_pool=True, page=page)
+        records = ({} if clause is None else
+                   self.accessible(chunks, stream=stream, include_pool=True, page=page))
         individuals = self.individuals(records)
         pending_names = self.pending_names(clause, individuals, stream)
         items, cost = [], self.policy.new_zeros(())
@@ -1255,7 +1270,10 @@ class ReferenceClose(nn.Module):
             if selected is not None:
                 candidate = individuals.get(selected, {})
                 pool = self.components.owner.mtm
-                entry = pool.entries.get(pool.token_of(candidate.get('token') or selected))
+                token = candidate.get('token')
+                if token is None and selected not in introductions:
+                    token = pool.token_of(selected)
+                entry = pool.entries.get(token)
                 if isinstance(selected, int) and candidate.get('token') is None:
                     selected_order = member_order(self.components.owner,
                         Occurrence((), concept=selected), stream=stream)
@@ -1351,10 +1369,11 @@ class ReferenceClose(nn.Module):
         # A posting locates a site; it does not bring its token into focus.
         # Use the occurrence records before the read-time split/merge pass,
         # which may represent an accessible token under another group key.
-        accessible_tokens = {mtm.token_of(store.occurrence_of(location))
-                             for location, _ in plan['records'].values()
-                             if isinstance(location, int)}
-        for address in sorted(store._forward_addresses(names)) if store is not None and names else ():
+        postings = sorted(store._forward_addresses(names)) if store is not None and names else ()
+        accessible_tokens = ({record.get('token') or mtm.token_of(store.occurrence_of(location))
+                              for location, record in plan['records'].values()
+                              if isinstance(location, int)} if postings else set())
+        for address in postings:
             location = store.location(address)
             if not isinstance(location, int):
                 continue
@@ -1485,7 +1504,7 @@ class ReferenceClose(nn.Module):
             if not preview:
                 item['reference'] = reference
             request = node.reference_request
-            token = self.components.owner.mtm.token_of(reference)
+            token = None if reference is None else self.components.owner.mtm.token_of(reference)
             unresolved = (selected in anonymous or (token is not None
                           and self.components.owner.mtm.entries[token].pending))
             if unresolved and request.get('forward_identity') is None and node.subject_word_id >= 0:

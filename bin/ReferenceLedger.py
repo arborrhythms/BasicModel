@@ -1603,8 +1603,7 @@ class ReferenceLedger(nn.Module):
         pending = kind is None if pending is None else pending
         if type(pending) is not bool or (pending and kind not in (None, NULL_CONCEPT)):
             raise ValueError('a pending identity has no resolved kind other than the null concept')
-        if self.token_of(occurrence) != occurrence:
-            self._detach(occurrence)
+        # A direct entry always wins over a mention or actor alias.
         if occurrence in self.entries:
             entry = self.entries[occurrence]
             self.entries[occurrence] = entry.with_actual(
@@ -1615,6 +1614,7 @@ class ReferenceLedger(nn.Module):
             )
             self.names[occurrence] = Name(occurrence, reading)
             return occurrence
+        self._detach(occurrence)
         self._room(retain)
         identity = self._allocate_id(transient)
         self.entries[occurrence] = Token(

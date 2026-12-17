@@ -253,3 +253,22 @@ def test_focus_idea_roundtrip_reads_no_occupancy_from_device():
     census.assert_boundary()
     torch.testing.assert_close(restored.roles, meaning.roles, rtol=0, atol=0)
     assert torch.equal(restored.role_mask, meaning.role_mask)
+
+
+def test_reference_preview_keeps_fixed_device_pages_and_masks_evicted_seats():
+    from test_reference_close import fixture
+    from ReferenceLedger import _NONE
+    resolver, store, atoms = fixture()
+    pool = resolver.components.owner.mtm
+    key = pool.open(('ltm', store.address_domain, 7), kind=5, when=1, value=atoms[0])
+    chunks = C.empty(2, 4, len(atoms[0]), order_caps=(1, 1))
+    chunks[C.REFS][:, 0, 0, 0] = C.OCCURRENCE
+    chunks[C.REFS][:, 0, 0, 1] = 7
+    chunks[C.READ][0, 0] = 1
+    with accelerator_rules(), HostReads() as census:
+        seats, codes = resolver.access_pages(chunks)
+    census.assert_boundary()
+    assert seats.shape == (*chunks[C.READ].shape, 7)
+    assert codes.shape == (pool.reference_ledger.capacity,)
+    assert seats[0, 0, -1] == pool.reference_ledger._codes.lookup(key)
+    assert (seats[1, :, -1] == _NONE).all()
