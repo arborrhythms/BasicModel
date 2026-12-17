@@ -16752,7 +16752,11 @@ class BasicModel(BaseModel):
             brick_step_ready = (not getattr(self, '_brick_grad_accum', False)
                                 or getattr(self, '_brick_grad_last', True))
             if brick_step_ready:
-                if _fineweb_step_performed and hasattr(self, '_inverse_session'):
+                # The local learners step with the optimizer. A preflight
+                # (the batch-size calibration) runs the optimizer at rate
+                # zero and must not move them either.
+                if (_fineweb_step_performed and hasattr(self, '_inverse_session')
+                        and not getattr(self, '_preflight_active', False)):
                     self._inverse_session.commit()
                 self._project_sentence_parameters(optimizer)
                 if _fineweb_step_performed and getattr(self, '_placement_openings', None):
