@@ -118,6 +118,13 @@ compare : $(VENV_STAMP)
 test : $(VENV_STAMP)
 	BASICMODEL_DEVICE=cpu PYTHONPATH=bin $(VENV_PYTHON) test/test_report.py $(TEST_ARGS)
 
+# Keep the historical certification bar even when a new student falls short.
+.PHONY: age_gate
+AGE_GATE_ARGS ?= --single-pump
+age_gate : MODEL = data/MM_early.xml
+age_gate : $(VENV_STAMP)
+	$(PYTHON) bin/Teacher.py --gate --model "$(MODEL)" --min-age 1.00 $(AGE_GATE_ARGS)
+
 # The integration. It pushes the current branch only if the last complete
 # `make test` is logged, ended, and tested this source, and every case that
 # failed has Alec's written ok in test/failures_ok.txt. `make push_check`

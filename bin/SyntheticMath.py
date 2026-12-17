@@ -1,5 +1,5 @@
 """A finite-vocabulary math teacher. Facts and labels are computed at presentation time."""
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from hashlib import sha256
@@ -295,23 +295,24 @@ ECHO_LEARNING_RATE = 3e-4
 
 
 
-def prepare_echo(model, optimizer, *, seed, count, rounds):
+def prepare_echo(model, optimizer, *, seed, count, rounds, teacher=None):
     """Limit only the early motor lesson's step size, retaining optimizer state."""
     rates = [(group, group['lr']) for group in getattr(optimizer, 'param_groups', ())]
     try:
         for group, rate in rates:
             group['lr'] = min(rate, ECHO_LEARNING_RATE)
-        return _prepare_echo(model, optimizer, seed=seed, count=count, rounds=rounds)
+        return _prepare_echo(model, optimizer, seed=seed, count=count, rounds=rounds, teacher=teacher)
     finally:
         for group, rate in rates:
             group['lr'] = rate
 
 
-def _prepare_echo(model, optimizer, *, seed, count, rounds):
+def _prepare_echo(model, optimizer, *, seed, count, rounds, teacher):
     """Measure single-word echo on the student, teaching only while it is missing."""
     from AgeChart import Question
     from Assessment import ECHO_OPERATORS, _text_row, assess_word_echo, begin_echo_lesson, present_context
-    from pretrain_to_age import teach
+    from Teacher import Teacher
+    teach = (teacher or Teacher).teach
     words, _ = echo_practice(seed, count)
     begin_echo_lesson(model)
     familiar = [Question(word, word) for word in words]
@@ -355,14 +356,15 @@ def _prepare_echo(model, optimizer, *, seed, count, rounds):
         teach(model, familiar, optimizer)
 
 
-def practice_recall(model, optimizer, cases, *, rounds):
+def practice_recall(model, optimizer, cases, *, rounds, teacher=None):
     """Measure delayed recall before and after each pass with What.past.
 
     Keep this diagnostic separate from the echo and arithmetic passing bars.
     Each case supplies one previous observation and one question.
     """
     from Assessment import _text_row, begin_echo_lesson
-    from pretrain_to_age import teach
+    from Teacher import Teacher
+    teach = (teacher or Teacher).teach
     begin_echo_lesson(model)
     cases = tuple(cases)
     for attempt in range(rounds + 1):
@@ -393,75 +395,20 @@ def lexical_practice(model, optimizer):
             hook.remove()
 
 
-def teach_examples(model, cases, optimizer):
+def teach_examples(model, cases, optimizer, *, teacher=None):
     """Teach paired premises at the boundary and isolate the voluntary questions."""
     import torch
-    from pretrain_to_age import teach
+    from Teacher import Teacher
+    teach = (teacher or Teacher).teach
     questions = [replace(c, answer=torch.tensor([[c.answer]])) if isinstance(c.answer, float) else c
                  for c in cases]
     if questions:
         teach(model, questions, optimizer)
 
 
-def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-1], review=False):
-    """Teach the first missed skill, recheck prior skills, then give a separate exam."""
-    from Assessment import assess_math_examples
-    if through not in STAGES or rounds < 1 or facts_per_round < 1:
-        raise ValueError('invalid course target or budget')
-    shape = model.inputSpace.scene_shape
-    if not (model.inputSpace.reads_text and model.inputSpace.reads_intensity
-            and model.answers_text and model.answers_intensity):
-        raise ValueError('the synthetic course needs word and intensity inputs and outputs')
-    optimizer = model.getOptimizer()
-    if review:
-        from pretrain_to_age import begin_review
-        begin_review(model, optimizer)
-        # Keep the student's optimizer moments and continue at the early
-        # language rate while alternating modalities and reviewing speech.
-        for group in getattr(optimizer, 'param_groups', ()):
-            group['lr'] = min(group['lr'], ECHO_LEARNING_RATE)
-        model._optimizer = optimizer
-    history = prepare_echo(model, optimizer, seed=seed, count=facts_per_round, rounds=rounds)
-    if history[-1]['status'] != 'passed':
-        return dict(status='learning', first_unmet=history[-1]['stage'], history=history)
-    if review:
-        from AgeChart import Question, early_lessons
-        from pretrain_to_age import review_batch
-        prior_lessons = early_lessons('train')
-        # Reuse only the training cast, now without a preceding cue.
-        names = dict.fromkeys(q.context[0] for q in prior_lessons['one word'])
-        prior_lessons['echo'] = tuple(Question(word, word) for word in names)
-    stages = STAGES[:STAGES.index(through)+1]
-    for index, stage in enumerate(stages):
-        for attempt in range(rounds + 1):
-            for prior in stages[:index+1]:
-                cases = examples(prior, 'validation', seed, facts_per_round, shape)
-                checks = assess_math_examples(model, cases)
-                history.append(dict(stage=prior, round=attempt, checks=checks))
-                if not all(row['correct'] for row in checks):
-                    break
-            else:
-                break
-            if attempt == rounds:
-                return dict(status='learning', first_unmet=prior, history=history)
-            training = examples(prior, 'train', seed + attempt + index * rounds, facts_per_round, shape)
-            lexical = review and prior in ('number names', 'feelings') and model.age.item() >= 1
-            with lexical_practice(model, optimizer) if lexical else nullcontext():
-                teach_examples(model, training, optimizer)
-                if review:
-                    review_batch(model, prior_lessons, ('echo', 'recognise a form', 'one word'), optimizer,
-                                 4 * (index * rounds + attempt))
-    exam = {stage: assess_math_examples(model, examples(stage, 'test', seed, facts_per_round, shape))
-            for stage in stages}
-    passed = all(row['correct'] for checks in exam.values() for row in checks)
-    report = dict(history=history, exam=exam)
-    if through == STAGES[-1]:
-        from AssessmentMath import assess_math_grades
-        grades = assess_math_grades(model, seed, facts_per_round)
-        report['assessment_grades'] = grades
-        passed = passed and all(row['status'] == 'passed' for row in grades.values())
-    report['status'] = 'passed' if passed else 'transfer failed'
-    return report
+def teach_course(model, **options):
+    from pretrain_to_age import teach_math_course
+    return teach_math_course(model, **options)
 
 
 def run_demo(model=None, *, through='addition', facts_per_round=2, rounds=2, seed=0):
@@ -497,7 +444,7 @@ def main(argv=None):
     from pathlib import Path
     from Models import BaseModel
     from data import Data
-    from pretrain_to_age import save_checkpoint
+    from Teacher import Teacher
 
     parser = argparse.ArgumentParser(description='Train on generated word, feeling and collection lessons.')
     parser.add_argument('--model', type=Path, default=Path(__file__).resolve().parents[1]/'data/Basic.xml')
@@ -519,7 +466,7 @@ def main(argv=None):
         report = model.environment.teacher.teach_math(model, seed=args.seed, facts_per_round=args.facts,
                                          rounds=args.rounds, through=args.through, review=args.review)
         if args.save:
-            save_checkpoint(model, args.save)
+            Teacher.save_checkpoint(model, args.save)
         report['corpus_draw'] = args.seed
         print(json.dumps(report))
     finally:

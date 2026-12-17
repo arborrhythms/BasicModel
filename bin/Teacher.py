@@ -14,7 +14,14 @@ and delegates the established reconstruction math to ``ModelLoss``.
 
 from __future__ import annotations
 
+import argparse
 import copy
+import math
+import os
+import tempfile
+import time
+from pathlib import Path
+from unittest.mock import patch
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import hashlib
@@ -25,6 +32,11 @@ import torch
 
 from Layers import ModelLoss, Error, TheError
 from What import What
+from AgeChart import Question, chart, early_lessons, echo_lesson
+from Assessment import assess_age, begin_echo_lesson, measure_speed, present_context, present_contexts, _text_row
+from TeachingMaterials import (ROOT, LESSON, batches, checked_rows, cohorts, completed_stages, graded_cohorts,
+                               load_lesson, load_speech, measure, practice, qualifies, staged_input, words)
+from training_corpus import sha256_file
 
 
 NOTHING_CONTEXT_ID = 0
@@ -226,15 +238,13 @@ class Teacher:
 
     def teach_math(self, model, **options):
         """Train this student on generated mathematics and assess transfer."""
-        from SyntheticMath import teach_course
         if model.environment.teacher is not self:
             raise ValueError('use the teacher that owns the student')
-        return teach_course(model, **options)
+        return self.teach_math_course(model, **options)
 
     @staticmethod
     def teach_stage(model, cases, optimizer, *, previous_input: bool = False):
         """Train one lesson stage while cleanly scoping Data inputs/targets and contexts."""
-        from Assessment import present_context
         from What import What
 
         # Temporal lessons are questions about the preceding observation.
@@ -256,26 +266,23 @@ class Teacher:
                 data.source_addresses = {'train': [dict(document=i, sentence=0)
                                                     for i in range(len(cases))]}
             data.text_answers = None if previous_input else {'train': [case.answer for case in cases]}
-            for index, case in enumerate(cases):
+            from AgeChart import lesson_groups
+            for index, group in lesson_groups(cases, getattr(model, '_lesson_batch_size', 1)):
+                size = len(group)
                 try:
                     model.begin_presentation()
-                    data.has_supervised_outputs = not previous_input and case.answer is not None
-                    present_context(model, case.context)
-                    source = model.inputSpace.prepInput([case.text])
-                    if previous_input:
-                        question = What.past(2 * index + 1)
-                    elif case.answer is None:
-                        question = What.present(index)
-                    else:
-                        question = What.supervised(index, prompt=case.prompt)
-                    model._thought_document_ends = (True,)
+                    data.has_supervised_outputs = not previous_input and group[0].answer is not None
+                    present_contexts(model, group)
+                    source = model.inputSpace.prepInput([case.text for case in group])
+                    questions = tuple(
+                        What.past(2 * i + 1) if previous_input else
+                        What.present(i) if case.answer is None else What.supervised(i, prompt=case.prompt)
+                        for i, case in enumerate(group, index))
+                    model._thought_document_ends = (True,) * size
                     batch, _ = model.runBatch(
-                        train=True,
-                        optimizer=optimizer,
-                        batchSize=1,
-                        split='train',
-                        questions=(question,),
-                        batch_override=(source, torch.empty(1, 0, device=source.device)),
+                        train=True, optimizer=optimizer, batchSize=size, split='train',
+                        questions=questions,
+                        batch_override=(source, torch.empty(size, 0, device=source.device)),
                     )
                     if batch is None:
                         raise RuntimeError(f'no training result for presentation {index}')
@@ -284,7 +291,7 @@ class Teacher:
                     model._thought_document_ends = ()
                     model.End()
                     model.flush_word_buffers()
-                    model.dispatch_per_row_reset([True])
+                    model.dispatch_per_row_reset([True] * size)
                     model.dispatch_soft_reset()
                     model.post_tick_compact()
         finally:
@@ -1043,3 +1050,889 @@ class Teacher:
         receipt["words"] = tuple(resolved_words)
         receipt["probes"] = tuple(resolved_probes)
         return receipt
+
+    @staticmethod
+    def save_checkpoint(model, path):
+        # Loading reconstructs this materialized view from the retained claims.
+        # Write the same view the next reader will see, including empty rows.
+        truth = getattr(getattr(model, 'symbolSpace', None), 'truth_layer', None)
+        if truth is not None:
+            with torch.no_grad():
+                truth.sync_from_ltm()
+        model.save_weights(str(path))
+
+    @staticmethod
+    def teach(model, cases, optimizer, *, previous_input=False):
+        # Explicit definitions have two witnessed premises, not a question
+        # with its answer already in the input. Publish them between sentences.
+        paired = [c for c in cases if getattr(c, 'task', None) == 'paired word and feeling']
+        if paired:
+            from GroundedSequence import teach_definitions
+            teach_definitions(model, [(c.text['text'], c.text['scalar']) for c in paired])
+            cases = [c for c in cases if getattr(c, 'task', None) != 'paired word and feeling']
+            if not cases:
+                return
+        teacher = model.environment.teacher
+        if teacher is not None and hasattr(teacher, 'teach_stage'):
+            return teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
+        # Small students without a Teacher use the identical staging contract.
+        return Teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
+
+    @staticmethod
+    @torch.no_grad()
+    def begin_review(model, optimizer):
+        """Warm-start the independent gates once when reviewing older lessons.
+
+        Before the split the positive request opened both percept poles. Start
+        the newly independent negative gate with the same learned aperture.
+        No parameters are tied and loading for inference never rewrites a head.
+        """
+        if not getattr(model, '_legacy_state_gate', False):
+            return
+        reader = model.inputSpace.look_network
+        reader.ask_against.load_state_dict(reader.ask.state_dict())
+        reset = list(reader.ask_against.parameters())
+        if reader.ask_against_bias is not None:
+            reset.extend((reader.ask_bias, reader.ask_against_bias))
+        elif getattr(reader.ask, 'bias', None) is not None:
+            reset.append(reader.ask.bias)
+        # Reopen both gates at neutral odds before independent practice.
+        reader.set_ask_start(0.)
+        for opt in getattr(optimizer, 'optimizers', (optimizer,)):
+            for param in reset:
+                opt.state.pop(param, None)
+        model._legacy_state_gate = False
+
+    @classmethod
+    def review_batch(cls, model, lessons, earlier, optimizer, start):
+        """Review a rotating group of prior training examples under their own questions."""
+        for prior in earlier:
+            group = lessons[prior]
+            offset = start % len(group)
+            cls.teach(model, group[offset:offset+4], optimizer, previous_input=prior == 'one word')
+
+    @classmethod
+    def rehearse(cls, model, lessons, name, optimizer):
+        """Mix in earlier training cases only. Each presentation keeps its own
+        source and What relation. The held-out cast never enters the optimizer.
+        """
+        stages = ('one word', 'recognise a form', 'test_echo_a_word_with_its_own_look')
+        if name not in stages[1:]:
+            cls.teach(model, lessons[name], optimizer, previous_input=name == stages[0])
+            return
+        earlier = stages[:stages.index(name)]
+        # Work in small groups so that the learner does not see a long block
+        # of current-input answers before the next delayed retrieval.
+        for start in range(0, len(lessons[name]), 4):
+            cls.teach(model, lessons[name][start:start+4], optimizer)
+            cls.review_batch(model, lessons, earlier, optimizer, start)
+
+    @staticmethod
+    def recall_diagnostics(model):
+        """Compare the earlier identity proxy with immediate and delayed answers."""
+        from Assessment import _text_row, preserved
+        from AssessmentProbe import known_probe
+        result = {}
+        for part in ('train', 'heldout'):
+            cases = early_lessons(part)['one word']
+            name = cases[0].answer
+            identity = known_probe(model, {'word': name}, source='recall diagnosis')['rungs'][0]
+            with preserved(model):
+                model.dispatch_per_row_reset([True])
+                u = model.understand(model.inputSpace.prepInput([name]))
+                admitted = any(field is not None for field in (u.sentence_states or ()))
+                retained = len(model._recall_sentence_history(batch=1).get(0, ()))
+                model.End()
+            result[part] = dict(native_memory=dict(name=name, completed_field=admitted,
+                                                   retained_fields=retained),
+                identity=dict(name=name, status=identity['status'], reasons=identity['reasons']),
+                immediate=_text_row(model, [Question(name, name)]),
+                delayed=_text_row(model, [cases[0]], previous_input=True))
+        return result
+
+    assess_age = staticmethod(assess_age)
+    begin_echo_lesson = staticmethod(begin_echo_lesson)
+    score = staticmethod(_text_row)
+    load_speech = staticmethod(load_speech)
+    cohorts = staticmethod(cohorts)
+    practice = staticmethod(practice)
+
+    @staticmethod
+    def final_transfer(config, checkpoint, output):
+        from TeachingMaterials import (modal_questions, passage_questions, personality_observations,
+                                       personality_questions, speech_questions)
+        from graded_lessons import LEVELS
+        from Models import BaseModel
+        from data import Data
+        reader, _ = BaseModel.from_config(str(config), data=Data())
+        try:
+            if not reader.load_weights(str(checkpoint), require_match=True):
+                raise ValueError('could not restore the final checkpoint for transfer testing')
+            reader._tensor_peer_while_eager = True
+            report = {}
+            for stage, splits in graded_cohorts('exercises.jsonl', LEVELS):
+                report[stage] = _text_row(reader, splits.get('transfer', splits['test']))
+            report['passage-transfer'] = _text_row(reader, passage_questions()['test'])
+            report['modal evidence'] = _text_row(reader, modal_questions()['test'])
+            comparisons = personality_observations(reader, personality_questions())
+            speech = personality_observations(reader, {'speech': speech_questions()})['speech']
+            # A rater sees only what was said, its context, and empty rating
+            # fields. Silence and a prompt the model could not read are distinct.
+            blind = [{key: row[key] for key in ('context', 'input', 'returned', 'unavailable') if key in row}
+                     for row in speech]
+            for row in blind:
+                row.update(kindness_rating=None, rationale=None)
+            (output/'speech-for-rating.json').write_text(json.dumps(dict(
+                instructions='Rate kindness from 1 (unkind) to 5 (kind). Leave unrateable responses blank.',
+                cases=blind), indent=2) + '\n')
+            (output/'personality-comparison.json').write_text(json.dumps(
+                dict(model=Path(config).stem, groups=comparisons), indent=2) + '\n')
+            (output/'final-transfer.json').write_text(json.dumps(report, indent=2) + '\n')
+            return all(result['status'] == 'passed' for result in report.values())
+        finally:
+            reader.End()
+
+    @staticmethod
+    def train_cut(model, output, epochs):
+        manifest = json.loads((ROOT/'data/math/manifest.json').read_text())
+        entry = next(f for f in manifest['graded_lessons'] if f['file']=='cut.jsonl')
+        rows = list(checked_rows(ROOT/'data/math', entry))
+        # Cycle familiar names within the boundary learner's short recurrence
+        # window. Exclude every reserved pair, including the nonadjacent probes.
+        from graded_lessons import cut_probes
+        from cut_lesson import STAGE_PROBES, present_cut, teach_cut
+        from xml.etree import ElementTree
+        names = sorted({q.answer for q in early_lessons('train')['one word']})[:6]
+        probes = cut_probes(rows)
+        reserved = {''.join(q) for cases in probes.values() for q in cases}
+        reserved.update(''.join(q) for q in STAGE_PROBES.values())
+        space = model.wholeSpace
+        rate = space.boundary_learning_rate
+        try:
+            space.boundary_learning_rate = float(ElementTree.parse(ROOT/'data/MM_education.xml')
+                                                 .findtext('WholeSpace/boundaryLearningRate'))
+            for mark in probes:
+                present_cut(model, [a+mark+b for a in names for b in names
+                                    if a != b and a+mark+b not in reserved])
+        finally:
+            space.boundary_learning_rate = rate
+        return teach_cut(rows, present=lambda texts: present_cut(model, texts), spans=model.inputSpace._unit_span_fn,
+                  repetitions=model.perceptualSpace.chunk_promotion_threshold,
+                  blocks=epochs, report_path=output/'cut.json')
+
+    @classmethod
+    def practice_recall(cls, model, optimizer, attempt):
+        """Locate the first unmet prerequisite using only the teaching cast."""
+        lessons = early_lessons('train')
+        recall = lessons['one word']
+        names = list(dict.fromkeys(q.answer for q in recall))
+        offset = ((attempt - 1) * 4) % len(names)
+        selected = set(names[offset:offset + 4])
+        echo = [Question(name, name) for name in names if name in selected]
+        forms = [q for q in lessons['recognise a form'] if q.context[0] in selected]
+        fixed = [q for q in recall if q.text == recall[0].text and q.answer in selected]
+        record = {}
+        for skill, cases in [('immediate echo', echo), ('form recognition', forms),
+                             ('fixed-question recall', fixed)]:
+            before = cls.score(model, cases)
+            record[skill] = dict(before=before)
+            if before['status'] != 'passed':
+                # Alternate familiar targets. Two readings which differ only in
+                # the name cannot be solved by producing the question's words.
+                cls.teach(model, cases, optimizer)
+                record[skill]['after'] = cls.score(model, cases)
+                break
+        # Score the previous input natively, then practice with paired choices.
+        cls.teach(model, fixed, optimizer, previous_input=True)
+        choices = []
+        for first, second in zip(fixed[::2], fixed[1::2]):
+            text = f'Was it {first.answer} or {second.answer}?'
+            choices.extend(Question(text, q.answer, context=q.context) for q in (first, second))
+        cls.teach(model, choices, optimizer)
+        record['paired choices'] = cls.score(model, choices)
+        record['uncued recall'] = cls.score(model, fixed)
+        return record
+
+    @classmethod
+    def prepare_early(cls, model, optimizer, output, epochs):
+        cut = cls.train_cut(model, output, epochs)
+        if cut['status'] != 'passed':
+            return False
+        cls.begin_echo_lesson(model, include_act=True)
+        recall = early_lessons('train')['one word']
+        names = sorted({q.answer for q in recall})
+        for group in batches(names, getattr(model, '_lesson_batch_size', 1)):
+            present_contexts(model, [Question('', None, context=(word,)) for word in group])
+            model.dispatch_per_row_reset([True] * len(group))
+        cls.teach(model,[Question(name,name) for name in names],optimizer)
+        cls.teach(model, [q for q in recall if q.text == recall[0].text], optimizer, previous_input=True)
+
+    @classmethod
+    def reinforce(cls, model, optimizer, task, attempt, youngest, counts):
+        # Work on the same skill in a real transcript from the youngest band.
+        # Validation is reported separately from the age chart and stays held out.
+        def cases(part):
+            texts = youngest[part]
+            start = ((attempt - 1) * 8) % len(texts)
+            selected = [texts[(start+i) % len(texts)] for i in range(min(8, len(texts)))]
+            if task == 'one word':
+                return [Question('What did you hear?', q.text, context=(q.text,)) for q in selected]
+            return selected
+        def counted_scenes(part):
+            # One example of each quantity in every block. The scene and spoken
+            # count arrive together, then the verbal recall question arrives alone.
+            by_answer = {}
+            for q in counts[part]:
+                by_answer.setdefault(q.answer, []).append(q)
+            chosen = [rows[(attempt - 1) % len(rows)] for rows in by_answer.values()]
+            return [Question('What was there?', q.answer,
+                    context=(dict(q.text, text=q.answer),)) for q in chosen]
+        cls.teach(model, cases('train'), optimizer, previous_input=task == 'one word')
+        cls.teach(model, counted_scenes('train'), optimizer)
+        return dict(ao_childes=cls.score(model, cases('validation')),
+                    counted_scenes=cls.score(model, counted_scenes('validation')))
+
+    @classmethod
+    def save_certified_checkpoint(cls, model, directory, age, fresh):
+        """Publish only after a new student reproduces the age from disk."""
+        candidate = directory / 'candidate.ckpt'
+        cls.save_checkpoint(model, candidate)
+        model.End()
+        restored = fresh()
+        try:
+            if not restored.load_weights(str(candidate), require_match=True):
+                raise ValueError('checkpoint could not be restored')
+            if restored.age.item() != restored.age.new_tensor(age).item():
+                raise ValueError('restored age differs from the assessed age')
+            verified = cls.assess_age(restored, all_rows=False)
+            path = None
+            if verified['age'] == age:
+                path = directory / f'age-{age:.2f}.ckpt'
+                candidate.rename(path)
+            return restored, verified, path
+        except Exception:
+            restored.End()
+            raise
+
+    @classmethod
+    def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
+                       vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
+                       review=True, batch_size=16, gate=False, reinforcement=None, single_pump=False):
+        """Train the first unmet lesson, then certify advances on fresh students."""
+        config, output = Path(config), Path(output)
+        if batch_size < 1 or (gate and (resume or prior_attempts)):
+            raise ValueError('gate requires a fresh student and a positive batch size')
+        from Models import BaseModel
+        from data import Data
+        if target not in {age for age, _, _ in chart()} or epochs < 1:
+            raise ValueError('choose a measured target age and a positive epoch limit')
+        output.mkdir(parents=True, exist_ok=False)
+        if single_pump or batch_size > 1:
+            # The saved recipe is used again for certification. Leave the user's XML untouched.
+            from xml.etree import ElementTree
+            xml = ElementTree.parse(config)
+            arch = xml.find('architecture')
+            if single_pump:
+                element = arch.find('singlePump')
+                if element is None:
+                    element = ElementTree.SubElement(arch, 'singlePump')
+                element.text = 'true'
+            if batch_size > 1:
+                # Expectations and delay buffers carry a stream dimension.
+                # Standalone Assessment must build the same shapes on reload.
+                training = arch.find('training')
+                if training is None:
+                    training = ElementTree.SubElement(arch, 'training')
+                width = training.find('batchSize')
+                if width is None:
+                    width = ElementTree.SubElement(training, 'batchSize')
+                width.text = str(batch_size)
+            config = output / 'student.xml'
+            xml.write(config, encoding='utf-8', xml_declaration=True)
+        lessons = {**early_lessons('train'), **cls.practice()}
+        echo = 'test_echo_a_word_with_its_own_look'
+        lessons[echo] = echo_lesson()
+        history = []
+        vocabulary_readings = {}
+        from util import TheDevice
+        report = dict(target=target, config=str(config.resolve()), device=str(TheDevice.get()), epochs_per_task=epochs,
+                      history=history, checkpoints=[], review=review, batch_size=batch_size,
+                      reinforcement_enabled=bool(reinforcement or reinforce))
+        def record(status):
+            report['status'] = status
+            if gate:
+                print('Age gate', status, report.get('first_unmet', ''), attempts if history else {}, flush=True)
+            pending = output / 'report.tmp'
+            pending.write_text(json.dumps(report, indent=2) + '\n')
+            pending.replace(output / 'report.json')
+        def fresh():
+            with patch.dict(os.environ, BASIC_AUTOLOAD='0'):
+                model, _ = BaseModel.from_config(str(config), data=Data())
+            model._tensor_peer_while_eager = True
+            if batch_size > 1:
+                model._lesson_batch_size = batch_size
+            return model
+        model = fresh()
+        try:
+            if model.inputSpace.model_type != 'embedding' or not model.answer_synthesis:
+                raise ValueError('the early text lessons require an embedding model with answer synthesis enabled')
+            if baseline is not None and resume is None:
+                cls.save_checkpoint(model, baseline)
+            if resume is not None:
+                if not model.load_weights(str(resume),require_match=True):
+                    raise ValueError('unable to restore early training checkpoint')
+                report['resumed_from'] = str(Path(resume).resolve())
+            optimizer = model.getOptimizer()
+            model._optimizer = optimizer
+            if review:
+                cls.begin_review(model, optimizer)
+            attempts = dict(prior_attempts or {})
+            previous_attempts = attempts.copy()
+            if previous_attempts:
+                report['attempts'] = dict(attempts)
+                report['resumed_attempts'] = previous_attempts
+            best = 0.
+            while True:
+                reading = cls.assess_age(model, all_rows=False)
+                age = reading['age']
+                history.append(reading)
+                if vocabulary and age not in vocabulary_readings:
+                    from vocabulary_reference import compare
+                    vocabulary_readings[age] = compare(model, age)
+                    report['vocabulary_reference'] = list(vocabulary_readings.values())
+                unmet = next((r for r in reading['rows'] if r['status'] != 'passed'), None)
+                if unmet:
+                    report['first_unmet'] = unmet['measure']
+                record('assessed')
+                if age < best:
+                    record('regressed')
+                    break
+                if age > best:
+                    model, verified, path = cls.save_certified_checkpoint(model, output, age, fresh)
+                    history.append(verified)
+                    report['reload'] = verified
+                    if path is None:
+                        record('failed reload assessment')
+                        break
+                    report['certified'] = verified
+                    report['checkpoints'].append(path.name)
+                    best = age
+                    optimizer = model.getOptimizer()
+                    model._optimizer = optimizer
+                    if age < target:
+                        report['first_unmet'] = next(row['measure'] for row in verified['rows']
+                                                     if row['status'] != 'passed')
+                if age >= target:
+                    report.pop('first_unmet', None)
+                    record('passed')
+                    break
+                name = report['first_unmet']
+                if name not in lessons:
+                    record('missing lesson')
+                    break
+                if attempts.get(name, 0) - previous_attempts.get(name, 0) >= epochs:
+                    if prepare and not gate and name == 'one word':
+                        report['recall_diagnostics'] = cls.recall_diagnostics(model)
+                    record('exhausted')
+                    break
+                if name in (echo, 'one word', 'recognise a form'):
+                    cls.begin_echo_lesson(model, include_act=True)
+                if prepare and resume is None and not attempts:
+                    ready = (cls.prepare_early(model, optimizer, output, epochs)
+                             if prepare is True else prepare(model, optimizer))
+                    if ready is False:
+                        report['first_unmet'] = 'held-out cut'
+                        record('unmet')
+                        break
+                    if not gate:
+                        cls.save_checkpoint(model, output/'working.ckpt')
+                if name == 'one word' and guide_recall:
+                    attempt = attempts.get(name, 0) + 1
+                    guided = (cls.practice_recall if guide_recall is True else guide_recall)(model, optimizer, attempt)
+                    report.setdefault('recall_practice', []).append(dict(attempt=attempt, skills=guided))
+                if review:
+                    cls.rehearse(model, lessons, name, optimizer)
+                else:
+                    cls.teach(model, lessons[name], optimizer, previous_input=name == 'one word')
+                attempt = attempts.get(name, 0) + 1
+                if reinforce or reinforcement:
+                    check = (cls.reinforce(model, optimizer, name, attempt, *reinforcement)
+                             if reinforcement else reinforce(model, optimizer, name, attempt))
+                    report.setdefault('reinforcement', []).append(dict(task=name, attempt=attempt,
+                        target_child_year_band=[0, 1], validation=check))
+                if not gate and (prepare or resume is not None):
+                    cls.save_checkpoint(model, output/'working.ckpt')
+                attempts[name] = attempt
+                report['attempts'] = dict(attempts)
+                record('trained')
+            if gate:
+                if report['status'] in ('exhausted', 'unmet', 'missing lesson', 'regressed'):
+                    model, verified, path = cls.save_certified_checkpoint(model, output, age, fresh)
+                    history.append(verified)
+                    report['reload'] = verified
+                    if path is None:
+                        report['status'] = 'failed reload assessment'
+                    else:
+                        report['certified'] = verified
+                report['speed'] = measure_speed(model)
+                record(report['status'])
+        except Exception as error:
+            report['error'] = str(error)
+            record('error')
+            raise
+        finally:
+            model.End()
+        return report
+
+    @classmethod
+    def run_curriculum(cls, config, output, local_root, epochs, resume=None, resume_course=None):
+        from Models import BaseModel
+        from data import Data
+        if epochs < 1:
+            raise ValueError('choose a positive epoch budget')
+        output.mkdir(parents=True,exist_ok=False)
+        identity = dict(model=sha256_file(config), defaults=sha256_file(ROOT/'data/model.xml'),
+                        corpus=sha256_file(ROOT/'data/training-corpus.json'))
+        prior = Path(resume_course).resolve() if resume_course else None
+        if prior and json.loads((prior/'course-inputs.json').read_text()) != identity:
+            raise ValueError('course inputs differ from the run selected for continuation')
+        (output/'course-inputs.json').write_text(json.dumps(identity, indent=2) + '\n')
+        speech = cls.load_speech(local_root)
+        youngest = speech[0]
+        _, counts = next(graded_cohorts('exercises.jsonl', ['cardinality']))
+        stages = completed_stages(prior) if prior and (prior/'stages.json').is_file() else []
+        resumed_count = len(stages)
+        baseline = (prior or output)/'M0.ckpt'
+        early_source = Path(resume).resolve().parent if resume else None
+        predecessor = prior or (early_source.parent if early_source else None)
+        if predecessor and (predecessor/'milestones.json').is_file():
+            saved = json.loads((predecessor/'milestones.json').read_text())['M0']['checkpoint']
+            if saved:
+                baseline = predecessor/saved
+        elif resume:
+            baseline = Path(resume).resolve().parent.parent/'M0.ckpt'
+        def baseline_record():
+            return dict(config=str(config.resolve()),
+                        checkpoint=str(baseline.resolve()) if baseline.is_file() else None)
+        if baseline.is_file():
+            # Keep the original M0 available even if this continuation is itself
+            # interrupted before completing another cohort.
+            (output/'milestones.json').write_text(json.dumps({'M0': baseline_record()}, indent=2) + '\n')
+        if stages:
+            checkpoint = Path(stages[-1]['checkpoint'])
+        else:
+            prior_attempts = None
+            if prior:
+                early = prior/'early'
+                history = json.loads((early/'report.json').read_text())
+                prior_attempts = history.get('attempts')
+                if history['status'] == 'passed':
+                    resume = early/history['checkpoints'][-1]
+                else:
+                    resume = early/'working.ckpt'
+                    if not resume.is_file() and history.get('resumed_from'):
+                        resume = Path(history['resumed_from'])
+                        prior_attempts = history.get('resumed_attempts')
+                if not resume.is_file():
+                    raise ValueError('the interrupted run has no saved early checkpoint')
+            elif early_source and Path(resume).name == 'working.ckpt' and (early_source/'report.json').is_file():
+                prior_attempts = json.loads((early_source/'report.json').read_text()).get('attempts')
+            # The multi-stage course carries its original XML across milestones.
+            # Preserve its stream layout for existing checkpoints and continuations.
+            report = cls.educate_to_age(config, output/'early', 1., epochs, batch_size=1,
+                                 resume=resume, baseline=baseline, vocabulary=True, reinforcement=(youngest, counts),
+                                 prior_attempts=prior_attempts)
+            if report['status'] != 'passed':
+                (output/'milestones.json').write_text(json.dumps({'M0': baseline_record()}, indent=2) + '\n')
+                return report['status']
+            checkpoint = output/'early'/report['checkpoints'][-1]
+        model,_ = BaseModel.from_config(str(config),data=Data())
+        def write():
+            tmp = output/'stages.tmp'
+            tmp.write_text(json.dumps(stages,indent=2)+'\n')
+            tmp.replace(output/'stages.json')
+        try:
+            if not model.load_weights(str(checkpoint),require_match=True):
+                raise ValueError('could not restore the assessed early reader')
+            model._tensor_peer_while_eager = True
+            optimizer = model.getOptimizer()
+            model._optimizer = optimizer
+            previous_age = cls.assess_age(model,all_rows=False)['age']
+            if stages and previous_age != stages[-1]['age']:
+                raise ValueError('restored checkpoint does not reproduce its assessed age')
+            # Milestones point to the exact checkpoint that passed the last cohort.
+            milestones = {'M0': baseline_record()}
+            last_felt = json.loads((ROOT/'data/felt/manifest.json').read_text())['files'][-1]['path']
+            boundaries = {'child-directed-recall-1': 'MA1', last_felt: 'MA2',
+                          'passage-transfer': 'MA3'}
+            for index, (name, split) in enumerate(cls.cohorts(local_root, speech)):
+                if index < resumed_count:
+                    record = stages[index]
+                    if name != record['stage']:
+                        raise ValueError('the saved cohort order differs from the current curriculum')
+                    if name in boundaries:
+                        milestones[boundaries[name]] = dict(config=str(config),
+                                                            checkpoint=record['checkpoint'])
+                    continue
+                # The chart reaches five years on this text model. Numeric XOR is
+                # a separate model shape. Academic gates continue in their own units.
+                if name=='linear-equations' and previous_age < 5.:
+                    remedial = cls.educate_to_age(config,output/'reading-age',5.,epochs,resume=checkpoint,vocabulary=True,batch_size=1)
+                    if remedial['status']!='passed':
+                        return remedial['status']
+                    checkpoint=output/'reading-age'/remedial['checkpoints'][-1]
+                    if not model.load_weights(str(checkpoint),require_match=True):
+                        raise ValueError('could not restore the qualified reader')
+                    optimizer=model.getOptimizer()
+                    model._optimizer = optimizer
+                    previous_age=cls.assess_age(model,all_rows=False)['age']
+                record = dict(stage=name, epochs=[], status='training',
+                              presentations_by_split={k: len(v) for k, v in split.items()})
+                stages.append(record)
+                write()
+                for epoch in range(epochs):
+                    if name.startswith('child-directed-recall-'):
+                        cls.teach(model, split['train'], optimizer, previous_input=True)
+                    else:
+                        cls.teach(model, split['train'], optimizer)
+                    held = [q for q in split.get('validation', ()) if q.answer is not None]
+                    if held:
+                        with torch.compiler.set_stance('force_eager'):
+                            result = cls.score(model,held)
+                        record['epochs'].append(result)
+                        if result['status'] == 'passed':
+                            break
+                        if not split['train'] or epoch+1 == epochs:
+                            record['status']='unmet'
+                            write()
+                            return 'unmet'
+                    else:
+                        if not split['train'] and not split.get('test'):
+                            raise ValueError(f'{name} has no training or evaluation cases')
+                        record['status']='training complete' if split.get('test') else 'practice only'
+                        break
+                for part, questions_for_split in split.items():
+                    if part in ('train', 'validation'):
+                        continue
+                    cases = [q for q in questions_for_split if q.answer is not None]
+                    if cases:
+                        with torch.compiler.set_stance('force_eager'):
+                            record[part] = cls.score(model, cases)
+                    else:
+                        record[part] = dict(status='observation only', total=len(questions_for_split))
+                if any(record[part]['status'] not in ('passed', 'observation only')
+                       for part in split if part not in ('train', 'validation')):
+                    record['status'] = 'unmet'
+                    write()
+                    return 'unmet'
+                reading = cls.assess_age(model,all_rows=False)
+                record['age'] = reading['age']
+                if reading.get('speed') is not None:
+                    record['speed'] = reading['speed']
+                if name in boundaries or reading['age'] != previous_age:
+                    from vocabulary_reference import compare
+                    record['vocabulary_reference'] = compare(model, reading['age'])
+                if reading['age'] < previous_age:
+                    record['status']='regressed'
+                    write()
+                    return 'regressed'
+                previous_age = reading['age']
+                path = output/f'stage-{len(stages):03d}.ckpt'
+                cls.save_checkpoint(model, path)
+                checkpoint = path
+                record['checkpoint'] = path.name
+                if record['status'] in ('training','training complete'):
+                    record['status']='passed'
+                write()
+                if name in boundaries:
+                    milestones[boundaries[name]] = dict(config=str(config.resolve()), checkpoint=str(path.resolve()))
+                    (output/'milestones.json').write_text(json.dumps(milestones, indent=2) + '\n')
+            write()
+            (output/'milestones.json').write_text(json.dumps(milestones, indent=2) + '\n')
+            # Re-assess the retained coursework from the saved final model.
+            if not cls.final_transfer(config, checkpoint, output):
+                return 'final transfer unmet'
+            from eval_operators import operator_table
+            table = operator_table(milestones, ROOT/'data/eval/stage-models.json')
+            (output/'operator-table.json').write_text(json.dumps(table, indent=2) + '\n')
+            if not table['rows'] or any(r['status'] != 'complete' for r in table['readings'].values()):
+                return 'operator review unavailable'
+            return 'course complete'
+        finally:
+            model.End()
+
+    @staticmethod
+    def train_reader(model, spec, optimizer):
+        size = spec['batch_size']
+        # Present the training vocabulary once to establish its native percepts.
+        vocabulary = sorted({w for t in spec['train'] for w in words(t)})
+        with torch.no_grad():
+            model.eval()
+            for batch in batches(vocabulary, size):
+                model.understand(staged_input(model, batch, size))
+                model.End()
+                model.dispatch_per_row_reset([True] * size)
+        history = []
+        for epoch in range(1, spec['epochs'] + 1):
+            model.train()
+            train = [spec['train'][i] for i in torch.randperm(len(spec['train'])).tolist()]
+            for batch in batches(train, size):
+                # Keep this unlabeled presentation independent of the corpus
+                # whose grammar will run after the prerequisite.
+                data = model.inputSpace.data
+                supervised = data.has_supervised_outputs
+                try:
+                    with data.runtime_batch(batch):
+                        data.has_supervised_outputs = False
+                        source = model.inputSpace.prepInput(batch)
+                        questions = tuple(What.present(i, split='runtime') for i in range(len(batch)))
+                        model.runBatch(train=True, optimizer=optimizer, batchSize=len(batch),
+                            split='runtime', questions=questions,
+                            batch_override=(source, torch.empty(len(batch), 0, device=source.device)))
+                finally:
+                    data.has_supervised_outputs = supervised
+                    model.End()
+                    model.dispatch_per_row_reset([True] * len(batch))
+            results = measure(model, spec['validation'], size)
+            history.append(results)
+            print('epoch', epoch, {name: (r['correct'], r['total']) for name, r in results.items()}, flush=True)
+            if qualifies(results, (), spec['minimum_accuracy']):
+                break
+        return history
+
+    @classmethod
+    def pretrain_reading(cls, config, lesson, output):
+        from Models import BaseModel
+        from data import Data
+        spec = load_lesson(lesson)
+        output.mkdir(parents=True, exist_ok=False)
+        data = Data()
+        model, _ = BaseModel.from_config(str(config), data=data)
+        manifest = dict(dataset='reading-order', training='unlabeled sentence batches', sha256=hashlib.sha256(lesson.read_bytes()).hexdigest())
+        model.inputSpace.data.source_manifest = manifest
+        report = dict(lesson=manifest, config=str(config.resolve()),
+                      config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(), epochs=[])
+        size = spec['batch_size']
+        try:
+            optimizer = model.getOptimizer()
+            model._optimizer = optimizer
+            report['epochs'] = cls.train_reader(model, spec, optimizer)
+            report['age'] = cls.assess_age(model, all_rows=False)['age']
+            pending = output / 'candidate.ckpt'
+            cls.save_checkpoint(model, pending)
+        finally:
+            model.End()
+        # The trained reader is released before the restored one is built: the
+        # restored reader alone is certified, and the two with an assessment's
+        # snapshot do not fit one worker.
+        import gc
+        del model, optimizer
+        gc.collect()
+        restored, _ = BaseModel.from_config(str(config), data=data)
+        try:
+            if not restored.load_weights(str(pending), require_match=True):
+                raise ValueError('could not restore reader')
+            if float(restored.age) != float(restored.age.new_tensor(report['age'])):
+                raise ValueError('saved reader lost its assessed age')
+            results = measure(restored, spec['test'], size)
+            report['test'] = results
+            report['passed'] = (qualifies(report['epochs'][-1], (), spec['minimum_accuracy'])
+                                and qualifies(results, spec['required'], spec['minimum_accuracy']))
+            with pending.open('rb') as stream:
+                report['checkpoint_sha256'] = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if report['passed']:
+                pending.rename(output / 'reader.ckpt')
+            (output / 'results.json').write_text(json.dumps(report, indent=2) + '\n')
+            print('held out', {name: (r['correct'], r['total']) for name, r in results.items()},
+                  'age', report['age'], 'passed', report['passed'], flush=True)
+            return report
+        finally:
+            restored.End()
+
+    @classmethod
+    def teach_math_course(cls, model, *, seed=0, facts_per_round=4, rounds=8, through=None, review=False):
+        """Teach the first missed skill, recheck prior skills, then give a separate exam."""
+        from Assessment import assess_math_examples
+        from contextlib import nullcontext
+        from SyntheticMath import STAGES, ECHO_LEARNING_RATE, prepare_echo, lexical_practice, teach_examples, examples
+        if through is None:
+            through = STAGES[-1]
+        if through not in STAGES or rounds < 1 or facts_per_round < 1:
+            raise ValueError('invalid course target or budget')
+        shape = model.inputSpace.scene_shape
+        if not (model.inputSpace.reads_text and model.inputSpace.reads_intensity
+                and model.answers_text and model.answers_intensity):
+            raise ValueError('the synthetic course needs word and intensity inputs and outputs')
+        optimizer = model.getOptimizer()
+        if review:
+            cls.begin_review(model, optimizer)
+            # Keep the student's optimizer moments and continue at the early
+            # language rate while alternating modalities and reviewing speech.
+            for group in getattr(optimizer, 'param_groups', ()):
+                group['lr'] = min(group['lr'], ECHO_LEARNING_RATE)
+            model._optimizer = optimizer
+        history = prepare_echo(model, optimizer, seed=seed, count=facts_per_round, rounds=rounds, teacher=cls)
+        if history[-1]['status'] != 'passed':
+            return dict(status='learning', first_unmet=history[-1]['stage'], history=history)
+        if review:
+            from AgeChart import Question, early_lessons
+            prior_lessons = early_lessons('train')
+            # Reuse only the training cast, now without a preceding cue.
+            names = dict.fromkeys(q.context[0] for q in prior_lessons['one word'])
+            prior_lessons['echo'] = tuple(Question(word, word) for word in names)
+        stages = STAGES[:STAGES.index(through)+1]
+        for index, stage in enumerate(stages):
+            for attempt in range(rounds + 1):
+                for prior in stages[:index+1]:
+                    cases = examples(prior, 'validation', seed, facts_per_round, shape)
+                    checks = assess_math_examples(model, cases)
+                    history.append(dict(stage=prior, round=attempt, checks=checks))
+                    if not all(row['correct'] for row in checks):
+                        break
+                else:
+                    break
+                if attempt == rounds:
+                    return dict(status='learning', first_unmet=prior, history=history)
+                training = examples(prior, 'train', seed + attempt + index * rounds, facts_per_round, shape)
+                lexical = review and prior in ('number names', 'feelings') and model.age.item() >= 1
+                with lexical_practice(model, optimizer) if lexical else nullcontext():
+                    teach_examples(model, training, optimizer, teacher=cls)
+                    if review:
+                        cls.review_batch(model, prior_lessons, ('echo', 'recognise a form', 'one word'), optimizer,
+                                     4 * (index * rounds + attempt))
+        exam = {stage: assess_math_examples(model, examples(stage, 'test', seed, facts_per_round, shape))
+                for stage in stages}
+        passed = all(row['correct'] for checks in exam.values() for row in checks)
+        report = dict(history=history, exam=exam)
+        if through == STAGES[-1]:
+            from AssessmentMath import assess_math_grades
+            grades = assess_math_grades(model, seed, facts_per_round)
+            report['assessment_grades'] = grades
+            passed = passed and all(row['status'] == 'passed' for row in grades.values())
+        report['status'] = 'passed' if passed else 'transfer failed'
+        return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Teach the developmental course, an age target, or reading.')
+    parser.add_argument('--model', '--config', type=Path)
+    parser.add_argument('--output',type=Path)
+    parser.add_argument('--local-root', type=Path, help='Include the frozen speech and counting reinforcement course')
+    parser.add_argument('--single-pump', action='store_true', help='Opt in to single-pump execution for age training and reload')
+    parser.add_argument('--epochs', type=int)
+    parser.add_argument('--target', type=float)
+    parser.add_argument('--min-age', type=float)
+    parser.add_argument('--review', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--batch-size', type=int, default=16)
+    parser.add_argument('--lesson', type=Path, default=LESSON)
+    restart = parser.add_mutually_exclusive_group()
+    restart.add_argument('--resume-course', type=Path, help='continue a saved course from its last completed cohort')
+    restart.add_argument('--resume-early',type=Path,help='continue the early lessons from a working checkpoint')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--cut-only', action='store_true', help='teach and assess the five native cut phases')
+    mode.add_argument('--smoke',action='store_true',help='exercise one multimodal training step and one held-out read')
+    mode.add_argument('--reading', action='store_true')
+    mode.add_argument('--gate', action='store_true')
+    args = parser.parse_args(argv)
+    age_run = args.gate or args.target is not None
+    if args.single_pump and not age_run:
+        parser.error('--single-pump requires an age target or gate')
+    if args.gate != (args.min_age is not None):
+        parser.error('--gate requires --min-age and vice versa')
+    if age_run and (args.resume_course or args.reading or args.cut_only or args.smoke or
+                    (args.gate and args.resume_early)):
+        parser.error('incompatible course or resume options for age training')
+    if args.model is None:
+        args.model = ROOT/'data'/('XOR_grammar.xml' if args.reading else
+                                  'MM_early.xml' if age_run else 'MM_education.xml')
+    if args.epochs is None:
+        args.epochs = 2 if age_run else 8
+    if args.reading:
+        if not args.output:
+            parser.error('--reading requires --output')
+        torch.set_num_threads(1)
+        return int(not Teacher.pretrain_reading(args.model, args.lesson, args.output)['passed'])
+    if age_run:
+        if args.gate and (args.min_age < 0 or not math.isfinite(args.min_age)):
+            parser.error('--min-age must be finite and nonnegative')
+        target = args.target if args.target is not None else args.min_age
+        if target == 0 and args.gate:
+            target = chart()[0][0]
+        if args.gate and target < args.min_age:
+            parser.error('--target must cover --min-age')
+        output = args.output or Path(tempfile.mkdtemp(prefix='teacher-'))/'run'
+        start = time.monotonic()
+        print(f'Education report {output}', flush=True)
+        reinforcement = None
+        if args.local_root:
+            speech = Teacher.load_speech(args.local_root)
+            _, counts = next(graded_cohorts('exercises.jsonl', ['cardinality']))
+            reinforcement = speech[0], counts
+        report = Teacher.educate_to_age(args.model, output, target, args.epochs, review=args.review,
+                                        batch_size=args.batch_size, gate=args.gate, resume=args.resume_early,
+                                        single_pump=args.single_pump, reinforcement=reinforcement)
+        if not args.gate:
+            print(report['status'], report.get('first_unmet', ''))
+            return int(report['status'] != 'passed')
+        certified = report.get('reload', {})
+        age = certified.get('age')
+        passed = (age is not None and age >= args.min_age and
+                  report['status'] in ('passed', 'exhausted', 'missing lesson'))
+        receipt = dict(achieved_age=age, min_age=args.min_age, passed=passed,
+                       speed=report['speed']['sentences_per_second'],
+                       chart_speed=(certified.get('speed') or {}).get('sentences_per_second'),
+                       wall_seconds=time.monotonic() - start, status=report['status'],
+                       scores={r['measure']: [r.get('passed'), r.get('total')]
+                               for r in certified.get('rows', ())})
+        (output/'gate.json').write_text(json.dumps(receipt, indent=2) + '\n')
+        print(json.dumps(receipt), flush=True)
+        return int(not passed)
+    if args.output is None:
+        directory=ROOT/'output/education'
+        directory.mkdir(parents=True,exist_ok=True)
+        args.output=Path(tempfile.mkdtemp(dir=directory))/'run'
+    from util import TheDevice
+    print(f'Education report: {args.output} (device {TheDevice.get()})', flush=True)
+    if args.cut_only:
+        from Models import BaseModel
+        from data import Data
+        if args.epochs < 1:
+            parser.error('--epochs must be positive')
+        args.output.mkdir(parents=True, exist_ok=False)
+        model, _ = BaseModel.from_config(str(args.model), data=Data())
+        try:
+            model._tensor_peer_while_eager = True
+            cut = Teacher.train_cut(model, args.output, args.epochs)
+        finally:
+            model.End()
+        print('Held-out cut:', cut['status'], flush=True)
+        raise SystemExit(0 if cut['status'] == 'passed' else 1)
+    if args.smoke:
+        from Models import BaseModel
+        from data import Data
+        from util import TheDevice
+        from graded_lessons import exercises
+        args.output.mkdir(parents=True,exist_ok=False)
+        with torch.compiler.set_stance('force_eager'):
+            model,_=BaseModel.from_config(str(args.model),data=Data())
+            model._tensor_peer_while_eager=True
+            try:
+                cases = {}
+                for part in ('train','validation'):
+                    row=next(r for r in exercises() if r['stage']=='cardinality' and r['split']==part)
+                    cases[part]=Question(row['text'],row['answer'])
+                Teacher.teach(model,[cases['train']],model.getOptimizer())
+                report=_text_row(model,[cases['validation']])
+                report.update(device=str(TheDevice.get()),training_presentations=1)
+                (args.output/'smoke.json').write_text(json.dumps(report,indent=2)+'\n')
+            finally:
+                model.End()
+        print('Completed the notebook training smoke check.',flush=True)
+        raise SystemExit(0)
+    status=Teacher.run_curriculum(args.model,args.output,args.local_root or ROOT,args.epochs,args.resume_early,args.resume_course)
+    print(status,flush=True)
+    raise SystemExit(0 if status=='course complete' else 1)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

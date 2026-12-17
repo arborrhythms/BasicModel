@@ -1,0 +1,178 @@
+"""Admission requires the restored student's own answers."""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from AgeChart import Question, early_lessons
+from Teacher import Teacher, main
+from What import WhatRelation
+from data import Data
+
+
+def test_independent_delayed_questions_keep_their_document_and_final_short_batch():
+    data = Data()
+    old = data.train_input, data.source_addresses, data.text_answers, data.has_supervised_outputs
+    prefixes, questions, resets = [], [], []
+    noop = lambda: None
+
+    def understand(source):
+        prefixes.append(source.flatten().tolist())
+
+    def run(**options):
+        assert data.text_answers is None and not data.has_supervised_outputs
+        assert options['batchSize'] == len(options['questions'])
+        for question in options['questions']:
+            assert question.relation == WhatRelation.PAST
+            questions.append((question.where, data.what(question).what))
+        return object(), None
+
+    model = SimpleNamespace(
+        _lesson_batch_size=2, inputSpace=SimpleNamespace(data=data,
+            prepInput=lambda rows: torch.tensor([len(s) for s in rows])),
+        train=noop, End=noop, understand=understand, begin_presentation=noop,
+        flush_word_buffers=noop, dispatch_soft_reset=noop, post_tick_compact=noop,
+        dispatch_per_row_reset=resets.append, runBatch=run)
+    cases = [Question('What was there?', word, context=(word,)) for word in ('Ash', 'Dawn', 'Birch')]
+    Teacher.teach_stage(model, cases, None, previous_input=True)
+    assert prefixes == [[3, 4], [5]]
+    assert resets == [[True, True], [True]]
+    assert questions == [(1, 'Ash'), (3, 'Dawn'), (5, 'Birch')]
+    assert (data.train_input, data.source_addresses, data.text_answers, data.has_supervised_outputs) == old
+
+
+@pytest.mark.parametrize('restored_age, expected_exit', [(0., 1), (.7, 0)])
+def test_gate_requires_clean_reload_and_keeps_training_disjoint(tmp_path, monkeypatch,
+                                                              restored_age, expected_exit):
+    import os
+    from Models import BaseModel
+    import Teacher as module
+    students, events = [], []
+
+    class Student:
+        answer_synthesis = True
+        inputSpace = SimpleNamespace(model_type='embedding')
+
+        def __init__(self):
+            self.age = torch.tensor(0.)
+            self.trained = False
+
+        def getOptimizer(self):
+            return object()
+
+        def save_weights(self, filename):
+            Path(filename).write_text(str(float(self.age)))
+
+        def load_weights(self, filename, require_match):
+            assert require_match and self is not students[0]
+            self.age.fill_(float(Path(filename).read_text()))
+            events.append('load')
+            return True
+
+        def End(self):
+            pass
+
+    def fresh(*args, **kwargs):
+        from xml.etree import ElementTree
+        assert os.environ['BASIC_AUTOLOAD'] == '0'
+        assert Path(args[0]) == output/'student.xml'
+        recipe = ElementTree.parse(args[0])
+        assert recipe.findtext('architecture/training/batchSize') == '16'
+        assert recipe.findtext('architecture/singlePump') == 'true'
+        students.append(Student())
+        return students[-1], {}
+
+    def assess(model, *, all_rows):
+        assert not all_rows
+        events.append('assess')
+        age = restored_age if model is not students[0] else (.7 if model.trained else 0.)
+        model.age.fill_(age)
+        return dict(age=age, rows=[dict(measure='one word', status='passed' if age else 'failed',
+                                        passed=8 if age else 0, total=8)],
+                    speed={'sentences_per_second': 3.})
+
+    def teach(model, cases, optimizer, *, previous_input):
+        assert previous_input and cases == early_lessons('train')['one word']
+        events.append('teach')
+        model.trained = True
+
+    monkeypatch.setattr(BaseModel, 'from_config', fresh)
+    monkeypatch.setattr(Teacher, 'assess_age', staticmethod(assess))
+    monkeypatch.setattr(Teacher, 'teach', staticmethod(teach))
+    monkeypatch.setattr(Teacher, 'begin_echo_lesson', staticmethod(lambda *a, **kw: None))
+    monkeypatch.setattr(Teacher, 'prepare_early', staticmethod(lambda *a: events.append('prepare')))
+    monkeypatch.setattr(Teacher, 'practice_recall', staticmethod(lambda *a: events.append('practice')))
+    monkeypatch.setattr(module, 'measure_speed', lambda student: dict(sentences_per_second=2.))
+    monkeypatch.setattr(Teacher, 'load_speech', staticmethod(lambda root: ['speech']))
+    monkeypatch.setattr(Teacher, 'reinforce', staticmethod(lambda *a: events.append('reinforce') or {'ok': True}))
+    output = tmp_path/'run'
+    assert main(['--gate', '--local-root', str(tmp_path), '--min-age', '.7',
+                 '--single-pump', '--output', str(output)]) == expected_exit
+    assert events == ['assess', 'prepare', 'practice', 'teach', 'reinforce', 'assess', 'load', 'assess']
+    assert json.loads((output/'report.json').read_text())['reinforcement'][0]['validation'] == {'ok': True}
+    report = json.loads((output/'gate.json').read_text())
+    assert report['achieved_age'] == restored_age
+    assert report['speed'] == 2. and report['chart_speed'] == 3.
+    assert (output/'age-0.70.ckpt').exists() == (expected_exit == 0)
+
+
+def test_unfinished_pump_does_not_publish_a_clause_or_discard_another_lane(monkeypatch):
+    import Comprehension
+    import Extension
+    from ClauseJournal import IncompleteClause
+
+    model = SimpleNamespace(single_pump=True, _sentence_leaf_positions=lambda *_: ())
+    field = SimpleNamespace(concept_ids=torch.tensor([1]), evidence=torch.ones(1, 2, 1, 2),
+                            where=torch.ones(2, 1, 2), when=torch.ones(2, 1, 2))
+    record = SimpleNamespace(open_field=field)
+    programs = (object(), object())
+    completed = object()
+
+    def read(model, program, field, row, positions, *, evaluation):
+        if row == 0:
+            raise IncompleteClause('no selected relation')
+        evaluation.result = completed
+        return (SimpleNamespace(field=Extension.ConceptSet(torch.tensor([1]), torch.ones(1, 2))),)
+
+    monkeypatch.setattr(Comprehension, 'close_controls', lambda programs: (None, None))
+    monkeypatch.setattr(Comprehension, 'Evaluation', lambda *a, **kw: SimpleNamespace(result=None))
+    monkeypatch.setattr(Extension, 'reading', read)
+    roots, _, meanings = Extension.understand(model, record, programs)
+    assert roots[0] == () and len(roots[1]) == 1
+    assert meanings == (None, completed)
+    model.single_pump = False
+    with pytest.raises(IncompleteClause):
+        Extension.understand(model, record, programs)
+
+
+def test_assessor_batches_like_contexts_and_scores_each_delayed_lane(monkeypatch):
+    import Assessment
+    from AgeChart import lesson_groups
+    scenes = [Question('What was there?', name, context=({'text': name, 'scene': []},))
+              for name in ('one', 'two')]
+    cases = [Question('What was there?', word, context=(word,)) for word in ('Ash', 'Bay', 'Dale')]
+    assert [len(group) for _, group in lesson_groups(scenes + cases, 16)] == [2, 3]
+    data = Data()
+    starts = []
+    restores = []
+
+    def run(**options):
+        assert data.text_answers is None and not data.has_supervised_outputs
+        assert options['batchSize'] == len(starts[-1])
+        assert [data.what(q).what for q in options['questions']] == starts[-1]
+        # The second stream repeats the first word. It must fail independently.
+        output = torch.tensor([list(starts[-1][0].encode())] * options['batchSize'])
+        return SimpleNamespace(outputPred=output), None
+
+    noop = lambda: None
+    student = SimpleNamespace(
+        _lesson_batch_size=2, inputSpace=SimpleNamespace(data=data, prepInput=lambda rows: torch.zeros(len(rows))),
+        parameters=tuple, buffers=tuple, eval=noop, runBatch=run)
+    monkeypatch.setattr(Assessment, '_State', lambda m: SimpleNamespace(restore=lambda: restores.append(m)))
+    monkeypatch.setattr(Assessment, 'present_contexts', lambda m, group: starts.append([q.context[0] for q in group]))
+    result = Assessment._text_row(student, cases, previous_input=True)
+    assert starts == [['Ash', 'Bay'], ['Dale']] and len(restores) == 2
+    assert result['status'] == 'failed' and result['passed'] == 2 and result['total'] == 3
+    assert [r['returned'] for r in result['cases']] == ['Ash', 'Ash', 'Dale']

@@ -129,3 +129,28 @@ def synthetic_chart(seed):
         # Boolean rows enumerate a finite truth table. Vary presentation order.
         rng.shuffle(generated)
         yield age, measure, tuple(generated)
+
+
+def lesson_groups(cases, width):
+    """Contiguous lanes with matching context depth and presentation mode.
+
+    Keep different input modalities in separate groups and present non-text
+    targets individually. Never pad a lesson with another supervised example.
+    """
+    if width < 1:
+        raise ValueError("lesson batch size must be positive")
+    def key(case):
+        if (not isinstance(case.text, str) or not all(isinstance(t, (str, dict)) for t in case.context)
+                or not (case.answer is None or isinstance(case.answer, str))):
+            return None
+        modalities = tuple(tuple(sorted(t)) if isinstance(t, dict) else None for t in case.context)
+        return modalities, case.answer is None, case.prompt
+    start = 0
+    while start < len(cases):
+        kind = key(cases[start])
+        stop = start + 1
+        while (kind is not None and stop < min(start + width, len(cases))
+               and key(cases[stop]) == kind):
+            stop += 1
+        yield start, cases[start:stop]
+        start = stop

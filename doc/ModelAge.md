@@ -144,6 +144,34 @@ Assessed age tracks the highest row in [age-chart.json](../data/lessons/age-char
 | `1.75–5.00` (reading order / grammar) | **Partial** | `test_reading_pretraining.py` passes with held-out reading order; sentence-level `act()` emission remains open |
 | `6.00` (exclusive or) | **Pass** | Standing XOR gate ([test_mm_xor.py](../test/test_mm_xor.py)) |
 
+## Age admission
+
+Run `make age_gate` to check a fresh single-pump student against the historical 1.00
+certification. To choose a result directory or change the training
+budget, run the [Teacher](../bin/Teacher.py) directly.
+
+```sh
+.venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --epochs 2 --single-pump --output /tmp/age-run
+```
+
+Use a new directory for each run. The gate writes a lesson history to
+`report.json` and a reload receipt to `gate.json`. It returns a nonzero
+status if the restored student falls short or the checkpoint fails to
+reproduce its assessment. `speed` measures comprehension in sentences per
+second. `chart_speed` measures scored cases per second, including their
+preceding observations. `wall_seconds` includes education and reload.
+
+For training without admission, replace `--gate --min-age 1.00` with
+`--target 1.00`. Review is on by default. `--batch-size 1` selects serial
+presentations. Wider batches share optimizer steps, so they can learn
+differently. Parallel lessons and `--single-pump` write `student.xml` in the
+result directory for both training and certification. Use that XML with
+`Assessment.py --model` when loading the checkpoint, since the expectation
+and delay buffers include the stream width. Supply
+`--local-root` with a frozen speech assembly to include the course's
+transcript and counting reinforcement. `--reading` selects reading-order
+pretraining. With no age or reading mode, the CLI runs the full curriculum.
+
 ## How the tasks are taught
 
 `Teacher.py` teaches tasks in chart order (`age-chart.json`), advancing only when a row's answer-level measure passes:

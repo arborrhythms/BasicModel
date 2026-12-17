@@ -677,9 +677,18 @@ def format_record(record):
 
 def present_context(model, texts):
     """Read a document prefix through sentence boundaries, keeping discourse open."""
+    _present_steps(model, ([text] for text in texts))
+
+
+def present_contexts(model, cases):
+    """Present each prefix in its own lane, keeping its discourse open."""
+    _present_steps(model, zip(*(case.context for case in cases), strict=True))
+
+
+def _present_steps(model, steps):
     with torch.no_grad():
-        for text in texts:
-            model.understand(model.inputSpace.prepInput([text]))
+        for texts in steps:
+            model.understand(model.inputSpace.prepInput(list(texts)))
             model.End()
             model.flush_word_buffers()
             model.dispatch_soft_reset()
@@ -690,41 +699,55 @@ def present_context(model, texts):
 
 def _answer(model, case, index, answers, inputs, state, *, timing=None, previous_input=False):
     """Present a supervised pair. The target belongs to Data.what alone."""
+    return _answers(model, [case], index, answers, inputs, state, timing=timing,
+                    previous_input=previous_input)[0]
+
+
+def _answers(model, cases, index, answers, inputs, state, *, timing, previous_input):
     from What import What
     with preserved(model, state):
         data = model.inputSpace.data
         _sync_device(model)
         t0 = time.perf_counter()
-        present_context(model, case.context)
+        present_contexts(model, cases)
+        size = len(cases)
         if previous_input:
-            # Use the same two-sentence document and past question as Teacher.
-            # The answer table must not supply the word from the previous input.
-            if len(case.context) != 1 or case.context[0] != case.answer:
+            if any(len(c.context) != 1 or c.context[0] != c.answer for c in cases):
                 raise ValueError('delayed recall requires one preceding answer presentation')
             data.has_supervised_outputs = False
-            data.train_input = [case.context[0], case.text]
-            data.source_addresses = {'train': [dict(document=0, sentence=i) for i in range(2)]}
+            data.train_input = [t for c in cases for t in (*c.context, c.text)]
+            data.source_addresses = {'train': [dict(document=i // 2, sentence=i % 2)
+                                               for i in range(2 * size)]}
             data.text_answers = None
-            question = What.past(1, prompt=case.prompt)
+            questions = tuple(What.past(2*i + 1, prompt=c.prompt) for i, c in enumerate(cases))
         else:
             data.has_supervised_outputs = True
             data.train_input = inputs
             data.text_answers = {'train': answers}
-            question = What.supervised(index, split='train', prompt=case.prompt)
-        source = model.inputSpace.prepInput([case.text])
-        batch, _ = model.runBatch(train=False, optimizer=None, batchSize=1, split='train',
-            questions=(question,), batch_override=(source, torch.empty(1, 0, device=source.device)))
+            questions = tuple(What.supervised(i, split='train', prompt=c.prompt)
+                              for i, c in enumerate(cases, index))
+        source = model.inputSpace.prepInput([case.text for case in cases])
+        batch, _ = model.runBatch(train=False, optimizer=None, batchSize=size, split='train',
+            questions=questions, batch_override=(source, torch.empty(size, 0, device=source.device)))
         _sync_device(model)
         if timing is not None:
             timing.append(time.perf_counter() - t0)
         returned = None if batch is None else batch.outputPred
         if returned is None:
-            return None
-        if returned.is_floating_point():
-            if returned.numel() == 1:
-                return float(returned.item())
-            return [float(v) for v in returned.detach().reshape(-1).tolist()]
-        return bytes(returned.detach().reshape(-1).tolist()).rstrip(b'\0').decode('latin1')
+            return [None] * size
+        if size == 1:
+            return [_decode_answer(returned)]
+        if returned.shape[0] != size:
+            raise ValueError("expected one answer per lesson lane")
+        return [_decode_answer(row) for row in returned]
+
+
+def _decode_answer(returned):
+    if returned.is_floating_point():
+        if returned.numel() == 1:
+            return float(returned.item())
+        return [float(v) for v in returned.detach().reshape(-1).tolist()]
+    return bytes(returned.detach().reshape(-1).tolist()).rstrip(b'\0').decode('latin1')
 
 
 def _xor_result(model, pairs=None):
@@ -750,20 +773,31 @@ def _text_row(model, cases, *, previous_input=False):
     records = []
     inputs = [case.text for case in cases]
     answers = [case.answer for case in cases]
-    # Every case starts from the same snapshot, including the random states.
-    # Each case restores it in finally, so later cases cannot observe it.
+    # Restore the same snapshot between groups. A Teacher can opt into
+    # independent lanes for text rows. Ordinary assessment remains serial.
     state = _State(model) if cases else None
     timing = []
-    for index, case in enumerate(cases):
-        place = getattr(case.answer, 'place', 0)
-        expected = '\0' * place + case.answer if place else case.answer
-        record = dict(input=case.text, prompt=case.prompt, context=case.context, expected=expected)
-        try:
-            record['returned'] = _answer(model, case, index, answers, inputs, state, timing=timing,
-                                         previous_input=previous_input)
-        except SentenceTooLong as error:
-            record['unavailable'] = str(error)
-        records.append(record)
+    from AgeChart import lesson_groups
+    for start, group in lesson_groups(cases, getattr(model, '_lesson_batch_size', 1)):
+        results = None
+        if len(group) > 1:
+            try:
+                results = _answers(model, group, start, answers, inputs, state,
+                                   timing=timing, previous_input=previous_input)
+            except SentenceTooLong:
+                # Attribute unavailability only to the offending presentation.
+                pass
+        for index, case in enumerate(group, start):
+            place = getattr(case.answer, 'place', 0)
+            expected = '\0' * place + case.answer if place else case.answer
+            record = dict(input=case.text, prompt=case.prompt, context=case.context, expected=expected)
+            try:
+                record['returned'] = (results[index - start] if results is not None else
+                                      _answer(model, case, index, answers, inputs, state,
+                                              timing=timing, previous_input=previous_input))
+            except SentenceTooLong as error:
+                record['unavailable'] = str(error)
+            records.append(record)
     unavailable = sum('unavailable' in case for case in records)
     passed = sum(case.get('returned') == case['expected'] for case in records)
     if passed + unavailable < len(records):
