@@ -284,14 +284,20 @@ def test_packed_word_arrivals_carry_their_own_places_and_stack_support(monkeypat
     placed = Arrivals(*columns)
     assert int(count) == 2
     assert placed.iterations.tolist() == [2, 1]
-    assert placed.arrival_turn.tolist() == [[1, 0], [0, -1]]
+    # 920a08fcba keeps the whole admitted word axis: the columns outside
+    # the sentence (0..2) are masked, with no turn, place, word or support.
+    assert placed.arrival_turn.tolist() == [[-1, -1, -1, 1, 0], [-1, -1, -1, 0, -1]]
     field.arrival_turn = placed.arrival_turn
-    assert field.source_columns().tolist() == [[4, 3], [3, -1]]
-    assert placed.where.tolist() == [[[3, 4], [4, 5]], [[3, 4], [0, 0]]]
-    assert placed.identities.tolist() == [[103, 104], [103, -1]]
-    assert window.tolist() == [[[1, 0], [0, 1]], [[1, 0], [0, 0]]]
-    torch.testing.assert_close(placed.support[0, :, 0], poles[0, 3:])
-    torch.testing.assert_close(placed.support[1, 0, 0], poles[1, 3])
+    assert field.source_columns()[:, :2].tolist() == [[4, 3], [3, -1]]
+    assert (field.source_columns()[:, 2:] == -1).all()
+    assert placed.where[:, 3:].tolist() == [[[3, 4], [4, 5]], [[3, 4], [0, 0]]]
+    assert placed.identities[:, 3:].tolist() == [[103, 104], [103, -1]]
+    assert not placed.where[:, :3].any() and (placed.identities[:, :3] == -1).all()
+    assert not placed.support[:, :3].any()
+    assert window[..., 3:].tolist() == [[[1, 0], [0, 1]], [[1, 0], [0, 0]]]
+    assert not window[..., :3].any()
+    torch.testing.assert_close(placed.support[0, 3:, 0], poles[0, 3:])
+    torch.testing.assert_close(placed.support[1, 3, 0], poles[1, 3])
 
     # A rule the loop took is followed at its round's column, each row's own.
     rules = [SimpleNamespace(method_name=name) for name in ('compose', 'swap')]
@@ -304,7 +310,8 @@ def test_packed_word_arrivals_carry_their_own_places_and_stack_support(monkeypat
     monkeypatch.setattr(Models, '_reconstruction_while_loop', torch.while_loop)
     closed = field.move_support(window, words[0], live[0], (None, columns, actions, actions.bool()),
                                 column=torch.tensor([5, 7]))
-    assert closed.tolist() == [[[1, 1], [0, 0]], [[0, 0], [1, 0]]]
+    assert closed[..., 3:].tolist() == [[[1, 1], [0, 0]], [[0, 0], [1, 0]]]
+    assert not closed[..., :3].any()
 
 
 def test_stm_keeps_each_look_and_its_training_credit_inside_a_tensor_loop():
