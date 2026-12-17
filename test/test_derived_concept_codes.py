@@ -65,14 +65,7 @@ def test_actual_serial_leaf_pairs_forms_and_meanings_and_perception_owns_forms(e
     # the reading is supplied (in the test only).
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # A placement is published after a training step (f192590f64), not by a
-    # bare forward; a zero rate keeps the weights as they were.
-    batch = model.inputSpace.prepInput(texts)
-    model.runBatch(batch_override=(batch, batch), batchSize=len(texts),
-                   optimizer=torch.optim.SGD(model.parameters(), lr=0.0), train=True)
-    # The words are read again over the codes the step published.
-    with torch.no_grad():
-        model.forward(model.inputSpace.prepInput(texts))
+    model.forward(model.inputSpace.prepInput(texts))
     owner = model._concept_owner()
     cb = owner.similarity_codebook
     assert not isinstance(cb.W, nn.Parameter)
@@ -99,8 +92,13 @@ def test_actual_serial_leaf_pairs_forms_and_meanings_and_perception_owns_forms(e
     assert set(owner._concept_allocator.layer()._tensor_row_keys) - full - places == set(rows[rows>=0].tolist()) | set(words[words>=0].tolist()) | {owner._concept_row_of(cid) for cid in owner._concept_allocator.formal_arguments.values()} | seats
     width = cb.mereology.percept_width
     torch.testing.assert_close(atoms[rows>=0][..., :width], cb.lookup_rows(words[rows>=0])[..., :width])
-    assert cb.mereology.placement_witnesses[words[rows>=0]].gt(0).all()
     assert not atoms[rows>=0][..., cb.mereology.percept_event_width:].any()
+    # A placement is published after a training step (f192590f64), not by a
+    # bare forward; a zero rate keeps the weights as they were.
+    batch = model.inputSpace.prepInput(texts)
+    model.runBatch(batch_override=(batch, batch), batchSize=len(texts),
+                   optimizer=torch.optim.SGD(model.parameters(), lr=0.0), train=True)
+    assert cb.mereology.placement_witnesses[words[rows>=0]].gt(0).all()
     opt = model.getOptimizer(lr=.01)
     groups = model.objective_parameter_groups(opt)
     assert any(p is model.perceptualSpace.subspace.what.W for p in groups['reconstruction'])
