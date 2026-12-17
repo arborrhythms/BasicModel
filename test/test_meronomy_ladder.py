@@ -713,6 +713,9 @@ def test_digit_identity_order_and_repetition_are_distinct_occurrences(taught_lad
         fi = m.perceptualSpace._forward_input
         read, _ = unit_texts(fi["sentence_bytes"], fi["unit_spans"])
         return [cids[w] for w, u in enumerate(read[0]) if u == "1"]
+    # Reading creates no concept (b6ee83f84e): the units are declared words.
+    from nomination_fixtures import nominated_sentences
+    nominated_sentences(m, ["1 + 12"])
     first, last = ones("1 + 12"), ones("12 + 1")
     assert len(first) == len(last) == 1 and first == last and first[0] >= 0
 
