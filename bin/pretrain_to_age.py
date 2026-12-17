@@ -53,7 +53,7 @@ def begin_review(model, optimizer):
     reset = list(reader.ask_against.parameters())
     if reader.ask_against_bias is not None:
         reset.extend((reader.ask_bias, reader.ask_against_bias))
-    else:
+    elif getattr(reader.ask, 'bias', None) is not None:
         reset.append(reader.ask.bias)
     # Reopen both gates at neutral odds before independent practice.
     reader.set_ask_start(0.)

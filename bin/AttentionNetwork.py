@@ -41,6 +41,7 @@ class AttentionRound(NamedTuple):
     #: Attention read it: ``look`` and ``act`` read the same.
     encoded: tuple
     idle: torch.Tensor | None = None
+    value: torch.Tensor | None = None
 
 
 class AttentionNetwork(nn.Module):
@@ -62,24 +63,36 @@ class AttentionNetwork(nn.Module):
     structure (:func:`TreeRead.read_scores`) it adds.
     """
 
-    def __init__(self, encoding, operation_layer, width=None, own=None):
+    def __init__(self, encoding, operation_layer, width=None, own=None, sigma_pi=None):
         super().__init__()
         from util import TheXMLConfig
         self.__dict__['_encoding_ref'] = weakref.ref(encoding)
         self.__dict__['_operation_layer_ref'] = weakref.ref(operation_layer)
         self.__dict__['_prefix_cache'] = None
+        #: Whether the first layer and the heads are Sigma/Pi stacks
+        #: (``architecture.sigmaPiPredictors``).
+        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+                                 if sigma_pi is None else sigma_pi)
         self.width = int(TheXMLConfig.get('architecture.attentionWidth') if width is None else width)
         menu_rows = getattr(operation_layer, '_menu_rows', None)
         menu_size = int(menu_rows.shape[0]) if torch.is_tensor(menu_rows) and menu_rows.numel() else 1
+        from LookNetwork import sigma_pi_stack
 
         def silent(inputs):
             layer = nn.Linear(inputs, self.width, bias=False)
             nn.init.zeros_(layer.weight)
             return layer
-        self.first = nn.Linear(encoding.fields_width, self.width)
-        self.tail_proj = silent(8)
-        self.proprio_proj = silent(encoding.proprio_width)
-        self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
+        if self.use_sigma_pi:
+            # One encoder over the whole encoding Attention reads.
+            self.has_stm = bool(encoding.stm_width)
+            total_in = encoding.fields_width + 8 + encoding.proprio_width + (encoding.stm_width or 0)
+            self.encoder = sigma_pi_stack(total_in, self.width, self.width, live=True)
+            self.stm_proj = None
+        else:
+            self.first = nn.Linear(encoding.fields_width, self.width)
+            self.tail_proj = silent(8)
+            self.proprio_proj = silent(encoding.proprio_width)
+            self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.lagged_rounds = bool(TheXMLConfig.get('architecture.laggedRounds', default=False))
         self.synchronous_rounds = TheXMLConfig.get('architecture.synchronousRounds', default=False)
         if self.synchronous_rounds and self.lagged_rounds:
@@ -95,8 +108,25 @@ class AttentionNetwork(nn.Module):
             self.register_parameter('idle_head', None)
             self.register_parameter('idle_bias', None)
             self.register_parameter('progress_idle', None)
-        self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
-        self.op_bias = nn.Parameter(torch.zeros(menu_size))
+        self.viterbi_credit = bool(TheXMLConfig.get('architecture.viterbiCredit', default=False))
+        if self.use_sigma_pi:
+            # Scores and value read out in [-1, 1], scaled by a constant;
+            # every learned weight is the stacks'.
+            self.op_head = sigma_pi_stack(self.width, menu_size, min(self.width, max(32, min(menu_size, 64))))
+            self.register_parameter('op_bias', None)
+            self.value_head = (sigma_pi_stack(self.width, 1, min(self.width, 32))
+                               if self.viterbi_credit else None)
+        else:
+            self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
+            self.op_bias = nn.Parameter(torch.zeros(menu_size))
+        if self.use_sigma_pi:
+            pass  # value_head is built with op_head
+        elif self.viterbi_credit:
+            self.value_head = nn.Linear(self.width, 1)
+            nn.init.zeros_(self.value_head.weight)
+            nn.init.zeros_(self.value_head.bias)
+        else:
+            self.value_head = None
         # A direct, initially indifferent connection from unit_pending.
         self.pending_gain = nn.Parameter(torch.zeros(()))
         self.progress_menu = nn.Parameter(torch.zeros(3, menu_size))
@@ -105,9 +135,24 @@ class AttentionNetwork(nn.Module):
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
+        if self.use_sigma_pi:
+            self._own = own
+            # Silent until trained: the percepts start at the read's start.
+            self.register_buffer('write_start', torch.tensor(
+                float(TheXMLConfig.get('architecture.requestReadStart'))), persistent=False)
+            self.write = (sigma_pi_stack(self.width, own, min(self.width, max(32, min(own, 64))))
+                          if own > 0 else None)
+            return
         self.write = nn.Linear(self.width, own)
         nn.init.zeros_(self.write.weight)
         nn.init.constant_(self.write.bias, float(TheXMLConfig.get('architecture.requestReadStart')))
+
+    #: The range of a Sigma/Pi head's menu scores and percept logits, whose
+    #: stacks read out in ``[-1, 1]``.
+    SIGMA_PI_LOGIT_SCALE = 4.0
+    #: The range of a Sigma/Pi value estimate: Bellman returns sum the
+    #: costs of several rounds, beyond the stack's ``[-1, 1]``.
+    SIGMA_PI_VALUE_SCALE = 4.0
 
     def pending_scores(self, scores, column, pending):
         """Learn whether to enqueue a buffered unit, in lexical menu units."""
@@ -138,6 +183,8 @@ class AttentionNetwork(nn.Module):
     def own(self):
         """How many percepts Attention writes: the last rows of
         proprioception's seats."""
+        if self.use_sigma_pi:
+            return self._own
         return self.write.out_features
 
     @property
@@ -158,6 +205,11 @@ class AttentionNetwork(nn.Module):
         result.width = self.width
         result.lagged_rounds = self.lagged_rounds
         result.synchronous_rounds = self.synchronous_rounds
+        result.viterbi_credit = self.viterbi_credit
+        result.use_sigma_pi = self.use_sigma_pi
+        for name in ('_own', 'has_stm'):
+            if name in self.__dict__:
+                result.__dict__[name] = self.__dict__[name]
         result.__dict__['_prefix_cache'] = None
         for p_name, p in self._parameters.items():
             result._parameters[p_name] = copy.deepcopy(p, memo)
@@ -185,8 +237,15 @@ class AttentionNetwork(nn.Module):
     ):
         # A menu of another size: the rows it does not give start as built.
         current = self.state_dict()
+        if self.use_sigma_pi:
+            # Dense heads of an earlier checkpoint are not read by the stacks.
+            from LookNetwork import drop_retired_keys
+            drop_retired_keys(self, state_dict, prefix)
         if self.idle_head is None:
             for key in ('idle_head', 'idle_bias', 'progress_idle'):
+                state_dict.pop(prefix + key, None)
+        if self.value_head is None:
+            for key in ('value_head.weight', 'value_head.bias'):
                 state_dict.pop(prefix + key, None)
         # Older checkpoints also scored the menu from private sensory inputs.
         for retired in ('stroke_feedback', 'canvas_feedback', 'painted_op_head',
@@ -195,7 +254,7 @@ class AttentionNetwork(nn.Module):
         # Blink is appended to the named menu. Restore the entire learned
         # prefix when opening a pre-surface model with that extra control.
         owner = getattr(self.operation_layer, '_rule_owner', None)
-        if getattr(owner, 'sensory_field_enabled', False):
+        if getattr(owner, 'sensory_field_enabled', False) and not self.use_sigma_pi:
             for name, axis in (('op_head', 0), ('op_bias', 0), ('progress_menu', 1)):
                 saved = state_dict.get(prefix + name)
                 target = current[name]
@@ -220,6 +279,14 @@ class AttentionNetwork(nn.Module):
     def units(self, encoded):
         """Attention's hidden state ``h`` ``[B, width]`` from the round's
         shared encoding."""
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_read
+            w = self.encoder.stages[0].pi.raw
+            parts = [encoded.fields, encoded.tail.detach(), encoded.proprio]
+            if self.has_stm:
+                parts.append(encoded.stm)
+            cat = torch.cat([part.to(device=w.device, dtype=w.dtype) for part in parts], -1)
+            return F.relu(sigma_pi_read(self.encoder, cat))
         like = dict(device=self.first.weight.device, dtype=self.first.weight.dtype)
         hidden = self.first(encoded.fields.to(**like))
         hidden = hidden + self.tail_proj(encoded.tail.detach().to(**like))
@@ -231,6 +298,12 @@ class AttentionNetwork(nn.Module):
     def percepts(self, h):
         """Attention's own percepts ``[B, own]`` for this round. The write
         is not detached."""
+        if self.use_sigma_pi:
+            if self.write is None:
+                return h.new_zeros(h.shape[0], 0)
+            from LookNetwork import sigma_pi_read
+            logits = sigma_pi_read(self.write, h).to(h.dtype) * self.SIGMA_PI_LOGIT_SCALE
+            return torch.sigmoid(logits + self.write_start.to(h))
         return torch.sigmoid(self.write(h))
 
     def _pending(self, stm):
@@ -270,6 +343,12 @@ class AttentionNetwork(nn.Module):
         R = int(op_layer._menu_rows.shape[0])
         if R == 0:
             return h.new_zeros((h.shape[0], 0))
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_read
+            scores = sigma_pi_read(self.op_head, h).to(h.dtype) * self.SIGMA_PI_LOGIT_SCALE
+            head_rows = scores.shape[1]
+            scores = scores[:, :R] if R <= head_rows else F.pad(scores, (0, R - head_rows))
+            return self._read_pending(scores, stm)
         head_rows = self.op_head.shape[0]
         if R == head_rows:
             head_w, head_b = self.op_head, self.op_bias
@@ -279,18 +358,17 @@ class AttentionNetwork(nn.Module):
             head_w = F.pad(self.op_head, (0, 0, 0, R - head_rows))
             head_b = F.pad(self.op_bias, (0, R - head_rows))
         scores = F.linear(h, head_w.to(h), head_b.to(h))
+        return self._read_pending(scores, stm)
+
+    def _read_pending(self, scores, stm):
+        """``scores`` with each operator's read of the pending structure of
+        ``stm`` added."""
+        op_layer = self.operation_layer
         prefix = self._pending(stm)
         chooser = op_layer.chooser
         if prefix is not None and prefix['is'].shape[-1] == chooser.seat_match.shape[0]:
-            from TreeRead import read_scores
-            scores = scores + read_scores(
-                chooser.seat_match,
-                chooser.flag_weight,
-                chooser.prefix_projection,
-                chooser.mlp[-1].weight,
-                prefix,
-                op_layer._menu_seats,
-            ).to(device=scores.device, dtype=scores.dtype)
+            scores = scores + chooser.score_prefix(prefix, op_layer._menu_seats).to(
+                device=scores.device, dtype=scores.dtype)
         return scores
 
     def forward(self, cognitive_state, stm):
@@ -300,11 +378,20 @@ class AttentionNetwork(nn.Module):
         shared encoding it read (:class:`AttentionRound`)."""
         return self.decide(self.encoding(cognitive_state, stm), stm)
 
+    def predict_value(self, h):
+        """Scalar state-outlook estimate ``[B]`` for Bellman/Viterbi credit, or ``None``."""
+        if self.value_head is None:
+            return None
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_read
+            return (sigma_pi_read(self.value_head, h).to(h.dtype) * self.SIGMA_PI_VALUE_SCALE).squeeze(-1)
+        return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
+
     def decide(self, encoded, stm):
         """Score a shared committed encoding without running the encoder twice."""
         h = self.units(encoded)
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
-        return AttentionRound(self.scores(h, stm), self.percepts(h), encoded, idle)
+        return AttentionRound(self.scores(h, stm), self.percepts(h), encoded, idle, self.predict_value(h))
 
 
 def install(model):
@@ -320,7 +407,7 @@ def install(model):
     with torch.random.fork_rng(devices=[]):
         net = AttentionNetwork(encoding, op_layer).to(device)
     tree = getattr(op_layer, '_tree_menu_columns', None)
-    if net.width >= 8 and tree is not None and tree.numel():
+    if not getattr(net, 'use_sigma_pi', False) and net.width >= 8 and tree is not None and tree.numel():
         from Proprioception import operator_slots, rows
         _, operators = operator_slots(model, op_layer)
         # Blink feedback follows the previous record, preserving its offsets.

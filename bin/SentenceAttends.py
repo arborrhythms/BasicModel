@@ -724,6 +724,20 @@ def _projection_demand(scheduled, names):
     return bool(read), bool(paint), set(operators)
 
 
+def _execution_demand(scheduled, names, pending):
+    """Single-packet dispatch mask for eager ``projectOnDemand`` compose loops."""
+    look, rule, push, tree, reverse, stroke = (scheduled[i] for i in (3, 4, 5, 6, 8, 10))
+    if stroke is None:
+        stroke = tree == names.index('act') if 'act' in names else torch.zeros_like(look)
+    flags = torch.stack((
+        pending.any(), look.any(), push.any(), (rule >= 0).any(),
+        (tree >= 0).any(), (reverse >= 0).any(), stroke.any(),
+    )).to(tree.dtype)
+    p_flag, r_flag, push_flag, rule_flag, tree_flag, rev_flag, paint_flag, *ops = torch.cat((flags, tree)).tolist()
+    return (bool(p_flag), bool(r_flag), bool(push_flag), bool(rule_flag),
+            bool(tree_flag), bool(rev_flag), bool(paint_flag), set(ops))
+
+
 class LoopOperators(NamedTuple):
     """A path's compose loop as its cost reads it (:meth:`Attends.operators`)."""
     rounds: torch.Tensor
@@ -1601,11 +1615,17 @@ class Attends:
         if lagged:
             episode = stream_carry[0] if stream_carry is not None else self.present.long() * 0
             rounds = (*rounds, RegisteredRound.issue(rounds, episode))
+        viterbi_enabled = bool(getattr(s.attention_network, 'viterbi_credit', False))
+        viterbi_carry = (
+            (inputs.current.new_zeros((budget + 1, B_init)),
+             inputs.current.new_zeros((budget + 1, B_init)))
+            if viterbi_enabled else None
+        )
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
                        len(self.present), len(s.forecasts.inventory_rows()), 2),
-                   slots, buffer, pool_carry, rem_carry, stream_carry)
+                   slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry)
 
         if fixed_schedule:
             # Some configurations have optional columns or fixed layout integers. Only
@@ -1625,15 +1645,17 @@ class Attends:
                     return tuple(values[i] for i in slots)
                 return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
 
-            def condition(*tensors):
-                unpacked = unpack(tensors)
+            def _pending_mask(unpacked):
                 rounds = unpacked[0]
                 sc = unpacked[-1]
                 stream_pending = (self.present & ~sc[2] & ~sc[3]) if sc is not None else torch.zeros_like(self.present)
                 # A round is run while a row remains open (including no-op turns
                 # under learned legality) or takes a look, rule, push, or tree op.
                 return ((self.present & ~rounds[0].closed) | stream_pending
-                        | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0) | (rounds[8] >= 0)).any()
+                        | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0) | (rounds[8] >= 0))
+
+            def condition(*tensors):
+                return _pending_mask(unpack(tensors)).any()
 
             def body(*tensors):
                 step = unpack(tensors)
@@ -1691,7 +1713,7 @@ class Attends:
 
         def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
                        has_tree=True, has_reverse=True, has_stroke=True, fields=None):
-            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, stream_carry = loop_state
+            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 stream_active_live(s.full_live, s.word_slots, stream_plan, stream_carry[0])
                 if stream_carry is not None else s.live
@@ -1708,6 +1730,11 @@ class Attends:
             state.history = inputs.history.occurrences
             state.taken = state.history.turn
             turn = state.taken.reshape(1)
+            if viterbi_carry is not None:
+                v_values, v_costs = viterbi_carry
+                if rounds.value is not None:
+                    v_values = _write_receipt(turn, v_values, rounds.value)
+                viterbi_carry = (v_values, v_costs)
             # All reads use the incoming encoding and STM. Motor commits
             # only its canvas. Reserve the departing words before replacing
             # the percept latch, including any fragment companions.
@@ -2112,9 +2139,21 @@ class Attends:
             # but do not chain a new round through the entire concept bank.
             live_symbols = inputs.state.symbols
             inputs = inputs.next_round()
-            if s.has_act and not sync:
+            if s.has_act and not sync and not viterbi_enabled:
                 inputs = inputs._replace(state=inputs.state._replace(symbols=live_symbols))
             rounds = rounds._replace(seats=rounds.seats.detach())
+            if viterbi_enabled:
+                from ViterbiCredit import detach_carry
+                rounds = rounds._replace(value=None)
+                grammar = detach_carry(grammar)
+                pool_carry = detach_carry(pool_carry)
+                buffer = buffer._replace(
+                    percepts=detach_carry(buffer.percepts),
+                    activity=detach_carry(buffer.activity),
+                    fragment=detach_carry(buffer.fragment),
+                    state=detach_carry(buffer.state),
+                    surface=detach_carry(buffer.surface),
+                )
             if lagged:
                 scheduled = (*issued, tag)
             else:
@@ -2133,12 +2172,25 @@ class Attends:
                                                pool_carry=pool_carry, rem_carry=rem_carry, cur_live=next_cur_live,
                                                **({"committed": next_attention} if sync else {}))
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
-                    prediction, slots, buffer, pool_carry, rem_carry, stream_carry)
+                    prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry)
 
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             if capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
+            elif not sync and not capturing and getattr(self.model, 'project_on_demand', False):
+                tree_names = self.model.languageSpace.TREE_OPERATORS
+                for _ in range(budget):
+                    step = unpack(result)
+                    pending = _pending_mask(step)
+                    (has_pending, has_look, has_push, has_rule,
+                     has_tree, has_reverse, has_stroke, fields) = _execution_demand(step[0], tree_names, pending)
+                    if not has_pending:
+                        break
+                    result = pack(_body_step(
+                        step, has_look=has_look, has_push=has_push, has_rule=has_rule,
+                        has_tree=has_tree, has_reverse=has_reverse,
+                        has_stroke=bool(s.has_act and has_stroke), fields=fields))
             else:
                 # The static fallback also serves eager accelerators. Hold
                 # all carries still after the last row finishes.
@@ -2178,7 +2230,17 @@ class Attends:
                     checkpoint.commit(loop_out)
             if checkpoint is not None:
                 checkpoint.finish()
-        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_stream_carry = loop_out
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
+        if final_viterbi_carry is not None:
+            final_v_values, final_v_costs = final_viterbi_carry
+            if scheduled[0].value is not None:
+                last_turn = (scheduled[0].turn - 1).clamp(0, budget).reshape(1)
+                final_v_values = _write_receipt(last_turn, final_v_values, scheduled[0].value)
+            self._viterbi_values = final_v_values
+            self._viterbi_step_costs = final_v_costs
+        else:
+            self._viterbi_values = None
+            self._viterbi_step_costs = None
         if final_stream_carry is not None:
             _, final_completed, _, _, final_active_hist, final_seg_hist, *_ = final_stream_carry
             self.completed_sentences = final_completed.detach()
@@ -2522,6 +2584,49 @@ class Attends:
         credit = (self._clause_returns(round_cost, normalize_answer=True) if normalize_answer
                   else self._clause_returns(round_cost))
         stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
+        if getattr(self, '_viterbi_values', None) is not None and credit is not None:
+            from ViterbiCredit import bellman_trace_backup
+            difference, eligible = credit
+            action = self.round_column('action')
+            done = action.eq(1)
+            seg_hist = getattr(self, '_stream_seg_hist', None)
+            if getattr(self, '_stream_active_hist', None) is not None:
+                taken = self.present[:, None] & action.ge(0) & self._stream_active_hist[:self._round_count].transpose(0, 1)
+                seg_id = seg_hist[:self._round_count].transpose(0, 1)
+                n_seg = self._walk_state.stream_plan.starts.shape[1]
+            else:
+                taken = self.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
+                seg_id = None
+                n_seg = 1
+            step_cost = self._viterbi_step_costs[:self._round_count].transpose(0, 1) + float(round_cost)
+            if getattr(self.model.languageSpace, 'learned_legality', False):
+                failed = self.round_column('failed') & (self.round_column('proposal') > 0)
+                step_cost = step_cost + failed.to(step_cost) * self.model.languageSpace.illegal_operator_cost
+            values = self._viterbi_values[:self._round_count].transpose(0, 1)
+            # ``credit[0]`` holds the terminal outcome difference (if any) without re-counting linear step costs.
+            records = getattr(self, '_remember_records', None)
+            answer = getattr(self, '_answer_charge', None) if self._motor_output else None
+            if answer is not None:
+                term = self._answer_returns(self.__dict__.get('_last_viterbi_construction'), answer.detach())
+                if normalize_answer:
+                    term = term * (2.0 / float(self.model.languageSpace.not_trying_cost))
+            elif records is not None:
+                valid, loss, charge = records[REM_VALID][:, 0], records[REM_LOSS], records[-1]
+                present = self.present.to(charge.device)
+                baseline = (charge * present).sum() / present.sum().clamp_min(1)
+                remembered = loss[:, 1] - loss[:, 0]
+                term = torch.where(valid, remembered, charge - baseline)
+            else:
+                term = step_cost.new_zeros((len(self.present),))
+            advantages, _, critic_loss = bellman_trace_backup(
+                step_cost, term, taken, values=values, td_lambda=1.0, segment_ids=seg_id, num_segments=n_seg)
+            self._viterbi_critic_loss = critic_loss
+            if stages is not None:
+                delta = advantages[..., None].expand(-1, -1, 3)
+                mask = eligible[..., None] & (stages.logits[:self._round_count].transpose(0, 1).isfinite().sum(-1) > 1)
+                return delta.flatten(1), mask.flatten(1)
+            return advantages, eligible
+        self._viterbi_critic_loss = None
         if stages is not None and credit is not None:
             difference, eligible = credit
             answer = getattr(self, '_stage_answer', None)
@@ -3108,10 +3213,13 @@ class Attends:
                 options['pipeline'] += (image, reserved)
             if getattr(s.attention_network, 'synchronous_rounds', False):
                 options['pipeline'] = (*options['pipeline'][:3], None, None, True)
-        rounds, operator, rows, rule, push, tree = rounds.choose(
+        rounds = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec, **options)
+        rounds, operator, rows, rule, push, tree = rounds
+        if getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
+            rounds = rounds._replace(value=attention.value)
         scheduled = (rounds, left, operator['fragment'], rows, rule, push, tree,
                 operator.get('penalties', operator['failed']), operator['reverse'], encoded, operator.get('acting'))
         if getattr(s.attention_network, 'synchronous_rounds', False):
@@ -3241,9 +3349,11 @@ class Attends:
             own_rows = own_rows.contiguous()
         # Inactive lanes have no fixation window to grade; keep accelerator and captured paths free of scalar polls.
         idle = free(rows) and not rows.any()
+        viterbi_local = bool(getattr(s.attention_network, 'viterbi_credit', False))
         anticipated = (None if self.look_credit is None or idle else
                        self.look_credit.forecast(request, current, previous, attended=attended,
-                                                 activity=own, intension=intension, projected=projected))
+                                                 activity=own, intension=intension, projected=projected,
+                                                 local_credit=viterbi_local))
         unread = live & ~state.accepted & rows[:, None]
         stream_win = getattr(s, 'stream_window', None)
         use_window = stream_win is not None and sent_idx is not None
@@ -3376,6 +3486,22 @@ class Attends:
                 anticipated, torch.where(found[:, None], where, -1),
                 _core_fn=regions.get('occurrence_credit_observe') if regions else None)
             if term is not None:
+                if (viterbi_local and model.training and torch.is_grad_enabled()
+                        and torch.is_tensor(request) and request.requires_grad):
+                    # 1-hop concept-space local error: trains LookNetwork directly
+                    # without differentiating through all 5 concept-graph orders.
+                    target_c = next_field.detach().transpose(0, 1).clamp(0., 1.)
+                    v_c = min(request.shape[0], target_c.shape[0])
+                    if v_c > 0:
+                        target_c = target_c[:v_c]
+                        pred_c = request[:v_c].to(target_c)
+                        diff_sq = (pred_c - target_c).square()
+                        pos = target_c > 0
+                        concept_err = (torch.where(pos, diff_sq, 0.0).sum((0, 2))
+                                       / pos.sum((0, 2)).clamp_min(1)
+                                       + diff_sq.mean((0, 2)))
+                        scaled_err = torch.where(found & rows, concept_err.to(term[0]) * term[1].detach(), 0.0)
+                        term = (term[0] + scaled_err, term[1], term[2])
                 measurements.update(zip(('error', 'mass', 'scored'), term, strict=True))
         before = None if primed is None else primed[0]
         trace_request = request if projected is None else (request, projected[1])

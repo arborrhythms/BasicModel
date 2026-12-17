@@ -1278,22 +1278,25 @@ class _LocalBridge(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, receipt, layer):
         ctx.layer = layer
-        ctx.save_for_backward(x)
-        return layer._direct(x)
+        ctx.receipt_dtype = receipt.dtype
+        y = layer._direct(x)
+        ctx.save_for_backward(x, y)
+        return y
 
     @staticmethod
     @torch.no_grad()
     def backward(ctx, error):
-        x, = ctx.saved_tensors
+        x, y = ctx.saved_tensors
         layer = ctx.layer
         # The membership inverse is unsigned and affine. Difference two
         # inverse proposals so zero error produces exactly zero credit.
-        y = layer._direct(x)
-        dx = layer.reverse(y) - layer.reverse(y - error)
-        a = x.reshape(-1, 2 * layer.pi.nInput)
-        b = error.reshape(a.shape[0], -1)
+        err_y = error.to(y.dtype)
+        dx = layer.reverse(y) - layer.reverse(y - err_y)
+        r_dtype = ctx.receipt_dtype
+        a = x.reshape(-1, 2 * layer.pi.nInput).to(r_dtype)
+        b = err_y.reshape(a.shape[0], -1).to(r_dtype)
         live = b.ne(0).any(-1, keepdim=True)
-        receipt = torch.cat((a * live, b, live.to(a)), -1).sum(0)
+        receipt = torch.cat((a * live, b, live.to(r_dtype)), -1).sum(0)
         return dx.to(x), receipt, None
 
 
@@ -1341,8 +1344,9 @@ class InverseSession:
             if receipt is None or not receipt[-1] or not receipt.isfinite().all():
                 continue
             width = 2 * layer.pi.nInput
-            x = (receipt[:width] / receipt[-1]).reshape(1, 2, -1)
-            trainer.step(x, None, output_error=receipt[width:-1] / receipt[-1])
+            p_dtype = layer.pi.raw.dtype
+            x = (receipt[:width] / receipt[-1]).to(p_dtype).reshape(1, 2, -1)
+            trainer.step(x, None, output_error=(receipt[width:-1] / receipt[-1]).to(p_dtype))
         for trainer in self.sparse:
             trainer.apply_brick((order, receipt) for owner, order, receipt in self.receipts
                                 if owner is trainer.cs)

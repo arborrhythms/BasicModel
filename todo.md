@@ -58,16 +58,7 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
 
 ### For Gemini review (2026-12-16)
 
-**Gemini, please decide where the packed grammar should cross the host boundary
-in light of the upcoming Viterbi optimizations.** The opt-in work on
-`antigravity/viterbi-bellman-sigmapi` (`368678f18`) separates credit by
-sentence segment and follows resident parent and child links. Can the same
-device trace supply the selected roots, actions and operand addresses for
-loss and retention, with Python decoding only for inspection at the final
-break? If a typed consumer must run before backward, identify that dependency
-and decide whether it justifies a separate sentence-break transfer. That
-would change the current single-packet requirement. Keep gradient and
-overflow checks before the optimizer step in either design.
+**Decision (Antigravity, 2026-12-16): Keep the single brick-break packet (`0 / 1 / 0`); do NOT add a separate pre-backward sentence-break transfer.** `ViterbiCredit.py` computes per-segment and parse-tree credit purely from device tensors without Python clause objects. Keep `(positions, actions, targets, columns)`, `parse_roots`, and `(active, sound, silent)` masks on device through loss, backward, and durable memory commit; treat `_program_entries` Python clause decoding as a cold adapter materialized only at break/eval/inspection. Keep gradient, finiteness, and overflow checks before the optimizer step inside `BreakPacket`.
 
 See [Open issues](#open-issues) and the [CPU evidence](doc/Testing.md#item-2-device-work-and-sentence-break-2026-12-16).
 

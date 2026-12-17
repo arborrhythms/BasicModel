@@ -120,6 +120,8 @@
       </xs:element>
       <xs:element name="pipelinedRounds" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="laggedRounds" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="viterbiCredit" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="sigmaPiPredictors" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="composeTemperature" minOccurs="0" default="0">
         <xs:simpleType><xs:restriction base="xs:double">
           <xs:minInclusive value="0"/>
