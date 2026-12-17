@@ -121,9 +121,7 @@ Defects not yet closed on `main` (remove each line when its regression passes on
 
 - **Undiagnosed failures on integrated `main`** (`claude/integrated-main-test-pass`, 2026-12-16). Cause not yet found:
   - `test_output_percept_pyramid.py::test_returned_words_pay_for_a_transposition_with_the_same_byte_counts`: the second act paints the wrong word (`ThatThat` in one run, `ThisThis` in another).
-  - `test_operators_final.py::test_meaning_width_zero_disables_bootstrap_without_changing_form`: `context_audit` is empty. `f192590f64` records the close's context without placing anything, `6002343877` excludes full-field heads (the only active rows), and the kept readings' `word_rows` are all -1 because reading makes no words (`b6ee83f84e`).
   - `test_compiled_word_chunk.py` (`ws_stages`): `property_presence` returns its neutral value because the basic percepts have no wholes before the close (`8945332045`); reading, closing and reading again did not help.
-  - `test_meronomy_ladder.py::test_recurring_units_are_admitted_at_rung_zero`: `hello` is never admitted in the frozen read; `admit_counted_forms` returns early when frozen (since `ea79693b8d`). The change that made it fail is not found.
 - **Dangling Codex branches** (audited against `e943ce1368`, 2026-12-16). Nineteen `origin/codex/*` branches are not merged. The percentage is the share of a branch's added code lines found in the same files on `main`. It does not show that the behavior landed. Codex to merge, or retire with a reason:
   - **Reviewed against `e91a1a6828` on 2026-12-16.** Retire these five merge candidates. The refs remain for provenance.
     - `codex/host-boundary-steps-bcd` (`2f142e2e4a`). Keep the device reservations, tagged pair lookup, resident-node selection, address and capped-seat tests in `test/test_device_brick.py`. The newer ledger and packet from `ed6629f077` and its predecessors own the transaction. The old counts describe an earlier schedule.
