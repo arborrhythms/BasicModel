@@ -6466,3 +6466,84 @@ stage 3, brick boundary, Viterbi, retire mode and unified thought controller,
 and 97 across single pump, brick boundary, inverse learning, local boundary
 cut, Viterbi and sentence bricks. These suites overlap. The documentation
 link check passed 131 cases with the parent WikiOracle docs available.
+
+### Explicit commands and longer bricks
+
+On 2026-12-16 the same ArborStudio MPS bf16 eager protocol and full
+combination above ran with an explicit command required on every open
+focused pump. Individual heads can abstain. With no look or motor command
+to accompany a hold, Attention must sample an operation or stop. Existing
+learned legality still permits an attempted command to fail.
+
+The previous command counter tracked executing lanes. A failed enqueue
+and a successful look can share a pump, so adding raw failures to that
+counter would double count. The additional work counters partition open
+turns into execution, failed attempts only, explicit stop, and no command.
+Slots outside the open set still cost device work in the fixed schedule.
+The sentence counter includes budget cutoffs. A completion does not prove
+that the policy chose to stop or that it answered correctly.
+
+| B | S | Completed | Wall s | Sent/s | Evaluated | Open | Executing | Failed only | Stop | No command | Driver MiB |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 1 | 1 | 1 | 9.608 | 0.104 | 32 | 32 | 1 | 31 | 0 | 0 | 1424 |
+| 1 | 2 | 2 | 21.654 | 0.092 | 84 | 80 | 27 | 53 | 0 | 0 | 2704 |
+| 1 | 10 | 8 | 83.896 | 0.095 | 316 | 288 | 61 | 227 | 0 | 0 | 4076 |
+| 2 | 1 | 2 | 10.142 | 0.197 | 64 | 64 | 14 | 50 | 0 | 0 | 2520 |
+| 2 | 10 | 12 | 88.590 | 0.135 | 616 | 544 | 150 | 394 | 0 | 0 | 6180 |
+| 8 | 1 | 8 | 15.203 | 0.526 | 416 | 416 | 122 | 294 | 0 | 0 | 5150 |
+
+All six steady bricks returned 0/1/0 with zero new graphs or breaks.
+At B=8 the S=1 reconstruction remained 0.7469938397407532. At S=10 it
+was 0.6699680685997009 for B=1 and 0.6364792585372925 for B=2.
+Longer bricks did not improve throughput here. Different brick sizes
+advance the dataset differently during warmup, so these are single-brick
+samples with different sentences. The S=10 tests used small batches to
+stay within the allocator budget. No B=8 S=10 result is implied.
+
+#### Where the focused round spends time
+
+ArborStudio.local, S=1 B=8, same eager configuration, native census
+disabled for these separate diagnostic runs. In work mode the steady
+brick took 14.975 s inside runBatch. The forward phase took 13.526 s,
+backward 0.682 s and the tail 0.768 s. Across 13.027 wall seconds in
+Attends.run, Python process CPU time increased 8.862 s and the submitting
+thread used 7.468 s (process_time and thread_time). The system GPU
+device utilization counter from AGXAccelerator in ioreg averaged 64.7%
+across 43 samples inside that interval. These overlapping measurements
+do not give an additive time split or identify a single saturated resource.
+
+A separate `--mode rounds` run synchronized the stage boundaries.
+The 52 measured bodies took 11.016 s. The table reports exclusive
+milliseconds per batched round, excluding setup, close and backward.
+
+| Stage | ms |
+|---|---:|
+| Rule | 83.2 |
+| Ascent | 40.6 |
+| Enqueue | 31.1 |
+| Descent | 20.1 |
+| Attention | 19.1 |
+| Sensation after ascent | 13.1 |
+| Other body work | 3.6 |
+| Proprioceptive feedback | 1.1 |
+| Action | 0.0 |
+
+Action was absent in this workload. Both Rule and Enqueue ran 52 times
+even though there were only nine effective pushes across all streams.
+The rule path computes a candidate update before masking the result.
+In a separate CPU profiler sample of steady turn 12, 85,610 ATen events
+included 3,455 copy_ and 151 bmm calls. These are nested framework
+events, not counts of GPU kernels or host transfers. Synchronization and
+profiler overhead preclude comparing those timings directly.
+
+A second diagnostic synchronized individual calls inside Models.word_step
+on a disposable copy. Of 5.117 s in Rule, 4.533 s (89%) went to the
+compose_word callback (stage_cs_lang), 0.251 s to SymbolField.anticipate
+and 0.174 s to observing compounds. That callback handles grammar choice,
+STM updates and phrase rows. Investigate its candidate work and the
+parallel enqueue path first. Preserve failed-command credit even if the
+executor avoids constructing a result that cannot commit.
+
+CPU checks passed in overlapping groups of 25 (pump, packet and Viterbi),
+31 (pump, sparse brick and stage 3), 20 (pump including stage timers and
+conceptual selection) and 131 documentation links.

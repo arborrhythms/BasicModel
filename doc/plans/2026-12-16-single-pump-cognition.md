@@ -55,8 +55,16 @@ orders, quality equivalence and retirement of the old heads remain open.
 
 Apex means the decision point after the ascent. Attention can address a
 node at any order. It need not reduce the field to a single root. Treat `attend()`, `operator()` and `act()` as functions of
-one Attention decision. They can share an encoding and remain idle
-independently. A separate `look()` may still acquire or select an
+one Attention decision. Every open FA pump must issue an explicit command.
+An individual head may hold when another head acts. The grammar head may
+hold only if a look can take a receipt now or the motor drive is positive.
+A pending receipt blocks that look until an enqueue releases it. If no
+command is available, issue `done`. The initial OA observation is independent
+of this FA choice.
+
+A failed command still counts as an attempt and retains its learning cost.
+A padded slot is outside the pump count even if the static device loop
+evaluates it. A separate `look()` may still acquire or select an
 occurrence. It must consume the common descent for its expectation.
 
 | Phase | Reads | Publishes |

@@ -84,8 +84,12 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         wrap(SentenceAttends, 'narrow', 'up')
         wrap(Salience, 'imagine', 'down')
         wrap(GraphPump, 'output', 'output')
-        model.understand(model.inputSpace.prepInput(['alpha']))
+        from RoundProfile import measure
+        _, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['alpha'])),
+                             single_pump=True)
         assert events == ['up','choose','down','output'] * 3
+        for stage in ('Ascent', 'Attention', 'Descent', 'Feedback'):
+            assert profile['networks'][stage]['calls'] == 3
     finally:
         model.End()
 
@@ -252,3 +256,62 @@ def test_set_operations_use_resident_stm_operand_without_another_walk(monkeypatc
         result, _ = Attends._field_step(reader, name, torch.ones(2, dtype=torch.bool),
                                          object(), Inputs(), None)
         assert torch.equal(result[:, 0], torch.tensor(expected))
+
+
+def test_open_pump_requires_command_even_when_idle_scores_win():
+    from Attention import stage_choices
+
+    # look, done, rule, push, act. A grammar hold requires a sibling command.
+    scores = torch.tensor([[2., 1., 3., 0., 0.]]).expand(6, -1).clone()
+    scores[2, 4] = 11.
+    legal = torch.ones_like(scores, dtype=torch.bool)
+    legal[3] = False
+    legal[4, 0] = False
+    opened = torch.tensor([True, True, True, True, True, False])
+    available = torch.tensor([False, True, False, False, True, False])
+    with accelerator_rules(), HostReads() as census:
+        picked = stage_choices(scores, legal, torch.full((6, 3), 10.), ~opened,
+                               available, opened, ~opened, 2, 3, 4, 5, 4, 0.,
+                               synchronous=True, single_pump=True)
+    census.assert_boundary()
+    assert picked['action'].tolist() == [2, 5, 5, 1, 2, 5]
+    assert picked['look'].tolist() == [False, True, False, False, False, False]
+    assert picked['stroke'].tolist() == [False, False, True, False, False, False]
+    assert torch.isfinite(picked['probability']).all()
+
+
+def test_pump_report_separates_failed_commands_stop_and_padding():
+    from RoundProfile import work_report
+
+    # A failed sibling alongside a look counts once as an executing lane.
+    opened = torch.tensor([True, True, True, True, False])
+    closed = torch.tensor([False, False, True, False, True])
+    look = torch.tensor([True, False, False, False, False])
+    failures = torch.tensor([1, 1, 0, 0, 0])
+    missing = torch.full_like(failures, -1)
+    turn = (look, missing, torch.zeros_like(look), missing, failures,
+            missing, None, opened, closed)
+    report = work_report(([turn], [(1., 2.)], 0., 3.))
+    assert report['lane_slots'] == 5 and report['open_slots'] == 4
+    assert report['failed'] == 2 and report['failed_only'] == 1
+    assert report['lane_turns_with_command'] == report['done'] == report['commandless'] == 1
+
+
+def test_sampled_open_pumps_always_issue_a_command():
+    from Attention import stage_choices
+
+    # Vary availability, pending units and legal menus, including blocked
+    # rows with no alternative. No particular sample is required.
+    scores = torch.randn(128, 5, requires_grad=True)
+    legal = torch.rand_like(scores) > .5
+    pending, available, room = torch.rand(3, len(scores)) > .5
+    idle = torch.full((len(scores), 3), 30.)
+    choice = stage_choices(scores, legal, idle, pending, available,
+                           torch.ones_like(pending), room & pending, 2, 3, 4, 5,
+                           4, 1., synchronous=True, single_pump=True)
+    issued = (choice['look'] | choice['stroke'] | (choice['rule'] >= 0)
+              | choice['push'] | choice['action'].eq(1))
+    assert issued.all()
+    assert not (choice['look'] & ~legal[:, 0]).any()
+    choice['probability'].sum().backward()
+    assert torch.isfinite(scores.grad).all()

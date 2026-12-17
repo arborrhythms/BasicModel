@@ -672,7 +672,8 @@ def main():
         elif current_profiler_mode == "rounds":
             from RoundProfile import measure
             barrier = None if device.type == "cpu" else functools.partial(_sync, device)
-            res, round_profile = measure(invoke, synchronize=barrier)
+            res, round_profile = measure(invoke, synchronize=barrier,
+                                         single_pump=getattr(self, 'single_pump', False))
             _sync(device)
         elif current_profiler_mode == "cprofile":
             brick_prof = cProfile.Profile()

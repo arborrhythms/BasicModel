@@ -184,8 +184,19 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         gain = torch.where(admissible & legal[:, min(act, width-1)] & can_emit, gain, 0.)
         hold = torch.maximum(idle[:, 1], torch.where(available & ~pending, scores[:, 0], rest))
         hold = torch.where(admissible & can_emit, torch.maximum(hold, drive), hold)
+        grammar = ~percept & (col != act)
+        if single_pump:
+            # The grammar head may abstain only when another head commands
+            # the pump. Enqueue can release a pending receipt, hold cannot.
+            available = available & legal[:, 0]
+            required = opened & ~(available & ~pending) & ~(gain > 0)
+            hold = hold.masked_fill(required, -torch.inf)
+            # A menu containing only blocked sensory or motor commands
+            # must terminate, with a finite distribution for credit.
+            exhausted = required & ~(legal & grammar).any(-1)
+            legal = legal | (exhausted[:, None] & (col == 1))
         idle = torch.stack((idle[:, 0], hold, rest), -1)
-        c = draw(~percept & (col != act), 1, opened)
+        c = draw(grammar, 1, opened)
         action, logits, prob, proposal = c
         done = action.eq(1) | ~opened
         push = action.eq(pushes) & (trees > pushes)
