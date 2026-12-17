@@ -1456,11 +1456,8 @@ class SparseSigma4(SelectedSigma):
         return self._complete_inverse(sparse, a, inputs, known, support)
 
     def back_presence(self, sums, inputs, known=None, *, measured=False, checkpointed=False, support=None):
-        matrix = getattr(self, '_graph_matrix', None)
-        if matrix is not None and not measured:
-            ids = as_index(inputs, matrix.op.weight.device)
-            both = matrix.reverse(sums, index_range(self.nOutput, ids.device), ids, known, support)
-            return both[..., 0] - both[..., 1]
+        # Presence has a single unknown per percept. Established routes
+        # determine their own inputs before wide candidates see the residual.
         sparse = super().back_presence(sums, inputs, known, measured=measured, checkpointed=checkpointed)
         if measured:
             return sparse
@@ -1581,22 +1578,44 @@ class SparseSigma4(SelectedSigma):
         occupied = torch.zeros(self.nInput + 1, device=a.device, dtype=torch.bool)
         owners = self.owner_table().flatten()
         occupied.scatter_(0, torch.where(owners >= 0, owners, self.nInput), True)
-        free = ~occupied.index_select(0, ids.clamp(0, self.nInput))
+        if known is not None:
+            given, held = known
+            held = as_index(held, a.device)
+            occupied.scatter_(0, held, True)
+        free = (ids >= 0) & ~occupied.index_select(0, ids.clamp(0, self.nInput))
         if support is not None:
             free = free & support
-        target = a.narrow(0, self.full_start, self.n_candidates).float()
-        if not nonneg_both_lanes:
-            target = signed_lanes(target, dim=-1)
-        if known is not None:
-            values, held = known
-            if values.ndim < target.ndim:
-                values = signed_lanes(values, dim=-1)
-            target = target - paired(self._full_weights(held).float(), values.float())
-        w = self._full_weights(inputs).float()
-        residual = target - paired(w, signed_lanes(sparse.float(), dim=-1))
-        op = Operator(w, lazy=True)
-        delta = op.reverse(residual, support=free)
-        return sparse + (delta[..., 0] - delta[..., 1]).to(sparse)
+
+        def complete(base, rows, signed, allowed):
+            # The two poles are separate observations of the SAME scalar
+            # presence. Form their equations from a single signed weight.
+            target = rows.float()
+            def equations(cols):
+                w = signed(cols).float()
+                return torch.cat((w.relu(), (-w).relu())) if nonneg_both_lanes else w
+            if nonneg_both_lanes:
+                target = torch.cat((target[..., 0], target[..., 1]))
+            if known is not None and len(held):
+                target = target - F.linear(given.float().movedim(0, -1), equations(held)).movedim(-1, 0)
+            w = equations(ids)
+            residual = target - F.linear(base.float().movedim(0, -1), w).movedim(-1, 0)
+            delta = Operator(w * allowed, lazy=True).inverse(residual)
+            return base + delta.to(base)
+
+        with torch.autocast(a.device.type, enabled=False):
+            if getattr(self, 'rf_capacity', 0):
+                # Adopted rows no longer belong to the candidate pool.
+                # Recover their live support first and protect it from reuse.
+                rf = a.new_zeros(self.rf_capacity, self.nInput, dtype=torch.float32)
+                rf.scatter_add_(1, self.rf_indices.clamp_min(0),
+                                self.rf_weights.float().masked_fill(
+                                    (self.rf_indices < 0) | ~self.rf_live[:, None], 0.))
+                def promoted(cols):
+                    return rf.index_select(1, cols.clamp(0, self.nInput - 1))
+                sparse = complete(sparse, a.narrow(0, self.rf_start, self.rf_capacity), promoted, free)
+                free = free & ~promoted(ids).ne(0).any(0)
+            return complete(sparse, a.narrow(0, self.full_start, self.n_candidates),
+                            self._full_weights, free)
 
     def forward(self, values, inputs, rows, *, include_candidates=False,
                 candidate_inputs=None, **options):

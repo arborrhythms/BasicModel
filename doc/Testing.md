@@ -7322,3 +7322,41 @@ and FieldReverse mask gradients. The MPS-only Inductor fullgraph case
 passed separately on ArborStudio, including backward. A further 18
 consolidation cases and four compiled slot and marker comparisons passed.
 The additional host-boundary, host-read and log-chart suites passed 61 cases.
+
+### Candidate residual reconstruction, 2026-12-17
+
+The order-zero percept readout now recovers indexed inputs first, followed
+by live promoted rows. Wide candidates only explain the residual on free,
+supported inputs. Known delayed values contribute to the prediction and
+are excluded from the unknowns. Each percept has one scalar presence.
+The positive and negative parts of the same signed candidate weight supply
+two measurements of that scalar. The restricted [device inverse](../bin/SigmaPiOperator.py)
+operates on those stacked equations. Paired graph and predictor reads
+remain unchanged.
+
+Using the ArborStudio commands above on MPS bf16, both batches on each
+path returned zero direct, iterative and library SVD events. Both steady
+bricks completed 8 sentences with 0 / 1 / 0 host reads and 0 eager graphs.
+
+| S=1 B=8 | Before unification | Joint inverse at `8fb338f49` | Residual inverse | Warm / steady seconds | Steady sent/s |
+|---|---:|---:|---:|---:|---:|
+| XML defaults | 0.74721366 | 0.88142246 | 0.82701552 | 21.651 / 15.114 | 0.529 |
+| Sparse tree | 0.56901652 | 0.90648937 | 0.56896931 | 7.504 / 5.567 | 1.437 |
+
+On the sparse tree, temporarily restoring the previous percept readout
+alone yielded 0.56901646. Keeping the separate candidate measurements and
+using the device inverse yielded 0.56896991. Deriving both measurements
+from a single signed weight yielded 0.56896931. That isolates the main
+sparse-tree regression to how we reconstructed presence. On default XML,
+the previous readout alone yielded 0.76716650. The signed residual change
+recovers only part of the default loss increase. These comparisons cover
+one steady brick per configuration. Learning parity remains unverified.
+
+The [regression tests](../test/test_unified_operator.py) exercise conflicting
+requests, protected indexed and promoted inputs, held values, restricted
+support, opposite poles and residual gradients. The targeted CPU suite
+passed 112 cases. A separate 13-case run included the additional gradient
+test and checkpoint, motor and tiny-weight checks.
+The 61 additional host-boundary, host-read and log-chart cases passed,
+as did 133 documentation links and the separate ArborStudio MPS Inductor
+fullgraph layer test.

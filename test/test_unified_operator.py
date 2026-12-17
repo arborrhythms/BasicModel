@@ -93,3 +93,58 @@ def test_rectangular_reverse_derivative():
         ref = paired(torch.linalg.pinv(w), y)
         torch.testing.assert_close(torch.autograd.grad(actual.sum(), w)[0],
                                    torch.autograd.grad(ref.sum(), w)[0])
+
+
+def test_presence_candidates_only_fill_unexplained_free_columns():
+    from SigmaPi4 import SparseSigma4
+    from SparseGraph import Sigma, reserve
+    layer = SparseSigma4(5, 3, 2, n_candidates=1)
+    layer.negation.scale = 0.
+    layer.seat_candidates(0, 1)
+    layer.full_start = 1
+    layer.set_w(layer.add_read(0, 0), .5)
+    reserve(layer, 2, 1)
+    with torch.no_grad():
+        layer.rf_live[0] = True
+        layer.rf_indices[0, 0] = 1
+        layer.rf_weights[0, 0] = .5
+        layer.candidate_weight.copy_(torch.tensor([[.1, .1, 0., .1, .1]]))
+        layer.candidate_against.copy_(torch.tensor([[0., 0., .2, 0., 0.]]))
+    layer._graph_matrix = Sigma(layer)
+    ids = torch.arange(5)
+    known = torch.tensor([[.4]]), ids[4:]
+    # The established row fixes x0=.5, the adopted row fixes x1=.3.
+    # The positive measurement contradicts both, and x3 is unsupported.
+    # The negative measurement alone determines x2.
+    sums = torch.tensor([[[.25, 0.]], [[.9, .12]], [[.15, 0.]]])
+    support = torch.tensor([True, True, True, False, True])
+    with accelerator_rules(), HostReads() as reads:
+        out = layer.back_presence(sums, ids, known, support=support)
+        free = layer.back_presence(sums, ids, known)
+    reads.assert_boundary()
+    torch.testing.assert_close(out[:, 0], torch.tensor([.5, .3, .6, 0., 0.]))
+    torch.testing.assert_close(free[:, 0], torch.tensor([.5, .3, .6, 7.8, 0.]))
+
+
+def test_conflicting_candidate_cannot_revise_an_established_percept():
+    from SigmaPi4 import SparseSigma4
+    from SparseGraph import Sigma
+    layer = SparseSigma4(2, 2, 1, n_candidates=1)
+    layer.negation.scale = 0.
+    layer.seat_candidates(0, 1)
+    layer.full_start = 1
+    layer.set_w(layer.add_read(0, 0), .5)
+    with torch.no_grad():
+        layer.candidate_weight.fill_(.25)
+        layer.candidate_against.zero_()
+    layer._graph_matrix = Sigma(layer)
+    # Each stream has the same established percept and a different request.
+    sums = torch.tensor([[[.25, 0.], [.25, 0.]], [[.125, 0.], [.25, 0.]]],
+                        requires_grad=True)
+    ids = torch.arange(2)
+    fixed = layer.back_presence(sums, ids, support=torch.tensor([True, False]))
+    torch.testing.assert_close(fixed, torch.tensor([[.5, .5], [0., 0.]]))
+    result = layer.back_presence(sums, ids)
+    torch.testing.assert_close(result, torch.tensor([[.5, .5], [0., .5]]))
+    grad, = torch.autograd.grad(result[1].sum(), sums)
+    torch.testing.assert_close(grad[..., 0], torch.tensor([[-2., -2.], [4., 4.]]))
