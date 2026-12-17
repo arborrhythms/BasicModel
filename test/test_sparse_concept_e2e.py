@@ -36,7 +36,7 @@ _DEFAULTS = os.path.join(_DATA, "model.xml")
 _D = 8
 
 
-def _cs_active(nS=64, order=3):
+def _cs_active(nS=64, order=3, ramsified=True):
     nP = 4
     _populate_test_config(
         inputDim=_D, perceptDim=_D, conceptDim=_D, symbolDim=_D,
@@ -44,6 +44,10 @@ def _cs_active(nS=64, order=3):
         nInput=nP, nPercepts=nP, nConcepts=nS, nSymbols=nS,
         nWords=nS, nOutput=nS, nWhere=0, nWhen=0,
     )
+    if not ramsified:
+        # The Paradox order policy (340a85f9d5): unramsified recurrence.
+        from util import TheXMLConfig
+        TheXMLConfig.set('architecture.ramsifiedOrders', False)
     cs = Spaces.ConceptualSpace([nP, _D], [nS, _D], [nS, _D], order_limit=order)
     object.__setattr__(cs, "_symbolic_order", order)
     object.__setattr__(cs, "_serial", False)
@@ -97,16 +101,22 @@ def test_interpreted_object_keeps_the_native_features_in_one_row():
 def test_symbolic_order_reads_a_same_order_edge_one_step_back():
     """A concept of the reader's own order is read one step back (plan
     9.17.7, 4): the entry is on its symbol one step back, and nothing of it
-    is read now."""
-    cs = _cs_active(order=1)
-    from order_fixtures import force_order
-    for cid in (100, 101): force_order(cs, cid, 1)
-    target = cs._csw_concept_row(1, 100)
-    source = cs._csw_concept_row(1, 101)
-    store = cs._concept_allocator.layer(0)
-    weigh(cs, cs.add_concept_edge(target, source), 1.)
-    assert (target, store.delayed_column(source)) in store._index
-    assert cs.concept_weights(target) == []
+    is read now. Since 340a85f9d5 a store of ramsified orders (the
+    default) refuses an edge within one order, and only the Paradox policy
+    reads it one step back."""
+    from util import TheXMLConfig
+    cs = _cs_active(order=1, ramsified=False)
+    try:
+        from order_fixtures import force_order
+        for cid in (100, 101): force_order(cs, cid, 1)
+        target = cs._csw_concept_row(1, 100)
+        source = cs._csw_concept_row(1, 101)
+        store = cs._concept_allocator.layer(0)
+        weigh(cs, cs.add_concept_edge(target, source), 1.)
+        assert (target, store.delayed_column(source)) in store._index
+        assert cs.concept_weights(target) == []
+    finally:
+        TheXMLConfig.set('architecture.ramsifiedOrders', True)
 
 
 def test_population_inactive_is_noop():
