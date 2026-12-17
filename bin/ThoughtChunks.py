@@ -198,7 +198,8 @@ def retain(stm, meaning, when, row, index, *, pair, point=False):
     rows = list(stm._thought_contents)
     contents = list(rows[row])
     from ThoughtStrata import write
-    contents[index] = (tuple(when), write(stm._thought_stores[row][index], meaning, key=when, point=point))
+    working = stm._thought_stores[row].ideas_of(index, device=meaning.roles.device)
+    contents[index] = (tuple(when), write(working, meaning, key=when, point=point))
     rows[row] = tuple(contents)
     stm._thought_contents = tuple(rows)
     return meaning

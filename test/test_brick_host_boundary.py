@@ -384,3 +384,16 @@ def test_large_field_factor_keeps_neutral_rows_and_tie_derivatives():
     assert torch.equal(actual[0], torch.ones_like(actual[0]))
     assert torch.equal(torch.autograd.grad(actual.sum(), rows)[0],
                        torch.autograd.grad(expected.sum(), rows)[0])
+
+
+def test_new_thought_store_allocates_in_the_writers_device_scope():
+    from ThoughtStrata import construct
+    stores = construct(1, 2, 8, episodic_concepts=1)
+    like = torch.ones(8)
+    with accelerator_rules(), HostReads() as reads:
+        store = stores[0].ideas_of(0, device=like.device)
+        store.episodic_values[0].copy_(like[:1])
+        store.activity.index_copy_(0, like.new_zeros(1, dtype=torch.long), like[:1])
+    reads.assert_boundary()
+    assert stores[0][0] is store
+    assert store.slots.device == store.parts.refs.device == like.device

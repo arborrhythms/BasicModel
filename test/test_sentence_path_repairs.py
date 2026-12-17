@@ -159,7 +159,8 @@ def test_extension_attachment_keeps_reference_plans_on_the_scored_clause(tmp_pat
         clauses[0] = clause
         return result
     monkeypatch.setattr(Models, '_boundary_observation_view', boundary)
-    monkeypatch.setattr(model, '_capture_reading_programs', lambda **kw: (None, {0: (None,)}))
+    monkeypatch.setattr(model, '_capture_reading_programs',
+        lambda *, closing_depths, **kw: (None, {0: (None,)}, closing_depths.tolist()))
     root = point[None]
     depth = torch.ones(1, dtype=torch.long)
     lang = [None]*31

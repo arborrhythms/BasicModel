@@ -71,23 +71,30 @@ class StoreRow:
         return self.places
 
     def __getitem__(self, place):
+        return self.ideas_of(place)
+
+    def ideas_of(self, place, *, device=None):
+        """Allocate a working store at its first writer's device."""
         place = int(place)
         if not -self.places <= place < self.places:
             raise IndexError('thought store place is outside the tree')
         place %= self.places
         store = self._made.get(place)
         if store is None:
-            store = self._made[place] = self._make()
+            target = self._device if device is None else device
+            if target is None:
+                store = self._make()
+            else:
+                # Both Ideas and its Relations must be born beside the
+                # operands. Moving a freshly minted store also invalidates
+                # the published zero count and row-name floor.
+                with torch.device(target):
+                    store = self._make()
+            self._made[place] = store
             store._thought_capacity_bound = store.capacity if self._bound is None else self._bound
-            if self._device is not None:
-                store.to(self._device)
             for setup in self._setup:
                 setup(store)
         return store
-
-    def ideas_of(self, place):
-        """Canonical working Ideas store at tree place ``place``."""
-        return self[place]
 
     def relations_of(self, place):
         """Canonical working Relations store at tree place ``place``."""

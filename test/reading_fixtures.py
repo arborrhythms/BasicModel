@@ -331,7 +331,10 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     _boundary_registry(owner)
     short_term.strata.capture(entry, language, 0, after=int(store.names_issued))
     readings = (entry if active else None,)
-    owner._capture_reading_programs = lambda **kwargs: (readings, {sid: readings})
+    def capture(*, closing_depths=None, **kwargs):
+        page = readings, {sid: readings}
+        return page if closing_depths is None else (*page, closing_depths.tolist())
+    owner._capture_reading_programs = capture
     owner._expectation_documents_for_slot = lambda *args: [document]
     owner._prime_sentence_symbols = lambda *args: None
     owner._publish_sentence_scratch = lambda *args: None
