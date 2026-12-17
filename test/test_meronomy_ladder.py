@@ -280,14 +280,16 @@ def test_recurring_units_are_admitted_at_rung_zero():
     atoms = store._basis.lookup_rows(torch.tensor(
         list(store.identity.admit(b"plus")))).clamp(0.0, 1.0).amax(dim=0)
     assert torch.allclose(row[: atoms.shape[-1]], atoms)   # seeded with the rung-0 max
-    # Evaluation freezes admission.
+    # Evaluation freezes admission: a frozen read admits no form however
+    # often it recurs (no admission in the stem, ea79693b8d; none at the
+    # boundary while frozen, 8945332045; no word by reading, b6ee83f84e).
     object.__setattr__(ps, "_online_learning_frozen", True)
     try:
         for _ in range(threshold + 1):
             _stage(m, ["hello world"])
             ps.flush_pending_promotions()
-        # Fixed atom admission needs no training even in a frozen read.
-        assert b"hello" in store.identity.word_rows
+        assert b"hello" not in store.identity.word_rows
+        assert store.get_id(b"hello") is None
     finally:
         object.__setattr__(ps, "_online_learning_frozen", False)
 
