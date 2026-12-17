@@ -226,3 +226,20 @@ def test_signed_occurrence_winners_share_the_selected_work_budget():
     compiled = torch.compile(occurrence_winners, backend='aot_eager', fullgraph=True)
     torch.testing.assert_close(compiled(trust, scores, limit, work),
                                (rows, winners, values, cutoff), rtol=0, atol=0)
+
+
+def test_occurrence_ties_follow_window_order_even_when_admitted_in_reverse():
+    from ExtendedRecall import occurrence_winners
+    # Exact for buys the later occurrence first. Exact against then admits
+    # the earlier occurrence, which wins the tied luminous for lane.
+    scores = torch.tensor([[[.5, 1.], [1., 0.]]])
+    trust = torch.tensor([[1., .5]])
+    room = torch.tensor([2])
+    with checked_brick():
+        rows, winners, values, cutoff = occurrence_winners(trust, scores, room, room)
+        empty = occurrence_winners(trust[:, :0], scores[:, :0], room, room)
+    assert rows.tolist() == [[1, 0, -1, -1]]
+    assert winners.tolist() == [[1, 0, 0, 0]]
+    assert values.tolist() == [[.5, 1., .5, 1.]]
+    assert cutoff.tolist() == [0]
+    assert [part.tolist() for part in empty] == [[[-1] * 4], [[-1] * 4], [[0.] * 4], [0]]
