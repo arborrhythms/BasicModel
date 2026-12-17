@@ -111,6 +111,17 @@ def open_field(model, sid, a0, prepared_prime=None):
     return field
 
 
+def end_points(record, active=None):
+    """The actual occupied end slots shared by reconstruction and memory."""
+    position = torch.arange(record.end_slots.shape[1], device=record.root.device)[None]
+    occupied = position < record.end_depth[:, None]
+    if active is not None:
+        occupied = occupied & active[:, None]
+    single = (record.end_depth == 1)[:, None] & (position == 0)
+    points = torch.where(single[..., None], record.root[:, None], record.end_slots)
+    return torch.where(occupied[..., None], points, 0.), occupied
+
+
 def sentence_generated(model, record, *, slots=None, occupied=None, places=None, delimiters=None,
                        **walk_options):
     """Unfold this sentence's idea through the shared generate walk: its
@@ -123,11 +134,7 @@ def sentence_generated(model, record, *, slots=None, occupied=None, places=None,
     from Generative import walk_bank
     from Output import PreparedGeneration
     if slots is None:
-        positions = torch.arange(record.end_slots.shape[1], device=record.root.device)[None]
-        occupied = positions < record.end_depth[:, None]
-        slots = torch.where(occupied[..., None], record.end_slots, 0.)
-        slots = torch.where(((record.end_depth == 1)[:, None] & (positions == 0))[..., None],
-                            record.root[:, None], slots)
+        slots, occupied = end_points(record)
     bank = walk_bank(model, record.end_slots, record.primed)
     prepared = PreparedGeneration((), slots, bank, None, torch.is_grad_enabled())
     return model.generate(slots, structure=record, occupied=occupied, infix_rows=None,

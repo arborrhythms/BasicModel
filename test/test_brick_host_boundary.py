@@ -514,3 +514,107 @@ def test_clocked_mention_closes_without_exporting_the_ledger():
     assert ledger.closes[0] == 1
     assert ledger.accesses[key][0] == 1
     assert ledger.entries[key].refinement['mentions'][key] == (0, 1)
+
+
+def test_packed_memory_mixed_lanes_and_second_append_stay_on_device():
+    from Interpret import SilenceLayer
+    from Memory import LTM0
+    from architecture import WHERE_WIRES, WHEN_WIRES
+    width = WHERE_WIRES + WHEN_WIRES
+    store = LTM0(width, capacity=6, episodic_concepts=2)
+    slots = torch.rand(5, 3, width)
+    depth = torch.tensor([-1, 1, -1, 1, 1])
+    active = torch.tensor([True, True, True, False, True])
+    sound = torch.tensor([True, True, True, True, False])
+    partial = torch.tensor([0, 0, 2, 0, 0])
+    slots[3:] = torch.nan
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(len(depth), slots.device):
+            heads = SilenceLayer.write_packed(store, slots, depth, active & sound, partial)
+            more = SilenceLayer.write_masked(store, depth < 0)
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert packet.reads == 1
+    assert heads.tolist() == [-3, -4, -6, -1, -1]
+    assert more.tolist() == [-7, -1, -8, -1, -1]
+    assert len(store) == 6
+    assert store.row_names.tolist() == list(range(1, 7))
+    assert torch.equal(store.slots[1:4], torch.stack((slots[1, 0], slots[2, 1], slots[2, 0])))
+    assert not store.slots[[0, 4, 5]].any()
+
+
+@pytest.mark.parametrize('sentences,batch', [(1, 8), (2, 4), (2, 8)])
+def test_packed_training_one_packet(monkeypatch, eager_reading, sentences, batch):
+    """Exercise the packed grammar after initialization, including backward."""
+    from contextlib import contextmanager
+    from pathlib import Path
+    from Models import BaseModel
+    from data import Data, SentenceStreamDataset
+    from test_item10_sentence_bricks import _install_space_cut
+
+    config = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
+    data = Data()
+    data.load('math_chain')
+    data.refresh_math_chain(answer_line=False)
+    model, _ = BaseModel.from_config(str(config), data=data)
+    try:
+        model.train()
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        model.sentences_per_brick = sentences
+        texts = list('abcd') * (batch * sentences)
+        model.inputSpace.data.train_input = texts
+        ds = SentenceStreamDataset(texts, batch)
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda *a, **kw: SimpleNamespace(dataset=ds))
+        optimizer = model.getOptimizer()
+        model._optimizer = optimizer
+        model.runEpoch(optimizer=optimizer, batchSize=batch, split='train', max_batches=1)
+        packet = model.environment.packet
+        brick, read = packet.brick, packet.read
+        census = HostReads()
+
+        def transfer():
+            census.phase = 'packet'
+            try:
+                return read()
+            finally:
+                census.phase = 'after'
+
+        @contextmanager
+        def measured(*args, **kwargs):
+            with accelerator_rules(), census, brick(*args, **kwargs):
+                yield packet
+
+        monkeypatch.setattr(packet, 'read', transfer)
+        monkeypatch.setattr(packet, 'brick', measured)
+        model.runEpoch(optimizer=optimizer, batchSize=batch, split='train', max_batches=1)
+        census.assert_boundary()
+        assert census.count('packet') == 1
+    finally:
+        model.End()
+
+
+def test_omission_targets_keep_negative_lane_and_duplicate_names_on_device():
+    from LookForecast import LookForecast
+    forecast = object.__new__(LookForecast)
+    forecast.rows = (1, 3)
+    forecast.index = torch.tensor([-1, 0, -1, 1, -1])
+    form = torch.tensor([[0, 0, 1], [2, -1, 1]])
+    targets = dict(bytes=True, word_bytes=(), withheld_form_rows=form,
+                   draw=SimpleNamespace(forms=torch.ones(2, 3, 1, dtype=torch.bool)))
+    # The third word exists in the inventory but is outside this forecast.
+    table = SimpleNamespace(concept_rows=lambda names: torch.where(names > 0, names - 10, -1))
+    forecast.owner = SimpleNamespace(_model=SimpleNamespace(_omission_targets=targets),
+        form_identity=SimpleNamespace(form_names=torch.tensor([13, 11, 12])),
+        _concept_allocator=SimpleNamespace(layer=lambda _: table))
+    values = torch.rand(2, 2, 2, requires_grad=True)
+    extent = torch.tensor([[True, True, False], [True, True, True]])
+    with accelerator_rules(), HostReads() as census:
+        restored = forecast._with_withheld_targets(values, extent)
+        grad, = torch.autograd.grad(restored.sum(), values)
+    census.assert_boundary()
+    expected = values.detach().clone()
+    expected[0, 1, 0] = expected[1, 0, 0] = 1.
+    assert torch.equal(restored, expected)
+    assert torch.equal(grad, (expected != 1.).to(grad))

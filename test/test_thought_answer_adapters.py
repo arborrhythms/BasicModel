@@ -33,9 +33,11 @@ def test_bound_answer_preserves_the_three_roles_in_their_supplied_order():
     assert not language[10].any()
 
 
-def test_code_answer_uses_the_checked_atom_and_keeps_its_reference(existence_grammar):
+def test_code_answer_uses_the_checked_atom_and_keeps_its_reference(existence_grammar, monkeypatch):
     from Output import thought_answer_meanings
     model, registry, memory, part, _whole = _catalog_world(grammar_file=existence_grammar)
+    from meaning_fixtures import replay_thought_plan
+    replay_thought_plan(model, monkeypatch, ['exist', None])
     # A code-answer adapter consumes a placed atom, not an unplaced class.
     with torch.no_grad():
         model.conceptualSpace.similarity_codebook.W[model.conceptualSpace._concept_row_of(part[1])].fill_(.5)

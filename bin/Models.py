@@ -21608,6 +21608,7 @@ class BasicModel(BaseModel):
         )
         tensor_only = torch.compiler.is_compiling() or (
             training_brick
+            and not self._has_answer_supervision()
             and kept is None
             and not admit
             and getattr(self, '_attention_part_lesson', None) is None
@@ -21632,9 +21633,17 @@ class BasicModel(BaseModel):
                         reference_plans=(), _tensor_only=True)
             if record is not None:
                 semantic_depth = torch.where(active, depths.clamp_min(0), -1)
-                semantic_slots = record.end_slots * 0
-                semantic_root = semantic_slots[torch.arange(B, device=semantic_slots.device),
-                    (semantic_depth - 1).clamp_min(0)]
+                from SentenceField import end_points
+                semantic_slots, _ = end_points(record, active)
+                semantic_root = torch.where(mask[:, None], record.root, 0.)
+                if not torch.compiler.is_compiling():
+                    # Keep the winning trace with this trial. No second
+                    # selection or typed clause decoding before backward.
+                    from STMParse import PackedParse
+                    program = self._parse_program(sid)
+                    if program is not None:
+                        record = replace(record, packed_parse=PackedParse(
+                            *program, lang[26][:, sid].clone(), lang[25].clone(), active.clone()))
                 understanding_field = record.understanding_field
                 if understanding_field is None and record.open_field is not None:
                     from Understanding import ConceptualField
@@ -22189,12 +22198,15 @@ class BasicModel(BaseModel):
             if not torch.compiler.is_compiling() and observation.get('_tensor_only', False):
                 store = getattr(self.symbolSpace, 'ltm_store', None)
                 from MemoryActivity import deferred
-                silent_heads = None
                 if (isinstance(store, LTM0) and not self.idea_transitions and not store.writes_deferred
                         and not deferred() and self.__dict__.get('_pending_direct_remembers') is None):
-                    silent_heads = SilenceLayer.write_masked(store, silent)
-                if store is not None and silent_heads is not None:
-                    self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], silent_heads)
+                    from STMParse import closing_points
+                    record = observation['record']
+                    roots = record.packed_parse.roots if record.packed_parse is not None else state[1][26][:, sid]
+                    slots, partial = closing_points(record, roots, state[1][19], active)
+                    heads = SilenceLayer.write_packed(store, slots, record.end_depth,
+                                                      active & packet.sound(), partial)
+                    self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], heads)
                 self._sentence_fields[sid] = (None,) * len(active)
                 self._last_leaf_reading_entries = (None,) * len(active)
                 self.__dict__.pop('_last_leaf_readings_cache', None)

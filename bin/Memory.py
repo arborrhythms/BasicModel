@@ -1788,7 +1788,6 @@ class Memory(MemoryStore, nn.Module):
             self.__dict__.pop('_names_issued_cache', None)
             self.__dict__.pop('_name_cache', None)
             self.__dict__.pop('_slot_band_flags', None)
-            self.__dict__.pop('_silent_observation_revision', None)
 
         def _occupied_referents(self):
             column = self.referent
@@ -1854,7 +1853,10 @@ class Memory(MemoryStore, nn.Module):
 
         @property
         def _idea_revision(self):
-            return id(self.slots), self.slots._version, id(self.referent), self.referent._version, len(self)
+            # A masked append owns the new extent on device. Tensor
+            # identity and version suffice to invalidate all observations.
+            return (id(self.slots), self.slots._version, id(self.referent), self.referent._version,
+                    id(self.count), self.count._version)
 
         def _order_at(self, row):
             return self.order_of_row(row)
@@ -1882,15 +1884,8 @@ class Memory(MemoryStore, nn.Module):
                 refs[refs[:, 0] == 0, 1] = -1
                 state[prefix + 'referent'] = refs
 
-        def _silent_observations_current(self):
-            return self.__dict__.get('_silent_observation_revision') == (
-                id(self.slots), self.slots._version,
-                id(self.referent), self.referent._version,
-                id(self.count), self.count._version,
-            )
-
         def _ensure_observations(self):
-            if self._silent_observations_current() or self._observation_revision == self._idea_revision:
+            if self._observation_revision == self._idea_revision:
                 return
             n = len(self)
             support = (self.slots[:n].detach() >= .3).float()
@@ -1926,7 +1921,7 @@ class Memory(MemoryStore, nn.Module):
             return () if mask is None else tuple(map(tuple, mask.triu(1).nonzero().tolist()))
 
         def _append_cache_state(self):
-            return self._silent_observations_current() or self._observation_revision == self._idea_revision
+            return self._observation_revision == self._idea_revision
 
         def _append_cached(self, row, valid, reference):
             if valid:

@@ -200,6 +200,18 @@ class LookForecast:
                   else self._align_mask(targets['draw'].forms.any(-1), extent.shape[1], extent.device))
         effective = extent if hidden is None else torch.where(extent.any(-1, keepdim=True), extent, hidden)
         words = withheld_names(self.owner, targets, effective)
+        if words is not None:
+            # Each occurrence addresses its forecast column via the native
+            # concept inventory. Repeated mentions set the same bit once.
+            rows = self.owner._concept_allocator.layer(0).concept_rows(words)
+            slots = self.index[rows.clamp(0, len(self.index) - 1)]
+            valid = (words >= 0) & (rows >= 0) & (rows < len(self.index)) & (slots >= 0)
+            width = target_alloc.size(1)
+            hits = valid.new_zeros((len(words), width + 1))
+            hits.scatter_(1, torch.where(valid, slots, width).long(), True)
+            positive = torch.where(hits[:, :width], 1., target_alloc[..., 0])
+            return torch.stack((positive, target_alloc[..., 1]), -1)
+
         updated = None
 
         def set_withheld(batch_idx, concept_id):
@@ -212,13 +224,9 @@ class LookForecast:
                         updated = target_alloc.clone()
                     updated[batch_idx, slot, 0] = 1.
 
-        if words is not None:
-            for b, col in (words >= 0).nonzero(as_tuple=False).tolist():
-                set_withheld(b, words[b, col])
-        else:
-            for b, held in enumerate(withheld_words(model, effective)):
-                for cid in held:
-                    set_withheld(b, cid)
+        for b, held in enumerate(withheld_words(model, effective)):
+            for cid in held:
+                set_withheld(b, cid)
         return target_alloc if updated is None else updated
 
     def opening_omission_cost(self, live):
@@ -238,8 +246,6 @@ class LookForecast:
         hidden_w = self._align_mask(omitted, width, self.observations.device)
         live_w = self._align_mask(live, width, self.observations.device)
         has_omitted = omitted.any(-1)
-        if not torch.compiler.is_compiling() and not bool(has_omitted.any()):
-            return None
         visible = live_w & ~hidden_w
         outside_basic = self._context(self.observations, visible)
         outside_alloc = F.pad(outside_basic, (0, 0, 0, len(self.rows) - self.basic_count))
