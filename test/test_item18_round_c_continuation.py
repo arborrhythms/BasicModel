@@ -165,7 +165,10 @@ def test_intuit_deposits_only_when_selected_and_derives_higher_orders(monkeypatc
     open_prediction(model, torch.tensor([True]))
     from ThoughtSnapshot import ThoughtSnapshot
     trial = ThoughtSnapshot(model)
-    assert read(owner, row=0, work=QueryWorkBudget(64)) is None
+    # The read returns what it deposits (c4d0098c3b): .8 for (a), .2 against (b).
+    expected = torch.zeros(1, owner._order_caps()[0], 2)
+    expected[0, a, 0], expected[0, b, 1] = .8, .2
+    torch.testing.assert_close(read(owner, row=0, work=QueryWorkBudget(64)), expected)
     field = knowing(model)
     address = (field.concept_ids == parent).nonzero().item()
     # Two-channel non-negative Sigma keeps both lanes un-collapsed: .8 for (a) and .2 against (b).
@@ -177,8 +180,13 @@ def test_intuit_deposits_only_when_selected_and_derives_higher_orders(monkeypatc
     assert not hasattr(model, '_intuition_teacher')
     from test_thought_infer import idea
     content = idea(registry, refs[0])
-    requests = (registry.form('intuit', content), registry.form('recall', content))
-    assert registry.field_candidates(requests) == requests
+    from Queries import _MenuEntry
+    requests = tuple(_MenuEntry(registry.operation_spec(name), registry.form(name, content), ())
+                     for name in ('intuit', 'recall'))
+    menu = registry.field_candidates(requests)
+    # The menu holds parallel columns; each request is offered once, in order.
+    assert menu.semantic_ids == ('intuit', 'recall')
+    assert tuple(item.request for item in menu) == tuple(item.request for item in requests)
 
 
 def test_a_seed_is_a_native_nonnegative_evidence_code():

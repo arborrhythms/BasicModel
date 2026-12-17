@@ -23,13 +23,13 @@ def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, m
     captured = []
     owner = model._concept_owner()
     opened = []
-    read = owner.cs_read_memberships
+    read = owner.cs_read_bank
     def memberships(*args, **kwargs):
         field = read(*args, **kwargs)
         # The order-zero concepts read their columns of the order-zero Sigma.
         opened.append(owner.order_zero.value)
         return field
-    monkeypatch.setattr(owner, 'cs_read_memberships', memberships)
+    monkeypatch.setattr(owner, 'cs_read_bank', memberships)
     original = model._sentence_path_cost
     def capture(*args, **kwargs):
         result = original(*args, **kwargs)

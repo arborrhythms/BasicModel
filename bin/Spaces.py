@@ -11003,10 +11003,15 @@ class PartSpace(Space):
             return self.percept_store
         return super().vocabulary
 
+    def _owning_model(self):
+        """The model whose owner reference the where registry placed here."""
+        ref = self.__dict__.get('_address_model')
+        return None if ref is None else ref()
+
     def flush_pending_promotions(self, optimizer=None):
         """Commit queued radix rows at a training/inference batch boundary."""
         store = self.percept_store
-        if (getattr(getattr(self, '_form_model', None), '_open_sentence_slot', None) is not None
+        if (getattr(self._owning_model(), '_open_sentence_slot', None) is not None
                 or getattr(self, '_online_learning_frozen', False)
                 or store is None or not hasattr(store, "flush_pending_promotions")):
             return {"inserted": 0, "grew": False,
@@ -11020,7 +11025,7 @@ class PartSpace(Space):
     def _order_zero_cleanup_helpers(self, model=None):
         """Return ``(owners, oz_module, cols_for, clear_opt_col)`` for clearing Order-0 candidate columns."""
         if model is None:
-            model = getattr(self, '_form_model', None)
+            model = self._owning_model()
         opt = None if model is None else getattr(model, '_optimizer', None)
 
         def _unique_owners():
@@ -11061,7 +11066,7 @@ class PartSpace(Space):
         identity = getattr(getattr(self, 'percept_store', None), 'identity', None)
         if identity is None or getattr(self, '_online_learning_frozen', False):
             return 0
-        model = getattr(self, '_form_model', None)
+        model = self._owning_model()
         whole_space = whole_space if whole_space is not None else (
             None if model is None else getattr(model, 'wholeSpace', None))
         if whole_space is None or not hasattr(whole_space, 'delimiter_values'):
@@ -11109,7 +11114,7 @@ class PartSpace(Space):
         if table is None or identity is None or getattr(self, "_online_learning_frozen", False):
             return
         from WordIdentity import text_of
-        model = getattr(self, '_form_model', None)
+        model = self._owning_model()
         self.retire_delimiter_ephemerals()
         owners, _oz_module, _cols_for, _clear_opt_col = self._order_zero_cleanup_helpers(model=model)
         counts = self.percept_store.form_hits
@@ -21535,7 +21540,7 @@ class WholeSpace(Space):
             return None
         cb = getattr(getattr(self, "subspace", None), "what", None)
         W = cb.W
-        used = self.__dict__.setdefault("_property_rows_used", set(getattr(self, "_predicate_rows", {}).keys()))
+        used = self.__dict__.setdefault("_property_rows_used", set(self._predicate_rows))
         open_rows = ((cb.primitive_properties.coefficients().detach() == 0).all(-1)
                      & (cut.parent < 0) & (cut.child[:, 0] < 0)).cpu()
         open_rows[row] = False
@@ -21616,6 +21621,13 @@ class WholeSpace(Space):
                     self._prime_predicate_masks()
         super().Reset(batch=batch, hard=hard)
 
+    @property
+    def _predicate_rows(self):
+        """The property rows declared at construction and their kinds."""
+        return {0: set()} if not self.well_known_atoms else {
+            row: {kind} for row, (_name, kind) in enumerate(_CANONICAL_PROPERTY_ROWS)
+            if row < int(self.nVectors)}
+
     def _build_boundary_predicates(self):
         """The learned boundary weight over the atomic wholes and every
         property row the inventory can hold (contract 3): ``atom_level``,
@@ -21623,9 +21635,6 @@ class WholeSpace(Space):
         capacity. Every weight starts off, so at first a row of input is one
         unit; the recurrence score of ``_update_boundary_predicates`` turns
         them on."""
-        self._predicate_rows = {0: set()} if not self.well_known_atoms else {
-            row: {kind} for row, (_name, kind) in enumerate(_CANONICAL_PROPERTY_ROWS)
-            if row < int(self.nVectors)}
         self.atom_level = nn.Parameter(torch.full((self._predicate_column_count(),), -4.0))
         self.params += [self.atom_level]
         self._prime_predicate_masks()
