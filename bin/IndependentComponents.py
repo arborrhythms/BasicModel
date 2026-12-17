@@ -486,7 +486,7 @@ class IndependentComponents(nn.Module):
         # The deferred order-two mechanism owns cross-document recurrence.
         residual = self.innovation(meaning.roles.detach(), prediction.roles.detach(),
             orders=self.role_orders(meaning), prediction_orders=self.role_orders(prediction))
-        self._innovations[identity] = residual.detach().cpu()
+        self._innovations[identity] = residual.detach().clone()
         self.verbs.observe(residual, witness=witness,
             allocate=self._allocate_change)
         model = getattr(self.owner, '_model', None)

@@ -577,7 +577,16 @@ def write(model, meaning, *, row, _active=None, _bound=None):
                                 entry=for_meaning(store, meaning), order=idea_order)
 
 
-def commit(model, result, *, row):
+def same_operands(left, right):
+    """An unchanged result may retain the original operand tensors."""
+    if left is right or (left.roles is right.roles and left.role_mask is right.role_mask):
+        return True
+    if left.roles.shape != right.roles.shape:
+        return False
+    return bool((left.role_mask == right.role_mask).all() & (left.roles == right.roles).all())
+
+
+def commit(model, result, *, row, admitted=None):
     """Publish only the kept walk, after both complete trials were compared."""
     components = getattr(model._concept_owner(), 'components', None)
     derived = {}
@@ -603,7 +612,7 @@ def commit(model, result, *, row):
     prior = None if store is None or occurrence is None else store.location(occurrence)
     # An unresolved working read never rewrites its source. There is no
     # reason to materialize the prior meaning or compare its tensor content.
-    if prior is not None and has_open_slots(result.meaning):
+    if prior is not None and (prior == admitted or has_open_slots(result.meaning)):
         return prior
     if prior is not None:
         retained = store.meaning_of(prior)
@@ -613,8 +622,7 @@ def commit(model, result, *, row):
                 and retained.sentence_kind == current.sentence_kind
                 and evidence_pair(retained) == evidence_pair(current)
                 and open_slots(retained) == open_slots(current)
-                and torch.equal(retained.role_mask, current.role_mask)
-                and torch.equal(retained.roles, current.roles)):
+                and same_operands(retained, current)):
             # Any selected operation can leave the source unchanged. Reuse
             # that entry by its content, including a chain whose predicate
             # is not executable; preserve its original entry time.

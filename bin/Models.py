@@ -22386,7 +22386,7 @@ class BasicModel(BaseModel):
         for b, field in enumerate(fields):
             if field is not None and bool(active[b]):
                 history.setdefault(b, collections.deque(maxlen=64)).append(field.detached())
-        from ThoughtStream import commit as commit_thought
+        from ThoughtStream import commit as commit_thought, same_operands
         from ThoughtAnswer import bound_view, accepted
         view['record'] = self._last_sentence_understanding
         closed_thoughts = []
@@ -22399,20 +22399,25 @@ class BasicModel(BaseModel):
             from ThoughtReferences import bindings
             query = fields[row].query if fields[row] is not None else None
             prior = observation.get('thought_inputs', {}).get(row)
+            admitted_source = None
             if prior is not None:
                 from ThoughtReferences import evidence_pair, open_slots
                 value = result.meaning
                 unchanged = (prior.role_refs == value.role_refs and prior.polarity == value.polarity
                     and prior.scope == value.scope and evidence_pair(prior) == evidence_pair(value)
                     and open_slots(prior) == open_slots(value)
-                    and torch.equal(prior.role_mask, value.role_mask)
-                    and torch.equal(prior.roles, value.roles))
+                    and same_operands(prior, value))
                 if unchanged:
                     # The input writer now owns the same unchanged meaning's
                     # native names. Reuse that entry, including its compressed
                     # chain view, without executing the thought again.
                     canonical = fields[row].meaning if query is None else query
                     result = replace(result, meaning=canonical)
+                    # An occurrence read above came straight from the
+                    # admitted row. A separate query or chain still needs
+                    # its own comparison against the retained proposition.
+                    if query is None and indices[row] in metadata:
+                        admitted_source = indices[row]
             occurrence = None if query is None else bindings(query).get('_query_occurrence')
             if occurrence is None and fields[row] is not None and fields[row].row_id not in (-1, 0):
                 occurrence = store.occurrence_of(store.location(fields[row].row_id))
@@ -22420,7 +22425,7 @@ class BasicModel(BaseModel):
                 result = replace(result, meaning=replace(result.meaning,
                     bindings=dict(bindings(result.meaning), _query_occurrence=occurrence)))
             if result.records:
-                commit_thought(self, result, row=row)
+                commit_thought(self, result, row=row, admitted=admitted_source)
             closed_thoughts.append((row, result))
             if result.records and accepted(result.meaning) and sum(result.meaning.role_mask_flags()) in (1, 3):
                 _bound, view = bound_view(state, view, sid, row, result.meaning)

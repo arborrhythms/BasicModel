@@ -293,12 +293,20 @@ class ReferenceClose(nn.Module):
         seats, keys = pages
         ledger = self.components.owner.mtm.reference_ledger
         selected = seats.index_select(0, seats.new_tensor(streams))
-        values = torch.cat((keys, selected.flatten())).tolist()
+        from MemoryLink import unpooled
+        free = unpooled(ledger, self.store.address_domain, selected[..., 0], selected[..., 1])
+        packed = torch.cat((selected, free[..., None]), -1)
+        values = torch.cat((keys, packed.flatten())).tolist()
         retained = ledger._decode('entry', (v for v in values[:len(keys)] if v != _NONE))
-        width = seats.size(-1)
+        width = packed.size(-1)
         stride = seats.size(1) * width
-        return {row: ([values[i:i + width] for i in range(start, start + stride, width)], retained)
-                for row, start in zip(streams, (len(keys) + b * stride for b in range(len(streams))))}
+        result = {}
+        for b, row in enumerate(streams):
+            start = len(keys) + b * stride
+            offsets = range(start, start + stride, width)
+            result[row] = ([values[i:i + width - 1] for i in offsets], retained,
+                           [values[i + width - 1] for i in offsets])
+        return result
 
     def accessible(self, chunks, *, stream=None, include_pool=True, seats=None, page=None):
         """Read identities from shared chunks, optionally adding the live MTM
@@ -339,7 +347,7 @@ class ReferenceClose(nn.Module):
         # A retained, unpooled idea can start a collection on its next link.
         from MemoryLink import chunk_candidates
         for order in orders:
-            for address, record in chunk_candidates(self.components.owner, 'reference', order, stream).items():
+            for address, record in chunk_candidates(self.components.owner, 'reference', order, stream, page=page).items():
                 records.setdefault(address[-1], (store.location(address), dict(record, identity=address)))
         unique_tokens = tuple(dict.fromkeys(tokens))
         window_tokens = []
@@ -1307,7 +1315,7 @@ class ReferenceClose(nn.Module):
         self._arrival_plan(clause, plan, individuals, stream=stream)
         from MemoryLink import preview as preview_links
         preview_links(self, plan, clause, reading, stream=stream, when=position,
-                      episode=episode, retained=retained)
+                      episode=episode, retained=retained, page=page)
         return plan
 
     @staticmethod

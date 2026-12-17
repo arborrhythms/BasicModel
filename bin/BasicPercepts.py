@@ -332,22 +332,18 @@ def field_factor(lanes, entries):
     entry`` over the wires' two lanes, ``[R, B, A]``, for ``lanes`` ``[B,
     A, wires, 2]`` and ``entries`` ``[R, wires, 2]`` (at zero or above). One
     where a row's entries sum to nothing."""
-    total = entries.sum((-1, -2))                                              # [R]
-    R = entries.shape[0]
-    # Small forward-only reads can keep every row on device. The gradient
-    # path below preserves the disconnected result when no row participates.
-    if torch.compiler.is_compiling() or R * lanes.numel() <= 1 << 20:
+    # Bound the temporary row x occurrence product independently of how
+    # many rows carry a place. The neutral row contributes no derivative.
+    tile = max(1, (1 << 20) // max(1, lanes.numel()))
+    def factor(rows):
+        total = rows.sum((-1, -2))
         present = total > 0
         denominator = torch.where(present, total, 1.)[:, None, None]
-        shared = lesser(lanes[None], entries[:, None, None]).sum((-1, -2))
+        shared = lesser(lanes[None], rows[:, None, None]).sum((-1, -2))
         return torch.where(present[:, None, None], shared / denominator, 1.).to(lanes)
-    out = lanes.new_ones(R, *lanes.shape[:2])
-    live = (total > 0).nonzero().flatten()
-    if len(live):
-        e = entries.index_select(0, live)
-        shared = lesser(lanes[None], e[:, None, None]).sum((-1, -2))          # [L, B, A]
-        out = out.index_copy(0, live, shared / total.index_select(0, live)[:, None, None])
-    return out
+    if entries.shape[0] <= tile:
+        return factor(entries)
+    return torch.cat([factor(rows) for rows in entries.split(tile)])
 
 
 def place_factor_by_axis(lanes, entries):

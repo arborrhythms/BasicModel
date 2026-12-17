@@ -58,7 +58,21 @@ def candidate_eligible(owner, identity, record, *, kind, order, stream, allow_pr
          and owner._concept_source_order(entry.symbol) == order))
 
 
-def chunk_candidates(owner, kind, order, stream):
+def unpooled(ledger, domain, kinds, members):
+    """Whether a primary endpoint may be offered outside its collection."""
+    from Memory import STMChunks as chunks
+    occurrence = kinds == chunks.OCCURRENCE
+    eligible = occurrence | (kinds == chunks.RELATION)
+    base = ledger._codes.lookup(('ltm', domain, 0))
+    if base is None:
+        return eligible
+    codes = torch.where(occurrence, base, ledger._codes.lookup(('sym', 0))) + members
+    structural = (members >= 0) & (members < ledger._codes._LOW)
+    seats = ledger.resolve_seats(codes, members, torch.zeros_like(eligible), eligible)
+    return eligible & (~structural | (seats < 0))
+
+
+def chunk_candidates(owner, kind, order, stream, *, page=None):
     """Read unpooled retained members through the Ideas/LongTermMemory common reader."""
     from Memory import STMChunks as chunks
     stm = getattr(owner, 'stm', None)
@@ -85,17 +99,19 @@ def chunk_candidates(owner, kind, order, stream):
     # Read only this stream. Resolve the entire address column against
     # names, direct keys and event actors before decoding member payloads.
     ledger = owner.mtm.reference_ledger
-    kinds, members = state[chunks.REFS][stream, :, 0].long().unbind(-1)
-    eligible = ((state[chunks.READ][stream] > 0) & (chunks.orders(state)[stream] == order)
-                & (kinds == wanted))
     prefix = ('ltm', store.address_domain) if wanted == chunks.OCCURRENCE else ('sym',)
     base = ledger._codes.lookup((*prefix, 0))
-    if base is not None:
-        structural = (members >= 0) & (members < ledger._codes._LOW)
-        seats = ledger.resolve_seats(base + members, members, torch.zeros_like(eligible), eligible)
-        eligible &= ~structural | (seats < 0)
-    page = torch.stack((eligible.long(), members), -1)
-    for index, (keep, member) in enumerate(page.tolist()):
+    if page is None:
+        kinds, members = state[chunks.REFS][stream, :, 0].long().unbind(-1)
+        eligible = ((state[chunks.READ][stream] > 0) & (chunks.orders(state)[stream] == order)
+                    & (kinds == wanted) & unpooled(ledger, store.address_domain, kinds, members))
+        offers = torch.stack((eligible.long(), members), -1).tolist()
+    else:
+        # The trial's fixed-width page is immutable until commitment.
+        # Never reuse it for a post-admission or post-link read.
+        offers = ((free and seat[5] == order and seat[0] == wanted, seat[1])
+                  for seat, free in zip(page[0], page[2], strict=True))
+    for index, (keep, member) in enumerate(offers):
         if not keep:
             continue
         address = (*prefix, member)
@@ -109,13 +125,13 @@ def chunk_candidates(owner, kind, order, stream):
 
 
 @share_percept_reads
-def menu(owner, occurrence, candidates, *, value, where, when, stream, projected=None):
+def menu(owner, occurrence, candidates, *, value, where, when, stream, projected=None, page=None):
     pool, resolver = owner.mtm, owner.components.reference_close
     site = occurrence if isinstance(occurrence, Occurrence) else Occurrence(occurrence)
     order = member_order(owner, site, stream=stream)
     coordinates = (lambda point: point.detach()) if site.kind == 'percept' else resolver.coordinates
     query = coordinates(value)
-    candidates = {**chunk_candidates(owner, site.kind, order, stream), **candidates}
+    candidates = {**chunk_candidates(owner, site.kind, order, stream, page=page), **candidates}
     # The pool and recent STM chunks are the same menu, with no preferred store.
     for key, entry in pool.entries.items():
         if entry.order is not None or not pool.in_window(entry, stream):
@@ -323,7 +339,7 @@ def state_eligible(clause):
         and not dict(clause.meaning.bindings).get('_question'))
 
 
-def preview(resolver, plan, clause, reading, *, stream, when, episode=None, retained=None):
+def preview(resolver, plan, clause, reading, *, stream, when, episode=None, retained=None, page=None):
     """The ordinary sentence departure includes every proposed link menu."""
     from ThoughtReferences import has_open_slots
     owner = resolver.components.owner
@@ -367,7 +383,7 @@ def preview(resolver, plan, clause, reading, *, stream, when, episode=None, reta
     for key, value, where, order in proposed:
         if value is None: continue
         choices, features, logits = menu(owner, Occurrence((), kind=key[0], order=order), {},
-            value=value, where=where, when=when, stream=stream, projected=projected)
+            value=value, where=where, when=when, stream=stream, projected=projected, page=page)
         index, decision = resolver.choose(plan, choices, features, logits)
         decision['link'] = key
         selected = None if index is None else choices[index]

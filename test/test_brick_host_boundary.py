@@ -365,3 +365,22 @@ def test_overlap_reservation_covers_nested_and_repeated_forms():
             assert count <= capacity
     assert run_capacity((b'ab',), 8) == 4
     assert run_capacity((b'aa',), 8) == 7
+
+
+def test_large_field_factor_keeps_neutral_rows_and_tie_derivatives():
+    from BasicPercepts import field_factor, lesser
+    lanes = torch.rand(8, 256, 4, 2, requires_grad=True)
+    rows = torch.rand(65, 4, 2)
+    rows[0] = 0.
+    rows[1] = lanes[0, 0].detach()
+    rows.requires_grad_()
+    with accelerator_rules(), HostReads() as census:
+        actual = field_factor(lanes, rows)
+    census.assert_boundary()
+    total = rows.sum((-1, -2))[:, None, None]
+    shared = lesser(lanes[None], rows[:, None, None]).sum((-1, -2))
+    expected = torch.where(total > 0, shared / total.clamp_min(torch.finfo(rows.dtype).tiny), 1.)
+    assert torch.equal(actual, expected)
+    assert torch.equal(actual[0], torch.ones_like(actual[0]))
+    assert torch.equal(torch.autograd.grad(actual.sum(), rows)[0],
+                       torch.autograd.grad(expected.sum(), rows)[0])

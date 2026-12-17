@@ -5028,7 +5028,12 @@ class LongTermMemory(Memory, Memory.Ideas):
         if not unique:
             return {}
         seats = self.referent.new_tensor(unique)
-        references = self.referent.index_select(0, seats).tolist()
+        prior = self.__dict__.get('_referent_cache')
+        if (prior is not None and prior[0] is self.referent and not self.referent.is_inference()
+                and prior[1] == self.referent._version and max(unique) < len(prior[2])):
+            references = [prior[2][i] for i in unique]
+        else:
+            references = self.referent.index_select(0, seats).tolist()
         weights = self.trust.detach().index_select(0, seats).unbind()
         return {i: (self._decode_referent(*reference), weight)
                 for i, reference, weight in zip(unique, references, weights, strict=True)}
