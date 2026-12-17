@@ -38,7 +38,8 @@ def _build_xor_model():
     Language.TheGrammar._configured = False
     TheData.load("xor")
     m, _ = Models.BaseModel.from_config(str(_DATA / "MM_xor.xml"), data=TheData)
-    return m.to("cpu")
+    # On the configured device (``BASICMODEL_DEVICE``), where its batches are.
+    return m
 
 
 def _batch(m, rows=2):
