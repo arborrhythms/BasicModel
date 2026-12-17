@@ -234,6 +234,43 @@ def _append_observed_meaning(store, clause, *, trust=0.0, expectation=None, stre
     return result
 
 
+def _reading_references(model, selected_words, selected_ids, action_index, selected_leaf_orders, *, admit):
+    """Resolve lexical aliases against a captured action index, without replay."""
+    reference_ids = reference_orders = None
+    resolve = getattr(getattr(model, 'languageSpace', None),
+                      'resolve_lexical_references', None)
+    owner = getattr(model, '_concept_owner', None)
+    interpreter = getattr(owner() if callable(owner) else None, 'interpret', None)
+    interpret_forced = bool(getattr(interpreter, 'mandatory', True))
+    if callable(resolve) and callable(owner) and selected_ids is not None:
+        args = (owner(), selected_words, selected_ids, action_index)
+        options = dict(leaf_orders=selected_leaf_orders, admit=admit)
+        if not interpret_forced:
+            from Interpret import leaf_readings
+            readings = leaf_readings(model.languageSpace, action_index, len(selected_words), forced=False)
+            options['interpreted'] = tuple(value != 'no_op' for value in readings)
+        from Language import LanguageSpace
+        if getattr(resolve, '__func__', None) is LanguageSpace.resolve_lexical_references:
+            reference_ids, reference_orders = resolve(*args, **options, omit_empty=True)
+        else:
+            reference_ids, reference_orders = resolve(*args, **options)
+            if not bool((reference_orders >= 0).any()):
+                reference_ids = reference_orders = None
+    return reference_ids, reference_orders, interpret_forced
+
+
+def _admit_reading(model, entry):
+    """Admission changes addresses only. Keep the scored trial and all its witnesses."""
+    if entry is None:
+        return None
+    refs, orders, forced = _reading_references(model, entry.word_rows, entry.concept_ids,
+        entry.action_index, entry.leaf_orders, admit=True)
+    if (entry.reference_ids is refs and entry.reference_orders is orders
+            and entry.interpret_forced == forced):
+        return entry
+    return replace(entry, reference_ids=refs, reference_orders=orders, interpret_forced=forced)
+
+
 def _keeping_transitions(store, streams, on):
     """Yield each stream's writes in turn. With ``on``, the ideas the store
     keeps during a stream's writes are then linked, in the order kept, to the
@@ -6409,6 +6446,7 @@ class BasicModel(BaseModel):
         reading_options = {'operands': operands} if operands else {}
         if getattr(self, '_path_thinking', None) is not None:
             reading_options['focused'] = True
+            reading_options['chooser'] = self._selected_thought_chooser(meaning)
         opening_choice = None
         if not has_open_slots(meaning):
             # A closed field's first decision precedes all episode effects.
@@ -14209,7 +14247,7 @@ class BasicModel(BaseModel):
         last = max(captured)
         return tuple(captured.get(int(last), (None,) * B)[b] for b in range(B)), captured
 
-    def _capture_reading_programs(self, sentence_slot=None, *, admit=True, kept_entries=None,
+    def _capture_reading_programs(self, sentence_slot=None, *, admit=True,
                                   closing_depths=None):
         """Capture one program per sentence, sharing final rows with their slot.
 
@@ -14270,7 +14308,7 @@ class BasicModel(BaseModel):
                 continue
             page = self._program_entries(program, leaves, rows, word_rows, activations, end,
                                       concept_ids=concept_ids,
-                                      lexical_forms=lexical_forms, admit=admit, kept_entries=kept_entries,
+                                      lexical_forms=lexical_forms, admit=admit,
                                       parse_roots=None if parse_roots is None else parse_roots[:, slot],
                                       complete=(published_depth[:, slot] > 0
                                                 if admit and published_depth is not None else None),
@@ -14285,7 +14323,7 @@ class BasicModel(BaseModel):
         return current, captured
 
     def _program_entries(self, program, leaf_slab, rows, word_rows, activations, end_state,
-                         *, concept_ids=None, lexical_forms=None, admit=True, complete=None, kept_entries=None,
+                         *, concept_ids=None, lexical_forms=None, admit=True, complete=None,
                          parse_roots=None, closing_depths=None):
         """Own compact row references and compose actions for each batch row.
 
@@ -14339,8 +14377,6 @@ class BasicModel(BaseModel):
             header = torch.cat((header, closing_depths[:, None]), 1)
         # The interpreter still dispatches Python rules. Export all streams'
         # selected operations with the source positions it already consumes.
-        # On a retained walk the existing index already owns those records.
-        need_index = kept_entries is None or any(entry is None for entry in kept_entries)
         # The delimiter runs read after each unit ride the same transfer; a
         # host that staged no perception holds none.
         stem = getattr(getattr(self, 'perceptualSpace', None), '_forward_input', None) or {}
@@ -14350,24 +14386,21 @@ class BasicModel(BaseModel):
         else:
             runs = None
         host_runs = None
-        if need_index:
-            records = [header, actions]
-            if parse_roots is not None:
-                records.extend((self._reconstruction_stack()._parse_pairs, parse_roots, structural_columns))
-                if runs is not None:
-                    records.append(runs.to(header))
-            packed = torch.cat([value.flatten(1) for value in records], 1).cpu()
-            host_header, host_actions, *host_parse = [
-                part.reshape(value.shape) for value, part in zip(records,
-                    packed.split([value.flatten(1).shape[1] for value in records], dim=1))]
-            if parse_roots is not None and runs is not None:
-                from WordSurfaces import held_runs
-                host_runs = held_runs(host_parse.pop().tolist())
-            metadata = host_header.tolist()
-            host_actions_list = host_actions.tolist()
-            host_parse_lists = tuple(part.tolist() for part in host_parse)
-        else:
-            metadata = header.tolist()
+        records = [header, actions]
+        if parse_roots is not None:
+            records.extend((self._reconstruction_stack()._parse_pairs, parse_roots, structural_columns))
+            if runs is not None:
+                records.append(runs.to(header))
+        packed = torch.cat([value.flatten(1) for value in records], 1).cpu()
+        host_header, host_actions, *host_parse = [
+            part.reshape(value.shape) for value, part in zip(records,
+                packed.split([value.flatten(1).shape[1] for value in records], dim=1))]
+        if parse_roots is not None and runs is not None:
+            from WordSurfaces import held_runs
+            host_runs = held_runs(host_parse.pop().tolist())
+        metadata = host_header.tolist()
+        host_actions_list = host_actions.tolist()
+        host_parse_lists = tuple(part.tolist() for part in host_parse)
         if closing_depths is not None:
             depths = [row.pop() for row in metadata]
         lexical_ids = word_view(getattr(self, 'inputSpace', None), 'concept_ids')
@@ -14427,10 +14460,7 @@ class BasicModel(BaseModel):
                 selected_leaf_orders = leaf_orders(chunk_scope,transactions,batch=b,
                     positions=pos,orders=selected_leaf_orders)
             from ReadingIndex import ReadingIndex
-            kept = None if kept_entries is None else kept_entries[b]
-            if kept is not None:
-                action_index = kept.action_index
-            elif parse_roots is not None:
+            if parse_roots is not None:
                 from ParseForest import ParseForest
                 pairs, roots, choices = host_parse_lists
                 action_index = ParseForest(acts[:L], host_actions_list[b][:L], source_positions[:n],
@@ -14439,30 +14469,12 @@ class BasicModel(BaseModel):
             else:
                 action_index = ReadingIndex(acts[:L], n, self.languageSpace,
                     records=host_actions_list[b][:L])
-            reference_ids = reference_orders = None
-            resolve = getattr(getattr(self, 'languageSpace', None),
-                              'resolve_lexical_references', None)
-            owner = getattr(self, '_concept_owner', None)
-            interpreter = getattr(owner() if callable(owner) else None, 'interpret', None)
-            interpret_forced = bool(getattr(interpreter, 'mandatory', True))
-            if callable(resolve) and callable(owner) and selected_ids is not None:
-                args = (owner(), selected_words, selected_ids, action_index)
-                options = dict(leaf_orders=selected_leaf_orders, admit=admit)
-                if not interpret_forced:
-                    from Interpret import leaf_readings
-                    readings = leaf_readings(self.languageSpace, action_index, n, forced=False)
-                    options['interpreted'] = tuple(value != 'no_op' for value in readings)
-                from Language import LanguageSpace
-                if getattr(resolve, '__func__', None) is LanguageSpace.resolve_lexical_references:
-                    reference_ids, reference_orders = resolve(*args, **options, omit_empty=True)
-                else:
-                    reference_ids, reference_orders = resolve(*args, **options)
-                    if not bool((reference_orders >= 0).any()):
-                        reference_ids = reference_orders = None
+            reference_ids, reference_orders, interpret_forced = _reading_references(
+                self, selected_words, selected_ids, action_index, selected_leaf_orders, admit=admit)
             identity_record = {}
             if chunk_state is not None and transactions is not None:
                 from ChunkJournal import capture
-                identity_record = capture(owner(),chunk_state,chunk_scope,transactions,journal,
+                identity_record = capture(self._concept_owner(),chunk_state,chunk_scope,transactions,journal,
                     batch=b, positions=pos, columns=columns[b,:L], actions=acts[:L],
                     may_have_identities=may_have_identities)
             def operation_rows(table, *, fill=0):
@@ -14528,8 +14540,7 @@ class BasicModel(BaseModel):
             current = self.symbolSpace.ltm_store.names_issued
             if current is not issued or stamp is None or torch.compiler.is_compiling() or current._version != stamp:
                 name_floor = int(current)
-            self.conceptualSpace.stm.strata.capture(entry, self.languageSpace, b, after=name_floor,
-                **({} if kept is None else {'kept_tree': kept.tree}))
+            self.conceptualSpace.stm.strata.capture(entry, self.languageSpace, b, after=name_floor)
             entries.append(entry)
         if closing_depths is not None:
             return tuple(entries), depths
@@ -21626,29 +21637,30 @@ class BasicModel(BaseModel):
             closing_depths = torch.where(active, lang_depths[:, sid].clamp_min(0), -1)
             _, programs, row_depths = self._capture_reading_programs(
                 sentence_slot=sid, admit=admit, closing_depths=closing_depths)
-        elif all(entry is None for entry in kept_entries):
-            # A partial reading may own a tree, but has no interpreted
-            # operands to admit. Its partial is already in the kept view.
-            programs = {sid: kept_entries}
         else:
-            _current, programs = self._capture_reading_programs(sentence_slot=sid, admit=admit,
-                                                              kept_entries=kept_entries)
+            # No action or identity is chosen twice. Only the selected
+            # lexical requests can acquire new durable aliases.
+            programs = {sid: tuple(_admit_reading(self, entry) for entry in kept_entries)}
         # A word left uninterpreted that no rule took (rule of the literal):
         # the sentence is not well formed, and its closing publishes no tree.
         from Interpret import well_formed
         sid_programs = programs.get(sid, (None,) * B)
-        if any(entry is not None and not entry.interpret_forced for entry in sid_programs):
-            raw_depths = row_depths if kept_entries is None else lang_depths[:, sid].tolist()
+        if kept is not None:
+            # The original parse already decided whether an unclaimed
+            # literal invalidated a positive-depth tree. Restore that
+            # verdict on the admitted path, including omitted entries.
+            if 'rejected_literals' in kept:
+                lang_depths[:, sid].masked_fill_(active & kept['rejected_literals'], -1)
+        else:
             cloned = False
             for b, entry in enumerate(sid_programs):
-                if (entry is not None and not entry.interpret_forced and raw_depths[b] > 0
+                if (entry is not None and not entry.interpret_forced and row_depths[b] > 0
                         and not well_formed(self.languageSpace, entry, len(entry.leaves), forced=False)):
                     if not admit and not cloned:
                         lang_depths = lang_depths.clone()
                         cloned = True
                     lang_depths[b, sid] = -1
-                    if kept_entries is None:
-                        row_depths[b] = 0
+                    row_depths[b] = 0
         depths = lang_depths[:, sid]
         mask = active & (depths > 0)
         owners, word_owners, _ = self._compose_round_owners(lang[15])
@@ -21729,6 +21741,8 @@ class BasicModel(BaseModel):
                     partial=partial, comprehensions=comprehensions,
                     meanings=meanings, observed=observed, observed_depths=observed_depths,
                     layout=layout, roles=roles, clauses=clauses, symbol_ids=handles, reference_plans=())
+        if cloned:
+            result['rejected_literals'] = (lang[11][:, sid] > 0) & ~mask
         if record is not None:
             semantic_slots = torch.stack([record.end_slots[b]*0 if value is None else
                 F.pad(value.clause.slots.flip(0), (0, 0, 0, 3-len(value.clause.slots)))

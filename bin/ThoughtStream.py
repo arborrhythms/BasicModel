@@ -75,7 +75,8 @@ def query_pattern(goal, kind, left, right, values=None, excluded=()):
                     (('referent', 2),) if right is None else (), pair=(0., 0.), source_evidence=(0., 0.))
 
 
-def candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=(), focused=False):
+def candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=(),
+               focused=False, chooser=None):
     """The thought operations that can be taken next: those of
     :func:`_candidates` whose operator runs (``LanguageSpace.runs``, the
     flags set by ``rulesAvailable`` and raised by ``make_available``)."""
@@ -83,6 +84,12 @@ def candidates(registry, root, active, current, records, descriptions=(), *, stm
                            stm=stm, operands=operands, focused=focused)
     owner = getattr(registry, '_rule_owner', None)
     if owner is None:
+        return requests
+    # A closed field always has its stop column. Its resident chooser
+    # already masks unavailable operations against this exact rule table.
+    # An open field still needs the advancing operations for can_conclude.
+    if (focused and getattr(chooser, '_rule_owner', None) is owner
+            and not has_open_slots(current)):
         return requests
     names = list(dict.fromkeys(request.semantic_id for request in requests))
     if not names:
