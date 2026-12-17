@@ -21613,6 +21613,9 @@ class BasicModel(BaseModel):
             and getattr(self, '_attention_part_lesson', None) is None
             and getattr(self, 'equality_loss_weight', 0.) <= 0
             and not has_grammar_lessons
+            # A supplied truth is recorded from its selected closing.
+            and getattr(getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None),
+                        '__dict__', {}).get('_clause_assertion') is None
         )
         if tensor_only:
             depths = lang[11][:, sid]

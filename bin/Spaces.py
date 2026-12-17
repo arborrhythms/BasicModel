@@ -16489,13 +16489,15 @@ class ConceptualSpace(Space):
         from Occurrence import event_intervals
         when = event_intervals(self, extents.shape[:2], device=extents.device)
         source = getattr(getattr(model, 'perceptualSpace', None), '_forward_input', None) or {}
+        # A fixture model may have no input space: it delivers no bounds.
+        isp = getattr(model, 'inputSpace', None)
         bank = basic.lookup(percepts, extents, rows,
             stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
-            interval_capacity=getattr(model.inputSpace, '_interval_capacity', None),
+            interval_capacity=getattr(isp, '_interval_capacity', None),
             shared_encoding=True,
             dtype=self.similarity_codebook.W.dtype, when=when,
-            delivered=(getattr(model.inputSpace, '_delivered_length', None)
+            delivered=(getattr(isp, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
             registry=getattr(model, 'where_registry', None),
             when_encoding=getattr(model, 'when_encoding', None),
