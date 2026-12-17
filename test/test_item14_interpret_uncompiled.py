@@ -42,7 +42,21 @@ def test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done(tmp_path, 
             trees.append(held_stack)
             return choose_round(self, state, rounds, inputs, held_stack, *args, **kwargs)
 
+        # A tree of more than one root is computed at done by the batched
+        # executor (RootExecution.RootExecutor, since 6061b04398): a node
+        # is computed where a tick advanced it.
+        from RootExecution import RootExecutor
+        execute = RootExecutor.__call__
+
+        def executed(self, field, tree, *args, **kwargs):
+            events.append('evaluate')
+            run = execute(self, field, tree, *args, **kwargs)
+            advanced = torch.stack([tick.advanced for tick in run.history]).any(0)
+            at_done.append((run.tree, advanced & (run.tree[C.OPERATOR] >= 0)))
+            return run
+
         monkeypatch.setattr(TreeEvaluation, 'evaluate', evaluated)
+        monkeypatch.setattr(RootExecutor, '__call__', executed)
         monkeypatch.setattr(Attends, '_choose_round', recorded)
         with torch.no_grad():
             read(model, 'alpha gamma beta')
