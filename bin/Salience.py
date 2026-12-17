@@ -255,7 +255,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 held_sub = lanes_sub.index_select(0, pos)
             else:
                 held_sub = columns(c_cols, None)
-            def difference(held, delta, valid):
+            def log_change(held, delta, valid):
                 given = (held + delta).clamp_min(0.)
                 return torch.where(valid, torch.log(given.to(log_dtype).clamp_min(tiny))
                                    - torch.log(held.to(log_dtype).clamp_min(tiny)), 0.)
@@ -265,10 +265,10 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             if (not compiling and torch.is_grad_enabled() and held_sub.numel() >= (1 << 18)
                     and (held_sub.requires_grad or c_vals.requires_grad)):
                 from torch.utils.checkpoint import checkpoint
-                logs_sub = checkpoint(difference, held_sub, c_vals, mask_cols,
+                logs_sub = checkpoint(log_change, held_sub, c_vals, mask_cols,
                                       use_reentrant=False, preserve_rng_state=False)
             else:
-                logs_sub = difference(held_sub, c_vals, mask_cols)
+                logs_sub = log_change(held_sub, c_vals, mask_cols)
             in_rows, moved_sub = pi.back_logs_at(
                 torch.where(mask, changed_cols, -1),
                 logs_sub,
