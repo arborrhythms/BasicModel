@@ -625,6 +625,11 @@ def reading(model, program, field, row, positions, *, install=True, evaluation=N
             stack.insert(len(stack)-1-offset,stack.pop())
     roots = tuple(stack) if parse is None else tuple(nodes[root] for root in parse.roots)
     if evaluation is not None:
+        # A partial forest can be wider than the three-slot clause buffer.
+        # Check before Evaluation.finish writes any of its slots.
+        if getattr(model, 'single_pump', False) and len(roots) not in (1, 3):
+            from ClauseJournal import IncompleteClause
+            raise IncompleteClause('a completed field must have one or three slots')
         evaluation.finish(roots=roots)
     return roots
 
@@ -642,6 +647,7 @@ def with_extensions(clause, roots=None):
 
 def understand(model, record, programs, *, trust=1.):
     from Comprehension import Evaluation, close_controls
+    from ClauseJournal import IncompleteClause
     forest, meanings = [], []
     controls = close_controls(programs)
     for row, program in enumerate(programs):
@@ -649,8 +655,16 @@ def understand(model, record, programs, *, trust=1.):
             forest.append(()); meanings.append(None)
             continue
         evaluation = Evaluation(model, program, row, trust=trust, control=controls[row])
-        forest.append(reading(model, program, record.open_field, row,
-            model._sentence_leaf_positions(record,row), evaluation=evaluation))
+        try:
+            roots = reading(model, program, record.open_field, row,
+                            model._sentence_leaf_positions(record, row), evaluation=evaluation)
+        except IncompleteClause:
+            # A novice pump can stop with independent pushes. Preserve
+            # the partial program for credit, without publishing a relation.
+            if not getattr(model, 'single_pump', False):
+                raise
+            roots = ()
+        forest.append(roots)
         meanings.append(evaluation.result)
     forest = tuple(forest)
     empty = ConceptSet(record.open_field.concept_ids.new_empty(0), record.open_field.evidence.new_empty(0,2))

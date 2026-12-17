@@ -272,3 +272,28 @@ def test_reset_attributes_the_opening_after_a_narrower_look():
     assert cs.refine_over_collected() == expected
     cs._clear_percept_field()
     assert cs.refine_over_collected() == []
+
+
+def test_readiness_only_matches_inspection_and_defers_witness_search(monkeypatch):
+    cs, row, field = field_case([49, 65, 48])
+    calls = []
+    attribute = cs.cs_percept_attribution
+
+    def traced(*args, **kwargs):
+        calls.append(True)
+        return attribute(*args, **kwargs)
+
+    monkeypatch.setattr(cs, 'cs_percept_attribution', traced)
+    for step in range(3):
+        cs._model.environment.training_step_count = step
+        calls.clear()
+        assert cs.refine_over_collected(field=field, collect_requests=False) == []
+        if step == 0:
+            assert not calls
+        ready = cs._refinement_raise_ready.clone()
+        both = cs._refinement_both.clone()
+        # A second observation of the same step cannot advance patience.
+        observe(cs, field, step)
+        assert torch.equal(ready, cs._refinement_raise_ready)
+        assert torch.equal(both, cs._refinement_both)
+    assert ready[row, 0]

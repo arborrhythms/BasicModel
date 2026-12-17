@@ -14669,7 +14669,7 @@ class ConceptualSpace(Space):
                     whole_space=ws, rejected_spans=rejected_spans,
                     rejected_intervals=rejected_intervals)
             self.resolve_identities()
-            self.refine_over_collected()
+            self.refine_over_collected(collect_requests=False)
 
 
     def _maybe_autobind_words(self, pid_2d, vec_tensor, word_groups=None,
@@ -18021,7 +18021,7 @@ class ConceptualSpace(Space):
         return row is not None and any(r == row for r, _ in store._index)
 
     @torch.no_grad()
-    def refine_over_collected(self, *, field=None):
+    def refine_over_collected(self, *, field=None, collect_requests=True):
         """Route a both reading by its retained support after learning updates.
 
         ``field`` is the refinement field (:meth:`refinement_field`): an
@@ -18072,7 +18072,27 @@ class ConceptualSpace(Space):
         requests = []
         # The way back is asked of what the concepts read, their own field:
         # the refinement field is a measure, at nothing at order zero.
-        for slot, batch, extent in (both > 0).nonzero().tolist():
+        candidates = both > 0
+        if not collect_requests:
+            # Readiness is the only consumer at a normal sentence boundary.
+            # Update every history above, but only stalled definitions can
+            # raise. A witness must reach an admitted order-zero edge.
+            eligible = stale >= self.mereology_refine_patience
+            reads = self.order_zero_reads()
+            if not reads:
+                object.__setattr__(self, '_refinement_both', current)
+                object.__setattr__(self, '_refinement_raise_ready', ready)
+                return []
+            # CodeProjection.lower can route a request only from its own
+            # seat or a structural target. Bound by the union, including
+            # candidate columns that later acquired a definition.
+            sources = {row for row, _, _ in reads}
+            sources.update(row for row, column in store._index)
+            possible = torch.zeros(store.nOutput + 1, dtype=torch.bool, device=field.device)
+            possible[seats.new_tensor(sorted(sources))] = True
+            possible[:-1] &= eligible.to(field.device)
+            candidates = candidates & possible[seats][..., None]
+        for slot, batch, extent in candidates.nonzero().tolist():
             bound = addresses[:, batch] if addresses.ndim == 2 else addresses
             row = int(bound[slot])
             if row < 0 or spans.shape[1] == 0:
@@ -18105,6 +18125,8 @@ class ConceptualSpace(Space):
             stalled = int(store.refinement_stale[row]) >= self.mereology_refine_patience
             can_raise = runs > 1 and stalled
             ready[row, batch] |= can_raise
+            if not collect_requests:
+                continue
             cid = self.concept_id_at_row(row)
             requests.append(dict(sym=cid, op='raise' if can_raise else 'refine',
                                  batch=batch, extent=extent, runs=runs))

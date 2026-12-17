@@ -21685,6 +21685,7 @@ class BasicModel(BaseModel):
                     meaning_root=semantic_root, meaning_slots=semantic_slots,
                     meaning_depth=semantic_depth)
             return result
+        extension = understanding_field = comprehensions = None
         kept_entries = None if kept is None else tuple(kept['entries'][b] for b in range(B))
         lang_depths = lang[11]
         if kept_entries is None:
@@ -21715,6 +21716,20 @@ class BasicModel(BaseModel):
                         cloned = True
                     lang_depths[b, sid] = -1
                     row_depths[b] = 0
+            if record is not None:
+                from Extension import understand, with_extensions
+                live = tuple(entry if row_depths[b] > 0 else None for b, entry in enumerate(sid_programs))
+                extension, understanding_field, comprehensions = understand(self, record, live, trust=incoming_trust)
+                # A pump may stop with three unconnected roots. Give that lane
+                # the same partial-reading credit and admission verdict as an
+                # unclaimed literal. Preserve all adjacent completed lanes.
+                for b, (entry, value) in enumerate(zip(live, comprehensions, strict=True)):
+                    if entry is not None and value is None:
+                        if not admit and not cloned:
+                            lang_depths = lang_depths.clone()
+                            cloned = True
+                        lang_depths[b, sid] = -1
+                        row_depths[b] = 0
         depths = lang_depths[:, sid]
         mask = active & (depths > 0)
         owners, word_owners, _ = self._compose_round_owners(lang[15])
@@ -21747,8 +21762,6 @@ class BasicModel(BaseModel):
         clauses = []
         registry = _boundary_registry(self)
         word_entries = entries
-        extension = understanding_field = None
-        comprehensions = None
         if record is None:
             slots = lang[10][:, sid].reshape(B, 3, D)
             depth_list = [max(0, depth) for depth in row_depths]
@@ -21756,8 +21769,6 @@ class BasicModel(BaseModel):
             meanings, observed, observed_depths, layout, roles = _boundary_observation_view(
                 self.languageSpace, registry, entries, payloads, depth_list, clauses=clauses)
         else:
-            from Extension import understand, with_extensions
-            extension, understanding_field, comprehensions = understand(self, record, entries, trust=incoming_trust)
             payloads = [None if value is None else value.clause.slots
                         for value in comprehensions]
             depth_list = [0 if value is None else len(value.clause.slots) for value in comprehensions]
