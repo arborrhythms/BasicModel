@@ -151,6 +151,16 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
         monkeypatch.setattr(data, 'data_loader', lambda *a, **kw: SimpleNamespace(dataset=ds))
         opt = model.getOptimizer()
         session = model._inverse_session
+        import ViterbiCredit
+        backup = ViterbiCredit.bellman_trace_backup
+        credits = []
+        def observe_backup(*args, **kwargs):
+            advantage, target, critic = backup(*args, **kwargs)
+            assert not advantage.requires_grad and not target.requires_grad
+            assert critic.requires_grad
+            credits.append((advantage, target, critic.detach()))
+            return advantage, target, critic
+        monkeypatch.setattr(ViterbiCredit, 'bellman_trace_backup', observe_backup)
         called = []
         commit = session.commit
         def checked():
@@ -161,6 +171,7 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
         monkeypatch.setattr(session, 'commit', checked)
         model.runEpoch(optimizer=opt, batchSize=1, split='train', max_batches=1)
         assert called == [True] and not session.receipts
+        assert credits and all(t.isfinite().all() for group in credits for t in group)
     finally:
         model.End()
 

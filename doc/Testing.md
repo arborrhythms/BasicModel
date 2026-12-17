@@ -6823,3 +6823,68 @@ The parent failed all three direct remember quota cases. The packed
 commit returned before the explicit trees reached the writer. Successful
 requests now survive to the packet and are written after the transaction
 closes, before the resident idea cache publishes. All three cases passed.
+
+### Conceptual Pi and Viterbi on ArborStudio
+
+2026-12-17 on `codex/single-pump-graph-tree-exec` against `e6a9f6785`.
+[OrderFieldPi](../bin/Layers.py) now uses log coordinates. Fresh candidate
+rows start with 0.25 total positive exponent mass before the gate. Existing
+checkpoint weights retain their stored scale. The earlier fractional rule
+and the new exponent rule give different activations and gradients. Test
+learning from a fresh start before carrying trained candidate banks over.
+
+The ascent retains completed coordinate products for one pump. It merges
+them with current named symbols and evaluates the next source order. A
+four-order fixture compares values, input credit and call counts with a
+recomputed ascent. The joint-candidate test compares credit to every
+participating candidate bank. The single-pump training test checks detached
+Bellman targets and advantages, a differentiable critic loss and a single
+post-break inverse commit.
+
+Direct `ArborStudio.local` MPS bf16 eager, one warmup and one steady brick,
+same command and memory guard as [the tree run](#direct-tree-read-on-arborstudio).
+The XML overrides were `singlePump=true` and `branchOnChoice=true`. Viterbi,
+Sigma/Pi predictors, local inverse learning and the boundary cut were on.
+The memory columns give end samples in MiB. Completed counts include cutoffs.
+
+| S | B | Completed | Words | Seconds before → after | Sent/s before → after | Words/s | Attends s | Gradients s | Alloc | Driver |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 8 | 8 | 39 | 5.238 → 4.581 | 1.527 → 1.746 | 8.513 | 3.133 | 0.338 | 945 | 3772 |
+| 4 | 16 | 38 | 192 | 22.044 → 18.369 | 1.724 → 2.069 | 10.452 | 12.414 | 2.766 | 1463 | 9492 |
+
+A separate B=8 `--profile-rounds` run counted 208 upward coordinate pools,
+208 sparse calls and 208 dense calls across 52 pumps, down from 520 each.
+A parameter check on two successive training bricks found finite changes
+in both Attention heads. The maximum absolute change in the second brick
+was about 7.02e-5 for the operator head and 9.94e-5 for the value head.
+These runs exercise credit flow. They do not measure held-out learning.
+
+On the default XML path the [same host-boundary commands](#direct-tree-read-on-arborstudio)
+all exited 0. The three measured reconstruction values match the previous
+ArborStudio run exactly. This compares the reported reconstruction scalar
+only. The conceptual activations intentionally changed.
+
+| S | B | Reads before / packet / after | Steady graphs | Input reconstruction |
+|---|---|---|---|---|
+| 1 | 8 | 0 / 1 / 0 | 0 | 0.7472136616706848 |
+| 2 | 4 | 0 / 1 / 0 | 0 | 0.5962924957275391 |
+| 2 | 8 | 0 / 1 / 0 | 0 | 0.6684001684188843 |
+
+After a rounding fix to the indexed backward pass, 32 unseeded CPU
+repetitions compared repeated routes and AOT gradients in float32 and
+bf16, including a 1040-wide dense gradient comparison. Direct MPS
+float32 and bf16 checks also confirmed repeated-coordinate credit
+and finite input and exponent gradients.
+
+CPU verification used `RUN_SLOW=1 RUN_SLOW_FRACTION=1`. The 208-test run
+passed 207 and exposed an exact-equality difference in the sparse exponent
+gradient after route compaction. Reducing a contiguous vector per edge
+fixed that difference. The subsequent 80-test rerun covering the affected
+suites passed, along with 200 randomized compaction checks. Six sentence
+fullgraph tests and 131 documentation tests passed during development.
+
+The intermittent upstream-credit issue listed in [Open issues](../todo.md#open-issues)
+also appeared during development. In 32 further unseeded draws, 10 had
+zero upstream gradient despite nonzero incoming error. All 10 produced
+identical saturated inverse outputs for both terms of the local difference.
+The assertion and upstream credit rule are unchanged.

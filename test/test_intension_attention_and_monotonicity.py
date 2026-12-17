@@ -58,7 +58,7 @@ def test_intension_attention_discriminates_concurrent_stimuli_before_pooling():
         _order_caps=lambda: (n_concepts,),
         _concept_allocator=SimpleNamespace(layer=lambda _: store),
     )
-    reader = LookNetwork(n_concepts, 4, concept_dim=concept_dim, codebook=cb)
+    reader = LookNetwork(n_concepts, 4, concept_dim=concept_dim, codebook=cb, sigma_pi=False)
     assert not hasattr(reader, 'where')
     assert not hasattr(reader, 'where_end')
     assert not hasattr(reader, 'when')

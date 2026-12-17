@@ -2,7 +2,7 @@
 import pytest
 import torch
 
-from Layers import OrderFieldPi, _pi_tile
+from Layers import OrderFieldPi
 from Symbols import FieldPi, _pool_tile
 from test_item10_static_memory import _reference_product
 
@@ -49,34 +49,15 @@ def test_sparse_routes_stay_static_and_survive_next_sentence(dtype, monkeypatch)
     torch.testing.assert_close(got, grads)
 
 
-def exclusive(factors):
-    one = torch.ones_like(factors[..., :1])
-    prefix = torch.cat((one, factors[..., :-1]), -1).cumprod(-1)
-    suffix = torch.cat((one, factors[..., 1:].flip(-1)), -1).cumprod(-1)
-    return prefix * suffix.flip(-1)
-
-
 def dense_reference(field, weight, dy):
-    # Use the original 32-coordinate reduction order. An untiled prod
-    # divides by the factor in backward when there are no zeros, which
-    # changes cancellation in the signed exponent-gradient reduction.
-    x = field.unsqueeze(-2)
-    p = weight.clamp_min(0)
-    safe = x.clamp_min(torch.finfo(x.dtype).tiny)
-    base = safe.pow(p)
-    factor = torch.where(p < 1, 1 - p * (1 - x), torch.where(x > 0, base, 0.))
-    groups = factor.split(32, -1)
-    reduced = torch.stack([g.prod(-1) for g in groups], -1)
-    others = exclusive(reduced)
-    df = torch.cat([(dy * others[..., i]).unsqueeze(-1) * exclusive(g)
-                    for i, g in enumerate(groups)], -1)
-    dx = torch.where(p < 1, p, torch.where(x > 0, p * safe.pow((p - 1).clamp_min(0)), 0.))
-    dp = torch.where(p < 1, x - 1, torch.where(x > 0, base * safe.log(), 0.))
-    return (df * dx).sum(-2), (df * dp).sum((0, 1, 2)) * (weight > 0)
+    field.requires_grad_()
+    weight.requires_grad_()
+    products = _reference_product(field.unsqueeze(-2), weight, dense=True)
+    return torch.autograd.grad(products, (field, weight), dy)
 
 
 @pytest.mark.parametrize('width', [256, 513, 1040])
-def test_dense_tile_boundaries_and_zero_factors(width):
+def test_dense_log_products_across_widths_and_zero_factors(width):
     field = torch.rand(2, 3, 2, width, requires_grad=True)
     weight = torch.empty(5, width).uniform_(0., .003).requires_grad_()
     with torch.no_grad():
@@ -85,7 +66,7 @@ def test_dense_tile_boundaries_and_zero_factors(width):
         weight[2, ::256] = 2.
         weight[3, -1] = -.25
         weight[4, -1] = 0.
-    expected = _reference_product(field.unsqueeze(-2), weight)
+    expected = _reference_product(field.unsqueeze(-2), weight, dense=True)
     dy = torch.randn_like(expected)
     ref = tuple(
         t.to(device=field.device, dtype=field.dtype)
@@ -133,11 +114,16 @@ def test_tile_budget_scales_down_for_large_seat_and_place_counts():
             x = torch.empty(batch, places, 2, 1040, device='meta')
             w = torch.empty(seats, 1040, device='meta')
             tile = _pool_tile(a)
-            assert tile == min(128, _pi_tile(x, w))
+            # A log-chart matmul saves exactly the two matrix operands,
+            # independent of the number of expanded coordinate factors.
+            saved = []
+            with torch.autograd.graph.saved_tensors_hooks(lambda t: saved.append(t.shape) or t, lambda t: t):
+                out = torch.ops.basicmodel.order_field_pi_dense(x.requires_grad_(), w.requires_grad_())
+            assert out.shape == (*x.shape[:-1], seats)
+            assert saved == [x.shape, w.shape]
             assert 32 <= tile <= 256 and tile % 32 == 0
             assert tile * a.numel() <= max(1 << 20, 32 * a.numel())
             assert tile == (128 if seats == 40 else 32)
-            assert _pi_tile(x, w) == (256 if seats == 40 and batch == 4 else tile)
 
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
@@ -255,7 +241,7 @@ def test_exclusive_scan_reduction_on_cpu(dtype):
     torch.testing.assert_close(got, want, rtol=tol, atol=tol)
 
 
-def test_cpu_dense_fractional_cache_tracks_parameter_changes():
+def test_dense_log_products_track_parameter_changes():
     layer = OrderFieldPi(4, 3, 2)
     field = torch.rand(2, 3, 2, 4, requires_grad=True)
     stated = torch.zeros(3, 2, 3, 2)

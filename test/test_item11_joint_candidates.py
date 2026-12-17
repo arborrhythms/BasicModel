@@ -1,6 +1,7 @@
 """Ordinary Pi and Sigma seats, with indexed or full receptive fields."""
 from pathlib import Path
 import secrets
+import pytest
 
 import torch
 from Models import BaseModel
@@ -14,10 +15,14 @@ def student():
     return model
 
 
-def test_each_full_row_is_a_concept_and_has_a_principal_at_its_own_order():
+@pytest.mark.parametrize("inverse", [False, True])
+def test_each_full_row_is_a_concept_and_has_a_principal_at_its_own_order(tmp_path, inverse):
     from CognitiveState import CognitiveState
     from Understanding import ConceptualField
-    model = student()
+    config = tmp_path / 'candidate.xml'
+    xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    config.write_text(xml.replace('<training>', f'<training><inverseSigmaPi>{str(inverse).lower()}</inverseSigmaPi>'))
+    model, _ = BaseModel.from_config(str(config), data=Data())
     try:
         owner = model._concept_owner()
         assert model.shared_encoding.order_caps == tuple(w for w in owner._order_caps() if w)
@@ -38,11 +43,11 @@ def test_each_full_row_is_a_concept_and_has_a_principal_at_its_own_order():
             for seat in seats.tolist():
                 identity = owner.concept_id_at_row(seat)
                 assert identity is not None and store.symbol_table.of(identity) == seat
-            assert id(sigma.candidate_weight) in params
+            assert (id(sigma.candidate_weight) in params) == (not inverse)
             assert sigma.candidate_weight.shape == (len(seats), sigma.nInput)
             if pi.n_candidates:
                 assert torch.equal(pi.candidate_seats, seats)
-                assert id(pi.candidate_weight) in params
+                assert (id(pi.candidate_weight) in params) == (not inverse)
                 assert pi.candidate_weight.shape == (len(seats), pi.nInput)
     finally:
         model.End()
@@ -132,13 +137,13 @@ def test_full_and_indexed_pi_have_identical_values_and_credit():
     values, extra = pi(x, x.new_zeros(2, 2, 3, 2))
     assert extra is None
     torch.testing.assert_close(values[0], values[1])
-    torch.testing.assert_close(values[1], (.6 + .4*x[..., 0]) * x[..., 2])
+    torch.testing.assert_close(values[1], x[..., 0].pow(.4) * x[..., 2])
     sparse, full = torch.autograd.grad(values.sum(), (pi.exponents, pi.candidate_weight))
     torch.testing.assert_close(sparse[0, :2], full[0, [0, 2]])
     assert full.abs().sum() > 0
 
 
-def test_common_column_read_propagates_credit_across_orders_and_isolates_streams():
+def test_common_column_read_propagates_credit_across_orders_and_isolates_streams(monkeypatch):
     model = student()
     try:
         owner = model._concept_owner()
@@ -156,6 +161,18 @@ def test_common_column_read_propagates_credit_across_orders_and_isolates_streams
         dx, *gradients = torch.autograd.grad(loss, [x, *params])
         assert dx[:, 0].any() and not dx[:, 1].any()
         assert all(torch.isfinite(g).all() and g.abs().sum() > 0 for g in gradients)
+        # Re-evaluate every source Pi at every target as an independent
+        # reference for both forward values and credit to all orders.
+        rung = owner._concept_rung_presence
+        def independent(*args, **kwargs):
+            kwargs.pop('ascent', None)
+            return rung(*args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, '_concept_rung_presence', independent)
+            reference = read(x)
+            torch.testing.assert_close(y, reference, rtol=0, atol=0)
+            expected = torch.autograd.grad(reference[-caps[-1]:, 0].square().sum(), [x, *params])
+            torch.testing.assert_close((dx, *gradients), expected)
         other = x.detach().clone()
         other[:, 1].uniform_()
         torch.testing.assert_close(y[:, 0], read(other)[:, 0])

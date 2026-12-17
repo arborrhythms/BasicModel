@@ -106,6 +106,15 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
+- **Intermittent zero upstream credit with the local cut disabled.**
+  `test/test_inverse_sigma_pi.py::test_projection_collects_local_credit_without_optimizer_ownership`
+  can produce an all-zero upstream weight gradient. The [tree baseline](doc/Testing.md#direct-tree-read-on-arborstudio)
+  saw this in 10 and 11 of 32 unseeded runs on two revisions. It recurred
+  during the log-chart work. In a further 32 draws, all 10 failures
+  had nonzero incoming error but identical inverse results saturated at
+  zero or one. Their difference in `_LocalBridge.backward` was zero.
+  Investigate saturation in the SigmaPi4 inverse before changing the
+  upstream credit rule. Keep the nonzero assertion.
 - **Item 2 follow-up.** `S=2 B=8` reached `0 / 1 / 0` (exit `0`, parity `0.5381516218185425`) at `acd1b77703`, and [Packed training](doc/Testing.md#item-2-packed-training-and-metal-profile-2026-12-16) on `5cc3e39ae6` retains the chosen parse on device and publishes unbound points for mixed lanes across `S=1 B=8`, `S=2 B=4`, and `S=2 B=8` (`0 / 1 / 0` on both CPU and direct MPS `bf16`). Verify typed relation and reference publication, supervised thought episodes, `test_order0_unions_alternative_percept_conjunctions` signed-lane regression, and sustained B=8 Metal training separately. The 10 sent/s target remains open (`B=8` `0.359 sent/s` eager / `0.351 sent/s` Inductor).
 - **First-Pi inverse fixture.** `test_item17_sparse_ldu.py::test_the_first_pis_way_back_is_the_percept_each_row_keeps` reaches an empty brought inventory and fails at `~place_rows` on both `e1e8a881a1` and this branch. Investigate why the lesson supplies no witnesses.
 - **Sentence throughput experiment** (`d444ecbfb5`). Replace folded independent slots with physical row turnover and per-lane clocks before enabling multi-sentence training. Measure saved tensors, padding normalization, memory and whole-loop recompiles on dependent documents. [CPU measurements](doc/Testing.md#sentence-slots-and-registered-compose-stages-2026-12-14).
@@ -208,16 +217,7 @@ Standing rules:
   - **Eliminate Inductor recompiles (`graphs → 0` after warmup) & optimize hot paths:** Replace dynamic-shape guards causing 93% compile overhead in `B=4`. The geometry audit rules out retiring structural coordinates. Measure captured tile cost and the remaining quadratic relation masks before widening the code bank.
   - **Retire in-sentence explicit promotions (closed on CPU; MPS `B=4`/`B=8` verification pending):** Parts 1–3 moved LTM/percept/form consolidation intersentence or to `sleep()` (`S0`/`S1` cognition + expectation replay), reused fixed high-order MTM symbol tails (`forest_order - 1` for `bind()`, `forest_order` for STM sentences), and replaced forced candidate loops with bounded `cross_weight_gate` + `CandidateBudget.project`.
   - **STM as an array of roots.** [Direct tree read](doc/Testing.md#direct-tree-read-on-arborstudio) puts node metadata on cognition and removes the learned slot embedding. [Serial and concurrent CPU receipts](doc/Testing.md#working-and-recalled-roots) cover shared working and recalled operands. Retain explicit scheduling and the serial reference pending device verification. The inverse position index remains retired.
-  - [ ] Restore exponent semantics in `OrderFieldPi` so the weighted product
-    corresponds to a linear map in log coordinates. Cover missing inputs,
-    empty products and gradients at zero. Check candidate learning and the
-    inverse update against the same definition. The fractional factors
-    introduced in `2f53a1926` change both activation and credit.
-  - [ ] Evaluate each source order once per ascent in `_compose_at_rows`.
-    Preserve all prior columns for subsequent Sigma reads. Check stated
-    symbols, attachment, delayed inputs and gradient accumulation against
-    the current traversal. Reuse in descent needs a separate dependency
-    check because downward targets update the field.
+  - [x] [Conceptual Pi in log coordinates](doc/Testing.md#conceptual-pi-and-viterbi-on-arborstudio). Initial exponent mass 0.25, matched inverse updates and one coordinate product evaluation per source order per ascent. Descent still updates the field between orders.
   - [ ] **Inverse Sigma/Pi trial.** Inverse Sigma/Pi and the local boundary cut now default to true. Measure learning quality against the ordinary optimizer on the same curriculum. [Active updates from opening reconstruction](doc/Testing.md#active-sigma-and-pi-during-opening-reconstruction-2026-12-16) replaced live full-inventory replay. Verify per-bank learning on richer lessons, optimizer resume and MPS commit stalls. Retention matched on CPU, but fresh-reader learning and a speed advantage over ordinary training remain open.
   - [ ] **Biological-plausibility round — predictor Pi/Sigma coverage & full autograd retirement:** Under `sigmaPiPredictors=true, viterbiCredit=true`, all predictor MLPs/linears are converted (`94.62%` Pi/Sigma on `BasicModel_dev4096.xml`; remaining `5.38%` are structural primitives `LaneKernel`, Codebooks/Embeddings, `PlaceEntries`, `FieldReadout`, and small scalar biases). Next: evaluate full non-autograd training quality vs. Adam across live curriculum lessons before retiring the hybrid backward request.
     - [x] **Cut upstream autograd graphs with local Hebbian updates at each trained boundary (`localBoundaryCut=true` by default):** Entry `_LocalBridge` stages return `dx = None` when `localBoundaryCut=true` while internal stack stages continue receiving local inverse-remainder credit (`antigravity/hebbian-boundary-and-unified-flags`, `159 passed`, combined 7-flag MPS `bf16` eager `B=4` clean at `conflicts=0`). The entry edge is now detached before the bridge. Curriculum convergence remains unmeasured. See [the ArborStudio comparison](doc/Testing.md#single-pump-graph-tree-execution).
