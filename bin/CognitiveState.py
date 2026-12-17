@@ -21,7 +21,10 @@ them; the open look reads what ``everything()`` lit.
 
 from __future__ import annotations
 
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from TemporaryPools import TreeSymbols
 
 import torch
 from torch.nn import functional as F
@@ -60,6 +63,8 @@ class CognitiveState(NamedTuple):
     bind_slots: int = 0
     proprio_slots: int = 0
     percept_slots: int = 0
+    # Round-local graph view. The sentence owns its storage.
+    tree: Optional[TreeSymbols] = None
 
     @classmethod
     def from_open(
@@ -193,15 +198,17 @@ class CognitiveState(NamedTuple):
     def with_tree(self, state, identities=None):
         """Seat the MTM-managed graph after explicit bindings for this round.
 
-        The sentence owns the functional node bank. Only its two activation
-        lanes enter the field. Root and operand symbols address the same
-        differentiable values used by grammar and attention.
+        The sentence owns the functional node bank. The two activation
+        lanes enter the field. Root and operand symbols address the
+        same differentiable values used by grammar and attention.
         """
         from TemporaryPools import BindSymbolLinks
         offset = 0 if identities is None else identities.shape[1]
         bank = BindSymbolLinks.tree_symbols(state, self.effective_base + offset)
         seats = bank.evidence if identities is None else torch.cat((identities, bank.evidence), 1)
-        return self.with_bind_seats(seats), bank
+        live = self.with_bind_seats(seats)
+        bank = bank._replace(evidence=live.bind_slice[:, offset:])
+        return live._replace(tree=bank), bank
 
     def with_bind_seats(self, seats: torch.Tensor) -> "CognitiveState":
         """The state with the temporary ``Sigma`` seats ``[B, K, 2]`` put
@@ -229,7 +236,7 @@ class CognitiveState(NamedTuple):
         return self._replace(
             symbols=keep(self.symbols), primed=keep(self.primed), observed=keep(self.observed),
             previous=keep(self.previous), opened=keep(self.opened),
-            base_symbols=base if self.percept_slots else 0, bind_slots=0, proprio_slots=0)
+            base_symbols=base if self.percept_slots else 0, bind_slots=0, proprio_slots=0, tree=None)
 
     def base(self, field: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
         """The base rows of one of the state's fields."""
@@ -289,7 +296,10 @@ class CognitiveState(NamedTuple):
         base = self.effective_base
         if int(symbols.shape[1]) == base and self.total_symbols > base:
             symbols = torch.cat((symbols, self.symbols[:, base:].to(symbols)), dim=1)
-        return self._replace(symbols=symbols)
+        tree = self.tree
+        if tree is not None:
+            tree = tree._replace(evidence=symbols[:, tree.base:self.bind_range.stop])
+        return self._replace(symbols=symbols, tree=tree)
 
     def write_bind_seats(
         self,
@@ -307,7 +317,7 @@ class CognitiveState(NamedTuple):
             target = torch.where(g, target, self.symbols[:, base:base + b_slots, :])
         prefix = self.symbols[:, :base, :]
         suffix = self.symbols[:, base + b_slots:, :]
-        return self._replace(symbols=torch.cat((prefix, target, suffix), dim=1))
+        return self.with_symbols(torch.cat((prefix, target, suffix), dim=1))
 
     def advance_look(
         self,
@@ -317,8 +327,7 @@ class CognitiveState(NamedTuple):
         previous: Optional[torch.Tensor] = None,
     ) -> "CognitiveState":
         """Advance state after a sensory look while preserving ``opened``."""
-        return self._replace(
-            symbols=symbols,
+        return self.with_symbols(symbols)._replace(
             primed=primed,
             observed=observed,
             previous=previous,
@@ -336,6 +345,7 @@ class CognitiveState(NamedTuple):
             bind_slots=self.bind_slots,
             proprio_slots=self.proprio_slots,
             percept_slots=self.percept_slots,
+            tree=None if self.tree is None else self.tree.detached(),
         )
 
     def lit_symbols(self, owner) -> torch.Tensor:

@@ -6752,3 +6752,74 @@ weights are inspected. The six sentence fullgraph tests passed during
 development before the final eager memory changes. Slow coverage used
 `RUN_SLOW=1 RUN_SLOW_FRACTION=1`. All 131 documentation link tests passed
 in a temporary checkout layout with the parent WikiOracle docs present.
+
+### Direct tree read on ArborStudio
+
+2026-12-17, from `e0e498163`. The live cognitive state now exposes tree
+columns by native offset. The shared read has no trained slot embedding.
+Each consumer learns its own weights on ordered roots and two summaries
+of operand edges. The pending-argument reader still sees individual links.
+The new inputs change the model. Loading an older checkpoint can
+reinitialize incompatible consumer weights, so use fresh optimizer state.
+The timing checks do not establish learning parity.
+
+Direct MPS bf16 eager on `ArborStudio.local`, fallback enabled, allocator
+watermarks 0.35 high and 0.30 low. One warmup brick and one measured brick
+of `math_chain` on `BasicModel_dev4096.xml` with space cuts, seed 1,
+`singlePump` and `branchOnChoice` enabled, other settings as in the previous
+receipt. Use `test/bench_tree_pump.py --seed 1 --batch-size 8 --profile`
+or change to `--batch-size 16 --sentences-per-brick 4`. Counts include
+cutoffs. Allocator and driver values are end samples in MiB.
+
+| S | B | Seconds | Completed | Words | Sent/s | Words/s | Alloc | Driver |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 8 | 5.238 | 8 | 39 | 1.527 | 7.446 | 947 | 3660 |
+| 4 | 16 | 22.044 | 38 | 192 | 1.724 | 8.710 | 1464 | 9492 |
+
+The respective loop times were 3.803 and 15.455 s. Gradient computation
+took 0.395 and 3.224 s. Previous rates were 1.49 and 1.727 sentences/s.
+These individual bricks show no convincing throughput change.
+
+With `--profile-rounds`, the S=1 B=8 brick took 6.891 s. Synchronizing
+around individual operations adds overhead. The following exclusive
+times in ms locate repeated work within those 52 pumps.
+
+| Region | Ascent calls | Ascent ms | Descent calls | Descent ms |
+|---|---|---|---|---|
+| Pool coordinates | 520 | 503 | 208 | 145 |
+| Sparse Pi | 520 | 94 | 208 | 33 |
+| Dense candidate Pi | 520 | 504 | 208 | 109 |
+| Other field Pi column work | 208 | 1006 | 208 | 164 |
+
+The text bank reused its prepared basis on 52 of 52 reads. The shared
+tree read took 115 ms for the brick, pending grammar 161 ms and action
+selection 58 ms. The four ascending targets read one, two, three and four
+source orders. Test reusing finalized lower-order products within each
+ascent before changing the algebra. Commit `2f53a1926` changed conceptual
+Pi below unit membership to the factor `1 - w * (1 - x)`. Restoring
+`exp(log(x) @ W)` there would change both values and gradients.
+
+The default (non-space-cut) `test/probe_brick_host_boundary.py` on the
+same host used `--model data/BasicModel_dev4096.xml --data math_chain
+--warmup-bricks 1 --measure-bricks 1 --seed 1` with the batch and sentence
+settings below. These runs used accelerator rules and the XML architecture
+defaults, separately from the single-pump timings.
+
+| S | B | Pre / packet / post | Steady graphs | Input reconstruction |
+|---|---|---|---|---|
+| 1 | 8 | 0 / 1 / 0 | 0 | 0.7472136616706848 |
+| 2 | 4 | 0 / 1 / 0 | 0 | 0.5962924957275391 |
+| 2 | 8 | 0 / 1 / 0 | 0 | 0.6684001684188843 |
+
+All three probes exited 0. CPU checks passed 45 focused tree and
+Attention tests. The six fullgraph tests passed during development, as
+did 131 documentation link checks. The wider CPU run had 159 passes and
+one failure in `test_projection_collects_local_credit_without_optimizer_ownership`.
+The zero upstream gradient was intermittent on both this branch and
+the unchanged parent (10 and 11 failures across two sets of 32 unseeded
+calls). The assertion is unchanged.
+
+The parent failed all three direct remember quota cases. The packed
+commit returned before the explicit trees reached the writer. Successful
+requests now survive to the packet and are written after the transaction
+closes, before the resident idea cache publishes. All three cases passed.

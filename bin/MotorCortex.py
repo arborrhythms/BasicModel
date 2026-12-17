@@ -3,7 +3,7 @@
 ``act`` reads cognition and STM and forms the stroke: what to write and
 where. Each ``act()`` runs :class:`MotorNetwork` over the round's shared
 encoding (:class:`LookNetwork.Encoded`: the fields' summaries, the binding
-seats, proprioception's rows and the STM embedding) and the live symbolic
+seats, proprioception's rows and the tree readout) and the live symbolic
 activation state (:class:`CognitiveState`), whose symbols it weighs, and
 paints one brush stroke into the accumulating motor-cortex canvas. The
 place of its own last stroke reaches it on proprioception's rows
@@ -147,7 +147,7 @@ class MotorNetwork(nn.Module):
                  ergodic=None, certainty=None, sigma_pi=None):
         super().__init__()
         from util import TheXMLConfig
-        #: Whether ``act``'s losses train the shared STM embedding.
+        #: Whether ``act``'s losses can reach a differentiable tree input.
         self.shared_gradient = bool(TheXMLConfig.get('architecture.sharedEncodingGradient', default=True))
         self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=True)
                                  if sigma_pi is None else sigma_pi)
@@ -293,7 +293,7 @@ class MotorNetwork(nn.Module):
         """Map live symbols into weighted concept activations ``[B, V, 2]``
         and ``.where``. ``encoded``: the round's shared encoding
         (:class:`LookNetwork.Encoded`), of which the fields' summaries, the
-        binding seats, proprioception's rows and the STM embedding are
+        binding seats, proprioception's rows and the tree readout are
         read. ``cognitive_state`` gives the symbols the stroke weighs.
         With ``native_unit``, express proposed order-zero presence in the
         learned Sigma coordinates, and emit novel upper proposals separately."""

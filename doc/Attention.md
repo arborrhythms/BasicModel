@@ -51,7 +51,7 @@ kernel overlap requires a device trace.
 
 ## The shared encoding
 
-[SharedEncoding](../bin/LookNetwork.py) (`model.shared_encoding`) turns the cognitive state and the STM state into one [Encoded](../bin/LookNetwork.py) tuple each round. Its only trained layer is `stm_node`, the embedding of one STM node.
+[SharedEncoding](../bin/LookNetwork.py) reads one [CognitiveState](../bin/CognitiveState.py) each round. Its [Encoded](../bin/LookNetwork.py) tuple is parameter-free. The tree lives on the state for the duration of the choice.
 
 | Part | Shape | What it is | Read by |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ kernel overlap requires a device trace.
 | `tail` | `[B, 8]` | The reserved tail seats (`bind_slice`, `compile_slice`), mean and max of each, with the seats' gradient. | Attention and `look` detached; `act` with the gradient |
 | `proprio` | `[B, SEATS]` | The proprioceptive rows ([Proprioception](../bin/Proprioception.py)): the record, and in the last `own` rows Attention's own percepts. | Attention, `look`, `act` |
 | `percepts` | `[B, 3*percept_seats]` | The percept rows of the state: each occurrence's own activity and what the last look lit of it on each lane. | `look` only |
-| `stm` | `[B, stm_width]` | Every node of the STM tree through `stm_node`, and the depth of the vine. | Attention, `look`, `act` |
+| `stm` | `[B, stm_width]` | Ordered root records, separate left and right operand means, root offsets and depth. | Attention, `look`, `act` |
 
 The percepts have `SharedEncoding.percept_seats` seats (256). A sentence's bank sets its own count of occurrences, so a state that holds more than the seats is refused with an error; no occurrence is dropped.
 
@@ -80,9 +80,9 @@ Every row lies in 0 to 1 and none carries a gradient. The record takes the first
 
 [CarriedState](../bin/Proprioception.py) (`stm.proprioception`) owns the state carried from step to step that the record exposes: the place last attended, the active sentence's look history, the cognitive state as the last sentence's looks left it, and the sentence roots each tick names. The clock stays on `Memory.ModelState` (`stm.model_state`), with the looks' costs.
 
-A node of STM is read as its intension, validity, evidence, order, activity, whether it has an operator and children, its `.where` and `.when`, which operator made it, its recency and whether it is remembered ([STMChunks.flat_view](../bin/Memory.py)).
+[TreeSymbols.nodes](../bin/TemporaryPools.py) exposes the native tree columns. The readout includes intension, occupancy, evidence, order, concept, activity, operator identity, ordered child offsets, `.where`, `.when`, `.state`, recency and remembered status. Each edge contributes once to its side’s mean. Distinct trees can share means, so the pending grammar read also follows the original links.
 
-`architecture.sharedEncodingGradient` (default true) says whether the losses of `look` and `act` train `stm_node`. When it is true the request's losses, Attention's credit and the output loss through `act` all reach it. When it is false `look` and `act` read the STM embedding detached, and Attention alone trains it.
+The ordinary tree readout observes detached values. `architecture.sharedEncodingGradient` controls whether `look` and `act` can return gradients to an explicitly differentiable readout. There is no optimizer state for the shared read.
 
 ## Attention
 
@@ -92,7 +92,7 @@ scores   = op_head · h + op_bias + read_scores(pending structure)
 percepts = sigmoid(write · h + write_bias)
 ```
 
-`AttentionNetwork.forward(cognitive_state, stm)` returns an `AttentionRound`: the scores, the percepts, and the encoding it read. Its width is `architecture.attentionWidth`.
+`AttentionNetwork.forward(cognitive_state)` returns the menu scores, percepts, shared readout and auxiliary heads. A standalone caller can also supply a raw tree when the state has none.
 
 - The scores cover every operator of the one menu. `read_scores` ([TreeRead](../bin/TreeRead.py)) adds each operator's read of the pending structure of STM, the tree's rows in prefix order. [ComposeRounds.choose](../bin/Attention.py) takes the scores and applies legality; under learned legality invalid operations can incur a cost, subject to the schedule’s write reservations, and Attention learns from proprioceptive feedback.
 - `tail_proj`, `proprio_proj`, `stm_proj` and `op_head` start at zero, so every score starts at zero.
@@ -117,7 +117,7 @@ At the choice boundary, `CognitiveState.for_attention()` clears the base rows of
 
 ## Optimizer ownership
 
-In [BaseModel.objective_parameter_groups](../bin/Models.py), `look_network` and `shared_encoding` are in the `attention` group, `attention_network` is in the compose group with the chooser's pending-structure read, and `motor_network` is in the `output` group. A group names the one optimizer that steps a parameter; it does not limit which losses reach it. The backward takes the gradient of every objective on every optimizer parameter ([GradientProjection.backward](../bin/GradientProjection.py)), so the compose lesson through Attention and the output loss through `act` reach `shared_encoding.stm_node` beside the request's losses, and the `attention` optimizer alone steps it.
+[BaseModel.objective_parameter_groups](../bin/Models.py) assigns `look_network` to the attention group, `attention_network` to the compose group with the pending-structure reader, and `motor_network` to the output group. Each consumer owns its tree input weights.
 
 ## Configuration
 
@@ -133,6 +133,6 @@ In [BaseModel.objective_parameter_groups](../bin/Models.py), `look_network` and 
 | `architecture.requestReadStart` | Start bias of the request's ask and of Attention's write head. |
 | `architecture.attentionPercepts` | The number of Attention's own percepts, the last rows of proprioception (`AttentionNetwork.own`). |
 | `architecture.useProprioception` | Whether the loop keeps proprioception's record. |
-| `architecture.sharedEncodingGradient` | Whether `look` and `act` train the shared STM embedding. |
+| `architecture.sharedEncodingGradient` | Allow gradients from `look` and `act` to a differentiable tree input. |
 
 See [Params](Params.md) for defaults.

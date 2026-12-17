@@ -1,7 +1,7 @@
 """Item 1.4: the round reads the state of the parse, the whole STM tree
-(plan §9.6, 1: "just pass the whole stack"). The tree is embedded once a
+(plan §9.6, 1: "just pass the whole stack"). The tree is read once a
 round in the shared encoding (``LookNetwork.SharedEncoding.stm``); ``look``
-reads that embedding through its own weight, which starts at zero."""
+reads that readout through its own weight, which starts at zero."""
 import torch
 
 from Memory import STMChunks
@@ -9,7 +9,7 @@ from Memory import STMChunks
 
 def recorded(model, monkeypatch):
     """Each round of the sentences read after this: the STM state the
-    round's choice held, the two arguments Attention was given, and what
+    round's choice held, the graph Attention was given, and what
     each ``look`` was handed and returned."""
     from SentenceAttends import Attends
     rounds, looks = [], []
@@ -20,8 +20,9 @@ def recorded(model, monkeypatch):
         rounds.append(dict(stack=held_stack))
         return choose(self, state, rounds_, inputs, held_stack, *slots, **kwargs)
 
-    def attended(cognitive_state, stm):
-        out = forward(cognitive_state, stm)
+    def attended(cognitive_state):
+        stm = cognitive_state.tree.graph
+        out = forward(cognitive_state)
         rounds[-1].update(stm=stm, encoded=out.encoded, again=model.shared_encoding.stm(stm, out.encoded.stm))
         return out
 
@@ -40,21 +41,20 @@ def recorded(model, monkeypatch):
 
 def test_a_the_round_reads_the_stack_the_last_round_left(tmp_path, monkeypatch):
     """(a) The STM state Attention is given at a round is the one the loop
-    holds at it, and the round's ``look`` reads the embedding of that tree.
-    The embedding moves as the words arrive."""
+    holds at it, and the round's ``look`` reads the same tree.
+    The readout changes as the words arrive."""
     from taught_cut import taught_cut
     from test_item17_looks import nominated_lesson
     from test_item18_expect import read
     from reading_fixtures import take_no_rule
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
+    model = nominated_lesson(tmp_path, monkeypatch, architecture_overrides={'sigmaPiPredictors': False}, cut=taught_cut())
     try:
         reader, shared = model.inputSpace.look_network, model.shared_encoding
         stm = model.conceptualSpace.stm
         assert shared.stack == (stm.capacity, stm.concept_dim)
-        # Each node of the tree goes through ``stm_node``; the nodes and the
-        # depth through ``stm_proj``, look's weight of them, which starts at zero.
+        assert not tuple(shared.parameters())
         weight = reader.stm_proj.weight
-        assert weight.shape[1] == shared.stm_width == STMChunks.nodes(stm.capacity) * shared.stm_node.out_features + 1
+        assert weight.shape[1] == shared.stm_width == (stm.capacity + 2) * shared.node_width + stm.capacity + 1
         assert not weight.any()
         rounds, looks = recorded(model, monkeypatch)
         take_no_rule(model, monkeypatch)
@@ -67,8 +67,8 @@ def test_a_the_round_reads_the_stack_the_last_round_left(tmp_path, monkeypatch):
                 torch.testing.assert_close(entry['encoded'].stm, entry['again'], rtol=0, atol=0)
             read_by_rounds = [id(entry['encoded'].stm) for entry in rounds]
             assert all(id(entry['encoded'].stm) in read_by_rounds for entry in looks)
-            embeddings = [entry['encoded'].stm for entry in looks]
-            assert any(not torch.equal(embeddings[0], other) for other in embeddings[1:])
+            readouts = [entry['encoded'].stm for entry in looks]
+            assert any(not torch.equal(readouts[0], other) for other in readouts[1:])
     finally:
         model.End()
 
@@ -91,7 +91,7 @@ def test_b_the_read_is_the_whole_stack():
     once look's weight of the stack is not zero."""
     from CognitiveState import CognitiveState
     from LookNetwork import LookNetwork
-    read = LookNetwork(6, 16, stack=(8, 5))
+    read = LookNetwork(6, 16, stack=(8, 5), sigma_pi=False)
     values = torch.rand(3, 5)
     base = built_stack(values, (0, 0, 0))
     bottom = built_stack(torch.cat((values[:1] + 1., values[1:])), (0, 0, 0))
@@ -115,7 +115,7 @@ def test_c_at_its_start_the_request_is_the_same_whatever_the_stack_holds(tmp_pat
     for bit."""
     from test_item17_looks import nominated_lesson
     from test_item18_expect import read
-    model = nominated_lesson(tmp_path, monkeypatch)
+    model = nominated_lesson(tmp_path, monkeypatch, architecture_overrides={'sigmaPiPredictors': False})
     # The looks are chosen among the legal operators: with learned legality
     # (item 1.2, on by default) the untaught chooser takes no look.
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)

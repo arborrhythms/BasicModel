@@ -23,11 +23,14 @@ def main():
     parser.add_argument('--sentences-per-brick', type=int, default=1)
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--profile', action='store_true')
+    parser.add_argument('--profile-rounds', action='store_true',
+                        help='Synchronize at each round region and report exclusive times')
     parser.add_argument('--viterbi', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--inverse', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
     args = parser.parse_args()
+    args.profile |= args.profile_rounds
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>'
                                      '<branchOnChoice>true</branchOnChoice>')
@@ -60,20 +63,36 @@ def main():
             model.sentences_per_brick = args.sentences_per_brick
             counters = Counter()
             stack = []
-            def timed(fn):
+            regions = []
+            def timed(fn, *, rounds_only=False):
                 def measure(*a, **kw):
+                    if rounds_only and 'run' not in regions:
+                        return fn(*a, **kw)
                     _sync(device)
                     if device.type == 'mps' and fn.__name__ in ('run', '_gradients', '_sentence_path_cost'):
                         print('PHASE', fn.__name__, torch.mps.current_allocated_memory() // 2**20,
                               torch.mps.driver_allocated_memory() // 2**20, flush=True)
+                    name = fn.__name__
+                    key = name
+                    if args.profile_rounds:
+                        if name in ('_field_pi_columns', 'occupied_products', '_field_codes',
+                                    'order_field_pi_sparse', 'order_field_pi_dense', 'field', 'order_fields'):
+                            key = ('down.' if 'descend' in regions else 'up.') + name
+                        if name == 'read_bank':
+                            bank = a[1]
+                            look = a[3] if len(a) > 3 else kw.get('look')
+                            calls['basis_hit' if bank.read_basis is not None and look is None else 'basis_miss'] += 1
+                        calls[key] += 1
                     start = time.perf_counter()
                     stack.append(0.)
+                    regions.append(name)
                     try:
                         return fn(*a, **kw)
                     finally:
+                        regions.pop()
                         _sync(device)
                         duration = time.perf_counter() - start
-                        counters[fn.__name__] += duration - stack.pop()
+                        counters[key] += duration - stack.pop()
                         if stack:
                             stack[-1] += duration
                 return measure
@@ -87,6 +106,36 @@ def main():
                     (Attends, ('run',))]:
                     for name in names:
                         patch.setattr(cls, name, timed(getattr(cls, name)))
+            if args.profile_rounds:
+                import GraphPump
+                import GraphTree
+                import Salience
+                from BasicPercepts import BasicPercepts
+                from Spaces import ConceptualSpace
+                from Layers import SparsePiLDU
+                from Symbols import FieldPi
+                from Attention import ComposeRounds
+                from AttentionNetwork import AttentionNetwork
+                from LookNetwork import SharedEncoding
+                for cls, names in (
+                    (Attends, ('_pump_up', '_choose_round', '_round_view', '_act', '_field_step')),
+                    (SharedEncoding, ('stm', 'given')),
+                    (AttentionNetwork, ('units', 'scores', '_pending', 'percepts', 'predict_value')),
+                    (ComposeRounds, ('choose',)),
+                    (GraphPump, ('strongest_concept', 'enqueue', 'descend', 'register', 'output')),
+                    (Salience, ('imagine', 'visualize')),
+                    (BasicPercepts, ('read_bank',)),
+                    (ConceptualSpace, ('_field_codes', '_active_order_zero_rows',
+                                       '_bind_attended_concepts',
+                                       '_read_percept_rows', '_compose_at_rows',
+                                       '_concept_rung_presence', '_field_pi_columns')),
+                    (SparsePiLDU, ('occupied_products',)),
+                    (GraphTree, ('attach', 'finish')),
+                ):
+                    for name in names:
+                        patch.setattr(cls, name, timed(getattr(cls, name), rounds_only=True))
+                for name in ('field', 'order_fields'):
+                    patch.setattr(FieldPi, name, staticmethod(timed(getattr(FieldPi, name), rounds_only=True)))
             orig = BasicModel.runBatch
             results = []
             if args.profile:
@@ -106,6 +155,12 @@ def main():
                 stream = getattr(owner, '_active_stream_plan', None) is not None
                 texts = context['brick'].lane_texts if stream else [[t] for t in context['inp_items']]
                 assert len(texts) == args.batch_size, (len(texts), args.batch_size)
+                if args.profile_rounds and len(results) == 1:
+                    # Dynamo enumerates registered operators during warmup.
+                    # Only wrap dispatch after it has built the operator table.
+                    for name in ('order_field_pi_sparse', 'order_field_pi_dense'):
+                        ops = torch.ops.basicmodel
+                        patch.setattr(ops, name, timed(getattr(ops, name), rounds_only=True))
                 counters.clear()
                 calls.clear()
                 _sync(device)

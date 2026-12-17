@@ -229,12 +229,12 @@ def test_56c_the_map_reads_no_parameter_of_its_own():
 
 # --- The look, the request and the reading (rules 34 to 40) ---------------
 
-def nominated_lesson(tmp_path, monkeypatch, texts=('alpha gamma', 'beta delta'), *, cut=None, rules=None):
+def nominated_lesson(tmp_path, monkeypatch, texts=('alpha gamma', 'beta delta'), *, cut=None, rules=None, architecture_overrides=None):
     """``cut``: a cut taught by the lesson of words first (``taught_cut``)."""
     from test_item18_expect import lesson, read
     from nomination_fixtures import nominated_forms, readings_before_nomination
     from taught_cut import install
-    model = lesson(tmp_path, monkeypatch, rules)
+    model = lesson(tmp_path, monkeypatch, rules, architecture_overrides)
     if cut is not None:
         install(model, cut)
     for text in texts:

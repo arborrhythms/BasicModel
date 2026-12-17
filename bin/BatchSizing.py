@@ -208,15 +208,14 @@ def estimate_footprint_bytes(cfg: dict, *, amp_mode: str | None = None) -> tuple
 
     # Parameters + grad + Adam moments stay in fp32 (16 bytes/elem across tables & MLPs)
     space_param_elems = sum(nvectors[name] * dims[name] for name in space_names)
-    stm_hidden = min(32, max(8, req_width // 2))
+    tree_width = (stm_cap + 2) * (cs_dim + 64) + stm_cap + 1
     att_width = max(1, int(arch.get("attentionWidth", 64) or 64))
-    # look's and Attention's own first layers and STM projections over the
-    # one shared encoding, whose STM node embedding is counted once.
+    # Ordered roots, two operand summaries, addresses and depth.
+    # Allow about 64 coordinates per record for metadata and operators.
     req_elems = (
         (4 * cs_dim + 4) * (req_width + att_width)
         + req_width * cs_dim
-        + stm_nodes * (cs_dim + 64) * stm_hidden
-        + (stm_nodes * stm_hidden + 1) * (2 * req_width + att_width)
+        + tree_width * (2 * req_width + att_width)
     )
     derived_param_elems = (
         (cs_vec * cs_dim) // 4

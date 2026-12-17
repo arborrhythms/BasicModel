@@ -8,12 +8,12 @@ each operator on the menu, and the values of its own percepts, which it
 writes each round as rows of proprioception and reads the next.
 
 ```
-h        = relu(first(cognition summaries, proprioceptive rows) + stm_proj(STM embedding))
+h        = relu(first(cognition summaries, proprioceptive rows) + stm_proj(tree readout))
 scores   = op_head · h + op_bias + read_scores(pending structure)
 percepts = sigmoid(write · h + write_bias)
 ```
 
-The summaries and the STM embedding are the round's shared encoding
+The summaries and the tree readout are the round's shared encoding
 (:class:`LookNetwork.SharedEncoding`), which ``look`` and ``act`` read as
 well, each through a first layer of its own. No hidden vector passes from
 Attention to either: they read what it wrote on its percepts.
@@ -372,11 +372,11 @@ class AttentionNetwork(nn.Module):
                 device=scores.device, dtype=scores.dtype)
         return scores
 
-    def forward(self, cognitive_state, stm):
-        """One round of Attention, from the cognitive state and the STM
-        state ``stm`` (:class:`Memory.STMChunks`; ``None`` where the path
-        keeps no tree): the scores of the menu, its own percepts, and the
-        shared encoding it read (:class:`AttentionRound`)."""
+    def forward(self, cognitive_state, stm=None):
+        """Read the live graph on cognition. Standalone callers may
+        supply an unseated tree when the state has none."""
+        if cognitive_state.tree is not None:
+            return self.decide(self.encoding(cognitive_state), cognitive_state.tree.graph)
         return self.decide(self.encoding(cognitive_state, stm), stm)
 
     def predict_value(self, h):

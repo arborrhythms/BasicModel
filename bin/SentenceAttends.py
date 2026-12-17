@@ -1823,7 +1823,7 @@ class Attends:
                 cog, stack, record = self._round_view(
                     state, snapshot, inputs, previous_stm, buffer, pool_carry,
                     (cur_live & ~state.accepted).any(-1))
-                encoded = s.attention_network.encoding(cog, stack)
+                encoded = s.attention_network.encoding(cog)
                 view = (encoded, stack, record)
             if branch_sync:
                 _stroke_op = (acting_now if acting_now is not None
@@ -3365,9 +3365,9 @@ class Attends:
             cognitive, held_stack, record = self._round_view(
                 state, rounds, inputs, held_stack, buffer, pool_carry, words_left)
             if committed is None:
-                attention = s.attention_network(cognitive, held_stack)
+                attention = s.attention_network(cognitive)
             else:
-                attention = committed[0]._replace(encoded=s.attention_network.encoding(cognitive, held_stack))
+                attention = committed[0]._replace(encoded=s.attention_network.encoding(cognitive))
         else:
             encoded, held_stack, record = view
             attention = s.attention_network.decide(encoded, held_stack)

@@ -44,6 +44,7 @@ class TreeSymbols(NamedTuple):
     base: int
     graph: tuple
     evidence: torch.Tensor
+    held: torch.Tensor
 
     @property
     def roots(self):
@@ -59,6 +60,26 @@ class TreeSymbols(NamedTuple):
     def values(self):
         from Memory import STMChunks
         return self.graph[STMChunks.BUFFER]
+
+    @property
+    def nodes(self):
+        """Native node coordinates, indexed by the same offsets as roots and children.
+
+        No compaction or copy. The valid mask distinguishes a free seat from a
+        held node whose numerical value is zero.
+        """
+        from Memory import STMChunks as C, STMFlatView
+        g = self.graph
+        return STMFlatView(
+            intension=self.values, evidence=self.evidence, order=C.orders(g),
+            concept=g[C.ROWS], identity=g[C.IDENTITY], activity=g[C.ACTIVATIONS],
+            where=g[C.WHERE], when=g[C.WHEN], valid=self.held,
+            children=self.children, refs=g[C.REFS], op=g[C.OPERATOR], vine=self.roots,
+            depth=g[C.DEPTH], state=g[C.STATE], recency=g[C.RECENCY],
+            remembered=g[C.REMEMBERED])
+
+    def detached(self):
+        return TreeSymbols(self.base, tuple(x.detach() for x in self.graph), self.evidence.detach(), self.held)
 
     def order(self, symbols):
         from Memory import STMChunks
@@ -104,7 +125,7 @@ class BindSymbolLinks(nn.Module):
         positive = state[C.ACTIVATIONS]
         presence = torch.stack((torch.where(positive > 0, positive, 1.), torch.zeros_like(positive)), -1)
         evidence = torch.where(truth.abs().sum(-1, keepdim=True) > 0, truth, presence)
-        return TreeSymbols(base, state, torch.where(held[..., None], evidence, 0.))
+        return TreeSymbols(base, state, torch.where(held[..., None], evidence, 0.), held)
 
     @staticmethod
     def tree_references(roots, children):
