@@ -41,6 +41,7 @@ class AttentionRound(NamedTuple):
     #: Attention read it: ``look`` and ``act`` read the same.
     encoded: tuple
     idle: torch.Tensor | None = None
+    value: torch.Tensor | None = None
 
 
 class AttentionNetwork(nn.Module):
@@ -97,6 +98,13 @@ class AttentionNetwork(nn.Module):
             self.register_parameter('progress_idle', None)
         self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
         self.op_bias = nn.Parameter(torch.zeros(menu_size))
+        self.viterbi_credit = bool(TheXMLConfig.get('architecture.viterbiCredit', default=False))
+        if self.viterbi_credit:
+            self.value_head = nn.Linear(self.width, 1)
+            nn.init.zeros_(self.value_head.weight)
+            nn.init.zeros_(self.value_head.bias)
+        else:
+            self.value_head = None
         # A direct, initially indifferent connection from unit_pending.
         self.pending_gain = nn.Parameter(torch.zeros(()))
         self.progress_menu = nn.Parameter(torch.zeros(3, menu_size))
@@ -158,6 +166,7 @@ class AttentionNetwork(nn.Module):
         result.width = self.width
         result.lagged_rounds = self.lagged_rounds
         result.synchronous_rounds = self.synchronous_rounds
+        result.viterbi_credit = self.viterbi_credit
         result.__dict__['_prefix_cache'] = None
         for p_name, p in self._parameters.items():
             result._parameters[p_name] = copy.deepcopy(p, memo)
@@ -187,6 +196,9 @@ class AttentionNetwork(nn.Module):
         current = self.state_dict()
         if self.idle_head is None:
             for key in ('idle_head', 'idle_bias', 'progress_idle'):
+                state_dict.pop(prefix + key, None)
+        if self.value_head is None:
+            for key in ('value_head.weight', 'value_head.bias'):
                 state_dict.pop(prefix + key, None)
         # Older checkpoints also scored the menu from private sensory inputs.
         for retired in ('stroke_feedback', 'canvas_feedback', 'painted_op_head',
@@ -300,11 +312,17 @@ class AttentionNetwork(nn.Module):
         shared encoding it read (:class:`AttentionRound`)."""
         return self.decide(self.encoding(cognitive_state, stm), stm)
 
+    def predict_value(self, h):
+        """Scalar state-outlook estimate ``[B]`` for Bellman/Viterbi credit, or ``None``."""
+        if self.value_head is None:
+            return None
+        return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
+
     def decide(self, encoded, stm):
         """Score a shared committed encoding without running the encoder twice."""
         h = self.units(encoded)
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
-        return AttentionRound(self.scores(h, stm), self.percepts(h), encoded, idle)
+        return AttentionRound(self.scores(h, stm), self.percepts(h), encoded, idle, self.predict_value(h))
 
 
 def install(model):

@@ -23242,6 +23242,7 @@ class BasicModel(BaseModel):
                     looks._answer_charge = (parts[:, 2] if path.construction is not None
                                             and getattr(self, '_sentence_answer_questions', None) else None)
                     looks._answer_construction = path.construction
+                    looks._last_viterbi_construction = path.construction
                     if looks._answer_charge is not None and getattr(looks, 'articulation', None) is not None:
                         path.registry.add('output.articulation', looks.articulation.loss(self),
                                           category='output', objective='output', side='A')
@@ -23271,6 +23272,11 @@ class BasicModel(BaseModel):
                             path.registry.add(
                                 'output.clause_score_function', policy, category='output',
                                 objective='chooser', side='A')
+                    critic_loss = getattr(looks, '_viterbi_critic_loss', None)
+                    if critic_loss is not None and critic_loss.requires_grad:
+                        path.registry.add(
+                            'output.viterbi_critic', critic_loss, category='output',
+                            objective='chooser', side='A')
                     entropy_weight = configured_chooser_entropy_weight()
                     if entropy_weight > 0 and looks._compose_rounds is not None and looks._round_count > 0:
                         from SentenceCredit import chooser_entropy

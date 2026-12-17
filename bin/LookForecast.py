@@ -94,7 +94,7 @@ class LookForecast:
             caps = owner._order_caps()
             ends = spans.new_tensor(caps, dtype=torch.long).cumsum(0)
             self.allocated_orders = torch.bucketize(allocated, ends, right=True).clamp_max(len(caps) - 1)
-            pred_dtype = ce.expectation_predictor.local.weight.dtype
+            pred_dtype = ce.expectation_predictor.dtype
             if len(allocated):
                 self.allocated_keys = owner.similarity_codebook.lookup_rows(allocated).detach().to(
                     device=spans.device, dtype=pred_dtype)

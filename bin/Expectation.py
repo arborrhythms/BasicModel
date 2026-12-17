@@ -240,18 +240,65 @@ class ActivationPredictor(nn.Module):
     A key's two sigmoid outputs are independent activations, not a simplex.
     Context is the observed symbolic field and STM; inputs are always cut.
     """
-    def __init__(self, width, hidden=64):
+    def __init__(self, width, hidden=64, use_sigma_pi=None):
         super().__init__()
         self.width = int(width)
         hidden = int(hidden)
         if hidden < 1:
             raise ValueError('activation predictor hidden width must be positive')
+        if use_sigma_pi is None:
+            from util import TheXMLConfig
+            use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False))
+        self.use_sigma_pi = bool(use_sigma_pi)
         # Mean + recent STM (2D) and two field lanes (2D), each a whole
         # intension. No time is given beside them: what time they hold is
         # in them, and the present is on proprioception's record.
-        self.context = nn.Sequential(nn.Linear(4 * self.width, hidden), nn.Tanh(),
-                                     nn.Linear(hidden, 2 * self.width))
-        self.local = nn.Linear(4, 2)
+        if self.use_sigma_pi:
+            from SigmaPi4 import SigmaPi4Stack
+            self.context = SigmaPi4Stack(4 * self.width, 2 * self.width, hidden=hidden, pairs=1, reduce_output=True)
+            self.local = SigmaPi4Stack(4, 2, hidden=max(8, hidden // 4), pairs=1, reduce_output=True)
+        else:
+            self.context = nn.Sequential(nn.Linear(4 * self.width, hidden), nn.Tanh(),
+                                         nn.Linear(hidden, 2 * self.width))
+            self.local = nn.Linear(4, 2)
+
+    @property
+    def dtype(self):
+        return (self.local.stages[0].pi.raw.dtype if self.use_sigma_pi
+                else self.local.weight.dtype)
+
+    @staticmethod
+    def _to_lanes(tensor):
+        """Split a real vector ``[..., D]`` into unsigned ``[0, 1]`` pairs ``[..., 2, D]``."""
+        return torch.stack((tensor.clamp(0.0, 1.0), (-tensor).clamp(0.0, 1.0)), dim=-2)
+
+    def _run_context(self, ctx_in):
+        if not self.use_sigma_pi:
+            return self.context(ctx_in)
+        w = self.context.stages[0].pi.raw
+        return self.context(self._to_lanes(ctx_in).to(device=w.device, dtype=w.dtype)).to(ctx_in)
+
+    def _run_local(self, loc_in):
+        if not self.use_sigma_pi:
+            return self.local(loc_in)
+        w = self.local.stages[0].pi.raw
+        return self.local(self._to_lanes(loc_in).to(device=w.device, dtype=w.dtype)).to(loc_in)
+
+    @torch.no_grad()
+    def local_inverse_step(self, ctx_in, target_query, *, lr=0.01):
+        """One zero-autograd local Sigma/Pi inverse-remainder step on ``context``."""
+        if not self.use_sigma_pi:
+            raise RuntimeError('local_inverse_step requires use_sigma_pi=True')
+        from InverseLearning import InverseSigmaPiConfig, InverseSigmaPiStackTrainer
+        trainer = self.__dict__.get('_inverse_trainer')
+        if trainer is None or trainer.cfg.lr != float(lr):
+            trainer = InverseSigmaPiStackTrainer(self.context, InverseSigmaPiConfig(lr=float(lr)))
+            self.__dict__['_inverse_trainer'] = trainer
+        w = self.context.stages[0].pi.raw
+        return trainer.step(
+            self._to_lanes(ctx_in).to(device=w.device, dtype=w.dtype),
+            target_query.to(device=w.device, dtype=w.dtype),
+        )
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
@@ -304,7 +351,7 @@ class ActivationPredictor(nn.Module):
         # Weak observations still locate a centroid. Clipping the sum
         # to one instead makes low-activity contexts almost identical.
         field = field / torch.where(mass > 0, mass, 1.)[..., None]
-        query = self.context(torch.cat((context, field.flatten(-2)), -1))
+        query = self._run_context(torch.cat((context, field.flatten(-2)), -1))
         query = query.reshape(keys.shape[0], count, 2, self.width)
         if keys.shape[1] <= 1024:
             if keys.shape[1] == 0:
@@ -313,7 +360,7 @@ class ActivationPredictor(nn.Module):
             every = every / norm[:, :, None, None]
             similarity = every[:, index_range(keys.shape[1], device=key_orders.device), key_orders.clamp(0, count - 1)]
             similarity = similarity * ((key_orders >= 0) & (key_orders < count))[None, :, None]
-            return self.local(torch.cat((activation, similarity), -1))
+            return self._run_local(torch.cat((activation, similarity), -1))
         scores = []
         for start in range(0, keys.shape[1], 1024):
             key = bank[:, start:start + 1024]
@@ -325,7 +372,7 @@ class ActivationPredictor(nn.Module):
             every = every / norm[:, start:start + 1024, None, None]
             similarity = every[:, index_range(len(orders), device=orders.device), orders.clamp(0, count-1)]
             similarity = similarity * ((orders >= 0) & (orders < count))[None, :, None]
-            scores.append(self.local(torch.cat((activation[:, start:start + 1024], similarity), -1)))
+            scores.append(self._run_local(torch.cat((activation[:, start:start + 1024], similarity), -1)))
         return torch.cat(scores, 1) if scores else keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
 
     @staticmethod
@@ -445,7 +492,7 @@ class ConceptExpectation(ExpectationBase):
 
     def score_concepts(self, keys, activation, *, key_orders=None, context=None):
         B, M, _ = activation.shape
-        pred_dtype = self.predictor.local.weight.dtype
+        pred_dtype = self.predictor.dtype
         if keys.ndim == 2:
             keys_b = keys.detach()[None].expand(B, -1, -1).to(dtype=pred_dtype)
         elif keys.ndim == 3:

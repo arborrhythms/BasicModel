@@ -248,6 +248,7 @@ class ComposeRounds(NamedTuple):
     #: it last wrote them. Silent before a row's first round.
     seats: torch.Tensor
     stages: StageHistory | None = None
+    value: torch.Tensor | None = None
 
     @classmethod
     def empty(cls, keys, budget, operators, pipeline=False):
