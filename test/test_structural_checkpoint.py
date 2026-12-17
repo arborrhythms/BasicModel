@@ -128,8 +128,9 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
     assert target.load_weights(path)
 
     assert not hasattr(restored_alloc, "joint")
-    assert restored_alloc.records(kind) == [
-        ("whole", ("sym", word)), ("part", ("sym", obj))]
+    # d2d446ceaf lists a concept's part records before its whole records.
+    assert restored_alloc.records(kind) == alloc.records(kind) == [
+        ("part", ("sym", obj)), ("whole", ("sym", word))]
     assert restored_alloc.layer()._tensor_rows == layer._tensor_rows
     assert restored_alloc.layer()._tensor_row_keys == layer._tensor_row_keys
     assert restored_alloc.layer()._row_next == layer._row_next
