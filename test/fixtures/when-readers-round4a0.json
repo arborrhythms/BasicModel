@@ -208,18 +208,6 @@
     },
     {
       "file": "bin/ReferenceLedger.py",
-      "function": "ReferenceLedger._room",
-      "attributes": [
-        "when"
-      ],
-      "role": "retention priority",
-      "previous_absolute_time": false,
-      "now": "Only differences or their ranks enter retention and reference comparisons.",
-      "line": 1093,
-      "reads": "difference"
-    },
-    {
-      "file": "bin/ReferenceLedger.py",
       "function": "ReferenceLedger.restore",
       "attributes": [
         "when"
@@ -1638,6 +1626,104 @@
       "previous_absolute_time": false,
       "now": "Records the opening's time bands in the probe's report; a probe outside the model.",
       "line": 33,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/IntuitionField.py",
+      "function": "associate_opening",
+      "attributes": [
+        "when"
+      ],
+      "role": "order-zero loop",
+      "previous_absolute_time": false,
+      "now": "Groups the opening's sensory content by coincident time bands before the pair rule; only coincidence of bands is read.",
+      "line": 182,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Salience.py",
+      "function": "above",
+      "attributes": [
+        "when"
+      ],
+      "role": "conceptual Sigma-Pi read",
+      "previous_absolute_time": false,
+      "now": "Compares the percept field's time bands with one another for coincidence; no learned scorer receives the band.",
+      "line": 160,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/ReferenceLedger.py",
+      "function": "ReferenceLedger._entry_row",
+      "attributes": [
+        "when"
+      ],
+      "role": "identity ledger device row",
+      "previous_absolute_time": false,
+      "now": "Writes an entry's model time into its ledger column; no learned scorer receives the band.",
+      "line": 798,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/ReferenceLedger.py",
+      "function": "ReferenceLedger._write_events",
+      "attributes": [
+        "when"
+      ],
+      "role": "identity ledger device row",
+      "previous_absolute_time": false,
+      "now": "Writes each timeline event's model time into its ledger column; no learned scorer receives the band.",
+      "line": 824,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SentenceAttends.py",
+      "function": "Attends.begin",
+      "attributes": [
+        "when"
+      ],
+      "role": "attention field read",
+      "previous_absolute_time": false,
+      "now": "Passes the bank's time bands to the opening's sensory surface, which groups occurrences by them; no learned scorer receives the band.",
+      "line": 2723,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/StreamBrick.py",
+      "function": "slice_stream_bank",
+      "attributes": [
+        "when",
+        "when_band"
+      ],
+      "role": "stream window transport",
+      "previous_absolute_time": false,
+      "now": "Gathers the bank's time bands into the stream's window; no learned scorer receives the band.",
+      "line": 294,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/StreamBrick.py",
+      "function": "unpad_conceptual_field",
+      "attributes": [
+        "when"
+      ],
+      "role": "stream window transport",
+      "previous_absolute_time": false,
+      "now": "Returns a windowed field with the full bank's time bands; no learned scorer receives the band.",
+      "line": 372,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/StreamBrick.py",
+      "function": "unpad_percept_field",
+      "attributes": [
+        "when",
+        "when_band"
+      ],
+      "role": "stream window transport",
+      "previous_absolute_time": false,
+      "now": "Returns a windowed percept field with the full bank's time bands; no learned scorer receives the band.",
+      "line": 390,
       "reads": "absolute"
     }
   ],

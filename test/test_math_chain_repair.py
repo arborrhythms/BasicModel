@@ -156,8 +156,18 @@ def test_proposal_menu_never_offers_taxonomy_with_occurrence_operands():
     for source in (bad, request):
         menu = registry.controller_candidates(source, source, source)
         assert any(item.semantic_id == 'part' for item in menu)
-        assert all('taxonomy' not in dict(registry.descriptors[item.semantic_id].method_grants)
-                   for item in menu)
+    # part holds a taxonomy grant since c4d0098c3b (a stated edge bounds the
+    # geometric read), but it reads the taxonomy only between two symbols:
+    # an occurrence operand never reaches it.
+    from types import SimpleNamespace
+    from ThoughtFaces import part as part_face
+    def forbidden(*args, **kwargs):
+        raise AssertionError('an occurrence operand reached the taxonomy')
+    context = SimpleNamespace(operand_references=(('argin1', bad.role_refs[0]), ('argin2', bad.role_refs[2])),
+        ltm=None, taxonomy=SimpleNamespace(evidence=forbidden), conceptual_space=None, work=None,
+        max_records=8, max_nodes=8, max_steps=8, max_expansions=8)
+    left = torch.tensor([1., 0., 1., 0.])
+    part_face(context, {'argin1': left, 'argin2': torch.ones(4)})
 
 
 def test_answer_rendering_does_not_reopen_a_completed_closing():

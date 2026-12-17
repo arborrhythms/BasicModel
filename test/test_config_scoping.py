@@ -151,9 +151,17 @@ class TestCreateFromConfig(unittest.TestCase):
             seats = tuple(owner._order_reservations)
             limit = max(owner._order_limit, len(seats) - 1)
             taper = sum(max(1, 3 >> order) for order in range(1, limit + 1))
-            self.assertEqual(sum(seats), len(formal_arguments(TheGrammar.rules_upward))
+            # Each active order also seats ``candidateNodes`` full receptive
+            # fields inside its Sigma and Pi (2f53a19268).
+            from PartsOfSpeech import order_reservations
+            from util import TheXMLConfig
+            fixed = order_reservations(TheGrammar)
+            self.assertEqual(sum(fixed), len(formal_arguments(TheGrammar.rules_upward))
                              + len(operation_names(TheGrammar.rules_upward)))
-            self.assertEqual(owner._order_caps()[0], 3)
+            full = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+            self.assertEqual(seats, tuple(f + full for f in fixed))
+            # Order zero's room is its nOutput beside its own seats.
+            self.assertEqual(owner._order_caps()[0], 3 + seats[0])
             self.assertEqual(m.nSymbols, 3 + taper + sum(seats))
             self.assertEqual(m.nOutput, 1)
         finally:
