@@ -1136,6 +1136,11 @@ def batched_marker_stacks(stacks, value):
     return value
 
 
+def smooth_lanes(x: torch.Tensor) -> torch.Tensor:
+    """Map arbitrary signed features [..., D] to smooth unsigned [0, 1] two-lane Pi memberships [..., 2, D]."""
+    return torch.stack((x, -x), dim=-2).sigmoid()
+
+
 class SigmaPi4Stack(nn.Module):
     """Multi-stage :class:`SigmaPi4Layer` stack carrying unsigned pairs throughout.
 
@@ -2046,5 +2051,6 @@ __all__ = [
     "SparseSigma4",
     "cgls_solve_free",
     "householder_masked_pcg",
+    "smooth_lanes",
     "unit_apply_t",
 ]
