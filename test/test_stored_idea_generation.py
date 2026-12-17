@@ -185,24 +185,6 @@ def test_every_family_can_occupy_either_side_when_recomposition_fits(compiled):
     torch.testing.assert_close(right[:, 0], expected_right)
 
 
-def test_live_inverse_snapshot_is_bounded_detached_and_excludes_singletons():
-    from Generative import LiveConstituents
-    words = torch.eye(4)[None]
-    snapshot = LiveConstituents(words, torch.ones(1, 4, dtype=torch.bool), 2)
-    for n in (1, 2, 3, 4):
-        value = words[:, :n].sum(1).requires_grad_()[:, None]
-        from Memory import STMChunks as chunks
-        state,_ = chunks.deposit(chunks.empty(1,8,4),value[:,0],torch.tensor([True]))
-        support = torch.zeros(1,8,4,dtype=torch.bool)
-        support[:,0] = torch.tensor([i < n for i in range(4)])
-        snapshot.observe(state, torch.tensor([True]), support)
-        assert not snapshot.codes.requires_grad
-    assert snapshot.valid.tolist() == [[True, True]]
-    torch.testing.assert_close(snapshot.codes[0, 0], words[0, :3].sum(0))
-    torch.testing.assert_close(snapshot.codes[0, 1], words[0].sum(0))
-    assert set(snapshot.__dict__) == {'words', 'word_valid', 'codes', 'valid'}
-
-
 def test_type_family_snapshot_uses_learned_membership_and_row_local_priming():
     from Generative import primed_type_families
     codes = torch.eye(5)

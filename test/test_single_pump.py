@@ -450,3 +450,48 @@ def test_direct_read_credit_targets_enqueue_without_request_or_idle():
     assert heads.grad[0, 0, 1, 3] < 0
     assert heads.grad[0, 0, 1, -1] > 0
     assert heads.grad[0, 0, 2, -1] < 0
+
+
+def test_branch_on_choice_matches_dense_single_pump_and_skips_idle_work(tmp_path, monkeypatch):
+    from Assessment import begin_echo_lesson
+    import SentenceAttends
+    from test_item18_expect import lesson
+    from test_item17_places import nominate
+
+    rules_calls = []
+    orig_step = SentenceAttends.Attends._step_round
+    step_calls = []
+
+    def spy_step(self, *args, **kwargs):
+        step_calls.append(len(step_calls))
+        return orig_step(self, *args, **kwargs)
+
+    monkeypatch.setattr(SentenceAttends.Attends, '_step_round', spy_step)
+    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done',
+                   dict(singlePump=True, branchOnChoice=True))
+    try:
+        assert model.branch_on_choice is True
+        begin_echo_lesson(model, include_act=True)
+        model.eval()
+        nominate(model, ('alpha',))
+        # Capture baseline output with branch_on_choice=False under accelerator_rules
+        model.branch_on_choice = False
+        with accelerator_rules():
+            with torch.no_grad():
+                dense_out = model.understand(model.inputSpace.prepInput(['alpha']))
+        dense_steps = len(step_calls)
+        step_calls.clear()
+
+        # Run again with branch_on_choice=True on the same fixed-schedule device rules
+        model.branch_on_choice = True
+        with accelerator_rules():
+            with torch.no_grad():
+                branch_out = model.understand(model.inputSpace.prepInput(['alpha']))
+        branch_steps = len(step_calls)
+        assert branch_steps <= dense_steps
+        for key, a in dense_out.__dict__.items():
+            b = branch_out.__dict__.get(key)
+            if torch.is_tensor(a) and torch.is_tensor(b):
+                torch.testing.assert_close(a, b)
+    finally:
+        model.End()

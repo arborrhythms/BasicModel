@@ -1399,7 +1399,7 @@ class Attends:
                 return tuple(_zero_tree(v) for v in value)
             return value
 
-        sub, sym, path, latches, percept, field_state, compounds, symbol_state = grammar
+        sub, sym, path, latches, percept, field_state, symbol_state = grammar
         stm, lang, feedback = path
         if stm is not None:
             stm = STMChunks.soft_reset_rows(stm, mask)
@@ -1428,9 +1428,8 @@ class Attends:
                 f_win = torch.where(mask.reshape(B, *([1] * (f_win.ndim - 1))), 0., f_win)
             f_parts = _zero_tree(f_parts)
             field_state = (f_cols, f_win, f_parts)
-        compounds = _zero_tree(compounds)
         symbol_state = _zero_tree(symbol_state)
-        return (sub, sym, (stm, lang, feedback), latches, percept, field_state, compounds, symbol_state)
+        return (sub, sym, (stm, lang, feedback), latches, percept, field_state, symbol_state)
 
     @staticmethod
     def _reset_lane_buffer(buffer, mask):
@@ -1527,6 +1526,7 @@ class Attends:
         open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         budget = walk.history.actions.shape[1]
         capturing = torch.compiler.is_compiling()
+        branch_sync = bool(getattr(self.model, 'branch_on_choice', False)) and not capturing
         fixed_schedule = (capturing or not free(self.present)
                           or getattr(self.model, '_fixed_round_schedule', False))
         enabled_tree = self.model.languageSpace.enabled_tree_operators()
@@ -1791,7 +1791,7 @@ class Attends:
             previous_stm = grammar[2][0]
             if sync:
                 committed_inputs, committed_buffer = inputs, buffer
-            active_trees = None if fixed_schedule or not has_tree else set(tree[tree >= 0].tolist())
+            active_trees = None if fixed_schedule or branch_sync or not has_tree else set(tree[tree >= 0].tolist())
             field_ops = active_trees if fields is None else fields
             addressed = acting_now is not None and buffer.surface is not None
             if lagged:
@@ -1808,6 +1808,22 @@ class Attends:
                     (cur_live & ~state.accepted).any(-1))
                 encoded = s.attention_network.encoding(cog, stack)
                 view = (encoded, stack, record)
+            if branch_sync:
+                _stroke_op = (acting_now if acting_now is not None
+                              else (tree == self.model.languageSpace.TREE_OPERATORS.index('act')
+                                    if s.has_act and 'act' in enabled_tree else torch.zeros_like(rows)))
+                has_look, has_push, has_rule, has_tree, has_reverse, has_stroke = torch.stack((
+                    rows.any(), pushing.any(), (rule >= 0).any(),
+                    (tree >= 0).any(), (reverse >= 0).any(),
+                    _stroke_op.any() if s.has_act else rows.new_zeros(()),
+                )).tolist()
+                has_stroke = bool(s.has_act and has_stroke)
+                if has_tree and fields is None:
+                    active_trees = set(tree[tree >= 0].tolist())
+                    field_ops = active_trees
+                else:
+                    active_trees = None if fixed_schedule or branch_sync or not has_tree else set(tree[tree >= 0].tolist())
+                    field_ops = active_trees if fields is None else fields
 
             def apply_rule(grammar, word_at):
                 took = rule >= 0
@@ -2266,7 +2282,7 @@ class Attends:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             if capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
-            elif not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
+            elif branch_sync and not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
                 tree_names = self.model.languageSpace.TREE_OPERATORS
                 for tick in range(budget):
                     step = unpack(result)
@@ -2274,8 +2290,6 @@ class Attends:
                     (has_pending, has_look, has_push, has_rule,
                      has_tree, has_reverse, has_stroke, fields) = _execution_demand(step[0], tree_names, pending)
                     if not has_pending:
-                        # Fixed schedules sample even an empty occurrence
-                        # for every padded turn, including evaluation ties.
                         if self.supplied is None and walk.known.shape[1]:
                             dummy = torch.ones_like(walk.known, dtype=torch.float32)
                             for _ in range(tick, budget):
@@ -2285,6 +2299,15 @@ class Attends:
                         step, has_look=has_look, has_push=has_push, has_rule=has_rule,
                         has_tree=has_tree, has_reverse=has_reverse,
                         has_stroke=bool(s.has_act and has_stroke), fields=fields))
+            elif branch_sync:
+                for tick in range(budget):
+                    if not bool(_pending_mask(unpack(result)).any()):
+                        if self.supplied is None and walk.known.shape[1]:
+                            dummy = torch.ones_like(walk.known, dtype=torch.float32)
+                            for _ in range(tick, budget):
+                                torch.multinomial(dummy, 1)
+                        break
+                    result = pack(_body_step(unpack(result)))
             else:
                 # The static fallback also serves eager accelerators. Hold
                 # all carries still after the last row finishes.
@@ -2379,7 +2402,7 @@ class Attends:
         # distinguish the executed turns; the recurrence itself stops at done.
         capturing = torch.compiler.is_compiling()
         pushed_all = self._look_inputs.history.decisions['pushed']
-        if capturing or not free(pushed_all):
+        if capturing or (not free(pushed_all) and not branch_sync):
             walk.taken = budget
             self._round_count = budget + 1
             self._decision_count = self._field_count = walk.taken
@@ -2413,7 +2436,7 @@ class Attends:
             from RootExecution import RootExecutor
             language = self.model.languageSpace
             field, tree = RootExecutor.from_language(language).automatic(
-                language, self._look_inputs.state, stm, self.present)
+                language, self._look_inputs.state, stm, self.present, branch=branch_sync)
             self._look_inputs = self._look_inputs.with_cognitive(field)
             grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         close_state(grammar)
