@@ -6344,3 +6344,42 @@ These groups overlap.
 On ArborStudio the direct sparse matcher agreed with the portable read for
 native, absent, anonymous, wrong-order and inactive slots. Separate checks
 exercised B=1, 4 and 8 and banks of 2 and 129 keys.
+
+## Viterbi everywhere sweep, motor/staged credit fix, and M2 MPS bf16 verification (2026-12-16)
+
+Base `134e95fd51`. Forced `architecture.viterbiCredit=true` across 116 Viterbi-, attention-, compose-, motor-, synchronous-, sensory-, curriculum-, and host-boundary test files on CPU (`BASICMODEL_DEVICE=cpu`) via an external `pytest` config override (XML schema defaults remain `false`).
+
+### 116-file CPU sweep (`architecture.viterbiCredit=True`)
+
+- **Combined outcome across 4 batches (116 test files):** **1,129 passed, 21 failed, 26 skipped, 1 xfailed** (same `@pytest.mark.slow` / optional markers as default runs).
+  - Batch 1 (`30` files): `299 passed, 2 failed, 19 skipped` — both failures in `test/test_item10_conceptual_selection.py` fail identically at baseline (`5 passed, 2 failed`).
+  - Batch 2 (`30` files): `306 passed, 10 failed` — `8` failures are pre-existing at baseline (`8 failed, 58 passed` on re-run); the remaining **2 differences** are in [WFF credit tests](../test/test_item11_state_and_wff.py) (`test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff`, `test_a_row_that_remembers_nothing_is_credited_against_the_batch`), which explicitly assert legacy flat `_clause_returns` arithmetic (`cost * total_rounds`) rather than per-round Bellman cost-to-go $G_t$.
+  - Batch 3 (`30` files): `277 passed, 6 failed, 2 skipped, 1 xfailed` — all `6` failures fail identically at baseline (`6 failed, 38 passed, 1 xfailed`).
+  - Batch 4 (`26` files): `247 passed, 3 failed, 5 skipped` — all `3` failures (`test_review14_contracts.py` and `test_sentence_fullgraph_regions.py`) fail identically at baseline (`3 failed, 11 passed, 2 skipped`).
+- **Net result:** **19 / 21** failures pre-existing on `main`, **2 / 21** expected Bellman-vs-flat return formula differences, **0 CPU regressions**.
+
+### Motor & 3-stage Viterbi credit fix (`bin/SentenceAttends.py`, `test/test_viterbi_sigmapi.py`)
+
+Auditing `Attends.clause_credit` in [SentenceAttends.py](../bin/SentenceAttends.py) uncovered a motor/staged credit bug under `viterbiCredit=true`:
+1. `self._clause_returns(...)` popped `_answer_construction` before the Viterbi branch read `_last_viterbi_construction` (causing unit callers setting only `_answer_construction` to pass `None` to `_answer_returns`).
+2. `_answer_returns` returns `[B, R]` per-stroke counterfactual deltas (`charge - prefix_base` on painted `act` rounds, `0` on `done`), and `bellman_trace_backup` ignores `(B, R)` `term_per_round[:, t]` on all rounds preceding `done` (`same_seg == True`), dropping painted motor answer returns.
+3. With 3-stage `stages` (`synchronousRounds=true` / pipelined heads), `ans_delta` belongs on stage 2 (motor) rather than uniformly across all stages, and `stages.failed` penalties should apply per stage instead of adding unified `round_column('failed')` to every head.
+
+Fixed all three in `Attends.clause_credit` and added `test_viterbi_motor_credit_preserves_answer_returns_and_fallback` and `test_viterbi_staged_motor_credit_routes_answer_and_stage_failures` in [Viterbi and SigmaPi tests](../test/test_viterbi_sigmapi.py). Re-verified across all 8 targeted files (`test_viterbi_sigmapi.py`, `test_item11_motor_credit.py`, `test_item10_stage3.py`, `test_item10_sentence_bricks.py`, `test_brick_host_boundary.py`, `test_hebbian_boundary_cut.py`, `test_sigmapi_tail.py`, `test_doc_links.py`):
+- **Default flags (`viterbiCredit=false`):** **`233 passed in 817.05s`** (`0` failed, `0` skipped).
+- **`viterbiCredit=true` everywhere:** **`233 passed in 681.05s`** (`0` failed, `0` skipped).
+
+### Apple M2 MPS `bf16` eager probes (24 GiB `ArborBook.local`, `MODEL_COMPILE=none`)
+
+Single measured brick after 1 warmup brick on `data/BasicModel_dev4096.xml` (`math_chain`, `seed=1`, `B=4`, space-cut enabled for `S=2`, `HostReads` census across packet):
+
+| Config (`MPS bf16` eager) | S | B | Steady (`s`) | `sent/s` | Rounds | Reads (pre / pkt / post) | Conflicts | Critic loss | Recon | Alloc / Driver (`MiB`) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| `viterbiCredit=true` | 1 | 4 | `10.730` | `0.373` | 13 | `0 / 1 / 0` | 0 | `1.6832` | `0.23798` | `1,113.1 / 2,439.8` |
+| `viterbiCredit=true` | 2 | 4 | `20.434` | `0.391` | 29 | `0 / 1 / 0` | 0 | `1.3677` | `0.42676` | `1,111.9 / 2,575.8` |
+| `synchronousRounds=true` + `viterbiCredit=true` | 1 | 4 | `10.963` | `0.365` | 13 | `0 / 1 / 0` | 0 | `0.00681` | `0.23818` | `1,068.7 / 2,783.8` |
+| `synchronousRounds=true` + `viterbiCredit=true` | 2 | 4 | `20.246` | `0.395` | 29 | `0 / 1 / 0` | 0 | `0.00579` | `0.22089` | `1,070.3 / 3,343.8` |
+| Full 7-flag stack (`sync` + `viterbi` + `sensory` + `pod` + `sigmaPi` + `inverse` + `localCut`) | 1 | 4 | `11.768` | `0.340` | 13 | `0 / 1 / 0` | 0 | `0.00767` | `0.23831` | `1,015.6 / 2,847.7` |
+| `data/MM_early.xml` + `begin_echo_lesson(include_act=True)` + `viterbiCredit=true` | 1 | 4 | `28.174` | `0.142` | 9 (`painted=1`) | `0 / 1 / 0` | 0 | `0.07565` | — | `595.3 / 2,599.9` |
+
+Note: enabling `answer_line=True` + `<rulesAvailable>look enqueue act done</rulesAvailable>` directly on smaller `data/BasicModel_dev4096.xml` hit `OverflowError: FieldPi active row capacity exceeded` during `math_chain` long-sentence batches; `data/MM_early.xml` (`include_act=True`) exercised live `act()` stroke painting cleanly (`motor_output=True`, `painted_count=1`, `0 / 1 / 0` host reads).

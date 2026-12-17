@@ -411,3 +411,105 @@ def test_local_bridge_cached_y_and_inverse_session_with_sigmapi_predictors(tmp_p
         TheXMLConfig.set('architecture.sigmaPiPredictors', False)
         TheXMLConfig.set('architecture.training.inverseSigmaPi', False)
         model.End()
+
+
+def _motor_viterbi_fixture(monkeypatch, *, stages=None):
+    from types import SimpleNamespace
+    import Output
+    from SentenceAttends import Attends
+    from Understanding import MotorCortex
+    from What import WhatAnswer, What
+
+    def render(model, derivation, field):
+        return Output.AnswerConstruction(actual=None, derivation=derivation)
+
+    def score(rendered, values):
+        strokes = int(rendered.answer_field.motor_activity.sum())
+        return torch.tensor([4., .25, .5])[strokes:strokes + 1]
+
+    monkeypatch.setattr(Output, 'single_output', render)
+    language = SimpleNamespace(
+        TREE_OPERATORS=('act',),
+        not_trying_cost=2.,
+        learned_legality=True,
+        illegal_operator_cost=1.5,
+    )
+    data = SimpleNamespace(what=lambda q: WhatAnswer(q, 'a'))
+    model = SimpleNamespace(
+        languageSpace=language,
+        inputSpace=SimpleNamespace(data=data),
+        _sentence_answer_questions=(What.supervised(0),),
+        _output_target_cost=score,
+    )
+    chooser = SimpleNamespace(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
+    path = Attends(model, SimpleNamespace(chooser=chooser), 0, torch.tensor([True]))
+    path._motor_output = True
+    path._round_count = 3
+    path._painted = (None, None, None, torch.tensor([2]))
+    history = SimpleNamespace(
+        action=torch.tensor([[2], [2], [1]]),
+        failed=torch.zeros(3, 1, dtype=torch.bool),
+        eligible=torch.ones(3, 1, dtype=torch.bool),
+        proposal=torch.full((3, 1), 3.),
+    )
+    path._compose_rounds = SimpleNamespace(history=history, stages=stages)
+    activity = torch.ones(1, 1, 2)
+    field = MotorCortex(
+        torch.tensor([0]), torch.ones(1, 1, 2, 2), torch.zeros(1, 2, 2),
+        torch.zeros(1, 2, 2), None, motor_activity=activity,
+    )
+    # Deliberately set only _answer_construction (not _last_viterbi_construction)
+    # so fallback capture before _clause_returns pops it is exercised too.
+    path._answer_construction = Output.AnswerConstruction(
+        actual=None, derivation=None, answer_field=field, byte_amounts=torch.zeros(1, 2, 256),
+    )
+    path._answer_charge = torch.tensor([1.])
+    path._viterbi_values = torch.zeros(4, 1, requires_grad=True)
+    path._viterbi_step_costs = torch.zeros(4, 1)
+    return path, history
+
+
+def test_viterbi_motor_credit_preserves_answer_returns_and_fallback(monkeypatch):
+    from SentenceCredit import segment_score_function
+
+    path, history = _motor_viterbi_fixture(monkeypatch)
+    difference, mask = path.clause_credit(0.)
+    assert not hasattr(path, '_answer_construction')
+    torch.testing.assert_close(difference, torch.tensor([[-7., .5, 0.]]))
+    assert path._viterbi_critic_loss is not None and torch.isfinite(path._viterbi_critic_loss).all()
+
+    logits = torch.zeros(3, 3, requires_grad=True)
+    probabilities = logits.softmax(-1).gather(1, history.action).T
+    policy, _ = segment_score_function(probabilities, history.proposal.T, mask, difference)
+    (policy.sum() + path._viterbi_critic_loss.sum()).backward()
+    assert logits.grad[0, 2] < 0 < logits.grad[1, 2]
+    assert not logits.grad[2].any()
+    assert path._viterbi_values.grad is not None and torch.isfinite(path._viterbi_values.grad).all()
+
+
+def test_viterbi_staged_motor_credit_routes_answer_and_stage_failures(monkeypatch):
+    from types import SimpleNamespace
+
+    logits = torch.zeros(3, 1, 3, 2)
+    actions = torch.tensor([
+        [[0, 0, 2]],
+        [[0, 0, 2]],
+        [[1, 1, 1]],
+    ])
+    proposal = torch.full((3, 1, 3), 3.)
+    failed = torch.tensor([
+        [[True, False, False]],
+        [[False, False, False]],
+        [[False, False, True]],
+    ])
+    stages = SimpleNamespace(logits=logits, actions=actions, proposal=proposal, failed=failed)
+    path, _ = _motor_viterbi_fixture(monkeypatch, stages=stages)
+    delta, mask = path.clause_credit(0.)
+    assert delta.shape == (1, 9) and mask.shape == (1, 9)
+    reshaped = delta.view(1, 3, 3)
+    # Stages 0 and 1 keep Bellman advantages without motor ans_delta, plus stage-specific failure penalty.
+    torch.testing.assert_close(reshaped[0, :, 0], torch.tensor([1.5, 0.0, 0.0]))
+    torch.testing.assert_close(reshaped[0, :, 1], torch.tensor([0.0, 0.0, 0.0]))
+    # Stage 2 (motor) receives ans_delta (-7.0, +0.5, 0.0) plus only stage-2 failure penalty (+1.5 at round 2).
+    torch.testing.assert_close(reshaped[0, :, 2], torch.tensor([-7.0, 0.5, 1.5]))
+
