@@ -24,6 +24,10 @@
     <expectationBeta>0.1</expectationBeta>
     <pipelinedRounds>false</pipelinedRounds>
     <laggedRounds>false</laggedRounds>
+    <!-- Opt-in Bellman/Viterbi scalar credit backup and Sigma/Pi
+         activation predictors (47ada0ee2d). -->
+    <viterbiCredit>false</viterbiCredit>
+    <sigmaPiPredictors>false</sigmaPiPredictors>
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>
     <!-- Keep proprioception's record of the last round for Attention to
