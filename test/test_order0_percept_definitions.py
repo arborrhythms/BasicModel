@@ -12,6 +12,7 @@ from order_fixtures import order_zero_reads
 from symbol_fixtures import weigh
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 @pytest.mark.parametrize('conceptual_pi', [False, True])
 def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
     from basic_fixtures import with_own_codes
