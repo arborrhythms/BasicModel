@@ -24316,7 +24316,7 @@ class BasicModel(BaseModel):
                 if source is None:
                     return torch.zeros_like(current_stm[field][:, 0])
                 return _gather_word(source, index).reshape(B, -1)
-            where = band('symbol_where', STMChunks.WHERE)
+            where = band('symbol_where', STMChunks.WHERE) if peak.where is None else peak.where
             when = band('symbol_when', STMChunks.WHEN)
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,

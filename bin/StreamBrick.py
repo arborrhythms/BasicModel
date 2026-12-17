@@ -461,12 +461,24 @@ def unpad_stream_narrow(window: StreamBankWindow, bank, owner,
                         look_field, extent: torch.Tensor, words: torch.Tensor,
                         looked: torch.Tensor, perceived, look_state, focus):
     """Restore full-brick tensor shapes from a windowed ``narrow_field`` call."""
-    full_field = unpad_conceptual_field(look_field, bank, owner, w_idx, w_valid, window.W_full)
+    if bank.native_width is not None:
+        def scatter(x, dim):
+            return _scatter_dim(x, o_idx, o_valid, window.O_full, dim=dim)
+        full_field = replace(look_field, evidence=scatter(look_field.evidence, 2),
+                             where=bank.span, when=scatter(look_field.when, 1),
+                             wires=scatter(look_field.wires, 1))
+        full_perceived = replace(perceived, values=scatter(perceived.values, 2),
+                                 events=scatter(perceived.events, 2), reading=bank.token,
+                                 spans=bank.span, where=bank.span, when=full_field.when,
+                                 when_band=scatter(perceived.when_band, 1),
+                                 index=torch.arange(window.O_full, device=o_idx.device)[None].expand_as(bank.token))
+    else:
+        full_field = unpad_conceptual_field(look_field, bank, owner, w_idx, w_valid, window.W_full)
+        full_perceived = unpad_percept_field(
+            perceived, bank, w_idx, w_valid, o_idx, o_valid, window.W_full, window.O_full)
     full_extent = _scatter_dim(extent, w_idx, w_valid, window.W_full, dim=1, fill_value=False)
     full_words = _scatter_dim(words, w_idx, w_valid, window.W_full, dim=1, fill_value=-torch.inf)
     full_looked = _scatter_dim(looked, o_idx, o_valid, window.O_full, dim=1, fill_value=0.)
-    full_perceived = unpad_percept_field(
-        perceived, bank, w_idx, w_valid, o_idx, o_valid, window.W_full, window.O_full)
     full_look_state = look_state
     if focus is not None and isinstance(look_state, tuple) and len(look_state) == 2:
         stamps, expected_rows = look_state

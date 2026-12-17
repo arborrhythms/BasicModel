@@ -55,31 +55,9 @@ class Peak(NamedTuple):
     identity: torch.Tensor
     place: torch.Tensor
     evidence: torch.Tensor
-
-
-def strongest_concept(evidence, rows, ids, live, capacity):
-    """One actual concept/reading pair per stream, across all orders.
-
-    Rank by total For + Against activity. Keep both lanes of the same
-    witness and prefer the earlier location on an exact tie.
-    """
-    seats, batch, width, _ = evidence.shape
-    if not seats or not width:
-        none = live.new_full((batch,), -1, dtype=torch.long)
-        return Peak(none, none, none, evidence.new_zeros(batch, 2))
-    rows = rows[:, None].expand(-1, batch) if rows.ndim == 1 else rows
-    ids = ids[:, None].expand(-1, batch) if ids.ndim == 1 else ids
-    valid = (rows >= 0) & (rows < capacity)
-    score = evidence.detach().clamp_min(0).sum(-1)
-    strength, seat = score.masked_fill(~valid[..., None], 0.).max(0)
-    power, place = strength.masked_fill(~live, 0.).max(1)
-    stream = torch.arange(batch, device=place.device)
-    at = seat[stream, place]
-    ok = power > 0
-    return Peak(torch.where(ok, rows[at, stream], -1),
-                torch.where(ok, ids[at, stream], -1),
-                torch.where(ok, place, -1),
-                torch.where(ok[:, None], evidence[at, stream, place], 0.))
+    occurrence: torch.Tensor | None = None
+    where: torch.Tensor | None = None
+    span: torch.Tensor | None = None
 
 
 def attend(current, emphasis, selected, *, owner=None, combine="add"):
@@ -123,22 +101,8 @@ class Ascent(NamedTuple):
     percepts: object = None
     composition: object = None
 
-    def perceive(self):
-        return self._replace(percepts=self.owner.basic_percepts.read_bank(self.bank, self.activity))
-
-    def cognize(self, owner):
-        from SentenceAttends import bound_content
-        reading = gate(self.percepts, self.expectation, self.beta)
-        return self._replace(composition=bound_content(
-            owner, reading, self.previous, self.caps, proprio=self.proprio, attachment=self.attachment))
-
-    def symbols(self):
-        from Understanding import ConceptualField
-        knowing, binding, zero, acts, selected = self.composition
-        wires = self.owner._reading_wires(self.bank, None)
-        field = ConceptualField.from_composition(binding[2], knowing, self.percepts.where,
-                                                 self.percepts.when, wires)
-        return field, self.percepts, binding, zero, acts, selected
+    location: torch.Tensor | None = None
+    wires: torch.Tensor | None = None
 
 
 class Descent(NamedTuple):
@@ -189,23 +153,13 @@ def intent(tick):
     if canvas is not None and s.has_act:
         motor, brush, articulation = reader._act(before, acting, canvas, pool_tail=tail,
                                                  encoded=encoded, cur_live=live, propose=True)
+        from Articulation import Temporal
+        if isinstance(articulation, Temporal) and previous_stm is not None:
+            articulation, place = articulation.from_tree(previous_stm, brush[0])
+            brush = place, brush[1]
         source = (source + motor * acting[None, :, None, None]).clamp(0., 1.)
     source = torch.where(active[None, :, None, None], source, 0.)
     return tick._replace(source=source, seed=seed, brush=brush, articulation=articulation)
-
-
-def descend(owner, tick):
-    """CS inverts all conceptual orders once for the shared intent."""
-    import Salience
-    reader, before, source = tick.reader, tick.before, tick.source
-    prior = before.observed
-    session = getattr(reader.model, '_inverse_session', None)
-    local = session is not None and reader.model.training and torch.is_grad_enabled()
-    learning = session.receipts if local else None
-    down, = Salience.imagine(owner, (source,),
-                             previous=(None if prior is None else prior.transpose(0, 1),),
-                             replay=True, learning=learning)
-    return tick._replace(down=down, learning=learning)
 
 
 def bottom_rows(bank, articulation, capacity):
@@ -395,13 +349,14 @@ def enqueue(reader, ascent, peak, pushing, grammar, publish):
     """Use the same reading for the concept, sensory support and state."""
     from SentenceAttends import reading_scope, strongest
     s = reader._walk_state
-    place = peak.place.clamp_min(0)
-    values = ascent[5].values
+    place = (peak.place if peak.occurrence is None else peak.occurrence).clamp_min(0)
+    values = ascent[5].values if peak.occurrence is None else ascent[5].events
     sensory = values[:, s.stream, place]
     ids, activity = strongest(s.bank.row_ids, sensory)
     stamp = None
     if ascent[7] is not None:
         stamps, _ = ascent[7]
-        scoped = reading_scope(s.bank, values.size(2))[s.stream, place]
+        scoped = (reading_scope(s.bank, values.size(2))[s.stream, place] if peak.occurrence is None
+                  else torch.arange(stamps.size(1), device=place.device) == place[:, None])
         stamp = torch.nn.functional.pad(torch.where(scoped[..., None], stamps, 0.), (0, 0, 1, 0)).amax(1)
     return publish(peak, pushing, ids, activity, stamp, grammar)

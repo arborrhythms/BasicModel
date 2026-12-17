@@ -7605,3 +7605,48 @@ separate unmuted check outside the chart, the written number words
 (single letters). This student had no extra counting reinforcement.
 A delayed presentation allows admission of the whole form before the
 question. First-sight production of unadmitted forms remains open.
+
+### Located concept selection and first-sight echo
+
+With `singlePump=true`, PS keeps the native text occurrences separate during
+ascent. Each Pi witness gets the joint content and location gate before CS
+ranks concept–occurrence pairs. CS uses joint sensory support to break equal
+activation scores. An STM write takes a single winner with its own address.
+Consuming that interval leaves disjoint repeats available, including the
+second “e” in “three”. The grammar still records the containing reading.
+Current speech takes its address from the accepted STM leaf. Delayed recall
+retains its own motor address.
+
+The regular curriculum exposes “three” in boundary practice and “there” in
+a recall question. To isolate first sight, run a separate student on
+ArborStudio with MPS bf16, eager execution, no autoload and the same MPS
+watermarks as the age gate.
+
+```sh
+PYTHONPATH=bin BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none \
+  BASIC_AUTOLOAD=0 PYTORCH_ENABLE_MPS_FALLBACK=1 \
+  PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
+  .venv/bin/python test/probe_first_sight_echo.py
+```
+
+The [probe](../test/probe_first_sight_echo.py) teaches immediate echo using
+only the 16 names in the training split. It checks the persistent and
+ephemeral percept inventories before presenting both strings together.
+The two ordinary scoring runs each returned 16/16 familiar names and both
+unfamiliar words exactly. The probe also checks that the individual
+accepted intervals cover each input once.
+
+With “Ash” supplied as the unrelated answer on both lanes, the final
+ArborStudio run again scored 16/16 familiar and 2/2 unfamiliar. Each
+lane accepted offsets 1, 0, 2, 3, 4 separately. The two strings have the
+same letter counts. Correct output despite out-of-order selection tests
+both occurrence identity and placement. This covers five single-character
+percepts per lane. It does not establish learned syllable segmentation.
+
+**Age control.** An intermediate fresh gate stopped at 0.70. Its trace
+showed equal current and delayed drives taking the current route until
+the round limit, leaving gaps at the beginning of the canvas. The menu
+and actuator now resolve the same unsaturated drives, retaining the
+established source on ties. The same saved student then recovered from
+4/8 to 8/8 on form recognition without further training. The full
+`make submit` gate requires a separate fresh reload at 1.00.

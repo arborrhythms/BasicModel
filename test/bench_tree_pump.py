@@ -143,10 +143,10 @@ def main():
                     (SharedEncoding, ('stm', 'given')),
                     (AttentionNetwork, ('units', 'scores', '_pending', 'percepts', 'predict_value')),
                     (ComposeRounds, ('choose',)),
-                    (GraphPump, ('strongest_concept', 'enqueue', 'descend', 'register', 'output')),
+                    (GraphPump, ('enqueue', 'register', 'output')),
                     (Salience, ('imagine', 'visualize')),
                     (BasicPercepts, ('read_bank',)),
-                    (ConceptualSpace, ('_field_codes', '_active_order_zero_rows',
+                    (ConceptualSpace, ('descend', '_field_codes', '_active_order_zero_rows',
                                        '_bind_attended_concepts',
                                        '_read_percept_rows', '_compose_at_rows',
                                        '_concept_rung_presence', '_field_pi_columns')),
@@ -155,6 +155,8 @@ def main():
                 ):
                     for name in names:
                         patch.setattr(cls, name, timed(getattr(cls, name), rounds_only=True))
+                patch.setattr(ConceptualSpace, 'strongest_concept',
+                              staticmethod(timed(ConceptualSpace.strongest_concept, rounds_only=True)))
                 for name in ('field', 'order_fields'):
                     patch.setattr(FieldPi, name, staticmethod(timed(getattr(FieldPi, name), rounds_only=True)))
             orig = BasicModel.runBatch

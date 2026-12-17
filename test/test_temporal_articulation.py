@@ -8,11 +8,10 @@ def test_projection_learns_source_and_transfers_without_a_target_at_read_time():
     weights = torch.nn.Parameter(torch.zeros(8, 2))
     current = torch.eye(4)[:2]
     previous = torch.eye(4)[2:]
-    spans = torch.ones(4, dtype=torch.long)
     rows = torch.arange(4)
     live = torch.ones(2, 2, dtype=torch.bool)
     def read():
-        return Temporal.project(weights, current, previous, spans, rows, live)
+        return Temporal.project(weights, current, previous, rows, live)
     before = read()
     broad = torch.rand(4, 2)
     torch.testing.assert_close(before.activity(broad), broad, rtol=0, atol=0)
@@ -30,7 +29,7 @@ def test_projection_learns_source_and_transfers_without_a_target_at_read_time():
 def test_explicit_silence_supplies_credit_but_an_unknown_target_does_not():
     weights = torch.nn.Parameter(torch.zeros(8, 2))
     current = torch.eye(2)
-    path = Temporal.project(weights, current, torch.zeros_like(current), torch.ones(2),
+    path = Temporal.project(weights, current, torch.zeros_like(current),
                             torch.arange(2), torch.ones(2, 1, dtype=torch.bool))
     loss = path.credit(torch.zeros(2, 2, dtype=torch.bool), torch.tensor([False, True]))
     assert loss[0] == 0 and loss[1] > 0
@@ -60,3 +59,30 @@ def test_motor_and_lexical_candidates_share_addresses_without_cross_lane_writes(
     assert result[3].tolist() == [1, 0]
     assert result[0][0, 0, 0] == 7
     assert not result[1][1].any()
+
+
+def test_temporal_motor_uses_one_accepted_leaf_and_preserves_delayed_address():
+    from Memory import STMChunks as C
+
+    tree = C.empty(3, 1, 4, percepts=2)
+    origin = torch.ones_like(tree[C.WHERE][:, 0])
+    where = torch.zeros_like(origin)
+    accepted = torch.tensor([True, True, False])
+    tree, at = C.deposit(tree, torch.ones(3, 4), accepted, where=origin)
+    tree, _ = C.hold(tree, torch.tensor([[4, 2], [5, 3], [6, 7]]),
+                     torch.ones(3, 2), accepted, at)
+    path = Temporal(torch.tensor([[[10], [11]], [[12], [13]], [[14], [15]]]),
+                    torch.tensor([[3., 1.], [1., 3.], [3., 1.]]),
+                    torch.tensor([[True, True], [True, True], [True, False]]))
+    spoken, place = path.from_tree(tree, where)
+    assert spoken.live.tolist() == [[True, False], [False, True], [False, False]]
+    assert spoken.percepts[spoken.live].flatten().tolist() == [4, 13]
+    assert torch.equal(place[0], origin[0])
+    assert torch.equal(place[1:], where[1:])
+
+
+def test_source_arbitration_retains_equal_delayed_evidence_before_saturation():
+    sources = Temporal(torch.tensor([[[1], [2]]]).expand(3, -1, -1),
+                       torch.tensor([[12., 12.], [13., 12.], [12., 12.]]),
+                       torch.tensor([[True, True], [True, True], [True, False]]))
+    assert sources.current_drive().tolist() == [False, True, True]
