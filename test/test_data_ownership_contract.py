@@ -610,7 +610,10 @@ def test_tree_eval_kernels_cache_and_eager_live_caps():
         active = torch.ones((1, 2), dtype=torch.bool)
         rows_t = torch.tensor([0], dtype=torch.long)
         blocks = cs._order_caps()[: max(2, int(cs._symbolic_order)) + 1]
-        explicit_caps = tuple(max(min(blocks[0], int(cs.outputShape[0])), 2) if i == 0 else min(b, 4) for i, b in enumerate(blocks))
+        # Every order also seats its full receptive fields (2f53a19268), which
+        # no supplied capacity may leave out.
+        held = cs._look_field_caps(())
+        explicit_caps = tuple(max(held[i], 2 if i == 0 else min(b, 4)) for i, b in enumerate(blocks))
         caps, rows, ids = cs._bind_attended_concepts(active, rows_t, live_caps=explicit_caps)
         assert caps == explicit_caps
         assert rows.shape == (sum(explicit_caps), 2)

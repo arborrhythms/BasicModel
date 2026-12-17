@@ -134,7 +134,8 @@ def test_a3_an_atoms_row():
     """Its part is its level and its whole the set of values allowed to it,
     the level's seat as a lower cut and as an upper cut, read for by what falls
     to the level and by nothing above it (item 1.4: nothing is read against); its centroid is its level; a
-    value is available at first sight without creating a concept."""
+    value is available at first sight without creating a concept, and its
+    row is published at the close, not by the reading (8945332045)."""
     from test_item16_values import _xor, _bank
     model = _xor()
     owner = model._concept_owner()
@@ -148,6 +149,9 @@ def test_a3_an_atoms_row():
         rows = [r for r in range(len(basic.index)) if basic.is_value(r)]
         seen.append([(r, bool(basic.promoted[r]), owner.concept_of_basic_percept(r)) for r in rows])
     (row, promoted, concept), = seen[-1]
+    assert not promoted and row in basic.sensory_rows()
+    model._flush_partspace_promotions()
+    promoted, concept = bool(basic.promoted[row]), owner.concept_of_basic_percept(row)
     seat = int(basic.level_seats[level])
     below, middle, above = basic.levels[level - 1:level + 2].tolist()
     # Two values within the level's cell, a quarter of the way to each
@@ -162,7 +166,7 @@ def test_a3_an_atoms_row():
                read={f'{float(v):.5f}': tuple(lanes[b, a].tolist()) for b in range(2) for a, v in enumerate(values[b])}))
     assert basic.occurrences[row] == ((seat,), (seat,))
     assert float(basic.felt([row])[0]) == float(basic.levels[level]) == float(basic.felt_of(seat))
-    assert all(s == [(row, True, None)] for s in seen)
+    assert all(s == [(row, False, None)] for s in seen)
     assert promoted and concept is None
     assert lanes[0].tolist() == [[1., 0.], [1., 0.]]
     assert lanes[1].tolist() == [[0., 0.], [0., 0.]]

@@ -148,6 +148,13 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
     # Every concept of order zero reads the row that brought it alone (each
     # begins every weight at random): the places' and the value's.
     centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
+    # The seated candidates of order zero (2f53a19268) read the field at
+    # their random start and are not the concepts written here: silenced.
+    with torch.no_grad():
+        for name in ('candidate_weight', 'candidate_against'):
+            held = getattr(owner.order_zero, name, None)
+            if held is not None:
+                held.zero_()
     store = owner._concept_allocator.layer(0)
     only_stated(store, row)
     for member in members:

@@ -203,6 +203,9 @@ def test_looks_narrow_without_recomputation_preserves_forward_and_gradients(tmp_
                 return scores + mask
             mp.setattr(model.attention_network, "scores", biased_menu)
             model._concept_owner()._checkpoint_occurrence_credit = False
+            # The narrow read is checkpointed at every batch size by default
+            # since 406882b261; the run without recomputation turns it off.
+            mp.setenv('BASICMODEL_CHECKPOINT_NARROW', '0')
             ckpt_calls = [0]
             orig_ckpt = cp.checkpoint
             def spy_ckpt(fn, *args, **kwargs):

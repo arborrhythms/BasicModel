@@ -72,6 +72,13 @@ def _read_core(keys, logits, source, values, occupied, ids, orders,
     return logits.detach().sigmoid(), actual, known
 
 
+def _state_orders(state):
+    """The order of each entry: a tree's is derived from its seats and
+    operators, and a stack view (:meth:`STMChunks.stack_view`) holds it."""
+    from Memory import STMChunks
+    return state[2] if len(state) <= STMChunks.REFS else STMChunks.orders(state)
+
+
 class SymbolField:
     """A trial-local activation view; the native identity buffer is immutable.
 
@@ -116,7 +123,7 @@ class SymbolField:
         if self.owner is None or not self.owner.expectation_enabled or not len(self.owner._bank_keys):
             self.pending = None
             return
-        values = state[0]
+        values, orders = state[0], _state_orders(state)
         if self.opening == 'nothing':
             keys = self.owner._bank_keys.detach().to(values)[None].expand(len(values), -1, -1)
             source = values.new_zeros(*keys.shape[:2], 2)
@@ -124,7 +131,7 @@ class SymbolField:
             context = values.new_zeros(len(values), self.owner._bank_order_count, 2 * values.shape[-1])
             self.pending = keys, logits, context, source
             self.before = (values.detach().clone(), values.ne(0).any(-1),
-                           state[4].detach().clone(), state[2].detach().clone())
+                           state[4].detach().clone(), orders.detach().clone())
             return
         lanes = self.source_lanes
         if lanes is None:
@@ -140,16 +147,16 @@ class SymbolField:
                     torch._dynamo.maybe_mark_dynamic(_t, 0)
         fn = regions['symbol_field_anticipate'] if regions else _anticipate_core
         keys, logits, context, source, occupied = fn(
-            self.owner, lanes, values, state[2], state[4], bk, ba, bo)
+            self.owner, lanes, values, orders, state[4], bk, ba, bo)
         self.pending = keys, logits, context, source
         self.before = (values.detach().clone(), occupied.detach().clone(),
-                       state[4].detach().clone(), state[2].detach().clone())
+                       state[4].detach().clone(), orders.detach().clone())
 
     def arrive(self, state, rows, *, lanes=None):
         if self.pending is None:
             return state
         keys, logits, _, _ = self.pending
-        values, _, orders, _, identities = state[:5]
+        values, orders, identities = state[0], _state_orders(state), state[4]
         regions = None if torch.compiler.is_compiling() else self._regions
         ba = self.owner._bank_addresses.detach()
         bo = self.owner._bank_orders.detach()
@@ -266,11 +273,10 @@ def replay_transitions(owner, store, batch_size):
     A sampled link also reads its source occurrence's preceding linked
     field, when one survives. Physical slot order has no temporal meaning.
     """
-    from Memory import OCCURRENCE, SYMBOL
+    from Memory import SYMBOL
     if store is None or owner is None or not owner.expectation_enabled or not len(owner._bank_keys):
         return None
-    transitions = store.parts.transition_rows()
-    links = sorted(transitions)
+    links = sorted(store.parts.transition_rows())
     if not links or batch_size < 1:
         return None
     if len(links) > batch_size:
@@ -280,9 +286,8 @@ def replay_transitions(owner, store, batch_size):
     for left, right in store.parts.reference_pairs(links).values():
         before, after = store.index_of_row(left[1]), store.index_of_row(right[1])
         if before is not None and after is not None:
-            incoming = transitions.intersection(store.parts.rows_referencing(OCCURRENCE, left[1]))
-            prior = [row for origin, destination in store.parts.reference_pairs(sorted(incoming)).values()
-                     if destination == left and (row := store.index_of_row(origin[1])) is not None]
+            prior = [row for origin, _ in store.parts.reference_pairs(store.parts.transitions_into(left)).values()
+                     if (row := store.index_of_row(origin[1])) is not None]
             # Several histories can lead to the same occurrence. Sample one per
             # replay, retaining the original sampling weight of the outgoing link.
             if len(prior) > 1:

@@ -132,9 +132,10 @@ def native_provenance(sink):
     original = ModelAttention.native_word_poles
     def observed(model, spans, forms, known):
         owner = model._concept_owner()
-        read = owner.cs_read_memberships
+        # The one lookup of a sentence is read here; cs_read_memberships looks up again.
+        read = owner.cs_read_bank
         originals = {name: (name in vars(owner), vars(owner).get(name))
-                     for name in ('cs_read_memberships',)}
+                     for name in ('cs_read_bank',)}
         captured = []
         def reading(*args, **kwargs):
             result = read(*args, **kwargs)
@@ -185,7 +186,7 @@ def native_provenance(sink):
                     entries.append(dict(form=form,position=p,span=spans[b,p].tolist(),concepts=concepts))
             captured.extend(entries)
             return result
-        owner.cs_read_memberships=reading
+        owner.cs_read_bank=reading
         try:
             result=original(model,spans,forms,known)
             sink(dict(words=captured,poles=result.detach().tolist(),forms=forms))

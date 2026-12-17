@@ -79,9 +79,10 @@ def test_fixed_atoms_survive_optimizer_and_composition_uses_the_native_cube():
     other = identity_bank()
     assert not hasattr(bank, 'projection') and not hasattr(other, 'projection')
     # The bank learns no projection. Its only parameters are those of its
-    # basic percepts' two Pi layers, SparsePositivePi since e10ce762c3.
-    assert {name for name, _ in bank.named_parameters()} == {
-        f'basic.{pi}.{weight}' for pi in ('pi', 'value_pi') for weight in ('raw_values', 'candidate_weight', 'candidate_gain')}
+    # basic percepts' two Pi layers, SparsePositivePi since e10ce762c3. They
+    # hold observed conjunctions and no dense candidates.
+    assert bank.basic.pi.n_candidates == bank.basic.value_pi.n_candidates == 0
+    assert {name for name, _ in bank.named_parameters()} == {f'basic.{pi}.raw_values' for pi in ('pi', 'value_pi')}
     assert bool(((before >= 0) & (before <= 1)).all())
     assert before[:64].norm() > 0 and before[64:].count_nonzero() == 0
     assert bank.spelling(ids) == b'hello'

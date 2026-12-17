@@ -12,6 +12,8 @@ def test_numeric_rows_reach_candidates_without_creating_any_concepts():
         for _ in range(6):
             model.numeric_percepts.read(sample)
             assert set(owner._concept_allocator.concepts) == before
+        # A row read is published at the close of the sentence.
+        model._flush_partspace_promotions()
         basic = owner.basic_percepts
         assert len(basic.place_rows) == 2
         assert sum(basic.is_value(row) for row in basic.promoted_rows) == 2

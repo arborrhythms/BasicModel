@@ -61,9 +61,17 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
                 band = max(0, start - WHERE_WIRES)
                 expected[:, band:start+4] = local['symbolic_event'][:, 0, band:start+4]
             live = gate.reshape(-1)
-            torch.testing.assert_close(idea[live], expected[live], rtol=0, atol=0)
-            torch.testing.assert_close(row.reshape(-1)[live], own_rows[live], rtol=0, atol=0)
-            torch.testing.assert_close(order.reshape(-1)[live], own_orders[live], rtol=0, atol=0)
+            # A unit with no word row (the delimiter) is deposited as the
+            # attended order-zero concept (4dc9af0b6a); a word as itself.
+            word = live & (own_rows >= 0)
+            torch.testing.assert_close(idea[word], expected[word], rtol=0, atol=0)
+            torch.testing.assert_close(row.reshape(-1)[word], own_rows[word], rtol=0, atol=0)
+            torch.testing.assert_close(order.reshape(-1)[word], own_orders[word], rtol=0, atol=0)
+            other = live & (own_rows < 0)
+            if bool(other.any()):
+                attended_row = local['attended_concept'][0].reshape(-1).to(row)
+                torch.testing.assert_close(row.reshape(-1)[other], attended_row[other], rtol=0, atol=0)
+                assert not bool(order.reshape(-1)[other].any())
             seen.extend(zip(index[live].tolist(), own_rows[live].tolist()))
         return push(state, idea, gate, order, grammar_order, row, activation)
     monkeypatch.setattr(ShortTermMemory, 'functional_push_step_masked', staticmethod(observed))

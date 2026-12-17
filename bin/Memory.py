@@ -3045,6 +3045,11 @@ class Memory(MemoryStore, nn.Module):
             """The handles of the transitions recorded by ``add_transition``."""
             return frozenset(self.transition.nonzero().flatten().tolist())
 
+        def transitions_into(self, reference):
+            """The transitions ending at ``reference``, in row order.
+            :meth:`rows_referencing` leaves every transition out."""
+            return tuple((self._end(1, self.reference(reference)) & self.transition).nonzero().flatten().tolist())
+
         def leaves(self, head):
             """Follow a typed head left to right, preserving repeated occurrences."""
             pending = [] if head is None else [head]

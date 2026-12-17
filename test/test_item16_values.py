@@ -380,14 +380,18 @@ def test_v9_a_region_preserves_its_native_row_on_recurrence():
         values = [r for r in range(len(basic.index)) if basic.is_value(r)]
         seen.append(dict(time=time + 1, value=round(value, 4), value_rows=values,
                          promoted=[bool(basic.promoted[r]) for r in values],
+                         read=[r in basic.sensory_rows() for r in values],
                          concept=[owner.concept_of_basic_percept(r) for r in values]))
     row, = seen[-1]['value_rows']
     seat = int(basic.level_seats[level])
     cuts = ((seat,), (seat,))
     print(dict(observations=n, seen=seen, key=basic._keys[row], seats_of_the_level=cuts,
                centroid=float(basic.felt([row])[0]), mean=sum(float(torch.tensor(v)) for v in met) / n))
-    assert all(s['value_rows'] == [row] and s['promoted'] == [True] and s['concept'] == [None]
-               for s in seen)
+    # Read from the first sight; the row is published at the close (8945332045).
+    assert all(s['value_rows'] == [row] and s['read'] == [True] and s['promoted'] == [False]
+               and s['concept'] == [None] for s in seen)
+    model._flush_partspace_promotions()
+    assert bool(basic.promoted[row]) and owner.concept_of_basic_percept(row) is None
     torch.testing.assert_close(basic.felt([row])[0], torch.tensor(met).mean().to(basic.levels))
     # Its key is the level's part and whole, and no value's own.
     assert basic._keys[row] == cuts

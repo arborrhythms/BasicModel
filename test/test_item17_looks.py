@@ -322,9 +322,16 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         concepts = model._attention_word_concepts[:, :width]
         words = start_request(model)
         content = words[:model.inputSpace.look_network.rows]
-        assert bool((content[..., 0] > 0).all()) and bool((content[..., 0] < 1).all())
-        assert float(content[..., 0].max() - content[..., 0].min()) == 0.
-        assert torch.equal(content[..., 0], content[..., 1])
+        # A request is formed over the admitted concepts' rows
+        # (``ConceptGeometry.prepare_geometry``): the one start on each, and
+        # nothing on an unassigned row.
+        geometry = model.inputSpace.look_network._geometry
+        seated = torch.zeros(len(content), dtype=torch.bool)
+        seated[geometry.rows[geometry.live]] = True
+        assert bool(seated[concepts[0, columns]].all())
+        assert bool((content[seated] > 0).all()) and bool((content[seated] < 1).all())
+        assert float(content[seated][..., 0].max() - content[seated][..., 0].min()) == 0.
+        assert torch.equal(content[..., 0], content[..., 1]) and not content[~seated].any()
         assert not words[model.inputSpace.look_network.rows:].any()
         found = {}
         for name, request in (('words', words), ('alpha', SentenceAttends.word_request(model, concepts, torch.tensor([0])))):

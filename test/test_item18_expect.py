@@ -74,8 +74,11 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         from PrependedSymbols import word_view
         examples = ('alpha gamma', 'beta delta')
         hidden_rows = []
-        # Observe each example before measuring its held-out word.
-        from nomination_fixtures import readings_before_nomination
+        # Observation creates no words (b6ee83f84e): the examples' forms are
+        # declared, then each example is observed before its held-out word
+        # is measured.
+        from nomination_fixtures import nominated_sentences, readings_before_nomination
+        nominated_sentences(model, list(examples))
         for text in examples:
             readings_before_nomination(model, lambda: read(model, text))
             read(model, text)

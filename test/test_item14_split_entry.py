@@ -387,7 +387,10 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
     from test_item18_expect import lesson, read
     from reading_fixtures import push_action, pushing, use_eager_reading
     use_eager_reading(monkeypatch)
-    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue lift'), taught_cut())
+    # The reverse offered is one the typed order contract admits at a root
+    # of order zero (OrderContract.reverse_menu, eaeed6868d): a lowering,
+    # whose forward image holds order zero; a lift's does not.
+    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue lower_unary'), taught_cut())
     try:
         language = model.languageSpace
         layer = model._stm_reducer()
@@ -419,7 +422,7 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
         model.round_reverse_rules = True
         nominate(model, ('alpha', 'gamma', 'beta', 'delta'))
         unary_names = [rule.method_name for rule in language._generate_unary_rules]
-        unary_rev = len(language._generate_binary_ops) + (unary_names.index('lift') if 'lift' in unary_names else 0)
+        unary_rev = len(language._generate_binary_ops) + unary_names.index('lower_unary')
         choose_look = layer.choose_look
         triggered = [False]
 

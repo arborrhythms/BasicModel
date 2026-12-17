@@ -507,10 +507,15 @@ def test_scalar_views_do_not_rewrite_a_words_existing_member_collection(tmp_path
     token = owner.mtm.open(origin, kind=None, when=0, value=torch.ones(store.nDim), reading=word)
     owner.mtm.record_link(token, origin, 0, kind='reference', order=1)
     before = owner.mtm.entries[token]
+    # An observation updates a definition and creates none (b6ee83f84e).
+    from sensory_fixtures import declare_collection
+    from ScalarPercepts import perceive
+    declared = declare_collection(owner, word, perceive(owner, 2.))
     try:
         for i in range(6):
             row = store.append_idea(code(owner, 2.), trust=1.)
             identity = observe(owner, word, 2., store.occurrence_of(row), stream=0)
+        assert identity == declared
         assert owner.mtm.entries[token].refinement['member_order'] == 1
         assert owner.mtm.entries[token].occurrences == before.occurrences
         torch.testing.assert_close(owner.similarity_codebook.W[owner._concept_row_of(identity)],

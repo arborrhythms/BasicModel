@@ -457,8 +457,12 @@ def test_shared_neighbor_is_recovered_in_the_graph_without_a_taxonomy_reader():
     assert bindings(resolved)['_thought_witnesses'] == (a, b)
     with pytest.raises(ValueError,match='open'):
         registry.form('part',a,open_roles=('argin2',))
+    # The shared neighbour is found in the graph above. part reads a stated
+    # edge and a taxonomy path only to bound that read (c4d0098c3b), each
+    # granted by name.
     descriptor=THOUGHT_EXECUTORS['part']
-    assert not any(name in ('ltm','taxonomy') for name,_ in descriptor.method_grants)
+    grants=dict(descriptor.method_grants)
+    assert grants['ltm']==('relation_evidence',) and grants['taxonomy']==('evidence',)
 
 
 @pytest.mark.parametrize('mode', ['bind', 'pronoun'])

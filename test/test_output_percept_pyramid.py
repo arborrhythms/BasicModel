@@ -95,7 +95,9 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
                 # A selected reference can own a fixed spelling. Measure which
                 # continuous paths the returned answer actually trains.
                 sigma = model._concept_owner().install_order_zero()
-                (update,) = torch.autograd.grad(costs[0], sigma.value, retain_graph=True, allow_unused=True)
+                # Its four routes hold the weights when two channels are read (7a23c593db).
+                weights = sigma.value if sigma.four_routes is None else sigma.four_routes
+                (update,) = torch.autograd.grad(costs[0], weights, retain_graph=True, allow_unused=True)
                 if update is not None:
                     sigma_gradients.append(float(update.abs().sum()))
                 if output.concepts.requires_grad:

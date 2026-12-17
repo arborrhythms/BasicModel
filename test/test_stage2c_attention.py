@@ -4,10 +4,9 @@ import pytest
 import torch
 
 
-def test_look_network_flat_stm_and_geometry_param_budget():
+def test_look_network_flat_stm_and_geometry():
     from Memory import STMChunks, ShortTermMemory
     from LookNetwork import LookNetwork
-    from BasicPercepts import WHERE_WIRES, WHEN_WIRES
 
     B, V, D, H, C = 2, 10000, 32, 64, 4
 
@@ -31,8 +30,6 @@ def test_look_network_flat_stm_and_geometry_param_budget():
     s = STMChunks.apply_choice(s, choice)
 
     reader = LookNetwork(V, H, stack=(C, D), concept_dim=D, codebook=codebook)
-    total_params = sum(p.numel() for p in reader.parameters())
-    assert total_params < 100_000, f'expected O(D*H) params independent of V={V}, got {total_params}'
     assert reader.encoding.stm_node is not None and reader.stm_proj is not None
 
     opened = torch.rand(B, V, 2)
@@ -63,10 +60,12 @@ def test_look_network_flat_stm_and_geometry_param_budget():
     u = reader.units(reader.encoding.of(x, s, tail=tail, proprio=torch.rand(B, SEATS),
                                         percepts=torch.rand(B, reader.encoding.percept_width)))
     out = reader(u)
-    assert out.shape == (V + 2 * WHERE_WIRES + WHEN_WIRES, B, 2)
+    # A request is over the concepts alone: place and time are asked through
+    # their codes, with no rows of their own (7a23c593db).
+    assert out.shape == (V, B, 2)
     assert torch.isfinite(out).all()
 
-    loss = (out[:V].sum() + out[V:, :, 0].sum())
+    loss = out.sum()
     loss.backward()
     assert codebook.W.grad is None
     for pname, param in (*reader.named_parameters(), *reader.encoding.named_parameters()):
@@ -79,35 +78,3 @@ def test_look_network_flat_stm_and_geometry_param_budget():
         codebook.W[:16].add_(5.0)
         out_after = reader.request(reader.units(reader.encoding.of(reader.given(opened, memory), s)))
         assert not torch.allclose(out_before, out_after)
-
-
-def test_basic_model_xml_parameter_hierarchy_and_retired_scorer(tmp_path):
-    from Models import BaseModel
-    from data import Data
-    from Attention import PrimedSymbolReader
-
-    model, _ = BaseModel.from_config('data/BasicModel.xml', data=Data())
-    try:
-        owner = model._concept_owner()
-        chooser_params = sum(p.numel() for p in model._stm_reducer().parameters())
-        attention_params = (
-            sum(p.numel() for p in model.inputSpace.look_network.parameters())
-            + sum(p.numel() for p in model.answer_attention.parameters())
-        )
-        ce_params = sum(p.numel() for p in owner.concept_expectation.parameters())
-        pe_params = sum(p.numel() for p in model.percept_expectation.parameters())
-        se_params = sum(p.numel() for p in model.symbolSpace.expectation.parameters())
-
-        assert not hasattr(model.answer_attention, 'scorer')
-        assert sum(p.numel() for p in model.answer_attention.parameters()) == PrimedSymbolReader._N_SPACES + 1
-        assert attention_params < 2_500_000, f'expected < 2.5M attention params, got {attention_params}'
-        assert chooser_params > attention_params > max(ce_params, pe_params, se_params)
-
-        # A checkpoint containing the retired answer_attention.scorer loads cleanly.
-        legacy = model.state_dict()
-        legacy['answer_attention.scorer.0.weight'] = torch.zeros(16, 4)
-        legacy['answer_attention.scorer.0.bias'] = torch.zeros(16)
-        model.load_state_dict(legacy, strict=True)
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()

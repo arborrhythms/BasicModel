@@ -360,13 +360,15 @@ def test_c5_charged(model, monkeypatch):
         finally:
             model_.inputSpace._scenes = saved
         term = empty._value(empty._terms['reconstruction_order_zero.image'])
-        grad = (torch.autograd.grad(term, owner.order_zero.value, retain_graph=True, allow_unused=True)[0]
+        sigma = owner.order_zero
+        weights = sigma.value if sigma.four_routes is None else sigma.four_routes
+        grad = (torch.autograd.grad(term, weights, retain_graph=True, allow_unused=True)[0]
                 if term.requires_grad else None)
         reached.append((float(term.detach()), None if grad is None else float(grad.abs().sum())))
 
     observed = Opening(monkeypatch, during=gradient)
     present(model, [row])
-    first = observed.last
+    first, first_felt = observed.last, the_felt(model, row['scene'])
     known(model, [row])
     # Each concept reads its own row: its weight on the row that brought it
     # written at one by hand (the model begins it at random), then the row
@@ -401,7 +403,12 @@ def test_c5_charged(model, monkeypatch):
           f"numerators {numerators}, entries {entries}; a batch with no image has the term "
           f"{term in none['errors']}; the image taken as empty, term and |gradient| at the Sigma "
           f"of order zero, last {reached[-1] if reached else None}")
-    assert float(first['errors'][term]) > 0
+    # An intensity is put back whole at any recognized degree (0388e3957a),
+    # and a first sight is recognized by the anonymous candidates
+    # (b6ee83f84e): the image is given back before any concept holds it.
+    # What is charged is a difference: the same image taken as empty.
+    assert torch.equal(first['back'][0], first_felt) and float(first['errors'][term]) == 0
+    assert reached[0][0] > 0
     assert float(after['errors'][term]) == 0
     assert entries[0] > 0 and entries[1] == 0 and numerators[1] == 0
     assert term not in none['errors']

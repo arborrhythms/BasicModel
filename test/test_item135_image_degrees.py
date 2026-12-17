@@ -44,6 +44,8 @@ def test_recovered_black_pixel_meets_a_bright_thing_at_the_same_place():
     inputs = [black, thing]
     rows = [_mint_row(owner, 0, cid) for cid in (9001, 9002)]
     for row, percept in zip(rows, inputs):
+        # A shape is given back by the concept it brought.
+        assert owner.bring_concept(percept, row)
         sigma = wire_percepts(owner, row, percept)
         write_place(sigma, row, percept, 1.)
     # Black was read at the first pixel. The bright thing spans both.

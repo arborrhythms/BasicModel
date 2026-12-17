@@ -2121,8 +2121,6 @@ class BaseModel(Mereology, nn.Module):
             # model its nn.Module child (which would create an ownership
             # cycle/state-dict aliases).
             object.__setattr__(_cs, "_model", self)
-        # Publish form witnesses through the same conceptual owner at close.
-        object.__setattr__(self.perceptualSpace, '_form_model', self)
         _derived = getattr(self._concept_owner().similarity_codebook, 'mereology', None)
         self._readback_percept_width = None if _derived is None else _derived.percept_width
         self._image_form_width = None if _derived is None else _derived.percept_event_width

@@ -17,10 +17,11 @@ def test_plain_mlp_symbol_field_anticipates_and_compiles_fullgraph():
         torch.manual_seed(19)
         owner = SymbolExpectation(4, 4, 4, hidden_dim=16)
     owner.set_symbol_bank(torch.eye(4), orders=torch.tensor([0, 0, 1, 1]))
-    tree = Tree.empty(2, 4, 4, percepts=1)
+    # Two symbols at each order: an entry's order is read from its seat.
+    tree = Tree.empty(2, 4, 4, percepts=1, order_caps=(2, 2))
     rows = torch.ones(2, dtype=torch.bool)
-    tree, _ = Tree.deposit(tree, torch.eye(4)[[0, 1]], rows, order=0)
-    tree, _ = Tree.deposit(tree, torch.eye(4)[[2, 3]], rows, order=1)
+    for seats in ([0, 1], [2, 3]):
+        tree, _ = Tree.deposit(tree, torch.eye(4)[seats], rows, row=torch.tensor(seats))
     occ = tree[Tree.BUFFER].ne(0).any(-1).float()
     lanes = torch.stack((occ, occ * 0.25), -1)
     field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')

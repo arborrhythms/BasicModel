@@ -186,7 +186,10 @@ def exist(context, arguments):
         else:
             description = ConceptualMeaning.from_description(value, sentence_kind='idea')
         found = context.ltm.existence_evidence(description, max_records=context.max_records, work=context.work)
-        return dict(found, value=value.detach(), result_kind='concept', evidence_kind='existence')
+        # As in part: without a memory to read, the conceptual presence
+        # answers instead of an empty existence reading.
+        if 'unavailable_ltm' not in found.get('incomplete', ()):
+            return dict(found, value=value.detach(), result_kind='concept', evidence_kind='existence')
     extent = context.conceptual_space.extent(value)
     return dict(extent, result_kind='concept', evidence_kind='conceptual-presence', witnesses=())
 

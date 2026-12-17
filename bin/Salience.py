@@ -119,8 +119,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             hasattr(layer, 'full_start') for layer in store.orders):
         return (values, torch.zeros_like(values)) if return_delayed else values
     V, B = values.shape[:2]
-    queries = int(queries)
-    if queries < 1 or B % queries != 0:
+    if isinstance(queries, bool) or not isinstance(queries, int) or queries < 1 or B % queries != 0:
         raise ValueError('queries must divide the stream batch width')
     B_stream = B // queries
     device = values.device
@@ -326,7 +325,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         if learning is not None:
             # Only the opening reconstruction supplies these detached operands.
             # Keep mutations outside torch.cond and the optimizer outside the graph.
-            rest = result[1 + int(return_delayed and has_delayed):]
+            rest = result[2 if return_delayed and has_delayed else 1:]
             if cond_branch:
                 error, inputs, logs, *fields = rest
                 changed = sigma._back_lanes_layout(device)[3]
@@ -629,8 +628,8 @@ def event_band_asked(owner, down, *, intension=None):
     band = down.new_zeros((B, band_w, 2))
     # 1. Order-0 concept forms carry learned [.where | .when] wires.
     if cb is not None and getattr(cb, 'W', None) is not None and down.shape[0]:
-        v0 = min(int(down.shape[0]), int(owner._order_caps()[0]) if hasattr(owner, '_order_caps') else int(down.shape[0]),
-                 int(cb.W.shape[0]))
+        v0 = min(down.shape[0], owner._order_caps()[0] if hasattr(owner, '_order_caps') else down.shape[0],
+                 cb.W.shape[0])
         if v0 > 0:
             # Later looks can publish derived codes before backward.
             # Snapshot only the event band needed by the request gradient.
@@ -646,8 +645,8 @@ def event_band_asked(owner, down, *, intension=None):
     if field_pis and len(field_pis) > 0:
         pi0 = field_pis[0]
         if hasattr(pi0, 'full_start') and pi0.candidate_weight.shape[1] >= pew:
-            lo = int(pi0.full_start)
-            hi = min(lo + int(pi0.n_candidates), int(down.shape[0]))
+            lo = pi0.full_start
+            hi = min(lo + pi0.n_candidates, down.shape[0])
             if hi > lo:
                 w_pi = pi0.candidate_weight[:hi - lo, pw:pew].clamp_min(0.).to(down)
                 d_pi = down[lo:hi].clamp_min(0.)

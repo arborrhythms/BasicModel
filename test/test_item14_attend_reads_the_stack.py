@@ -74,12 +74,13 @@ def test_a_the_round_reads_the_stack_the_last_round_left(tmp_path, monkeypatch):
 
 
 def built_stack(values, orders):
-    """A stack of one stream built by shifts, the first value deepest."""
+    """A stack of one stream built by shifts, the first value deepest. An
+    entry's order is its seat's (eaeed6868d): four seats at each order."""
     width = values.shape[-1]
-    state = STMChunks.empty(1, 8, width)
-    for value, order in zip(values, orders):
+    state = STMChunks.empty(1, 8, width, order_caps=(4, 4))
+    for i, (value, order) in enumerate(zip(values, orders)):
         state, _ = STMChunks.deposit(state, value[None], torch.ones(1, dtype=torch.bool),
-                                     order=order, grammar_order=order, activation=1.)
+                                     row=torch.tensor([4 * order + i]), activation=1.)
     return state
 
 

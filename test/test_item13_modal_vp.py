@@ -26,9 +26,10 @@ def test_activation_predictor_reads_stm_and_field_context():
     bits = torch.stack(((s_flat & 1) != 0, (s_flat & 2) != 0), -1).float()
     targets = (c_flat == s_flat)
 
-    tree = Tree.empty(len(rows), 4, 8, percepts=1)
-    tree, _ = Tree.deposit(tree, bank[c_flat], active, order=0)
-    tree, operand = Tree.deposit(tree, bank[6].expand(len(rows), -1), active, order=0)
+    # Every symbol is seated at order zero.
+    tree = Tree.empty(len(rows), 4, 8, percepts=1, order_caps=(8,))
+    tree, _ = Tree.deposit(tree, bank[c_flat], active, row=c_flat)
+    tree, operand = Tree.deposit(tree, bank[6].expand(len(rows), -1), active, row=torch.full_like(c_flat, 6))
     lanes = torch.zeros_like(tree[Tree.TRUTH])
     lanes[rows, operand] = bits
     field.source_lanes = lanes

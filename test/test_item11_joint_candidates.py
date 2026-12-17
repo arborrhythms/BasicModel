@@ -50,7 +50,7 @@ def test_each_full_row_is_a_concept_and_has_a_principal_at_its_own_order():
 
 def test_paired_lesson_updates_shared_placement_and_survives_reload(tmp_path, monkeypatch):
     from SyntheticMath import examples
-    from pretrain_to_age import teach
+    from Teacher import Teacher
     import IntuitionField
     model = student()
     try:
@@ -91,7 +91,9 @@ def test_paired_lesson_updates_shared_placement_and_survives_reload(tmp_path, mo
         cases = examples('number names', 'train', secrets.randbits(63), 11, model.inputSpace.scene_shape)
         paired = [case for case in cases if case.task == 'paired word and feeling']
         assert len(paired) == 11
-        teach(model, paired, model.getOptimizer())
+        # A word read beside its value. ``pretrain_to_age.teach`` declares
+        # these names as definitions instead and reads no sentence (71f42c4683).
+        Teacher.teach_stage(model, paired, model.getOptimizer())
         assert len(seen) == len(set(seen)) == 11
         assert names == store._tensor_row_keys
         for group in seats:
