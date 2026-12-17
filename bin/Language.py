@@ -6485,8 +6485,12 @@ class MLPTransformChooser(nn.Module):
     WHAT_CONTEXT_DIM = 41
 
     def __init__(self, *, d_model, n_copy, n_op, embed_dim=8, pos_dim=8,
-                 hidden=None, depth=1, ordered_binary=False, binding_choices=False, n_late=0):
+                 hidden=None, depth=1, ordered_binary=False, binding_choices=False, n_late=0,
+                 sigma_pi=None):
         super().__init__()
+        self.use_sigma_pi = bool(
+            TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+            if sigma_pi is None else sigma_pi)
         self.d_model = int(d_model)
         self.n_copy = int(n_copy)
         self.n_op = int(n_op)
@@ -6507,6 +6511,34 @@ class MLPTransformChooser(nn.Module):
         self.tool_embedding = nn.Parameter(torch.cat((early, tail.to(early))) * 0.02)
         in_dim = (2 * self.d_model + self.embed_dim
                   + self.pos_dim)
+        from TreeRead import FLAGS
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_stack
+            proj_hidden = min(self.hidden, 32)
+            self.sp_trunk = sigma_pi_stack(in_dim, self.hidden, self.hidden, live=True)
+            self.sp_head = sigma_pi_stack(self.hidden, 1, proj_hidden)
+            self.tool_to_hidden = sigma_pi_stack(self.embed_dim, self.hidden, proj_hidden)
+            self.mlp = None
+            if binding_choices:
+                self.reference_choice = sigma_pi_stack(2 * self.d_model + 2, self.hidden, proj_hidden)
+            self.operand_order = None
+            self.copy_order = None
+            if ordered_binary:
+                self.operand_order = sigma_pi_stack(self.d_model, self.hidden, proj_hidden)
+                self.register_buffer("_operand_order_version", torch.tensor(1))
+                self.copy_order = sigma_pi_stack(self.d_model, self.hidden, proj_hidden)
+                self.register_buffer("_copy_order_version", torch.tensor(1))
+            self.what_projection = sigma_pi_stack(
+                self.WHAT_CONTEXT_DIM, max(1, self.n_copy + self.n_op), proj_hidden)
+            self.budget_projection = sigma_pi_stack(BUDGET_WIDTH, self.hidden, proj_hidden)
+            self.menu_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
+            self.generate_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
+            self.menu_head = nn.Parameter(self.tool_embedding.new_zeros(0, self.hidden))
+            self.feature_projection = sigma_pi_stack(GENERATE_FEATURES, self.hidden, proj_hidden)
+            self.seat_match = nn.Parameter(self.tool_embedding.new_zeros(0, 0))
+            self.flag_weight = nn.Parameter(self.tool_embedding.new_zeros(FLAGS))
+            self.prefix_projection = nn.Parameter(self.tool_embedding.new_zeros(self.hidden, 0))
+            return
         self.mlp = _chooser_mlp(in_dim, self.hidden, self.depth)
         # Reference variants share their operation's score at initialization.
         # Both the candidate-value columns and the reference projection must
@@ -6626,6 +6658,26 @@ class MLPTransformChooser(nn.Module):
         """Every row: the tool table's, the menu's, then the generate walk's."""
         return torch.cat((self.tool_embedding, self.menu_embedding, self.generate_embedding))
 
+    SIGMA_PI_LOGIT_SCALE = 4.0
+
+    def score_prefix(self, rows, queries):
+        """``[B, R]``: associative prefix-tree contribution to menu scores."""
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_read
+            from TreeRead import _pooled
+            pooled = _pooled(self.seat_match, self.flag_weight, rows, queries)
+            extra = pooled @ self.prefix_projection.to(pooled).T
+            return (sigma_pi_read(self.sp_head, extra) * self.SIGMA_PI_LOGIT_SCALE).squeeze(-1)
+        from TreeRead import read_scores
+        return read_scores(
+            self.seat_match,
+            self.flag_weight,
+            self.prefix_projection,
+            self.mlp[-1].weight,
+            rows,
+            queries,
+        )
+
     def score_menu(self, read, rows, *, extra=None, features=None):
         """``[B, R]``: the score of each operator whose rows of :meth:`table`
         are ``rows`` ``[R]``, all reading the shared state ``read`` ``[B, D]``.
@@ -6638,6 +6690,24 @@ class MLPTransformChooser(nn.Module):
         R = int(rows.shape[0])
         if R == 0:
             return read.new_zeros(B, 0)
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_read
+            zero_tool = read.new_zeros(B, self.embed_dim)
+            pos = self._pos_emb(1, read.device, read.dtype).expand(B, -1)
+            h = F.relu(sigma_pi_read(self.sp_trunk, torch.cat((read, read, zero_tool, pos), -1)))
+            table = self.table()
+            tool_rows = table.index_select(0, rows)
+            op_dir = sigma_pi_read(self.tool_to_hidden, tool_rows)
+            if self.menu_head.shape[0] >= table.shape[0]:
+                op_dir = op_dir + self.menu_head.index_select(0, rows).to(op_dir)
+            base_score = sigma_pi_read(self.sp_head, h) * self.SIGMA_PI_LOGIT_SCALE
+            scores = F.linear(h.to(op_dir.dtype), op_dir) + base_score.to(op_dir.dtype)
+            if features is not None:
+                feat_h = sigma_pi_read(self.feature_projection, features)
+                scores = scores + (sigma_pi_read(self.sp_head, feat_h) * self.SIGMA_PI_LOGIT_SCALE).squeeze(-1).to(scores.dtype)
+            if extra is not None:
+                scores = scores + (sigma_pi_read(self.sp_head, extra) * self.SIGMA_PI_LOGIT_SCALE).squeeze(-1).to(scores.dtype)
+            return scores.to(read.dtype)
         linear0 = self.mlp[0]
         w_slot, w_cand, w_tool, w_pos = linear0.weight.split(
             (self.d_model, self.d_model, self.embed_dim, self.pos_dim), dim=1)
@@ -6661,6 +6731,13 @@ class MLPTransformChooser(nn.Module):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        if self.use_sigma_pi:
+            from LookNetwork import drop_retired_keys
+            drop_retired_keys(self, state_dict, prefix)
+            super()._load_from_state_dict(
+                state_dict, prefix, local_metadata, strict,
+                missing_keys, unexpected_keys, error_msgs)
+            return
         # A table saved before the compose loop's fragment operators lacks
         # their rows, the last: they keep their initial values.
         for name, own in (('tool_embedding', self.tool_embedding), ('what_projection.weight', self.what_projection.weight)):
@@ -6740,6 +6817,25 @@ class MLPTransformChooser(nn.Module):
         R = int(tool_rows.shape[0])
         if R == 0 or Npos == 0:
             return slot.new_zeros(B, Npos, R)
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_read
+            slots = slot.unsqueeze(2).expand(B, Npos, R, -1)
+            values = cand if cand.dim() == 4 else cand.unsqueeze(2).expand_as(slots)
+            tools = tool_rows.view(1, 1, R, -1).expand(B, Npos, R, -1)
+            positions = pos.view(1, Npos, 1, -1).expand(B, Npos, R, -1)
+            hidden = F.relu(sigma_pi_read(self.sp_trunk, torch.cat((slots, values, tools, positions), -1)))
+            projection = self.operand_order if order_projection is None else order_projection
+            if budget is not None:
+                hidden = hidden + sigma_pi_read(self.budget_projection, budget).to(hidden)[:, None, None]
+            if extra is not None:
+                hidden = hidden + extra.to(hidden)
+            if projection is not None and order_ctx is not None:
+                hidden = hidden + sigma_pi_read(projection, order_ctx).unsqueeze(2).to(hidden)
+            if reference_ctx is not None:
+                if reference_ctx.shape[-1] == 2 * self.d_model:
+                    reference_ctx = F.pad(reference_ctx, (0, 2))
+                hidden = hidden + sigma_pi_read(self.reference_choice, reference_ctx).to(hidden)
+            return (sigma_pi_read(self.sp_head, hidden) * self.SIGMA_PI_LOGIT_SCALE).squeeze(-1).to(slot.dtype)
         # The context-free public head has a bitwise legacy contract.
         # Keep its single reduction order. Contextual scoring factors the
         # projection to avoid expanding the tree over every candidate.
@@ -6796,6 +6892,9 @@ class MLPTransformChooser(nn.Module):
         if ctx.shape[0] != batch:
             raise ValueError(
                 f"what grammar context batch {ctx.shape[0]} != {batch}")
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_read
+            return (sigma_pi_read(self.what_projection, ctx) * self.SIGMA_PI_LOGIT_SCALE).to(dtype)
         return self.what_projection(ctx).to(dtype)
 
     def score_unary(self, x_score, applied_score, *,
@@ -6863,7 +6962,7 @@ class MLPTransformChooser(nn.Module):
         return copy_score, reduce_score
 
 
-def make_transform_chooser(*, d_model, n_copy, n_op, ordered_binary=False, n_late=0):
+def make_transform_chooser(*, d_model, n_copy, n_op, ordered_binary=False, n_late=0, sigma_pi=None):
     """Build the chooser of acts for a structured layer: the
     :class:`MLPTransformChooser`, sized by ``transformChooserHidden`` and
     ``transformChooserDepth``. ``ordered_binary`` retains left/right
@@ -6881,7 +6980,8 @@ def make_transform_chooser(*, d_model, n_copy, n_op, ordered_binary=False, n_lat
         binding_choices=ordered_binary and any(
             getattr(rule, 'determiner_mode', None) in ('mint', 'bind') or
             bool(getattr(rule, 'reference_roles', ()))
-            for rule in (getattr(TheGrammar, 'rules_upward', None) or ())))
+            for rule in (getattr(TheGrammar, 'rules_upward', None) or ())),
+        sigma_pi=sigma_pi)
 
 
 
@@ -7125,8 +7225,11 @@ class OperationSelectionLayer(nn.Module):
     """
 
     def __init__(self, *, d_model, ops=(), unary_ops=(), temperature=0.0,
-                 op_names=None, unary_names=None, op_space_roles=None, fragments=()):
+                 op_names=None, unary_names=None, op_space_roles=None, fragments=(), sigma_pi=None):
         super().__init__()
+        self.use_sigma_pi = bool(
+            TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+            if sigma_pi is None else sigma_pi)
         # The compose loop's fragment operators, ``(name, seat)``
         # (FragmentRead.kinds), each with a row of the tool table after
         # look's and done's.
@@ -7179,7 +7282,7 @@ class OperationSelectionLayer(nn.Module):
         self.chooser = make_transform_chooser(
             d_model=self.d_model, n_copy=1,
             n_op=self.r_reduce + self.r_apply + 6 + len(self.fragment_kinds),
-            ordered_binary=True, n_late=len(self.fragment_kinds))
+            ordered_binary=True, n_late=len(self.fragment_kinds), sigma_pi=self.use_sigma_pi)
         self.op_names = list(op_names) if op_names is not None else None
         self.unary_names = list(unary_names) if unary_names is not None else None
         self.op_space_roles = list(op_space_roles) if op_space_roles is not None else None
@@ -7199,14 +7302,28 @@ class OperationSelectionLayer(nn.Module):
         from architecture import STATE_WIRES
         hidden = int(self.chooser.hidden)
         sym_rank = min(self.d_model, hidden)
-        with torch.random.fork_rng(devices=[]):
-            self.symbol_projection = nn.Linear(2 * self.d_model, sym_rank, bias=False)
-            self.symbol_out = nn.Linear(sym_rank, self.d_model, bias=False) if sym_rank < self.d_model else None
-            self.state_proj = nn.Linear(STATE_WIRES, self.d_model, bias=False)
-        nn.init.zeros_(self.state_proj.weight)
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_stack
+            sp_hid = min(sym_rank, 32)
+            self.symbol_projection = sigma_pi_stack(2 * self.d_model, sym_rank, sp_hid, live=True)
+            self.symbol_out = (sigma_pi_stack(sym_rank, self.d_model, sp_hid, live=True)
+                               if sym_rank < self.d_model else None)
+            self.state_proj = sigma_pi_stack(STATE_WIRES, self.d_model, min(self.d_model, 32))
+        else:
+            with torch.random.fork_rng(devices=[]):
+                self.symbol_projection = nn.Linear(2 * self.d_model, sym_rank, bias=False)
+                self.symbol_out = nn.Linear(sym_rank, self.d_model, bias=False) if sym_rank < self.d_model else None
+                self.state_proj = nn.Linear(STATE_WIRES, self.d_model, bias=False)
+            nn.init.zeros_(self.state_proj.weight)
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        if self.use_sigma_pi:
+            from LookNetwork import drop_retired_keys
+            drop_retired_keys(self, state_dict, prefix)
+            super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                          missing_keys, unexpected_keys, error_msgs)
+            return
         key = prefix + 'state_proj.weight'
         if key not in state_dict:
             state_dict[key] = self.state_proj.weight.detach().clone()
@@ -7267,6 +7384,16 @@ class OperationSelectionLayer(nn.Module):
         if symbols is None:
             return read
         codes, lanes = symbols
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_read
+            w = self.symbol_projection.stages[0].pi.raw
+            codes = F.pad(codes.detach(), (0, max(0, D - codes.shape[-1])))[..., :D].to(device=w.device, dtype=w.dtype)
+            lanes = lanes.detach().to(codes)
+            held = torch.einsum('bkl,bkd->bld', lanes, codes).flatten(1)
+            sym = sigma_pi_read(self.symbol_projection, held)
+            if getattr(self, 'symbol_out', None) is not None:
+                sym = sigma_pi_read(self.symbol_out, sym)
+            return read.to(sym) + sym
         codes = F.pad(codes.detach(), (0, max(0, D - codes.shape[-1])))[..., :D].to(self.symbol_projection.weight)
         lanes = lanes.detach().to(codes)
         held = torch.einsum('bkl,bkd->bld', lanes, codes).flatten(1)
@@ -7291,7 +7418,11 @@ class OperationSelectionLayer(nn.Module):
         if len(state) > STMChunks.STATE and getattr(self, 'state_proj', None) is not None:
             st = state[STMChunks.STATE].detach()
             mean_state = (st * held[..., None]).sum(1) / denom
-            read = read + self.state_proj(mean_state.to(self.state_proj.weight)).to(read)
+            if self.use_sigma_pi:
+                from LookNetwork import sigma_pi_read
+                read = read + sigma_pi_read(self.state_proj, mean_state).to(read)
+            else:
+                read = read + self.state_proj(mean_state.to(self.state_proj.weight)).to(read)
         return read
 
     def generate_logits(self, top, features=None):
@@ -12956,6 +13087,8 @@ class LanguageSpace(nn.Module):
         if operations is None or not self._generate_choices:
             return ()
         chooser = operations.chooser
+        if getattr(chooser, 'use_sigma_pi', False):
+            return (chooser.generate_embedding, *chooser.feature_projection.parameters())
         return (chooser.generate_embedding, chooser.feature_projection.weight)
 
     def generate_policy_logits(self, top, features=None):

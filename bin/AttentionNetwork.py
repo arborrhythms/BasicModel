@@ -367,15 +367,8 @@ class AttentionNetwork(nn.Module):
         prefix = self._pending(stm)
         chooser = op_layer.chooser
         if prefix is not None and prefix['is'].shape[-1] == chooser.seat_match.shape[0]:
-            from TreeRead import read_scores
-            scores = scores + read_scores(
-                chooser.seat_match,
-                chooser.flag_weight,
-                chooser.prefix_projection,
-                chooser.mlp[-1].weight,
-                prefix,
-                op_layer._menu_seats,
-            ).to(device=scores.device, dtype=scores.dtype)
+            scores = scores + chooser.score_prefix(prefix, op_layer._menu_seats).to(
+                device=scores.device, dtype=scores.dtype)
         return scores
 
     def forward(self, cognitive_state, stm):

@@ -144,11 +144,13 @@ class MotorNetwork(nn.Module):
     """
 
     def __init__(self, rows, width, *, encoding, concept_dim=0, codebook=None, device=None, dtype=None,
-                 ergodic=None, certainty=None):
+                 ergodic=None, certainty=None, sigma_pi=None):
         super().__init__()
         from util import TheXMLConfig
         #: Whether ``act``'s losses train the shared STM embedding.
         self.shared_gradient = bool(TheXMLConfig.get('architecture.sharedEncodingGradient', default=True))
+        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+                                 if sigma_pi is None else sigma_pi)
         self.rows = int(rows)
         self.width = int(width)
         self.concept_dim = int(concept_dim)
@@ -188,11 +190,18 @@ class MotorNetwork(nn.Module):
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
         # Temporal contrast across opening/delayed frames on unit-normalized coordinates.
-        self.pressure = nn.Parameter(torch.zeros(32, self.query_width))
-        self.previous_gain = nn.Parameter(torch.zeros(self.query_width))
-        self.current_gain = nn.Parameter(torch.zeros(self.query_width))
-        self.previous_band = nn.Parameter(torch.zeros(32, self.query_width))
-        self.current_band = nn.Parameter(torch.zeros(32, self.query_width))
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_stack
+            head_hid = min(self.width, 32)
+            self.pressure_sp = sigma_pi_stack(self.query_width, 32, head_hid)
+            self.previous_band_sp = sigma_pi_stack(self.query_width, 33, head_hid)
+            self.current_band_sp = sigma_pi_stack(self.query_width, 33, head_hid)
+        else:
+            self.pressure = nn.Parameter(torch.zeros(32, self.query_width))
+            self.previous_gain = nn.Parameter(torch.zeros(self.query_width))
+            self.current_gain = nn.Parameter(torch.zeros(self.query_width))
+            self.previous_band = nn.Parameter(torch.zeros(32, self.query_width))
+            self.current_band = nn.Parameter(torch.zeros(32, self.query_width))
         self.where_scale = nn.Parameter(torch.zeros(WHERE_WIRES))
         self.where_bias = nn.Parameter(torch.zeros(WHERE_WIRES))
         self.to(device=device, dtype=dtype)
@@ -336,12 +345,20 @@ class MotorNetwork(nn.Module):
                 prev_c.flatten(1).norm(dim=-1, keepdim=True),
             ).clamp_min(1e-8)
             change = (now_c - prev_c).flatten(1).norm(dim=-1, keepdim=True) / denom
-            bands = torch.arange(self.pressure.shape[0], device=q.device, dtype=q.dtype)
+            n_bands = 32 if self.use_sigma_pi else self.pressure.shape[0]
+            bands = torch.arange(n_bands, device=q.device, dtype=q.dtype)
             location = (change * (0.5 * (len(bands) - 1))).clamp_max(len(bands) - 1)
             profile = (1 - (location - bands).abs()).clamp_min(0)
-        prev_logit = F.linear(drive, self.previous_gain[None])
-        if profile is not None:
-            prev_logit = prev_logit + (profile * F.linear(drive, self.previous_band)).sum(-1, keepdim=True)
+        if self.use_sigma_pi:
+            from LookNetwork import sigma_pi_read
+            prev_out = sigma_pi_read(self.previous_band_sp, drive).to(logits) * 4.0
+            prev_logit = prev_out[:, :1]
+            if profile is not None:
+                prev_logit = prev_logit + (profile * prev_out[:, 1:]).sum(-1, keepdim=True)
+        else:
+            prev_logit = F.linear(drive, self.previous_gain[None])
+            if profile is not None:
+                prev_logit = prev_logit + (profile * F.linear(drive, self.previous_band)).sum(-1, keepdim=True)
         strength = torch.tanh(prev_logit).to(logits)
         previous_gain = torch.where(strength >= 0, strength, -strength)
         if previous is not None:
@@ -350,8 +367,13 @@ class MotorNetwork(nn.Module):
             # A source gain measures strength, never a sign change of a
             # two-lane symbol. Combine clamped sources smoothly via probabilistic
             # union so a large current signal does not hit a hard clamp wall.
-            cur_logit = (F.linear(drive, self.current_gain[None])
-                         + (profile * F.linear(drive, self.current_band)).sum(-1, keepdim=True))
+            if self.use_sigma_pi:
+                from LookNetwork import sigma_pi_read
+                cur_out = sigma_pi_read(self.current_band_sp, drive).to(logits) * 4.0
+                cur_logit = cur_out[:, :1] + (profile * cur_out[:, 1:]).sum(-1, keepdim=True)
+            else:
+                cur_logit = (F.linear(drive, self.current_gain[None])
+                             + (profile * F.linear(drive, self.current_band)).sum(-1, keepdim=True))
             shift = torch.tanh(cur_logit).to(logits)
             current_gain = 1 + shift * has_prior
             cur_ev = (current_gain[..., None] * evidence.clamp(0.0, 1.0)).clamp_max(1.0)
@@ -401,7 +423,12 @@ class MotorNetwork(nn.Module):
         stroke_where = grid_fallback + offset
         pressure = q.new_ones(B, 1)
         if profile is not None:
-            adjustment = 1.5 * torch.tanh((profile * F.linear(drive, self.pressure)).sum(-1, keepdim=True))
+            if self.use_sigma_pi:
+                from LookNetwork import sigma_pi_read
+                pres_out = sigma_pi_read(self.pressure_sp, drive).to(q) * 4.0
+                adjustment = 1.5 * torch.tanh((profile * pres_out).sum(-1, keepdim=True))
+            else:
+                adjustment = 1.5 * torch.tanh((profile * F.linear(drive, self.pressure)).sum(-1, keepdim=True))
             raw_pressure = 1 + adjustment
             # Keep a tiny 1e-4 floor during training so spelling_scores preserves the
             # stroke's word direction (avoiding the uniform-1/P sign-flip trap at exact 0),
