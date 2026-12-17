@@ -11,7 +11,7 @@ from types import MappingProxyType, SimpleNamespace
 
 import pytest
 import torch
-from chooser_fixtures import neutral_head
+from chooser_fixtures import head_weight, neutral_head
 import ThoughtStream
 
 from Language import Grammar, OperationSelectionLayer
@@ -422,9 +422,7 @@ def test_normal_controller_checkpoint_rebuilds_its_width_owned_policy():
     chooser = source._selected_thought_chooser(registry.form('part', part, whole))
     with torch.no_grad():
         # Mark the policy's head, so that the restored copy must carry it.
-        head = (chooser.chooser.sp_head.stages[-1].sigma.svd.raw_sigma if chooser.chooser.use_sigma_pi
-                else chooser.chooser.mlp[-1].weight)
-        head.fill_(.125)
+        head_weight(chooser.chooser).fill_(.125)
     state = {key: value.detach().clone() for key, value in source.state_dict().items()}
     retired = 'selected_thought_choosers.8.mlp.0.weight'
     state[retired] = torch.ones(2, 2)

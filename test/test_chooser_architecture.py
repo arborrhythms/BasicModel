@@ -1,5 +1,9 @@
 """Configurable chooser capacity without changing the default learned basin.
 
+The capacity knobs (``transformChooserHidden``, ``transformChooserDepth``)
+size the linear chooser (``architecture.sigmaPiPredictors`` false), which is
+built explicitly here; the Sigma/Pi chooser has no MLP to size.
+
 These are architecture/mechanism tests, not evidence of learned multistep
 reasoning. Most exercise tiny standalone heads; checkpoint materialization
 uses the real BasicModel methods without constructing a data pipeline.
@@ -75,7 +79,7 @@ def test_default_grammar_head_preserves_legacy_weights_rng_and_outputs(d_model):
     expected_rng = torch.random.get_rng_state().clone()
 
     torch.random.set_rng_state(initial_rng)
-    chooser = MLPTransformChooser(d_model=d_model, n_copy=1, n_op=2)
+    chooser = MLPTransformChooser(d_model=d_model, n_copy=1, n_op=2, sigma_pi=False)
     _assert_same_state(chooser, legacy)
     assert torch.equal(torch.random.get_rng_state(), expected_rng)
 
@@ -98,9 +102,8 @@ def test_default_grammar_head_preserves_legacy_weights_rng_and_outputs(d_model):
 
 @pytest.mark.parametrize("depth", [1, 3])
 def test_custom_grammar_capacity_shapes_and_all_hidden_gradients(depth):
-    torch.manual_seed(207)
     chooser = MLPTransformChooser(
-        d_model=4, n_copy=1, n_op=2, hidden=13, depth=depth)
+        d_model=4, n_copy=1, n_op=2, hidden=13, depth=depth, sigma_pi=False)
     layers = _linears(chooser)
     assert len(layers) == depth + 1
     assert [(layer.in_features, layer.out_features) for layer in layers] == (
@@ -149,7 +152,7 @@ def test_xml_grammar_factory_wires_width_depth(monkeypatch, tmp_path,
         "</architecture></model>")
     config = XMLConfig(path=str(config_path), defaults_path=str(_ROOT / "data/model.xml"))
     monkeypatch.setattr(Language, "TheXMLConfig", config)
-    chooser = make_transform_chooser(d_model=4, n_copy=1, n_op=2)
+    chooser = make_transform_chooser(d_model=4, n_copy=1, n_op=2, sigma_pi=False)
     layers = _linears(chooser)
     assert len(layers) == depth + 1
     assert layers[0].out_features == expected_hidden
@@ -264,15 +267,15 @@ def test_legacy_step_checkpoint_is_discarded_without_replacing_grammar():
 def test_score_menu_factored_associative_tree_read_grads_and_compile():
     from TreeRead import FLAGS
 
-    torch.manual_seed(17)
     B, D, H, R, S, N = 2, 12, 8, 5, 4, 3
     layer = Language.OperationSelectionLayer(
         d_model=D,
         ops=[nn.Linear(D, D) for _ in range(2)],
         unary_ops=[nn.Linear(D, D)],
+        sigma_pi=False,
     )
     # Build with compact hidden width (H < D) so symbol_out is also exercised.
-    layer.chooser = MLPTransformChooser(d_model=D, n_copy=1, n_op=3, hidden=H, depth=1)
+    layer.chooser = MLPTransformChooser(d_model=D, n_copy=1, n_op=3, hidden=H, depth=1, sigma_pi=False)
     layer.symbol_projection = nn.Linear(2 * D, H, bias=False)
     layer.symbol_out = nn.Linear(H, D, bias=False)
     layer.chooser.extend(menu=3, generate=2)

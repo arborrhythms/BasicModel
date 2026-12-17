@@ -45,6 +45,7 @@ if _BIN not in sys.path:
     sys.path.insert(0, _BIN)
 
 import torch
+from chooser_fixtures import chooser_reached
 import torch.nn as nn
 
 import Language
@@ -135,10 +136,9 @@ class TestSoftRuleProbsGradReachesRouter(unittest.TestCase):
         ul = ll.operation_layer
         # The chooser of acts is the network; its weights are what the
         # gradient of the rule probabilities reaches.
-        weights = (ul.chooser.tool_embedding, ul.chooser.mlp[0].weight)
+        weights = chooser_reached(ul.chooser)
         for p in weights:
             p.grad = None
-        torch.manual_seed(0)
         D = ll.feature_dim
         x = torch.rand(2, 4, D, requires_grad=True)
         ss.compose(x)
@@ -222,7 +222,7 @@ class TestSoftRuleProbsGradReachesRouter(unittest.TestCase):
 
         ul = router.operation_layer
         bl = router.operation_layer
-        weights = (ul.chooser.tool_embedding, ul.chooser.mlp[0].weight)
+        weights = chooser_reached(ul.chooser)
         for p in weights:
             p.grad = None
         proj = nn.Linear(int(rp.shape[1]), 5, bias=True)

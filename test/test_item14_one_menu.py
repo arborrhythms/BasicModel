@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from chooser_fixtures import head_weight, step_reached, trunk_weight
 
 import Language
 from Language import (NEED_BINARY_NODE, NEED_END, NEED_NOTHING, NEED_PAIR, NEED_TREE, NEED_WORD, NEEDS,
@@ -152,8 +153,16 @@ def test_the_generate_walks_choices_are_rows_of_the_one_chooser(built):
     logits = language.generate_policy_logits(top, features)
     assert logits.shape == (3, choices)
     logits.sum().backward()
+    if chooser.use_sigma_pi:
+        # The Sigma/Pi stacks' last stages start at zero: the first cost
+        # reaches those tops alone. One step on what it reached, and the
+        # next cost reaches the generate rows and the trunk.
+        head = head_weight(chooser)
+        assert head.grad is not None and bool(head.grad.ne(0).any())
+        step_reached(ops)
+        language.generate_policy_logits(top, features).sum().backward()
     assert chooser.generate_embedding.grad is not None and chooser.generate_embedding.grad.abs().sum() > 0
-    assert chooser.mlp[0].weight.grad is not None
+    assert trunk_weight(chooser).grad is not None
 
 
 def test_rules_act_at_the_end_of_the_vine_and_swap_needs_a_binary_node(monkeypatch):

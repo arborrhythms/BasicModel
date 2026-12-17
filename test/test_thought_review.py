@@ -62,7 +62,8 @@ def test_old_context_checkpoint_resets_policy_and_its_optimizer_moments():
     state.update({key: value.detach().clone() for key, value in new.state_dict().items()})
     new.load_state_dict(state, strict=True)
     chooser = new._selected_thought_chooser(registry.form('part', part, whole))
-    assert not bool(chooser.chooser.mlp[-1].weight.any())
+    from chooser_fixtures import head_weight
+    assert not bool(head_weight(chooser.chooser).any())
     new_optimizer = torch.optim.Adam(chooser.parameters(), lr=.01)
     manifest = build_optimizer_param_manifest(new_optimizer, new.named_parameters())
     migrated = remap_optimizer_state_by_name(optimizer.state_dict(), old_manifest,
