@@ -427,6 +427,10 @@ def test_byte_targets_survive_whole_word_and_prefix_promotion(tmp_path, promoted
     try:
         model.perceptualSpace._online_learning_frozen = True
         store = model.perceptualSpace.percept_store
+        # Staging publishes no whole form (8945332045 defers that to the
+        # close) and reading creates no word (b6ee83f84e): declare it.
+        from nomination_fixtures import nominated_forms
+        nominated_forms(model, [raw.decode("ascii")])
         counts = []
         for promote in (False, True):
             if promote:
@@ -465,7 +469,7 @@ def test_byte_targets_survive_whole_word_and_prefix_promotion(tmp_path, promoted
             assert not bool(isp._reconstruction_sentence_available.any())
             model.End()
             model.symbolSpace.soft_reset()
-        assert counts[1] == counts[0] == 1  # identity admits the word on first sight
+        assert counts[1] == counts[0] == 1  # the declared word is one constituent
     finally:
         model.End()
         model.symbolSpace.soft_reset()
