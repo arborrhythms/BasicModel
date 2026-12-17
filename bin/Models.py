@@ -23548,8 +23548,10 @@ class BasicModel(BaseModel):
             if sentence_field is not None:
                 self.inputSpace._ar_grammar_leaf_mask = sentence_field.grammar_leaves(source_leaf_mask)
                 if not torch.compiler.is_compiling():
-                    # _sentence_leaf_positions reads the live field directly.
-                    self._sentence_read_order = None
+                    # The read order stays on the device until a reader of
+                    # it (a fragment's leaves) brings it to the host.
+                    from FragmentRead import ReadOrders
+                    self._sentence_read_order = ReadOrders(sentence_field.source_columns())
             elif looks is not None and not torch.compiler.is_compiling():
                 orders = looks.source_orders()
                 self._sentence_read_order = tuple(orders[b] for b in range(B))
