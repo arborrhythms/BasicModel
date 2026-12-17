@@ -131,6 +131,11 @@ evidence.
 
 ## Timing of the encounter
 
+The [December 16 pump specification](2026-12-16-single-pump-cognition.md)
+preserves the encounter rule above and revises the parallel timing below.
+The current ascent informs the apex decision. Its descent supplies the
+next encounter's expectation.
+
 **Attention sets the cognitive field.** The same attended field guides
 one grammatical operation, sensory reception and motor expression.
 On every active round these three read the field already committed

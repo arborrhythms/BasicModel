@@ -8,6 +8,8 @@ so the source of each observation matters.
 
 This document defines the loop the model runs on an input, the attention network that drives the loop, and the operators the loop can choose.
 
+For the proposed unit of cognition, see [One graph pump per unit of cognition](plans/2026-12-16-single-pump-cognition.md). It places Attention between the ascent and the descent and reads motor junctions every pump.
+
 ## Terms
 
 - **Concept** — A node of the cognitive graph. It has an intension and an extension.
