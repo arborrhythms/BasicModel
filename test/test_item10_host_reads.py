@@ -1,5 +1,6 @@
 """Device work inside the sentence must not extract Python scalars."""
 import torch
+from HostReads import accelerator_rules
 from bench_sentence_speed import _run_host_read_census
 
 
@@ -35,8 +36,9 @@ def test_tree_and_reachability_without_host_predicates():
     start = torch.tensor([[True, False, False, False, False]])
     for row, expected in ((7, 2), (-1, -1)):
         state[C.ROWS][0, 1] = row
-        (orders, reach), reads = _run_host_read_census(
-            lambda: (tree_types(state)[0], BindSymbolLinks.reachable(children, start)))
+        with accelerator_rules():
+            (orders, reach), reads = _run_host_read_census(
+                lambda: (tree_types(state)[0], BindSymbolLinks.reachable(children, start)))
         assert reads['total'] == 0, reads
         assert orders[0, 2] == expected
         assert reach.tolist() == [[True, True, True, True, False]]
@@ -219,7 +221,10 @@ def test_reachability_covers_long_paths_shared_children_and_cycles():
                     seen.add(node)
                     todo.extend(c for c in links[node] if c >= 0)
             expected.append([i in seen for i in range(n)])
-        reach, reads = _run_host_read_census(lambda: BindSymbolLinks.reachable(children, starts))
+        # The level walk that eager CPU code takes agrees with the device closure.
+        assert BindSymbolLinks.reachable(children, starts).tolist() == expected
+        with accelerator_rules():
+            reach, reads = _run_host_read_census(lambda: BindSymbolLinks.reachable(children, starts))
         assert reach.tolist() == expected
         assert reads['total'] == 0, reads
 
@@ -229,7 +234,8 @@ def test_reachability_work_grows_with_the_logarithm_of_the_bank():
     counts = {}
     for n in (32, 64, 128):
         children, starts = torch.full((2, n, 2), -1), torch.ones(2, n, dtype=torch.bool)
-        counts[n] = _dispatched(lambda: BindSymbolLinks.reachable(children, starts))[1]
+        with accelerator_rules():
+            counts[n] = _dispatched(lambda: BindSymbolLinks.reachable(children, starts))[1]
     assert counts[128] - counts[64] == counts[64] - counts[32] < 10, counts
 
 

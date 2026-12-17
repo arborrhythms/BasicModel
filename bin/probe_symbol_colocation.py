@@ -18,8 +18,8 @@ def opening(model, state, stimulus):
     records = {}
     original = IntuitionField.observed
     columns = owner._field_pi_columns
-    def inspect_columns(layer, field, addresses, delayed, target_order, bands=None, support=None):
-        result = columns(layer, field, addresses, delayed, target_order, bands, support)
+    def inspect_columns(layer, field, addresses, delayed, target_order, bands=None, support=None, pools=None):
+        result = columns(layer, field, addresses, delayed, target_order, bands, support, pools)
         # A refinement pass can intervene before observed(). It has no
         # timed reading. Keep the most recent timed composition instead,
         # including the scalar join when it supersedes the text opening.

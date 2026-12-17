@@ -169,7 +169,6 @@ def native_observer(model):
     source_leaves = {}
     observe=model._sentence_observation
     store=model.symbolSpace.ltm_store
-    write=store.write_clause
     def observation(state,sid,active,**kwargs):
         value=observe(state,sid,active,**kwargs)
         if not kwargs.get('admit'):
@@ -201,7 +200,7 @@ def native_observer(model):
             records.append(dict(tokens=tokens))
         captured[int(sid)]=records
         return value
-    def writing(clause,*args,**kwargs):
+    def writing(write,target,clause,*args,**kwargs):
         row=write(clause,*args,**kwargs)
         sid=current_sid[0]; b=kwargs.get('stream',-1)
         if sid in captured and 0<=b<len(captured[sid]):
@@ -218,7 +217,7 @@ def native_observer(model):
                            child.subject_word_id==node.subject_word_id)
                 if index is not None and node.reference_request and not owns_head:
                     from Occurrence import operand_name
-                    by_word[node.subject_word_id].add(operand_name(store.row_name(index))
+                    by_word[node.subject_word_id].add(operand_name(target.row_name(index))
                         if isinstance(index, int) else index[1])
                 for child in (*node.children,*node.companions): visit(child)
             visit(clause)
@@ -234,7 +233,12 @@ def native_observer(model):
                                                      else 'ambiguous_written_individuals'),
                                      written_candidates=sorted(matches))
         return row
-    model._sentence_observation=observation; store.write_clause=writing
+    import pytest
+    from functools import partial
+    from reading_fixtures import wrap_ltm_method
+    patches=pytest.MonkeyPatch()
+    model._sentence_observation=observation
+    wrap_ltm_method(store,'write_clause',lambda write,target: partial(writing,write,target),patches)
     try: yield captured
     finally:
         # Grade after the document closes. Revision may have re-tied an
@@ -259,7 +263,7 @@ def native_observer(model):
                             occurrence=record['occurrence'], source='document close',
                             missing_reason=(None if valid_reference(reference) else
                                 'occurrence_no_longer_accessible' if index is None else record['missing_reason']))
-        model._sentence_observation=observe; store.write_clause=write
+        model._sentence_observation=observe; patches.undo()
 
 
 def grade_capture(label, captured, batch_row):

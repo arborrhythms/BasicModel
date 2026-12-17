@@ -60,12 +60,14 @@ def truth_model(eager_reading, monkeypatch, request):
         raise AssertionError(f"the lesson did not teach 'hello' in {LESSON_PASSES} passes: "
                              "out of training its look finds no word or its sentence is silent")
     model._lesson_rows = len(store)
-    write = store.write_clause
-    def record_read(clause, **kwargs):
-        if store.__dict__.get('_clause_assertion') is not None:
-            model._fixture_read_pairs.append(tuple(clause.evidence))
-        return write(clause, **kwargs)
-    monkeypatch.setattr(store, 'write_clause', record_read)
+    from reading_fixtures import wrap_ltm_method
+    def recording(write, target):
+        def record_read(clause, **kwargs):
+            if target.__dict__.get('_clause_assertion') is not None:
+                model._fixture_read_pairs.append(tuple(clause.evidence))
+            return write(clause, **kwargs)
+        return record_read
+    wrap_ltm_method(store, 'write_clause', recording, monkeypatch)
     try:
         yield model
     finally:
@@ -103,7 +105,6 @@ def test_50_source_weights_the_parsed_evidence_independently_of_model_trust(trut
 def identified_reading(model, monkeypatch, *, pair=(.8, 0.), exact=False):
     """Control perception at admission, leaving source authority to the real writer."""
     store = model.symbolSpace.ltm_store
-    write = store.write_clause
 
     if exact:
         from Extension import ConceptSet, Node
@@ -114,13 +115,16 @@ def identified_reading(model, monkeypatch, *, pair=(.8, 0.), exact=False):
         field = ConceptSet(ids, store.episodic_values.new_tensor([[1., 0.]] * len(ids)))
         episode = tree_entry(store, (Node(field),))
 
-    def identified(clause, **kwargs):
-        if exact:
-            kwargs['episode'] = episode
-        kwargs['evidence'] = pair
-        return write(replace(clause, evidence=pair), **kwargs)
+    def identify(write, _target):
+        def identified(clause, **kwargs):
+            if exact:
+                kwargs['episode'] = episode
+            kwargs['evidence'] = pair
+            return write(replace(clause, evidence=pair), **kwargs)
+        return identified
 
-    monkeypatch.setattr(store, 'write_clause', identified)
+    from reading_fixtures import wrap_ltm_method
+    wrap_ltm_method(store, 'write_clause', identify, monkeypatch)
     if exact:
         return field
 
@@ -246,11 +250,13 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     # The serial fixture normally excludes conjunction. Name it on the loop's
     # menu so the two occurrences are intersected on either training path.
     closed = []
-    write = store.write_clause
-    def observed(clause, **kwargs):
-        closed.append(clause)
-        return write(clause, **kwargs)
-    monkeypatch.setattr(store, 'write_clause', observed)
+    from reading_fixtures import wrap_ltm_method
+    def observe(write, _target):
+        def observed(clause, **kwargs):
+            closed.append(clause)
+            return write(clause, **kwargs)
+        return observed
+    wrap_ltm_method(store, 'write_clause', observe, monkeypatch)
     expected = identified_reading(model, monkeypatch, exact=True)
     take_binary_rules(model, monkeypatch, operation='conjunction')
     if conversation:

@@ -11953,7 +11953,13 @@ class PartSpace(Space):
             self.subspace.where.setW(word_offset_grid)
         self._embedded_input = what_event
         self._last_tokens = batch_tokens
+        # A compiled forward reads one shape, so it gets the delivered surface's
+        # width (a row has no more parts than bytes); an eager one the widest row.
+        import util
+        surface = getattr(upstream_vspace, '_raw_surface', None)
         native_width = max((len(row) for row in native_ids), default=0)
+        if torch.is_tensor(surface) and util.TheCompileBackend != 'none':
+            native_width = max(native_width, int(surface.shape[-1]))
         all_ids = torch.tensor([r + [-1] * (native_width - len(r)) for r in native_ids],
                                device=dev, dtype=torch.long)
         all_spans = torch.tensor([r + [(0, 0)] * (native_width - len(r)) for r in native_spans],

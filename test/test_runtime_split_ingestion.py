@@ -96,11 +96,13 @@ def _model():
         # this untrained reader gives none. Supply a controlled reading for
         # each assertion, as test_ltm_consolidation does.
         from dataclasses import replace
-        write = m.symbolSpace.ltm_store.write_clause
-        def identified(clause, **kwargs):
-            kwargs['evidence'] = (_READ, 0.)
-            return write(replace(clause, evidence=(_READ, 0.)), **kwargs)
-        m.symbolSpace.ltm_store.write_clause = identified
+        from reading_fixtures import wrap_ltm_method
+        def identify(write, _target):
+            def identified(clause, **kwargs):
+                kwargs['evidence'] = (_READ, 0.)
+                return write(replace(clause, evidence=(_READ, 0.)), **kwargs)
+            return identified
+        wrap_ltm_method(m.symbolSpace.ltm_store, 'write_clause', identify)
         _CACHE.append((m, Models))
     return _CACHE[0]
 

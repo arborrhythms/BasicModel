@@ -260,7 +260,7 @@ def test_text_target_preserves_the_live_batch_attention_and_source(monkeypatch):
         words, prior = model._attention_words, model._word_expectation
         objective = model._objective_query
         lesson = model.environment.teacher.lesson
-        stats = list(model._word_unit_stats)
+        stats = model._word_unit_stats
         live = model.inputSpace._ar_embedded.detach().clone()
         memory = model._what_memory()
         histories = memory._what_slots

@@ -214,7 +214,7 @@ def test_native_history_reserves_only_reachable_seats_at_production_capacity():
     # delayed and a standing definition. The unreachable cycle stays out.
     entries = {(first, 3), (first + 1, 4), (second, first), (second + 1, -2),
                (second + 2, -1), (second + 3, second + 4), (second + 4, second + 3)}
-    store = NS(_index=entries, column_rows=lambda col: (col,), bias_column=lambda: -1)
+    store = NS(_index=entries, orders=(), column_rows=lambda col: (col,), bias_column=lambda: -1)
     owner = NS(_concept_allocator=NS(layer=lambda: store), _symbolic_order=2, outputShape=(8,),
                _order_caps=lambda: (65536, 32768, 16384), _behind_of=lambda _: lambda col: 3 if col == -2 else None,
                order_zero=NS(entry_pairs=lambda: [(3, 11), (4, 12)]))

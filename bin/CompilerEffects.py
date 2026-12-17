@@ -4,6 +4,8 @@ Some AOT builds remove an effect token from the call metadata but leave an
 unused placeholder and empty output when no top-level effects survive.
 Only that stale interface is removed; live effects and their checks stay.
 """
+from functools import lru_cache
+
 import torch
 
 
@@ -76,3 +78,17 @@ def retained_backward_compiler(compiler):
             return compiled
 
     return compile_graph
+
+
+@lru_cache(maxsize=None)
+def retained_backend(name):
+    """The named backend for a region that training may differentiate twice:
+    the projected backward takes the answer's gradient and then the
+    reconstruction's through one graph. One object for each name: a second
+    would read to Dynamo as another backend, and recompile shared code."""
+    if name not in ('inductor', 'aot_eager'):
+        return name
+    from torch._dynamo.backends.registry import lookup_backend
+    compiler = retained_backward_compiler(compile_inductor if name == 'inductor' else lookup_backend(name))
+    compiler.backend_name = name
+    return compiler

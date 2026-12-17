@@ -125,7 +125,8 @@ def guarded_compile(function, *, initial_phase=None, **options):
     if options.get('backend') == 'none':
         return function
     owner = _owner(function)
-    if options.get("backend", "inductor") == "inductor":
+    backend = options.get("backend", "inductor")
+    if getattr(backend, "backend_name", backend) == "inductor":
         from util import TheDevice, configure_metal_fusion, TheMessage
         if str(TheDevice.get()).startswith("mps"):
             from torch._inductor import config as inductor_config

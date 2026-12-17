@@ -2809,8 +2809,7 @@ class BaseModel(Mereology, nn.Module):
             learn_pairs(owner, pairs)
         moves = getattr(self, '_placement_openings', ())
         if not (getattr(self, '_brick_grad_accum', False) and not getattr(self, '_brick_grad_first', True)):
-            self._placement_openings = []
-            self._paired_openings = []
+            self._placement_openings = self._paired_openings = ()
         if moves and not getattr(owner, '_online_learning_frozen', False):
             apply_moves(owner, moves)
 
@@ -5937,6 +5936,8 @@ class BasicModel(BaseModel):
     # Transient execution permissions; never learned or checkpointed.
     _query_sentence_depth = 0
     _query_ready_rows = None
+    # A model built without a configuration gives no kind of answer.
+    answers_text = answers_intensity = False
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -14937,9 +14938,10 @@ class BasicModel(BaseModel):
             return fn
         if backend and backend != "none":
             from CompileGuard import guarded_compile, output_walk_phase
+            from CompilerEffects import retained_backend
             backend = _util._COMPILE_BACKENDS[0] if backend == "auto" else backend
             fn = guarded_compile(fn, initial_phase=output_walk_phase,
-                                 backend=backend, fullgraph=True, dynamic=False)
+                                 backend=retained_backend(backend), fullgraph=True, dynamic=False)
         from functools import wraps
         @wraps(fn)
         def with_forecast(*args, **kwargs):
@@ -16725,6 +16727,8 @@ class BasicModel(BaseModel):
                 self._project_sentence_parameters(optimizer)
                 if _fineweb_step_performed and getattr(self, '_placement_openings', None):
                     self._place_observations()
+                # The next batch opens its own; none is held between them.
+                self._placement_openings = self._paired_openings = ()
                 from ActionLearning import record as record_steps
                 record_steps(self, step_before)
                 self._assert_finite_train_state("after optimizer.step")
@@ -19883,7 +19887,7 @@ class BasicModel(BaseModel):
         letters = valid & (nonletters.gather(1, hi) == nonletters.gather(1, lo))
         counts = (valid.sum(), matched.sum(), letters.sum(), (letters & matched).sum())
         stats = self.__dict__.get('_word_unit_stats', (0, 0, 0, 0))
-        self.__dict__['_word_unit_stats'] = [total + count for total, count in zip(stats, counts, strict=True)]
+        self.__dict__['_word_unit_stats'] = tuple(total + count for total, count in zip(stats, counts, strict=True))
 
     def word_unit_fraction(self):
         """Fraction of whitespace-delimited words staged as exactly one
@@ -19913,7 +19917,7 @@ class BasicModel(BaseModel):
         return text
 
     def reset_word_unit_stats(self):
-        self.__dict__["_word_unit_stats"] = [0, 0, 0, 0]
+        self.__dict__["_word_unit_stats"] = (0, 0, 0, 0)
 
     def _ensure_chunk_machinery(self):
         """Eager (pre-loop) allocation of every tensor the ``chunk`` gate
@@ -23085,7 +23089,7 @@ class BasicModel(BaseModel):
                                       legal=(column, turns_left))
                     return could & rows[:, None]
 
-                def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches, percept, field_state, compounds, symbol_state):
+                def packed_arrival(word, rows, reading, fragment, attended_concept, sub, sym, path, latches, percept, field_state, compounds, symbol_state):
                     ar = torch.arange(B, device=words.device)
                     safe = word.clamp(0, W - 1)
                     index = safe
@@ -23101,7 +23105,6 @@ class BasicModel(BaseModel):
                     if round_field is not None:
                         round_field.arrive(index, payload, native, rows, reading=reading)
                     use_scratch, round_compounds, round_symbols = round_scratch(compounds, symbol_state)
-                    attended_concept = None if looks is None else getattr(looks, '_enqueue_attended_concept', None)
                     path, latches = word_step(path, latches, index, payload, reading=reading, field=round_field,
                                                   symbol_field=round_symbols, compound_field=round_compounds,
                                                   occupation=None if entry is None else entry[1],

@@ -479,7 +479,8 @@ def test_multi_sentence_brick_streams_lanes_and_skips_ltm(monkeypatch):
         writes = []
         store = model.symbolSpace.ltm_store
         if store is not None:
-            monkeypatch.setattr(store, 'write_wff', lambda *a, **kw: writes.append(1))
+            from reading_fixtures import wrap_ltm_method
+            wrap_ltm_method(store, 'write_wff', lambda write, target: lambda *a, **kw: writes.append(1), monkeypatch)
         steps = []
 
         def capture_step(*a, **kw):
@@ -595,7 +596,8 @@ def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp
         writes = []
         store = model.symbolSpace.ltm_store
         if store is not None:
-            monkeypatch.setattr(store, 'write_wff', lambda *a, **kw: writes.append(1))
+            from reading_fixtures import wrap_ltm_method
+            wrap_ltm_method(store, 'write_wff', lambda write, target: lambda *a, **kw: writes.append(1), monkeypatch)
         opt = model.getOptimizer()
         grads = []
 
@@ -807,7 +809,7 @@ def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path)
         model.End()
 
 
-def test_stream_brick_rollover_emits_zero_sentence_attends_host_reads(monkeypatch, tmp_path):
+def test_stream_brick_rollover_emits_zero_sentence_attends_host_reads(monkeypatch, tmp_path, eager_reading):
     """Multi-sentence rollover executes fixed-schedule compose without SentenceAttends host reads."""
     from pathlib import Path
     from Assessment import begin_echo_lesson
@@ -906,7 +908,7 @@ def test_stream_brick_synchronous_rounds_rollover(monkeypatch, tmp_path):
         model.End()
 
 
-def test_stream_brick_window_parity_and_host_reads(monkeypatch, tmp_path):
+def test_stream_brick_window_parity_and_host_reads(monkeypatch, tmp_path, eager_reading):
     """Active-sentence bank windowing matches unwindowed narrow() and adds zero in-loop host reads."""
     from pathlib import Path
     from Assessment import begin_echo_lesson
