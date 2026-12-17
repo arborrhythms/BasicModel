@@ -7300,7 +7300,8 @@ class BasicModel(BaseModel):
         open_prediction(self, present, sid=sid)
         from DefinitionFold import prepare as prepare_definitions
         self._definition_fold_staged = (None if self._definition_fold_field is None else
-            prepare_definitions(owner, self._definition_fold_field))
+            prepare_definitions(owner, self._definition_fold_field,
+                                staged=self._sentence_training and hasattr(owner, '_def_fold_host')))
         # Repeated occurrences of one word prime its row once per sentence.
         from SentenceUnderstanding import bounded_seen_rows, unique_seen_rows, primed_selection
         registered = owner._sentence_seen_rows
@@ -9398,8 +9399,10 @@ class BasicModel(BaseModel):
             owner.definitions._ensure()
         from PrependedSymbols import prepare_host_stage
         prepare_host_stage(self, int(batch_size))
-        from DefinitionFold import prepare_host as prepare_definition_fold_host
-        prepare_definition_fold_host(owner, device)
+        from BreakPacket import current
+        if current() is None or not getattr(self, '_sentence_training', False) or not hasattr(owner, '_def_fold_host'):
+            from DefinitionFold import prepare_host as prepare_definition_fold_host
+            prepare_definition_fold_host(owner, device)
         from FormCentroids import prepare_host as prepare_form_centroids_host
         prepare_form_centroids_host(owner, device)
         from ConceptGeometry import prepare_geometry
@@ -15806,6 +15809,11 @@ class BasicModel(BaseModel):
         proprio = getattr(self.conceptualSpace.stm, 'proprioception', None)
         if proprio is not None and streams is not None:
             proprio.reserve_heads(streams, streams)
+        # Resolve membership topology before retaining the first field.
+        # The brick only selects active witnesses from this device table.
+        if call['train']:
+            from DefinitionFold import prepare_host
+            prepare_host(self._concept_owner(), TheDevice.get())
         with self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \

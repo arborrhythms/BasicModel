@@ -32,3 +32,7 @@ Audited at `e2036e2011` (`main`, 2026-12-15). Several earlier optimizations redu
 ## Exit criterion
 
 Zero legacy items from Sections 1–3 remain on hot in-brick paths, the zero-in-brick-host-read census gate passes (at most one break packet per brick break), `test/test_sentence_fullgraph_regions.py` passes 3/3, and the affected CPU and MPS `bf16` Inductor suites pass and are recorded in [Testing](../Testing.md).
+
+## Device table follow-up (2026-12-16)
+
+The named CPU shadow caches have been removed from the packed path. Selected Sigma reads physical placements and owner columns directly. The cold pair and role inspection methods materialize Python values on request. Feature forms read current weights, and field capacity uses a topology bound while reachability stays on device. Transient IDs and occupancy remain registered device buffers for allocation and checkpoint compatibility. The packed memory writer takes active and sound masks and appends in lane order. See [tests and limitations](../Testing.md#item-2-packed-training-and-metal-profile-2026-12-16).

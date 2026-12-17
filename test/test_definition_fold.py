@@ -114,3 +114,20 @@ def test_definition_fold_uses_the_kept_row_mask_under_its_existing_writer():
     cost=registry_costs(registry,definition_rows=torch.tensor([False,True]))['reconstruction']
     cost.backward()
     assert parameter.grad[0]==0 and parameter.grad[1]>0
+
+
+@pytest.mark.usefixtures('reduced_evidence')
+def test_admitted_definition_witnesses_match_direct_read_and_gradient():
+    from DefinitionFold import prepare_host
+    cs, _, alloc, _, row, source, _, field = fixture()
+    prepare_host(cs, field.device)
+    index = cs.concept_entries(row, source)[0]
+    matrix = alloc.layer(0)
+    weigh(cs, index, .2)
+    sigma, _ = entry_factor(matrix, index)
+    direct = loss(cs, prepare(cs, field))
+    direct_grad, = torch.autograd.grad(direct.sum(), sigma.value)
+    resident = loss(cs, prepare(cs, field, staged=True))
+    resident_grad, = torch.autograd.grad(resident.sum(), sigma.value)
+    assert torch.equal(resident, direct)
+    assert torch.equal(resident_grad, direct_grad)

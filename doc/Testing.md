@@ -6086,7 +6086,7 @@ Phase 2 collapses `attention` backward time by **`59.6×`** (`15.270s -> 0.256s`
   - Targeted CPU regressions (`test_brick_host_boundary.py`, `test_break_packet.py`, `test_device_brick.py`, `test_viterbi_sigmapi.py`, `test_sigmapi_tail.py`, `test_item10_sentence_bricks.py`, `test_doc_links.py`): **`218 passed in 672.28s`**, `0` failed, `0` skipped.
 - **MPS `bf16` Inductor `max-autotune` baseline check (`main` at `acd1b77703`, `S=1 B=4`, `math_chain`, `seed=1`, defaults):**
   - Warmup Brick 0: `4 sentences` in `582.446s` (`0.007 sent/s`, `graphs=16`, `compile=284.99s`, `rounds_per_sentence=52.0`, `input_reconstruction=0.613573`, `944.9 / 3,354.7 MiB` alloc/driver, `conflicts=0`).
-  - Steady Brick 1: `4 sentences` in **`282.007s` (`0.014 sent/s`)**, **`graphs=0`**, **`compile=0.00s`**, `rounds_per_sentence=52.0`, `input_reconstruction=0.380067`, **`936.7 / 4,316.7 MiB`** alloc/driver, **`conflicts=0`**. Confirms zero steady recompiles on MPS `max-autotune`; bottleneck is inside the 52-round steady kernel execution/CPU-fallback path rather than graph breaks.
+  - Steady Brick 1: `4 sentences` in **`282.007s` (`0.014 sent/s`)**, **`graphs=0`**, **`compile=0.00s`**, `rounds_per_sentence=52.0`, `input_reconstruction=0.380067`, **`936.7 / 4,316.7 MiB`** alloc/driver, **`conflicts=0`**. (Superseded below by Codex's Metal diagnosis & `321fbfb6c3` fix keeping `narrow`, `FieldReverse._reverse_core`, and `ChunkJournal._apply_core` native on MPS.)
 - **Remaining non-Pi/Sigma audit & opt-in local Hebbian boundary cut (`antigravity/hebbian-boundary-and-unified-flags`):**
   - Parameter coverage audit on `data/BasicModel_dev4096.xml` (`sigmaPiPredictors=true`, `viterbiCredit=true`): **`94.62%` Pi/Sigma** (`36,624,832 / 38,708,295`). The remaining `2,083,463` (`5.38%`) trainable elements are structural primitives (`LaneKernel` `4.17%`, Codebooks/Embeddings `0.77%`, `PlaceEntries` `0.19%`, small `MotorNetwork` scalars `0.04%`, `FieldReadout` `0.04%`, tiny scalar biases `< 0.02%`) with zero unconverted predictor MLPs/linears.
   - Added opt-in `architecture.training.localBoundaryCut` (default `false` in [model.xsd](../data/model.xsd), wired via [Models.py](../bin/Models.py), [SigmaPi4.py](../bin/SigmaPi4.py), and [InverseLearning.py](../bin/InverseLearning.py)) so entry `_LocalBridge` stages return `dx = None` to cut upstream backprop while internal stack stages continue receiving local inverse-remainder credit.
@@ -6094,3 +6094,68 @@ Phase 2 collapses `attention` backward time by **`59.6×`** (`15.270s -> 0.256s`
 - **Combined 7-opt-in-flag MPS `bf16` eager check (`B=4, S=1, math_chain, seed=1`, all 7 opt-in flags `true`: `sigmaPiPredictors`, `viterbiCredit`, `inverseSigmaPi`, `localBoundaryCut`, `projectOnDemand`, `synchronousRounds`, `sensoryField`):**
   - Brick 0 (warmup): `4 sentences` in `42.343s` (`0.094 sent/s`, `input_reconstruction=0.610227`, `832.2 / 4,255.8 MiB` alloc/driver, `conflicts=0`, `graphs=0`).
   - Brick 1 (steady): `4 sentences` in **`44.141s` (`0.091 sent/s`)**, `input_reconstruction=0.641791`, `834.6 / 4,247.8 MiB` alloc/driver, **`conflicts=0`**, **`graphs=0`**.
+
+## Item 2 packed training and Metal profile (2026-12-16)
+
+Based on `acd1b77703`. The reference run uses `data/BasicModel_dev4096.xml`, `math_chain`, one warmup and one measured brick, benchmark seed 1. CPU uses `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin`. Run `.venv/bin/python test/probe_brick_host_boundary.py --model data/BasicModel_dev4096.xml --data math_chain --batch-size 8 --warmup-bricks 1 --measure-bricks 1 --seed 1`, then add `--sentences-per-brick 2` at B=4 and B=8. The census applies accelerator rules to the measured brick.
+
+The three numbers count reads of device data before, during and after the single break packet inside that brick. The census adds Python dispatch overhead and disables CPU shortcuts on the measured brick. It cannot detect scalar reads introduced later by the compiler. Counts below compare the incoming Item 2 report with the packed parse and mixed writer. S=2 B=8 had already passed on main.
+
+| S | B | Before | Packed writer | Completed | CPU input reconstruction |
+|---|---|---|---|---|---|
+| 1 | 8 | 38 / 1 / 0 | 0 / 1 / 0 | 8 | 0.7044559121131897 |
+| 2 | 4 | 22 / 1 / 0 | 0 / 1 / 0 | 5 | 0.6238896250724792 |
+| 2 | 8 | 0 / 1 / 0 | 0 / 1 / 0 | 9 | 0.526482343673706 |
+
+Commenting out `exist` in the default grammar changes the operator inventory and initialized model. The original 0.5167574882507324 is not reproduced. A separate CPU checkout of `acd1b77703` with only that grammar change produced exactly 0.7044559121131897 at S=1 B=8 (0.563 sent/s without the census). Explicit existence tests opt into that rule. `conclude` remains available to stop thought. It supplies no answer payload.
+
+[Boundary tests](../test/test_brick_host_boundary.py) exercise the three packed training shapes, backward, omission credit, and two consecutive appends with inactive, failed, silent, partial and complete lanes. A partial forest writes the resident points in order. The packed writer stores unbound observations. Full typed relation publication and supervised or interactive thought execution remain separate work. The packed measurements do not certify all lesson configurations.
+
+### ArborStudio Metal diagnosis
+
+On ArborStudio.local, Torch 2.15, `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 PYTORCH_ENABLE_MPS_FALLBACK=1`, with allocator high and low watermark ratios 0.36 and 0.30. The high watermark limited allocations to 10.11 GiB. Driver numbers below are end-of-brick samples. The steady benchmark used `bin/bench_sentence_speed.py --mode steady` with the same corpus and warmup. B=4 S=1 had 52 rounds. The reported 282 s steady time did not reproduce here.
+
+| acd1b77703, B=4 | Brick 1 seconds | sent/s | Driver GiB | Reconstruction |
+|---|---:|---:|---:|---:|
+| Eager | 24.337 | 0.164 | 4.22 | 0.5483831763267517 |
+| Inductor default | 69.495 | 0.058 | 4.18 | 0.5493956208229065 |
+| Inductor default, instrumented | 73.260 | 0.055 | 4.19 | 0.5493956208229065 |
+| Inductor max-autotune requested | 70.339 | 0.057 | 4.18 | 0.5493956208229065 |
+
+The base callable backend discarded the compile mode. Both requested modes used the same region compiler. The steady run compiled zero new graphs. To isolate device time, synchronize around each generated FX graph on a diagnostic run and sample its second steady invocation with `torch.profiler` CPU activities. Backward took 57.45 s. The checkpointed narrow forward ran 154 times including recomputation (14.39 s), its backward 102 times (37.10 s). The generated Metal wrappers for narrow and field reverse each used four Python `int(selector.item())` branches for the full-order Salience conditionals, in both directions. A sampled narrow backward spent 290 ms in four `aten::_local_scalar_dense` calls. This includes waiting for queued device work. No unsupported-op CPU fallback warning appeared. Eager round timing gave 7.61 s for all 52 steps and 4.99 s for backward.
+
+The first experiment moved only narrow to native MPS. It exhausted the 10.11 GiB guard in backward. Running field reverse natively and using unpadded native page bounds still hit that guard. Before backward the latter run had 2,514 MiB allocated. Removing the forecast or occurrence observation compiler individually did not resolve this. Running journal apply natively as well brought active parameters back from 159 to the eager 69 and completed both backward passes. This is consistent with compiled multi-output autograd connecting unused journal results to the loss. The measurements isolate the region without proving the exact internal allocator mechanism.
+
+The fix keeps those three regions on MPS using native PyTorch autograd, compiles eleven other sentence regions and the conceptual bank read, and passes the selected mode through to Inductor. No second optimizer step or CPU fallback was introduced. On the measured final B=4 trace the generated wrappers contained no `.item()` selectors and the sampled graph profiler tables showed no `_local_scalar_dense`. Backward took 5.28 s. A source census alone would have missed this fault.
+
+| Updated grammar and dispatch | Steady seconds | sent/s | Driver GiB | Reconstruction |
+|---|---:|---:|---:|---:|
+| B=4 eager, memory trace | 18.746 | 0.213 | 4.22 | 0.7352096438407898 |
+| B=4 Inductor default | 17.521 | 0.228 | 4.13 | 0.7352096438407898 |
+| B=4 Inductor max-autotune | 17.792 | 0.225 | 4.14 | 0.7352096438407898 |
+| B=8 eager | 22.272 | 0.359 | 5.66 | 0.6839040517807007 |
+| B=8 Inductor max-autotune | 22.814 | 0.351 | 6.68 | 0.6839040517807007 |
+
+No new steady graphs, objective conflicts or unsupported-op CPU fallback warnings appeared in these final runs. At B=8, eager remains slightly faster. The 10 sent/s goal is open. The grammar and dispatch changed together relative to the historical base. The B=4 steady time decreased by a factor of 3.95 between the two max-autotune requests. Comparing eager and compiled results within each grammar isolates parity.
+
+CPU eager without instrumentation, comparing the grammar-only control with the branch, gave 0.563 → 0.527 sent/s (S=1 B=8), 0.568 → 0.483 (S=2 B=4) and 0.509 → 0.447 (S=2 B=8). These single-brick samples shared the machine with other tests. Each pair had identical reconstruction. Native CPU shortcuts give 0.6238899230957031 and 0.5264837741851807 for S=2, so compare like schedules when checking exact equality.
+
+### Direct Metal boundary check and regression coverage
+
+The first S=1 B=8 MPS eager census reported 2 / 1 / 0. The relation count hint was unavailable, so `DefinitionFold.examples` called `indices().tolist()`. Training now stages the witness table at admission and computes activations, class masks and the loss on device. Nonempty topology can still require a host traversal at admission. The resident loss now broadcasts the source mask across all three trailing field dimensions. [Definition fold tests](../test/test_definition_fold.py) compare both the value and the Sigma gradient against a direct witnessed read.
+
+The targeted CPU run including the three training cases, device brick, sentence bricks, host reads, reference ledger and close, break packet, unified controller, retire mode, omission and thought adapters had 195 passes. Four pre-existing reference-close cases require the absent `mtm_reidentification` lesson artifact. All six fullgraph cases passed with `RUN_SLOW=1 RUN_SLOW_FRACTION=1`. The documentation check passed 130 cases in a temporary mirror with the parent WikiOracle documents. Evaluation and omission checks passed 3/3 after distinguishing evaluation from training inside the shared transaction. These suite results precede the final witness staging change.
+
+Additional checks outside the gate exposed failures. The first-Pi inverse lesson had no place among the brought rows on both this branch and a clean `acd1b77703`. Both parameterizations of `test_order0_unions_alternative_percept_conjunctions` failed the signed-lane comparison after allowing an isolated percept reader without an input space. On the base revision these cases failed earlier on the missing input space. No tolerances were changed.
+
+After switching training to the admitted witness table, the three direct MPS bf16 eager probes exited 0. The 11 focused CPU cases covering witness loss and gradient equivalence, mixed lanes, feature lookup, region selection and all three packed training shapes passed. The full CPU probes above were taken before this last MPS-specific finding.
+
+| S | B | MPS reads | Driver GiB at break | MPS bf16 reconstruction |
+|---|---|---|---:|---:|
+| 1 | 8 | 0 / 1 / 0 | 5.67 | 0.6839040517807007 |
+| 2 | 4 | 0 / 1 / 0 | 6.03 | 0.6133583784103394 |
+| 2 | 8 | 0 / 1 / 0 | 9.55 | 0.5187808275222778 |
+
+The MPS census used eager kernels. The Inductor results above are steady timings and generated-wrapper inspections, not a separate compiled census. S=2 B=8 is the closest measured case to the memory ceiling.
+
+For the like-for-like CPU comparison, a second control ran `acd1b77703` with only the default grammar edit. It entered `accelerator_rules()` for the measured brick after ordinary warmup, without the census instrumentation. All three reconstruction values matched the packed CPU table bit for bit, including 0.6238896250724792 and 0.526482343673706 for S=2.

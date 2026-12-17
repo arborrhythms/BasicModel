@@ -669,3 +669,25 @@ def test_feature_table_reads_live_sigma_without_decoding_pairs():
     census.assert_boundary()
     assert torch.equal(first, torch.tensor([[.25, .75], [1., 0.], [0., 0.]]))
     assert torch.equal(second, torch.tensor([[.25, .75], [0., 1.], [0., 0.]]))
+
+
+def test_device_definition_fold_uses_admitted_witnesses_without_row_enumeration():
+    import DefinitionFold
+    # One class with one live witness in the first stream only.
+    field = torch.zeros(1, 2, 1, 2)
+    field[0, 0, 0, 0] = .75
+    read = torch.tensor(.25, requires_grad=True)
+    owner = SimpleNamespace(
+        _field_inventory_rows=lambda device: torch.tensor([1], device=device),
+        _concept_rung_presence=lambda *args, **kwargs: read.expand(1, 1, 1, 2),
+        _def_fold_host=(torch.tensor([2]), torch.tensor([1]), torch.tensor([[1., 0.]]),
+                        torch.tensor([2]), torch.tensor([0])))
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.training_brick(2, field.device):
+            costs = DefinitionFold.loss(owner, DefinitionFold.prepare(owner, field, staged=True))
+            costs.sum().backward()
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert torch.equal(costs, torch.tensor([.25, 0.]))
+    assert read.grad == -1.
