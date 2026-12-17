@@ -64,7 +64,7 @@ def _read_lesson_at_start(sentences, cut=None):
     from data import TheData
     from MathChainTraining import present
     from corpus_lessons import stage_documents
-    from Corpus import admit_training_forms
+    from nomination_fixtures import nominated_forms
     TheData.processLM({split: dict(text=['.'] if split == 'train' else [], label=[])
                       for split in ('train', 'validation', 'test')})
     Language.TheGrammar._configured = False
@@ -82,7 +82,8 @@ def _read_lesson_at_start(sentences, cut=None):
     optimizer = model.getOptimizer(lr=0.)
     curriculum = json.loads(Path('data/corpus-lessons.json').read_text())
     texts, targets = stage_documents(TheData, curriculum['stages'][0])
-    admit_training_forms(model, texts, targets)
+    # The lesson declares its vocabulary: reading a form does not (b6ee83f84e).
+    nominated_forms(model, (*texts, *(target for target in targets if isinstance(target, str))))
     count = 0
 
     class Complete(Exception):
@@ -808,7 +809,8 @@ def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step
     its making. After the lesson every entry of the store reads a symbol of
     a row, the bias, or a symbol one step back; none a basic percept."""
     import re
-    pattern = re.compile(r'nOutput\s*\+\s*1|\(\s*n\s*\+\s*1\s*\)|_bias\s*\+\s*1')
+    # A count of the rows with a spare seat (a tensor's size) is no column.
+    pattern = re.compile(r'(?<!new_full\(\(store\.)nOutput\s*\+\s*1|\(\s*n\s*\+\s*1\s*\)|_bias\s*\+\s*1')
     readers = ('Layers.py', 'Spaces.py', 'FieldProjection.py', 'CaseSelection.py', 'DefinitionFold.py')
     found = [(name, number, line.strip()) for name in readers
              for number, line in enumerate(Path('bin', name).read_text().splitlines(), 1)

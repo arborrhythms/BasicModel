@@ -110,7 +110,10 @@ def test_g1_the_width():
     # personality configurations (ee3cee7bc9 and f9a403df6e) came after item 1.6; every other was
     # there before, and is compared with it.
     added = ("MM_education.xml", "Animus.xml", "Basho.xml", "Basic.xml", "Erasmus.xml",
-             "Cloud.xml", "Heraclitus.xml", "Shankar.xml")
+             "Cloud.xml", "Heraclitus.xml", "Shankar.xml", "Paradox.xml",
+             # The early configuration (b6ee83f84e) and the two development
+             # sizes (4d5484a6a7).
+             "MM_early.xml", "BasicModel_dev4096.xml", "BasicModel_dev8192.xml")
     assert set(added) <= set(configs)
     assert sorted(before["declared"]) == sorted(set(configs) - set(added))
     grown = 0

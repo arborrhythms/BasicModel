@@ -96,14 +96,18 @@ def test_sparse_positive_pi_keeps_candidates_compact_svd_forgetting_and_grad():
     pi.append([keys[0], keys[1]], weight=0.5)
     pi.append([keys[2]], weight=1.0)
 
-    # Candidate pool + competitive routing + grad
-    assert pi.n_candidates == 8 and pi.candidate_weight is not None
-    probe = torch.zeros(1, pi.nInput)
+    # Sensory conjunctions are observed wholes, never dense candidates
+    # (8945332045). The layer it shares with the conceptual Pis has the pool.
+    assert pi.n_candidates == 0 and getattr(pi, 'candidate_weight', None) is None
+    from Layers import SparsePositiveSVDLayer
+    shared = SparsePositiveSVDLayer(pi.nInput, 4, max_k=4)
+    assert shared.n_candidates == 8 and shared.candidate_weight is not None
+    probe = torch.zeros(1, shared.nInput)
     probe[0, 0] = 1.0
-    cand_out = pi.forward_candidates(probe, competitive=True)
+    cand_out = shared.forward_candidates(probe, competitive=True)
     cand_out.sum().backward()
-    assert pi.candidate_weight.grad is not None and torch.isfinite(pi.candidate_weight.grad).all()
-    assert float(pi.candidate_weight.grad.abs().sum()) > 0.0
+    assert shared.candidate_weight.grad is not None and torch.isfinite(shared.candidate_weight.grad).all()
+    assert float(shared.candidate_weight.grad.abs().sum()) > 0.0
 
     # Compact SVD (zero dense svd_u bloat) + forward_pi / reverse_pi round-trip
     pi.consolidate()
@@ -289,8 +293,15 @@ def test_the_order_zero_sigma_is_wired_and_not_penalized(lesson):
     # built without pivots).
     expected_keys = {'order_zero.value', 'order_zero.contrary',
                      'order_zero.held', 'order_zero.table', 'order_zero.stated'}
+    # Two channels keep each entry's four nonnegative routes, and the
+    # candidates' contrary wires (7a23c593db).
+    two_channel = not sigma.negation.scale
+    if two_channel:
+        expected_keys.add('order_zero.four_routes')
     if getattr(sigma, 'n_candidates', 0) > 0:
         expected_keys.update(('order_zero.candidate_weight', 'order_zero.candidate_gain'))
+        if two_channel:
+            expected_keys.add('order_zero.candidate_against')
     assert keys == expected_keys
     assert not hasattr(sigma, 'pivotless') and not hasattr(sigma, 'common') and bool((sigma.held < 0).all())
     for row in range(sigma.nOutput):
@@ -367,15 +378,18 @@ def test_repeated_observations_reserve_one_unnamed_row(lesson):
     assert word is not None
     assert owner.interpret.lookup_word(parts, wholes, form=form, reading=('again', 0)) == word
     row = basic.words[word]
-    assert bool(basic.promoted[row]) and row == rows_before
+    # The declared form's row is published at the close (8945332045).
+    assert row == rows_before and not bool(basic.promoted[row])
+    model._flush_partspace_promotions()
+    assert bool(basic.promoted[row])
     c_row = owner._concept_row_of(word)
     assert owner._row_order(c_row) == 0 and owner.concept_percepts(c_row) == [row]
     lesson['nominated'] = (word, row, c_row)
 
 
 def test_square_every_nominated_row_brings_a_concept(lesson):
-    """Certificate 12: at order zero the concepts equal the nominated rows in
-    number; a new concept reads its own row first, its diagonal, and at
+    """Certificate 12: at order zero every declared form's row brings one
+    concept of its own, and a row only observed brings none (b6ee83f84e); a new concept reads its own row first, its diagonal, and at
     most ``sigmaInputs`` rows in all, chosen by its wiring among the
     admitted rows and their rows one step back, each weight from the random
     start and then learned, none set by rule (rule 62)."""
@@ -391,11 +405,13 @@ def test_square_every_nominated_row_brings_a_concept(lesson):
     assert entries[0][0] == row and 0 < len(entries) <= sigma.K
     assert all(bool(owner._order_zero_admitted()[i]) for i, _ in entries)
     assert not any(weight == 1. for _, weight in entries)
-    nominated = [r for r in range(len(basic.index)) if bool(basic.promoted[r])]
+    nominated = sorted(basic.words.values())
+    assert row in nominated and all(bool(basic.promoted[r]) for r in nominated)
     concepts = {r: owner.concept_of_basic_percept(r) for r in nominated}
     print(dict(nominated_rows=len(nominated),
                rows_without_concept=sum(concept is None for concept in concepts.values())))
     assert all(concept is not None for concept in concepts.values())
+    assert len(set(concepts.values())) == len(concepts)
 
 
 # Certificate 23 (a) to (c): Pi and Sigma at the basic level, the Not one order up.
@@ -554,7 +570,7 @@ def _read_lesson(sentences):
     from data import TheData
     from MathChainTraining import present
     from corpus_lessons import stage_documents
-    from Corpus import admit_training_forms
+    from nomination_fixtures import nominated_forms
     TheData.processLM({split: dict(text=['.'] if split == 'train' else [], label=[])
                       for split in ('train', 'validation', 'test')})
     Language.TheGrammar._configured = False
@@ -563,7 +579,8 @@ def _read_lesson(sentences):
     optimizer = model.getOptimizer(lr=.001)
     curriculum = json.loads(Path('data/corpus-lessons.json').read_text())
     texts, targets = stage_documents(TheData, curriculum['stages'][0])
-    admit_training_forms(model, texts, targets)
+    # The lesson declares its vocabulary: reading a form does not (b6ee83f84e).
+    nominated_forms(model, (*texts, *(target for target in targets if isinstance(target, str))))
     sentences = sentences(model) if callable(sentences) else int(sentences)
     count = 0
 
