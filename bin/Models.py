@@ -22231,7 +22231,16 @@ class BasicModel(BaseModel):
         silent = SilenceLayer.silent(state[1][11][:, sid], active)
         self._sentence_silence = silent
         transitions = isinstance(store, LTM0) and self.idea_transitions
-        if store is not None:
+        from MemoryActivity import deferred
+        silent_heads = None
+        if (isinstance(store, LTM0) and not transitions and not store.writes_deferred
+                and not deferred() and packet is not None and getattr(packet, '_training_scope', None) is not None
+                and not any(item is not None for item in (*observation['partial'], *view['payloads']))
+                and self.__dict__.get('_pending_direct_remembers') is None):
+            # With no tree to interleave, the entire close is one masked
+            # append. Partial trees keep their existing ordered writer.
+            silent_heads = SilenceLayer.write_masked(store, silent)
+        elif store is not None:
             silent_rows = (b for b, write in enumerate(silent.tolist()) if write)
             for b in _keeping_transitions(store, silent_rows, transitions):
                 partial = observation['partial'][b]
@@ -22341,10 +22350,12 @@ class BasicModel(BaseModel):
                         and not store.__dict__.get('_writes_deferred', False)):
                     self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
         if store is not None:
-            roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
+            roots = silent_heads
             proprio = self.conceptualSpace.stm.proprioception
-            if packet is not None and getattr(packet, '_training_scope', None) is not None:
-                roots = proprio._heads.new_tensor(roots)
+            if roots is None:
+                roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
+                if packet is not None and getattr(packet, '_training_scope', None) is not None:
+                    roots = proprio._heads.new_tensor(roots)
             proprio.publish_heads(self._sentence_ticks[int(sid)], roots)
         fields = []
         registry = _boundary_registry(self)

@@ -397,3 +397,36 @@ def test_new_thought_store_allocates_in_the_writers_device_scope():
     reads.assert_boundary()
     assert stores[0][0] is store
     assert store.slots.device == store.parts.refs.device == like.device
+
+
+def test_masked_silence_keeps_live_rows_and_stable_occurrence_names():
+    from Interpret import SilenceLayer
+    from Memory import LTM0
+    from Occurrence import operand_name
+    from architecture import WHERE_WIRES, WHEN_WIRES
+    width = WHERE_WIRES + WHEN_WIRES
+    reference, actual = (LTM0(width, capacity=5, episodic_concepts=2) for _ in range(2))
+    for store in (reference, actual):
+        store.append_idea(torch.ones(width), trust=.5)
+    depth = torch.tensor([-1, 1, 3, -1, -1, 0])
+    active = torch.tensor([True, True, True, False, True, True])
+    expected = [-1] * len(depth)
+    for lane in (0, 4):
+        row = SilenceLayer.write(reference, reference.slots[0])
+        expected[lane] = operand_name(reference.row_name(row))
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(len(depth), depth.device):
+            heads = SilenceLayer.write_masked(actual, SilenceLayer.silent(depth, active))
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert packet.reads == 1 and heads.tolist() == expected
+    assert len(reference) == len(actual) == 3
+    for name in (*reference.columns, 'names_issued'):
+        assert torch.equal(getattr(reference, name), getattr(actual, name)), name
+    before = actual.row_names.clone()
+    with pytest.raises(OverflowError, match='LTM0 construction capacity'):
+        with packet.brick(3, depth.device):
+            SilenceLayer.write_masked(actual, torch.ones(3, dtype=torch.bool))
+            assert packet.reads == 1
+    assert len(actual) == 3 and torch.equal(before, actual.row_names)

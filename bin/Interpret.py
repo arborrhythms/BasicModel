@@ -175,6 +175,41 @@ class SilenceLayer(GrammarLayer):
         return active & (depths < 0)
 
     @staticmethod
+    @torch.no_grad()
+    def write_masked(store, silent):
+        """Append NULL occurrences in lane order and return tagged heads.
+
+        The rank of a live lane is its offset from the old name floor.
+        No inactive stream takes an address. Write a contiguous prefix
+        without a data-dependent slice or duplicate scatter destinations.
+        """
+        from Meaning import require_sentence_tensor
+        from RowTime import HORIZON
+        first = len(store)
+        width = min(len(silent), store.capacity - first)
+        count = silent.sum(dtype=torch.long)
+        valid = (count <= width) & (store.names_issued + count <= HORIZON)
+        require_sentence_tensor(count <= width, 'LTM0 construction capacity exhausted', OverflowError)
+        require_sentence_tensor(store.names_issued + count <= HORIZON,
+                                'an occurrence time must fit the declared time ladder')
+        names = store.names_issued + silent.long().cumsum(0)
+        step = torch.arange(width, device=silent.device)
+        live = valid & (step < count)
+        def write(column, fill):
+            rows = column.narrow(0, first, width)
+            gate = live.reshape(-1, *([1] * (column.ndim - 1)))
+            rows.copy_(torch.where(gate, fill, rows))
+        write(store.slots, 0.)
+        write(store.trust, 0.)
+        write(store.referent, store.referent.new_tensor([0, -1]))
+        write(store.activity, store.activity_config.default)
+        write(store.row_names, store.names_issued + step + 1)
+        added = torch.where(valid, count, 0)
+        store.names_issued.add_(added)
+        store.count.add_(added)
+        return torch.where(valid & silent, -names - 2, -1)
+
+    @staticmethod
     def write(store, like):
         """The silent sentence's row: no word, no concept, no trust; it
         carries only the present's stamp."""

@@ -5957,3 +5957,69 @@ in eager mode and under Inductor. Compare reconstruction, witness addresses
 and work debits. Record the three read counts, compiler time, steady sent/s
 and peak allocated and driver memory under the standard limit. This CPU
 receipt contains no new MPS measurements.
+
+### Item 2 device work and sentence break, 2026-12-16
+
+**Exit gate open.** The reference run starts at `e1e8a881a1`. Each CPU
+probe used `accelerator_rules()`, `BasicModel_dev4096.xml`, `math_chain`,
+one warmup brick, one measured brick and the requested seed 1. Counts are
+reads before, at and after the packet. The probe exits 1 for any pre-packet
+read. Throughput comes from separate uninstrumented CPU steady runs during
+the place publication change. It does not measure the final code.
+
+| S | B | Starting reads | Measured reads | CPU sent/s before → interim | Probe input reconstruction |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 8 | 144 / 1 / 0 | 38 / 1 / 0 | 0.706 → 0.651 | 0.5176039934158325 |
+| 2 | 4 | 103 / 1 / 0 | 22 / 1 / 0 | 0.494 → 0.484 | 0.707435131072998 |
+| 2 | 8 | 38 / 1 / 0 | 2 / 1 / 0 | 0.530 → 0.447 | 0.5423228740692139 |
+
+Each row is the last complete strict run before adding masked silence
+publication. All three exited 1. The S=2 B=8 run preceded the admission
+refactor. No XML defaults changed.
+
+The first-Pi place inventory now publishes new definitions at a successful
+brick break. The inverse sees the opening inventory until then. In an
+isolated CPU comparison during development, restoring immediate publication
+alone gave the starting reconstruction values 0.5167574882507324,
+0.6203904151916504 and 0.5408159494400024 in table order. That comparison
+identifies a timing effect. It does not establish exact parity for the
+current accelerator path.
+
+The initial S=2 B=8 run after static bank sizing reported eight dynamic
+row selections in `field_factor`, one parse download in `_program_entries`
+and one silence-mask download in `_commit_sentence`. The field now uses
+bounded row tiles and the next run measured just the latter two transfers.
+The grammar interpreter needs an operation sequence to build Python clause
+objects. The memory writer needs to know which streams publish silence,
+including which have a partial tree to retain. Discarding an unfinished
+parse or presuming silence would change memory. Both require a tensor
+representation through the write, including the active and sound masks.
+
+For a close with no tree writes, the new masked silence writer uses
+the cumulative count of live silent lanes to assign consecutive occurrence
+names. The regression in `test_brick_host_boundary.py` checks mixed depths,
+an inactive stream, pre-existing content, and capacity failure without a
+partial append. All 34 tests in that file and `test_break_packet.py` passed.
+The typed writer still handles partial trees and transition recording.
+
+Admission reuses the selected trial tree and resolves only its lexical
+aliases. Reference preview shares the same device eligibility mask across
+its link menus. The serial thought executor still
+decodes a winning action, publishes witnesses and updates the retained tree.
+
+The probe counts host observations of device-derived values. One transfer
+can carry an entire table. The probe does not measure transferred bytes,
+kernel launches, utilization or total Python work. A zero-read result alone
+would not establish linear throughput scaling.
+
+The six CPU fullgraph cases passed with `RUN_SLOW=1 RUN_SLOW_FRACTION=1`.
+The unified-controller and retire-mode tests are unchanged. The latter
+passed after bounding percept seats by the shared encoder. The link suite
+passed with the parent WikiOracle documents present. An additional
+`test_item17_sparse_ldu.py` first-Pi inverse case found an empty brought
+inventory on both this branch and the base, failing at `~place_rows`.
+
+**Antigravity handoff.** On MPS bf16, check eager and Inductor at B=4 and
+B=8 with both brick lengths. Compare the active window, seat occupancy,
+signed witnesses, gradients, reconstruction and peak driver memory.
+No new MPS measurements are included here.
