@@ -182,8 +182,8 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         rows = torch.tensor([True, False])
 
         def fn(symbols, primed, chose, *tree):
-            scores, percepts, encoded, _ = att_net(CognitiveState.from_open(symbols, primed=primed), tree)
-            return scores, percepts, rr.look(encoded, chose)
+            round_ = att_net(CognitiveState.from_open(symbols, primed=primed), tree)
+            return round_.scores, round_.percepts, rr.look(round_.encoded, chose)
 
         compiled = torch.compile(fn, fullgraph=True, backend="eager")
         eager = fn(cog.symbols, cog.primed, rows, *s)
