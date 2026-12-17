@@ -10584,8 +10584,8 @@ class ConceptStore(Layer):
     def raise_ladder(self, row, order):
         """The rung at ``order`` of store row ``row``'s ladder, made where it
         has none: a rung at each order between its highest and ``order``,
-        each reading the pass-through of the rung one order below, which is
-        its slot's diagonal, and no other entry. Raises the capacity error
+        each reading the pass-through of the rung one order below and no
+        other entry. Raises the capacity error
         where an order has no free row."""
         order = int(order)
         rows = self.ladder_rows_of(row)

@@ -1094,6 +1094,25 @@ class SigmaPi4Layer(Layer):
         lanes = signed_lanes(y, dim=-2) if self.reduce_output else y
         return self.pi.reverse(self.sigma.reverse(lanes))
 
+    def reverse_change(self, lanes: torch.Tensor, y: torch.Tensor, change: torch.Tensor) -> torch.Tensor:
+        """The input change whose output is ``y`` less ``change``, taken at
+        the state ``lanes`` that gave ``y``. Both ways back start from the
+        forward's own rows: the Sigma from its two output lanes (a reduced
+        output's change split evenly between them), the Pi from its output
+        ``pi(lanes)``. A Sigma with fewer outputs than hidden rows has no
+        unique way back. Inverting ``y`` alone gives a least-norm preimage
+        that can leave the Pi's ``(0, 1]``, where the Pi's way back
+        saturates and the change vanishes, and a reduced ``y`` alone does
+        not say which lane pair the Sigma read."""
+        hidden = self.pi(lanes)
+        out = self.sigma(hidden)
+        if self.reduce_output:
+            half = change.unsqueeze(-2) * change.new_tensor([.5, -.5])[:, None]
+            moved = self.sigma.reverse(out) - self.sigma.reverse(out - half.to(out))
+        else:
+            moved = self.sigma.reverse(out) - self.sigma.reverse(out - change.to(out))
+        return self.pi.reverse(hidden) - self.pi.reverse(hidden - moved)
+
 
 def batched_marker_stacks(stacks, value):
     """Leading axis indexes independent free-Pi / Householder stacks."""

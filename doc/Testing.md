@@ -7264,3 +7264,48 @@ The separate `test_item17_look_network.py` suite had the same five
 failures and three passes here and in a clean archive of parent
 `433d8df96`. Those tests directly access a linear request head's
 `weight` or `bias` on a SigmaPi4Stack. No assertions were relaxed.
+
+## Sweep fixes on `claude/sweep-tail-and-sigma` (2026-12-17)
+
+Branched from `9f7abe3b89`. The upstream-credit issue above is fixed:
+`SigmaPi4Layer.reverse_change` inverts the forward's own Σ output with the
+error split across its lanes, so the Pi's reverse no longer starts outside
+`(0, 1]`. In 256 unseeded draws there were no zero-gradient failures, against
+13 in 64 before.
+
+**CPU sweep.** `test/test_report.py --workers 3 --memory-gib 24 --suite-timeout 28800`,
+`BASICMODEL_DEVICE=cpu`, ArborStudio.local, Torch 2.15, exported tree at
+`26efa018ff`. 9156 of 9231 cases completed, with 327 failures; aggregate
+peak was 11.3 GiB. One worker reached its 1800 s limit on
+`test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading`.
+The 74 cases queued behind it were run separately: 55 passed, 17 skipped,
+1 xpassed, and 1 failed. That failure,
+`test_fixation_error_reaches_the_request_and_preserves_native_displacement`
+(`SigmaPi4Stack` has no `weight`), also fails at `9f7abe3b89`.
+
+**Base comparison.** The 327 failing ids were rerun at `9f7abe3b89` on the
+same host, and 321 also failed or errored there. Of the other six:
+
+- `test_packed_training_one_packet[1-8]` and `[2-8]`, and
+  `test_a_diagonal_begins_near_one_and_every_other_entry_at_the_random_start`,
+  passed when rerun alone.
+- `test_model_retains_both_sources_after_on_demand_look_and_imagination` and
+  `test_native_answer_uses_owned_ideas_without_dense_symbol_state[True-development]`
+  are intermittent at the base commit and at this branch's first commit,
+  which changes only a test.
+- `test_policy_records_work_but_departure_uses_reconstruction_and_answer`
+  fails 3 of 3 at the base commit.
+
+No failure is new on this branch. The four `test_doc_links.py` failures come
+from the exported tree having no superproject. In the checkout,
+`test/test_doc_links.py` passes 131 of 131.
+
+**MPS bf16.** Settings were `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 PYTORCH_ENABLE_MPS_FALLBACK=1`
+with high and low watermark ratios of 0.35 and 0.30. The run covered the
+changed and listed files: the reserved-tail, inverse Σ/Π, reconstruct,
+symbols, sentence-end-state and order-zero definition tests. Peak driver
+memory was 1.32 GiB, well below 10.66 GiB. With the order-zero fixture fix,
+`test_order0_percept_definitions.py` passes 6 of 6 on MPS. Four
+`test_understanding_reconstruct.py` cases fail on MPS here and at
+`9f7abe3b89`, because numeric input mixes host and device tensors (see
+[Open issues](../todo.md#open-issues)).

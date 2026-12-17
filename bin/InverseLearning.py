@@ -1365,7 +1365,7 @@ class _LocalBridge(torch.autograd.Function):
         x, y = ctx.saved_tensors
         layer = ctx.layer
         err_y = error.to(y.dtype)
-        dx = None if ctx.cut_upstream else (layer.reverse(y) - layer.reverse(y - err_y)).to(x)
+        dx = None if ctx.cut_upstream else layer.reverse_change(x, y, err_y).to(x)
         r_dtype = ctx.receipt_dtype
         a = x.reshape(-1, 2 * layer.pi.nInput).to(r_dtype)
         b = err_y.reshape(a.shape[0], -1).to(r_dtype)
