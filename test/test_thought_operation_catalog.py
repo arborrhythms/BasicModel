@@ -825,11 +825,12 @@ def test_canonical_thought_executors_use_only_their_named_capability_views():
         def equal(self, left, right): return float(torch.equal(left, right))
         def extent(self, value): return dict(value=value, support_true=1., support_false=0.)
         def negate(self, value): return value
-        def intuition(self, *, row, work):
-            value = ConceptualMeaning.from_description(torch.ones(4))
+        def intuition(self, operand, *, row, work):
+            assert operand is meaning
             assert row == 0
             assert isinstance(work, QueryWorkBudget)
-            return None
+            # An open prediction can carry zero evidence on both poles.
+            return operand.roles.new_zeros(1, 2), True
     class LTMRead:
         def implication_rules(self, **limits): return ('selected-rule',)
         def bind_reference(self, meaning, role, **limits):
@@ -884,6 +885,8 @@ def test_canonical_thought_executors_use_only_their_named_capability_views():
     assert results['intuit']['support_true'] == 0.
     assert results['intuit']['value'] is None
     assert results['intuit']['knowing_written']
+    assert results['intuit']['learned_field']
+    assert results['intuit']['support_false'] == 0.
     assert results['act']['emission'] is meaning
     assert not hasattr(context, 'reasoner')
 
