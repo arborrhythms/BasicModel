@@ -6384,3 +6384,85 @@ On ArborStudio the direct sparse matcher agreed with the portable read for
 native, absent, anonymous, wrong-order and inactive slots. Separate checks
 exercised B=1, 4 and 8 and banks of 2 and 129 keys.
 
+
+## Single pump cognition
+
+On 2026-12-16 the opt-in [single pump](plans/2026-12-16-single-pump-cognition.md)
+ran directly on ArborStudio.local. The first matrix used the code at
+`71d2ffa43`, including the motor and staged Viterbi fixes. A temporary
+copy of `BasicModel_dev4096.xml` enabled `singlePump`, `synchronousRounds`,
+`sensoryField`, `projectOnDemand`, `sigmaPiPredictors` and `viterbiCredit`
+in architecture, plus `inverseSigmaPi` and `localBoundaryCut` in training.
+All remain off by default.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin
+# E uses MODEL_COMPILE=none. I uses MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune.
+.venv/bin/python test/probe_brick_host_boundary.py --aten-census --mode work \
+  --model data/Pump.xml --data math_chain --batch-size "$B" --sentences-per-brick "$S" \
+  --warmup-bricks 1 --measure-bricks 1 --seed 1 --cut-cache "$CUT_CACHE"
+```
+
+These single steady bricks include the native census and phase timing.
+Throughput counts completed sentences. Turn and lane fractions count a
+command issued over slots evaluated. Reads are before, at and after the
+packet. Graphs are new graphs / breaks. Memory is allocated / driver MiB
+at the sample, with allocator limits set for this machine. The samples
+do not measure instantaneous peaks.
+
+| S | B | Mode | Done | Wall s | Sent/s | Forward s | Backward s | Turns | Lanes | Input reconstruction | Reads | Graphs | MiB |
+|--:|--:|:--|--:|--:|--:|--:|--:|--:|--:|--:|:--|:--|--:|
+| 1 | 4 | E | 4 | 14.730 | 0.272 | 13.475 | 0.500 | 34/52 | 50/208 | 0.6612398028373718 | 0/1/0 | 0/0 | 860/2968 |
+| 1 | 4 | I | 4 | 14.275 | 0.280 | 13.047 | 0.475 | 34/52 | 50/208 | 0.6612398028373718 | 0/1/0 | 0/0 | 864/3912 |
+| 1 | 8 | E | 8 | 13.394 | 0.597 | 12.047 | 0.705 | 47/52 | 121/416 | 0.7469938397407532 | 0/1/0 | 0/0 | 1020/5150 |
+| 1 | 8 | I | 8 | 13.253 | 0.604 | 11.907 | 0.667 | 47/52 | 121/416 | 0.7469938397407532 | 0/1/0 | 0/0 | 1025/5102 |
+| 2 | 4 | E | 5 | 22.602 | 0.221 | 20.960 | 0.872 | 50/104 | 72/416 | 0.5962276458740234 | 0/1/0 | 0/0 | 899/4702 |
+| 2 | 4 | I | 5 | 24.984 | 0.200 | 22.927 | 1.108 | 50/104 | 72/416 | 0.5962276458740234 | 0/1/0 | 0/0 | 902/4582 |
+| 2 | 8 | E | 9 | 32.113 | 0.280 | 29.482 | 1.529 | 49/108 | 133/864 | 0.6686365008354187 | 0/1/0 | 0/0 | 1079/8322 |
+| 2 | 8 | I | 9 | 30.734 | 0.293 | 28.185 | 1.426 | 49/108 | 133/864 | 0.6686364412307739 | 0/1/0 | 0/0 | 1080/8282 |
+
+At S=1 B=8 the earlier seven-option schedule recorded 0.544 eager and
+0.560 Inductor sent/s with reconstruction near 0.746962. A different
+choice schedule changes the result. There is no claim of loss parity
+or a statistically established speedup. S=2 completed 5/8 and 9/16
+sentences. Eager and Inductor differ slightly at S=2 B=8. No motor
+stroke was issued in the matrix, so the forced motor tests matter.
+
+**Stage 4.** Keep a single shared downward expectation on this route.
+Compare held-out output, credit and sentence completion before removing
+the independent request forecast, motor descent or legacy close adapters
+from other routes. The next speed experiment should reduce evaluated work
+in idle rounds. Only 133 of 864 lane slots issued commands at S=2 B=8.
+Silence alone does not imply a lane is safe to skip. Preserve cognitive
+time, delayed edges, terminal credit and rollover on any shortened path.
+
+### After main’s cache cleanup
+
+Code at `95e18296d` includes main through `1721405f5` and the resident
+set operand and structural seat fixes. The same protocol measured the
+full combination again at B=8. Solo enables only `singlePump` on the base
+model. Its backward took 12.595 s, so sharing a traversal alone leaves
+substantial learning cost. The different configurations train different
+objectives. These measurements do not isolate a single cause.
+
+| Options | S | B | Mode | Done | Wall s | Sent/s | Forward s | Backward s | Turns | Lanes | Input reconstruction | Reads | Graphs | MiB |
+|:--|--:|--:|:--|--:|--:|--:|--:|--:|--:|--:|--:|:--|:--|--:|
+| Full | 1 | 8 | E | 8 | 15.997 | 0.500 | 14.490 | 0.752 | 47/52 | 121/416 | 0.7469938397407532 | 0/1/0 | 0/0 | 1020/5150 |
+| Full | 1 | 8 | I | 8 | 16.289 | 0.491 | 14.690 | 0.746 | 47/52 | 121/416 | 0.7469938397407532 | 0/1/0 | 0/0 | 1025/5158 |
+| Full | 2 | 8 | E | 9 | 35.107 | 0.256 | 32.354 | 1.585 | 49/108 | 133/864 | 0.6686365008354187 | 0/1/0 | 0/0 | 1079/8322 |
+| Full | 2 | 8 | I | 9 | 32.138 | 0.280 | 29.688 | 1.433 | 49/108 | 133/864 | 0.6686364412307739 | 0/1/0 | 0/0 | 1081/8250 |
+| Solo | 1 | 4 | E | 4 | 24.683 | 0.162 | 11.845 | 12.595 | 28/52 | 36/208 | 0.7353099584579468 | 0/1/0 | 0/0 | 935/4561 |
+
+**CPU checks.** Used CPU eager, AMP and autoload off, one OMP and MKL
+worker and `RUN_SLOW=1 RUN_SLOW_FRACTION=1`. On the final code all ten
+`test_single_pump.py` cases and both `test_single_pump_one_packet` shapes
+passed. These include a forced ascent → choice → descent → output sequence,
+a silent motor gradient check, rollover isolation, deferred overflow and
+a single inverse commit. All ten Viterbi tests passed after the merge.
+The broader runs during development passed 114 cases across single pump,
+stage 3, brick boundary, Viterbi, retire mode and unified thought controller,
+and 97 across single pump, brick boundary, inverse learning, local boundary
+cut, Viterbi and sentence bricks. These suites overlap. The documentation
+link check passed 131 cases with the parent WikiOracle docs available.

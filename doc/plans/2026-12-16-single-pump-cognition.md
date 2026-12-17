@@ -1,6 +1,6 @@
 # One graph pump per unit of cognition
 
-**Proposed execution contract, 2026-12-16.** Attention drives one traversal
+**Execution contract, 2026-12-16.** Attention drives one traversal
 up the graph and one traversal back down. This pair is a **pump**. Open
 Attention (OA) takes one pump. Focused Attention (FA) may take many. A
 sentence ends independently in each stream. A brick groups sentences for
@@ -10,6 +10,29 @@ This specifies a successor to the [current loop](../ModelLoop.md) at
 `134e95fd51`. It revises the timing in the [December 15 discussion](2026-12-15-attention-and-cognition.md).
 The key decision is **Attention can choose from what the current ascent
 revealed. Its choices cannot change the evidence that just came up.**
+
+## Implementation status
+
+Enable `<singlePump>true</singlePump>` under `<architecture>`. It defaults
+to false. It selects the synchronous layout internally and is incompatible
+with `laggedRounds`. The other experiments remain independent.
+
+The focused loop in [SentenceAttends](../../bin/SentenceAttends.py) reuses
+the opening reading when available. [GraphPump](../../bin/GraphPump.py)
+keeps physical expectations separate from raw observations. The ascent
+reuses the occurrence bank. An explicit look contributes a learned highlight
+to the same descent as ordinary activity. Union and intersection combine
+the resident operand directly. Extension and intension consume the two
+directions already available. Motor proposals use the same bottom rows,
+with a pressure gate and a separate cursor per stream. An accepted stroke
+feeds its position, strongest address and strength into the following pump.
+
+With `viterbiCredit`, a local one-step concept error trains the highlight.
+With `inverseSigmaPi`, the traversal stages sparse local learning records
+for the existing batch commit. `localBoundaryCut` remains separately selectable.
+The default loop and its trained heads remain available. The [measurements](../Testing.md#single-pump-cognition)
+cover the focused schedule. Incremental recomputation of only changed
+orders, quality equivalence and retirement of the old heads remain open.
 
 ## One pump
 

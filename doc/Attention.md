@@ -16,7 +16,7 @@ The [proposed alternation of Attention and Cognition](plans/2026-12-15-attention
 would separate automatic sensory and motor writes from deliberate focus.
 The following schedules describe the current implementation.
 
-The [single-pump proposal](plans/2026-12-16-single-pump-cognition.md) gives Attention three functions at the apex, `attend()`, `operator()` and `act()`. The schedules below describe the existing implementation.
+The opt-in [single pump](plans/2026-12-16-single-pump-cognition.md) lets Attention choose `attend()`, `operator()` and `act()` from the same ascent. The common descent supplies the next encounter and this pump’s motor junctions. The schedules below remain available with `singlePump` off.
 
 ## Execution schedules
 
