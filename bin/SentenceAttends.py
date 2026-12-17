@@ -3286,8 +3286,14 @@ class Attends:
             object.__setattr__(look_field, name, val)
         extent, words, looked, lit = flat[n_cf:n_cf + 4]
         look_state = flat[n_cf + 4] if meta['has_look_state'] else None
+        perceived, inventory_rows = meta['perceived'], meta['inventory_rows']
+        # ``_run`` holds ``meta`` through the checkpoint frame, and the frame is
+        # held by the saved-tensor hooks of the graph ``perceived`` carries: a
+        # cycle through C++ that gc cannot break. Empty it so the sentence's
+        # graph goes when the sentence does.
+        meta.clear()
         return (look_field, extent, words, looked, lit,
-                meta['perceived'], meta['inventory_rows'], look_state)
+                perceived, inventory_rows, look_state)
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
                     encoded=None, cur_live=None, focus=None, projected=None, sent_idx=None):
