@@ -97,6 +97,9 @@ def _make_serial_model():
 def _one_input(model):
     loader = model.inputSpace.data.data_loader(split="train", num_streams=1)
     inp_items, _ = next(iter(loader))
+    # Reading creates no words (b6ee83f84e): declare the sentence's forms.
+    from nomination_fixtures import nominated_sentences
+    nominated_sentences(model, list(inp_items))
     return model.inputSpace.prepInput(inp_items)
 
 
