@@ -188,6 +188,8 @@ class MotorNetwork(nn.Module):
         self.proprio_scale = nn.Parameter(torch.zeros(encoding.proprio_width))
         self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
         self.selection = nn.Parameter(torch.zeros(self.rows, 2))
+        self.temporal_selection = (nn.Parameter(torch.zeros(8, 2))
+                                   if TheXMLConfig.get('architecture.singlePump', default=False) else None)
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
         # Temporal contrast across opening/delayed frames on unit-normalized coordinates.

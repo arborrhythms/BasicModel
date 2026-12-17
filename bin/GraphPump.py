@@ -217,7 +217,10 @@ def bottom_rows(bank, articulation, capacity):
     if articulation is None:
         return bank, None, None
     extra = articulation.percepts
+    lexical = getattr(articulation, 'lexical', None)
     raw = torch.cat((bank, extra.reshape(-1)))
+    if lexical is not None:
+        raw = torch.cat((raw, lexical.percepts.reshape(-1)))
     valid = (raw >= 0) & (raw < capacity)
     addresses = raw.masked_fill(~valid, capacity)
     positions = torch.arange(len(raw), device=raw.device)
@@ -225,7 +228,13 @@ def bottom_rows(bank, articulation, capacity):
         0, addresses, positions, 'amin')
     slot = first[addresses]
     unique = valid & (positions == slot)
-    projected = articulation._replace(percepts=slot[len(bank):].view_as(extra).masked_fill((extra < 0) | (extra >= capacity), -1))
+    def project(values, start):
+        destinations = slot.narrow(0, start, values.numel()).view_as(values)
+        return destinations.masked_fill((values < 0) | (values >= capacity), -1)
+    projected = articulation._replace(percepts=project(extra, len(bank)))
+    if lexical is not None:
+        projected = projected._replace(lexical=lexical._replace(
+            percepts=project(lexical.percepts, len(bank) + extra.numel())))
     return addresses.masked_fill(~unique, 0), unique, projected
 
 

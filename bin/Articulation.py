@@ -146,3 +146,99 @@ def opening(model, concepts, live):
     peers = (valid.sum(-1, keepdim=True) - 1).clamp_min(1)
     scores = direct + (context.sum(-1, keepdim=True) - context) / peers
     return Articulation(selected[..., 0], selected[..., 2:], scores / SELECTION_SCALE, valid, sensory)
+
+
+class Temporal(NamedTuple):
+    """Two motor candidates from the current and unit-delayed percept fields.
+
+    The projection is tied across identities. Context is population size,
+    presence of a prior observation and change in the active support.
+    The empty projection leaves the ordinary motor inverse unchanged.
+    """
+    percepts: torch.Tensor
+    scores: torch.Tensor
+    live: torch.Tensor
+    lexical: Articulation | None = None
+    readings: torch.Tensor | None = None
+
+    @classmethod
+    def project(cls, weights, current, previous, spans, rows, live):
+        support = torch.stack((current, previous), 1)
+        # Prefer an active whole over its own shorter parts.
+        mass, at = (support * spans).max(-1)
+        valid = (mass > 0) & live.any(-1, keepdim=True)
+        changed = ((current > 0) != (previous > 0)).any(-1)
+        context = (live.sum(-1) > 1).long() * 4 + valid[:, 1].long() * 2 + changed.long()
+        scores = weights[context] / SELECTION_SCALE
+        return cls(rows[at].masked_fill(~valid, -1).unsqueeze(-1), scores, valid, readings=live)
+
+    def with_reading(self, accepted):
+        # A current motor candidate must have been attended. A delayed one
+        # can be retrieved after a cue has reached STM.
+        lexical = None if self.lexical is None else self.lexical.with_reading(accepted)
+        # A pooled current field cannot identify which of several units
+        # supplied its maximum. Wait for every live unit in that case.
+        cue = accepted.any(-1)
+        complete = cue if self.readings is None else cue & (accepted | ~self.readings).all(-1)
+        return self._replace(live=self.live & torch.stack((complete, cue), -1), lexical=lexical)
+
+    def activity(self, broad):
+        if self.lexical is not None:
+            broad = self.lexical.activity(broad)
+        return Articulation.activity(self, broad)
+
+    def menu(self, chooser, menu, painted, left, pending, *, unread):
+        if self.lexical is not None:
+            menu = self.lexical.menu(chooser, menu, painted, left, pending)
+        evidence = self.scores.detach().tanh().masked_fill(~self.live, -1.)
+        drive = torch.where(self.live.any(-1), evidence.amax(-1), 0.)
+        spent = painted[3] > 0
+        seek = drive.relu() * unread * ~spent
+        speak = drive.relu() * ~unread * ~spent
+        stop = torch.where(spent, drive.abs(), (-drive).relu())
+        # Complementary pressure on the shared menu. An untrained or
+        # unsupported source contributes neither encouragement nor veto.
+        delta = torch.stack((stop - seek - speak, seek - stop - speak, speak - seek - stop), -1)
+        columns = torch.cat((chooser._look_menu_columns[1:2], chooser._push_menu_column,
+                             chooser._tree_menu_columns[:1]))
+        return menu.index_add(1, columns, delta.to(menu) * (2 * math.log(menu.size(1))))
+
+    def credit(self, positive, silence):
+        supported = (positive & self.live).any(-1) | silence
+        mask = self.live & supported[:, None]
+        loss = F.binary_cross_entropy_with_logits(self.scores.float(), positive.float(), reduction='none')
+        return (loss * mask).sum(-1) / mask.sum(-1).clamp_min(1)
+
+    def loss(self, model):
+        # Compare native addresses only after the policy has committed.
+        from FieldReverse import codebook
+        basic = model._concept_owner().basic_percepts
+        rows, table = codebook(basic)
+        answers = [model.inputSpace.data.what(q) for q in model._sentence_answer_questions]
+        words = [a.what if a.available and isinstance(a.what, str) else None for a in answers]
+        width = table.size(1)
+        targets = [list(w.encode('utf-8')) if w else [] for w in words]
+        wanted = table.new_tensor([t + [-1] * (width - len(t)) if 0 < len(t) <= width
+                                   else [-2] * width for t in targets])
+        index = table.new_full((basic.capacity,), -1)
+        index[table.new_tensor(rows)] = torch.arange(len(rows), device=table.device)
+        slots = index[self.percepts.squeeze(-1).clamp_min(0)]
+        positive = (slots >= 0) & (table[slots.clamp_min(0)] == wanted[:, None]).all(-1)
+        loss = self.credit(positive, self.live.new_tensor([w == '' for w in words]))
+        return loss if self.lexical is None else loss + self.lexical.loss(model)
+
+
+def temporal(model, live, lexical):
+    from FieldReverse import codebook
+    owner = model._concept_owner()
+    weights = model.outputSpace.motor_network.temporal_selection
+    now, prior = owner._percept_delay_current, owner._percept_delay_previous
+    if weights is None or now is None or prior is None or now.size(1) != len(live):
+        return lexical
+    rows, table = codebook(owner.basic_percepts)
+    if not rows:
+        return lexical
+    ids = table.new_tensor(rows)
+    def read(values):
+        return values.index_select(0, ids).amax(-1).T
+    return Temporal.project(weights, read(now), read(prior), (table >= 0).sum(-1), ids, live)._replace(lexical=lexical)

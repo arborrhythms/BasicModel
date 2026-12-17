@@ -2973,6 +2973,11 @@ class Attends:
                              and model.outputSpace.motor_network is not None else None)
         word_slots = torch.arange(W, device=own.device)[None]
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
+        if (getattr(model, 'single_pump', False) and has_act and model.answers_text
+                and model.outputSpace.motor_network is not None and raw_stream_plan is None
+                and bank.image_offset is None):
+            from Articulation import temporal
+            self.articulation = temporal(model, live, self.articulation)
         if raw_stream_plan is not None:
             from StreamBrick import (
                 stream_active_live, stream_active_own, build_stream_window,
@@ -3324,18 +3329,24 @@ class Attends:
             if reserved is None:
                 encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         scores = attention.scores
-        if concept_ready is None and s.has_act and chooser._push_menu_column.numel():
-            scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
+        if s.has_act and chooser._push_menu_column.numel():
+            if concept_ready is None:
+                scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
             if buffer.painted is not None:
                 unseen = words_left & ~(live & state.accepted).any(-1)
                 scores = s.attention_network.progress_scores(
                     scores, unseen & (buffer.unit < 0), ~unseen & (buffer.unit < 0), buffer.painted[3] > 0)
         if self.articulation is not None and buffer.painted is not None:
-            scores = self.articulation.menu(chooser, scores, buffer.painted, left, pending_unit)
+            from Articulation import Temporal
+            if isinstance(self.articulation, Temporal):
+                scores = self.articulation.menu(chooser, scores, buffer.painted, left, pending_unit,
+                                                unread=~(live & state.accepted).any(-1))
+            else:
+                scores = self.articulation.menu(chooser, scores, buffer.painted, left, pending_unit)
         options = {}
         if rounds.stages is not None:
             idle = attention.idle
-            if concept_ready is None and s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
+            if s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
                 unseen = words_left & ~(live & state.accepted).any(-1)
                 pending_buf = buffer.unit >= 0
                 painted = buffer.painted[3] > 0

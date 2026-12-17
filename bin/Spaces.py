@@ -11181,6 +11181,14 @@ class PartSpace(Space):
                 if prev_key is None and will_recycle and owners:
                     with torch.no_grad():
                         for oz_owner in owners:
+                            # A reused address must not inherit the previous form's
+                            # activation in any stream. Witnessed columns are
+                            # installed below, after the whole inventory is stable.
+                            for key in ('_percept_delay_current', '_percept_delay_previous',
+                                        '_percept_pair_current', '_percept_pair_previous'):
+                                delay = oz_owner._percept_delay_buf(key)
+                                if delay is not None:
+                                    delay[row].zero_()
                             oz = _oz_module(oz_owner)
                             if oz is None:
                                 continue
