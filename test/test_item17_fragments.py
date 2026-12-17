@@ -52,7 +52,9 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
     """A model of the grammar with ``lower`` (a determiner and a noun) as its
     one composing rule, taught on sentences of a determiner and a noun while
     its fragments do not run, then with every fragment raised. Returns the
-    model and the step-by-step closes."""
+    model and the closes of the taught sentences read once more, step by
+    step: a training close keeps no reading (9c9ec6de75), so the parse the
+    teaching composes is read where a sentence keeps its close."""
     from taught_cut import taught
     from test_item17_places import model_for
     from reading_fixtures import use_eager_reading
@@ -65,7 +67,6 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
     # Taught before its fragments run: none runs under the default flags.
     assert not model.languageSpace.fragments_run()
     nominated_sentences(model, list(DETERMINED))
-    seen = closes(monkeypatch)
     # The lesson's sentences are read whole, their words in their order (a
     # supplied reading): a reading the model samples may take ``done`` after
     # one word, and one word is no determiner and noun.
@@ -78,6 +79,11 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
         for _ in range(passes):
             for text in DETERMINED:
                 read(model, text, training=True)
+                model.End()
+        seen = closes(monkeypatch)
+        for text in DETERMINED:
+            with torch.no_grad():
+                read(model, text)
                 model.End()
     finally:
         model._attention_supplied_reading = None
@@ -175,7 +181,7 @@ def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_
     model, taught = taught_lower(tmp_path, monkeypatch)
     try:
         seats = model.languageSpace.parts_of_speech.index
-        # The teacher composed each sentence as lower(determiner, noun).
+        # The teacher composes each sentence as lower(determiner, noun).
         composed = [entry for entry in taught if not FragmentRead.taken(entry['looks'], 0)]
         assert composed and all(
             [name for _, _, name in FragmentRead.constituents(model.languageSpace, e['program'], e['slots'])] == ['lower']
