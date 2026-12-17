@@ -6547,3 +6547,30 @@ executor avoids constructing a result that cannot commit.
 CPU checks passed in overlapping groups of 25 (pump, packet and Viterbi),
 31 (pump, sparse brick and stage 3), 20 (pump including stage timers and
 conceptual selection) and 131 documentation links.
+
+#### What enqueue actually writes
+
+On ArborStudio.local with the same S=1 B=8 full combination, a separate
+eager work run synchronized only the boundaries of Attends._enqueue and
+STMChunks.deposit inside each round. Each ran 52 times. The following
+means are milliseconds per batched call, including masked calls.
+
+| Measurement | Before | After |
+|---|---:|---:|
+| STMChunks.deposit | 0.971 | 0.773 |
+| Attends._enqueue including deposit | 39.770 | 39.532 |
+
+The deposit now initializes a recycled slot in one pass and checks node
+ownership once. Both percept and state writes reuse the same leaf lookup.
+The whole arrival remains expensive. A more intrusive run with nested
+barriers measured 12.155 ms for SymbolField.anticipate alone after the
+change. Its timings include additional synchronization and cannot be
+added to the table. A separate native census returned 0/1/0, zero steady
+graphs or breaks and reconstruction 0.7469938397407532.
+
+In 20 B=8 CPU comparisons with the previous implementation, all state
+fields, indices and input gradients matched exactly, including eviction.
+The focused suite passed 30 cases. One existing test failed on both
+versions. test_stm_flat_view_and_export_m0_order expects order 1 for
+primitive operator 42 with a (4, 1, 1) seat inventory. Structural order
+resolution returns -1 for that out-of-range seat.

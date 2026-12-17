@@ -315,3 +315,35 @@ def test_sampled_open_pumps_always_issue_a_command():
     assert not (choice['look'] & ~legal[:, 0]).any()
     choice['probability'].sum().backward()
     assert torch.isfinite(scores.grad).all()
+
+
+def test_deposit_reinitializes_recycled_leaf_and_preserves_other_streams():
+    from Memory import STMChunks as chunks
+
+    clean = chunks.empty(3, 1, 4, percepts=2)
+    dirty = [field.clone() for field in clean]
+    for i, field in enumerate(dirty):
+        if i not in (*chunks._ROW_FIELDS, chunks.CHILDREN, chunks.READ):
+            field.fill_(7)
+    dirty[chunks.READ][:, 0] = 3
+    dirty[chunks.ROOTS][2, 0] = 0
+    dirty[chunks.DEPTH][2] = 1
+    dirty[chunks.BUFFER].requires_grad_()
+    value = torch.randn(3, 4, requires_grad=True)
+    with accelerator_rules(), HostReads() as census:
+        out, at = chunks.deposit(tuple(dirty), value, torch.tensor([True, False, True]),
+                                 identity=19, named=True)
+    census.assert_boundary()
+    assert at.tolist() == [1, -1, -1]
+    for i, field in enumerate(out):
+        assert torch.equal(field[1:], dirty[i][1:])
+        if i in chunks._ROW_FIELDS:
+            continue
+        assert torch.equal(field[0, 0], dirty[i][0, 0])
+        expected = {chunks.BUFFER: value[0], chunks.IDENTITY: 19, chunks.NAMED: 1,
+                    chunks.READ: 4, chunks.RECENCY: 1}.get(i, clean[i][0, 1])
+        assert (field[0, 1] == expected).all()
+    out[chunks.BUFFER].sum().backward()
+    assert torch.equal(value.grad, torch.tensor([[1.]*4, [0.]*4, [0.]*4]))
+    assert not dirty[chunks.BUFFER].grad[0, 1].any()
+    assert dirty[chunks.BUFFER].grad[1:].eq(1).all()

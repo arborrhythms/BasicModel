@@ -1083,7 +1083,6 @@ class Attends:
         Returns the reading's ``own``, the buffer, the grammar's state, the
         arrival's receipt, the rows that pushed, the unit each pushed and
         the fragment columns of the round's record."""
-        from torch.utils._pytree import tree_map
         s = self._walk_state
         unit, percepts, activity, fragment = buffer[:4]
         pushing = pushing & (unit >= 0)
@@ -1118,9 +1117,10 @@ class Attends:
         active = pushing.any()
         grammar = _advance_where(active, grammar, advanced)
         stm, lang, feedback = grammar[2]
-        stm, _ = STMChunks.hold(stm, percepts, activity, pushing, self._held_slot(stm, pushing, word))
+        slot = self._held_slot(stm, pushing, word)
+        stm, _ = STMChunks.hold(stm, percepts, activity, pushing, slot)
         if buffer.state is not None and stm is not None:
-            stm = STMChunks.set_slot_state(stm, self._held_slot(stm, pushing, word), buffer.state, pushing)
+            stm = STMChunks.set_slot_state(stm, slot, buffer.state, pushing)
         grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
         if reservation is None:
             reservation = self._release_unit(state, inputs, buffer, pushing, word)
