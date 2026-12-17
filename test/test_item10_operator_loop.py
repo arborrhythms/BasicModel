@@ -123,18 +123,22 @@ def test_packed_close_dispatches_multiple_roots_concurrently(tmp_path, monkeypat
     monkeypatch.setattr(model.languageSpace, 'learned_legality', True)
     forced_looks(monkeypatch).update(looks=2, order=(0, 2))
     calls = []
-    run = RootExecutor.__call__
+    automatic = RootExecutor.automatic
 
-    def checked(self, field, tree, **options):
-        assert options['concurrent'] and options['settle']
-        assert options['selected'].sum() >= 2
+    # 800d81dfcd: with no installed executor the packed close settles every
+    # selected root at once in the bottom-up evaluator (RootExecutor.automatic).
+    def checked(self, language, field, tree, present):
+        from Memory import STMChunks as C
+        selected = (C.vine(tree) >= 0) & present[:, None]
+        assert selected.sum() >= 2
         calls.append(True)
-        result = run(self, field, tree, **options)
-        reference = run(self, field, tree, **dict(options, concurrent=False))
-        torch.testing.assert_close(result, reference, rtol=0, atol=0)
+        result = automatic(self, language, field, tree, present)
+        reference = self(field, tree, selected, ticks=tree[C.ROWS].shape[1],
+                         concurrent=False, settle=True)
+        torch.testing.assert_close(result[1], reference.tree, rtol=0, atol=0)
         return result
 
-    monkeypatch.setattr(RootExecutor, '__call__', checked)
+    monkeypatch.setattr(RootExecutor, 'automatic', checked)
     try:
         model.eval()
         with torch.no_grad():
