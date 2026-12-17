@@ -64,8 +64,8 @@ def test_weak_membership_and_activation_do_not_get_normalized_away():
 
 def test_factored_motion_matches_pairwise_for_indexed_and_full_inputs():
     from ConceptPlacement import _profiles
-    parent = SimpleNamespace(nnz=4, nOutput=2, _host_view=lambda: (
-        None, None, [(0, 3), (0, 4), (0, 7), (1, 5)]),
+    parent = SimpleNamespace(nnz=4, nOutput=2, entry_addresses=lambda: torch.tensor(
+        [(0, 3), (0, 4), (0, 7), (1, 5)]),
         w=lambda **kw: torch.tensor([1., 3., 9., 1.]))
     pi = SimpleNamespace(nnz=4, entry_row=torch.tensor([3, 4, 4, 5]),
                          entry_input=torch.tensor([3, 3, 4, 5]))

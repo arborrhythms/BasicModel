@@ -7293,7 +7293,7 @@ class SelectedSigma(Layer):
         # Raised whenever the table, an owner or a slot changes: a reader of
         # the entries keeps what it built from them until this moves.
         self._topology = 0
-        self._host = None
+        self._owned_places = None
         self._compact = None
         self._pile_indices = None
         self._pile_unique_symbols = None
@@ -7546,6 +7546,7 @@ class SelectedSigma(Layer):
         self.lower_places = lower_places.to(device)
         self.upper_between = upper_between.to(device)
         self.live_places = live_places.to(device)
+        self.reader_count = int(live.any(1).sum())
         self.slot_diagonal = slot_diagonal.to(device)
         self.depth_upper = self._depth(self.UPPER)
         self.depth_lower = self._depth(self.LOWER)
@@ -7667,7 +7668,7 @@ class SelectedSigma(Layer):
 
     def _changed(self):
         self._topology += 1
-        self._host = None
+        self._owned_places = None
         self._compact = None
 
     def _apply(self, fn, *args, **kwargs):
@@ -7709,24 +7710,21 @@ class SelectedSigma(Layer):
         read = owners.index_select(0, symbols.clamp_min(0).reshape(-1)).reshape(table_cpu.shape)
         return torch.where(symbols >= 0, read, -1)
 
-    def _host_view(self):
-        """``(stamp, live places, (row, input) of each, {pair: place},
-        places on the device, {(row, input, on the not-value): place})``,
-        kept until the table or an owner changes."""
-        held = self._host
-        if held is None or held[0] != self._topology:
-            flat = self._owner_table_cpu().reshape(-1).tolist()
-            negated = self._cpu_buf('place_negated').reshape(-1).bool().tolist()
-            K = self.K
-            live = [e for e, i in enumerate(flat) if i >= 0]
-            pairs = [(e // K, flat[e]) for e in live]
-            index, lanes = {}, {}
-            for pair, e in zip(pairs, live):
-                index.setdefault(pair, e)
-                lanes.setdefault((*pair, negated[e]), e)
-            places = torch.tensor(live, dtype=torch.long, device=self.table.device)
-            held = self._host = (self._topology, live, pairs, index, places, lanes)
-        return held
+    def occupied_places(self):
+        """Physical places with an input, in table order.
+
+        Fixed symbols already have this layout. For floating symbols only,
+        compact once per topology, excluding symbols with no owner.
+        """
+        if not self.floating:
+            return self.live_places
+        if self._owned_places is None:
+            self._owned_places = (self.entry_input >= 0).nonzero().flatten()
+        return self._owned_places
+
+    def entry_addresses(self):
+        places = self.occupied_places()
+        return torch.stack((places // self.K, self.entry_input.index_select(0, places)), 1)
 
     @property
     def entry_input(self):
@@ -7740,15 +7738,17 @@ class SelectedSigma(Layer):
     @property
     def nnz(self):
         """How many places of the table read an input."""
-        return len(self._host_view()[1])
+        return self.occupied_places().numel()
 
     def live_entries(self):
         """The places of the table that read an input, flat, in order."""
-        return self._host_view()[1]
+        return self.occupied_places().tolist()
 
     def entry_pairs(self):
         """``(row, input)`` of each place that reads an input, in order."""
-        return self._host_view()[2]
+        if not self.nnz:
+            return []
+        return list(map(tuple, self.entry_addresses().tolist()))
 
     def w(self, *, occupied_only=False, unsigned=False):
         """W at each place of the table, flat: each place's number times
@@ -7768,7 +7768,7 @@ class SelectedSigma(Layer):
         flat = torch.where(self.owner_table().reshape(-1).to(v.device) >= 0, flat, flat.new_zeros(()))
         if not occupied_only:
             return flat
-        return flat.index_select(0, self._host_view()[4].to(flat.device))
+        return flat.index_select(0, self.occupied_places().to(flat.device))
 
     def weights(self):
         """W, ``[nOutput, K]`` (:meth:`w`)."""
@@ -7787,9 +7787,10 @@ class SelectedSigma(Layer):
         row, input = int(row), int(input)
         if not (0 <= row < self.nOutput and 0 <= input < self.nInput):
             return None
-        if negated is None:
-            return self._host_view()[3].get((row, input))
-        return self._host_view()[5].get((row, input, bool(negated)))
+        match = self.owner_table()[row] == input
+        if negated is not None:
+            match &= self.place_negated.view_as(self.table)[row] == bool(negated)
+        return next((row * self.K + k for k, hit in enumerate(match.tolist()) if hit), None)
 
     def entry(self, rows, inputs):
         """W at the places of each ``rows[k]`` on ``inputs[k]``, summed where
@@ -7826,7 +7827,7 @@ class SelectedSigma(Layer):
         """Every entry, ``(output, input, W)`` in the table's order."""
         # The revisioned layout already pairs live physical places with
         # their owners. Gather only those weights in the same order.
-        _, _, addresses, _, places, _ = self._host_view()
+        addresses, places = self.entry_pairs(), self.occupied_places()
         if not addresses:
             return ()
         weights = self.weights().reshape(-1)
@@ -10227,7 +10228,7 @@ class ConceptStore(Layer):
     # -- the orders joined: one sparse matrix over the store's rows --------
 
     def _joined(self):
-        """``(stamp, rows, cols, index, device cache)`` of the orders' entries."""
+        """Cold Python topology for callers inspecting individual entries."""
         stamp = tuple(sigma._topology for sigma in self.orders)
         held = self.__dict__.get('_joined_entries')
         if held is None or held[0] != stamp:
@@ -10240,7 +10241,7 @@ class ConceptStore(Layer):
             index = {}
             for i, pair in enumerate(zip(rows, cols)):
                 index.setdefault(pair, i)
-            held = self.__dict__['_joined_entries'] = (stamp, rows, cols, index, {})
+            held = self.__dict__['_joined_entries'] = (stamp, rows, cols, index)
         return held
 
     _JOINED = {'_rows': 1, '_cols': 2, '_index': 3}
@@ -10266,17 +10267,17 @@ class ConceptStore(Layer):
         for sigma in self.orders:
             if not sigma.nnz:
                 continue
-            w = (sigma.contrary_adjustment()[sigma._host_view()[4]] if contrary_adjustment
-                 else sigma.w(occupied_only=True))
-            stamp, _, pairs, *_ = sigma._host_view()
-            held = sigma.__dict__.get('_first_of_pair')
-            if held is None or held[0] != stamp:
-                first = {}
-                at = [first.setdefault(pair, k) for k, pair in enumerate(pairs)]
-                held = (stamp, None if at == list(range(len(at))) else torch.tensor(at, dtype=torch.long))
-                sigma.__dict__['_first_of_pair'] = held
-            if held[1] is not None:
-                w = w.new_zeros(w.shape).index_add(0, held[1].to(w.device), w)
+            w = (sigma.contrary_adjustment().index_select(0, sigma.occupied_places())
+                 if contrary_adjustment else sigma.w(occupied_only=True))
+            # Group equal addresses, retaining the earliest physical entry.
+            row, col = sigma.entry_addresses().unbind(1)
+            keys, order = (row * sigma.nInput + col).sort(stable=True)
+            start = torch.cat((keys.new_ones(1), keys[1:] != keys[:-1]))
+            group = start.cumsum(0) - 1
+            first = torch.full_like(order, len(order)).scatter_reduce_(
+                0, group, order, reduce='amin')
+            dest = torch.empty_like(order).scatter_(0, order, first.index_select(0, group))
+            w = torch.zeros_like(w).index_add(0, dest, w)
             parts.append(w)
         return torch.cat(parts) if parts else None
 
@@ -10363,6 +10364,7 @@ class ConceptStore(Layer):
         if torch.is_tensor(probe):
             self._target_device = probe.device
         self.__dict__.pop('_joined_entries', None)
+        self.__dict__.pop('_joined_indices', None)
         self.__dict__.pop('_active_owner_cols_cache', None)
         self._stated_pairs = None
         return result
@@ -10379,13 +10381,18 @@ class ConceptStore(Layer):
             cols_t = torch.tensor(self._cols, dtype=torch.long, device=device)
             self.__dict__['_dev_cache'] = (device, rows_t, cols_t)
             return rows_t, cols_t
-        joined = self._joined()
-        found = joined[4].get(torch.device(device))
-        if found is None:
-            found = joined[4][torch.device(device)] = (
-                torch.tensor(joined[1], dtype=torch.long, device=device),
-                torch.tensor(joined[2], dtype=torch.long, device=device))
-        return found
+        stamp = (torch.device(device), tuple(sigma._topology for sigma in self.orders))
+        cache = self.__dict__.get('_joined_indices')
+        if cache is None or cache[0] != stamp:
+            rows, cols = [], []
+            for start, sigma in zip(self._starts, self.orders):
+                row, col = sigma.entry_addresses().to(device).unbind(1)
+                rows.append(row + start)
+                cols.append(col)
+            def join(parts):
+                return torch.cat(parts) if parts else torch.empty(0, dtype=torch.long, device=device)
+            cache = self.__dict__['_joined_indices'] = (stamp, join(rows), join(cols))
+        return cache[1], cache[2]
 
     def sigma_of(self, row):
         """``(order, Sigma, local row)`` of store row ``row``; ``None`` for a

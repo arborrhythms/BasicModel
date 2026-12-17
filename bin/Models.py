@@ -8705,7 +8705,13 @@ class BasicModel(BaseModel):
                 os.environ.setdefault("BASICMODEL_MPS_FUSE", "64")
                 os.environ.setdefault("BASICMODEL_MPS_REALIZE", "8")
             from CompilerEffects import compile_inductor, retained_backward_compiler
-            _region_backend = retained_backward_compiler(compile_inductor)
+            compiler = compile_inductor
+            if device_type == "mps":
+                from functools import partial
+                # torch.compile does not pass mode to a callable backend.
+                mode = _util._effective_compile_mode(_util.TheCompileMode, device_type)
+                compiler = partial(compiler, mode=mode)
+            _region_backend = retained_backward_compiler(compiler)
         else:
             _region_backend = compile_backend
         self._compiled_region_backend = _region_backend
@@ -8716,9 +8722,20 @@ class BasicModel(BaseModel):
         import SentenceField
         import SentenceAttends
         import SymbolField
+        # Metal Inductor lowers each full-order Salience conditional to
+        # int(selector.item()) in both the forward and backward wrappers.
+        # The native MPS implementation already masks inactive targets.
+        # Compiling the multi-output journal update also connects unused
+        # outputs to the two backwards. Keep its native autograd edges so
+        # unused writers stay inactive and the narrow tape can be released.
+        native = (SentenceAttends.narrow, FieldReverse._reverse_core,
+                  ChunkJournal.ChunkJournal._apply_core) if (
+            _is_inductor and device_type == "mps") else ()
         first_region = True
         def _compile_region(fn):
             nonlocal first_region
+            if fn in native:
+                return fn
             compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend)
             first_region = False
             return compiled
@@ -8750,10 +8767,11 @@ class BasicModel(BaseModel):
         _journal = None if _lang is None else getattr(_lang, "chunk_journal", None)
         if _journal is not None:
             _journal._compiled_regions = self._compiled_sentence_regions
-        _compiled_count = len(self._compiled_sentence_regions)
+        _compiled_count = len(self._compiled_sentence_regions) - len(native)
         TheMessage(
             f"Whole-sentence region compile ({compile_backend} on {device_type}): "
-            f"{_compiled_count} fullgraph tensor regions enabled")
+            f"{_compiled_count} fullgraph tensor regions enabled"
+            + (f", native MPS narrow, field reverse and journal apply, mode={mode}" if native else ""))
 
     def enable_compiled_step(self):
         """Compile the per-batch forward and route runBatch through it.
@@ -9416,7 +9434,6 @@ class BasicModel(BaseModel):
                 # The products of L and U at a place's pair, found on the
                 # host before a forward compiled whole reads them.
                 _oz._products_at(device)
-                _oz.entry_pairs()
                 _oz._compact_layout(device)
                 # The piles' grouping of the table's terms, likewise.
                 _oz._pile_layout()

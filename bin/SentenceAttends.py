@@ -2913,7 +2913,7 @@ class Attends:
         # window changes occurrences, never the reachable definitions.
         self._native_field_caps = (
             owner._bucketed_look_field_caps(bank.rows)
-            if getattr(model, '_compiled_sentence_regions', None)
+            if regions and regions['narrow'] is not narrow
             else owner._look_field_caps(bank.rows))
         if stream_window is not None:
             win_bank0, win_own0, w_idx0, w_valid0, o_idx0, o_valid0 = slice_stream_bank(

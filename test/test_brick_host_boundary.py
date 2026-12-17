@@ -618,3 +618,54 @@ def test_omission_targets_keep_negative_lane_and_duplicate_names_on_device():
     expected[0, 1, 0] = expected[1, 0, 0] = 1.
     assert torch.equal(restored, expected)
     assert torch.equal(grad, (expected != 1.).to(grad))
+
+
+def test_metal_sentence_regions_do_not_compile_scalar_branch_selectors(monkeypatch):
+    """Metal currently lowers each full-order cond to a Python item()."""
+    import FieldReverse
+    import SentenceAttends
+    import util
+    from Models import BasicModel
+    model = SimpleNamespace(conceptualSpaces=(), languageSpace=None)
+    compiled = []
+    def capture(fn, **kwargs):
+        compiled.append(fn)
+        return object()
+    monkeypatch.setattr(util, 'compile', capture)
+    import torch._functorch.config as config
+    with config.patch(donated_buffer=False):
+        for key in ('IOBUF', 'FUSE', 'REALIZE'):
+            monkeypatch.setenv('BASICMODEL_MPS_' + key, '16')
+        BasicModel._enable_sentence_regions(model, 'inductor', 'mps')
+    regions = model._compiled_sentence_regions
+    assert regions['narrow'] is SentenceAttends.narrow
+    assert regions['field_reverse'] is FieldReverse._reverse_core
+    from ChunkJournal import ChunkJournal
+    assert regions["chunk_journal_apply"] == ChunkJournal._apply_core
+    assert len(compiled) == len(regions) - 3
+    assert SentenceAttends.Attends._look_and_spread_core in compiled
+
+
+def test_feature_table_reads_live_sigma_without_decoding_pairs():
+    from FeatureTable import FeatureTable
+    table = FeatureTable()
+    basic = SimpleNamespace(index=(0, 1), occurrences=(), revision=1, identity_width=2,
+                            place_rows={}, width=2, value_codes=torch.eye(2), full=True,
+                            what_weights=lambda at: torch.eye(2).index_select(0, at))
+    # Two signs address the same percept. As in order_zero_reads the
+    # last physical place wins. A delayed column cannot supply a form.
+    weights = torch.tensor([5., 1., 3., -2., 2., 3.])
+    sigma = SimpleNamespace(value=weights, _topology=0, nOutput=3, nInput=4,
+        occupied_places=lambda: torch.arange(6),
+        entry_addresses=lambda: torch.tensor([[0, 0], [0, 0], [0, 1], [1, 1], [1, 3], [2, 1]]),
+        weights=lambda: weights)
+    owner = SimpleNamespace(order_zero=sigma, basic_percepts=basic, nVectors=3,
+                            _oz_keyed_rows=lambda device: torch.arange(2, device=device))
+    rows, fallback = torch.arange(3), torch.tensor([-1, 0, -1])
+    with accelerator_rules(), HostReads() as census:
+        first = table.forms(owner, rows, fallback)
+        weights[3] = 1.
+        second = table.forms(owner, rows, fallback)
+    census.assert_boundary()
+    assert torch.equal(first, torch.tensor([[.25, .75], [1., 0.], [0., 0.]]))
+    assert torch.equal(second, torch.tensor([[.25, .75], [0., 1.], [0., 0.]]))

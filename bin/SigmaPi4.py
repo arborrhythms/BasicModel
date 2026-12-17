@@ -2015,28 +2015,26 @@ class SparseSigma4(SelectedSigma):
         return self.back_rows(a, inputs, known=known)
 
     @torch.no_grad()
+    def zeroed_mask(self, min_weight):
+        places = self.occupied_places()
+        return ((places % self.K != 0)
+                & (self.place_kind.index_select(0, places) != self.DIAGONAL)
+                & (self.w(occupied_only=True).abs() < min_weight))
+
+    @torch.no_grad()
     def forget_zeroed(self, *, min_weight: float = 2.0 ** -10) -> int:
         """Remove off-diagonal entries whose effective weight fell below ``min_weight``."""
-        _, live, _, _, _ = self._host_view()[:5]
-        if not live:
-            return 0
-        w = self.w(occupied_only=True).detach().cpu().tolist()
-        place_kind = self._cpu_buf('place_kind')
-        zeroed = [
-            place for place, weight in zip(live, w)
-            if (place % self.K) > 0 and int(place_kind[place]) != self.DIAGONAL and abs(weight) < float(min_weight)
-        ]
-        if not zeroed:
+        zero_t = self.occupied_places()[self.zeroed_mask(min_weight)]
+        if not zero_t.numel():
             return 0
         flat_dev = self.table.view(-1)
-        zero_t = torch.tensor(zeroed, dtype=torch.long, device=flat_dev.device)
         flat_dev[zero_t] = -1
         self.value.data[zero_t.to(self.value.device)] = 0.
         self._place()
         self._svd_full = None
         self._svd_compact = None
         self._svd_consolidate_stamp = None
-        return len(zeroed)
+        return zero_t.numel()
 
 
 __all__ = [

@@ -16348,8 +16348,21 @@ class ConceptualSpace(Space):
         store = _concept_alloc_of(self).layer()
         orders = max(2, int(self._symbolic_order)) + 1
         blocks = self._order_caps()[:orders]
-        inputs = set(percepts)
+        from BreakPacket import current
         sigma = getattr(self, 'order_zero', None)
+        if current() is not None:
+            # A page cannot reach more definitions than there are indexed
+            # readers plus full candidates. Capacity comes from the layout,
+            # while _bind_attended_concepts computes actual reachability.
+            caps = [0] * orders
+            for order, layer in [(0, sigma), *zip(store._order_of_sigma, store.orders)]:
+                if layer is not None and order < len(blocks):
+                    caps[order] += layer.reader_count
+                    if hasattr(layer, 'full_start'):
+                        caps[order] += layer.n_candidates
+            caps[0] = max(caps[0], int(self.outputShape[0]))
+            return tuple(min(blocks[i], n) if i < len(blocks) else 0 for i, n in enumerate(caps))
+        inputs = set(percepts)
         rows = {row for row, source in sigma.entry_pairs() if source in inputs} if sigma is not None else set()
         for layer in (sigma, *store.orders):
             if hasattr(layer, 'full_start'):
@@ -16488,13 +16501,14 @@ class ConceptualSpace(Space):
         from Occurrence import event_intervals
         when = event_intervals(self, extents.shape[:2], device=extents.device)
         source = getattr(getattr(model, 'perceptualSpace', None), '_forward_input', None) or {}
+        input_space = getattr(model, 'inputSpace', None)
         bank = basic.lookup(percepts, extents, rows,
             stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
-            interval_capacity=getattr(model.inputSpace, '_interval_capacity', None),
+            interval_capacity=getattr(input_space, '_interval_capacity', None),
             shared_encoding=True,
             dtype=self.similarity_codebook.W.dtype, when=when,
-            delivered=(getattr(model.inputSpace, '_delivered_length', None)
+            delivered=(getattr(input_space, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
             registry=getattr(model, 'where_registry', None),
             when_encoding=getattr(model, 'when_encoding', None),
@@ -16683,7 +16697,10 @@ class ConceptualSpace(Space):
             self._oz_keyed_rows(bank.table.device)
             self._mark_bank_dynamic(bank)
             self._mark_owner_sparse_dynamic(bank.table.device)
-            field_caps = self._bucketed_look_field_caps(bank.rows)
+            # Native Metal narrow reuses the opening geometry. Avoid
+            # retaining padded order pages through checkpoint replay.
+            field_caps = (self._look_field_caps(bank.rows) if bank.table.device.type == 'mps'
+                          else self._bucketed_look_field_caps(bank.rows))
             out = compiled(self, bank, activity, publish=publish, fixation=fixation, keep=keep,
                            field_caps=field_caps)
             if publish:
