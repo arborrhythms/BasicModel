@@ -157,17 +157,18 @@ class RootExecutor:
                if getattr(rule, 'order_contract', None) is not None}
         return cls(kernels(language), rule_ids=ids, batch_trainable=batch_trainable)
 
-    def automatic(self, language, field, tree, present, *, branch=False):
+    def automatic(self, language, field, tree, present, *, branch=False, skip_propagate=False):
         """Settle the forest without keeping tick history or reading its depth."""
         selected = (C.vine(tree) >= 0) & present[:, None]
-        return self._run(field, tree, selected, automatic=(language, present), branch=branch)
+        return self._run(field, tree, selected, automatic=(language, present),
+                         branch=branch, skip_propagate=skip_propagate)
 
     def __call__(self, field, tree, selected=None, *, ticks=1, concurrent=True, dependencies=None, settle=False):
         return self._run(field, tree, selected, ticks=ticks, concurrent=concurrent,
                          dependencies=dependencies, settle=settle)
 
     def _run(self, field, tree, selected, *, ticks=1, concurrent=True, dependencies=None,
-             settle=False, automatic=None, branch=False):
+             settle=False, automatic=None, branch=False, skip_propagate=False):
         if ticks < 1:
             raise ValueError("execution needs at least one tick")
         roots = C.vine(tree)
@@ -227,7 +228,11 @@ class RootExecutor:
             return bad, opened, ((bad != old) | (opened != waiting)).any()
 
         changed = (invalid | pending).any()
-        if automatic is not None and not (branch and not torch.compiler.is_compiling()):
+        if automatic is not None and skip_propagate and not torch.compiler.is_compiling():
+            invalid = (left < -1) | (left >= n) | (right < -1) | (right >= n)
+            pending = torch.zeros_like(invalid)
+            ready_nodes = torch.ones_like(invalid)
+        elif automatic is not None and not (branch and not torch.compiler.is_compiling()):
             # N edges suffice even with sharing. Cycles cannot become ready.
             ready_nodes = torch.zeros_like(invalid)
             for _ in range(n):

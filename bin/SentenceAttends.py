@@ -1812,11 +1812,12 @@ class Attends:
                 _stroke_op = (acting_now if acting_now is not None
                               else (tree == self.model.languageSpace.TREE_OPERATORS.index('act')
                                     if s.has_act and 'act' in enabled_tree else torch.zeros_like(rows)))
-                has_look, has_push, has_rule, has_tree, has_reverse, has_stroke = torch.stack((
+                has_look_step, has_push, has_rule, has_tree, has_reverse, has_stroke = torch.stack((
                     rows.any(), pushing.any(), (rule >= 0).any(),
                     (tree >= 0).any(), (reverse >= 0).any(),
                     _stroke_op.any() if s.has_act else rows.new_zeros(()),
                 )).tolist()
+                has_look = False if pump else bool(has_look_step)
                 has_stroke = bool(s.has_act and has_stroke)
                 if has_tree and fields is None:
                     active_trees = set(tree[tree >= 0].tolist())
@@ -1854,17 +1855,22 @@ class Attends:
 
 
             if pump:
-                grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
-                word = torch.where(pushing, peak.place, -1)
-                state.record(word.clamp_min(0), pushing)
-                inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
-                inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
+                if has_push:
+                    grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
+                    word = torch.where(pushing, peak.place, -1)
+                    state.record(word.clamp_min(0), pushing)
+                    inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
+                    inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
+                else:
+                    pushing = torch.zeros_like(rows)
+                    word = torch.full_like(peak.place, -1)
                 pushed = {}
                 if buffer.surface is not None:
                     surface = buffer.surface.observe(s.bank.row_ids, ascent[5].values.detach(),
                                                      eligible, word, expected=carry.expected.detach())
                     buffer = buffer._replace(surface=surface)
-                grammar, closing, missed = apply_rule(grammar, slots[0])
+                if has_rule:
+                    grammar, closing, missed = apply_rule(grammar, slots[0])
             elif acting_now is not None:
                 # Each reader has a private cursor. Reserve the departing
                 # address without waiting for the grammar's arrival result.
@@ -2436,7 +2442,8 @@ class Attends:
             from RootExecution import RootExecutor
             language = self.model.languageSpace
             field, tree = RootExecutor.from_language(language).automatic(
-                language, self._look_inputs.state, stm, self.present, branch=branch_sync)
+                language, self._look_inputs.state, stm, self.present,
+                branch=branch_sync, skip_propagate=pump and branch_sync)
             self._look_inputs = self._look_inputs.with_cognitive(field)
             grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         close_state(grammar)

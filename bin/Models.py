@@ -23101,11 +23101,14 @@ class BasicModel(BaseModel):
                                 1, w.reshape(-1,1,1).expand(B,1,2)).squeeze(1)
                         payload = self._attention_sentence_payload(payload, index, reading=reading)
                     payload = (*payload[:9], *latches[0], payload[11], *payload[12:])
-                    symbol_field.anticipate(current_stm, language=self.languageSpace,
-                                            command_rows=payload[7].reshape(B))
-                    symbol_read = symbol_field.read(
-                        incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
-                        incoming_lanes=raw_lanes, incoming_rows=payload[8].reshape(B))
+                    if getattr(self, 'single_pump', False):
+                        symbol_read = None
+                    else:
+                        symbol_field.anticipate(current_stm, language=self.languageSpace,
+                                                command_rows=payload[7].reshape(B))
+                        symbol_read = symbol_field.read(
+                            incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
+                            incoming_lanes=raw_lanes, incoming_rows=payload[8].reshape(B))
                     rounds = {}
                     if taken is not None:
                         only_rule, column, turns_left = taken
@@ -23130,8 +23133,9 @@ class BasicModel(BaseModel):
                         plan, valid = current_feedback
                         current_feedback = (torch.where(valid, plan, latches[1][0]), valid | latches[1][1])
                         return (current_stm, current_lang, current_feedback), (latches[0], current_feedback)
-                    current_stm = symbol_field.arrive(current_stm, payload[7].reshape(B),
-                        lanes=None if field is None else STMChunks.by_node(current_stm, field.slot_lanes().clamp(0, 1)))
+                    if not getattr(self, 'single_pump', False):
+                        current_stm = symbol_field.arrive(current_stm, payload[7].reshape(B),
+                            lanes=None if field is None else STMChunks.by_node(current_stm, field.slot_lanes().clamp(0, 1)))
                     return (current_stm, current_lang, current_feedback), (latches[1], current_feedback)
                 def round_scratch(symbol_state):
                     # The symbol field one call of the loop's body reads and
