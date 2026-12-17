@@ -5928,3 +5928,24 @@ Branch `antigravity/viterbi-bellman-sigmapi` off integrated `main` (`2f3fc9e668`
 
 Phase 2 collapses `attention` backward time by **`59.6×`** (`15.270s -> 0.256s`) and total brick backward by **`10.1×`** (`16.990s -> 1.674s`), bringing `B=4` steady throughput from `0.057 -> 0.140 sent/s` and `B=8` cleanly under `3.9 GiB` driver memory (`0.176 sent/s`). Forward `Attends.run` (`22.0s` / `33.7s`) is now the dominant remaining cost (`78%` of the brick).
 
+#### Phases 3–4 & Step 3: Full Sigma–Pi Predictor/Tail Conversion (`94.62%`), `_LocalBridge` Cache, and `Attends.run` Speedup
+
+- **Predictor & tail conversion (`architecture.sigmaPiPredictors=true`):** Converted `SharedEncoding.stm_node`, `LookNetwork`, and `AttentionNetwork` (`encoder`, `op_head`, `write`, `value_head`) in [LookNetwork.py](../bin/LookNetwork.py) and [AttentionNetwork.py](../bin/AttentionNetwork.py), plus `MLPTransformChooser` / `OperationSelectionLayer` (`Language.py`) and `MotorNetwork` (`pressure_sp`, `previous_band_sp`, `current_band_sp` in [MotorCortex.py](../bin/MotorCortex.py)) to `SigmaPi4Stack(..., mode='householder', n_reflections=4, reduce_output=True)` using `smooth_lanes` ([SigmaPi4.py](../bin/SigmaPi4.py)).
+- **Trainable parameter coverage audit on `data/BasicModel_dev4096.xml` (`sigmaPiPredictors=true`, `viterbiCredit=true`):** **`94.62%` Pi/Sigma** (`36,624,832 / 38,708,295` trainable elements; remaining non-Pi/Sigma tail is `LaneKernel` `1,411,200` [3.65%], `Codebooks & Embeddings` `297,552` [0.77%], chooser/op tables `267,169` [0.69%], and small auxiliary tables/biases `< 0.3%`).
+- **Step 2 (`_LocalBridge` / `InverseSession`):** `_LocalBridge.forward` caches `y = layer._direct(x)` for `backward` and accumulates `_inverse_receipt` in fp32 (`ctx.receipt_dtype`), preventing `bf16` autocast underflow/mismatch; `InverseSession.commit` casts inputs and output errors to `layer.pi.raw.dtype`.
+- **Step 3 (`Attends.run` MPS `bf16` profile & forward wins):** Measured `Attends.run = 21.732s` (`79.2%` of `27.444s` `B=4` brick): `_read_round = 11.942s` (`_checkpointed_narrow = 6.765s`, `OccurrenceCredit.forecast = 2.632s`, `_look_and_spread = 1.882s`), `_enqueue = 2.117s`, `_choose_round = 1.040s`. Added `_execution_demand` in [SentenceAttends.py](../bin/SentenceAttends.py) (one-packet full-mask `projectOnDemand` gating for `look`/`push`/`rule`/`tree`/`reverse`/`stroke` plus early break when all streams finish) and zero-host-read `OccurrenceCredit._local_what_cache` in [LookForecast.py](../bin/LookForecast.py).
+- **MPS `bf16` eager `B=4` spot checks (`data/BasicModel_dev4096.xml`, `math_chain`, `seed=1`, 1 warmup + 1 measured brick):**
+
+| Config | `projectOnDemand` | Conflicts | Warmup (`s`) | Steady (`s` / `sent/s`) | Alloc / Driver (`MiB`) | `input_reconstruction` |
+|---|---|---:|---:|---|---:|---|
+| `viterbiCredit=true` | false | 0 | 55.150 | 50.757 (`0.0788`) | 881.8 / 2,623.9 | `0.658434 -> 0.379675` |
+| `viterbiCredit=true` | true | 0 | 16.679 | **18.379 (`0.2176`)** | 882.1 / **2,471.9** | `0.658434 -> 0.379675` |
+| `viterbiCredit=true` + `sigmaPiPredictors=true` | false | 0 | 69.835 | 60.597 (`0.0660`) | 959.9 / 5,231.9 | `0.654029 -> 0.642249` |
+| `+ inverseSigmaPi=true` | false | 0 | 62.177 | 51.693 (`0.0774`) | 832.0 / 2,872.0 | `0.654029 -> 0.641868` |
+
+- **CPU verification (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off`):**
+  - `MM_early.xml` echo check (`viterbiCredit=true`, `sigmaPiPredictors=true`, 3 bricks `B=2`): `inverseSigmaPi=false` finished finite with `conflicts=14`; `inverseSigmaPi=true` moved dense `SigmaPi4Layer`s onto local inverse receipts, dropping `conflicts=1` (`recons=[0.023865, 0.023906, 0.023916]`, finite).
+  - Sequential [test_sentence_fullgraph_regions.py](../test/test_sentence_fullgraph_regions.py) with `RUN_SLOW=1 RUN_SLOW_FRACTION=1`: **`6/6 passed`** (`423.15s`, `[ordinary]` & `[inverse]`).
+  - Parallel CPU run (`pytest -n 4` across 9 files): **`234 passed, 2 skipped (slow), 2 failed`** (`866.38s`) — the 2 failures were `test_sentence_regions_compile_without_graph_breaks[ordinary, inverse]` due to `-n 4` shared Inductor cache contention (verified `6/6` sequentially right after); all 8 other files passed cleanly (`test_viterbi_sigmapi.py` `8/8`, `test_sigmapi_tail.py` `4/4`, `test_inverse_sigma_pi.py` `15/15`, `test_attention_look_act.py` `20/20`, plus `test_brick_host_boundary.py`, `test_item10_sentence_bricks.py`, `test_item10_stage3.py`, `test_doc_links.py`).
+
+
