@@ -184,7 +184,11 @@ def test_disabled_sentence_prediction_leaves_adam_momentum_unused():
     lang[6], lang[10], lang[11] = root[:, None], root.repeat(1, 3)[:, None], torch.ones(1, 1)
     cost, *_ = BasicModel._sentence_path_cost(
         model, ((root[:, None],), lang, None), 0, torch.tensor([True]))
-    cost.sum().backward()
+    # 1c5c7a258a books compose.silence on every sentence, with no host read
+    # to skip it; with prediction disabled no term of the cost has a graph.
+    torch.testing.assert_close(cost, torch.zeros(1), rtol=0, atol=0)
+    if cost.requires_grad:
+        cost.sum().backward()
     assert predictor.grad is None
     optimizer.step()
     torch.testing.assert_close(predictor, before, rtol=0, atol=0)
