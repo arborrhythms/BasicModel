@@ -176,12 +176,43 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
     assert int(length[0]) == 1 and capacity == painted[-1][0].shape[1]
 
 
+def _way_back_halves(monkeypatch, calls, *, when):
+    """Record each pass down the way back while ``when()`` holds: its
+    descent (Salience.imagine) of the concepts asked and its finish
+    (Salience.visualize) at the rows, as ``(owner, concepts, count, values,
+    imagine's keywords, the way back read at that moment by
+    Salience.reverse)``, the signed finish's own keywords checked here."""
+    import Salience
+    imagine, visualize, asked = Salience.imagine, Salience.visualize, []
+
+    def imagined(owner, requests, **kwargs):
+        down = imagine(owner, requests, **kwargs)
+        if when() and len(requests) == 1:
+            asked.append((kwargs, requests[0].detach(), down[0]))
+        return down
+
+    def visualized(owner, down, rows, **kwargs):
+        values = visualize(owner, down, rows, **kwargs)
+        if when() and asked and asked[-1][2] is down:
+            imagined_kwargs, concepts, _ = asked.pop()
+            assert kwargs == dict(signed=True, **({'present_only': True}
+                                                  if imagined_kwargs.get('present_only') else {}))
+            present = {k: v[0] for k, v in imagined_kwargs.items()}
+            with torch.no_grad():
+                way_back = Salience.reverse(owner, concepts, rows, charted=True, **present)
+            calls.append((owner, concepts, len(rows), values.detach(), present, way_back))
+        return values
+
+    monkeypatch.setattr(Salience, 'imagine', imagined)
+    monkeypatch.setattr(Salience, 'visualize', visualized)
+
+
 def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path, monkeypatch):
     import Salience
     from MotorCortex import MotorNetwork
     from SentenceAttends import strongest
 
-    reverse, orig_proj, calls = Salience.reverse, MotorNetwork.project_concepts, []
+    orig_proj, calls = MotorNetwork.project_concepts, []
     last_concepts = []
 
     def projected(self, cognitive_state, **kwargs):
@@ -190,19 +221,18 @@ def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path
         last_concepts.append(motor_concepts.detach().clone())
         return (motor_concepts, *rest)
 
-    def recorded(owner, concepts, rows, **kwargs):
-        values = reverse(owner, concepts, rows, **kwargs)
-        if last_concepts and concepts.shape[:2] == (int(owner.nVectors), values.shape[1]):
-            calls.append((kwargs, concepts.detach(), len(rows), values.detach()))
-        return values
-
     monkeypatch.setattr(MotorNetwork, 'project_concepts', projected)
-    monkeypatch.setattr(Salience, 'reverse', recorded)
+    # The stroke goes down the way back in two halves, the descent
+    # (Salience.imagine) and the finish at the rows (Salience.visualize),
+    # since 5b1d7dce73.
+    _way_back_halves(monkeypatch, calls, when=lambda: bool(last_concepts))
     read(tmp_path, monkeypatch, ['act'])
     assert last_concepts and calls
-    kwargs, concepts, count, values = calls[-1]
-    assert kwargs == {'charted': True, 'present_only': True}
+    _owner, concepts, count, values, kwargs, way_back = calls[-1]
+    assert kwargs == {'present_only': True}
     assert values.shape[0] == count and bool((concepts > 0).any())
+    # Together they are the model's way back from the stroke's concepts.
+    torch.testing.assert_close(values, way_back)
     ids, _ = strongest(range(count), values[:, 0].amax(-1)[:, None])
     assert filled(painted[-1]) == [tuple(ids[0].tolist())]
 
@@ -284,13 +314,7 @@ def test_visualize_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monk
 def test_visualize_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, monkeypatch):
     import Salience
     from SentenceAttends import Attends, strongest
-    reverse, viz, calls, inside = Salience.reverse, Attends._visualize_entry, [], []
-
-    def recorded(owner, concepts, rows, **kwargs):
-        values = reverse(owner, concepts, rows, **kwargs)
-        if inside and inside[-1] is not None:
-            calls.append((kwargs, concepts, len(rows), values))
-        return values
+    viz, calls, inside = Attends._visualize_entry, [], []
 
     def visualizing(self, readings):
         inside.append(filled((readings[0],)))
@@ -298,15 +322,17 @@ def test_visualize_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path
             return viz(self, readings)
         finally:
             inside.append(None)
-    monkeypatch.setattr(Salience, 'reverse', recorded)
+    _way_back_halves(monkeypatch, calls, when=lambda: bool(inside) and inside[-1] is not None)
     monkeypatch.setattr(Attends, '_visualize_entry', visualizing)
     trees = read(tmp_path, monkeypatch, ['visualize'])
     before = trees[-2]
     # What is visualized is the root, the oldest entry, with what is under it.
     assert inside[0] == [of(before, leaves(before)[0])]
-    (kwargs, concepts, count, values), = calls
-    assert kwargs == {'charted': True}
+    (_owner, concepts, count, values, kwargs, way_back), = calls
+    assert kwargs == {}
     assert values.shape[0] == count and bool((concepts > 0).any())
+    # The two halves are the model's way back from the entry's concepts.
+    torch.testing.assert_close(values, way_back)
     # One field: each basic percept at the most any of the entry's leaves
     # gave it, and the strongest of them attended.
     ids, strength = strongest(range(count), values[:, 0].amax(-1)[:, None])
