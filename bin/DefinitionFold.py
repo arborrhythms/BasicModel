@@ -60,7 +60,7 @@ def prepare_host(owner, device):
     if owner is None:
         return
     alloc = getattr(owner, '_concept_allocator', None)
-    if alloc is None:
+    if alloc is None or alloc.parts._known_count() == 0:
         owner._def_fold_host = None
         return
     from FamiliarTier import member_row
@@ -103,9 +103,9 @@ def prepare_host(owner, device):
     owner._def_fold_host = (rows_t, sources_t, evidence_t, unique_classes_t, class_idx_t)
 
 
-def prepare(owner, field):
+def prepare(owner, field, *, staged=False):
     """Stage additions before either trial retains a parameter graph."""
-    if torch.compiler.is_compiling():
+    if torch.compiler.is_compiling() or staged:
         return field.detach().clone(), owner._field_inventory_rows(field.device).detach().clone(), None
     records = examples(owner, field)
     owner._state_witnessed([(e.row, e.source, e.evidence) for e in records])
@@ -137,7 +137,7 @@ def _loss_compiled(owner, field, addresses):
         act_all = torch.where(match[:, :, None], src_vals, 0.).amax(0).detach()
         class_active = (one_hot & (act_all.amax(-1) > 0)[None, :]).any(1)
         src_mask = (binding >= 0) & ~(class_active[None, :] & (binding[:, None] == unique_classes_t[None, :])).any(1)
-        src_field = torch.where(src_mask[:, None, None], field[:, b:b + 1], 0.)
+        src_field = torch.where(src_mask[:, None, None, None], field[:, b:b + 1], 0.)
         src_rows = torch.where(src_mask, binding, -1)
         cls_rows = torch.where(class_active, unique_classes_t, -1)
         compact = torch.cat((src_field, field.new_zeros(C, 1, L, 2)), dim=0)
