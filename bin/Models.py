@@ -7341,7 +7341,7 @@ class BasicModel(BaseModel):
             names, _ = seated_names(owner._concept_allocator, owner.nVectors, selected)
             native = names[torch.where(valid, selected, owner.nVectors)]
             native = torch.where(native != 0, native, -1)
-            case_bank = stage_case_bank(owner, native, limit=self.reconstruction_basis_limit)
+            case_bank = stage_case_bank(owner, native, limit=self.reconstruction_basis_limit, padded=True)
         from Generative import primed_type_families
         types = primed_type_families(owner, heat, limit=limit)
         self._sentence_primed_bank = PrimedSymbols(selected, codes, weights, own,
@@ -9277,7 +9277,6 @@ class BasicModel(BaseModel):
         if delivery is not None and seat is not None:
             seat(delivery[1])
             self._delivery_seated = delivery[0]
-            self._delivery_longest = self._longest_unit(delivery[1])
             ws = getattr(self, 'wholeSpace', None)
             # Property declaration changes the grouping used by the cut.
             # Admit only the bytes delivered to the analysis stem and take
@@ -9293,6 +9292,8 @@ class BasicModel(BaseModel):
                         and float(getattr(ws, 'boundary_learning_rate', 0.) or 0.) > 0.):
                     cuts = ws.boundary_observation(surface)
                 self._delivery_cuts = delivery[0], cuts
+            # Size the input with the same membership as the analysis cut.
+            self._delivery_longest = self._longest_unit(delivery[1])
             identity = getattr(self.perceptualSpace.percept_store, 'identity', None)
             if identity is not None:
                 identity.prepare_forms(self)
@@ -13057,6 +13058,9 @@ class BasicModel(BaseModel):
                 owner.record_concept_fold_support(name, support)
             boundary_percepts = {basic.words[name] for name in read if name in basic.words}
         isp._ar_basic_percept_ids = basic_rows
+        # The lexical bank is empty by construction when no native word
+        # matched the input inventory. Its padded ids need no dictionary.
+        isp._ar_empty_lexicon = pool_readings is not None and not names.numel()
         isp._ar_word_concept_rows = rows
         isp._ar_word_concept_ids = ids
         isp._ar_word_concept_orders = orders
@@ -13145,8 +13149,9 @@ class BasicModel(BaseModel):
                 # The read word supplies form through its selected mapping;
                 # the stored higher-order object keeps no perceptual form.
                 end = object_start + int(object_rows.shape[1])
-                objects = owner.interpret.lexical_atoms(object_rows,
-                    lookup_atoms[:, object_start:end], word_ids=ids)
+                objects = lookup_atoms[:, object_start:end]
+                if not isp._ar_empty_lexicon:
+                    objects = owner.interpret.lexical_atoms(object_rows, objects, word_ids=ids)
                 lookup_atoms = torch.cat((lookup_atoms[:, :object_start], objects,
                                           lookup_atoms[:, end:]), 1)
                 isp._ar_concept_lookup_rows = bank_rows
@@ -14204,7 +14209,8 @@ class BasicModel(BaseModel):
         last = max(captured)
         return tuple(captured.get(int(last), (None,) * B)[b] for b in range(B)), captured
 
-    def _capture_reading_programs(self, sentence_slot=None, *, admit=True, kept_entries=None):
+    def _capture_reading_programs(self, sentence_slot=None, *, admit=True, kept_entries=None,
+                                  closing_depths=None):
         """Capture one program per sentence, sharing final rows with their slot.
 
         This is the eager boundary after forward publication. The whole brick's
@@ -14219,7 +14225,7 @@ class BasicModel(BaseModel):
         if (not torch.is_tensor(reference) or reference.dim() != 3
                 or not torch.is_tensor(active)
                 or tuple(active.shape) != tuple(reference.shape[:2])):
-            return (), {}
+            return ((), {}) if closing_depths is None else ((), {}, closing_depths.tolist())
         B, W, D = reference.shape
         rows = self._word_symbol_rows()
         if not torch.is_tensor(rows) or tuple(rows.shape) != (B, W):
@@ -14257,22 +14263,30 @@ class BasicModel(BaseModel):
                        else None)
             else:
                 end = self._sentence_end_state(None)
-            captured[slot] = (
-                self._program_entries(program, leaves, rows, word_rows, activations, end,
+            if program is None or not torch.is_tensor(end):
+                captured[slot] = (None,) * B
+                if closing_depths is not None:
+                    depths = closing_depths.tolist()
+                continue
+            page = self._program_entries(program, leaves, rows, word_rows, activations, end,
                                       concept_ids=concept_ids,
                                       lexical_forms=lexical_forms, admit=admit, kept_entries=kept_entries,
                                       parse_roots=None if parse_roots is None else parse_roots[:, slot],
                                       complete=(published_depth[:, slot] > 0
-                                                if admit and published_depth is not None else None))
-                if program is not None and torch.is_tensor(end)
-                else (None,) * B)
+                                                if admit and published_depth is not None else None),
+                                      closing_depths=closing_depths)
+            if closing_depths is not None:
+                page, depths = page
+            captured[slot] = page
         current = tuple(captured.get(int(t), (None,) * B)[b]
                         for b, t in enumerate(last_ids))
+        if closing_depths is not None:
+            return current, captured, depths
         return current, captured
 
     def _program_entries(self, program, leaf_slab, rows, word_rows, activations, end_state,
                          *, concept_ids=None, lexical_forms=None, admit=True, complete=None, kept_entries=None,
-                         parse_roots=None):
+                         parse_roots=None, closing_depths=None):
         """Own compact row references and compose actions for each batch row.
 
         ``lexical_forms`` is frozen grammar provenance aligned to the original
@@ -14318,7 +14332,11 @@ class BasicModel(BaseModel):
         if chunk_state is not None and transactions is not None:
             from ChunkJournal import identity_activity
             identities = identity_activity(chunk_scope[:len(sizes)], transactions[:len(sizes)])[:, None]
+        # A partial tree still needs its journal. Keep the original depth
+        # alongside its leaf count, including the negative silence sentinel.
         header = torch.cat((sizes, floors, identities, positions), 1)
+        if closing_depths is not None:
+            header = torch.cat((header, closing_depths[:, None]), 1)
         # The interpreter still dispatches Python rules. Export all streams'
         # selected operations with the source positions it already consumes.
         # On a retained walk the existing index already owns those records.
@@ -14350,6 +14368,8 @@ class BasicModel(BaseModel):
             host_parse_lists = tuple(part.tolist() for part in host_parse)
         else:
             metadata = header.tolist()
+        if closing_depths is not None:
+            depths = [row.pop() for row in metadata]
         lexical_ids = word_view(getattr(self, 'inputSpace', None), 'concept_ids')
         concept_owner = self._concept_owner() if torch.is_tensor(concept_ids) else None
         pool = None if concept_owner is None else concept_owner.mtm
@@ -14510,6 +14530,8 @@ class BasicModel(BaseModel):
             self.conceptualSpace.stm.strata.capture(entry, self.languageSpace, b, after=name_floor,
                 **({} if kept is None else {'kept_tree': kept.tree}))
             entries.append(entry)
+        if closing_depths is not None:
+            return tuple(entries), depths
         return tuple(entries)
 
 
@@ -15749,11 +15771,16 @@ class BasicModel(BaseModel):
         if getattr(self.inputSpace, '_host_input_slab', None) is not None:
             self._stage_host_surface()
         self._concept_owner().mtm.reference_ledger.finish_requests(prune=True)
+        # Each stream can publish a different tick. Reserve those columns
+        # before opening the transaction, as in the captured reader.
+        streams = len(call['batch_override'][0]) if call['batch_override'] is not None else call['batchSize']
+        proprio = getattr(self.conceptualSpace.stm, 'proprioception', None)
+        if proprio is not None and streams is not None:
+            proprio.reserve_heads(streams, streams)
         with self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
-                self.environment.packet.training_brick(len(call['batch_override'][0]) if call['batch_override'] is not None
-                                              else call['batchSize'], TheDevice.get()):
+                self.environment.packet.training_brick(streams, TheDevice.get()):
             result = self._run_batch_once(**call)
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
@@ -21593,15 +21620,24 @@ class BasicModel(BaseModel):
                     meaning_depth=semantic_depth)
             return result
         kept_entries = None if kept is None else tuple(kept['entries'][b] for b in range(B))
-        _current, programs = self._capture_reading_programs(sentence_slot=sid, admit=admit,
-                                                          kept_entries=kept_entries)
+        lang_depths = lang[11]
+        if kept_entries is None:
+            closing_depths = torch.where(active, lang_depths[:, sid].clamp_min(0), -1)
+            _, programs, row_depths = self._capture_reading_programs(
+                sentence_slot=sid, admit=admit, closing_depths=closing_depths)
+        elif all(entry is None for entry in kept_entries):
+            # A partial reading may own a tree, but has no interpreted
+            # operands to admit. Its partial is already in the kept view.
+            programs = {sid: kept_entries}
+        else:
+            _current, programs = self._capture_reading_programs(sentence_slot=sid, admit=admit,
+                                                              kept_entries=kept_entries)
         # A word left uninterpreted that no rule took (rule of the literal):
         # the sentence is not well formed, and its closing publishes no tree.
         from Interpret import well_formed
         sid_programs = programs.get(sid, (None,) * B)
-        lang_depths = lang[11]
         if any(entry is not None and not entry.interpret_forced for entry in sid_programs):
-            raw_depths = lang_depths[:, sid].tolist()
+            raw_depths = row_depths if kept_entries is None else lang_depths[:, sid].tolist()
             cloned = False
             for b, entry in enumerate(sid_programs):
                 if (entry is not None and not entry.interpret_forced and raw_depths[b] > 0
@@ -21610,6 +21646,8 @@ class BasicModel(BaseModel):
                         lang_depths = lang_depths.clone()
                         cloned = True
                     lang_depths[b, sid] = -1
+                    if kept_entries is None:
+                        row_depths[b] = 0
         depths = lang_depths[:, sid]
         mask = active & (depths > 0)
         owners, word_owners, _ = self._compose_round_owners(lang[15])
@@ -21637,7 +21675,6 @@ class BasicModel(BaseModel):
                      if getattr(self, '_component_reading', False) else ())
             return dict(view, entries=entries, mask=mask, roles=roles,
                         layout='infix' if infix else 'stm', reference_plans=plans, **parse_costs)
-        row_depths = torch.where(active, depths.clamp_min(0), -1).tolist()
         entries = tuple(entry if row_depths[b] > 0 else None for b, entry in enumerate(sid_programs))
         disc = getattr(self.symbolSpace, 'expectation', None)
         clauses = []
@@ -21832,9 +21869,8 @@ class BasicModel(BaseModel):
         else:
             spoke = ((ans[0] if isinstance(ans, tuple) else ans) > 0).to(active.device, dtype=torch.bool)
         silent = SilenceLayer.silent(lang[11][:, sid], active) & (observation['arrival_count'] > 0) & (~spoke)
-        if torch.compiler.is_compiling() or bool(silent.any()):
-            errors.add('compose.silence', silent.to(root), category='reconstruction',
-                       objective='reconstruction', side='R', kind='relative')
+        errors.add('compose.silence', silent.to(root), category='reconstruction',
+                   objective='reconstruction', side='R', kind='relative')
         record = observation['record']
         from MemoryLink import preview_cost
         if observation['reference_plans']:
@@ -21882,9 +21918,9 @@ class BasicModel(BaseModel):
                 and getattr(self, '_reading_lesson_enabled', False)
                 and self.grammar_lesson_weight > 0):
             source_rows = self._reading_lesson_sources
-            active_rows = active.tolist()
+            # _sentence_observation already removed inactive programs.
             for b, program in enumerate(observation['entries']):
-                if program is None or not active_rows[b]:
+                if program is None:
                     continue
                 source = None if source_rows is None else source_rows[b]
                 if isinstance(source, (tuple, list)):
@@ -22092,8 +22128,11 @@ class BasicModel(BaseModel):
             lang[index] = torch.where(mask, blank, value)
         return stm, tuple(lang), feedback
 
-    def _sentence_closing_images(self, view, active):
+    def _sentence_closing_images(self, view, active, *, rows=None):
         from Meaning import ClosingImage
+        if rows is not None:
+            return {b: ClosingImage.form(view['observed'][b], None, None)
+                    for b in rows if view['meanings'][b] is not None}
         return {b: ClosingImage.form(view['observed'][b], None, None)
                 for b, meaning in enumerate(view['meanings'])
                 if meaning is not None and bool(active[b])}
@@ -22176,7 +22215,8 @@ class BasicModel(BaseModel):
         self._sentence_silence = silent
         transitions = isinstance(store, LTM0) and self.idea_transitions
         if store is not None:
-            for b in _keeping_transitions(store, silent.nonzero().flatten().tolist(), transitions):
+            silent_rows = (b for b, write in enumerate(silent.tolist()) if write)
+            for b in _keeping_transitions(store, silent_rows, transitions):
                 partial = observation['partial'][b]
                 if partial is None:
                     from Occurrence import operand_name
@@ -22285,7 +22325,10 @@ class BasicModel(BaseModel):
                     self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
-            self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], roots)
+            proprio = self.conceptualSpace.stm.proprioception
+            if packet is not None and getattr(packet, '_training_scope', None) is not None:
+                roots = proprio._heads.new_tensor(roots)
+            proprio.publish_heads(self._sentence_ticks[int(sid)], roots)
         fields = []
         registry = _boundary_registry(self)
         from ThoughtReferences import closing_question
@@ -22716,7 +22759,10 @@ class BasicModel(BaseModel):
         live_root = None
         perception_sub, perception_sym = sub, sym
         perception_presences = self.symbolSpace._word_reference_presences
-        if torch.compiler.is_compiling() or bool(present.any()):
+        sources = getattr(self.inputSpace, '_delivered_presence', None)
+        if sources is not None and len(sources) != B:
+            sources = None
+        if torch.compiler.is_compiling() or (any(sources) if sources is not None else bool(present.any())):
             self._sentence_ticks[int(sid)] = self._advance_when_time()
             from Occurrence import stage_position
             stage_position(self, sid, B, device=words.device)
@@ -22836,11 +22882,15 @@ class BasicModel(BaseModel):
                 attention_spent = words.new_tensor([m.spent for m in sentence_meters],dtype=torch.long)
             greedy_walk = (self._attention_open(sentence=sid,spent_override=attention_spent)
                            if getattr(self, '_attention_open', None) is not None else None)
+            from QueryWork import AttentionWork
+            trial_packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
             def meters_for(reading):
                 if torch.compiler.is_compiling():
                     return torch.where(present, reading.looks.detach(), 0)
                 if not sentence_meters:
                     return ()
+                if trial_packet is not None and trial_packet.streams == len(sentence_meters):
+                    return AttentionWork(sentence_meters, present, reading.looks)
                 from copy import copy
                 meters = tuple(copy(meter) for meter in sentence_meters)
                 costs = torch.where(present, reading.looks, 0).tolist()
@@ -23230,7 +23280,9 @@ class BasicModel(BaseModel):
                         self._attention_meters = path_meters
                     try:
                         result = finish_path(self, path, sid, present, trust=trust)
-                        if meters is not None:
+                        if meters is not None and isinstance(path_meters, AttentionWork):
+                            work = path_meters
+                        elif meters is not None:
                             work = tuple({kind: count - original.counts.get(kind, 0)
                                 for kind, count in charged.counts.items()} for original, charged in zip(meters, path_meters))
                     finally:
@@ -23320,7 +23372,8 @@ class BasicModel(BaseModel):
                                 'output.chooser_entropy', -entropy_weight * entropy, category='output',
                                 objective='chooser', side='A')
                 if single:
-                    single_costs = path_objectives(path, present)
+                    single_costs = path_objectives(path, present,
+                        count=None if sources is None else sum(sources))
                     self._sentence_reader_updates += int(path.construction is not None or
                         path.registry.total(objective='output') is not None)
                 # The one path's STM carries the one state there is.
@@ -23359,8 +23412,11 @@ class BasicModel(BaseModel):
                             (self._attention_meters, attention_work.detach()))
                         if self.__dict__.get('_compiled_attention_spent') is not None:
                             self._compiled_attention_spent = self._compiled_attention_spent + attention_work.detach()
+                elif isinstance(attention_work, AttentionWork):
+                    attention_work.publish(trial_packet)
                 else:
-                    for meter, charged, work in zip(self._attention_meters, present.tolist(), attention_work):
+                    charged_rows = sources if sources is not None else present.tolist()
+                    for meter, charged, work in zip(self._attention_meters, charged_rows, attention_work):
                         if charged:
                             for kind, units in work.items():
                                 meter.require(kind, units)
@@ -23639,7 +23695,8 @@ class BasicModel(BaseModel):
         word_property_weights = getattr(ws, '_staged_word_primitive_counts', None)
         from FormCentroids import stage as stage_form_wholes
         self.languageSpace._form_wholes = (stage_form_wholes(ws, basic=self._concept_owner().basic_percepts,
-            word_rows=isp._ar_basic_percept_ids) if any(
+            word_rows=isp._ar_basic_percept_ids,
+            candidates=() if getattr(isp, '_ar_empty_lexicon', False) else None) if any(
             getattr(getattr(op, 'gl', op), 'meaning_layout', None) is not None
             for op in self.languageSpace._tree_layer(2).ops) else None)
         reference_codes = getattr(isp, '_ar_percept_reference_codes', None)
@@ -25176,7 +25233,7 @@ class BasicModel(BaseModel):
         _compiled_static_loop = bool(
             torch.compiler.is_compiling()
             and getattr(self, "_compiled_word_loop_fullgraph", False))
-        if _compiled_static_loop:
+        if _compiled_static_loop or torch.is_tensor(self.inputSpace._valid_len_host):
             # The tensor word mask already makes padding columns exact
             # no-ops.  Do not read the eager host summary here: every distinct
             # sentence length otherwise becomes a Python guard and requests a
@@ -25810,8 +25867,13 @@ class BasicModel(BaseModel):
         work=getattr(self,'_attention_meters',()) or None
         if work is not None and not charge:
             from copy import copy
-            work=tuple(copy(meter) for meter in work)
-            for meter in work:meter._counts=meter._counts.copy()
+            from QueryWork import AttentionWork
+            if isinstance(work, AttentionWork):
+                work = copy(work)
+            else:
+                work = tuple(copy(meter) for meter in work)
+                for meter in work:
+                    meter._counts = meter._counts.copy()
         obs=ga(concept_q=concept_q,symbol_q=symbol_q,spaces=spaces,
                chooser=self._stm_reducer(),work=work)
         object.__setattr__(self,'_answer_attention_obs',obs)

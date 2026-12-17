@@ -672,7 +672,9 @@ class PrimedSymbolReader(nn.Module):
         space_of = torch.cat(space_ids, dim=0)               # [Mtot]
         if work is not None:
             if len(work) != B:raise ValueError('one attention allowance is required per row')
-            allowed=torch.tensor([meter.remaining > 0 for meter in work],device=dev,dtype=torch.bool)
+            from QueryWork import AttentionWork
+            allowed = (work.allowed() if isinstance(work, AttentionWork) else
+                       torch.tensor([meter.remaining > 0 for meter in work], device=dev, dtype=torch.bool))
             valid_all=valid_all & allowed[:,None]
         # Stochastic element: scale the PREFERENCE before masking (t=0 -> sharp;
         # t=1 -> flat over the LEGAL candidates -- the explorer).
@@ -703,7 +705,9 @@ class PrimedSymbolReader(nn.Module):
         sel = selected.clamp_max(alpha.shape[-1]-1)
         space_id = torch.where(live,space_of.to(dev)[sel],-1)
         where_sel = torch.where(live[:,None],where_all[torch.arange(B, device=dev), sel],0.)
-        if work is not None:
+        if work is not None and isinstance(work, AttentionWork):
+            work.charge_read(live)
+        elif work is not None:
             for meter,read in zip(work,live.tolist(),strict=True):
                 if read:meter.require('space-read')
         return {

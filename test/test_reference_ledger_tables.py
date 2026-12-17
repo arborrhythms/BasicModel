@@ -255,3 +255,23 @@ def test_journal_identity_codes_match_typed_lookup_with_holes_and_collisions():
     ledger.entry_rows[1, E_NATIVE] = _NONE
     mtm.forget(a)
     assert ledger._decode('entry', ledger.identity_codes(ids).tolist()) == [None, b, None, None]
+
+
+def test_batched_reference_resolution_retains_alias_and_event_precedence():
+    from HostReads import accelerator_rules, HostReads
+    from ReferenceLedger import _NONE
+    mtm = _mtm(capacity=4)
+    ledger = mtm.reference_ledger
+    first, later = _open(mtm, 0), _open(mtm, 1)
+    name, shared = ('ltm', 's', 11), ('ltm', 's', 15)
+    mtm.bind(later, name, kind=5, when=2)
+    for key in (first, later):
+        mtm.entries[key] = mtm.entries[key].with_actual(events=(
+            Event(shared, 3, 0, 3), Event(name, 3, 0, 3), Event(later, 3, 0, 3)))
+    refs = (first, shared, name, later, None, ('ltm', 's', 999), mtm.entries[first].transient)
+    with accelerator_rules(), HostReads() as census:
+        codes = ledger.token_codes(refs)
+    census.assert_boundary()
+    own, other = map(ledger._codes.lookup, (first, later))
+    assert codes.tolist() == [own, own, other, other, _NONE, _NONE, own]
+    assert ledger.tokens_for(refs) == [first, first, later, later, None, None, first]

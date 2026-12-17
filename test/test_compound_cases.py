@@ -253,3 +253,29 @@ def test_case_bank_seat_order_and_signed_descendants_match_bound_sigma():
         expected = cs._reverse_presence(prior, torch.ones_like(prior), required.new_tensor(rows),
                                         bound_store=matrix)
         assert torch.equal(bank.observed, expected[:, :, 0].transpose(0, 1))
+
+
+def test_padded_device_cases_retain_signed_paths_and_ignore_missing_roots():
+    from CaseSelection import stage_case_bank
+    from test_cs_sparse_weights import _cs, _mint_row
+    from HostReads import HostReads, accelerator_rules
+    owner = _cs(nS=32, order=2)
+    leaf, mid, top = [_mint_row(owner, level, 310 + level) for level in range(3)]
+    weigh(owner, owner.add_concept_edge(mid, leaf), .4, negated=True)
+    weigh(owner, owner.add_concept_edge(top, mid), .7, negated=True)
+    for roots in (torch.tensor([[312, 312], [-1, 311]]), torch.tensor([[-1], [-1]])):
+        expect = stage_case_bank(owner, roots, limit=8)
+        with accelerator_rules(), HostReads() as reads:
+            actual = stage_case_bank(owner, roots, limit=8, padded=True)
+        reads.assert_boundary()
+        n = len(expect.ids)
+        assert actual.ids.shape == (8,)
+        for name in ('cases', 'observed'):
+            table = getattr(actual, name)
+            assert torch.equal(table[:n, :n], getattr(expect, name))
+            assert not table[n:].any() and not table[:, n:].any()
+        assert torch.equal(actual.ids[:n], expect.ids)
+        assert torch.equal(actual.codes[:, :n], expect.codes)
+        assert not actual.codes[:, n:].any()
+        assert (actual.ids[n:] == -1).all()
+        assert not actual.eligible[:, n:].any()

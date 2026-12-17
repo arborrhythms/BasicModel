@@ -223,7 +223,7 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
                 and getattr(bank, 'table', None) is not None and bank.table.shape[1] > 0):
             from BasicPercepts import stamp_bank_state
             bank = stamp_bank_state(bank, state, basic=basic)
-        reading = read_look(owner, activity, bank, opening=opening)
+        reading = read_look(owner, activity, bank, opening=opening, field_caps=field_caps)
         if return_state:
             attended = _lit_state(state, activity) if open_state else own.new_zeros((len(own), 2))
             return reading[0], activity, lit_rows(reading[1]), reading, attended
@@ -973,11 +973,6 @@ class Attends:
             self.begin(stack)
             if self._walk_state is not None:
                 owner = self._walk_state.owner
-                rows = self._walk_state.bank.rows
-                self._native_field_caps = (
-                    owner._bucketed_look_field_caps(rows)
-                    if getattr(model, '_compiled_sentence_regions', None)
-                    else owner._look_field_caps(rows))
                 if not torch.compiler.is_compiling():
                     owner._mark_owner_sparse_dynamic(self.present.device)
                 self._run_compose_loop()
@@ -2809,12 +2804,18 @@ class Attends:
         # unit and no request, consults no chooser and takes no round; what
         # it returned is the loop's first buffer.
         from CognitiveState import CognitiveState
+        # Opening and later fixations use the same inventory. A stream
+        # window changes occurrences, never the reachable definitions.
+        self._native_field_caps = (
+            owner._bucketed_look_field_caps(bank.rows)
+            if getattr(model, '_compiled_sentence_regions', None)
+            else owner._look_field_caps(bank.rows))
         if stream_window is not None:
             win_bank0, win_own0, w_idx0, w_valid0, o_idx0, o_valid0 = slice_stream_bank(
                 stream_window, bank, init_sent, cur_own)
             wide = CognitiveState.from_open(held).with_percepts(win_own0).everything()
             _, win_looked, lit, win_open = mapped_look(
-                model, win_bank0, None, win_own0, lit=wide.lit_percepts(), opening=True)
+                model, win_bank0, None, win_own0, lit=wide.lit_percepts(), opening=True, field_caps=self._native_field_caps)
             looked = _scatter_dim(win_looked, o_idx0, o_valid0, stream_window.O_full, dim=1, fill_value=0.)
             open_reading = (
                 unpad_conceptual_field(win_open[0], bank, owner, w_idx0, w_valid0, stream_window.W_full),
@@ -2827,7 +2828,7 @@ class Attends:
             )
         else:
             wide = CognitiveState.from_open(held).with_percepts(cur_own).everything()
-            _, looked, lit, open_reading = mapped_look(model, bank, None, cur_own, lit=wide.lit_percepts(), opening=True)
+            _, looked, lit, open_reading = mapped_look(model, bank, None, cur_own, lit=wide.lit_percepts(), opening=True, field_caps=self._native_field_caps)
         owner._open_read()
         publish_look(owner, open_reading)
         percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)

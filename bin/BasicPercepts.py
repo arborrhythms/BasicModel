@@ -3375,6 +3375,9 @@ class BasicPercepts(nn.Module):
         rows = word_rows[..., None]
         # The parts witness is the actual admitted basic occurrence at this
         # word; the property witness stays live through the native reader.
+        if candidates is not None and not candidates:
+            codes = self.lookup_rows(word_rows, valid=valid, candidates=candidates)
+            return codes.new_zeros(word_rows.shape), codes
         presence = self.property_presence(counts.unsqueeze(-2), rows).squeeze(-2).squeeze(-1)
         weights = presence * valid
         return weights, self.lookup_rows(word_rows, valid=valid, candidates=candidates)

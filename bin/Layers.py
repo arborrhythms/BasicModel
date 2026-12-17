@@ -7824,15 +7824,15 @@ class SelectedSigma(Layer):
     @torch.no_grad()
     def pairs(self):
         """Every entry, ``(output, input, W)`` in the table's order."""
-        owner_flat = self._owner_table_cpu().reshape(-1)
-        nz = (owner_flat >= 0).nonzero().flatten()
-        if not nz.numel():
+        # The revisioned layout already pairs live physical places with
+        # their owners. Gather only those weights in the same order.
+        _, _, addresses, _, places, _ = self._host_view()
+        if not addresses:
             return ()
-        w_flat = self.weights().detach().reshape(-1)
-        w_live = w_flat.index_select(0, nz.to(w_flat.device)).cpu().tolist()
-        i_live = owner_flat.index_select(0, nz).tolist()
-        r_live = (nz // self.K).tolist()
-        return tuple(zip(r_live, i_live, w_live))
+        weights = self.weights().reshape(-1)
+        live = weights.index_select(0, places.to(weights.device)).tolist()
+        return tuple((row, source, weight)
+                     for (row, source), weight in zip(addresses, live, strict=True))
 
     def inputs_read(self, row):
         """The inputs output ``row`` reads, in its list's order."""

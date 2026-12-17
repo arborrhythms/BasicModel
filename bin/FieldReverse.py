@@ -223,10 +223,11 @@ def _spelling_inventory(basic):
         else:
             table[n, :len(raw)] = torch.tensor(list(raw), device='cpu')
     device = basic.value_codes.device
-    # Witness definitions and the substring index are both host data.
-    # Finish them together before uploading the completed spelling table.
+    # Nested definitions are assembled directly into their device seats.
+    # The substring index below uses the original spelling witnesses.
+    table = table.to(device)
     if nested:
-        table.index_copy_(0, torch.tensor(seats, device='cpu'), _assemble_definitions(nested, width, 'cpu'))
+        table = table.index_copy(0, torch.tensor(seats, device=device), _assemble_definitions(nested, width, device))
     # The forward read pools each admitted part once within the extent of
     # a reading. A reconstructed whole can therefore carry both its own
     # code and the codes of the percepts lying inside it.
@@ -250,7 +251,7 @@ def _spelling_inventory(basic):
             wholes.append(n)
             parts.append(part)
     pull = tuple(torch.tensor(indices, device=device, dtype=torch.long) for indices in (wholes, parts))
-    result = (rows, table.to(device), pull)
+    result = (rows, table, pull)
     basic.__dict__['_reconstruction_codebook'] = (key, result)
     return result
 
@@ -696,8 +697,11 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         # back is missing at its places, and whatever is pasted beyond it.
         ends = torch.where((field.where[..., 0] >= t0) & (field.where[..., 1] <= t1), field.where[..., 1] - t0, 0)
         extent = emitted_end.maximum(ends.amax()) if ends.numel() else emitted_end
-        if torch.compiler.is_compiling():
-            torch._assert_async(extent < len(decoder.positions), 'a reconstructed sentence exceeds decoder position capacity')
+        from HostReads import free
+        if not free(extent):
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(extent < len(decoder.positions),
+                                    'a reconstructed sentence exceeds decoder position capacity', OverflowError)
             span = min(width, len(decoder.positions) - 1)
         else:
             span = int(extent)

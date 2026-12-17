@@ -169,6 +169,8 @@ def refresh_words(model, sentence):
     """
     source, owner = model.inputSpace, model._concept_owner()
     words, references = word_view(source, 'concept_ids'), word_view(source, 'object_ids')
+    if getattr(source, '_ar_empty_lexicon', False):
+        return
     if not (owner.interpret.mandatory and torch.is_tensor(words)
             and torch.is_tensor(references)):
         return

@@ -693,6 +693,19 @@ def identity_origins(identities, known, metadata, selected, journalled, position
     return origins, leaves
 
 
+def journal_associations(ledger, mentioned):
+    """Stable first mention, known entries first, then zero padding."""
+    from ReferenceLedger import _NONE
+    sorted_ids, index = mentioned.sort(stable=True)
+    first = torch.ones_like(mentioned, dtype=torch.bool)
+    first[1:] = sorted_ids[1:] != sorted_ids[:-1]
+    live = torch.zeros_like(mentioned, dtype=torch.bool).scatter(0, index, first) & (mentioned > 0)
+    codes = ledger.journal_codes(mentioned)
+    rank = torch.where(live, (codes == _NONE).long(), 2)
+    order = rank.argsort(stable=True)
+    return torch.where(live, mentioned, 0)[order], codes[order]
+
+
 def identity_activity(scope, records):
     """Can this page's scope or any recorded operation introduce an identity?"""
     columns = (2, 3, 4, 6, 12 + IDENTITY - 2, 24 + IDENTITY - 2)
@@ -720,32 +733,25 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
     selected = row.index_select(0,torch.where(journalled,columns,0))
     selected = torch.where(journalled[:,None],selected,0)
     metadata = torch.cat((row[:,12:24],row[:,24:36],scope[batch,:,2:]),0)
-    ids = []
+    known = []
+    actual, alternative = [], []
     if may_have_identities:
         mentioned = torch.cat((metadata[:, IDENTITY-2], selected[:, (2, 3, 4, 6)].reshape(-1)))
-        ids = list(dict.fromkeys(member for member in mentioned.tolist() if member > 0))
-    known = []
-    actual,alternative = [],[]
-    identity_ids = row.new_tensor(ids)
-    if ids:
-        from ReferenceLedger import _NONE
         ledger = pool.reference_ledger
-        aliases = [ledger._codes.lookup(identity) for identity in ids]
-        direct = (None if all(code is None for code in aliases) else
-                  identity_ids.new_tensor([_NONE if code is None else code for code in aliases]))
-        codes = ledger.identity_codes(identity_ids, direct)
-        # Known entries precede introductions, preserving journal order
-        # within each group, including repeated uses of the same identity.
-        order = (codes == _NONE).long().argsort(stable=True)
-        identity_ids = identity_ids.index_select(0, order)
+        identity_ids, codes = journal_associations(ledger, mentioned)
         sources = publication_sources(row, identity_ids, state[chunks.IDENTITY][batch],
             state[chunks.TIMELINE][batch], chunks.named(state)[batch], state[chunks.REFS][batch, :, 0, 0])
-        pages = torch.cat((order[:, None], codes.index_select(0, order)[:, None], sources.flatten(1)), 1).tolist()
+        # Only the typed timeline adapter needs host addresses. Preserve the
+        # original tensor ordering for identity_origins and operand gathers.
+        packed = torch.cat((identity_ids[:, None], codes[:, None], sources.flatten(1)), 1)
+        pages = [page for page in packed.tolist() if page[0] > 0]
+        identity_ids = identity_ids[:len(pages)]
         tokens = ledger._decode('entry', (page[1] for page in pages))
     else:
+        identity_ids = row.new_empty(0)
         pages, tokens = (), ()
     for page, token in zip(pages, tokens, strict=True):
-        identity = ids[page[0]]
+        identity = page[0]
         if token is not None:
             entry = pool.entries[token]
             # Candidate counters are pool keys, never LTM occurrence addresses

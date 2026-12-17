@@ -191,16 +191,16 @@ def case_edges(store, device):
 
 def case_membership(space, addresses, like):
     """Read direct and inherited case codes in the same basis as generation."""
-    from CodeProjection import lower
-    eye = torch.eye(len(addresses), device=like.device, dtype=like.dtype)
+    from CodeProjection import lower, seated_blocks
+    eye = torch.eye(len(addresses), device=like.device, dtype=like.dtype) * (addresses >= 0)
     requests = torch.stack((eye, torch.zeros_like(eye)), -1).unsqueeze(2)
-    rows = addresses.tolist()
-    direct = lower(space, rows, requests, direct=True)
-    inherited = lower(space, rows, requests)
+    codes = seated_blocks(space._concept_allocator.layer(0), addresses)
+    direct = lower(space, addresses, requests, direct=True, codes=codes)
+    inherited = lower(space, addresses, requests, codes=codes)
     return direct[:, :, 0].transpose(0, 1), inherited[:, :, 0].transpose(0, 1)
 
 
-def stage_case_bank(space, required_ids, *, limit):
+def stage_case_bank(space, required_ids, *, limit, padded=False):
     """Snapshot a bounded reachable sigma view, with no concept admission.
 
     This is eager owner-side staging, like the primed symbol bank. Only the
@@ -226,17 +226,19 @@ def stage_case_bank(space, required_ids, *, limit):
     written = torch.zeros_like(edges, dtype=torch.bool) if store.values is None else store.values.detach()[edges] != 0
     packed = case_addresses(roots, parents, children, written, size=store.nOutput,
                             limit=int(limit), rounds=min(int(limit) - 1, depth, len(space._order_caps()) - 1))
-    addresses = packed[packed >= 0]
+    addresses = packed if padded else packed[packed >= 0]
     if not len(addresses):
         return CaseBank(torch.full((1,), -1, device=basis.device, dtype=torch.long),
                         basis.new_zeros((1,basis.shape[-1]) if batch is None else (batch,1,basis.shape[-1])),
                         basis.new_zeros(1, 1, 2), basis.new_zeros(1, 1, 2))
     from FieldProjection import seated_names
     names, _ = seated_names(allocator, store.nOutput, addresses)
-    identities = names[addresses]
-    identities = torch.where(identities != 0, identities, -1)
-    codes = space.similarity_codebook.lookup_rows(addresses if batch is None else
-        addresses[None].expand(batch,-1), streams=batch is not None).clone()
+    safe = addresses.clamp_min(0)
+    identities = names[safe]
+    identities = torch.where((addresses >= 0) & (identities != 0), identities, -1)
+    codes = space.similarity_codebook.lookup_rows(safe if batch is None else
+        safe[None].expand(batch,-1), streams=batch is not None)
+    codes = torch.where((addresses >= 0)[:, None], codes, 0.)
     cases, observed = case_membership(space, addresses, basis)
     required = required_ids.reshape(1, -1) if required_ids.ndim < 2 else required_ids.reshape(required_ids.shape[0], -1)
     eligible = ((identities[None, :, None] == required[:, None].to(identities.device))

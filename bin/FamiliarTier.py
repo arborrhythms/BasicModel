@@ -14,7 +14,7 @@ def kept_close(method):
             return method(model, state, sid, active, *args, **kwargs)
         owner = model._concept_owner()
         streams = getattr(owner, '_mtm_active_streams', None)
-        owner._mtm_active_streams = set(active.nonzero().flatten().tolist())
+        owner._mtm_active_streams = active
         try:
             from ConceptTrust import defer_word_views
             with defer_word_views(owner):

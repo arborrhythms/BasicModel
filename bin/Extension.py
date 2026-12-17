@@ -463,7 +463,9 @@ class Node:
 
 def as_field(sets, *, where, when):
     from Understanding import ConceptualField
-    ids = torch.cat([value.ids for value in sets]).unique(sorted=True)
+    ids = torch.cat([value.ids for value in sets])
+    if ids.numel() > 1:
+        ids = ids.unique(sorted=True)
     evidence = torch.stack([value.aligned(ids) for value in sets], 1)[:, :, None]
     # A set has one extent. The realization's separate extents still locate
     # words in the generated surface; these bounds describe the whole idea.

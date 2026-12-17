@@ -28,6 +28,8 @@ def examples(owner, field):
     parts, sigma = alloc.parts, alloc.layer(0)
     addresses = owner._field_inventory_rows(field.device)[:len(field)]
     addresses = addresses[:, None].expand(-1, field.shape[1]) if addresses.ndim == 1 else addresses
+    if parts._known_count() == 0:
+        return ()
     result = []
     for witness in parts.indices().tolist():
         member, whole = parts.references(witness)

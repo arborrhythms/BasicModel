@@ -186,3 +186,26 @@ def test_omission_decision_and_counts_share_the_next_break():
         assert policy.draw(valid, training=True).drawn
     census.assert_boundary()
     assert packet.reads == census.count('packet') == 1 and received == [1, 2]
+
+
+def test_device_trial_work_only_charges_the_kept_attention_reads():
+    from copy import copy
+    from QueryWork import AttentionWork, QueryWorkBudget
+    from HostReads import HostReads, accelerator_rules
+    from BreakPacket import BreakPacket
+    meters = tuple(QueryWorkBudget(limit) for limit in (2, 3, 1))
+    packet = BreakPacket()
+    present = torch.tensor([True, True, False])
+    looks = torch.tensor([2, 1, 4])
+    with accelerator_rules(), HostReads() as reads:
+        with packet.brick(3, looks.device):
+            trial = AttentionWork(meters, present, looks)
+            ignored = copy(trial)
+            ignored.charge_read(ignored.allowed())
+            trial.charge_read(trial.allowed())
+            trial.publish(packet)
+            assert not any(m.spent for m in meters)
+            reads.phase = 'packet'
+    reads.assert_boundary()
+    assert packet.reads == 1
+    assert [dict(m.counts) for m in meters] == [{'look': 2}, {'look': 1, 'space-read': 1}, {}]

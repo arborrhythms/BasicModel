@@ -9364,6 +9364,8 @@ class InputSpace(Space):
         # (one complete sentence per batch row).
         self._sentence_end_mask = None
         self._sentence_present_mask = None
+        self._delivered_presence = None
+        self._ar_empty_lexicon = False
         # Optional pre-built embedding bypass: callers stage a tensor
         # here so forward() skips
         # the lex/embed step on that call.  None during training.
@@ -9544,6 +9546,8 @@ class InputSpace(Space):
         """Drop request-scoped per-row sentence layout masks."""
         self._sentence_end_mask = None
         self._sentence_present_mask = None
+        self._delivered_presence = None
+        self._ar_empty_lexicon = False
 
     def sentence_unit_count(self, sentence, trailing_space=False):
         """Units of one sentence surface under the live tiling (the unit
@@ -10121,6 +10125,13 @@ class InputSpace(Space):
                 device=dev, dtype=torch.bool)
         self._sentence_end_mask = end
         self._sentence_present_mask = any_active
+        # The stem, its serial carrier and the forward can each install
+        # this layout. The input manifest lasts for the entire delivery.
+        delivered = getattr(self, '_delivered_presence', None)
+        if delivered is not None and len(delivered) == len(active):
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(any_active == any_active.new_tensor(delivered),
+                                    'word layout disagrees with supplied rows', streams=True)
 
     def finalize_stem(self, sub, ps):
         """Model-orchestrated stem bookkeeping for TEXT mode (2026-06-07).
@@ -10283,6 +10294,9 @@ class InputSpace(Space):
         )
         max_words = 0
         max_occurrences = 0
+        # This is input structure, available from the delivered byte rows
+        # before embedding. Use it for sizing the serial reading allowance.
+        present = []
         if batch_rows:
             import Meronomy
             fn = getattr(self, "_unit_span_fn", None)
@@ -10302,6 +10316,11 @@ class InputSpace(Space):
                 )
                 max_words = max(max_words, words_b)
                 max_occurrences = max(max_occurrences, words_b + pixels_b)
+                present.append(words_b > 0 or
+                    (scenes is not None and b < len(scenes) and scenes[b] is not None) or
+                    (self._scalar_values is not None and b < len(self._scalar_values)
+                     and self._scalar_values[b] is not None))
+        self._delivered_presence = tuple(present) if host_tokens is not None else None
         if max_occurrences > capacity:
             raise SentenceTooLong(
                 "sentence has %d occurrences exceeding occurrenceCapacity=%d; "

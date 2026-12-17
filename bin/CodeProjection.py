@@ -74,6 +74,27 @@ def blocks(store, rows, device):
     return cached[1]
 
 
+def seated_blocks(store, addresses):
+    """Bind sparse structural edges to a fixed-width device case bank.
+
+    Invert the selected seats once. Missing targets never send a request,
+    and missing members route to the same sink as structural padding.
+    """
+    size = store.nOutput
+    slots = torch.arange(len(addresses), device=addresses.device)
+    index = addresses.new_full((size + 1,), -1)
+    index.scatter_reduce_(0, torch.where(addresses >= 0, addresses, size), slots, 'amax')
+    index = index[:size]
+    result = []
+    for block in blocks(store, range(size), addresses.device):
+        targets = index[block.targets]
+        members = torch.where(block.members >= 0, index[block.members.clamp_min(0)], -1)
+        valid = block.valid & (targets[block.groups] >= 0)
+        valid = valid & (block.bias | (members[:, 0] >= 0))
+        result.append(block._replace(targets=targets.clamp_min(0), members=members, valid=valid))
+    return tuple(result)
+
+
 def _products(table, block, field, weights):
     # Members [entry, factor], field [seat, readings, pole].
     seats = block.members
@@ -165,13 +186,14 @@ def upper(owner, rows, evidence, percepts=None, *, geometric=False, present_only
     return field.reshape_as(evidence)
 
 
-def lower(owner, rows, evidence, *, observed=None, strongest=False, direct=False):
+def lower(owner, rows, evidence, *, observed=None, strongest=False, direct=False, codes=None):
     """Read lower profiles. Reconstruction may restrict to the strongest case
     or cap each factor by observed evidence. Grammar asks for all witnesses.
     """
     from Layers import _member_requests, _requested_inputs, lane_coefficients, signed_lanes
     store = owner._concept_allocator.layer(0)
-    codes = blocks(store, rows, evidence.device)
+    if codes is None:
+        codes = blocks(store, rows, evidence.device)
     if not codes:
         return torch.zeros_like(evidence) if direct else evidence.clamp_min(0)
     values, shifts = store.values.detach(), store.contrary_adjustments.detach()

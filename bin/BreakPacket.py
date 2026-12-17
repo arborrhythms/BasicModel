@@ -106,6 +106,14 @@ class BreakPacket:
         """Record one device flag; ``raises()`` reports it if it is set."""
         self._flags.append((failed.detach().reshape(()), raises))
 
+    def report_place_keys(self, keys, publish):
+        """Publish the bounded first-Pi address keys at a successful break."""
+        if self._was_read or self.device is None:
+            raise RuntimeError('place keys require an unread brick packet')
+        if keys.ndim != 2 or keys.dtype != torch.long:
+            raise ValueError('expected integer rows of place keys')
+        self._reports.append((keys.detach().to(self.device).flatten(), publish))
+
     def report_counts(self, counts, publish):
         """Publish one integer count per stream alongside the checks at break."""
         if self._was_read or self.device is None:

@@ -1739,9 +1739,13 @@ class ReferenceClose(nn.Module):
         retained = tuple(envelope(self.store, side)
             for left, right, _, _, null in getattr(self.components.owner, '_kept_definition_witnesses', ())
             if null for side in (left, right) if side[0] == OCCURRENCE)
-        for item in plan['items']:
-            if item['mode'] == 'bind':
-                mtm.keep_access(item['reference'], stream)
+        selected = tuple(item['reference'] for item in plan['items']
+                         if item['mode'] == 'bind' and item['reference'] is not None)
+        if selected:
+            ledger = mtm.reference_ledger
+            for key in ledger.tokens_for(selected):
+                if key is not None:
+                    ledger._keep_access_key(key, stream)
         for number, item in enumerate(plan['items']):
             node = item['written_node']
             location = written.get(id(node), row if node is plan['prepared_root'] else None)
@@ -1788,7 +1792,6 @@ class ReferenceClose(nn.Module):
                 closed_mentions.add(reference)
             elif isinstance(reference, tuple) and reference[:1] == ('ltm',):
                 kind = self._derivation_symbol(occurrence)
-                token = mtm.token_of(reference)
                 if kind is None and item['mode'] != 'mint' and not item.get('anonymous'):
                     kind = self._derivation_symbol(reference)
                 if item['mode'] == 'mint' or item.get('own_object'):
@@ -1829,14 +1832,15 @@ class ReferenceClose(nn.Module):
             # A joined site's earlier identity is settled for this round.
             # Planning and committing both guard it: another kept refinement
             # in this close may have joined it since the plan was made.
-            if mtm.token_of(token) != token:
-                item['reference'] = mtm.token_of(token)
+            current = mtm.token_of(token)
+            if current != token:
+                item['reference'] = current
                 continue
             selected = item.get('candidate_occurrence') or allocated.get(item['selected'], item['selected'])
             native = allocated.get(item['selected'], item['selected'])
             native_token = (native_tokens.get(native) or plan['individuals'].get(native, {}).get('token')
                             if isinstance(native, int) else None)
-            if native_token is not None and native_token != mtm.token_of(token):
+            if native_token is not None and native_token != current:
                 # Native individuals now have working entries too. A pending
                 # singleton joins that accessible value rather than creating
                 # a second, independently mutable value for the same choice.
@@ -1863,12 +1867,13 @@ class ReferenceClose(nn.Module):
                     and selected != token and mtm.token_of(token) is not None):
                 from RowTime import present_tick
                 when = present_tick(self.store)
-                if mtm.token_of(selected) not in (None, mtm.token_of(token)):
+                target, source = mtm.reference_ledger.tokens_for((selected, token))
+                if target not in (None, source):
                     if token in mtm.entries and mtm.entries[token].occurrences == (token,):
                         mtm.merge(token, selected, when=when)
                     else:
                         selected = None
-                elif mtm.token_of(selected) == mtm.token_of(token):
+                elif target == source:
                     # Re-observing an existing member is no new use.
                     pass
                 else:

@@ -1241,6 +1241,20 @@ class ReferenceLedger(nn.Module):
         unique = (identities >= 0) & (identity.sum(-1) == 1)
         return torch.where(candidate | occurrence, found, torch.where(unique, identity.long().argmax(-1), -1))
 
+    def journal_codes(self, identities):
+        """Resolve journal mentions without first decoding their integer ids.
+
+        Structural addresses are tuples. Only generic scalar aliases can
+        override an integer identity. They use the same interner as token_of.
+        """
+        aliases = [(key, record[0]) for key, record in self._codes._generic.items()
+                   if isinstance(key, int) and 0 < key <= _BIG]
+        if not aliases:
+            return self.identity_codes(identities)
+        names, codes = identities.new_tensor(aliases).T
+        direct = torch.where(identities[..., None] == names, codes, _NONE).amax(-1)
+        return self.identity_codes(identities, direct)
+
     def identity_codes(self, identities, direct=None):
         """Resolve integer identities in parallel, including optional key aliases."""
         rows = self.entry_rows
@@ -1255,34 +1269,30 @@ class ReferenceLedger(nn.Module):
             result = torch.where(known, direct, result)
         return result
 
+    def token_codes(self, references):
+        """Resolve one immutable batch against the live device tables.
+
+        Direct keys and aliases win. Only an integer can name a native
+        identity and only an occurrence can fall back to an actor event.
+        """
+        codes = [self._codes.lookup(ref) for ref in references]
+        codes = self.entry_rows.new_tensor([_NONE if code is None else code for code in codes])
+        integer = self.entry_rows.new_tensor([
+            ref if isinstance(ref, int) and _NONE < ref <= _BIG else _NONE for ref in references])
+        addressed = integer == _NONE
+        seats = self.resolve_seats(codes, integer, torch.zeros_like(addressed), addressed)
+        matches = self.entry_rows[:, E_KEY].index_select(0, seats.clamp_min(0))
+        events = torch.where((seats >= 0) & (codes != _NONE), matches, _NONE)
+        return torch.where(addressed, events, self.identity_codes(integer, codes))
+
+    def tokens_for(self, references):
+        """Materialize keys together only for the typed payload consumer."""
+        return self._decode('entry', self.token_codes(references).tolist())
+
     def token_of(self, occurrence):
-        """Resolve a key, name, identity or actor event by masked matches on device."""
-        code = self._codes.lookup(occurrence)
-        if code is None and not isinstance(occurrence, int):
+        if not isinstance(occurrence, int) and self._codes.lookup(occurrence) is None:
             return None
-        rows, live = self.entry_rows, self.entry_live
-        nothing = torch.zeros_like(live)
-        if code is None:
-            key_hit, name_hit = nothing, torch.zeros_like(self.name_live)
-        else:
-            key_hit = live & (rows[:, E_KEY] == code)
-            name_hit = self.name_live & (self.name_rows[:, N_MENTION] == code)
-        integer = isinstance(occurrence, int) and _NONE < occurrence <= _BIG
-        if integer:
-            identity = live & ((rows[:, E_NATIVE] == occurrence) | (rows[:, E_SYMBOL] == occurrence)
-                               | (rows[:, E_TRANSIENT] == occurrence))
-            actor = nothing
-        else:
-            identity = nothing
-            actor = nothing if code is None else self._event_seats(code)
-        oldest = torch.where(actor, rows[:, E_BIRTH], _BIG).argmin()
-        fallback = identity if integer else actor & (rows[:, E_BIRTH] == rows[:, E_BIRTH].gather(0, oldest.reshape(1)))
-        def matched(mask, column):
-            return torch.where(mask, column, _NONE).amax()
-        result = torch.where(fallback.sum() == 1, matched(fallback, rows[:, E_KEY]), _NONE)
-        result = torch.where(name_hit.any(), matched(name_hit, self.name_rows[:, N_TOKEN]), result)
-        result = torch.where(key_hit.any(), matched(key_hit, rows[:, E_KEY]), result)
-        return self._decode('entry', [int(result)])[0]
+        return self.tokens_for((occurrence,))[0]
 
     def keep_access(self, reference, stream):
         """Mark an actual use at the kept close before another seat is opened."""
@@ -1643,13 +1653,13 @@ class ReferenceLedger(nn.Module):
         return self._record_key(key, occurrence, stream, kind=kind, order=order)
 
     def bind(self, antecedent, occurrence, *, kind, when, value=None, reading=None, where=None):
-        token = self.token_of(antecedent)
+        token, previous_token = self.tokens_for((antecedent, occurrence))
         if token is None:
             return self.open(occurrence, kind=kind, when=when, value=value, reading=reading, where=where)
         previous = self.reading_of(occurrence)
         if previous is not None:
             reading = previous
-        if self.token_of(occurrence) != token:
+        if previous_token != token:
             self._detach(occurrence)
         entry = self.entries[token]
         uses = entry.occurrences
@@ -1845,14 +1855,22 @@ class ReferenceLedger(nn.Module):
         """Advance once after a kept sentence; staging and reads never call this."""
         self.pending_step += 1
         expired = self.pending_live & (self.pending_step - self.pending_rows[:, P_STEP] > self.horizon)
-        for key in self._ordered('pending', expired):
+        # Expiring requests and updating clocks do not rebind entries.
+        # Resolve all references against that same pre-close snapshot.
+        references = tuple(references)
+        pending = self.ordered_codes('pending', expired)
+        live = self.ordered_codes('entry', self.entry_live & (self.entry_rows[:, E_CANDIDATE] == 0))
+        resolved = self.token_codes(references)
+        packed = torch.cat((pending, live, resolved)).tolist()
+        start = len(pending)
+        end = start + len(live)
+        for key in self._decode('pending', (v for v in packed[:start] if v != _NONE)):
             del self.pending[key]
         count = self.closes.get(stream, 0) + 1
         self.closes[stream] = count
-        for key in self.live_keys(self.entry_rows[:, E_CANDIDATE] == 0):
+        for key in self._decode('entry', (v for v in packed[start:end] if v != _NONE)):
             self.accesses.setdefault(key, {stream: count})
-        for reference in references:
-            key = self.token_of(reference)
+        for reference, key in zip(references, self._decode('entry', packed[end:]), strict=True):
             if key is not None:
                 self.accesses.setdefault(key, {})[stream] = count
                 entry = self.entries[key]

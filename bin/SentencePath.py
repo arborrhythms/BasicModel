@@ -363,13 +363,16 @@ def finish(model, state, sid, active, *, trust):
         model._path_thinking = old_thinking
 
 
-def objectives(path, active):
+def objectives(path, active, *, count=None):
     """Train the sentence inverse on the path's reading in each stream."""
     from ObjectiveOwnership import registry_costs
     from SentenceTraining import combine
     compiling = torch.compiler.is_compiling()
     rows = active.to(path.parts)
-    count = None if compiling else int(active.count_nonzero())
+    if compiling:
+        count = None
+    elif count is None:
+        count = int(active.count_nonzero())
     registry = Error(row_mask=path.registry.row_mask)
     registry._terms = dict(path.registry._terms)
     final = Error(row_mask=path.registry.row_mask)
@@ -397,20 +400,19 @@ def think(model, path, sid, active):
     from ThoughtStream import resolve_fields as close
     if all(entry is None for entry in path.observation['entries']):
         return
-    here = active.tolist()
-    if not any(here):
-        return
+    # The observation only carries entries for active, completed rows.
     preview = fields(model, path.observation, sid, trust=path.observation['incoming_trust'])
     inputs = {row: field.query if field.query is not None else field.meaning
               for row, field in enumerate(preview) if field is not None}
-    ready = tuple(row for row, field in enumerate(preview) if field is not None and here[row])
+    ready = tuple(row for row in inputs if path.observation['entries'][row] is not None)
     model._sentence_fields[sid] = tuple(preview)
     previous = getattr(model, "_path_thinking", None)
     model._path_thinking = True
     try:
         with model._committed_thought_scope(sid, ready):
             results = close(model, preview, sentence=sid, ready=ready,
-                images=model._sentence_closing_images(path.observation, active), readings=path.observation['entries'])
+                images=model._sentence_closing_images(path.observation, active, rows=ready),
+                readings=path.observation['entries'])
         path.observation.update(thoughts=results, thought_fields=tuple(preview),
                                 thought_inputs=inputs)
     finally:

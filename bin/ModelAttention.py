@@ -263,7 +263,9 @@ def stage_input(model):
         for meter, count in zip(model._attention_meters, counts, strict=True):
             meter.size_for_presentation(model.attention_budget, count)
     elif torch.is_tensor(present):
-        counts = present.to(torch.long).tolist()
+        counts = getattr(isp, '_delivered_presence', None)
+        if counts is None or len(counts) != B:
+            counts = present.to(torch.long).tolist()
         for meter, count in zip(model._attention_meters, counts, strict=True):
             meter.size_for_presentation(model.attention_budget, count)
     # Zero is no chosen operation: no walk is opened, so no word is looked
