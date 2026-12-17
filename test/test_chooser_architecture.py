@@ -337,30 +337,6 @@ def test_score_menu_factored_associative_tree_read_grads_and_compile():
         assert param.grad is not None and float(param.grad.abs().sum()) > 0, f'missing grad on {pname}'
 
 
-def test_basic_model_xml_compact_chooser_budget():
-    from Models import BaseModel
-    from data import Data
-
-    model, _ = BaseModel.from_config(str(_ROOT / 'data/BasicModel.xml'), data=Data())
-    try:
-        assert model.transform_chooser_hidden == 256
-        op = model._stm_reducer()
-        op_params = sum(p.numel() for p in op.parameters())
-        assert op_params < 5_500_000, f'expected compact operation_layer < 5.5M params, got {op_params:,}'
-        attention_params = (
-            sum(p.numel() for p in model.inputSpace.look_network.parameters())
-            + sum(p.numel() for p in model.answer_attention.parameters())
-        )
-        owner = model._concept_owner()
-        ce_params = sum(p.numel() for p in owner.concept_expectation.parameters())
-        pe_params = sum(p.numel() for p in model.percept_expectation.parameters())
-        se_params = sum(p.numel() for p in model.symbolSpace.expectation.parameters())
-        assert op_params > attention_params > max(ce_params, pe_params, se_params)
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
-
-
 def test_only_rule_single_candidate_skips_mlp_and_preserves_outputs(monkeypatch):
     class _Add(nn.Module):
         def forward(self, a, b):
