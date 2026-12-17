@@ -78,6 +78,14 @@ def record_fineweb_training(model, *, split, source_rows):
     programs = getattr(model, '_sentence_fields', None) or getattr(understanding, 'sentence_fields', {})
     if not programs:
         programs = {0: getattr(understanding, 'sentence_states', ())}
+    # A training close that kept its trees on the device (the tensor-only
+    # close) counts the rows that closed one.
+    completed = getattr(model, '_sentence_completed', None) or {}
+    if completed:
+        programs = dict(programs)
+        for slot, closed in completed.items():
+            if all(program is None for program in programs.get(slot, ())):
+                programs[slot] = tuple(True if done else None for done in closed.tolist())
     count = 0
     for slot, rows in programs.items():
         for row, program in enumerate(rows):

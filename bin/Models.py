@@ -15708,6 +15708,7 @@ class BasicModel(BaseModel):
         self._sentence_optimizer = optimizer if training else None
         self._sentence_path_costs = []
         self._sentence_fields = {}
+        self._sentence_completed = {}
         self._kept_path_output = None
         self._sentence_understandings = {}
         self._sentence_open_fields = {}
@@ -21608,6 +21609,12 @@ class BasicModel(BaseModel):
         )
         tensor_only = torch.compiler.is_compiling() or (
             training_brick
+            # Clause decoding is a cold adapter of training alone: a
+            # sentence read for evaluation or inspection keeps its close.
+            and getattr(self, '_sentence_training', False)
+            # A supervised numeric answer reads the sentence's understanding
+            # field (SentencePath.output), which this close leaves empty.
+            and (getattr(self, 'answer_synthesis', False) or not self._has_answer_supervision())
             and kept is None
             and not admit
             and getattr(self, '_attention_part_lesson', None) is None
@@ -22199,6 +22206,9 @@ class BasicModel(BaseModel):
                 if store is not None and silent_heads is not None:
                     self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], silent_heads)
                 self._sentence_fields[sid] = (None,) * len(active)
+                # The rows that closed a tree, held on the device for a
+                # reader after the step (LearningEvaluation).
+                self._sentence_completed[sid] = observation['mask'] & active
                 self._last_leaf_reading_entries = (None,) * len(active)
                 self.__dict__.pop('_last_leaf_readings_cache', None)
             return state
