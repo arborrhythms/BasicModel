@@ -52,15 +52,25 @@ def test_binary_score_shapes_match_the_contract():
     assert reduce_score.shape == (B, N - 1, R_reduce)
 
 
-def test_owns_params_and_scores_are_differentiable():
-    ch = MLPTransformChooser(d_model=4, n_copy=1, n_op=2)
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_owns_params_and_scores_are_differentiable(sigma_pi):
+    from chooser_fixtures import step_reached
+    ch = MLPTransformChooser(d_model=4, n_copy=1, n_op=2, sigma_pi=sigma_pi)
     assert sum(p.numel() for p in ch.parameters()) > 0
     x = torch.randn(1, 4, 4)
     reduced = torch.randn(1, 3, 2, 4)
     cs, rs = ch.score_binary(x, reduced)
     (cs.sum() + rs.sum()).backward()
+    if sigma_pi:
+        # The head's last stage starts at zero: the first cost reaches that
+        # top alone. One step on it, and the next reaches the tool rows.
+        assert ch.sp_head.stages[-1].sigma.svd.raw_sigma.grad is not None
+        step_reached(ch)
+        cs, rs = ch.score_binary(x, reduced)
+        (cs.sum() + rs.sum()).backward()
     assert ch.tool_embedding.grad is not None
-    assert any(p.grad is not None for p in ch.mlp.parameters())
+    network = ch.sp_trunk if sigma_pi else ch.mlp
+    assert any(p.grad is not None for p in network.parameters())
 
 
 def test_feeds_the_binary_router_layer():
@@ -95,17 +105,19 @@ def test_factory_builds_the_network():
                       MLPTransformChooser)
 
 
-def test_layers_hold_the_network_and_no_anchor():
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_layers_hold_the_network_and_no_anchor(sigma_pi):
     # The chooser owns params -> they appear in the layer state_dict.
     class _AddOp(nn.Module):
         def forward(self, a, b):
             return a + b
 
-    layer = OperationSelectionLayer(d_model=4, ops=[_AddOp(), _AddOp()])
+    layer = OperationSelectionLayer(d_model=4, ops=[_AddOp(), _AddOp()], sigma_pi=sigma_pi)
     assert isinstance(layer.chooser, MLPTransformChooser)
     keys = list(layer.state_dict())
     assert any("chooser.tool_embedding" in k for k in keys)
-    assert any("chooser.mlp" in k for k in keys)
+    network = ("chooser.sp_trunk", "chooser.sp_head") if sigma_pi else ("chooser.mlp",)
+    assert all(any(name in k for k in keys) for name in network)
     assert not any(k.endswith(("stop_anchor", "reduce_anchor", "apply_anchor", "bracket_anchor"))
                    for k in keys)
 
