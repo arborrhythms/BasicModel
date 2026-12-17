@@ -268,7 +268,7 @@ class Token:
     native: int | None = None
     pending: bool = False
     symbol: int | None = None
-    transient: int | None = None
+    transient: int | torch.Tensor | None = None
     where: torch.Tensor | None = None
     order: int | None = None
     support: dict = field(default_factory=dict)
@@ -922,7 +922,11 @@ class ReferenceLedger(nn.Module):
             self._codes.release(key)
         else:
             birth = rows.new_tensor([[self._birth()]]) if inserting else rows.index_select(0, seat)[:, -1:]
-            update = torch.cat((rows.new_tensor([[code, *columns]]), birth), 1)
+            if kind == 'entry' and torch.is_tensor(columns[0]):
+                update = torch.cat((rows.new_tensor([[code]]), columns[0].reshape(1, 1),
+                                    rows.new_tensor([columns[1:]]), birth), 1)
+            else:
+                update = torch.cat((rows.new_tensor([[code, *columns]]), birth), 1)
         rows.index_copy_(0, seat, torch.where(valid, update, rows.index_select(0, seat)))
         live.index_copy_(0, seat, torch.where(valid, columns is not None, live.index_select(0, seat)))
         return seat
@@ -941,8 +945,9 @@ class ReferenceLedger(nn.Module):
     def _entry_row(self, key, token):
         refinement = getattr(token, 'refinement', None) or {}
         order = getattr(token, 'order', None)
+        identity = getattr(token, 'transient', None)
         return [
-            _column(getattr(token, 'transient', None)), _column(getattr(token, 'symbol', None)),
+            identity if torch.is_tensor(identity) else _column(identity), _column(getattr(token, 'symbol', None)),
             _column(getattr(token, 'native', None)), _column(getattr(token, 'kind', None)),
             _column(order), _column(getattr(token, 'when', None)), _column(getattr(token, 'count', None)),
             int(bool(getattr(token, 'pending', False))), int(order is not None),
@@ -956,6 +961,18 @@ class ReferenceLedger(nn.Module):
 
     def _write_entry(self, key, old, token):
         seat = self._write_slot('entry', key, old, self._entry_row(key, token))
+        identity = getattr(token, 'transient', None)
+        if torch.is_tensor(identity) and identity is not getattr(old, 'transient', None):
+            from BreakPacket import current
+            packet = current()
+            if packet is not None:
+                def decode(value):
+                    # Binding can replace a token, and eviction can reuse a
+                    # seat. Only update the payload still owning this grant.
+                    held = self.entries.get(key)
+                    if held is not None and held.transient is identity:
+                        dict.__setitem__(self.entries, key, replace(held, transient=value))
+                packet.report_identity(identity, decode)
         old_timelines = None if old is _MISSING else getattr(old, 'timelines', None)
         timelines = getattr(token, 'timelines', None)
         if timelines is not old_timelines:
@@ -1135,7 +1152,15 @@ class ReferenceLedger(nn.Module):
             return requested
         if requested is not None:
             available &= self.transient_ids == int(requested)
-        # One packet: whether a seat is free, the first, and its identity.
+        from BreakPacket import current
+        packet = current()
+        if packet is not None and getattr(packet, '_training_scope', None) is not None:
+            grant = available & (available.long().cumsum(0) == 1)
+            packet.require(grant.any(), 'identity transient id pool exhausted or requested id already in use',
+                           RuntimeError)
+            self.transient_used.logical_or_(grant)
+            return torch.where(grant, self.transient_ids, -1).amax()
+        # Cold callers need the integer immediately.
         first = available.long().argmax()
         free, index, identity = torch.stack((available.any().long(), first, self.transient_ids[first])).tolist()
         if not free:
@@ -1618,26 +1643,6 @@ class ReferenceLedger(nn.Module):
             return False
         return self._entry_in_window(self.entries[key], stream)
 
-    def names_by_tokens(self, tokens):
-        """Batch ``names_of`` for canonical ``tokens`` in one ordered name-table read."""
-        out = {token: [] for token in tokens}
-        if not out:
-            return out
-        codes = {self._codes.lookup(token): token for token in out}
-        codes.pop(None, None)
-        if not codes:
-            return out
-        token_codes = torch.tensor(list(codes), dtype=torch.long, device=self.name_rows.device)
-        mask = self.name_live & torch.isin(self.name_rows[:, N_TOKEN], token_codes)
-        names = dict.__getitem__
-        rows = self.name_rows
-        for name_key in self._ordered('name', mask):
-            entry = names(self._name_table, name_key)
-            bucket = out.get(entry.token)
-            if bucket is not None:
-                bucket.append((name_key, entry.reading))
-        return out
-
     def open(self, occurrence, *, kind, when, value, reading=None, native=None, pending=None, where=None,
              transient=None, retain=()):
         value = self._value(value)
@@ -1687,13 +1692,19 @@ class ReferenceLedger(nn.Module):
         return self._record_key(key, occurrence, stream, kind=kind, order=order)
 
     def bind(self, antecedent, occurrence, *, kind, when, value=None, reading=None, where=None):
-        token, previous_token = self.tokens_for((antecedent, occurrence))
+        # Only named mentions and direct entries can be detached. An
+        # actor at the same address owns an independent event, never the
+        # mention being rebound. Do not resolve that timeline to discard it.
+        token = self.token_of(antecedent)
+        name = self.names.get(occurrence)
+        previous_token = (occurrence if occurrence in self.entries else
+                          None if name is None else name.token)
         if token is None:
             return self.open(occurrence, kind=kind, when=when, value=value, reading=reading, where=where)
         previous = self.reading_of(occurrence)
         if previous is not None:
             reading = previous
-        if previous_token != token:
+        if previous_token is not None and previous_token != token:
             self._detach(occurrence)
         entry = self.entries[token]
         uses = entry.occurrences
@@ -1891,23 +1902,29 @@ class ReferenceLedger(nn.Module):
         if not self.pending and not self.entries and not self.accesses:
             self.closes[stream] = self.closes.get(stream, 0) + 1
             return
-        expired = self.pending_live & (self.pending_step - self.pending_rows[:, P_STEP] > self.horizon)
-        # Expiring requests and updating clocks do not rebind entries.
-        # Resolve all references against that same pre-close snapshot.
+        # The kept link normally initialized the access clock already.
+        # If no request can expire, there are then no seats to discover.
         references = tuple(references)
-        pending = self.ordered_codes('pending', expired)
-        live = self.ordered_codes('entry', self.entry_live & (self.entry_rows[:, E_CANDIDATE] == 0))
-        resolved = self.token_codes(references)
-        packed = torch.cat((pending, live, resolved)).tolist()
-        start = len(pending)
-        end = start + len(live)
-        for key in self._decode('pending', (v for v in packed[:start] if v != _NONE)):
-            del self.pending[key]
+        if ((not self.pending or self.pending_step <= self.horizon)
+                and all(key in self.accesses for key in self.entries)):
+            unclocked = ()
+            resolved = self.tokens_for(references)
+        else:
+            expired = self.pending_live & (self.pending_step - self.pending_rows[:, P_STEP] > self.horizon)
+            pending = self.ordered_codes('pending', expired)
+            live = self.ordered_codes('entry', self.entry_live & (self.entry_rows[:, E_CANDIDATE] == 0))
+            packed = torch.cat((pending, live, self.token_codes(references))).tolist()
+            start = len(pending)
+            end = start + len(live)
+            for key in self._decode('pending', (v for v in packed[:start] if v != _NONE)):
+                del self.pending[key]
+            unclocked = self._decode('entry', (v for v in packed[start:end] if v != _NONE))
+            resolved = self._decode('entry', packed[end:])
         count = self.closes.get(stream, 0) + 1
         self.closes[stream] = count
-        for key in self._decode('entry', (v for v in packed[start:end] if v != _NONE)):
+        for key in unclocked:
             self.accesses.setdefault(key, {stream: count})
-        for reference, key in zip(references, self._decode('entry', packed[end:]), strict=True):
+        for reference, key in zip(references, resolved, strict=True):
             if key is not None:
                 self.accesses.setdefault(key, {})[stream] = count
                 entry = self.entries[key]

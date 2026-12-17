@@ -430,3 +430,87 @@ def test_masked_silence_keeps_live_rows_and_stable_occurrence_names():
             SilenceLayer.write_masked(actual, torch.ones(3, dtype=torch.bool))
             assert packet.reads == 1
     assert len(actual) == 3 and torch.equal(before, actual.row_names)
+
+
+def test_staged_event_reuses_only_its_own_composed_point():
+    from ClauseRow import Clause, Composition
+    from Comprehension import from_stack
+    from Meaning import ConceptualMeaning
+    point = torch.rand(8)
+    term = Composition(point)
+    staged = point.clone()
+    for result in (point, point.clone()):
+        clause = Clause(ConceptualMeaning.from_description(point), point=point,
+                        composition=term, identity=dict(event=1, result=result))
+        with accelerator_rules(), HostReads() as census:
+            resolved = from_stack(clause, {id(term): staged})
+        census.assert_boundary()
+        assert resolved.composition.point is staged
+        assert resolved.identity['result'] is (staged if result is point else result)
+        assert clause.identity['result'] is result
+
+
+def test_transient_seat_is_resident_until_break():
+    from ReferenceLedger import E_TRANSIENT
+    mtm = _mtm(capacity=4)
+    first = _open(mtm, 0)
+    ledger = mtm.reference_ledger
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.training_brick(1, ledger.entry_live.device):
+            key = _open(mtm, 1)
+            identity = mtm.entries[key].transient
+            assert torch.is_tensor(identity)
+            packet.require((ledger.entry_live & (ledger.entry_rows[:, E_TRANSIENT] == identity)).any(),
+                           'missing reserved token')
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert packet.reads == 1
+    assert type(mtm.entries[key].transient) is int
+    assert mtm.entries[key].transient == mtm.entries[first].transient + 1
+    assert ledger.table_report()['consistent']
+
+
+def test_failed_brick_decodes_transient_for_rollback_without_publishing():
+    mtm = _mtm()
+    packet = BreakPacket()
+    published = []
+    with pytest.raises(ValueError, match='reject'):
+        with packet.training_brick(1, 'cpu'):
+            key = _open(mtm, 0)
+            packet.report_bit(torch.tensor(True), published.append)
+            packet.require(torch.tensor(False), 'reject')
+    assert packet.reads == 1 and not published
+    assert type(mtm.entries[key].transient) is int
+    mtm.forget(key)
+    assert not mtm.reference_ledger.transient_used.any()
+
+
+def test_binding_an_actor_address_keeps_event_and_does_not_decode_it():
+    mtm = _mtm(capacity=4)
+    actor, target = _open(mtm, 0), _open(mtm, 1)
+    address = ('ltm', 's', 10)
+    event = Event(address, 3, 0, 2)
+    mtm.entries[actor] = mtm.entries[actor].with_actual(events=(event,))
+    assert mtm.token_of(address) == actor
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(1, 'cpu'):
+            mtm.reference_ledger.bind(target, address, kind=5, when=3)
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert mtm.token_of(address) == target
+    assert mtm.entries[actor].events == (event,)
+
+
+def test_clocked_mention_closes_without_exporting_the_ledger():
+    mtm = _mtm()
+    key = _open(mtm, 0)
+    ledger = mtm.reference_ledger
+    ledger.keep_access(key, 0)
+    with accelerator_rules(), HostReads() as census:
+        ledger.close(None, stream=0, references=(key,))
+    census.assert_boundary()
+    assert ledger.closes[0] == 1
+    assert ledger.accesses[key][0] == 1
+    assert ledger.entries[key].refinement['mentions'][key] == (0, 1)

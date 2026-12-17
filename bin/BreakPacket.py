@@ -37,6 +37,7 @@ class BreakPacket:
         self._pending, self._flags, self._failed = [], [], None
         self._late, self._was_read = [], False
         self._reports = []
+        self._identities = []
 
     @contextmanager
     def training_brick(self, streams, device):
@@ -84,6 +85,7 @@ class BreakPacket:
             _open.reset(token)
             self._pending, self._flags, self._failed = [], [], None
             self._reports.clear()
+            self._identities.clear()
             self.device = None
 
     def settle(self):
@@ -105,6 +107,12 @@ class BreakPacket:
     def flag(self, failed, raises):
         """Record one device flag; ``raises()`` reports it if it is set."""
         self._flags.append((failed.detach().reshape(()), raises))
+
+    def report_identity(self, identity, publish):
+        """Decode one newly assigned transient for the cold token view."""
+        if self._was_read or self.device is None:
+            raise RuntimeError('identity requires an unread brick packet')
+        self._identities.append((identity.detach().to(self.device).reshape(()), publish))
 
     def report_place_keys(self, keys, publish):
         """Publish the bounded first-Pi address keys at a successful break."""
@@ -165,6 +173,9 @@ class BreakPacket:
         parts = [] if failed is None else [failed.reshape(-1)]
         if flags:
             parts.append(torch.stack([value.to(self.device) != 0 for value, _ in flags]).long())
+        identities, self._identities = self._identities, []
+        if identities:
+            parts.append(torch.stack([identity for identity, _ in identities]))
         reports, self._reports = self._reports, []
         parts.extend(counts for counts, _ in reports)
         self._failed, self._flags, self._was_read = None, [], True
@@ -172,11 +183,16 @@ class BreakPacket:
             return
         self.reads += 1
         values = torch.cat(parts).tolist()
+        # Normalize already assigned handles for either rollback or success.
+        # No entry is created here. Only successful bricks publish reports.
+        offset = width + len(flags)
+        for _, decode in identities:
+            decode(values[offset])
+            offset += 1
         for (_, raises), value in zip(flags, values[width:width + len(flags)], strict=True):
             if value:
                 raises()
         if not any(values[:width]):
-            offset = width + len(flags)
             for report, publish in reports:
                 stop = offset + report.numel()
                 publish(values[offset:stop])

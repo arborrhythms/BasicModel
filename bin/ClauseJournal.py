@@ -533,17 +533,29 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         source_action = semantic.get('identity_action', action)
         applied = application_cue(semantic) is not None
         subject_slot, cue_slot = (1, 0) if applied else (0, 1)
+        result = None
+        if action is not None:
+            if getattr(node['rule'], 'relation_kind', None) == 'equal':
+                result = frames[action, 1].clone()
+            elif numerics is None:
+                result = frames[action, 2].clone()
+            else:
+                result = node['composed_value']
+                # Comprehension restores the physical head's location on
+                # the root. Reuse that point when the only changed wires
+                # are precisely those excluded from identity comparison.
+                band = getattr(getattr(language, 'chunk_journal', None), 'percept_band', None)
+                layout = getattr(numerics.owner.similarity_codebook, 'mereology', None)
+                if (band is None or (layout is not None and
+                        band[:2] == (layout.percept_width, layout.percept_event_width))):
+                    result = composition(node).point
         return dict(handle=node.get('identity_handle', 0),
             event=node.get('identity_event'), action=action,
             event_order=source_action,
             introduction=introductions.get(node.get('identity_handle', 0)) is node,
             result_composition=None if action is None else composition(
                 node['children'][1] if getattr(node['rule'], 'relation_kind', None) == 'equal' else node),
-            # The operation just supplied the same fused point to its
-            # composition. Equality instead publishes the right operand.
-            result=(None if action is None else
-                    frames[action, 1].clone() if getattr(node['rule'], 'relation_kind', None) == 'equal'
-                    else node['composed_value'] if numerics is not None else frames[action, 2].clone()),
+            result=result,
             applied=applied,
             before=None if source_action is None else frames[source_action, subject_slot].clone(), basis=basis,
             verb_meaning=None if source_action is None else frames[source_action, cue_slot].clone(),

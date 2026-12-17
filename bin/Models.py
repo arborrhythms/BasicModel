@@ -6382,7 +6382,7 @@ class BasicModel(BaseModel):
     @_trial_activity(commit=True)
     @_read_stream('row')
     def run_selected_thought(self, meaning, *, row=0, work_budget=32,
-                             registry=None, work=None, operands=()):
+                             registry=None, work=None, operands=(), point=False):
         """One completed field, one grammar chooser and shared bounded work."""
         from ThoughtStream import commit
         self._assert_query_boundary(row)
@@ -6391,7 +6391,7 @@ class BasicModel(BaseModel):
         path = getattr(self, '_path_thinking', None)
         try:
             result = self._run_selected_thought_once(meaning, row=row,
-                work_budget=work_budget, registry=registry, work=work, operands=operands)
+                work_budget=work_budget, registry=registry, work=work, operands=operands, point=point)
         except Exception:
             before.restore()
             raise
@@ -6403,7 +6403,7 @@ class BasicModel(BaseModel):
         return result
 
     def _run_selected_thought_once(self, meaning, *, row=0, work_budget=32,
-                                  registry=None, work=None, operands=()):
+                                  registry=None, work=None, operands=(), point=False):
         """Execute one completed grammatical question as an ordinary episode.
 
         Composition only supplies ``meaning``.  This method is deliberately
@@ -6467,7 +6467,7 @@ class BasicModel(BaseModel):
         from ThoughtChunks import attach
         attach(memory, self.conceptualSpace.stm)
         root = memory.begin_thought_episode(meaning, b=row, work_budget=meter.remaining,
-            opened_by_chooser=opening_choice is not None)
+            opened_by_chooser=opening_choice is not None, point=point)
         episode = root.episode
         recorded_spend = initial_spend
 
@@ -22356,10 +22356,6 @@ class BasicModel(BaseModel):
                         owner = self._concept_owner()
                         owner.mtm.close(store, stream=b, references=
                             getattr(owner, '_field_activated_references', {}).get(b, ()))
-                        derived = getattr(owner.similarity_codebook, 'mereology', None)
-                        context, key = ((None, None) if derived is None else
-                                        derived.close_context(entries[b], b))
-                        owner.record_placement_context(b, context, key)
                 if row is not None and row != -1 and retain:
                     disc.include_occurrence(b, store.occurrence_of(row),
                         symbols=written_clauses[b].get(('symbols', id(clause)), ()),
@@ -22436,8 +22432,19 @@ class BasicModel(BaseModel):
         # Native sentence admission also owns bounded factual recall. Keep
         # completed fields, never a second pooled prediction/observation path.
         history = self._recall_sentence_history(batch=len(fields))
+        # Only past-tense questions consume this history. Unsupervised
+        # training can publish its detached fields at a successful break.
+        defer_history = (packet is not None and getattr(packet, '_training_scope', None) is not None
+                         and not self._has_answer_supervision())
         for b, field in enumerate(fields):
-            if field is not None and bool(active[b]):
+            if field is None:
+                continue
+            if defer_history:
+                def publish_history(live, row=b, saved=field.detached()):
+                    if live:
+                        history.setdefault(row, collections.deque(maxlen=64)).append(saved)
+                packet.report_bit(active[b], publish_history)
+            elif bool(active[b]):
                 history.setdefault(b, collections.deque(maxlen=64)).append(field.detached())
         from ThoughtStream import commit as commit_thought, same_operands
         from ThoughtAnswer import bound_view, accepted
@@ -22660,8 +22667,12 @@ class BasicModel(BaseModel):
                         values[b, i] = point.detach().to(like)
                         retained = getattr(self.symbolSpace, 'ltm_store', None)
                         location = None if retained is None else retained.location(identity)
-                        order = (int(retained.row(location)['order']) if location is not None
-                                 else self._concept_owner()._concept_source_order(identity))
+                        if isinstance(location, int):
+                            order = retained.order_of_row(location)
+                        elif location is not None:
+                            order = int(retained.part_row(location[1])['order'])
+                        else:
+                            order = self._concept_owner()._concept_source_order(identity)
                         orders[b, i] = order
                         entries.append((identity, values[b, i].clone(), False, order))
             for i, frame in enumerate(frames, start=window):

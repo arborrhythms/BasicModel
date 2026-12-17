@@ -672,7 +672,7 @@ class ClauseRows:
             # The live closing keeps its working roles, without saving them
             # beside either stratum. This is also the binder's immediate read.
             for value in nodes:
-                v_flags = value.meaning.role_mask_flags()
+                v_flags = None
                 refs = []
                 for role, ref in enumerate(value.refs):
                     if isinstance(ref, ClausePredicate):
@@ -682,9 +682,14 @@ class ClauseRows:
                     elif type(ref) is int and ref not in (-1, 0):
                         ref = self.semantic_reference(ref)
                     else:
-                        ref = value.meaning.role_refs[role]
-                    if ref is not None and not v_flags[role]:
-                        ref = None
+                        # The meaning already validates its own references.
+                        refs.append(value.meaning.role_refs[role])
+                        continue
+                    if ref is not None:
+                        if v_flags is None:
+                            v_flags = value.meaning.role_mask_flags()
+                        if not v_flags[role]:
+                            ref = None
                     refs.append(ref)
                 written_rows['meaning', id(value)] = replace(value.meaning, role_refs=tuple(refs))
 

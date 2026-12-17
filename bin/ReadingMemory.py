@@ -651,6 +651,27 @@ def read(model, bank, concepts):
     return committed
 
 
+def reading_operands(owner, tree):
+    """Read staged words in parse order without decoding the relation bank."""
+    from ParseForest import ParseForest
+    index = tree.trace.index
+    if not isinstance(index, ParseForest):
+        yield from read_occurrences(owner, tree.ideas, tree.trace.head)
+        return
+    # write_edges appends every SHIFT at the start of the prepared
+    # working store. Traversal order can differ from SHIFT order.
+    positions = {at: slot for slot, at in enumerate(sorted(index.word_actions.values()))}
+    pending = list(reversed(index.roots))
+    rows = []
+    while pending:
+        at = pending.pop()
+        if at in positions:
+            rows.append(positions[at])
+        else:
+            pending.extend(reversed(index.operands[at]))
+    yield from _word_references(owner, tree.ideas, rows)
+
+
 def read_occurrences(owner, store, head):
     """Read live occurrences under one head and resolve their concept in the hierarchy."""
     from Memory import OCCURRENCE, SYMBOL
@@ -664,6 +685,11 @@ def read_occurrences(owner, store, head):
         if row is None:
             raise ValueError('memory head names an expired occurrence')
         rows.append(row)
+    yield from _word_references(owner, store, rows)
+
+
+def _word_references(owner, store, rows):
+    from Memory import SYMBOL
     if not rows:
         return
     pairs = store.referent.index_select(0, store.referent.new_tensor(rows))
