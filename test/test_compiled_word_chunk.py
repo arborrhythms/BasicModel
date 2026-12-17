@@ -579,8 +579,12 @@ def test_tensor_peer_ws_stages_distinct_word_local_property_views(
     # ``perceptsFromIgnoto`` is false.
     model = _tiny_canonical_model(tmp_path, monkeypatch,
         architecture_overrides={'perceptsFromIgnoto': False})
-    _stage_fullgraph_tensor_peer(
-        model, ["Alpha 7 !", "lower case"])
+    # A word's reference bank is staged for an identified word. Reading
+    # creates no word (b6ee83f84e), so the fixture declares the ones it reads.
+    from nomination_fixtures import nominated_sentences
+    samples = ["Alpha 7 !", "lower case"]
+    nominated_sentences(model, samples)
+    _stage_fullgraph_tensor_peer(model, samples)
     counts = model.wholeSpace._staged_word_primitive_counts
     weights = model.wholeSpace.subspace.what.primitive_properties.on_counts(counts)
     active = model.inputSpace._word_active_mask
