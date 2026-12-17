@@ -230,9 +230,11 @@ def materialize_optimizer(optimizer):
 
 
 def optimizer_parameter_bytes(optimizer, parameters):
-    """Read one owner's existing shared optimizer state without allocating it."""
+    """Read one owner's existing shared optimizer state without allocating it.
+    A parameter out of autograd (a Sigma/Pi stage under the inverse
+    session, ``training.inverseSigmaPi``) learns locally and holds none."""
     import torch
-    wanted = {id(parameter) for parameter in parameters}
+    wanted = {id(parameter) for parameter in parameters if parameter.requires_grad}
     available = {id(parameter) for group in optimizer.param_groups for parameter in group['params']}
     if not wanted <= available:
         raise ValueError('allocation read contains parameters outside the shared optimizer')

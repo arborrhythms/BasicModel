@@ -215,7 +215,8 @@ def test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_wor
         optimizer=model.getOptimizer(lr=.001)
         owner=model.percept_expectation
         parameters=tuple(owner.parameters())
-        assert {id(p) for p in parameters} <= {id(p) for group in optimizer.param_groups for p in group['params']}
+        from learner_fixtures import one_learner_each
+        assert one_learner_each(owner, optimizer)
         # The packed loop carries history functionally and books live
         # updates at commit. Observe its forecast boundary before commit.
         arrive=owner.read_arrival
@@ -240,8 +241,15 @@ def test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_wor
         def checked_cost(*args,**kwargs):
             result=score(*args,**kwargs)
             objective=model._sentence_cost_registry.total(objective='reconstruction')
-            gradients=torch.autograd.grad(objective.sum(),parameters,allow_unused=True,retain_graph=True)
-            assert all(g is None for g in gradients)
+            # Neither its optimizer parameters nor (under the inverse
+            # session) its local stages' receipts take any of it.
+            from SigmaPi4 import SigmaPi4Layer
+            receipts=tuple(stage._inverse_receipt for stage in owner.modules()
+                           if isinstance(stage,SigmaPi4Layer) and hasattr(stage,'_inverse_receipt'))
+            leaves=tuple(p for p in parameters if p.requires_grad)+receipts
+            gradients=torch.autograd.grad(objective.sum(),leaves,allow_unused=True,retain_graph=True)
+            assert all(g is None or not bool(g.any()) for g in gradients[len(leaves)-len(receipts):])
+            assert all(g is None for g in gradients[:len(leaves)-len(receipts)])
             costs.extend(model._last_percept_reconstruction)
             return result
         monkeypatch.setattr(model,'_sentence_path_cost',checked_cost)

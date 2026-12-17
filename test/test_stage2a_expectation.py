@@ -50,11 +50,12 @@ def test_only_concept_owner_owns_concept_expectation_and_checkpoint_migrates():
             assert (cs.concept_expectation is not None) == (cs is owner)
 
         opt = model.getOptimizer(lr=0.003)
-        held = {id(p) for group in opt.param_groups for p in group['params']}
-        assert {id(p) for p in owner.concept_expectation.parameters()} <= held
+        from learner_fixtures import local_ids, one_learner_each
+        assert one_learner_each(owner.concept_expectation, opt)
 
         groups = model.objective_parameter_groups(opt)
-        ce_ids = {id(p) for p in owner.concept_expectation.parameters()}
+        # Its optimizer parameters; its local stages are no objective's group.
+        ce_ids = {id(p) for p in owner.concept_expectation.parameters()} - local_ids(owner.concept_expectation)
         assert ce_ids <= {id(p) for p in groups['expectation']}
         assert not (ce_ids & {id(p) for p in groups['output']})
 

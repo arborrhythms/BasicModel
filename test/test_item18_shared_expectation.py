@@ -52,8 +52,8 @@ def test_only_the_concept_owner_builds_the_intuit_map_and_optimizer(tmp_path, mo
             assert (space.intuit_map is not None) == (space is owner)
             assert not hasattr(space, 'intuit_stack')
         optimizer = model.getOptimizer(lr=.003)
-        held = {id(p) for group in optimizer.param_groups for p in group['params']}
-        assert {id(p) for p in owner.intuit_map.parameters()} <= held
+        from learner_fixtures import one_learner_each
+        assert one_learner_each(owner.intuit_map, optimizer)
         assert not any('intuit_stack' in name for name, _ in model.named_parameters())
     finally:
         model.End(); model.symbolSpace.soft_reset()
