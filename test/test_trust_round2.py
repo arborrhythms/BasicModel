@@ -170,10 +170,14 @@ def test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents(m
             torch.zeros(1,2,dtype=torch.long), torch.zeros(1,2,dtype=torch.long),
             orders=torch.full((1,2),order), rules=(rule,), unary_rules=(),
             active=torch.tensor([[True,False]]), chunk_state=state, bank=None, live=None)
-    empty = STMChunks.empty(1,8,8)
+    # A seated node's order is its seat's block (eaeed6868d): the STM carries
+    # the inventory's blocks, and the referent is seated at order two.
+    from chunk_fixtures import _order_seat
+    empty = STMChunks.empty(1,8,8,order_caps=f.cs._order_caps())
     assert not menu(empty,-1)['binary_valid'].any()
     assert menu(empty,0)['binary_valid'].sum() == 1  # Valid dummy retains order zero.
-    known,_ = STMChunks.deposit(empty,mention[:,0],torch.tensor([True]),identity=42,order=2,named=True)
+    known,_ = STMChunks.deposit(empty,mention[:,0],torch.tensor([True]),identity=42,
+                                row=_order_seat(f.cs, 2),named=True)
     selected = menu(known,-1)
     assert selected['binary_valid'].sum() == 1  # A real referent supplies its own order.
     assert selected['binary_refs'][...,1][selected['binary_valid']].tolist() == [42]
