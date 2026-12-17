@@ -505,6 +505,7 @@ def test_forecast_keeps_the_same_outside_evidence_with_bounded_history():
             assert torch.equal(actual, expected[live])
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_sparse_entry_backward_admits_inputs_only_at_the_sentence_boundary():
     """No concept gains an input between a read and its backward pass (Alec,
     2026-12-01): while a sentence's read is open a statement's selection
@@ -887,6 +888,7 @@ def test_forecast_structure_keeps_zero_and_muted_seats_without_dynamic_outputs(d
     assert counter.frame_count == 1
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 @pytest.mark.parametrize('device', ['cpu', 'mps'])
 def test_salience_way_down_fullgraph_preserves_request_gradient(device):
     """The way down to order zero (:func:`Salience.rows_asked`) compiles

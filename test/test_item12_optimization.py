@@ -1647,6 +1647,7 @@ def test_step5_concept_store_observe_and_column_lanes_at_parity():
     assert int(col_o[0]) == sq.row_order(0) and int(col_o[5]) == -1
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_step5_compact_back_rows_and_salience_above_parity():
     """Step 5: compact SelectedSigma.back_rows and Salience.above match dense reference."""
     import Salience
