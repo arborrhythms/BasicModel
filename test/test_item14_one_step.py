@@ -158,6 +158,6 @@ def test_f_push_and_a_thought_operator_not_running_are_not_taken(tmp_path, monke
                         for name in ('act', 'ask'))
         monkeypatch.setattr(ThoughtStream, '_candidates', lambda *args, **kwargs: offered)
         taken = ThoughtStream.candidates(model.grammatical_thoughts, None, None, None, (), stm=None)
-        assert taken.semantic_ids == ('ask',)
+        assert tuple(request.semantic_id for request in taken) == ('ask',)
     finally:
         model.End()
