@@ -1077,7 +1077,7 @@ class SigmaPi4Layer(Layer):
     def forward(self, lanes: torch.Tensor) -> torch.Tensor:
         if self.training and torch.is_grad_enabled() and hasattr(self, '_inverse_receipt'):
             from InverseLearning import _LocalBridge
-            return _LocalBridge.apply(lanes, self._inverse_receipt, self)
+            return _LocalBridge.apply(lanes, self._inverse_receipt, self, bool(getattr(self, '_cut_upstream', False)))
         return self._direct(lanes)
 
     def _direct(self, lanes):
