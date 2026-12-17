@@ -2581,6 +2581,10 @@ class Attends:
         ``round_cost`` or ``illegal_operator_cost``.
         A menu without remember still pays for its rounds. With no answer
         either, compare the cost to the other active streams."""
+        viterbi_construction = (
+            self.__dict__.get('_last_viterbi_construction')
+            or self.__dict__.get('_answer_construction')
+        )
         credit = (self._clause_returns(round_cost, normalize_answer=True) if normalize_answer
                   else self._clause_returns(round_cost))
         stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
@@ -2599,18 +2603,20 @@ class Attends:
                 seg_id = None
                 n_seg = 1
             step_cost = self._viterbi_step_costs[:self._round_count].transpose(0, 1) + float(round_cost)
-            if getattr(self.model.languageSpace, 'learned_legality', False):
+            learned_legality = getattr(self.model.languageSpace, 'learned_legality', False)
+            if learned_legality and stages is None:
                 failed = self.round_column('failed') & (self.round_column('proposal') > 0)
                 step_cost = step_cost + failed.to(step_cost) * self.model.languageSpace.illegal_operator_cost
             values = self._viterbi_values[:self._round_count].transpose(0, 1)
             # ``credit[0]`` holds the terminal outcome difference (if any) without re-counting linear step costs.
             records = getattr(self, '_remember_records', None)
             answer = getattr(self, '_answer_charge', None) if self._motor_output else None
+            ans_delta = None
             if answer is not None:
-                term = self._answer_returns(self.__dict__.get('_last_viterbi_construction'), answer.detach())
+                ans_delta = self._answer_returns(viterbi_construction, answer.detach())
                 if normalize_answer:
-                    term = term * (2.0 / float(self.model.languageSpace.not_trying_cost))
-            elif records is not None:
+                    ans_delta = ans_delta * (2.0 / float(self.model.languageSpace.not_trying_cost))
+            if records is not None:
                 valid, loss, charge = records[REM_VALID][:, 0], records[REM_LOSS], records[-1]
                 present = self.present.to(charge.device)
                 baseline = (charge * present).sum() / present.sum().clamp_min(1)
@@ -2622,9 +2628,16 @@ class Attends:
                 step_cost, term, taken, values=values, td_lambda=1.0, segment_ids=seg_id, num_segments=n_seg)
             self._viterbi_critic_loss = critic_loss
             if stages is not None:
-                delta = advantages[..., None].expand(-1, -1, 3)
+                motor_adv = (advantages if ans_delta is None
+                             else advantages + torch.where(taken, ans_delta.to(advantages), 0.0))
+                delta = torch.stack((advantages, advantages, motor_adv), -1)
+                if learned_legality:
+                    failures = stages.failed[:self._round_count].transpose(0, 1)
+                    delta = torch.where(failures, delta + self.model.languageSpace.illegal_operator_cost, delta)
                 mask = eligible[..., None] & (stages.logits[:self._round_count].transpose(0, 1).isfinite().sum(-1) > 1)
                 return delta.flatten(1), mask.flatten(1)
+            if ans_delta is not None:
+                advantages = advantages + torch.where(taken, ans_delta.to(advantages), 0.0)
             return advantages, eligible
         self._viterbi_critic_loss = None
         if stages is not None and credit is not None:
