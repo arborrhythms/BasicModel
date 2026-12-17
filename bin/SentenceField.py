@@ -512,9 +512,11 @@ def select_fields(fields, winners):
     wire_width = next(field.wires.shape[-1] for field in fields if field.wires is not None) if placed else 0
     batch, count = len(winners), max(len(field.concept_ids) for field in fields)
     sentinel = torch.iinfo(torch.long).min
-    if compiling and fields[0].concept_ids.ndim == 1 and all(
-            f.concept_ids is fields[0].concept_ids or (f.concept_ids.shape[0] == 0 and fields[0].concept_ids.shape[0] == 0)
-            for f in fields):
+    if compiling and (
+            (fields[0].concept_ids.ndim == 1 and all(
+                f.concept_ids is fields[0].concept_ids or (f.concept_ids.shape[0] == 0 and fields[0].concept_ids.shape[0] == 0)
+                for f in fields))
+            or all(f.concept_ids.shape[0] == 0 for f in fields)):
         values, where, when, wires = [], [], [], []
         for field in fields:
             value = field.evidence.permute(1, 0, 2, 3)[:, :, :width]
@@ -526,7 +528,8 @@ def select_fields(fields, winners):
                 wires.append(field.where.new_zeros(batch, width, wire_width) if source is None else
                     F.pad(source[:, :width], (0, 0, 0, max(0, width - source.shape[1]))))
         evidence = select_streams(values, winners).transpose(0, 1)
-        return kind(fields[0].concept_ids, evidence, select_streams(where, winners),
+        out_ids = fields[0].concept_ids if fields[0].concept_ids.ndim == 1 else fields[0].concept_ids.new_empty(0)
+        return kind(out_ids, evidence, select_streams(where, winners),
                                select_streams(when, winners), None,
                                select_streams(wires, winners) if placed else None, **retained)
     names, values, where, when, wires = [], [], [], [], []

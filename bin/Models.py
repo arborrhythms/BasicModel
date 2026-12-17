@@ -21597,7 +21597,24 @@ class BasicModel(BaseModel):
                               kept=None):
         current_stm, lang, _feedback = state
         B, _K, D = current_stm[0].shape
-        if torch.compiler.is_compiling():
+        packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
+        training_brick = (packet is not None and getattr(packet, '_training_scope', None) is not None)
+        has_grammar_lessons = (
+            getattr(self, '_reading_lesson_enabled', False)
+            and self.grammar_lesson_weight > 0
+            and bool(getattr(getattr(self, 'inputSpace', None), 'data', None) is not None
+                     and getattr(self.inputSpace.data, 'grammar_lessons', {}).get(
+                         getattr(self, '_reading_lesson_split', 'runtime'), ()))
+        )
+        tensor_only = torch.compiler.is_compiling() or (
+            training_brick
+            and kept is None
+            and not admit
+            and getattr(self, '_attention_part_lesson', None) is None
+            and getattr(self, 'equality_loss_weight', 0.) <= 0
+            and not has_grammar_lessons
+        )
+        if tensor_only:
             depths = lang[11][:, sid]
             mask = active & (depths > 0)
             owners, word_owners, _ = self._compose_round_owners(lang[15])
@@ -21607,12 +21624,12 @@ class BasicModel(BaseModel):
                 arrival_count=arrived.sum(-1) * active,
                 memory_load=(torch.where(applied, lang[29], 0).sum(-1) +
                              torch.where(arrived, lang[28][..., 2], 0).sum(-1)) * mask)
-            result = dict(payloads=None, depths=None, mask=mask, entries=(None,) * B,
+            result = dict(payloads=(None,) * B, depths=None, mask=mask, entries=(None,) * B,
                         **parse_costs,
                         partial=(None,) * B, comprehensions=None,
                         meanings=(None,) * B, observed=None, observed_depths=None,
                         layout=None, roles=None, clauses=(None,) * B, symbol_ids=(None,) * B,
-                        reference_plans=())
+                        reference_plans=(), _tensor_only=True)
             if record is not None:
                 semantic_depth = torch.where(active, depths.clamp_min(0), -1)
                 semantic_slots = record.end_slots * 0
@@ -21622,7 +21639,7 @@ class BasicModel(BaseModel):
                 if understanding_field is None and record.open_field is not None:
                     from Understanding import ConceptualField
                     understanding_field = ConceptualField(
-                        record.open_field.concept_ids[:0], record.open_field.evidence[:0],
+                        record.open_field.concept_ids.new_empty(0), record.open_field.evidence[:0],
                         record.open_field.where, record.open_field.when, None)
                 result['record'] = replace(record, extension=None,
                     understanding_field=understanding_field,
@@ -21949,7 +21966,7 @@ class BasicModel(BaseModel):
                     self.__dict__.setdefault('_reading_lesson_reports', []).append(
                         torch.stack(tuple(objectives.values())).sum().detach())
         self._sentence_expectation_comparison = None
-        if getattr(self, '_component_reading', False):
+        if getattr(self, '_component_reading', False) and observation['reference_plans']:
             components = self._concept_owner().components
             # Local resolver costs are diagnostics. A closing bind is a
             # chooser decision, credited only by the sentence's R + A.
@@ -22160,14 +22177,27 @@ class BasicModel(BaseModel):
         packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
         if packet is not None and len(active) == packet.streams:
             active = active & packet.sound()
-        if torch.compiler.is_compiling():
+        if torch.compiler.is_compiling() or observation.get('_tensor_only', False):
             from SentenceField import publish
             from Interpret import SilenceLayer
             kept_field = keep_field(observation['record'].understanding_field)
             publish(self, kept_field)
             self._last_sentence_understanding = replace(self._last_sentence_understanding,
                                                        understanding_field=kept_field)
-            self._sentence_silence = SilenceLayer.silent(state[1][11][:, sid], active)
+            silent = SilenceLayer.silent(state[1][11][:, sid], active)
+            self._sentence_silence = silent
+            if not torch.compiler.is_compiling() and observation.get('_tensor_only', False):
+                store = getattr(self.symbolSpace, 'ltm_store', None)
+                from MemoryActivity import deferred
+                silent_heads = None
+                if (isinstance(store, LTM0) and not self.idea_transitions and not store.writes_deferred
+                        and not deferred() and self.__dict__.get('_pending_direct_remembers') is None):
+                    silent_heads = SilenceLayer.write_masked(store, silent)
+                if store is not None and silent_heads is not None:
+                    self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], silent_heads)
+                self._sentence_fields[sid] = (None,) * len(active)
+                self._last_leaf_reading_entries = (None,) * len(active)
+                self.__dict__.pop('_last_leaf_readings_cache', None)
             return state
         streams = range(len(active))
         view = self._sentence_observation(state, sid, active, admit=True, kept=observation)

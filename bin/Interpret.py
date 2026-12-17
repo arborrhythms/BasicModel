@@ -185,6 +185,7 @@ class SilenceLayer(GrammarLayer):
         """
         from Meaning import require_sentence_tensor
         from RowTime import HORIZON
+        obs_valid = hasattr(store, '_append_cache_state') and store._append_cache_state()
         first = len(store)
         width = min(len(silent), store.capacity - first)
         count = silent.sum(dtype=torch.long)
@@ -207,6 +208,12 @@ class SilenceLayer(GrammarLayer):
         added = torch.where(valid, count, 0)
         store.names_issued.add_(added)
         store.count.add_(added)
+        if obs_valid:
+            store._silent_observation_revision = (
+                id(store.slots), store.slots._version,
+                id(store.referent), store.referent._version,
+                id(store.count), store.count._version,
+            )
         return torch.where(valid & silent, -names - 2, -1)
 
     @staticmethod

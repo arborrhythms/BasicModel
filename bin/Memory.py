@@ -1788,6 +1788,7 @@ class Memory(MemoryStore, nn.Module):
             self.__dict__.pop('_names_issued_cache', None)
             self.__dict__.pop('_name_cache', None)
             self.__dict__.pop('_slot_band_flags', None)
+            self.__dict__.pop('_silent_observation_revision', None)
 
         def _occupied_referents(self):
             column = self.referent
@@ -1832,6 +1833,7 @@ class Memory(MemoryStore, nn.Module):
             self.clear_caches()
             self._record_names_issued(issued)
             self._empty_episode_version = None
+            self._ensure_observations()
 
         @property
         def working(self):
@@ -1880,8 +1882,15 @@ class Memory(MemoryStore, nn.Module):
                 refs[refs[:, 0] == 0, 1] = -1
                 state[prefix + 'referent'] = refs
 
+        def _silent_observations_current(self):
+            return self.__dict__.get('_silent_observation_revision') == (
+                id(self.slots), self.slots._version,
+                id(self.referent), self.referent._version,
+                id(self.count), self.count._version,
+            )
+
         def _ensure_observations(self):
-            if self._observation_revision == self._idea_revision:
+            if self._silent_observations_current() or self._observation_revision == self._idea_revision:
                 return
             n = len(self)
             support = (self.slots[:n].detach() >= .3).float()
@@ -1898,7 +1907,8 @@ class Memory(MemoryStore, nn.Module):
         def coordinate_exclusion_mask(self, start=0, *, order=None):
             """Pairs with eight disjoint observations on each side, in the owner's coordinates."""
             self._ensure_observations()
-            if len(self) < 16 or (order is not None and not 0 <= order < len(self._coordinate_counts)):
+            known = self._known_count()
+            if (known is not None and known < 16) or (order is not None and not 0 <= order < len(self._coordinate_counts)):
                 return None
             eligible = self._coordinate_counts >= 8
             joint = self._coordinate_joint
@@ -1913,7 +1923,7 @@ class Memory(MemoryStore, nn.Module):
             return () if mask is None else tuple(map(tuple, mask.triu(1).nonzero().tolist()))
 
         def _append_cache_state(self):
-            return self._observation_revision == self._idea_revision
+            return self._silent_observations_current() or self._observation_revision == self._idea_revision
 
         def _append_cached(self, row, valid, reference):
             if valid:
