@@ -8,7 +8,9 @@ def test_expectation_does_not_write_its_context_or_routing():
     layer = ActivationPredictor(4, 8)
     source = torch.rand(2, 3, 4, requires_grad=True)
     routing = torch.rand(2, 8, requires_grad=True)
-    layer(source, routing).square().sum().backward()
+    # Against a target of one: a Sigma/Pi predictor starts at exactly zero,
+    # where a square has no gradient for anything to receive.
+    (layer(source, routing) - 1).square().sum().backward()
     assert source.grad is None
     assert routing.grad is None
     assert any(p.grad is not None and torch.count_nonzero(p.grad) for p in layer.parameters())
@@ -29,7 +31,8 @@ def test_answer_vocabulary_alias_keeps_perceptual_owner():
     assert any(p is output.weight for p in groups['output'])
 
 
-def test_linear_field_reader_and_definitions_have_their_declared_writers(tmp_path):
+@pytest.mark.parametrize('inverse', (False, True), ids=('optimizer', 'inverse'))
+def test_linear_field_reader_and_definitions_have_their_declared_writers(tmp_path, inverse):
     from pathlib import Path
     import xml.etree.ElementTree as ET
     from recon_bench import _build_model
@@ -46,20 +49,29 @@ def test_linear_field_reader_and_definitions_have_their_declared_writers(tmp_pat
     try:
         from ConceptLessons import teach_concept_lessons
         teach_concept_lessons(model)
+        # training.inverseSigmaPi: the conceptual Sigmas learn locally,
+        # outside the optimizer, or through it.
+        model.inverse_sigma_pi = inverse
         optimizer=model.getOptimizer(lr=.01)
         groups=model.objective_parameter_groups(optimizer)
         cs=model.conceptualSpaces[0]
         # The taught names are columns of the order-zero Sigma; the orders
         # above keep their coefficients in the store.
-        # The answer trains the order-zero Sigma through the motor readout.
-        assert any(p is cs.order_zero.value for p in groups['output'])
-        assert not any(p is cs.order_zero.value for p in groups['reconstruction'])
         # ConceptStore.values is a computed view. Check the actual leaves.
         store = cs._concept_allocator.layer(0)
-        for sigma in store.orders:
-            for coefficients in (sigma.value, sigma.contrary):
-                assert any(p is coefficients for p in groups['reconstruction'])
-                assert not any(p is coefficients for p in groups['output'])
+        leaves = [cs.order_zero.value] + [c for sigma in store.orders for c in (sigma.value, sigma.contrary)]
+        if inverse:
+            # One local trainer owns them; no objective's optimizer group does.
+            assert [t for t in model._inverse_session.sparse if t.cs is cs]
+            assert not any(p is leaf for leaf in leaves for group in groups.values() for p in group)
+        else:
+            # The answer trains the order-zero Sigma through the motor readout.
+            assert any(p is cs.order_zero.value for p in groups['output'])
+            assert not any(p is cs.order_zero.value for p in groups['reconstruction'])
+            for sigma in store.orders:
+                for coefficients in (sigma.value, sigma.contrary):
+                    assert any(p is coefficients for p in groups['reconstruction'])
+                    assert not any(p is coefficients for p in groups['output'])
         assert all(any(p is q for q in groups['output'])
                    for p in model.outputSpace.field_readout.parameters())
     finally:
@@ -67,7 +79,8 @@ def test_linear_field_reader_and_definitions_have_their_declared_writers(tmp_pat
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch):
+@pytest.mark.parametrize('inverse', (False, True), ids=('optimizer', 'inverse'))
+def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch, inverse):
     from pathlib import Path
     import Models
     import util
@@ -106,7 +119,13 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
     # the loop forces no enqueue (572b84e38b): the reading is supplied.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
+    model.inverse_sigma_pi = inverse
     optimizer = model.getOptimizer(lr=.01)
+    discourse = model.symbolSpace.expectation
+    expecting = [m for m in (*(cs.concept_expectation for cs in model.conceptualSpaces),
+                             getattr(discourse, '_inter_predictor', None),
+                             getattr(model, 'percept_expectation', None)) if m is not None]
+    before = [{k: v.detach().clone() for k, v in m.named_parameters()} for m in expecting]
     try:
         batch = model.inputSpace.prepInput(raw), model.outputSpace.prepOutput(target)
         model.runBatch(train=True, optimizer=optimizer, batchSize=4, split='train', batch_override=batch)
@@ -121,7 +140,15 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
         report = model.ownership_gradient_diagnostics(optimizer)
         assert report['conflicts'] == 0
         writers = {r['owner'] for r in report['parameters'] if r['writers']}
-        assert {'reconstruction', 'expectation', 'output'} <= writers
+        if inverse:
+            # Expectation's Sigma/Pi stages are no optimizer's: they learn
+            # locally from the error their receipts took, committed after
+            # the step. The trial moved them.
+            assert {'reconstruction', 'output'} <= writers
+            assert any(not torch.equal(held[k], v) for m, held in zip(expecting, before)
+                       for k, v in m.named_parameters())
+        else:
+            assert {'reconstruction', 'expectation', 'output'} <= writers
         # Candidate selection has no pathwise derivative. A scorer writes
         # only when this unseeded trial samples a non-tied candidate departure.
         assert writers <= {'reconstruction', 'expectation', 'output', 'attention'}
