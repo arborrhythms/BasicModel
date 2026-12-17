@@ -359,6 +359,8 @@ class TestPerceptStoreIntegration(unittest.TestCase):
         threshold = ps.promotion_threshold
         for _ in range(threshold):
             ps_space._embed_radix(upstream)
+        # The boundary publishes what the reading counted (8945332045).
+        ps_space.flush_pending_promotions()
         # Every distinct word should now have landed in the store.
         seen_words = set()
         for row in words_per_row:
