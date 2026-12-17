@@ -441,26 +441,6 @@ def test_sparse_topology_tracks_swap_removal_and_checkpoint():
         assert layer.entries_by_row(range(4)) == {r: [] for r in range(4)}
 
 
-@pytest.mark.parametrize("compiled", [False, True])
-def test_inverse_admission_respects_eviction_and_reappearance_in_one_stream(compiled):
-    from Generative import LiveConstituents
-    from Memory import STMChunks
-    words = torch.tensor([[[3., 0.]], [[3., 0.]]])
-    bank = LiveConstituents(words, torch.ones(2, 1, dtype=torch.bool), 2)
-    bank.codes[:, 0] = torch.tensor([5., 0.])
-    bank.valid[:, 0] = True
-    state = STMChunks.empty(2, 8, 2)
-    values = words.new_tensor([3., 1., 2., 1., 5., float('nan')])
-    state[STMChunks.BUFFER][:, :6, 0] = values
-    state[STMChunks.DEPTH].fill_(6)
-    # Slot 0 the end of the vine: the vine counts from the head.
-    state[STMChunks.ROOTS][:, :6] = 5 - torch.arange(6)
-    observe = torch.compile(bank.observe, fullgraph=True, backend='eager') if compiled else bank.observe
-    observe(state, torch.tensor([True, False]), None)
-    assert bank.codes.tolist() == [[[2., 0.], [5., 0.]], [[5., 0.], [0., 0.]]]
-    assert bank.valid.tolist() == [[True, True], [True, False]]
-
-
 def test_forecast_places_the_last_addressed_slot_in_each_stream():
     from LookForecast import locate_evidence
     rows = torch.tensor([[1, -1, 1], [-1, 0, 2]])

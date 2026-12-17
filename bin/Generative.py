@@ -530,48 +530,6 @@ def determiner_expansions(language, parent, order, basis, orders, *, binding=Non
     return result
 
 
-class LiveConstituents:
-    """An invocation-only, STM-sized inverse snapshot of composed wholes.
-
-    Values are detached forward activations. No source positions, actions,
-    child pointers or original words survive in this unordered candidate set.
-    Its lifetime ends with the sentence trial; it never enters LTM.
-    """
-    def __init__(self, words, word_valid, capacity):
-        self.words, self.word_valid = words.detach(), word_valid
-        self.codes = words.new_zeros(words.shape[0], int(capacity), words.shape[-1])
-        self.valid = torch.zeros(self.codes.shape[:2], device=words.device, dtype=torch.bool)
-
-    def snapshot(self):
-        return self.codes.detach().clone(), self.valid.clone()
-
-    @torch.no_grad()
-    def observe(self, state, rows, support):
-        from Memory import STMChunks
-        indices = STMChunks.stack_indices(state)
-        occupied = ((torch.arange(indices.shape[1], device=indices.device) < state[STMChunks.DEPTH][:, None])
-                    & (indices >= 0))
-        eligible = occupied & rows[:, None]
-        if support is not None:
-            eligible = eligible & (support.count_nonzero(-1) >= 2)
-        candidates = STMChunks.gather(state[STMChunks.BUFFER], indices.clamp_min(0))
-        novel = candidates.ne(0).any(-1) & candidates.isfinite().all(-1)
-        known = (self.word_valid[:, None] &
-                 self.words[:, None].eq(candidates[:, :, None]).all(-1)).any(-1)
-        offer = eligible & novel & ~known
-        # Keep admission sequential within a stream. An earlier admission
-        # can evict an older duplicate before its next appearance.
-        codes, valid = self.codes, self.valid
-        for slot in range(candidates.shape[1]):
-            value = candidates[:, slot:slot+1]
-            add = offer[:, slot] & ~(valid & codes.eq(value).all(-1)).any(-1)
-            shifted = torch.cat((codes[:, 1:], value), 1)
-            codes = torch.where(add[:, None, None], shifted, codes)
-            valid = torch.where(add[:, None], torch.cat((valid[:, 1:], torch.ones_like(valid[:, :1])), 1), valid)
-        self.codes.copy_(codes)
-        self.valid.copy_(valid)
-
-
 def primed_family_rows(heat, members, limit):
     """Rank each page's active members, breaking equal heat by physical row."""
     groups = []
