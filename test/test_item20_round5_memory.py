@@ -289,11 +289,12 @@ def test_reference_departure_filters_collection_order_before_selection():
 def test_compose_bind_filters_the_same_collection_order_before_choice():
     from Memory import STMChunks as chunks
     from ReferenceContext import prepare_operands
-    state = chunks.empty(1, 8, 12)
+    # A node's order is read from its seat: one row an order here.
+    state = chunks.empty(1, 8, 12, order_caps=(1, 1))
     mention = torch.ones(1, 1, 12)
     for order in (0, 1):
         state, _ = chunks.deposit(state, mention[:, 0], torch.tensor([True]),
-            order=order, identity=101+order, named=True)
+            row=order, identity=101+order, named=True)
     ages = state[chunks.READ].clone()
     for order in (-1, 0, 1):
         menu = prepare_operands(mention.expand(1, 2, 12), torch.full((1, 2), -1),
@@ -846,7 +847,7 @@ def test_pool_and_unpooled_stm_share_the_menu_and_states_never_prepend():
     owner.stm.ensure_batch(1)
     refs = torch.tensor([[[STMChunks.OCCURRENCE, unpooled[-1]], [0, 0]]])
     state, _ = STMChunks.deposit(owner.stm.state, atoms[0][None], torch.tensor([True]),
-        order=0, refs=refs)
+        row=0, refs=refs)
     owner.stm.set_state(state)
     query = store.append_idea(atoms[0], name=603)
     choices, features, _ = menu(owner, Occurrence(store.occurrence_of(query), kind='state', order=0), {},

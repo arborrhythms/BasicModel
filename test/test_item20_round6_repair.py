@@ -205,7 +205,7 @@ def test_collected_state_members_are_not_offered_as_unpooled(origin):
     chosen=start if origin else member
     owner.stm.ensure_batch(1);state=owner.stm.state
     for address,value in ((chosen,atoms[0]),(unpooled,atoms[0]+atoms[2])):
-     refs=torch.tensor([[[STMChunks.OCCURRENCE,address[-1]],[0,0]]]);state,_=STMChunks.deposit(state,value[None],torch.tensor([True]),order=0,refs=refs)
+     refs=torch.tensor([[[STMChunks.OCCURRENCE,address[-1]],[0,0]]]);state,_=STMChunks.deposit(state,value[None],torch.tensor([True]),row=0,refs=refs)
     owner.stm.set_state(state)
     choices,_,_=menu(owner,Occurrence((),kind='state',order=0),{},value=atoms[0]+atoms[2],where=None,when=4,stream=0)
     assert chosen not in choices
