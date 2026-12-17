@@ -157,3 +157,27 @@ def test_live_sentence_uses_heads_and_device_costs_without_index_replay(monkeypa
             model.End()
             model.dispatch_per_row_reset([True] * 4)
     assert observed
+
+
+def test_packed_window_change_reuses_apply_graph():
+    from torch._dynamo.testing import CompileCounter
+
+    counter = CompileCounter()
+    regions = {'stm_parse_apply': torch.compile(STMParse._apply_core, backend=counter, fullgraph=True)}
+    state = STMChunks.empty(1, 8, 3)
+    gate = torch.tensor([True])
+    for word in range(2):
+        state, _ = STMChunks.deposit(state, state[0].new_ones(1, 3), gate)
+        state = STMParse.push(state, torch.tensor([word]), gate)
+    choice = LanguageOperationChoice(state[0].new_ones(1, 3), torch.tensor([1]), torch.tensor([0]),
+        torch.tensor([0]), gate, state[0].new_ones(1), torch.tensor([0]), gate,
+        head_role=torch.tensor([1]), stack_arity=torch.tensor([2]))
+    after = STMChunks.apply_choice(state, choice)
+    for width in (108, 104):
+        pairs = torch.zeros(1, 2 * width, 2, 2, dtype=torch.long)
+        order = torch.full((1, width), -1, dtype=torch.long)
+        args = (state, after, choice, torch.tensor([width - 1]), pairs, order,
+                torch.tensor([71, 72, 73]), torch.tensor([0, 1]), torch.tensor([2]))
+        result = STMParse.apply(*args, _regions=regions)
+        torch.testing.assert_close(result, STMParse.apply(*args), rtol=0, atol=0)
+        assert counter.frame_count == 1

@@ -79,9 +79,14 @@ def apply(before, after, choice, column, pairs, order, symbols, binary_operators
     no parse node.
     """
     col = column if torch.is_tensor(column) and column.device == pairs.device else torch.as_tensor(column, device=pairs.device)
-    fn = (_regions['stm_parse_apply']
-          if _regions is not None and not torch.compiler.is_compiling()
-          else _apply_core)
+    fn = _apply_core
+    if _regions is not None and not torch.compiler.is_compiling():
+        # The packed word window can change across bricks. Each parse
+        # column owns one order and two pair records, independent of B.
+        for table in (order, pairs):
+            if table.size(1) > 1:
+                torch._dynamo.maybe_mark_dynamic(table, 1)
+        fn = _regions['stm_parse_apply']
     return fn(before, after, choice.applied, choice.kind, choice.local_op,
               choice.position, choice.stack_arity, col, pairs, order,
               symbols, binary_operators, unary_operators)
