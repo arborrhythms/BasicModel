@@ -63,11 +63,11 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
             events.append('choose')
             f = torch.full_like(scores, -8.)
             if tick == 0:
-                f[:, 0] = 8.
+                f[:, pushes] = 8.
+            elif tick == 1:
+                f[:, 0] = 80.
                 f[:, trees + model.languageSpace.TREE_OPERATORS.index('imagine')] = 8.
                 f[:, act] = 8.
-            elif tick == 1:
-                f[:, pushes] = 8.
             else:
                 f[:, 1] = 8.
             return choose(f, legal, torch.zeros_like(idle), pending, available, opened, push_open,
@@ -81,11 +81,42 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
                 events.append(event)
                 return original(*args, **kwargs)
             monkeypatch.setattr(module, name, observe)
+        def forbidden(*a, **kw):
+            raise AssertionError('separate look or lexical arrival')
+        import ModelAttention
+        from LookForecast import OccurrenceCredit
+        from Memory import STMChunks
+        for name in ('_read_round', '_step_round', '_enqueue'):
+            monkeypatch.setattr(SentenceAttends.Attends, name, forbidden)
+        monkeypatch.setattr(Attention, 'select_occurrence', forbidden)
+        monkeypatch.setattr(OccurrenceCredit, 'forecast', forbidden)
+        monkeypatch.setattr(ModelAttention, 'forecast_percept', forbidden)
+        monkeypatch.setattr(model, '_attention_sentence_payload', forbidden)
+        monkeypatch.setattr(type(model.inputSpace.look_network), 'look_intension', forbidden)
+        monkeypatch.setattr(SentenceAttends, 'word_activity', forbidden)
+        committed = []
+        publish = GraphPump.enqueue
+        def check(reader, ascent, peak, pushing, grammar, callback):
+            result, written = publish(reader, ascent, peak, pushing, grammar, callback)
+            if not committed:
+                assert written.all()
+                tree = result[2][0]
+                slot = STMChunks.at(tree)
+                assert torch.equal(tree[STMChunks.ROWS][0, slot[0]], peak.row[0])
+                assert torch.equal(tree[STMChunks.TRUTH][0, slot[0]], peak.evidence[0])
+            committed.append(written)
+            return result, written
+        monkeypatch.setattr(GraphPump, 'enqueue', check)
         wrap(SentenceAttends, 'narrow', 'up')
         wrap(Salience, 'imagine', 'down')
         wrap(GraphPump, 'output', 'output')
-        model.understand(model.inputSpace.prepInput(['alpha']))
+        from RoundProfile import measure
+        _, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['alpha'])),
+                             single_pump=True)
         assert events == ['up','choose','down','output'] * 3
+        assert torch.stack(committed).sum() == 1
+        for stage in ('Ascent', 'Attention', 'Descent', 'Feedback'):
+            assert profile['networks'][stage]['calls'] == 3
     finally:
         model.End()
 
@@ -149,6 +180,18 @@ def test_explicit_highlight_preserves_unrelated_implicit_activity():
     assert not highlight.grad[:, 1].any() and highlight.grad[1, 0, 0, 0] > 0
 
 
+def test_look_score_cannot_override_direct_enqueue():
+    from Attention import stage_choices
+    scores = torch.tensor([[100., 0., 1., 3., 0.]], requires_grad=True)
+    live = torch.ones(1, dtype=torch.bool)
+    choice = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
+                           torch.zeros(1, 3), ~live, live, live, live,
+                           2, 3, 4, 5, 4, 0., synchronous=True, single_pump=True)
+    assert choice['push'].all() and not choice['look'].any()
+    choice['probability'].sum().backward()
+    assert scores.grad[0, 0] == 0 and scores.grad[0, 3] > 0
+
+
 def test_completed_canvas_survives_rollover_and_omits_partial_lane():
     from GraphPump import blank_segments, seal, collect
 
@@ -179,7 +222,7 @@ def test_stop_suppresses_parallel_emission_and_read():
     live = torch.ones(2, dtype=torch.bool)
     choice = stage_choices(scores, valid, torch.zeros(2, 3), ~live, live, live,
                            ~live, 2, 2, 3, 5, 3, 0., synchronous=True, single_pump=True)
-    assert choice['look'].tolist() == [True, False]
+    assert choice['look'].tolist() == [False, False]
     assert choice['stroke'].tolist() == [True, False]
     assert choice['tree'].tolist() == [1, -1]
 
@@ -297,3 +340,158 @@ def test_branch_on_choice_matches_dense_single_pump_and_skips_idle_work(tmp_path
                 torch.testing.assert_close(a, b)
     finally:
         model.End()
+
+
+def test_open_pump_requires_command_even_when_idle_scores_win():
+    from Attention import stage_choices
+
+    # The reserved look column never licenses a hold. Only act can do so.
+    scores = torch.tensor([[2., 1., 3., 0., 0.]]).expand(6, -1).clone()
+    scores[2, 4] = 11.
+    legal = torch.ones_like(scores, dtype=torch.bool)
+    legal[3] = False
+    legal[4, 0] = False
+    opened = torch.tensor([True, True, True, True, True, False])
+    available = torch.tensor([False, True, False, False, True, False])
+    with accelerator_rules(), HostReads() as census:
+        picked = stage_choices(scores, legal, torch.full((6, 3), 10.), ~opened,
+                               available, opened, ~opened, 2, 3, 4, 5, 4, 0.,
+                               synchronous=True, single_pump=True)
+    census.assert_boundary()
+    assert picked['action'].tolist() == [2, 2, 5, 1, 2, 5]
+    assert picked['look'].tolist() == [False, False, False, False, False, False]
+    assert picked['stroke'].tolist() == [False, False, True, False, False, False]
+    assert torch.isfinite(picked['probability']).all()
+
+
+def test_pump_report_separates_failed_commands_stop_and_padding():
+    from RoundProfile import work_report
+
+    # A failed sibling alongside a look counts once as an executing lane.
+    opened = torch.tensor([True, True, True, True, False])
+    closed = torch.tensor([False, False, True, False, True])
+    look = torch.tensor([True, False, False, False, False])
+    failures = torch.tensor([1, 1, 0, 0, 0])
+    missing = torch.full_like(failures, -1)
+    turn = (look, missing, torch.zeros_like(look), missing, failures,
+            missing, None, opened, closed)
+    report = work_report(([turn], [(1., 2.)], 0., 3.))
+    assert report['lane_slots'] == 5 and report['open_slots'] == 4
+    assert report['failed'] == 2 and report['failed_only'] == 1
+    assert report['lane_turns_with_command'] == report['done'] == report['commandless'] == 1
+
+
+def test_sampled_open_pumps_always_issue_a_command():
+    from Attention import stage_choices
+
+    # Vary availability, pending units and legal menus, including blocked
+    # rows with no alternative. No particular sample is required.
+    scores = torch.randn(128, 5, requires_grad=True)
+    legal = torch.rand_like(scores) > .5
+    pending, available, room = torch.rand(3, len(scores)) > .5
+    idle = torch.full((len(scores), 3), 30.)
+    choice = stage_choices(scores, legal, idle, pending, available,
+                           torch.ones_like(pending), room & pending, 2, 3, 4, 5,
+                           4, 1., synchronous=True, single_pump=True)
+    issued = (choice['look'] | choice['stroke'] | (choice['rule'] >= 0)
+              | choice['push'] | choice['action'].eq(1))
+    assert issued.all()
+    assert not choice['look'].any()
+    choice['probability'].sum().backward()
+    assert torch.isfinite(scores.grad).all()
+
+
+def test_deposit_reinitializes_recycled_leaf_and_preserves_other_streams():
+    from Memory import STMChunks as chunks
+
+    clean = chunks.empty(3, 1, 4, percepts=2)
+    dirty = [field.clone() for field in clean]
+    for i, field in enumerate(dirty):
+        if i not in (*chunks._ROW_FIELDS, chunks.CHILDREN, chunks.READ):
+            field.fill_(7)
+    dirty[chunks.READ][:, 0] = 3
+    dirty[chunks.ROOTS][2, 0] = 0
+    dirty[chunks.DEPTH][2] = 1
+    dirty[chunks.BUFFER].requires_grad_()
+    value = torch.randn(3, 4, requires_grad=True)
+    with accelerator_rules(), HostReads() as census:
+        out, at = chunks.deposit(tuple(dirty), value, torch.tensor([True, False, True]),
+                                 identity=19, named=True)
+    census.assert_boundary()
+    assert at.tolist() == [1, -1, -1]
+    for i, field in enumerate(out):
+        assert torch.equal(field[1:], dirty[i][1:])
+        if i in chunks._ROW_FIELDS:
+            continue
+        assert torch.equal(field[0, 0], dirty[i][0, 0])
+        expected = {chunks.BUFFER: value[0], chunks.IDENTITY: 19, chunks.NAMED: 1,
+                    chunks.READ: 4, chunks.RECENCY: 1}.get(i, clean[i][0, 1])
+        assert (field[0, 1] == expected).all()
+    out[chunks.BUFFER].sum().backward()
+    assert torch.equal(value.grad, torch.tensor([[1.]*4, [0.]*4, [0.]*4]))
+    assert not dirty[chunks.BUFFER].grad[0, 1].any()
+    assert dirty[chunks.BUFFER].grad[1:].eq(1).all()
+
+
+def test_winner_is_one_live_concept_at_one_place_across_orders():
+    from GraphPump import strongest_concept
+
+    # The first concept has stronger evidence if two occurrences are
+    # incorrectly pooled together. The last seat is unassigned.
+    field = torch.tensor([[[[.75, 0.], [0., .75], [1., 1.]]],
+                          [[[.125, .75], [.25, 0.], [0., 0.]]],
+                          [[[1., 1.], [1., 1.], [1., 1.]]]], requires_grad=True)
+    rows = torch.tensor([[1], [37], [-1]])
+    ids = torch.tensor([5, 500, -1])
+    live = torch.tensor([[True, True, False]])
+    with accelerator_rules(), HostReads() as census:
+        peak = strongest_concept(field, rows, ids, live, 64)
+        quiet = strongest_concept(field * 0., rows, ids, live, 64)
+    census.assert_boundary()
+    assert peak.row.item() == 37 and peak.identity.item() == 500 and peak.place.item() == 0
+    assert torch.equal(peak.evidence, field[1, :, 0])
+    assert quiet.row.item() == quiet.place.item() == -1
+    peak.evidence.sum().backward()
+    assert field.grad.sum() == 2 and field.grad[1, 0, 0].eq(1).all()
+
+
+def test_direct_push_writes_one_unmixed_witness_without_lexical_lookup():
+    from GraphPump import Peak, deposit
+    from Memory import STMChunks as C
+    from architecture import WHERE_WIRES
+
+    start = WHERE_WIRES + 3
+    tree = C.empty(2, 3, start + 4, percepts=2)
+    peak = Peak(torch.tensor([23, -1]), torch.tensor([51, -1]), torch.tensor([0, -1]),
+                torch.tensor([[.125, .75], [0., 0.]], requires_grad=True))
+    codes = torch.rand(2, start + 4, requires_grad=True)
+    where = torch.rand(2, WHERE_WIRES)
+    when = torch.rand(2, 4)
+    ids = torch.tensor([[7, 9], [1, 2]])
+    power = torch.rand(2, 2)
+    stamp = torch.rand_like(tree[C.STATE][:, 0])
+    with accelerator_rules(), HostReads() as census:
+        after, slot = deposit(tree, peak, torch.ones(2, dtype=torch.bool),
+                              codes, where, when, start, ids, power, stamp)
+    census.assert_boundary()
+    assert slot.tolist() == [0, -1]
+    assert all(torch.equal(a[1], b[1]) for a, b in zip(tree, after, strict=True))
+    for field, expected in ((C.WHERE, where), (C.WHEN, when), (C.STATE, stamp),
+                            (C.PERCEPTS, ids), (C.PERCEPT_ACTIVITY, power),
+                            (C.TRUTH, peak.evidence), (C.ROWS, peak.row)):
+        assert torch.equal(after[field][0, 0], expected[0])
+    assert torch.equal(after[C.BUFFER][0, 0], torch.cat((codes[0, :3], where[0], when[0])))
+    (after[C.BUFFER].sum() + after[C.TRUTH].sum()).backward()
+    assert not codes.grad[1].any() and codes.grad[0, :3].eq(1).all()
+    assert not peak.evidence.grad[1].any() and peak.evidence.grad[0].eq(1).all()
+
+
+def test_direct_read_credit_targets_enqueue_without_request_or_idle():
+    from SentenceCredit import reading_pressure
+    heads = torch.zeros(1, 1, 3, 6, requires_grad=True)
+    live = torch.ones(1, 1, dtype=torch.bool)
+    reading_pressure(heads, live, None, live, 3, 4).sum().backward()
+    assert not heads.grad[0, 0, 0].any()
+    assert heads.grad[0, 0, 1, 3] < 0
+    assert heads.grad[0, 0, 1, -1] > 0
+    assert heads.grad[0, 0, 2, -1] < 0

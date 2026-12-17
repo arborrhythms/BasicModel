@@ -6,7 +6,7 @@ from time import perf_counter
 from types import CodeType
 
 
-def measure(invoke, *, synchronize=None):
+def measure(invoke, *, synchronize=None, single_pump=False):
     """Time disjoint forward stages, including the initial choice.
 
     Charge unclassified body work (grammar, STM and loop bookkeeping) to
@@ -22,6 +22,18 @@ def measure(invoke, *, synchronize=None):
                 if isinstance(c, CodeType) and c.co_name == "_body_step")
     stages = {body: "Cognition", Attends._choose_round.__code__: "Attention",
               Attends._step_round.__code__: "Sensation", Attends._act.__code__: "Action"}
+    if single_pump:
+        import GraphPump
+        # Keep the old aggregate for other schedules. These stages are
+        # exclusive, so Action time is removed from Descent.
+        rule = next(c for c in body.co_consts
+                    if isinstance(c, CodeType) and c.co_name == 'apply_rule')
+        stages.update({Attends._pump_up.__code__: "Ascent",
+                       GraphPump.descend.__code__: "Descent",
+                       GraphPump.enqueue.__code__: "Enqueue",
+                       rule: "Rule",
+                       Attends._field_step.__code__: "Field",
+                       GraphPump.register.__code__: "Feedback"})
     forecast = OccurrenceCredit.forecast.__code__
     descents = (Salience.above.__code__, Salience.reverse.__code__, Salience.rows_asked_lanes.__code__)
     seconds, calls, traversals = Counter(), Counter(), Counter()
@@ -95,7 +107,7 @@ def measure(invoke, *, synchronize=None):
     if stack or total <= 0 or min(seconds.values()) < 0:
         raise RuntimeError("Round boundaries unavailable or incomplete. Use a device trace for captured loops.")
     # Reduce once outside timing, excluding fixed-schedule padding.
-    overlap = sum((look & stroke).long().sum() for look, stroke, _ in activity if stroke is not None)
+    overlap = sum((look & (stroke > 0)).long().sum() for look, stroke, _ in activity if stroke is not None)
     failed = (sum(f.long().sum() for f in retired) if retired else
               sum(f.long().sum() for _, _, f in activity))
     return result, dict(look_strokes=int(overlap), failed_commands=int(failed), seconds=total, synchronized=synchronize is not None, traversals=dict(traversals),
@@ -107,7 +119,7 @@ def measure_work(invoke, synchronize):
     """Record issued masks without inspecting their values until the brick ends.
 
     The MPS fallback is a fixed-width walk. Each turn offers one slot per
-    lane to look, enqueue and rule even when most commands are idle.
+    lane, including closed streams and commands that fail validation.
     """
     import GradientProjection
     from SentenceAttends import Attends
@@ -129,13 +141,14 @@ def measure_work(invoke, synchronize):
             synchronize()
             splits.append([perf_counter()])
 
-    def record(scheduled):
-        masks.append(tuple(scheduled[i] for i in (3, 4, 5, 6, 7, 8, 10)))
+    def record(scheduled, extra=()):
+        masks.append(tuple(scheduled[i] for i in (3, 4, 5, 6, 7, 8, 10)) + extra)
 
     def leave(code, offset, result):
         if code is choice:
             if result is not None and getattr(sys._getframe(1).f_locals['self'].model, 'single_pump', False):
-                record(result)
+                frame = sys._getframe(1).f_locals
+                record(result, (frame['open_rows'], result[0].closed))
             return
         synchronize()
         splits[-1].append(perf_counter())
@@ -169,13 +182,24 @@ def work_report(measured):
     masks, splits, start, stop = measured
     if not masks or not splits:
         raise RuntimeError('work mode requires an eager or region-compiled training walk')
-    look, rule, push, tree, failed, reverse, stroke = zip(*masks)
+    look, rule, push, tree, failed, reverse, stroke, *pump = zip(*masks)
     active = torch.stack((torch.stack(look), torch.stack(rule) >= 0,
                           torch.stack(push), torch.stack(tree) >= 0,
                           torch.stack(reverse) >= 0, torch.stack([
                               torch.zeros_like(l) if a is None else a.bool()
                               for l, a in zip(look, stroke, strict=True)])), -1)
-    return dict(turns=len(masks), lane_slots=active.shape[0] * active.shape[1],
+    details = {}
+    if pump:
+        # Failed attempts can coincide with successful sibling commands.
+        # Partition open lanes once, giving executed work precedence.
+        opened, closed = map(torch.stack, pump)
+        completed = opened & closed
+        quiet = opened & ~closed & ~active.any(-1)
+        attempted = torch.stack(failed) > 0
+        details = dict(open_slots=int(opened.sum()), done=int(completed.sum()),
+                       failed_only=int((quiet & attempted).sum()),
+                       commandless=int((quiet & ~attempted).sum()))
+    return dict(**details, turns=len(masks), lane_slots=active.shape[0] * active.shape[1],
                 lane_turns_with_command=int(active.any(-1).sum()),
                 turns_with_command=int(active.any(-1).any(-1).sum()),
                 failed=int(torch.stack(failed).sum()),

@@ -947,11 +947,12 @@ class STMChunks:
         K = roots.shape[1]
         dst = torch.where(kept, kept.long().cumsum(1) - 1, K)
         compact = roots.new_full((len(roots), K + 1), -1).scatter(1, dst, roots)
-        result = STMChunks._erase(state, STMChunks.released(state, mask))
+        result = STMChunks._initialize_nodes(state, STMChunks.released(state, mask))
         return STMChunks.with_roots(result, compact[:, :K])
 
     @staticmethod
-    def _erase(state, mask):
+    def _initialize_nodes(state, mask, members=None):
+        """Initialize selected nodes once, clearing every unspecified field."""
         result = list(state)
         masks = {}
         for field, value in enumerate(state):
@@ -961,7 +962,10 @@ class STMChunks:
             selected = masks.get(ndim)
             if selected is None:
                 selected = masks[ndim] = mask.reshape(*mask.shape, *([1] * (ndim - 2)))
-            result[field] = torch.where(selected, -1 if field in STMChunks._MINUS else 0, value)
+            fill = -1 if field in STMChunks._MINUS else 0
+            if members is not None and field in members:
+                fill = members[field][:, None]
+            result[field] = torch.where(selected, fill, value)
         return tuple(result)
 
     @staticmethod
@@ -970,7 +974,7 @@ class STMChunks:
         from TemporaryPools import BindSymbolLinks
         index = BindSymbolLinks.reserve_tree(STMChunks.held(state), state[STMChunks.READ], gate)
         mask = torch.arange(state[STMChunks.BUFFER].shape[1], device=index.device)[None] == index[:, None]
-        return STMChunks._erase(state, mask), index
+        return STMChunks._initialize_nodes(state, mask), index
 
     @staticmethod
     def read(state, indices, gate=None, *, count=None):
@@ -1003,10 +1007,13 @@ class STMChunks:
             slots = torch.arange(state[STMChunks.ROWS].shape[1], device=victim.device)[None]
             evict_mask = (need_evict & (victim >= 0))[:, None] & (slots == victim[:, None])
             state = STMChunks.clear(state, evict_mask)
-        before = state
-        state, index = STMChunks.allocate_chunk(state, gate_b & STMChunks.room(state))
+        from TemporaryPools import BindSymbolLinks
+        # reserve_tree already checks physical space. Only the vine limit
+        # is independent of its ownership scan.
+        depth = state[STMChunks.DEPTH]
+        index = BindSymbolLinks.reserve_tree(STMChunks.held(state), state[STMChunks.READ],
+                                             gate_b & (depth < STMChunks.entries(state)))
         active = index >= 0
-        result = list(state)
         b = value.shape[0]
         defaults = {STMChunks.BUFFER:value, STMChunks.ROWS:row,
                     STMChunks.ACTIVATIONS:activation, STMChunks.REFS:refs, STMChunks.IDENTITY:identity,
@@ -1017,19 +1024,18 @@ class STMChunks:
                            ).expand(b, *state[field].shape[2:])
                    for field, member in defaults.items() if member is not None}
         members[STMChunks.NAMED] = torch.full_like(index, int(named))
-        if len(result) > STMChunks.RECENCY:
+        if len(state) > STMChunks.RECENCY:
             members[STMChunks.RECENCY] = torch.ones_like(index, dtype=state[STMChunks.RECENCY].dtype)
-        result = STMChunks.put(result, index, members, active)
-        result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), before[STMChunks.DEPTH], index, active)
-        result[STMChunks.DEPTH] = before[STMChunks.DEPTH] + active.long()
-        reads = before[STMChunks.READ].amax(-1)+1 if count is None else count
-        out = STMChunks.read(tuple(result), index, active, count=reads)
-        # _erase materializes every node field. DEPTH and VINE were
-        # written above. Own the two remaining row fields explicitly:
-        # Python object identity cannot detect views in a while_loop.
-        return tuple(t.clone() if field in (STMChunks.BLOCK_ENDS, STMChunks.RESERVED)
-                     else t for field, t in enumerate(out)), index
-
+        members[STMChunks.READ] = (state[STMChunks.READ].amax(-1) + 1 if count is None else
+                                   torch.as_tensor(count, device=index.device).expand_as(index))
+        mask = index_range(state[STMChunks.ROWS].size(1), device=index.device)[None] == index[:, None]
+        result = list(STMChunks._initialize_nodes(state, mask, members))
+        result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), depth, index, active)
+        result[STMChunks.DEPTH] = depth + active.long()
+        # The captured loop must own the remaining two row fields too.
+        result[STMChunks.BLOCK_ENDS] = state[STMChunks.BLOCK_ENDS].clone()
+        result[STMChunks.RESERVED] = state[STMChunks.RESERVED].clone()
+        return tuple(result), index
 
     @staticmethod
     def hold(state, percepts, activity, gate, slot):

@@ -6466,3 +6466,173 @@ stage 3, brick boundary, Viterbi, retire mode and unified thought controller,
 and 97 across single pump, brick boundary, inverse learning, local boundary
 cut, Viterbi and sentence bricks. These suites overlap. The documentation
 link check passed 131 cases with the parent WikiOracle docs available.
+
+### Explicit commands and longer bricks
+
+On 2026-12-16 the same ArborStudio MPS bf16 eager protocol and full
+combination above ran with an explicit command required on every open
+focused pump. Individual heads can abstain. With no look or motor command
+to accompany a hold, Attention must sample an operation or stop. Existing
+learned legality still permits an attempted command to fail.
+
+The previous command counter tracked executing lanes. A failed enqueue
+and a successful look can share a pump, so adding raw failures to that
+counter would double count. The additional work counters partition open
+turns into execution, failed attempts only, explicit stop, and no command.
+Slots outside the open set still cost device work in the fixed schedule.
+The sentence counter includes budget cutoffs. A completion does not prove
+that the policy chose to stop or that it answered correctly.
+
+| B | S | Completed | Wall s | Sent/s | Evaluated | Open | Executing | Failed only | Stop | No command | Driver MiB |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 1 | 1 | 1 | 9.608 | 0.104 | 32 | 32 | 1 | 31 | 0 | 0 | 1424 |
+| 1 | 2 | 2 | 21.654 | 0.092 | 84 | 80 | 27 | 53 | 0 | 0 | 2704 |
+| 1 | 10 | 8 | 83.896 | 0.095 | 316 | 288 | 61 | 227 | 0 | 0 | 4076 |
+| 2 | 1 | 2 | 10.142 | 0.197 | 64 | 64 | 14 | 50 | 0 | 0 | 2520 |
+| 2 | 10 | 12 | 88.590 | 0.135 | 616 | 544 | 150 | 394 | 0 | 0 | 6180 |
+| 8 | 1 | 8 | 15.203 | 0.526 | 416 | 416 | 122 | 294 | 0 | 0 | 5150 |
+
+All six steady bricks returned 0/1/0 with zero new graphs or breaks.
+At B=8 the S=1 reconstruction remained 0.7469938397407532. At S=10 it
+was 0.6699680685997009 for B=1 and 0.6364792585372925 for B=2.
+Longer bricks did not improve throughput here. Different brick sizes
+advance the dataset differently during warmup, so these are single-brick
+samples with different sentences. The S=10 tests used small batches to
+stay within the allocator budget. No B=8 S=10 result is implied.
+
+#### Where the focused round spends time
+
+ArborStudio.local, S=1 B=8, same eager configuration, native census
+disabled for these separate diagnostic runs. In work mode the steady
+brick took 14.975 s inside runBatch. The forward phase took 13.526 s,
+backward 0.682 s and the tail 0.768 s. Across 13.027 wall seconds in
+Attends.run, Python process CPU time increased 8.862 s and the submitting
+thread used 7.468 s (process_time and thread_time). The system GPU
+device utilization counter from AGXAccelerator in ioreg averaged 64.7%
+across 43 samples inside that interval. These overlapping measurements
+do not give an additive time split or identify a single saturated resource.
+
+A separate `--mode rounds` run synchronized the stage boundaries.
+The 52 measured bodies took 11.016 s. The table reports exclusive
+milliseconds per batched round, excluding setup, close and backward.
+
+| Stage | ms |
+|---|---:|
+| Rule | 83.2 |
+| Ascent | 40.6 |
+| Enqueue | 31.1 |
+| Descent | 20.1 |
+| Attention | 19.1 |
+| Sensation after ascent | 13.1 |
+| Other body work | 3.6 |
+| Proprioceptive feedback | 1.1 |
+| Action | 0.0 |
+
+Action was absent in this workload. Both Rule and Enqueue ran 52 times
+even though there were only nine effective pushes across all streams.
+The rule path computes a candidate update before masking the result.
+In a separate CPU profiler sample of steady turn 12, 85,610 ATen events
+included 3,455 copy_ and 151 bmm calls. These are nested framework
+events, not counts of GPU kernels or host transfers. Synchronization and
+profiler overhead preclude comparing those timings directly.
+
+A second diagnostic synchronized individual calls inside Models.word_step
+on a disposable copy. Of 5.117 s in Rule, 4.533 s (89%) went to the
+compose_word callback (stage_cs_lang), 0.251 s to SymbolField.anticipate
+and 0.174 s to observing compounds. That callback handles grammar choice,
+STM updates and phrase rows. Investigate its candidate work and the
+parallel enqueue path first. Preserve failed-command credit even if the
+executor avoids constructing a result that cannot commit.
+
+CPU checks passed in overlapping groups of 25 (pump, packet and Viterbi),
+31 (pump, sparse brick and stage 3), 20 (pump including stage timers and
+conceptual selection) and 131 documentation links.
+
+#### What enqueue actually writes
+
+On ArborStudio.local with the same S=1 B=8 full combination, a separate
+eager work run synchronized only the boundaries of Attends._enqueue and
+STMChunks.deposit inside each round. Each ran 52 times. The following
+means are milliseconds per batched call, including masked calls.
+
+| Measurement | Before | After |
+|---|---:|---:|
+| STMChunks.deposit | 0.971 | 0.773 |
+| Attends._enqueue including deposit | 39.770 | 39.532 |
+
+The deposit now initializes a recycled slot in one pass and checks node
+ownership once. Both percept and state writes reuse the same leaf lookup.
+The whole arrival remains expensive. A more intrusive run with nested
+barriers measured 12.155 ms for SymbolField.anticipate alone after the
+change. Its timings include additional synchronization and cannot be
+added to the table. A separate native census returned 0/1/0, zero steady
+graphs or breaks and reconstruction 0.7469938397407532.
+
+In 20 B=8 CPU comparisons with the previous implementation, all state
+fields, indices and input gradients matched exactly, including eviction.
+The focused suite passed 30 cases. One existing test failed on both
+versions. test_stm_flat_view_and_export_m0_order expects order 1 for
+primitive operator 42 with a (4, 1, 1) seat inventory. Structural order
+resolution returns -1 for that out-of-range seat.
+
+### Direct enqueue from the current ascent
+
+The [direct schedule](plans/2026-12-16-single-pump-cognition.md#direct-enqueue)
+replaces the separate look command in singlePump. It ranks concept and
+location pairs across the whole current ascent. The old occurrence
+sampler, pending receipt and lexical arrival forecasts no longer run
+on a focused push. The grammar still maintains parse and reference
+journals. The default schedule remains available.
+
+On ArborStudio.local the full combination above used the same math_chain
+protocol, one warmup and one steady brick, MPS bf16, capped allocator,
+native ATen census and work mode. The checks below count completed
+sentences including cutoffs. Driver MiB is sampled at the brick boundary.
+
+| S | B | Mode | Done | Wall s | Sent/s | Forward s | Backward s | Looks | Pushes | Input reconstruction | Reads | Graphs / breaks | Alloc / driver MiB |
+|--:|--:|:--|--:|--:|--:|--:|--:|--:|--:|--:|:--|:--|--:|
+| 1 | 8 | Eager | 8 | 10.953 | 0.730 | 9.737 | 0.607 | 0 | 13 | 0.7468935251235962 | 0/1/0 | 0/0 | 1253/5054 |
+| 1 | 8 | Inductor | 8 | 10.844 | 0.738 | 9.638 | 0.597 | 0 | 13 | 0.7468934059143066 | 0/1/0 | 0/0 | 1258/5054 |
+| 2 | 4 | Eager | 5 | 20.156 | 0.248 | 18.593 | 0.796 | 0 | 2 | 0.5962738990783691 | 0/1/0 | 0/0 | 1195/4350 |
+| 2 | 8 | Eager | 9 | 24.105 | 0.373 | 21.853 | 1.464 | 0 | 8 | 0.6686067581176758 | 0/1/0 | 0/0 | 1908/7154 |
+
+The S=1 B=8 round profile measured 52 ascents, choices, enqueue slots,
+rule slots and descents, with zero separate sensation calls. Enqueue
+averaged 5.53 ms per masked call including sensory support, STM, parse
+and reference bookkeeping. This excludes peak selection before the
+choice. The earlier lexical path averaged 31.1 ms. The rule stage
+remains the largest at 92.0 ms per round. These measurements include
+synchronization and are single observations. There were 88 executing
+and 328 failed-only lane turns at S=1 B=8, with no commandless turns.
+S=2 still completed 5/8 and 9/16 sentences including cutoffs.
+
+The changed policy and objectives do not reproduce the previous
+0.7469938397407532 reconstruction. The separate look bias parameters
+no longer have gradient writers in this probe. No held-out language
+quality conclusion follows from this experiment.
+
+The CPU test in `test_single_pump.py` forces a first-turn enqueue
+with the occurrence sampler, look request, credit forecast, legacy
+enqueue and lexical payload path guarded against use. Other checks cover
+the winning location and both poles, masked streams, source bands,
+gradients and supervised pressure directly on enqueue.
+
+After moving the GraphPump import out of the conditional branch for
+whole-graph compilation, S=1 B=8 repeated at 11.952 s (0.669 sent/s)
+eager and 11.792 s (0.678 sent/s) Inductor. Both repeated their respective
+reconstruction values and the same 13 pushes. With only singlePump
+enabled at S=1 B=4, eager completed four sentences in 17.229 s
+(0.232 sent/s, 7.312 forward, 9.737 backward, 0.7354140281677246
+reconstruction, 9 pushes, 4552 MiB sampled driver). All three repeated
+0/1/0, zero looks and zero steady graphs or breaks.
+
+CPU checks with full slow-test coverage passed the 20 focused pump and
+packet cases, a 22-case run including the three original packed shapes,
+and 39 pump, stage 3 and Viterbi tests. An earlier broader run passed
+93 boundary, sentence brick, sparse execution and host read checks.
+These suites overlap.
+All six `test_sentence_fullgraph_regions.py` cases passed with
+`RUN_SLOW=1 RUN_SLOW_FRACTION=1`, including the multi-round ordinary
+and inverse checks. Before the import fix the parent revision also
+failed the ordinary whole-forward case with an uninitialized closure
+cell. The documentation link check passed 131 cases.

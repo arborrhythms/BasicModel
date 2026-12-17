@@ -70,6 +70,11 @@ def reading_pressure(heads, unread, pending, active, push, act):
         loss = -logits.log_softmax(-1)[..., index]
         return torch.where(usable, loss, 0.).sum(1) / usable.sum(1).clamp_min(1)
 
+    if pending is None:
+        # The ascent is already present. Credit a direct STM push and
+        # motor restraint without training a request or a wait.
+        return (pressure(concept, push, live)
+                + pressure(motor, -1, live & motor[..., act].isfinite()))
     return (pressure(percept, 0, live & ~pending)
             + pressure(concept, -1, live & ~pending)
             + pressure(concept, push, live & pending)

@@ -1,5 +1,13 @@
 # Attention, `look` and `act`
 
+With the opt-in [single pump](plans/2026-12-16-single-pump-cognition.md#direct-enqueue),
+sensory activity is part of Cognitive State. `enqueue()` pushes the
+strongest concept from the current ascent directly onto STM. It can run
+on the first turn. The preceding pump’s descent directs attention by
+changing how evidence enters this ascent.
+
+## Default schedule
+
 [The Model](Architecture.md#overview) runs four networks. Cognition supplies
 the committed conceptual field. Attention selects work. Sensation forms
 the request and Action forms a stroke. They share an encoding of the
@@ -16,11 +24,10 @@ The [proposed alternation of Attention and Cognition](plans/2026-12-15-attention
 would separate automatic sensory and motor writes from deliberate focus.
 The following schedules describe the current implementation.
 
-The opt-in [single pump](plans/2026-12-16-single-pump-cognition.md) lets Attention choose `attend()`, `operator()` and `act()` from the same ascent. The common descent supplies the next encounter and this pump’s motor junctions. The schedules below remain available with `singlePump` off.
-
 ## Execution schedules
 
 ```text
+Single pump Ascent → Attention and direct operation → descent → commit
 Default     Attention → one selected operation → commit
 Three-way   Attention → [Cognition | Sensation | Action] → commit
 Four-way    [Attention issues next | Cognition | Sensation | Action] → commit
