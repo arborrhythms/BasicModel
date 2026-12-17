@@ -377,6 +377,7 @@ class OccurrenceCredit:
         self.owner, self.bank = owner, bank
         self.choose_extent = choose_extent
         self.terms = []
+        self._local_what_cache = None
         # Keep the open sensory reading independent of the request that will
         # select a region. Channels are the basic percepts' reads, for alone.
         with torch.no_grad():
@@ -388,6 +389,7 @@ class OccurrenceCredit:
         from copy import copy
         other = copy(self)
         other.terms = []
+        other._local_what_cache = None
         return other
 
     def forecast(self, request, field=None, previous=None, *, attended=None, activity=None,
@@ -411,10 +413,22 @@ class OccurrenceCredit:
             # local 1-hop concept loss trains LookNetwork.ask directly.
             field_d = field.detach()
             prev_d = None if previous is None else previous.detach()
-            with torch.no_grad():
-                full, = imagine(self.owner, (field_d,), previous=(prev_d,))
-                actual = visualize(self.owner, full, self.bank.rows, signed=True)
-                what = actual.clamp(0., 1.).amax(-1).T
+            compiling = torch.compiler.is_compiling()
+            cache_key = None if compiling else (
+                field_d.data_ptr(), field_d._version, tuple(field_d.shape),
+                None if prev_d is None else (prev_d.data_ptr(), prev_d._version, tuple(prev_d.shape)),
+                id(self.bank.rows),
+            )
+            cached = None if compiling else getattr(self, '_local_what_cache', None)
+            if cached is not None and cached[0] == cache_key:
+                what = cached[1]
+            else:
+                with torch.no_grad():
+                    full, = imagine(self.owner, (field_d,), previous=(prev_d,))
+                    actual = visualize(self.owner, full, self.bank.rows, signed=True)
+                    what = actual.clamp(0., 1.).amax(-1).T
+                if not compiling:
+                    self._local_what_cache = (cache_key, what)
         else:
             # Undo the chart and its unit delay at the actual field. A
             # request is a gain: reducing charted activity before subtracting

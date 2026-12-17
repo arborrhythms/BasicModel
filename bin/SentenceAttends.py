@@ -685,6 +685,20 @@ def _projection_demand(scheduled, names):
     return bool(read), bool(paint), set(operators)
 
 
+def _execution_demand(scheduled, names, pending):
+    """Single-packet dispatch mask for eager ``projectOnDemand`` compose loops."""
+    look, rule, push, tree, reverse, stroke = (scheduled[i] for i in (3, 4, 5, 6, 8, 10))
+    if stroke is None:
+        stroke = tree == names.index('act') if 'act' in names else torch.zeros_like(look)
+    flags = torch.stack((
+        pending.any(), look.any(), push.any(), (rule >= 0).any(),
+        (tree >= 0).any(), (reverse >= 0).any(), stroke.any(),
+    )).to(tree.dtype)
+    p_flag, r_flag, push_flag, rule_flag, tree_flag, rev_flag, paint_flag, *ops = torch.cat((flags, tree)).tolist()
+    return (bool(p_flag), bool(r_flag), bool(push_flag), bool(rule_flag),
+            bool(tree_flag), bool(rev_flag), bool(paint_flag), set(ops))
+
+
 class LoopOperators(NamedTuple):
     """A path's compose loop as its cost reads it (:meth:`Attends.operators`)."""
     rounds: torch.Tensor
@@ -1597,15 +1611,17 @@ class Attends:
                     return tuple(values[i] for i in slots)
                 return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
 
-            def condition(*tensors):
-                unpacked = unpack(tensors)
+            def _pending_mask(unpacked):
                 rounds = unpacked[0]
                 sc = unpacked[-1]
                 stream_pending = (self.present & ~sc[2] & ~sc[3]) if sc is not None else torch.zeros_like(self.present)
                 # A round is run while a row remains open (including no-op turns
                 # under learned legality) or takes a look, rule, push, or tree op.
                 return ((self.present & ~rounds[0].closed) | stream_pending
-                        | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0) | (rounds[8] >= 0)).any()
+                        | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0) | (rounds[8] >= 0))
+
+            def condition(*tensors):
+                return _pending_mask(unpack(tensors)).any()
 
             def body(*tensors):
                 step = unpack(tensors)
@@ -2128,6 +2144,19 @@ class Attends:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             if capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
+            elif not sync and not capturing and getattr(self.model, 'project_on_demand', False):
+                tree_names = self.model.languageSpace.TREE_OPERATORS
+                for _ in range(budget):
+                    step = unpack(result)
+                    pending = _pending_mask(step)
+                    (has_pending, has_look, has_push, has_rule,
+                     has_tree, has_reverse, has_stroke, fields) = _execution_demand(step[0], tree_names, pending)
+                    if not has_pending:
+                        break
+                    result = pack(_body_step(
+                        step, has_look=has_look, has_push=has_push, has_rule=has_rule,
+                        has_tree=has_tree, has_reverse=has_reverse,
+                        has_stroke=bool(s.has_act and has_stroke), fields=fields))
             else:
                 # The static fallback also serves eager accelerators. Hold
                 # all carries still after the last row finishes.
