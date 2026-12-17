@@ -337,7 +337,7 @@ class IndependentComponents(nn.Module):
         self._basis_revision = None
         self._observation_revision = None
         self._retained_witnesses = frozenset()
-        self._inventory_rebuilds = self._witness_rebuilds = 0
+        self._inventory_rebuilds = 0
         self.admission_drops = 0
         from ReferenceClose import ReferenceClose
         self.reference_close = ReferenceClose(self)
@@ -384,7 +384,6 @@ class IndependentComponents(nn.Module):
         if revision != self._observation_revision:
             self._retained_witnesses = frozenset(map(int, retained))
             self._observation_revision = revision
-            self._witness_rebuilds += 1
         self._innovations = {identity: value for identity, value in self._innovations.items()
                              if identity in self._retained_witnesses}
 
@@ -518,9 +517,6 @@ class IndependentComponents(nn.Module):
         """Validate native identity content after every checkpoint restore."""
         from IdentityRows import validate_retained
         validate_retained(self.owner)
-        store = self.owner._closed_clause_store()
-        if store is not None:
-            store._participant_cache = None
 
     def get_extra_state(self):
         return _pack_state(dict(version=1, innovations=self._innovations, admission_drops=self.admission_drops))

@@ -458,8 +458,7 @@ def _motor_viterbi_fixture(monkeypatch, *, stages=None):
         torch.tensor([0]), torch.ones(1, 1, 2, 2), torch.zeros(1, 2, 2),
         torch.zeros(1, 2, 2), None, motor_activity=activity,
     )
-    # Deliberately set only _answer_construction (not _last_viterbi_construction)
-    # so fallback capture before _clause_returns pops it is exercised too.
+    # Verify _answer_construction is captured before _clause_returns pops it.
     path._answer_construction = Output.AnswerConstruction(
         actual=None, derivation=None, answer_field=field, byte_amounts=torch.zeros(1, 2, 256),
     )

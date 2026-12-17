@@ -2373,8 +2373,6 @@ class Grammar:
 
     def _bump_rule_table_version(self):
         self._rule_table_version_counter = self.rule_table_version + 1
-        # Drop the packed cache so the next read rebuilds.
-        self._rule_table_packed_cache = None
         # Task 6a: the relative-rule set is derived from ``self.rules``
         # + ``start_patterns``; both can change on a rule-table bump
         # (configure / space_role-reassign / legacy load), so invalidate.
@@ -5619,7 +5617,7 @@ class LanguageLayer(Layer):
         self.operation_layer = None
         self._operation_specs = {}
         self._unary_rule_ids, self._binary_rule_ids = {}, {}
-        self._last_input = self._last_output = None
+        self._last_output = None
         self._last_space_role_routings = {}
         self._last_rules = {}
 
@@ -5689,7 +5687,6 @@ class LanguageLayer(Layer):
                     ids, owners = ((self.binary_rule_ids, self.binary_roles) if kind in (1, 3)
                                    else (self.unary_rule_ids, self.unary_roles))
                     rules[owners[op]][b].append(ids[op])
-        self._last_input = data
         self._last_root_state = derivation['value'][:, :1]
         self._last_output = self._last_root_state.expand(-1, data.shape[1], -1).contiguous()
         # These are this trial's transient reconstruction/feedback carriers.
@@ -8643,9 +8640,7 @@ class SyntacticLayer(Layer):
         # registry so the chart can dispatch into them.
         for rule_name, layer in self._by_name.items():
             word_space.register_host_layer(self.space_role, rule_name, layer)
-        self._cursor_compose = 0
         self._cursor_generate = 0
-        self._cursor_compose_gen = -1
         self._cursor_generate_gen = -1
         # Stash the symbolSpace and host_space as non-Module attributes
         # to avoid the circular nn.Module ownership trap (symbolSpace
@@ -12507,19 +12502,7 @@ class LanguageSpace(nn.Module):
             for kind in (SymbolReference, NameReference))
         keys = [self._generate_rule_key(entry[2], arity)
                 for arity in (2, 1) for entry in catalog[arity]] + [0]
-        self._host_generate_rule_keys = tuple(self._generate_rule_key(entry[2], arity, surface=False)
-            for arity in (2, 1) for entry in catalog[arity]) + (0,)
-        self._generate_rule_canonicals = tuple(entry[2].canonical
-            for arity in (2, 1) for entry in catalog[arity]) + ('STOP',)
         cw = width
-        # Legacy action keys exist only to migrate the output-owned chooser.
-        # A non-output LanguageSpace may legitimately be assembled from a
-        # local chooser harness whose rule ids have no configured grammar
-        # rows; it neither owns nor consumes that checkpoint metadata.
-        legacy_keys = ([self._legacy_generate_rule_key(TheGrammar.rules_upward[rid], arity)
-                        for arity, ids in ((2, binary_ids), (1, unary_ids))
-                        for rid in ids] + [0]) if cw else ()
-        self._legacy_generate_rule_keys = tuple(legacy_keys)
         # The walk's choices are rows of the one chooser (the operation
         # layer's), made with the menu (:meth:`_configure_rule_availability`).
         self._generate_choices = len(keys) if cw else 0
