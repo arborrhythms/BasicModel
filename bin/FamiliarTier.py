@@ -549,6 +549,12 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
             # on device scalars. The native strip schedule uses shape only.
             from SentenceField import observe_field
             observation = observe_field(model, sid, acts)
+            # Joined observation tensors can be new views. Carry the
+            # packed extent annotation across the region boundary.
+            _md(observation.evidence, 2)
+            _md(observation.where, 1)
+            _md(observation.when, 1)
+            _md(observation.wires, 1)
             opened = open_fn(model, sid, acts, prepared, observation)
         else:
             opened = open_fn(model, sid, acts, prepared)
