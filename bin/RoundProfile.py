@@ -97,3 +97,77 @@ def measure(invoke, *, synchronize=None):
     return result, dict(look_strokes=int(overlap), failed_commands=int(failed), seconds=total, synchronized=synchronize is not None, traversals=dict(traversals),
                         networks={name: dict(seconds=seconds[name], calls=calls[name],
                                              share=seconds[name] / total) for name in stages.values()})
+
+
+def measure_work(invoke, synchronize):
+    """Record issued masks without inspecting their values until the brick ends.
+
+    The MPS fallback is a fixed-width walk. Each turn offers one slot per
+    lane to look, enqueue and rule even when most commands are idle.
+    """
+    import GradientProjection
+    from SentenceAttends import Attends
+
+    body = next(c for c in Attends._run_compose_loop_body.__code__.co_consts
+                if isinstance(c, CodeType) and c.co_name == '_body_step')
+    masks = []
+    splits = []
+    monitor = sys.monitoring
+    tool = monitor.PROFILER_ID
+
+    def enter(code, offset):
+        if code is body:
+            frame = sys._getframe(1).f_locals
+            scheduled = frame['loop_state'][0]
+            masks.append((scheduled[3], scheduled[4], scheduled[5], scheduled[6],
+                          scheduled[7], scheduled[8], scheduled[10]))
+        else:
+            synchronize()
+            splits.append([perf_counter()])
+
+    def leave(code, offset, result):
+        synchronize()
+        splits[-1].append(perf_counter())
+
+    backward = GradientProjection.backward.__code__
+    events = monitor.events
+    monitor.use_tool_id(tool, 'brick work')
+    try:
+        monitor.register_callback(tool, events.PY_START, enter)
+        monitor.register_callback(tool, events.PY_RETURN, leave)
+        monitor.set_local_events(tool, body, events.PY_START)
+        monitor.set_local_events(tool, backward, events.PY_START | events.PY_RETURN)
+        start = perf_counter()
+        result = invoke()
+        synchronize()
+        stop = perf_counter()
+    finally:
+        for code in (body, backward):
+            monitor.set_local_events(tool, code, 0)
+        for event in (events.PY_START, events.PY_RETURN):
+            monitor.register_callback(tool, event, None)
+        monitor.free_tool_id(tool)
+    return result, (masks, splits, start, stop)
+
+
+def work_report(measured):
+    """Summarize the measured stage outside timing and the device census."""
+    import torch
+    masks, splits, start, stop = measured
+    if not masks or not splits:
+        raise RuntimeError('work mode requires an eager or region-compiled training walk')
+    look, rule, push, tree, failed, reverse, stroke = zip(*masks)
+    active = torch.stack((torch.stack(look), torch.stack(rule) >= 0,
+                          torch.stack(push), torch.stack(tree) >= 0,
+                          torch.stack(reverse) >= 0, torch.stack([
+                              torch.zeros_like(l) if a is None else a.bool()
+                              for l, a in zip(look, stroke, strict=True)])), -1)
+    return dict(turns=len(masks), lane_slots=active.shape[0] * active.shape[1],
+                lane_turns_with_command=int(active.any(-1).sum()),
+                turns_with_command=int(active.any(-1).any(-1).sum()),
+                failed=int(torch.stack(failed).sum()),
+                issued=dict(zip(('look', 'rule', 'push', 'tree', 'reverse', 'stroke'),
+                                active.sum((0, 1)).tolist(), strict=True)),
+                forward_s=splits[0][0] - start + sum(a - b for (_, b), (a, _) in zip(splits, splits[1:])),
+                backward_s=sum(b - a for a, b in splits),
+                tail_s=stop - splits[-1][1])
