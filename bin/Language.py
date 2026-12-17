@@ -8450,7 +8450,7 @@ class OperationSelectionLayer(nn.Module):
 
 
     def _marker_batch(self, operations, x, data, context):
-        from SigmaPi4 import SigmaPi4Stack, SequentialHouseholder, batched_marker_stacks
+        from SigmaPi4 import SigmaPi4Stack, batched_marker_stacks
         from MeaningKernels import exact_initial
         columns, layers = [], []
         for i, local in enumerate(operations):
@@ -8468,11 +8468,8 @@ class OperationSelectionLayer(nn.Module):
             shapes = []
             for stage in stack.stages:
                 sigma = stage.sigma
-                if sigma.nonneg or not isinstance(sigma.svd.q_in, SequentialHouseholder) or not isinstance(
-                        sigma.svd.q_out, SequentialHouseholder):
-                    return None
                 shapes.append((stage.nInput, stage.nHidden, stage.nOutput, sigma.bias is None,
-                               sigma.nonlinear, stage.reduce_output, sigma.svd.q_in.k, sigma.svd.q_out.k))
+                               sigma.nonlinear, stage.reduce_output))
             return tuple(shapes)
         shape = signature(stacks[0])
         if shape is None or any(signature(stack) != shape for stack in stacks[1:]):

@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from RoundTensors import index_range, row_table
 import torch
 
+from SigmaPiOperator import DelayedColumns
 from HostReads import free
 
 
@@ -568,8 +569,8 @@ def past(owner, like, *, present_only=False):
         # These columns contributed zero on the way up. Exclude their
         # weights from the inverse normalization as well.
         capacity = owner.basic_percepts.capacity
-        return (like.new_zeros(()).expand(capacity, *like.shape[1:]),
-                capacity + index_range(capacity, device=like.device))
+        return DelayedColumns(like.new_zeros(()).expand(capacity, *like.shape[1:]),
+                              capacity + index_range(capacity, device=like.device))
     state = owner._delay_state('percept') if getattr(owner, 'percept_delay', False) else None
     if state is None:
         return None
@@ -580,7 +581,7 @@ def past(owner, like, *, present_only=False):
     capacity = previous.shape[0]
     values = previous[:, :B].reshape(capacity, B, *([1] * (like.ndim - 2))).expand(capacity, *like.shape[1:])
     inputs = capacity + index_range(capacity, device=values.device)
-    return values.to(like), inputs
+    return DelayedColumns(values.to(like), inputs)
 
 
 def rows_read(basic, bank):

@@ -4,7 +4,8 @@ Forward arguments to bench_sentence_speed.py, or pass --tree-pump to run
 bench_tree_pump.py with its own arguments. Use --cpu-shortcuts
 only for the separate CPU schedule diagnostic. For MPS Inductor,
 --aten-census observes runtime operators without changing Dynamo guards.
-It requires the Xcode command line tools and a release build of PyTorch.
+Add --solve-audit to guard every full training batch including admission.
+It requires Python 3.12 or newer, the Xcode command line tools and a release build of PyTorch.
 The default follows accelerator rules on CPU. No parameters or optimizer
 choices are changed by this probe.
 """
@@ -62,6 +63,75 @@ def runtime_reads(census, observer):
                 census.reads[label, 'ATen', name] = count
 
 
+@contextmanager
+def solver_audit(observer):
+    """Count native factorization and iterative code, even via imported aliases."""
+    import ctypes
+    import inspect
+    import torch
+    import Layers
+    import SigmaPi4
+    from Models import BasicModel
+    observer.solver_count.restype = ctypes.c_long
+    observer.begin_solver_audit()
+    try:
+        unit = torch.eye(2, device='cpu')
+        torch.linalg.solve(unit, unit)
+        torch.linalg.svdvals(unit)
+    finally:
+        observer.end_solver_audit()
+    if not all(observer.solver_count(i) for i in range(2)):
+        raise RuntimeError('ATen failed to detect the control solve and SVD')
+
+    mon = sys.monitoring
+    tool = next(i for i in range(5, -1, -1) if mon.get_tool(i) is None)
+    mon.use_tool_id(tool, 'BasicModel solver audit')
+    seen = []
+    batches = []
+    codes = set()
+    def record(code, offset):
+        seen.append(code.co_qualname)
+
+    original = BasicModel._run_sentence_batch
+    def audited(model, *args, **kwargs):
+        seen.clear()
+        observer.begin_solver_audit()
+        try:
+            result = original(model, *args, **kwargs)
+        finally:
+            observer.end_solver_audit()
+        counts = (observer.solver_count(0), len(seen), observer.solver_count(1))
+        print('Full batch direct / iterative / SVD', *counts, flush=True)
+        if any(counts):
+            raise AssertionError((counts, set(seen)))
+        batches.append(counts)
+        return result
+
+    try:
+        mon.register_callback(tool, mon.events.PY_START, record)
+        watched = ('cgls_solve_free', 'linear_cgls_solve_free', '_cgls_linear_no_grad',
+                   '_cg_spd_linear_no_grad', 'householder_masked_pcg', 'unit_solve',
+                   'unit_triangular_inverse', '_solve_ldu', '_solve_reverse')
+        for mod in (Layers, SigmaPi4):
+            for obj in [mod] + [cls for cls in vars(mod).values()
+                                if inspect.isclass(cls) and cls.__module__ == mod.__name__]:
+                for name in watched:
+                    func = vars(obj).get(name)
+                    if inspect.isfunction(func):
+                        codes.add(inspect.unwrap(func).__code__)
+        for code in codes:
+            mon.set_local_events(tool, code, mon.events.PY_START)
+        with patch.object(BasicModel, '_run_sentence_batch', audited):
+            yield
+        if len(batches) < 2:
+            raise AssertionError('expected at least warmup and steady training batches')
+    finally:
+        for code in codes:
+            mon.set_local_events(tool, code, 0)
+        mon.register_callback(tool, mon.events.PY_START, None)
+        mon.free_tool_id(tool)
+
+
 def main():
     tree = '--tree-pump' in sys.argv
     if tree:
@@ -70,6 +140,11 @@ def main():
     aten = '--aten-census' in sys.argv
     if aten:
         sys.argv.remove('--aten-census')
+    audit = '--solve-audit' in sys.argv
+    if audit:
+        sys.argv.remove('--solve-audit')
+        if not aten:
+            raise ValueError('--solve-audit requires --aten-census')
     cpu = '--cpu-shortcuts' in sys.argv
     if cpu:
         sys.argv.remove('--cpu-shortcuts')
@@ -120,7 +195,7 @@ def main():
         for key, value in defaults:
             if not any(arg == key or arg.startswith(key + '=') for arg in args):
                 args.extend((key, value))
-        with patch.object(sys, 'argv', args):
+        with patch.object(sys, 'argv', args), (solver_audit(observer) if audit else nullcontext()):
             benchmark = bench_tree_pump if tree else bench_sentence_speed
             benchmark.main()
     if not counts:

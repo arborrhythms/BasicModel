@@ -178,7 +178,7 @@ def sigma_pi_stack(inputs, outputs, hidden, *, live=False, device=None):
                           mode='householder', n_reflections=4, reduce_output=True)
     if live:
         with torch.no_grad():
-            stack.stages[-1].sigma.svd.raw_sigma.fill_(1.)
+            nn.init.eye_(stack.stages[-1].sigma.weight)
     return stack if device is None else stack.to(device)
 
 

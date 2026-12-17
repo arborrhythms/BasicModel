@@ -166,7 +166,7 @@ def test_marker_stack_batch_matches_independent_parameters_and_gradients(backend
     markers = [_MarkerKernel((4, 12), i, 8, 2) for i in range(3)]
     with torch.no_grad():
         for marker in markers:
-            marker.stack.stages[-1].sigma.svd.raw_sigma.uniform_(.01, .2)
+            marker.stack.stages[-1].sigma.weight.uniform_(.01, .2)
     ops = [_UnaryGrammarOpAdapter(m) for m in markers]
     layer = OperationSelectionLayer(d_model=12, ops=[], unary_ops=ops)
     x = torch.rand(2, 3, 3, 12, requires_grad=True)

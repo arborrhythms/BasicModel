@@ -79,7 +79,7 @@ def _eval_dense_arm(task: str, arm: str, trial: int, steps: int) -> dict[str, fl
             pred = stack(x_lanes) * (gain if gain is not None else 1.0)
             end_loss = float((pred - y_target).square().mean())
             acc = float(((pred > 0) == (y_target > 0)).float().mean())
-            max_sigma = max(float(s.sigma.svd.singular_values().abs().max()) for s in stack.stages)
+            max_sigma = max(float(s.sigma.operator().sigma.abs().max()) for s in stack.stages)
             energy_ratio = float("nan")
     else:
         if arm == "naive_inv":

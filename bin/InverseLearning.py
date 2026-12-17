@@ -65,6 +65,7 @@ class InverseSigmaPiConfig:
     orthogonal_remainder: bool = True
     use_readout_gain: bool = True
     readout_gain_lr: float = 0.05
+    frame_rate: float = .01
     fan_in_normalize: bool = True
 
 
@@ -320,42 +321,24 @@ def givens_local_step(
     return delta_theta, g.reshape(orig_shape)
 
 
-def _orthogonal_local_step(
-    module, x: torch.Tensor, signal_out: torch.Tensor, *, reverse: bool = False
-) -> tuple[nn.Parameter | None, torch.Tensor, torch.Tensor]:
-    if hasattr(module, "vs"):
-        d_param, d_x = householder_local_step(module, x, signal_out, reverse=reverse)
-        return module.vs, d_param, d_x
-    if hasattr(module, "theta"):
-        d_param, d_x = givens_local_step(module, x, signal_out, reverse=reverse)
-        return module.theta, d_param, d_x
-    raise TypeError(f"Unsupported orthogonal factor {type(module).__name__}")
+def _paired_change(w, x, error):
+    """Per-edge local correlation in the active polarity, [destination, source]."""
+    x = x.reshape(-1, 2, w.shape[1])
+    e = error.reshape(-1, 2, w.shape[0])
+    same = e.flatten(0, 1).T @ x.flatten(0, 1)
+    cross = e.flatten(0, 1).T @ x.flip(1).flatten(0, 1)
+    return torch.where(w >= 0, same, -cross) / max(len(x), 1)
 
 
-def _svd_inverse_and_remainder(
-    svd, x_flat: torch.Tensor, z_target: torch.Tensor, z_actual: torch.Tensor, *, damp: float
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return ``(E_self, r_self, x_target_exp)`` via damped SVD transpose (no matrix solve)."""
-    h_actual = svd.q_out.forward(z_actual)
-    h_target = svd.q_out.forward(z_target)
-    sigma = svd.singular_values()
-    d = max(float(damp), float(svd.damp), 1e-6)
-    s_inv = sigma / (sigma * sigma + d * d)
-    if svd.n_in <= svd.n_out:
-        s_self = h_actual[..., :svd.rank] * s_inv
-        s_tgt = h_target[..., :svd.rank] * s_inv
-    else:
-        s_self = torch.nn.functional.pad(h_actual * s_inv, (0, svd.n_in - svd.rank))
-        s_tgt = torch.nn.functional.pad(h_target * s_inv, (0, svd.n_in - svd.rank))
-    E_self = svd.q_in.reverse(s_self)
-    r_self = x_flat - E_self
-    x_target_exp = svd.q_in.reverse(s_tgt)
-    return E_self, r_self, x_target_exp
+def _frame_change(op, inputs, outputs, rate):
+    """Sanger proposal in the same version and chart as the local correction."""
+    x = inputs.movedim(-1, 0).flatten(1)
+    y = outputs.movedim(-1, 0).flatten(1)
+    return op.oja(x, y, rate, defer_refresh=True) - op.weight
 
 
-# ---------------------------------------------------------------------------
-# Dense SigmaPi4Stack trainer
-# ---------------------------------------------------------------------------
+_MAX_READOUT_GAIN = 20.
+
 
 class InverseSigmaPiStackTrainer:
     """Zero-autograd inverse-remainder trainer for ``SigmaPi4Stack`` (and ``SigmaPi4Layer``)."""
@@ -374,17 +357,11 @@ class InverseSigmaPiStackTrainer:
             return
         s_max = float(self.cfg.svd_s_max)
         for stage in self.stages:
-            svd = getattr(stage.sigma, "svd", None)
-            if svd is None:
-                continue
-            svd.s_max = s_max
-            if svd.zero:
-                svd.raw_sigma.clamp_(-s_max, s_max)
-            else:
-                cap = s_max - svd.s_min
-                if cap > 1e-6:
-                    max_raw = math.log(math.expm1(cap)) if cap < 20.0 else cap
-                    svd.raw_sigma.clamp_max_(max_raw)
+            sigma = stage.sigma
+            w = sigma.weight
+            # An inverse request and this constraint share one factorization.
+            peak = sigma.operator().sigma.amax()
+            w.mul_((s_max / peak.clamp_min(1e-12)).clamp_max(1.))
 
     def _precision_scale(self, key: str, tensor: torch.Tensor) -> torch.Tensor:
         if not self.cfg.precision_normalize:
@@ -393,7 +370,9 @@ class InverseSigmaPiStackTrainer:
         prev = self._rms_state.get(key, rms)
         ema = 0.9 * prev + 0.1 * rms
         self._rms_state[key] = ema
-        return tensor / ema.clamp_min(1e-3)
+        # Cap error amplification at the same gain as the scalar readout.
+        # Otherwise precision normalization keeps taking full steps near zero.
+        return tensor / ema.clamp_min(1. / _MAX_READOUT_GAIN)
 
     @torch.no_grad()
     def forward(self, x_lanes: torch.Tensor) -> torch.Tensor:
@@ -441,11 +420,7 @@ class InverseSigmaPiStackTrainer:
         for stage in self.stages:
             pi_out = stage.pi(cur)
             flat, lead = stage.sigma._flatten_lanes(pi_out)
-            if stage.sigma.nonneg:
-                L_f, d_f, U_f = stage.sigma._nonneg_factors()
-                z_lin = stage.sigma._nonneg_forward_linear(flat, L_f, d_f, U_f)
-            else:
-                z_lin = stage.sigma.svd.forward(flat)
+            z_lin = stage.sigma.operator().forward(pi_out.movedim(-1, 0)).movedim(0, -2).flatten(-2)
             z_tot = z_lin + stage.sigma.bias if stage.sigma.bias is not None else z_lin
             y_act = torch.tanh(z_tot) if stage.sigma.nonlinear else z_tot
             sig_out = stage.sigma._unflatten_lanes(y_act, lead, stage.sigma.nOutput)
@@ -477,24 +452,15 @@ class InverseSigmaPiStackTrainer:
             err_top = y_target - y_pred
             denom = float((y_raw * y_raw).sum()) + 1e-6
             dg = float((y_raw * err_top).sum()) / denom
-            self.readout_gain = max(0.05, min(20.0, self.readout_gain + cfg.readout_gain_lr * dg))
+            self.readout_gain = max(0.05, min(_MAX_READOUT_GAIN, self.readout_gain + cfg.readout_gain_lr * dg))
             target_internal = y_target / max(self.readout_gain, 1e-4)
         else:
             target_internal = y_target
 
-        # 2. Optional fast bidirectional activity settling across intermediate stage boundaries.
-        h_bound: list[torch.Tensor] = [x_lanes] + [r["out"].clone() for r in records]
-        h_bound[-1] = h_bound[-1] + cfg.settle_rate * (target_internal - h_bound[-1])
-        if cfg.settle_steps > 0 and L > 1:
-            for _ in range(int(cfg.settle_steps)):
-                # Top-down inverse proposals meet bottom-up forward proposals at each boundary.
-                for k in range(L - 1, 0, -1):
-                    stage_k = self.stages[k]
-                    rev_k = stage_k.reverse(h_bound[k + 1]).clamp(1e-4, 1.0)
-                    fwd_k = self.stages[k - 1](h_bound[k - 1])
-                    mid = 0.5 * (fwd_k + rev_k)
-                    h_bound[k] = ((1.0 - cfg.settle_rate) * h_bound[k] + cfg.settle_rate * mid).clamp(1e-4, 1.0)
-                h_bound[-1] = records[-1]["out"] + cfg.settle_rate * (target_internal - records[-1]["out"])
+        # Settle corrections, not absolute reconstructions. Inverting an
+        # absolute log product loses both poles when the chart saturates.
+        h_bound = [x_lanes] + [r["out"] for r in records]
+        h_bound[-1] = target_internal
 
         # 3. Simultaneous top-down inverse-remainder updates (buffered across all stages).
         buffered_updates: list[tuple[nn.Parameter, torch.Tensor]] = []
@@ -533,110 +499,61 @@ class InverseSigmaPiStackTrainer:
             if stage.sigma.nonlinear:
                 delta_z = delta_z * (1.0 - rec["y_act"] * rec["y_act"]).clamp_min(0.05)
 
-            delta_z = self._precision_scale(f"sigma_{k}", delta_z)
+            delta_z = self._precision_scale(f"sigma_{k}", delta_z) / math.sqrt(gain)
             # Clip local z step before inverting to prevent explosion on unbounded naive runs.
             delta_z = delta_z.clamp(-2.0, 2.0)
-            z_star = rec["z_lin"] + delta_z
 
-            svd = stage.sigma.svd
-            if svd is not None:
-                fan_scale = (1.0 / math.sqrt(max(1, svd.n_in))) if cfg.fan_in_normalize else 1.0
-                lr_sig = lr_stage * fan_scale
-                sigma = svd.singular_values()
-                if diagnostics:
-                    max_sigma = max(max_sigma, float(sigma.abs().max()))
+            sigma, pi = stage.sigma, stage.pi
+            op = sigma.operator()
+            lr_sig = lr_stage / math.sqrt(sigma.nInput) if cfg.fan_in_normalize else lr_stage
+            error = sigma._unflatten_lanes(delta_z, lead, sigma.nOutput)
+            signal = _paired_change(op.weight, rec["pi_out"], error)
+            linear = sigma._unflatten_lanes(rec["z_lin"], lead, sigma.nOutput)
+            frame = _frame_change(op, rec["pi_out"], linear, cfg.frame_rate * lr_sig)
+            if sigma.nonneg:
+                signal *= torch.where(sigma.weight >= 0, 1., -1.)
+            buffered_updates.append((sigma.weight, frame + lr_sig * signal - cfg.weight_decay * sigma.weight))
+            if sigma.bias is not None:
+                buffered_updates.append((sigma.bias, lr_sig * delta_z.reshape(-1, sigma._out2).mean(0)))
 
-                u = svd.q_in.forward(rec["flat"])
-                if svd.n_in <= svd.n_out:
-                    v_core = u * sigma
-                    v_pad = torch.nn.functional.pad(v_core, (0, svd.n_out - svd.n_in)) if svd.n_out > svd.n_in else v_core
-                else:
-                    v_core = u[..., :svd.rank] * sigma
-                    v_pad = v_core
-
-                # Local q_out step
-                e_v = svd.q_out.forward(delta_z)
-                q_out_p, d_q_out, _ = _orthogonal_local_step(svd.q_out, v_pad, delta_z, reverse=True)
-                buffered_updates.append((q_out_p, lr_sig * d_q_out / B_count - cfg.weight_decay * q_out_p))
-
-                # Local raw_sigma step with optional orthogonal-remainder alignment + Oja decay
-                ds_base = (u[..., :svd.rank] * e_v[..., :svd.rank]).mean(dim=0)
-                if svd.zero:
-                    d_raw_sigma = ds_base
-                else:
-                    grad_softplus = torch.sigmoid(svd.raw_sigma).clamp_min(1e-2)
-                    d_raw_sigma = ds_base * grad_softplus
-                d_raw_sigma = d_raw_sigma - cfg.weight_decay * svd.raw_sigma
-                buffered_updates.append((svd.raw_sigma, lr_sig * d_raw_sigma))
-
-                # Inverse expectation + orthogonal remainder diagnostics and q_in local step
-                E_self, r_self, x_tgt_exp = _svd_inverse_and_remainder(
-                    svd, rec["flat"], z_star, rec["z_lin"], damp=cfg.ridge_damp
-                )
-                if diagnostics:
-                    x_n2 = float((rec["flat"] * rec["flat"]).sum()) + 1e-12
-                    E_n2 = float((E_self * E_self).sum())
-                    r_n2 = float((r_self * r_self).sum())
-                    energy_ratios.append((E_n2 + r_n2) / x_n2)
-                    remainder_norms.append(math.sqrt(r_n2 / B_count))
-                    denom_cos = math.sqrt(max(1e-12, E_n2 * r_n2))
-                    orth_cosines.append(float((E_self * r_self).sum()) / denom_cos)
-
-                if cfg.orthogonal_remainder:
-                    # Inverse-remainder signal combines top-down correction (delta_x = x_tgt_exp - E_self)
-                    # with damped orthogonal unexplained remainder.
-                    delta_x = x_tgt_exp - E_self
-                    e_u = svd.q_in.forward(delta_x)
-                    sig_eff = sigma
-                    u_sig = torch.nn.functional.pad(
-                        e_v[..., :svd.rank] * sig_eff, (0, svd.n_in - svd.rank)
-                    ) if svd.n_in > svd.rank else (e_v[..., :svd.rank] * sig_eff)
-                    q_in_sig = 0.5 * (u_sig + e_u)
-                else:
-                    q_in_sig = torch.nn.functional.pad(
-                        e_v[..., :svd.rank] * sigma, (0, svd.n_in - svd.rank)
-                    ) if svd.n_in > svd.rank else (e_v[..., :svd.rank] * sigma)
-                    delta_x = svd.q_in.reverse(q_in_sig)
-
-                q_in_p, d_q_in, _ = _orthogonal_local_step(svd.q_in, rec["flat"], q_in_sig, reverse=False)
-                buffered_updates.append((q_in_p, lr_sig * d_q_in / B_count - cfg.weight_decay * q_in_p))
-
-                if stage.sigma.bias is not None:
-                    buffered_updates.append((stage.sigma.bias, lr_sig * delta_z.mean(dim=0)))
-
-                x_pi_flat_target = rec["flat"] + (cfg.settle_rate if cfg.settle_steps > 0 else 1.0) * delta_x
-                _, lead = stage.sigma._flatten_lanes(rec["pi_out"])
-                y_pi_target = stage.sigma._unflatten_lanes(x_pi_flat_target, lead, stage.pi.nOutput).clamp(1e-4, 1.0)
-            else:
-                y_pi_target = stage.sigma.reverse(tgt_flat.reshape_as(rec["sig_out"])).clamp(1e-4, 1.0)
-
-            # Pi4 local log-domain update (separate positive k=0 and negative k=1 lanes)
-            pi = stage.pi
-            pi_fan = (1.0 / max(1, pi.nInput)) if cfg.fan_in_normalize else 1.0
-            lr_pi = lr_stage * pi_fan
-            Lx = membership_log(rec["x_in"])     # [B, 2, nInput]
-            Ly = membership_log(rec["pi_out"])   # [B, 2, nOutput]
-            Ly_star = membership_log(y_pi_target)
-            dLy = self._precision_scale(f"pi_{k}", Ly_star - Ly)
-            dLy = dLy.clamp(-3.0, 3.0)
-            signs = torch.where(pi.raw < 0, -1.0, 1.0)
-            # Average over all leading dims except (-2, -1)
-            Lx_flat = Lx.reshape(B_count, pi.lanes, pi.nInput)
-            dLy_flat = dLy.reshape(B_count, pi.lanes, pi.nOutput)
-            hebb = torch.einsum("bki,bko->kio", Lx_flat, dLy_flat) / float(B_count)
-            d_raw = signs * hebb - cfg.weight_decay * pi.raw
-            buffered_updates.append((pi.raw, lr_pi * d_raw))
+            # Transport a local correction through the inverse of this exact map.
+            dx = op.reverse(error.movedim(-1, 0)).movedim(0, -1)
+            # Bound the update of near-null modes without changing the inverse.
+            dx = dx / dx.abs().amax().clamp_min(1.)
+            if diagnostics:
+                max_sigma = max(max_sigma, float(op.sigma.max()))
+                u = rec["pi_out"].movedim(-1, 0).flatten(1)
+                projected = op.inverse(op.apply(u))
+                rem = u - projected
+                energy_ratios.append(float((projected.square().sum() + rem.square().sum()) /
+                                           u.square().sum().clamp_min(1e-12)))
+                remainder_norms.append(float(rem.norm()) / math.sqrt(B_count))
+                orth_cosines.append(float((rem * projected).sum() /
+                                          (rem.norm() * projected.norm()).clamp_min(1e-12)))
+            lr_pi = lr_stage / pi.nInput if cfg.fan_in_normalize else lr_stage
+            logs = membership_log(rec["x_in"])
+            dlog = dx * rec["pi_out"]
+            product = pi.operator()
+            update = _paired_change(product.weight, logs, dlog)
+            frame = _frame_change(product, logs, membership_log(rec["pi_out"]), cfg.frame_rate * lr_pi)
+            buffered_updates.append((pi.raw, (frame + lr_pi * update).T[None] - lr_pi * cfg.weight_decay * pi.raw))
 
             if k > 0:
-                x_prev_exp = pi.reverse(y_pi_target)
-                if cfg.settle_steps > 0:
-                    target_k = ((1.0 - cfg.settle_rate) * h_bound[k] + cfg.settle_rate * x_prev_exp).clamp(1e-4, 1.0)
-                else:
-                    target_k = x_prev_exp.clamp(1e-4, 1.0)
+                correction = pi.operator().reverse(dlog.movedim(-1, 0)).movedim(0, -1)
+                correction = correction / correction.abs().amax((-2, -1), keepdim=True).clamp_min(1.)
+                target_k = h_bound[k]
+                proposal = (target_k + correction * target_k).clamp(1e-4, 1.)
+                for _ in range(cfg.settle_steps):
+                    target_k = torch.lerp(target_k, proposal, cfg.settle_rate)
+                if not cfg.settle_steps:
+                    target_k = proposal
 
         # 4. Apply all buffered updates simultaneously (prevent mid-pass target shift).
         for param, step_val in buffered_updates:
             param.add_(torch.where(torch.isfinite(step_val).all(), step_val.clamp(-0.5, 0.5), 0.))
+        for stage in self.stages:
+            raw = stage.pi.raw
+            raw.div_(raw.abs().sum(1, keepdim=True).clamp_min(1.))
         self.enforce_svd_constraints_()
         if not diagnostics:
             return {}

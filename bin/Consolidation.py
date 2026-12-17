@@ -210,8 +210,6 @@ class Consolidation:
         dirty_sigma = False
         dirty_pi = False
         check_fn = self.verified if evidence_fn is None else evidence_fn
-        touched_sigmas = set()
-        touched_pi = None
 
         for rel in pending:
             if not bool(check_fn(rel.row_handle)):
@@ -385,7 +383,6 @@ class Consolidation:
             # cannot decide which side of a contradiction survives.
             prior = targets.get((a, b), (0., 0.))
             targets[a, b] = max(plus, prior[0]), max(minus, prior[1])
-        touched = set()
         for (a, b), (plus, minus) in targets.items():
             source, target = cs._relation_rows(a, b)
             if source is None or target is None or source == target:
@@ -445,8 +442,6 @@ class Consolidation:
             if sigma.four_routes is not None:
                 sigma.four_routes[place, 0, 0] = plus
                 sigma.four_routes[place, 0, 1] = minus
-            touched.add(sigma)
-        return touched
 
     @staticmethod
     def _presentation_loss(cs, source, destination, lanes, layers):
@@ -657,12 +652,9 @@ class Consolidation:
         from Spaces import ConceptRowCapacityError
         ltm1 = getattr(alloc, "parts", None)
         check_fn = self.verified if evidence_fn is None else evidence_fn
-        touched_sigmas = set()
-        touched_pi = None
 
         if getattr(self._ltm_store, 'parts', None) is not None:
-            touched_sigmas.update(self._replay_memory(
-                cs, store, self._ltm_store, stats, optimizer, limit, evidence_fn))
+            self._replay_memory(cs, store, self._ltm_store, stats, optimizer, limit, evidence_fn)
 
         for rel in pending:
             if not bool(check_fn(rel.row_handle)):
@@ -697,7 +689,6 @@ class Consolidation:
                     if entry is None:
                         continue
                 sigma, _local, _col, place = entry
-                touched_sigmas.add(sigma)
                 if bool(sigma.place_negated[place]):
                     sigma.twin(place, optimizer)
                 if not getattr(sigma.value, "requires_grad", False):
@@ -712,10 +703,10 @@ class Consolidation:
                         loss = F.relu(trust - ratio)
                         (grad_val,) = torch.autograd.grad(loss, [sigma.value])
                         with torch.no_grad():
-                            sigma.value.data[place].sub_(self._SIGMA_LR * grad_val[place])
-                            sigma.value.data[place].clamp_(min=floor)
+                            sigma.value[place].sub_(self._SIGMA_LR * grad_val[place])
+                            sigma.value[place].clamp_(min=floor)
                             if sigma.four_routes is not None:
-                                sigma.four_routes.data[place, 0, 0] = sigma.value.data[place]
+                                sigma.four_routes[place, 0, 0] = sigma.value[place]
             elif rel.kind == "is-a":
                 table = store.symbol_table
                 member = table.symbol_of.get(int(rel.antecedent))
@@ -730,7 +721,6 @@ class Consolidation:
                         stats["rejected"] += 1
                         continue
                     stats["admitted"] += 1
-                    touched_pi = table.pi
                 if not getattr(table.pi.value, "requires_grad", False):
                     continue
                 with torch.enable_grad():
@@ -743,9 +733,8 @@ class Consolidation:
                         loss = F.relu(trust - ratio)
                         (grad_val,) = torch.autograd.grad(loss, [table.pi.value])
                         with torch.no_grad():
-                            table.pi.value.data[entry].sub_(self._PI_LR * grad_val[entry])
-                            table.pi.value.data[entry].clamp_(min=1.0)
-                        touched_pi = table.pi
+                            table.pi.value[entry].sub_(self._PI_LR * grad_val[entry])
+                            table.pi.value[entry].clamp_(min=1.0)
             else:
                 raise ValueError(f"unknown PendingRelation kind {rel.kind!r}")
 
@@ -754,22 +743,14 @@ class Consolidation:
                 removed = sigma.forget_zeroed(min_weight=self._MIN_WEIGHT)
                 if removed:
                     stats["forgotten"] += removed
-                    touched_sigmas.add(sigma)
         if pi_layer is not None and hasattr(pi_layer, "forget_zeroed"):
             removed = pi_layer.forget_zeroed(min_weight=self._MIN_WEIGHT)
             if removed:
                 stats["forgotten"] += removed
-                touched_pi = pi_layer
         if bpi is not None and hasattr(bpi, "forget_zeroed"):
             removed = bpi.forget_zeroed(min_weight=self._MIN_WEIGHT)
             if removed:
                 stats["forgotten"] += removed
                 bpi.consolidate()
-
-        for sigma in touched_sigmas:
-            if hasattr(sigma, "consolidate_svd"):
-                sigma.consolidate_svd()
-        if touched_pi is not None and hasattr(touched_pi, "consolidate_svd"):
-            touched_pi.consolidate_svd()
 
         return stats

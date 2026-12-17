@@ -10777,12 +10777,8 @@ class ConceptStore(Layer):
         rows, self._pending_rows = self._pending_rows, set()
         if rows:
             self.select(rows, optimizer)
-        for sigma in self.orders:
-            if hasattr(sigma, 'consolidate_svd'):
-                sigma.consolidate_svd()
-        table = getattr(self, 'symbol_table', None)
-        if table is not None and hasattr(getattr(table, 'pi', None), 'consolidate_svd'):
-            table.pi.consolidate_svd()
+        # The next bank publication observes the changed topology. Admission
+        # must not materialize a second matrix for every named-symbol slot.
 
     @torch.no_grad()
     def remove_edges(self, pairs):
