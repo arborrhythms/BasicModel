@@ -118,32 +118,32 @@ compare : $(VENV_STAMP)
 test : $(VENV_STAMP)
 	BASICMODEL_DEVICE=cpu PYTHONPATH=bin $(VENV_PYTHON) test/test_report.py $(TEST_ARGS)
 
-# Keep the historical certification bar even when a new student falls short.
+# A fresh student must reproduce age 1.00 after reload. Pin the recipe
+# independently of MODEL and TRAIN_ARGS used by other targets.
 .PHONY: age_gate
-AGE_GATE_ARGS ?= --single-pump
-age_gate : MODEL = data/MM_early.xml
 age_gate : $(VENV_STAMP)
-	$(PYTHON) bin/Teacher.py --gate --model "$(MODEL)" --min-age 1.00 $(AGE_GATE_ARGS)
+	PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
+		PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+		BASIC_AUTOLOAD=0 MODEL_COMPILE=none $(PYTHON) bin/Teacher.py --gate \
+		--model data/MM_early.xml --single-pump --epochs 2 --min-age 1.00
 
 # The integration. It pushes the current branch only if the last complete
 # `make test` is logged, ended, and tested this source, and every case that
 # failed has Alec's written ok in test/failures_ok.txt. `make push_check`
 # reports the same without pushing.
 .PHONY: push push_check
-push : $(VENV_STAMP)
+push : age_gate
 	PYTHONPATH=bin:test $(VENV_PYTHON) test/push_gate.py push $(PUSH_ARGS)
 	sh test/bump_superproject.sh
 
-# The submission. It pushes the current branch as it is, with no test gate,
-# and, on main, records the pushed commit as the superproject's pointer and
-# pushes the superproject (test/bump_superproject.sh). `make push` does the
-# same after its gate.
+# Submission requires the same age floor but omits the full suite receipt.
+# On main, both push and submit then update the superproject pointer.
 .PHONY: submit
-submit :
+submit : age_gate
 	git push origin HEAD
 	sh test/bump_superproject.sh
 
-push_check : $(VENV_STAMP)
+push_check : age_gate
 	PYTHONPATH=bin:test $(VENV_PYTHON) test/push_gate.py
 
 # Fast local iteration is intentionally not a bounded receipt. The complete
