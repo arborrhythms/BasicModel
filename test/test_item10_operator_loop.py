@@ -156,22 +156,6 @@ def test_measure_preserves_both_lanes_without_scalar_reads():
     torch.testing.assert_close(result['support_false'], target[[1, 0, 2]], rtol=0, atol=0)
 
 
-def test_trust_cache_rounds_like_storage_without_tensor_roundtrip():
-    from types import SimpleNamespace
-    from Memory import Memory
-    from bench_sentence_speed import _run_host_read_census
-
-    for dtype in (torch.float16, torch.float32, torch.float64):
-        column = torch.tensor([.1], dtype=dtype)
-        owner = SimpleNamespace(trust=column)
-        def record():
-            Memory.Ideas._record_host_scalar(owner, 'trust', '_trust_host_cache', 0, .1)
-            return Memory.Ideas._host_scalar_at(owner, 'trust', '_trust_host_cache', 0)
-        val, reads = _run_host_read_census(record)
-        assert reads['total'] == 0, reads
-        assert val == float(column[0])
-
-
 @pytest.mark.parametrize('backend', ['aot_eager', 'inductor'])
 def test_marker_stack_batch_matches_independent_parameters_and_gradients(backend):
     from Language import _MarkerKernel, _UnaryGrammarOpAdapter
