@@ -24,6 +24,7 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
 ### Assigned to Codex (Priority Queue: Item 1.0 Speed + Item 0.5 Curriculum)
 
 1. **Item 1.0 Speed & Compiler Optimization (target: ≥ 10 sent/s on MPS `B=8` `bf16`):**
+   - **December 17 single-pump follow-up.** [Packed ascent and batched inverse learning](doc/Testing.md#packed-ascent-and-batched-inverse-learning) raised eager dispatch from 1.75 to 2.26 sentences/s at B=8. The 52 rounds took 2.345 s and the rest of the brick took 1.189 s. Both need to shrink. See [Open issues](#open-issues) for schedule coverage.
    - **Static-shape / zero-recompile Inductor regions:** Eliminate data-dependent `shape` / guard recompiles across warmup → steady bricks (including dynamic-allocation/layout guards and `LookForecast` `CheckpointError` at `B>4` plus `cprofile` late-objective gradient leak).
      - **CPU host reads, 2026-12-14.** Cached role flags survive sentence close. Tree typing and reachability use bounded tensor propagation, and paired inversion selects its solution on device. Grammar variants use masks. CPU eager still schedules nonempty work queues by shape. See [measurements and remaining reads](doc/Testing.md#item-10-host-reads-and-native-word-identities).
      - **Brick memory, December 14.** [CPU measurements](doc/Testing.md#item-10-brick-memory-and-item-11-reading-checks) show no saved tensors surviving the first two training bricks. Rematerializing Pi products lowered B=8 peak RSS through brick 1 from 8559 to 6842 MiB in separate draws. Verify MPS Inductor again. Query evidence now batches winners. Total B=8 reads and throughput still vary with the work performed.
@@ -106,6 +107,11 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
+- **Item 1.0 device dispatch.** The eager `branchOnChoice` benchmark
+  synchronizes to check whether to continue, pick operator families and
+  decode the final turn count. Track the [two schedules](doc/Testing.md#packed-ascent-and-batched-inverse-learning)
+  separately. Keep the no-branch probe green while moving idle work
+  suppression to the device. The 10 sentences/s B=8 goal remains open.
 - **Intermittent zero upstream credit with the local cut disabled.**
   `test/test_inverse_sigma_pi.py::test_projection_collects_local_credit_without_optimizer_ownership`
   can produce an all-zero upstream weight gradient. The [tree baseline](doc/Testing.md#direct-tree-read-on-arborstudio)

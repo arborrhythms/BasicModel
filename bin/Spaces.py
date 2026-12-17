@@ -16778,6 +16778,10 @@ class ConceptualSpace(Space):
         model = getattr(self, '_model', None)
         batched = (getattr(model, 'project_on_demand', False)
                    and getattr(model, 'synchronous_rounds', False))
+        # Frozen inverse-trained Sigma weights do not accumulate an LDU
+        # parameter gradient. All streams can read this layout together.
+        if getattr(model, 'single_pump', False) and getattr(getattr(self, 'order_zero', None), '_inverse_local', False):
+            batched = True
         own = proprio is not None and bool(self.proprioceptive_rows)
         if row_filter is not None and self.open_state_attention:
             from BasicPercepts import attended_presence
@@ -17168,7 +17172,7 @@ class ConceptualSpace(Space):
         return out, names
 
     def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None, pools=None,
-                          *, source_range=None, prior=None):
+                          *, source_range=None, prior=None, source_seats=None):
         """Pool selected seats per source order, independently for each stream.
 
         Full and indexed products share the symbol columns. The bias and
@@ -17177,12 +17181,31 @@ class ConceptualSpace(Space):
         from Symbols import FieldPi
         from RoundTensors import index_range
         ids = index_range(store.nInput, field.device)
-        columns = store.full_column_lanes_at(field, addresses, delayed)
+        # With principal symbols only, selecting the last seat of each
+        # row commutes with pooling its readings. Pool the packed page
+        # before expanding it to the much larger physical inventory.
+        source = field
+        packed_time = False
+        if support is not None and prior is not None and (source_range is None or source_range[0] == 0):
+            covered = (store.__dict__['_symbol_covered']
+                       if torch.compiler.is_compiling() and '_symbol_covered' in store.__dict__
+                       else store.symbol_table.covered)
+            if not covered and field.size(0) < store.field_pi[0].nOutput:
+                from ConceptEvidence import simultaneous
+                zero = addresses < store.field_pi[0].nOutput
+                source = torch.where(zero[..., None, None], simultaneous(field, support), field)
+                packed_time = True
+        columns = store.full_column_lanes_at(source, addresses, delayed)
+        # A packed ascent has already partitioned its seats by order.
+        # If exactly one order is new, load only its coordinates. Keep
+        # the complete page above for named and delayed symbol columns.
+        chart = addresses if source_seats is None else addresses[source_seats]
         # The full descent broadcasts a single immutable address chart.
         # Keep that chart shared through FieldPi's saved coordinates.
-        shared = (addresses.size(1) > 0 and addresses.stride(1) == 0
+        shared = (chart.size(1) > 0 and chart.stride(1) == 0
                   and not self.similarity_codebook.W.requires_grad)
-        chart = addresses[:, 0] if shared else addresses
+        if shared:
+            chart = chart[:, 0]
         codes = self._field_codes(rows=chart)
         if not shared:
             codes = codes.transpose(0, 1)
@@ -17216,10 +17239,16 @@ class ConceptualSpace(Space):
                 continue
             stated_cols = columns[lo:hi]
             if prior is not None and order < len(prior):
+                if source_range is not None and hi <= source_range[0]:
+                    # The current Sigma masks these columns. Keep their
+                    # products available for later cross-order readers.
+                    results.append(stated_cols)
+                    lo = hi
+                    continue
                 # Named symbols can depend on other orders. Refresh their
                 # stated values and mix them with the saved coordinate Pi.
                 saved, dense = prior[order]
-                if support is not None and order == 0:
+                if support is not None and order == 0 and not packed_time:
                     from ConceptEvidence import simultaneous
                     stated_cols = simultaneous(stated_cols, support)
                 promoted = (layer.coordinates[:, 0] >= 0).view(-1, 1, 1, 1)
@@ -17230,7 +17259,7 @@ class ConceptualSpace(Space):
             # A candidate-only Sigma masks every other current order.
             # Keep the physical offsets and the independent bias/delay
             # suffix. Keep the physical position in the learning receipt.
-            if source_range is not None and hi <= source_range[0]:
+            if prior is None and source_range is not None and hi <= source_range[0]:
                 if pools is not None:
                     pools.append(None)
                 results.append(columns[lo:hi])
@@ -17248,7 +17277,9 @@ class ConceptualSpace(Space):
                     pooled, other = FieldPi.order_fields(codes, (lanes, sibling))
                     pending = sibling, other
                 else:
-                    pooled = FieldPi.field(codes, lanes)
+                    # Mux below needs the original lane count for the
+                    # gradient of a tied maximum at a silent reading.
+                    pooled = FieldPi.field(codes, lanes if source_seats is None else lanes[source_seats])
             if bands is not None:
                 from ConceptEvidence import mux
                 pooled = mux(pooled, lanes, bands, self.basic_percepts.width, sensory=order == 0)
@@ -17257,7 +17288,8 @@ class ConceptualSpace(Space):
                 # Pool coincident readings at each instant before OrderFieldPi so
                 # cross-modal (word + pixel) coordinates meet in one monotone Pi.
                 pooled = simultaneous(pooled.permute(3, 0, 1, 2), support).permute(1, 2, 3, 0)
-                stated_cols = simultaneous(stated_cols, support)
+                if not packed_time:
+                    stated_cols = simultaneous(stated_cols, support)
             if pools is not None:
                 pools.append(pooled.detach())
             if prior is None:
@@ -17271,7 +17303,7 @@ class ConceptualSpace(Space):
         result = torch.cat((*results, columns[lo:])), ids
         return result if prior is None else (*result, tuple(products))
 
-    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None, support=None, ascent=None):
+    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None, support=None, ascent=None, source_seats=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), each column's for less against (the store's
@@ -17319,6 +17351,13 @@ class ConceptualSpace(Space):
             field_columns = None
             if hasattr(store, 'field_pi'):
                 prior = None if ascent is None else tuple(ascent)
+                source_range = None
+                if prior is None or target_order is None or len(prior) != target_order - 1:
+                    source_seats = None
+                if prior is not None and len(per_order) == 1 and not cols.shape[0]:
+                    reader = per_order[0][0]
+                    if hasattr(reader, 'full_start') and reader._observer is None:
+                        source_range = getattr(reader, 'source_range', None)
                 if (not compiling and torch.is_grad_enabled() and field.requires_grad
                         and field.numel() > 1 << 23):
                     # A multi-sentence opening is much wider than a focused
@@ -17328,11 +17367,13 @@ class ConceptualSpace(Space):
                     from HostReads import checkpoint_context
                     projection = checkpoint(
                         self._field_pi_columns, store, field, addresses, _get_delayed(),
-                        target_order, bands, support, prior=prior, use_reentrant=False,
+                        target_order, bands, support, prior=prior, source_range=source_range,
+                        source_seats=source_seats, use_reentrant=False,
                         preserve_rng_state=False, context_fn=checkpoint_context)
                 else:
                     projection = self._field_pi_columns(
-                        store, field, addresses, _get_delayed(), target_order, bands, support, prior=prior)
+                        store, field, addresses, _get_delayed(), target_order, bands, support,
+                        prior=prior, source_range=source_range, source_seats=source_seats)
                 field_columns, all_cols = projection[:2]
                 if ascent is not None:
                     ascent[:] = projection[2]
@@ -17480,7 +17521,8 @@ class ConceptualSpace(Space):
             end = start + count
             rows = torch.arange(start, end, device=field.device)
             raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous,
-                                              target_order=k, bands=bands, support=support, ascent=ascent)
+                                              target_order=k, bands=bands, support=support, ascent=ascent,
+                                              source_seats=slice(start - caps[k - 1], start) if packed and caps[k - 1] else None)
             addresses = inventory[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)

@@ -25,6 +25,8 @@ def main():
     parser.add_argument('--profile', action='store_true')
     parser.add_argument('--profile-rounds', action='store_true',
                         help='Synchronize at each round region and report exclusive times')
+    parser.add_argument('--branch-on-choice', action=argparse.BooleanOptionalAction, default=True,
+                        help='Use eager host dispatch. Disable for a device-only boundary check.')
     parser.add_argument('--viterbi', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--inverse', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
@@ -34,6 +36,8 @@ def main():
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>'
                                      '<branchOnChoice>true</branchOnChoice>')
+    if not args.branch_on_choice:
+        config = config.replace('<branchOnChoice>true', '<branchOnChoice>false')
     if not args.viterbi:
         config = config.replace('<architecture>', '<architecture><viterbiCredit>false</viterbiCredit>')
     if not args.predictors:
@@ -47,7 +51,7 @@ def main():
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
-            assert model.single_pump and model.branch_on_choice
+            assert model.single_pump and model.branch_on_choice == args.branch_on_choice
             assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
             from AttentionNetwork import AttentionNetwork
@@ -99,7 +103,9 @@ def main():
             if args.profile:
                 import GradientProjection
                 import SentenceTraining
+                from InverseLearning import InverseSession, InverseConceptualOrderTrainer
                 for cls, names in [(GradientProjection, ('_gradients', '_disjoint_writers', 'backward')),
+                    (InverseSession, ('commit',)), (InverseConceptualOrderTrainer, ('apply_brick',)),
                     (SentenceTraining, ('measure',)), (BasicModel, ('_run_sentence_word_bricks', '_sentence_path_cost',
                     '_commit_sentence', '_sentence_observation', '_sentence_reference_bank',
                     '_run_tensor_peer_word_pipeline', '_forward_per_stage', '_sentence_train_step', '_backward_training_loss', '_stage_host_surface', '_prime_sentence_symbols')),
@@ -171,10 +177,13 @@ def main():
                 counts = owner._last_stream_completed if stream else [int(bool(t[0])) for t in texts]
                 words = sum(len(text.split()) for lane, n in zip(texts, counts, strict=True) for text in lane[:n])
                 mem = _memory_snapshot(device)
+                loss = (owner.primary_costs() or {}).get("input_reconstruction")
                 if args.profile:
                     counters['runBatch'] = wall - sum(counters.values())
                 report = dict(brick=len(results), device=str(device), B=args.batch_size, S=args.sentences_per_brick,
+                    branch_on_choice=model.branch_on_choice,
                     seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
+                    input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
                 results.append(report)
