@@ -21623,6 +21623,9 @@ class BasicModel(BaseModel):
             # A supplied truth is recorded from its selected closing.
             and getattr(getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None),
                         '__dict__', {}).get('_clause_assertion') is None
+            # A remember stages its clauses for the ordered close to write.
+            and 'remember' not in getattr(getattr(self, 'languageSpace', None),
+                                          'enabled_tree_operators', tuple)()
         )
         if tensor_only:
             depths = lang[11][:, sid]
