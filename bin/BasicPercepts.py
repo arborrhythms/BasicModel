@@ -53,11 +53,25 @@ def scoped_max(values, scope):
         padded = F.pad(values, (0, 0, 0, 1))
         mask = F.pad(scope, (0, 1), value=True)
         return padded[:, :, None].masked_fill(~mask[None, ..., None], -torch.inf).amax(3)
+    # Tile the reading axis and retain just the source and each mask.
+    # amax otherwise saves a padded copy of every occurrence per word.
+    def reduce_tile(source, mask):
+        padded = F.pad(source, (0, 0, 0, 1))
+        mask = F.pad(mask, (0, 1), value=True)
+        return padded[:, :, None].masked_fill(~mask[None, ..., None], -torch.inf).amax(3)
+
+    width = max(1, 4_000_000 // max(1, values.numel()))
     maxima = []
-    for mask in scope.unbind(1):
-        visible = values.masked_fill(~mask[None, ..., None], -torch.inf)
-        maxima.append(F.pad(visible, (0, 0, 0, 1)).amax(2))
-    return torch.stack(maxima, dim=2)
+    for mask in scope.split(width, dim=1):
+        if values.requires_grad and torch.is_grad_enabled():
+            from torch.utils.checkpoint import checkpoint
+            from HostReads import checkpoint_context
+            reduced = checkpoint(reduce_tile, values, mask, use_reentrant=False,
+                                 preserve_rng_state=False, context_fn=checkpoint_context)
+        else:
+            reduced = reduce_tile(values, mask)
+        maxima.append(reduced)
+    return torch.cat(maxima, dim=2)
 
 
 def reading_scope(bank, width):

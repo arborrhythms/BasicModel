@@ -149,7 +149,7 @@ class MotorNetwork(nn.Module):
         from util import TheXMLConfig
         #: Whether ``act``'s losses train the shared STM embedding.
         self.shared_gradient = bool(TheXMLConfig.get('architecture.sharedEncodingGradient', default=True))
-        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=True)
                                  if sigma_pi is None else sigma_pi)
         self.rows = int(rows)
         self.width = int(width)

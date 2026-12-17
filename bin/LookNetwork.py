@@ -168,7 +168,7 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
 
 
 def sigma_pi_stack(inputs, outputs, hidden, *, live=False, device=None):
-    """An opt-in (``architecture.sigmaPiPredictors``) Sigma/Pi replacement
+    """The default (``architecture.sigmaPiPredictors``) Sigma/Pi replacement
     for a dense layer. Its last stage starts at zero, like the zeroed heads it
     replaces. ``live`` gives a ReLU-gated encoder unit singular values
     instead: a stack whose output is exactly zero passes no gradient
@@ -188,7 +188,18 @@ def sigma_pi_read(stack, x):
     device and dtype; ``[..., outputs]`` in the stack's dtype."""
     from SigmaPi4 import smooth_lanes
     w = stack.stages[0].pi.raw
-    return stack(smooth_lanes(x.to(device=w.device, dtype=w.dtype)))
+    def read(source):
+        return stack(smooth_lanes(source.to(device=w.device, dtype=w.dtype)))
+
+    if (not torch.compiler.is_compiling() and torch.is_grad_enabled()
+            and x.numel() >= (1 << 17) and (w.requires_grad or x.numel() >= (1 << 18))):
+        # Large STM and field encoders otherwise retain every membership,
+        # log and product until the end of the entire packed brick.
+        from torch.utils.checkpoint import checkpoint
+        from HostReads import checkpoint_context
+        return checkpoint(read, x, use_reentrant=False, preserve_rng_state=False,
+                          context_fn=checkpoint_context)
+    return read(x)
 
 
 def drop_retired_keys(module, state_dict, prefix):
@@ -311,7 +322,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
         from util import TheXMLConfig
         #: Whether the STM embedding is a Sigma/Pi stack
         #: (``architecture.sigmaPiPredictors``).
-        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=True)
                                  if sigma_pi is None else sigma_pi)
         self.rows = int(rows)
         self.stack = (int(stack[0]), int(stack[1]))
@@ -523,7 +534,7 @@ class LookNetwork(_CodebookBank, nn.Module):
         from util import TheXMLConfig
         #: Whether the first layer and the request heads are Sigma/Pi stacks
         #: (``architecture.sigmaPiPredictors``).
-        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=True)
                                  if sigma_pi is None else sigma_pi)
         self.rows = int(rows)
         self.width = int(width)

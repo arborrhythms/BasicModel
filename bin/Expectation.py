@@ -248,7 +248,7 @@ class ActivationPredictor(nn.Module):
             raise ValueError('activation predictor hidden width must be positive')
         if use_sigma_pi is None:
             from util import TheXMLConfig
-            use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False))
+            use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=True))
         self.use_sigma_pi = bool(use_sigma_pi)
         # Mean + recent STM (2D) and two field lanes (2D), each a whole
         # intension. No time is given beside them: what time they hold is

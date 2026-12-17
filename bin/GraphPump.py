@@ -11,12 +11,16 @@ class Pump(NamedTuple):
     focus: torch.Tensor
     feedback: torch.Tensor
     completed: tuple | None = None
+    node: torch.Tensor | None = None
+    seed: torch.Tensor | None = None
 
     def reset(self, mask, opening):
         return Pump(torch.where(mask[None, :, None], opening.expected, self.expected),
                     torch.where(mask[None, :, None], opening.focus, self.focus),
                     torch.where(mask[:, None], 0., self.feedback),
-                    self.completed)
+                    self.completed,
+                    None if self.node is None else torch.where(mask, -1, self.node),
+                    None if self.seed is None else torch.where(mask[:, None, None], 0., self.seed))
 
 
 def opening(model, walk, inputs, live):
@@ -35,7 +39,8 @@ def opening(model, walk, inputs, live):
         expected = torch.stack((signed.relu().amax(2), (-signed).relu().amax(2)), -1).clamp_max(1)
     focus = current.transpose(0, 1).detach().contiguous()
     return Pump(expected.to(current), focus,
-                current.new_zeros(len(current), WHERE_WIRES + 2))
+                current.new_zeros(len(current), WHERE_WIRES + 2),
+                node=current.new_full((len(current),), -1, dtype=torch.long), seed=torch.zeros_like(current))
 
 
 def gate(percepts, expected, beta):

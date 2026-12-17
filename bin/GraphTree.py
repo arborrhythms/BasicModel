@@ -1,0 +1,177 @@
+"""Attach a grammar choice now and read its value on the next graph ascent."""
+from typing import NamedTuple
+
+import torch
+import STMParse
+from Memory import STMChunks as C
+
+
+class Attachment(NamedTuple):
+    kind: torch.Tensor
+    local_op: torch.Tensor
+    position: torch.Tensor
+    stack_arity: torch.Tensor
+    valid: torch.Tensor
+    applied: torch.Tensor
+    action: torch.Tensor
+    operator: torch.Tensor
+    referent_row: torch.Tensor
+    swapped_node: torch.Tensor
+    head_role: torch.Tensor
+    candidate: torch.Tensor
+    rule_id: torch.Tensor | None
+    identity: None = None
+    chunk: None = None
+
+
+def highlight(owner, current, tree, node):
+    """Light the operator and its children without reinterpreting their codes."""
+    from IntensionProcess import apply
+    children = C.gather(tree[C.CHILDREN], node.clamp_min(0))
+    slots = torch.cat((node[:, None], children), 1)
+    rows = C.gather(tree[C.ROWS], slots.clamp_min(0))
+    valid = (node[:, None] >= 0) & (slots >= 0) & (rows >= 0) & (rows < current.size(1))
+    poles = C.gather(tree[C.TRUTH], children.clamp_min(0)).to(current)
+    drive = torch.stack((torch.ones_like(node), torch.zeros_like(node)), -1).to(current)
+    values = torch.cat((drive[:, None], poles), 1)
+    seed = torch.zeros_like(current).scatter_reduce(
+        1, torch.where(valid, rows, 0)[..., None].expand_as(values),
+        torch.where(valid[..., None], values, 0.), 'amax')
+    changed = apply(owner, current.transpose(0, 1).unsqueeze(2),
+                    seed.transpose(0, 1).unsqueeze(2), combine='max')
+    return changed.squeeze(2).transpose(0, 1), seed
+
+
+def inject(field, inventory, seed, place):
+    """Seed one already-consumed reading. Leave unread sensory positions alone."""
+    batch = torch.arange(len(place), device=place.device)
+    rows = inventory[:, None] if inventory.ndim == 1 else inventory
+    values = seed[batch, rows.clamp_min(0)]
+    at = torch.arange(field.size(2), device=place.device) == place[:, None]
+    return torch.maximum(field, torch.where((rows >= 0)[..., None, None] & at[None, ..., None],
+                                            values[:, :, None].to(field), 0.))
+
+
+def attach(model, chooser, rule, column, grammar, inputs):
+    """The choice already came from Attention. Only install its syntax here."""
+    language = model.languageSpace
+    owner = model._concept_owner()
+    sub, sym, (before, lang, feedback), latches, percept, field, lanes = grammar
+    binary = rule < chooser.r_reduce
+    local = torch.where(binary, rule, rule - chooser.r_reduce).clamp_min(0)
+
+    def lookup(table, default=0):
+        return table[local.clamp_max(len(table)-1)] if len(table) else torch.full_like(local, default)
+
+    swap = binary & lookup(chooser._pair_rewrite_rules).bool()
+    bind = binary & lookup(chooser._bind_rules).bool()
+    kind = torch.where(swap, 3, torch.where(binary, 1, 2))
+    arity = torch.where(binary & ~bind, 2, 1)
+    op = language.operator_concept(kind, local)
+    row = owner._concept_allocator.layer(0).concept_rows(op)
+    top = C.at(before)
+    top_value = C.gather(before[C.BUFFER], top.clamp_min(0))
+    target = C.swap_node(before, top_value)
+    attempted = rule >= 0
+    ready = attempted & torch.where(swap, target >= 0, before[C.DEPTH] >= arity)
+    # The parser can only replay symbolize -> interpret -> sign in that
+    # order. A mandatory interpreter already performed the first two.
+    from Memory import OCCURRENCE
+    from ClauseScope import ClauseScope
+    flags = lang[17][:, 0, 0]
+    leaf = C.gather(before[C.HEADS], top.clamp_min(0))[:, 0] == OCCURRENCE
+    forced = bool(getattr(owner.interpret, 'mandatory', True))
+    symbolized = (flags & ClauseScope.SYMBOLIZED_LEAF) != 0
+    interpreted = (flags & ClauseScope.INTERPRETED_LEAF) != 0
+    reading = lookup(language.clause_scope.unary_interpret)
+    allowed = torch.where(reading == 2, leaf & (not forced),
+                          torch.where(reading == 1, symbolized & (not forced), True))
+    sign = language.clause_scope.sign_index
+    ready &= binary | torch.where(local == sign, (leaf & forced) | interpreted, allowed)
+    journal = language.chunk_journal
+    head = torch.where(binary, lookup(journal.binary[:, 0]), lookup(journal.unary[:, 0]))
+    # Carry the grammatical head until the next ascent reads this node.
+    source = torch.where(binary & ~bind & (head != 2), C.at(before, 1), top)
+    value = C.gather(before[C.BUFFER], source.clamp_min(0))
+    contract = None
+    if getattr(language, '_typed_orders', False):
+        contract = torch.where(binary, lookup(language._binary_contracts), lookup(language._unary_contracts))
+    action = torch.where(binary, local, (before[C.BUFFER].size(1)-1) * chooser.r_reduce + local)
+    choice = Attachment(kind, local, torch.zeros_like(rule), arity, attempted, ready,
+                        action, op, row, target, head, value, contract)
+    choice = language.clause_scope.check_sentence(lang[17], choice)
+    tree = C.apply_choice(before, choice)
+    root = C.at(tree)
+    applied = choice.applied & (swap | (root != top))
+    node = torch.where(applied, torch.where(swap, target, root), -1)
+    choice = choice._replace(applied=applied)
+    columns = list(lang)
+    tree, columns[25], columns[27] = STMParse.apply(
+        before, tree, choice, column, lang[25], lang[27], language.parts_of_speech._operation_symbols,
+        language._parse_binary_operators, language._parse_unary_operators)
+    columns[29] = C.write(lang[29], column, tree[C.DEPTH], applied)
+    columns[1:6], columns[14], columns[15], columns[16] = model._tensor_record_operation(
+        lang[1:6], lang[14], lang[15], lang[16], column, choice,
+        language._cs_binary_rule_ids, language._cs_unary_rule_ids)
+    pair = applied & (arity == 2)
+    columns[12:14] = model._tensor_record_operands(lang[12], lang[13], column, before, pair)
+    columns[17], ended = language.clause_scope.apply(lang[17], choice, column)
+    columns[18] = C.write(lang[18], column, ended, applied)
+    columns[22] = language.update_unary_history(lang[22], choice)
+    if field and field[1].size(1) >= 2:
+        arrivals, window, parts = field
+        merged = torch.maximum(window[:, :1], window[:, 1:2])
+        folded = torch.cat((merged, window[:, 2:], torch.zeros_like(merged)), 1)
+        swapped = torch.cat((window[:, 1:2], window[:, :1], window[:, 2:]), 1)
+        moved = torch.where(swap[:, None, None], swapped, folded)
+        field = arrivals, torch.where(pair[:, None, None], moved, window), parts
+    current, seed = highlight(owner, inputs.current, tree, node)
+    inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(current))
+    grammar = sub, sym, (tree, tuple(columns), feedback), latches, percept, field, lanes
+    return grammar, inputs, node, seed, (attempted & ~applied).long()
+
+
+def result_peak(field, inventory, seed, place):
+    """Read one location per lane, preferring a response over the stimulus.
+
+    The operator was lit at full strength. Ranking it against its own
+    responses would simply copy the command on every sub-unit response.
+    If no new seat responded, retain the strongest original witness.
+    """
+    from GraphPump import strongest_concept
+    batch = torch.arange(len(place), device=place.device)
+    rows = inventory[:, None] if inventory.ndim == 1 else inventory
+    values = field.evidence[:, batch, place.clamp_min(0)]
+    lit = seed[batch, rows.clamp_min(0)].ne(0).any(-1)
+    response = (rows >= 0) & ~lit & values.detach().gt(0).any(-1)
+    keep = response | ~response.any(0)
+    return strongest_concept(torch.where(keep[..., None], values, 0.).unsqueeze(2),
+                             inventory, field.concept_ids, (place >= 0)[:, None], seed.size(1))
+
+
+def finish(model, grammar, node, place, ascent, seed):
+    """Write the next ascent's answer without disturbing the syntax."""
+    tree, lang, feedback = grammar[2]
+    owner = model._concept_owner()
+    peak = result_peak(ascent[0], ascent[6], seed, place)
+    codes = owner.similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
+    old = C.gather(tree[C.BUFFER], node.clamp_min(0))
+    value = torch.cat((codes.to(old), old[:, codes.size(1):]), 1)
+    tree = C.put(tree, node, {C.ROWS: peak.row, C.BUFFER: value, C.TRUTH: peak.evidence,
+                              C.ACTIVATIONS: peak.evidence.sum(-1)}, (node >= 0) & (peak.row >= 0))
+    return (*grammar[:2], (tuple(tree), lang, feedback), *grammar[3:])
+
+
+def close(path, present):
+    """Publish the final vine for the same root and reconstruction readers."""
+    tree, lang, feedback = path
+    columns = list(lang)
+    slot = torch.zeros_like(tree[C.DEPTH])
+    stack = C.buffer_stack_view(tree)
+    newest = C.gather(tree[C.BUFFER], C.at(tree).clamp_min(0))
+    columns[6] = C.write(lang[6], slot, newest, present & (tree[C.DEPTH] > 0))
+    live = torch.nn.functional.pad(stack[:, :3], (0, 0, 0, max(0, 3 - stack.size(1))))
+    columns[10] = C.write(lang[10], slot, live.flatten(1), present)
+    columns[11] = C.write(lang[11], slot, torch.where(tree[C.DEPTH] > 0, tree[C.DEPTH], -1), present)
+    columns[26] = C.write(lang[26], slot, STMParse.roots(tree), present)
+    return tree, tuple(columns), feedback

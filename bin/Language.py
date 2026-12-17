@@ -6486,7 +6486,7 @@ class MLPTransformChooser(nn.Module):
                  sigma_pi=None):
         super().__init__()
         self.use_sigma_pi = bool(
-            TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+            TheXMLConfig.get('architecture.sigmaPiPredictors', default=True)
             if sigma_pi is None else sigma_pi)
         self.d_model = int(d_model)
         self.n_copy = int(n_copy)
@@ -7225,7 +7225,7 @@ class OperationSelectionLayer(nn.Module):
                  op_names=None, unary_names=None, op_space_roles=None, fragments=(), sigma_pi=None):
         super().__init__()
         self.use_sigma_pi = bool(
-            TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+            TheXMLConfig.get('architecture.sigmaPiPredictors', default=True)
             if sigma_pi is None else sigma_pi)
         # The compose loop's fragment operators, ``(name, seat)``
         # (FragmentRead.kinds), each with a row of the tool table after

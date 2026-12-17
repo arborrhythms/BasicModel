@@ -18104,8 +18104,8 @@ class BasicModel(BaseModel):
         # (lexing is analytic cutting); IS-side <lexer> rejected loudly.
         from Spaces import resolve_lexer as _resolve_lexer
         self.lexer = _resolve_lexer()
-        self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", False)
-        self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", False)
+        self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", True)
+        self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", True)
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
@@ -23030,7 +23030,7 @@ class BasicModel(BaseModel):
                                        journal=before[1][19].shape[1])
                 before = (before[0], (*before[1][:31], *cases), before[2])
             reducer = self._stm_reducer()
-            if reducer is not None:
+            if reducer is not None and not self.single_pump:
                 from Expectation import OrderPrime
                 discourse = getattr(self.symbolSpace, 'expectation', None)
                 pending = [None] * B
@@ -23055,7 +23055,8 @@ class BasicModel(BaseModel):
                     # The path begins with restored history. Give its first
                     # word the same grad contract as subsequent word carries,
                     # without connecting it to a previous optimizer version.
-                    restored = tuple(_carries_with_grad(bank) for bank in before)
+                    restored = (before if self.single_pump and self.branch_on_choice else
+                                tuple(_carries_with_grad(bank) for bank in before))
                     self._restore_sentence_state(restored)
                     self.languageSpace._reference_bank = reference_bank
                     field = None
@@ -23064,7 +23065,7 @@ class BasicModel(BaseModel):
                         field = SentenceField(self, active, sentence_ids, sid)
                     self._sentence_field = field
                     from SymbolField import SymbolField
-                    symbol_field = SymbolField(getattr(self.symbolSpace, 'expectation', None),
+                    symbol_field = None if self.single_pump else SymbolField(getattr(self.symbolSpace, 'expectation', None),
                         sparse=self.project_on_demand and self.synchronous_rounds,
                         strength=self.word_expectation_gain, epsilon=self.expectation_epsilon,
                         saturation=self.expectation_saturation,
@@ -23209,7 +23210,6 @@ class BasicModel(BaseModel):
                         current = field.at_round(field_state)
                         current.enqueue(peak, where, written, lang)
                         field_state = current.packed_state(sub[3:9] if native_support else ())
-                    lanes = STMChunks.write(lanes, slot, peak.evidence.to(lanes), written)
                     return (sub, sym, (tree, lang, path[2]), latches, percept,
                             field_state, lanes), written
 
@@ -23243,9 +23243,10 @@ class BasicModel(BaseModel):
 
                 def open_arrivals():
                     owner = self.percept_expectation
-                    history = owner.history(B)
-                    percept = (history, self._percept_expected, self._percept_arrival_loss)
                     field_state = () if field is None else field.packed_state(sub[3:9] if native_support else ())
+                    if self.single_pump:
+                        return sub, sym, path, latches, (), field_state, ()
+                    percept = (owner.history(B), self._percept_expected, self._percept_arrival_loss)
                     lanes = symbol_field.source_lanes
                     if lanes is None:
                         occupied = path[0][0].ne(0).any(-1)
@@ -23263,9 +23264,11 @@ class BasicModel(BaseModel):
                 def close_arrivals(advanced):
                     nonlocal sub, sym, path, latches
                     sub, sym, path, latches, percept, field_state, symbol_state = advanced
-                    symbol_field.source_lanes = symbol_state
                     if field is not None:
                         field.use_packed_state(field_state)
+                    if self.single_pump:
+                        return
+                    symbol_field.source_lanes = symbol_state
                     updated, self._percept_expected, self._percept_arrival_loss = percept
                     with torch.no_grad():
                         for dest, value in zip(self.percept_expectation.history(B), updated, strict=True):
@@ -23323,7 +23326,10 @@ class BasicModel(BaseModel):
                 self._sentence_operators = None if looks is None else looks.operators()
                 closing_round_log = (None if (round_log_ref is None or (reading_walk is not None and round_log_ref[0] is None))
                                      else round_log_ref)
-                if separate_closing:
+                if separate_closing and self.single_pump:
+                    import GraphTree
+                    path = GraphTree.close(path, present & active.any(1))
+                elif separate_closing:
                     # Closing has no word brick, even if the last source word
                     # was never interpreted. It deposits no candidate.
                     last = torch.where(active,
@@ -23393,6 +23399,10 @@ class BasicModel(BaseModel):
             forecast = None
             def trial_scope():
                 nonlocal forecast
+                if self.single_pump:
+                    # No OccurrenceCredit trial or alternative look to roll back.
+                    self.conceptualSpace.stm.model_state.look_costs = None
+                    return nullcontext()
                 if not self._sentence_training or not self.training:
                     return nullcontext()
                 forecast = ForecastTrial(self._concept_owner())
@@ -24006,6 +24016,10 @@ class BasicModel(BaseModel):
             torch.zeros_like(choices[0]),  # STM depth after each applied choice
             torch.zeros(B, dtype=torch.long, device=words.device),  # per-stream MTM transient id cursor
         )
+        if self.single_pump:
+            # A direct graph attachment has no identity or timeline event.
+            # Keep the -1 sentinels for absent references and idea writes.
+            cs_lang_state[20][..., 2:12].zero_()
         case_start = len(cs_lang_state)
         case_enabled = any(getattr(getattr(op, 'gl', op), 'case_head_role', 0) and
                            getattr(getattr(op, 'gl', op), 'meaning_layout', None) is not None

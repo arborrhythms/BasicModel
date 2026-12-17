@@ -71,7 +71,7 @@ class AttentionNetwork(nn.Module):
         self.__dict__['_prefix_cache'] = None
         #: Whether the first layer and the heads are Sigma/Pi stacks
         #: (``architecture.sigmaPiPredictors``).
-        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=True)
                                  if sigma_pi is None else sigma_pi)
         self.width = int(TheXMLConfig.get('architecture.attentionWidth') if width is None else width)
         menu_rows = getattr(operation_layer, '_menu_rows', None)
@@ -109,7 +109,7 @@ class AttentionNetwork(nn.Module):
             self.register_parameter('idle_head', None)
             self.register_parameter('idle_bias', None)
             self.register_parameter('progress_idle', None)
-        self.viterbi_credit = bool(TheXMLConfig.get('architecture.viterbiCredit', default=False))
+        self.viterbi_credit = bool(TheXMLConfig.get('architecture.viterbiCredit', default=True))
         if self.use_sigma_pi:
             # Scores and value read out in [-1, 1], scaled by a constant;
             # every learned weight is the stacks'.

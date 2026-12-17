@@ -17293,8 +17293,20 @@ class ConceptualSpace(Space):
             # ones without sparse entries. All rows use the same symbols.
             field_columns = None
             if hasattr(store, 'field_pi'):
-                field_columns, all_cols = self._field_pi_columns(
-                    store, field, addresses, _get_delayed(), target_order, bands, support)
+                if (not compiling and torch.is_grad_enabled() and field.requires_grad
+                        and field.numel() > 1 << 23):
+                    # A multi-sentence opening is much wider than a focused
+                    # window. Recreate only the pure column projection, never
+                    # the observer or the learned update.
+                    from torch.utils.checkpoint import checkpoint
+                    from HostReads import checkpoint_context
+                    field_columns, all_cols = checkpoint(
+                        self._field_pi_columns, store, field, addresses, _get_delayed(),
+                        target_order, bands, support, use_reentrant=False,
+                        preserve_rng_state=False, context_fn=checkpoint_context)
+                else:
+                    field_columns, all_cols = self._field_pi_columns(
+                        store, field, addresses, _get_delayed(), target_order, bands, support)
                 if any(hasattr(s, 'full_start') for s, _ in per_order):
                     cols = all_cols
                     values_sub = field_columns
@@ -17398,7 +17410,7 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_level_rows', list(selected))
         object.__setattr__(self, '_cs_wave_qe', None)
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
         bands = placement(self, reading, a_0)
@@ -17407,6 +17419,9 @@ class ConceptualSpace(Space):
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
         n0 = int(a_0.shape[0])
         field = torch.cat((a_0, a_0.new_zeros(S - n0, B, L, 2)))
+        if attachment is not None:
+            from GraphTree import inject
+            field = inject(field, inventory, *attachment)
         level_acts = [a_0.detach().amax()]
         sel_rows = [torch.arange(n0, device=field.device)[:, None].expand(-1, B)]
         priority = getattr(self, '_relevance_priority', None)
@@ -17443,6 +17458,8 @@ class ConceptualSpace(Space):
                 # A bias or a delayed column cannot create a reading in
                 # an empty temporal slot (e.g. an empty image bracket).
                 candidate = candidate * support.any(-1)[None, ..., None]
+            if attachment is not None:
+                candidate = torch.maximum(candidate, field[start:end])
             rank = symbols(candidate).amax(-1)
             score = None
             if p_rel is not None:

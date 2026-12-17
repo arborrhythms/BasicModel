@@ -57,6 +57,8 @@ class ClauseScope(nn.Module):
         self.register_buffer('unary_determined', torch.tensor(
             [getattr(rule, 'determiner_mode', None) in ('mint', 'bind') for rule in unary]
             or [False]), persistent=False)
+        self.sign_index = next((i for i, rule in enumerate(unary)
+                                if getattr(rule, 'method_name', None) == 'sign'), -1)
         # 0 none, 1 ``interpret``, 2 ``symbolize``: what the rule leaves on
         # the leaf it is above.
         self.register_buffer('unary_interpret', torch.tensor(

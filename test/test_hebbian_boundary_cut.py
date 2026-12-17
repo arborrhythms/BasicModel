@@ -29,6 +29,11 @@ def test_local_boundary_cut_severs_upstream_gradient_while_training_all_stack_st
     x = torch.rand(4, 2, 6, requires_grad=True)
     for _step in range(2):
         y = cut_mod(x)
+        # An upstream edge that only returns None still makes the engine
+        # visit its ancestors (and recompute checkpointed activations).
+        from GradientProjection import _disjoint_writers
+        owners = _disjoint_writers((x, cut_mod.upstream.weight), y.sum(), x.sum())
+        assert owners == {id(x): 'A'}
         loss = (y - 0.25).square().sum()
         loss.backward()
         assert x.grad is None
@@ -67,20 +72,12 @@ def test_mm_early_end_to_end_local_boundary_cut_zero_retained_graphs(tmp_path):
         base_xml
         .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
         .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>8</attentionBudget>')
-        .replace(
-            '<conceptLayers>3</conceptLayers>',
-            '<viterbiCredit>true</viterbiCredit><sigmaPiPredictors>true</sigmaPiPredictors>'
-            '<conceptLayers>3</conceptLayers>',
-        )
-        .replace(
-            '<sentenceExpectation>true</sentenceExpectation>',
-            '<inverseSigmaPi>true</inverseSigmaPi><localBoundaryCut>true</localBoundaryCut>'
-            '<sentenceExpectation>true</sentenceExpectation>',
-        )
     )
     model, _ = BaseModel.from_config(str(cfg_path), data=Data())
     try:
-        assert model.local_boundary_cut is True
+        # All four training choices are inherited from the canonical model.
+        assert model.inverse_sigma_pi and model.local_boundary_cut
+        assert model.attention_network.viterbi_credit and model.attention_network.use_sigma_pi
         begin_echo_lesson(model, include_act=True)
         model.train()
         model._fixed_round_schedule = True
@@ -96,8 +93,8 @@ def test_mm_early_end_to_end_local_boundary_cut_zero_retained_graphs(tmp_path):
         assert any(not torch.equal(b, a) for b, a in zip(before_weights, after_weights))
         assert model.held_graphs() == []
     finally:
-        TheXMLConfig.set('architecture.viterbiCredit', False)
-        TheXMLConfig.set('architecture.sigmaPiPredictors', False)
-        TheXMLConfig.set('architecture.training.inverseSigmaPi', False)
-        TheXMLConfig.set('architecture.training.localBoundaryCut', False)
+        TheXMLConfig.set('architecture.viterbiCredit', True)
+        TheXMLConfig.set('architecture.sigmaPiPredictors', True)
+        TheXMLConfig.set('architecture.training.inverseSigmaPi', True)
+        TheXMLConfig.set('architecture.training.localBoundaryCut', True)
         model.End()

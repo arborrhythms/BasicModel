@@ -214,21 +214,22 @@ def householder_local_step(
         proj = (cur @ vi).unsqueeze(-1)
         cur = cur - (ci * proj) * vi
 
+    # Reverse the dependent signal in order, but evaluate every norm
+    # together and keep zero-length reflection gates on device.
+    live = (v * v).sum(-1) > 1e-12
     delta_vs = torch.zeros_like(module.vs)
     for pos in range(len(order) - 1, -1, -1):
         idx = order[pos]
         xi = states[pos]
         vi = v[idx]
         ci = coeffs[idx]
-        n2 = (vi * vi).sum()
-        if float(n2) > 1e-12:
-            p = (xi @ vi).unsqueeze(-1)
-            q = (g @ vi).unsqueeze(-1)
-            dv_raw = -ci * ((p * g + q * xi - (ci * p * q) * vi).sum(dim=0))
-            if mask is not None:
-                dv_raw = dv_raw * mask[idx].to(dtype=dv_raw.dtype, device=dv_raw.device)
-            delta_vs[idx] = dv_raw
-            g = g - (ci * q) * vi
+        p = (xi @ vi).unsqueeze(-1)
+        q = (g @ vi).unsqueeze(-1)
+        dv_raw = -ci * ((p * g + q * xi - (ci * p * q) * vi).sum(dim=0))
+        if mask is not None:
+            dv_raw = dv_raw * mask[idx].to(dtype=dv_raw.dtype, device=dv_raw.device)
+        delta_vs[idx] = torch.where(live[idx], dv_raw, 0.)
+        g = torch.where(live[idx], g - (ci * q) * vi, g)
     return delta_vs, g.reshape(orig_shape)
 
 
@@ -429,7 +430,7 @@ class InverseSigmaPiStackTrainer:
         return out_pad.index_select(0, torch.where(valid_ids, ids, sigma.nInput))
 
     @torch.no_grad()
-    def step(self, x_lanes: torch.Tensor, y_target: torch.Tensor | None, *, output_error=None) -> dict[str, float]:
+    def step(self, x_lanes: torch.Tensor, y_target: torch.Tensor | None, *, output_error=None, diagnostics=True) -> dict[str, float]:
         """Perform one zero-autograd forward + inverse-remainder local update step."""
         cfg = self.cfg
         L = len(self.stages)
@@ -468,7 +469,8 @@ class InverseSigmaPiStackTrainer:
         y_pred = y_raw * gain
         if output_error is not None:
             y_target = y_pred - output_error.reshape_as(y_pred)
-        loss = float((y_pred - y_target).square().mean())
+        if diagnostics:
+            loss = float((y_pred - y_target).square().mean())
 
         # Local scalar readout gain update (outside sigma <= 1 bidirectional stack).
         if cfg.use_readout_gain:
@@ -541,7 +543,8 @@ class InverseSigmaPiStackTrainer:
                 fan_scale = (1.0 / math.sqrt(max(1, svd.n_in))) if cfg.fan_in_normalize else 1.0
                 lr_sig = lr_stage * fan_scale
                 sigma = svd.singular_values()
-                max_sigma = max(max_sigma, float(sigma.abs().max()))
+                if diagnostics:
+                    max_sigma = max(max_sigma, float(sigma.abs().max()))
 
                 u = svd.q_in.forward(rec["flat"])
                 if svd.n_in <= svd.n_out:
@@ -570,13 +573,14 @@ class InverseSigmaPiStackTrainer:
                 E_self, r_self, x_tgt_exp = _svd_inverse_and_remainder(
                     svd, rec["flat"], z_star, rec["z_lin"], damp=cfg.ridge_damp
                 )
-                x_n2 = float((rec["flat"] * rec["flat"]).sum()) + 1e-12
-                E_n2 = float((E_self * E_self).sum())
-                r_n2 = float((r_self * r_self).sum())
-                energy_ratios.append((E_n2 + r_n2) / x_n2)
-                remainder_norms.append(math.sqrt(r_n2 / B_count))
-                denom_cos = math.sqrt(max(1e-12, E_n2 * r_n2))
-                orth_cosines.append(float((E_self * r_self).sum()) / denom_cos)
+                if diagnostics:
+                    x_n2 = float((rec["flat"] * rec["flat"]).sum()) + 1e-12
+                    E_n2 = float((E_self * E_self).sum())
+                    r_n2 = float((r_self * r_self).sum())
+                    energy_ratios.append((E_n2 + r_n2) / x_n2)
+                    remainder_norms.append(math.sqrt(r_n2 / B_count))
+                    denom_cos = math.sqrt(max(1e-12, E_n2 * r_n2))
+                    orth_cosines.append(float((E_self * r_self).sum()) / denom_cos)
 
                 if cfg.orthogonal_remainder:
                     # Inverse-remainder signal combines top-down correction (delta_x = x_tgt_exp - E_self)
@@ -632,9 +636,10 @@ class InverseSigmaPiStackTrainer:
 
         # 4. Apply all buffered updates simultaneously (prevent mid-pass target shift).
         for param, step_val in buffered_updates:
-            if torch.isfinite(step_val).all():
-                param.add_(step_val.clamp(-0.5, 0.5))
+            param.add_(torch.where(torch.isfinite(step_val).all(), step_val.clamp(-0.5, 0.5), 0.))
         self.enforce_svd_constraints_()
+        if not diagnostics:
+            return {}
 
         return {
             "loss": loss,
@@ -882,6 +887,9 @@ class InverseConceptualOrderTrainer:
         k = self.store._order_of_sigma.index(order)
         lr = self.cfg.lr * self.cfg.layer_lr_ratio ** (len(self.store.orders) - 1 - k)
         error = self._precision_scale(f"sigma{order}", residual).clamp(-1, 1)
+        if isinstance(inputs, tuple):
+            current, delay = inputs
+            inputs = torch.cat((current, delay.expand(-1, -1, current.size(2), -1)))
         self._sigma_rows(self.store.orders[k], rows, error, ids, inputs, lr)
         self._products(cols, logs, values, pools, lr)
 
@@ -1350,15 +1358,23 @@ class InverseSession:
 
     @torch.no_grad()
     def commit(self):
+        # Post-step work only. One validity vector per device replaces
+        # two synchronized scalar checks per dense operation.
+        groups = {}
         for trainer in self.dense:
-            layer = trainer.stack
-            receipt = layer._inverse_receipt.grad
-            if receipt is None or not receipt[-1] or not receipt.isfinite().all():
-                continue
-            width = 2 * layer.pi.nInput
-            p_dtype = layer.pi.raw.dtype
-            x = (receipt[:width] / receipt[-1]).to(p_dtype).reshape(1, 2, -1)
-            trainer.step(x, None, output_error=(receipt[width:-1] / receipt[-1]).to(p_dtype))
+            receipt = trainer.stack._inverse_receipt.grad
+            if receipt is not None:
+                groups.setdefault(receipt.device, []).append((trainer, receipt))
+        for group in groups.values():
+            valid = torch.stack([(r[-1] != 0) & r.isfinite().all() for _, r in group])
+            for (trainer, receipt), ok in zip(group, valid.tolist(), strict=True):
+                if not ok:
+                    continue
+                layer = trainer.stack
+                width = 2 * layer.pi.nInput
+                p_dtype = layer.pi.raw.dtype
+                x = (receipt[:width] / receipt[-1]).to(p_dtype).reshape(1, 2, -1)
+                trainer.step(x, None, output_error=(receipt[width:-1] / receipt[-1]).to(p_dtype), diagnostics=False)
         for trainer in self.sparse:
             trainer.apply_brick((order, receipt) for owner, order, receipt in self.receipts
                                 if owner is trainer.cs)

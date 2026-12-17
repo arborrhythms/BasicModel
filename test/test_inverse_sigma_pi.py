@@ -226,7 +226,9 @@ def test_local_model_optimizer_excludes_inverse_weights(tmp_path):
     from data import Data
     from InverseLearning import SIGMA_PI_MODULE_CLASSES
     config = tmp_path / 'inverse.xml'
+    # Exercise mixed ownership with the conventional Look predictor.
     config.write_text((Path(_ROOT) / 'data/MM_early.xml').read_text().replace(
+        '<architecture>', '<architecture><sigmaPiPredictors>false</sigmaPiPredictors>').replace(
         '<training>', '<training><inverseSigmaPi>true</inverseSigmaPi>'))
     model, _ = BaseModel.from_config(str(config), data=Data())
     try:
