@@ -7309,3 +7309,99 @@ memory was 1.32 GiB, well below 10.66 GiB. With the order-zero fixture fix,
 `test_understanding_reconstruct.py` cases fail on MPS here and at
 `9f7abe3b89`, because numeric input mixes host and device tensors (see
 [Open issues](../todo.md#open-issues)).
+
+## Unified Sigma/Pi solve audit, 2026-12-17
+
+Based on `b1b0d50fd0`. The [shared operator](../bin/SigmaPiOperator.py)
+publishes signed maps and reciprocal factors on device. The default inverse
+path now uses the same preparation as the tree path. Structural delay
+columns have their own free inverse. Arbitrary masks restrict the operator
+before inversion. The [small reference tests](../test/test_unified_operator.py)
+check these distinctions, derivative agreement, version invalidation,
+checkpoint rejection, signed zeros and the reciprocal cutoff.
+
+Reproduce on ArborStudio.local with the following command, then repeat
+with `--tree-pump --no-branch-on-choice --sparse-graph` appended.
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0 \
+PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
+PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+PYTHONPATH=bin .venv/bin/python test/probe_brick_host_boundary.py \
+  --aten-census --solve-audit --model data/BasicModel_dev4096.xml \
+  --data math_chain --batch-size 8 --sentences-per-brick 1 \
+  --warmup-bricks 1 --measure-bricks 1 --seed 1
+```
+
+The [probe](../test/probe_brick_host_boundary.py) calibrates the native
+observer with a deliberate CPU solve and SVD outside measurement.
+It counts native factorization and solve events plus Python entries into
+the monitored iterative and triangular routines by code identity. The
+scope covers each entire training batch, including optimizer, admission
+and consolidation. The separate native transfer census covers the steady
+brick. Graph counts below are eager counters. They give no evidence about
+full training under Inductor.
+
+| S=1 B=8, 8 completed | Warm / steady seconds | Steady sent/s | Direct / iterative / library SVD in each batch | Steady reads | Graphs | Prior → observed input reconstruction |
+|---|---:|---:|---:|---:|---:|---:|
+| XML defaults | 20.662 / 13.879 | 0.576 | 0 / 0 / 0 | 0 / 1 / 0 | 0 | 0.74721366 → 0.88142246 |
+| Sparse tree | 7.491 / 5.363 | 1.492 | 0 / 0 / 0 | 0 / 1 / 0 | 0 | 0.56901652 → 0.90648937 |
+
+The sparse steady brick processed 39 words (7.273 words/s) and reported
+971 MiB allocated and 3652 MiB driver at the sample. These are instrumented
+runs with one steady sample. They do not establish peak memory or a speedup.
+The prior values come from the earlier receptive-field census in this file.
+**Both losses increased.** The signed predictor changes initialization and
+replaces independent pole weights. The isolated XOR learning check passed,
+but task learning, selected-action parity and old checkpoint equivalence
+remain open. Use fresh predictors for this comparison. Legacy dense
+factor states require explicit migration. The slot-format compatibility
+adapters still decode old sparse topology. Standalone solver utilities
+remain for unrelated callers outside the two measured paths.
+
+CPU checks used at most two single-thread workers, AMP and compile off,
+`RUN_SLOW=1 RUN_SLOW_FRACTION=1`. The targeted run passed 111 cases
+covering the shared operator, sparse graph, Sigma4/Pi4, inverse learning,
+Viterbi, single pump, sparse brick, reverse, final percept reconstruction
+and FieldReverse mask gradients. The MPS-only Inductor fullgraph case
+passed separately on ArborStudio, including backward. A further 18
+consolidation cases and four compiled slot and marker comparisons passed.
+The additional host-boundary, host-read and log-chart suites passed 61 cases.
+
+### Candidate residual reconstruction, 2026-12-17
+
+The order-zero percept readout now recovers indexed inputs first, followed
+by live promoted rows. Wide candidates only explain the residual on free,
+supported inputs. Known delayed values contribute to the prediction and
+are excluded from the unknowns. Each percept has one scalar presence.
+The positive and negative parts of the same signed candidate weight supply
+two measurements of that scalar. The restricted [device inverse](../bin/SigmaPiOperator.py)
+operates on those stacked equations. Paired graph and predictor reads
+remain unchanged.
+
+Using the ArborStudio commands above on MPS bf16, both batches on each
+path returned zero direct, iterative and library SVD events. Both steady
+bricks completed 8 sentences with 0 / 1 / 0 host reads and 0 eager graphs.
+
+| S=1 B=8 | Before unification | Joint inverse at `8fb338f49` | Residual inverse | Warm / steady seconds | Steady sent/s |
+|---|---:|---:|---:|---:|---:|
+| XML defaults | 0.74721366 | 0.88142246 | 0.82701552 | 21.651 / 15.114 | 0.529 |
+| Sparse tree | 0.56901652 | 0.90648937 | 0.56896931 | 7.504 / 5.567 | 1.437 |
+
+On the sparse tree, temporarily restoring the previous percept readout
+alone yielded 0.56901646. Keeping the separate candidate measurements and
+using the device inverse yielded 0.56896991. Deriving both measurements
+from a single signed weight yielded 0.56896931. That isolates the main
+sparse-tree regression to how we reconstructed presence. On default XML,
+the previous readout alone yielded 0.76716650. The signed residual change
+recovers only part of the default loss increase. These comparisons cover
+one steady brick per configuration. Learning parity remains unverified.
+
+The [regression tests](../test/test_unified_operator.py) exercise conflicting
+requests, protected indexed and promoted inputs, held values, restricted
+support, opposite poles and residual gradients. The targeted CPU suite
+passed 112 cases. A separate 13-case run included the additional gradient
+test and checkpoint, motor and tiny-weight checks.
+The 61 additional host-boundary, host-read and log-chart cases passed,
+as did 133 documentation links and the separate ArborStudio MPS Inductor
+fullgraph layer test.

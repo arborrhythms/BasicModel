@@ -1,29 +1,13 @@
-"""Solve-free 4-value (unsigned evidence-pair) Sigma4 and Pi4 layers.
+"""Paired evidence layers and compatibility primitives for older model families.
 
-Every live non-``naive`` forward, reverse, and backward path avoids
-``torch.linalg`` solves (``solve``, ``solve_ex``, ``solve_triangular``,
-``pinv``, ``lstsq``) and iterative ``unit_solve`` chains:
-
-* Signed / unconstrained linear transforms use orthogonal SVD factors
-  (:class:`SequentialHouseholder` for ``max(in, out) <= 512``,
-  :class:`GivensButterflyOrthogonal` for ``max(in, out) > 512``) so the
-  Moore-Penrose pseudoinverse is a single solve-free transpose pass
-  ``Q_out^T -> Sigma^+ -> Q_in``.
-* Unsigned non-negative dense and sparse LDU operators (:class:`Pi4`,
-  :class:`Sigma4` with ``nonneg=True``, :class:`SparsePi4`,
-  :class:`SparseSigma4`) use static-step factor-only Conjugate Gradient
-  Least Squares (:func:`cgls_solve_free`) over factor matmuls and
-  transposes (zero triangular solves, 100% Dynamo fullgraph-compilable).
-* Coordinate-masked SPD verb actions (:func:`householder_masked_pcg`) solve
-  ``Q diag(exp(w)) Q^T`` restricted to ``present`` coordinates via static
-  Householder-preconditioned CG without building ``[size, size]`` matrices.
-
-Setting ``naive=True`` (or ``<naive>true</naive>`` in XML) retains the exact
-``torch.linalg`` / ``unit_solve`` reference paths for debugging only.
+Graph and dense layers share SigmaPiOperator. The older iterative helpers
+remain available to non-Sigma/Pi callers (e.g. masked verb actions).
 """
 from __future__ import annotations
 
 import math
+
+from SigmaPiOperator import Operator, factors, paired
 
 from RoundTensors import index_range, as_index
 import torch
@@ -42,7 +26,6 @@ from Layers import (
     meronomy_d_max_stable,
     signed_lanes,
     unit_apply,
-    unit_triangular_inverse,
 )
 
 
@@ -54,47 +37,34 @@ from Layers import (
 def _build_svd_cache(n_dim: int, matvec, live_mask_1d: torch.Tensor,
                      max_svd_rank: int, rcond: float, device, dtype):
     """Build compact exact SVD factors ``(U, s_inv, Vh)`` for an ``n_dim x n_dim`` operator."""
-    if n_dim <= 0 or n_dim > int(max_svd_rank) or not bool(live_mask_1d.any()):
+    if n_dim <= 0 or n_dim > int(max_svd_rank):
         return None
-    eye = torch.eye(n_dim, device=device, dtype=dtype)
-    mat = matvec(eye)
-    dev = torch.device(device)
-    if dev.type == 'mps' and mat.numel() * mat.element_size() > 32768:
-        U_cpu, s_cpu, Vh_cpu = torch.linalg.svd(mat.detach().to('cpu'), full_matrices=False)
-        cutoff = max(float(s_cpu[0]) * float(rcond), 2.0 ** -20) if s_cpu.numel() else (2.0 ** -20)
-        s_inv_cpu = torch.where(s_cpu > cutoff, 1.0 / s_cpu.clamp_min(2.0 ** -20), torch.zeros_like(s_cpu))
-        return (U_cpu.to(dev).detach(), s_inv_cpu.to(dev).detach(), Vh_cpu.to(dev).detach())
-    U, s, Vh = torch.linalg.svd(mat, full_matrices=False)
-    cutoff = max(float(s[0]) * float(rcond), 2.0 ** -20) if s.numel() else (2.0 ** -20)
-    s_inv = torch.where(s > cutoff, 1.0 / s.clamp_min(2.0 ** -20), torch.zeros_like(s))
-    return (U.detach(), s_inv.detach(), Vh.detach())
+    u, s, v = factors(matvec(torch.eye(n_dim, device=device, dtype=dtype)))
+    cutoff = (s.amax() * rcond).clamp_min(2. ** -20)
+    return u, torch.where(s > cutoff, s.reciprocal(), 0.), v.T
 
 
-def _svd_cauchy_solve(U: torch.Tensor, s_inv: torch.Tensor, Vh: torch.Tensor,
-                      rhs: torch.Tensor, live_mask: torch.Tensor,
-                      matvec, rmatvec, occ_rows: int | None = None) -> torch.Tensor:
-    """Solve via cached SVD factors plus one differentiable Cauchy ``A^T`` refinement step."""
-    U_t = U.to(device=rhs.device, dtype=rhs.dtype)
-    s_inv_t = s_inv.to(device=rhs.device, dtype=rhs.dtype)
-    Vh_t = Vh.to(device=rhs.device, dtype=rhs.dtype)
-    n_occ = U_t.shape[0] if occ_rows is None else int(occ_rows)
-    rhs_flat = rhs[:n_occ].reshape(n_occ, -1)
-    x0_flat = Vh_t.mT @ ((U_t.mT @ rhs_flat) * s_inv_t[:, None])
-    x0_occ = x0_flat.reshape(n_occ, *rhs.shape[1:])
-    if n_occ < rhs.shape[0]:
-        pad = rhs.new_zeros(rhs.shape[0] - n_occ, *rhs.shape[1:])
-        x0 = torch.cat((x0_occ, pad), dim=0)
-    else:
-        x0 = x0_occ
-    x0 = torch.where(live_mask, x0, torch.zeros_like(x0))
-    r = rhs - matvec(x0)
-    g = rmatvec(r)
-    Ag = matvec(g)
-    num = (g * g).sum(dim=0, keepdim=True)
-    den = (Ag * Ag).sum(dim=0, keepdim=True)
-    eps = 2.0 ** -24 if rhs.dtype == torch.float32 else 2.0 ** -40
-    alpha = torch.where(den > eps, num / den.clamp_min(eps), torch.zeros_like(num))
-    return torch.where(live_mask, x0 + alpha * g, torch.zeros_like(x0))
+def _occupied_inverse(matvec, rhs, live):
+    """Compatibility view for slot-addressed inputs outside a prepared bank."""
+    if not rhs.numel():
+        return torch.zeros_like(rhs)
+    eye = torch.eye(len(rhs), device=rhs.device, dtype=rhs.dtype)
+    weight = matvec(eye.reshape(len(rhs), *([1] * (rhs.ndim-2)), len(rhs))).reshape_as(eye)
+    return Operator(weight, lazy=True).inverse(rhs).masked_fill(~live, 0.)
+
+
+def _cached_inverse(u, reciprocal, vt, rhs, live, matvec):
+    """Reuse published factors and differentiate the map at constant rank."""
+    from SigmaPiOperator import _Inverse
+    n = len(reciprocal)
+    with torch.autocast(rhs.device.type, enabled=False):
+        m = (vt.T * reciprocal) @ u.T
+        if torch.is_grad_enabled():
+            eye = torch.eye(len(rhs), n, device=rhs.device, dtype=rhs.dtype)
+            w = matvec(eye.reshape(len(rhs), *([1] * (rhs.ndim - 2)), n)).reshape_as(eye)[:n]
+            m = _Inverse.apply(w.float(), m)
+        out = (m @ rhs[:n].float().reshape(n, -1)).reshape_as(rhs[:n]).to(rhs)
+    return torch.cat((out, torch.zeros_like(rhs[n:]))).masked_fill(~live, 0.)
 
 
 def unit_apply_t(y: torch.Tensor, source: torch.Tensor,
@@ -637,26 +607,25 @@ class OrthogonalSVDLinear(nn.Module):
 # Dense / rectangular 4-value Pi4 and Sigma4
 # ---------------------------------------------------------------------------
 
+def _published(layer, parameter, chart):
+    """Publish one operator per weight version. Never retain a differentiable graph."""
+    def build():
+        return Operator(layer.coefficients(), chart=chart, lazy=True)
+    if (torch.compiler.is_compiling() or torch.is_inference_mode_enabled()
+            or parameter.requires_grad or parameter.is_inference()):
+        return build()
+    noise = getattr(layer, "noise", None)
+    key = (id(parameter), parameter._version, parameter.device, parameter.dtype, layer.training,
+           None if noise is None else noise.offset._version)
+    previous = layer.__dict__.get("_published")
+    if previous is None or previous[0] != key:
+        previous = key, Operator(layer.coefficients(), chart=chart)
+        layer._published = previous
+    return previous[1]
+
+
 class Pi4(Layer):
-    """4-value unsigned evidence-pair log-domain product layer (solve-free).
-
-    Processes unsigned pairs ``(for, against)`` in ``[0, 1]^2`` on ``lane_dim``
-    (default ``-2``, ``[..., 2, N]`` matching :class:`Layers.PiLayer3`; ``-1``
-    matches ``[..., N, 2]`` field tensors). Never subtracts or negates lanes.
-
-    * ``free=True``: rectangular non-negative weight parameter ``raw``
-      (``W = raw.abs()``, no bias) matching :class:`PiLayer3(free=True)` with
-      CGLS reverse (or ``torch.linalg.pinv`` under ``naive=True``).
-    * ``free=False``: non-negative factored LDU ``W = L D U`` per lane (or joint
-      over all ``2 * nInput -> 2 * nOutput`` lanes when ``cross_lanes=True``),
-      supporting BOTH square and rectangular dimensions. When ``contractive=True``,
-      ``D >= 1`` and ``bias <= 0`` enforce ``pi4(m) <= m`` (identities at ``1``,
-      absorbers at ``0``). For square LDU factors, ``reverse`` computes the
-      exact 1-pass solve-free inverse via :func:`Layers.unit_triangular_inverse`;
-      for rectangular or ``free=True`` factors it runs factor-only
-      :func:`cgls_solve_free` with zero triangular solves (retaining
-      ``solve_triangular`` / ``pinv`` strictly under ``naive=True``).
-    """
+    """One signed exponent per edge, operating on both membership poles."""
 
     def __init__(self, nInput: int, nOutput: int, *, lanes: int = 2,
                  lane_dim: int = -2, free: bool = False, contractive: bool = True,
@@ -664,64 +633,42 @@ class Pi4(Layer):
                  cgls_steps: int = 12, d_max: float | None = None,
                  scale: float | None = None, stable: bool = True, naive: bool = False):
         super().__init__(int(nInput), int(nOutput))
-        self.lanes = int(lanes)
-        self.lane_dim = int(lane_dim)
-        self.free = bool(free)
-        self.contractive = bool(contractive)
-        self.hasBias = bool(hasBias)
-        self.cross_lanes = bool(cross_lanes) and (not self.free)
-        self.cgls_steps = int(cgls_steps)
-        self.stable = bool(stable)
-        self.naive = bool(naive)
+        if lanes != 2 or lane_dim not in (-1, -2):
+            raise ValueError("Pi4 requires a pair of evidence lanes")
+        self.lanes, self.lane_dim = lanes, lane_dim
+        self.free, self.contractive = free, contractive
         self.d_max = float(meronomy_d_max_stable() if d_max is None else d_max)
-
-        if self.free:
-            init_scale = 1.0 / max(1, self.nInput) if scale is None else float(scale)
-            self.raw = nn.Parameter(torch.rand(self.lanes, self.nInput, self.nOutput) * init_scale)
+        if free:
+            # The singleton leading axis preserves the existing feature/seat axes.
+            magnitude = torch.rand(1, nInput, nOutput)
+            mass = .5 if scale is None else float(scale) * nInput / 2
+            self.raw = nn.Parameter(F.normalize(magnitude, p=1, dim=1) * mass)
         else:
-            groups = 1 if self.cross_lanes else self.lanes
-            m_in = self.lanes * self.nInput if self.cross_lanes else self.nInput
-            m_out = self.lanes * self.nOutput if self.cross_lanes else self.nOutput
-            rank = min(m_in, m_out)
-            self._m_in, self._m_out, self._rank = m_in, m_out, rank
-            self.raw_L = nn.Parameter(torch.full((groups, m_in, m_in), -5.0))
-            self.raw_U = nn.Parameter(torch.full((groups, m_out, m_out), -5.0))
-            if self.contractive:
-                self.d = nn.Parameter(torch.full((groups, rank), -5.0))
-            else:
-                self.d = nn.Parameter(torch.full((groups, rank), math.log(math.e - 1.0)))
-            if self.hasBias:
-                self.biasWeight = nn.Parameter(torch.full((groups, m_out), -5.0))
+            self.d = nn.Parameter(torch.full((min(nInput, nOutput),), -5.))
+            if hasBias:
+                self.biasWeight = nn.Parameter(torch.full((nOutput,), -5.))
             else:
                 self.register_parameter("biasWeight", None)
 
-    def _factors(self):
-        dev, dt = self.d.device, self.d.dtype
-        groups = self.d.shape[0]
-        eye_in = torch.eye(self._m_in, device=dev, dtype=dt).unsqueeze(0).expand(groups, -1, -1)
-        eye_out = torch.eye(self._m_out, device=dev, dtype=dt).unsqueeze(0).expand(groups, -1, -1)
-        L = torch.tril(F.softplus(self.raw_L), diagonal=-1) + eye_in
-        U = torch.triu(F.softplus(self.raw_U), diagonal=1) + eye_out
-        if self.contractive:
-            d = 1.0 + F.softplus(self.d)
-            if self.stable:
-                d = d.clamp_max(self.d_max)
-        else:
-            d = F.softplus(self.d).clamp_min(1e-4)
-        b = None
-        if self.biasWeight is not None:
-            b = -F.softplus(self.biasWeight) if self.contractive else self.biasWeight
-        return L, d, U, b
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if any(prefix + key in state_dict for key in ("raw_L", "svd.raw_sigma", "raw_U")):
+            raise RuntimeError(f"{prefix}legacy Pi4 requires explicit signed-operator migration")
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
-    def weights(self) -> torch.Tensor:
-        """Effective non-negative exponent matrices."""
+    def coefficients(self):
         if self.free:
-            return self.noise.magnitude(self.raw) if hasattr(self, 'noise') else self.raw.abs()
-        L, d, U, _ = self._factors()
-        D_embed = torch.zeros(L.shape[0], self._m_in, self._m_out, device=d.device, dtype=d.dtype)
-        idx = torch.arange(self._rank, device=d.device)
-        D_embed[:, idx, idx] = d
-        return L @ D_embed @ U
+            raw = self.noise(self.raw) if hasattr(self, 'noise') else self.raw
+            return raw[0].T
+        d = F.softplus(self.d)
+        if self.contractive:
+            d = (1. + d).clamp_max(self.d_max)
+        return F.pad(torch.diag(d), (0, self.nInput - len(d), 0, self.nOutput - len(d)))
+
+    def weights(self):
+        return self.coefficients().T.abs().expand(2, -1, -1)
+
+    def operator(self):
+        return _published(self, self.raw if self.free else self.d, 'pi')
 
     def _to_lane_second_last(self, t: torch.Tensor) -> torch.Tensor:
         if self.lane_dim == -1:
@@ -733,141 +680,36 @@ class Pi4(Layer):
             return t.transpose(-1, -2)
         return t
 
-    def _apply_ldu_group(self, x: torch.Tensor, L: torch.Tensor,
-                         d: torch.Tensor, U: torch.Tensor) -> torch.Tensor:
-        # x: [batch, groups, m_in] -> [batch, groups, m_out]
-        h = torch.einsum("bgi,gio->bgo", x, L)
-        if self._m_in <= self._m_out:
-            s = F.pad(h * d.unsqueeze(0), (0, self._m_out - self._m_in))
-        else:
-            s = h[..., :self._rank] * d.unsqueeze(0)
-        return torch.einsum("bgi,gio->bgo", s, U)
+    def forward(self, m):
+        x = self._to_lane_second_last(m).movedim(-1, 0)
+        op = self.operator()
+        logs = op.forward(membership_log(x))
+        if not self.free and self.biasWeight is not None:
+            bias = -F.softplus(self.biasWeight) if self.contractive else self.biasWeight
+            logs = logs + bias.view(-1, *([1] * (logs.ndim - 1)))
+        out = op.product(logs, x)
+        return self._from_lane_second_last(out.movedim(0, -1))
 
-    def _adjoint_ldu_group(self, u: torch.Tensor, L: torch.Tensor,
-                           d: torch.Tensor, U: torch.Tensor) -> torch.Tensor:
-        # Adjoint of v @ L @ D @ U is u @ U^T @ D @ L^T: [batch, groups, m_out] -> [batch, groups, m_in]
-        h = torch.einsum("bgo,gio->bgi", u, U)
-        if self._m_in <= self._m_out:
-            s = h[..., :self._rank] * d.unsqueeze(0)
-        else:
-            s = F.pad(h * d.unsqueeze(0), (0, self._m_in - self._rank))
-        return torch.einsum("bgo,gio->bgi", s, L)
-
-    def forward(self, m: torch.Tensor) -> torch.Tensor:
-        """Product over unsigned evidence pairs ``m`` in ``[0, 1]``."""
-        m_kn = self._to_lane_second_last(m)
-        logs = membership_log(m_kn)
-        if self.free:
-            out = torch.exp(torch.einsum("...ki,kio->...ko", logs, self.weights()))
-            return self._from_lane_second_last(out)
-        L, d, U, b = self._factors()
-        lead = logs.shape[:-2]
-        if self.cross_lanes:
-            flat = logs.reshape(-1, 1, self._m_in)
-            y = self._apply_ldu_group(flat, L, d, U)
-            if b is not None:
-                y = y + b.unsqueeze(0)
-            out = torch.exp(y.reshape(*lead, self.lanes, self.nOutput))
-        else:
-            flat = logs.reshape(-1, self.lanes, self.nInput)
-            y = self._apply_ldu_group(flat, L, d, U)
-            if b is not None:
-                y = y + b.unsqueeze(0)
-            out = torch.exp(y.reshape(*lead, self.lanes, self.nOutput))
-        return self._from_lane_second_last(out)
-
-    def reverse(self, z: torch.Tensor) -> torch.Tensor:
-        """Log-domain inverse / pseudoinverse returning unsigned pairs in ``[0, 1]``."""
-        z_kn = self._to_lane_second_last(z)
-        tiny = torch.finfo(z_kn.dtype).tiny
-        logs = torch.log(z_kn.clamp(tiny, 1.0))
-        lead = logs.shape[:-2]
-        if self.free:
-            W = self.weights()  # [K, I, O]
-            flat = logs.reshape(-1, self.lanes, self.nOutput)
-            if self.naive:
-                x_flat = torch.stack(
-                    [flat[:, k, :] @ torch.linalg.pinv(W[k]) for k in range(self.lanes)],
-                    dim=1,
-                )
-            else:
-                x_flat = cgls_solve_free(
-                    lambda v: torch.einsum("bki,kio->bko", v, W),
-                    lambda u: torch.einsum("bko,kio->bki", u, W),
-                    flat,
-                    steps=self.cgls_steps,
-                )
-            out = torch.exp(x_flat.reshape(*lead, self.lanes, self.nInput)).clamp(0.0, 1.0)
-            return self._from_lane_second_last(out)
-
-        L, d, U, b = self._factors()
-        if self.cross_lanes:
-            rhs = logs.reshape(-1, 1, self._m_out)
-            if b is not None:
-                rhs = rhs - b.unsqueeze(0)
-        else:
-            rhs = logs.reshape(-1, self.lanes, self.nOutput)
-            if b is not None:
-                rhs = rhs - b.unsqueeze(0)
-
-        if self.naive:
-            W = self.weights()  # [G, m_in, m_out]
-            if self._m_in == self._m_out:
-                x_flat = torch.stack([
-                    torch.linalg.solve_triangular(
-                        L[g].T,
-                        (torch.linalg.solve_triangular(U[g].T, rhs[:, g, :].T, upper=False, unitriangular=True).T
-                         / d[g]).T,
-                        upper=True,
-                        unitriangular=True,
-                    ).T
-                    for g in range(rhs.shape[1])
-                ], dim=1)
-            else:
-                x_flat = torch.stack(
-                    [rhs[:, g, :] @ torch.linalg.pinv(W[g]) for g in range(rhs.shape[1])],
-                    dim=1,
-                )
-        else:
-            if self._m_in == self._m_out:
-                U_inv = unit_triangular_inverse(U, upper=True)
-                L_inv = unit_triangular_inverse(L, upper=False)
-                z_u = torch.einsum("bgi,gio->bgo", rhs, U_inv) / d.unsqueeze(0)
-                x_flat = torch.einsum("bgi,gio->bgo", z_u, L_inv)
-            else:
-                x_flat = cgls_solve_free(
-                    lambda v: self._apply_ldu_group(v, L, d, U),
-                    lambda u: self._adjoint_ldu_group(u, L, d, U),
-                    rhs,
-                    steps=self.cgls_steps,
-                )
-        out = torch.exp(x_flat.reshape(*lead, self.lanes, self.nInput)).clamp(0.0, 1.0)
-        return self._from_lane_second_last(out)
-
-    @staticmethod
-    def symbols(rows: torch.Tensor, lane_dim: int = -2) -> torch.Tensor:
-        """Collapse an unsigned pair to one signed value ``for - against``."""
-        t = rows.transpose(-1, -2) if lane_dim == -1 else rows
-        return t[..., 0, :] - t[..., 1, :]
+    def reverse(self, z):
+        observed = self._to_lane_second_last(z).movedim(-1, 0)
+        logs = membership_log(observed)
+        if not self.free and self.biasWeight is not None:
+            bias = -F.softplus(self.biasWeight) if self.contractive else self.biasWeight
+            logs = logs - bias.view(-1, *([1] * (logs.ndim - 1)))
+        op = self.operator()
+        # A null inverse row must stay absent, not become exp(0) == 1.
+        # Only a log correction (as in InverseLearning) can omit this mask.
+        chart = op.reverse(logs).clamp_max(0)
+        routes = op.M.sign()
+        present = paired(routes, (observed > 0).float())
+        mandatory = torch.where(op.M.abs() >= 1., routes, 0.)
+        hard = paired(mandatory, (observed <= 0).float())
+        x = torch.where((present > 0) & (hard == 0), chart, -torch.inf).exp()
+        return self._from_lane_second_last(x.movedim(0, -1))
 
 
 class Sigma4(Layer):
-    """4-value unsigned evidence-pair sum/chart layer (solve-free).
-
-    Operates on unsigned evidence pairs ``(for, against)`` across both lanes
-    with NO premature subtraction or negation inside the layer (so DISPUTED/BOTH
-    ``(0.2, 0.2)`` is preserved through both ``forward`` and ``reverse``).
-
-    * ``nonneg=False`` (default): wraps :class:`OrthogonalSVDLinear` over the
-      ``2 * nInput -> 2 * nOutput`` paired space (choosing
-      :class:`SequentialHouseholder` for ``<= 512`` or
-      :class:`GivensButterflyOrthogonal` for ``> 512`` under ``mode='auto'``).
-      Exact 1-pass solve-free pseudoinverse in ``reverse``.
-    * ``nonneg=True``: factored non-negative LDU over ``2 * nInput -> 2 * nOutput``
-      holding all four unsigned routes ``(w_ff, w_fa, w_af, w_aa) >= 0``,
-      inverted in 1 pass via :func:`Layers.unit_triangular_inverse` when square
-      and non-singular (or factor-only :func:`cgls_solve_free` otherwise).
-    """
+    """A paired linear map followed by an optional output chart."""
 
     def __init__(self, nInput: int, nOutput: int, *, nonlinear: bool = True,
                  hasBias: bool = False, lane_dim: int = -1, mode: str = "auto",
@@ -885,31 +727,22 @@ class Sigma4(Layer):
         self.zero = bool(zero)
         self.naive = bool(naive)
 
-        in2, out2 = 2 * self.nInput, 2 * self.nOutput
-        self._in2, self._out2 = in2, out2
-        self._rank = min(in2, out2)
+        self._in2, self._out2 = 2 * nInput, 2 * nOutput
+        self.s_max = s_max
+        self.weight = nn.Parameter(torch.zeros(nOutput, nInput) if zero else torch.eye(nOutput, nInput))
+        self.bias = nn.Parameter(torch.zeros(self._out2)) if hasBias else None
 
-        if self.nonneg:
-            init_scale = 0.0 if self.zero else (0.25 / max(1.0, math.sqrt(in2)) if scale is None else float(scale))
-            if self.zero:
-                self.raw_L = nn.Parameter(torch.full((in2, in2), -20.0))
-                self.raw_U = nn.Parameter(torch.full((out2, out2), -20.0))
-                self.d = nn.Parameter(torch.zeros(self._rank))
-            else:
-                self.raw_L = nn.Parameter(torch.full((in2, in2), -5.0))
-                self.raw_U = nn.Parameter(torch.full((out2, out2), -5.0))
-                target = max(1e-3, init_scale * math.sqrt(in2))
-                self.d = nn.Parameter(torch.full((self._rank,), math.log(math.expm1(target))))
-            self.svd = None
-        else:
-            self.svd = OrthogonalSVDLinear(
-                in2, out2, mode=self.mode, n_reflections=n_reflections,
-                n_sweeps=n_sweeps, s_max=s_max, zero=self.zero, naive=self.naive)
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if any(prefix + key in state_dict for key in ("raw_L", "svd.raw_sigma", "raw_U")):
+            raise RuntimeError(f"{prefix}legacy Sigma4 requires explicit signed-operator migration")
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
-        if self.hasBias:
-            self.bias = nn.Parameter(torch.zeros(out2))
-        else:
-            self.register_parameter("bias", None)
+    def coefficients(self):
+        w = self.noise(self.weight) if hasattr(self, 'noise') else self.weight
+        return w.abs() if self.nonneg else w
+
+    def operator(self):
+        return _published(self, self.weight, 'sigma')
 
     def _flatten_lanes(self, x: torch.Tensor) -> tuple[torch.Tensor, tuple[int, ...]]:
         if self.lane_dim == -2:
@@ -926,87 +759,24 @@ class Sigma4(Layer):
         out = z.reshape(*lead, width, 2)
         return out.transpose(-1, -2) if self.lane_dim == -2 else out
 
-    def _nonneg_factors(self):
-        dev, dt = self.d.device, self.d.dtype
-        eye_in = torch.eye(self._in2, device=dev, dtype=dt)
-        eye_out = torch.eye(self._out2, device=dev, dtype=dt)
-        L = torch.tril(F.softplus(self.raw_L), diagonal=-1) + eye_in
-        U = torch.triu(F.softplus(self.raw_U), diagonal=1) + eye_out
-        if self.zero:
-            d = self.noise.magnitude(self.d) if hasattr(self, 'noise') else self.d.abs()
-        else:
-            raw = self.noise(self.d) if hasattr(self, 'noise') else self.d
-            d = F.softplus(raw).clamp_min(1e-4)
-        return L, d, U
+    def _source(self, x):
+        return (x.transpose(-1, -2) if self.lane_dim == -2 else x).movedim(-2, 0)
 
-    def _nonneg_forward_linear(self, flat: torch.Tensor, L: torch.Tensor,
-                               d: torch.Tensor, U: torch.Tensor) -> torch.Tensor:
-        h = flat @ L
-        if self._in2 <= self._out2:
-            s = F.pad(h * d, (0, self._out2 - self._in2))
-        else:
-            s = h[..., :self._rank] * d
-        return s @ U
+    def _restore(self, y):
+        y = y.movedim(0, -2)
+        return y.transpose(-1, -2) if self.lane_dim == -2 else y
 
-    def _nonneg_adjoint_linear(self, u: torch.Tensor, L: torch.Tensor,
-                               d: torch.Tensor, U: torch.Tensor) -> torch.Tensor:
-        h = u @ U.T
-        if self._in2 <= self._out2:
-            s = h[..., :self._rank] * d
-        else:
-            s = F.pad(h * d, (0, self._in2 - self._rank))
-        return s @ L.T
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Map unsigned evidence pairs ``(for, against)`` forward."""
-        flat, lead = self._flatten_lanes(x)
-        if self.nonneg:
-            L, d, U = self._nonneg_factors()
-            out_flat = self._nonneg_forward_linear(flat, L, d, U)
-        else:
-            out_flat = self.svd.forward(flat)
+    def forward(self, x):
+        out = self.operator().forward(self._source(x))
         if self.bias is not None:
-            out_flat = out_flat + self.bias
-        if self.nonlinear:
-            out_flat = torch.tanh(out_flat)
-        return self._unflatten_lanes(out_flat, lead, self.nOutput)
+            out = out + self.bias.view(self.nOutput, *([1] * (out.ndim - 2)), 2)
+        return self._restore(torch.tanh(out) if self.nonlinear else out)
 
-    def reverse(self, y: torch.Tensor) -> torch.Tensor:
-        """Invert / pseudoinvert unsigned evidence pairs back to input lanes."""
-        if self.lane_dim == -2:
-            if y.shape[-2:] != (2, self.nOutput):
-                raise ValueError(f"Expected trailing shape (2, {self.nOutput}), got {tuple(y.shape[-2:])}")
-            lead = y.shape[:-2]
-            flat_y = y.transpose(-1, -2).reshape(*lead, self._out2)
-        else:
-            if y.shape[-2:] != (self.nOutput, 2):
-                raise ValueError(f"Expected trailing shape ({self.nOutput}, 2), got {tuple(y.shape[-2:])}")
-            lead = y.shape[:-2]
-            flat_y = y.reshape(*lead, self._out2)
-
-        a = bounded_atanh(flat_y, EPS_LOG) if self.nonlinear else flat_y
+    def reverse(self, y):
+        a = self._source(bounded_atanh(y, EPS_LOG) if self.nonlinear else y)
         if self.bias is not None:
-            a = a - self.bias
-        if self.nonneg:
-            L, d, U = self._nonneg_factors()
-            if self.naive:
-                eye = torch.eye(self._in2, device=a.device, dtype=a.dtype)
-                W = self._nonneg_forward_linear(eye, L, d, U)
-                in_flat = a @ torch.linalg.pinv(W)
-            elif self._in2 == self._out2 and not self.zero:
-                U_inv = unit_triangular_inverse(U, upper=True)
-                L_inv = unit_triangular_inverse(L, upper=False)
-                in_flat = ((a @ U_inv) / d) @ L_inv
-            else:
-                in_flat = cgls_solve_free(
-                    lambda v: self._nonneg_forward_linear(v, L, d, U),
-                    lambda u: self._nonneg_adjoint_linear(u, L, d, U),
-                    a,
-                    steps=self.cgls_steps,
-                )
-        else:
-            in_flat = self.svd.reverse(a)
-        return self._unflatten_lanes(in_flat, lead, self.nInput)
+            a = a - self.bias.view(self.nOutput, *([1] * (a.ndim - 2)), 2)
+        return self._restore(self.operator().reverse(a))
 
     @staticmethod
     def negate(pair: torch.Tensor, lane_dim: int = -1) -> torch.Tensor:
@@ -1044,6 +814,11 @@ class SigmaPi4Layer(Layer):
             nHidden, nOutput, lane_dim=-2, mode=mode,
             n_reflections=n_reflections,
             nonneg=nonneg_sigma, s_max=s_max, zero=zero, naive=naive)
+        # An isolated expanding stage starts with independently recoverable
+        # coordinates. Predictor stacks initialize their mixed features below.
+        if nHidden >= nInput and not zero:
+            with torch.no_grad():
+                self.pi.raw.copy_(torch.eye(nInput, nHidden)[None] * .5)
         self.layers.extend((self.pi, self.sigma))
         from util import TheXMLConfig
         self.ergodic = TheXMLConfig.get('architecture.ergodic', default=False) if ergodic is None else ergodic
@@ -1059,9 +834,7 @@ class SigmaPi4Layer(Layer):
         owner.noise = WeightNoise(weight, 1 / math.sqrt(max(1, weight.numel())), certainty=certainty)
 
     def _diagonal(self):
-        if self.sigma.nonneg:
-            return self.sigma, self.sigma.d
-        return self.sigma.svd, self.sigma.svd.raw_sigma
+        return self.sigma, self.sigma.weight
 
     def set_sigma(self, sigma):
         if self.ergodic:
@@ -1115,47 +888,8 @@ class SigmaPi4Layer(Layer):
 
 
 def batched_marker_stacks(stacks, value):
-    """Leading axis indexes independent free-Pi / Householder stacks."""
-    if hasattr(stacks[0].stages[0], '_inverse_receipt'):
-        return torch.stack([stack(value[i]) for i, stack in enumerate(stacks)])
-
-    def reflect(x, maps, reverse):
-        vectors = torch.stack([q.vs for q in maps])
-        norm = vectors.square().sum(-1, keepdim=True)
-        scale = torch.where(norm > 1e-12, 2 / norm.clamp_min(1e-12), 0.)
-        steps = range(maps[0].k)
-        for i in reversed(steps) if reverse else steps:
-            v = vectors[:, i, None]
-            # CPU bmm changes the reduction order of the original mv
-            # (and autocast can lower its precision). Keep each CPU dot
-            # in that order while batching the other stack contractions.
-            if x.device.type == 'cpu':
-                dot = torch.stack([x[j] @ vectors[j, i] for j in range(len(maps))])[..., None]
-            else:
-                dot = torch.einsum('rnd,rd->rn', x, vectors[:, i])[..., None]
-            x = x - (scale[:, i, None] * dot) * v
-        return x
-
-    for i in range(len(stacks[0].stages)):
-        stages = [stack.stages[i] for stack in stacks]
-        weights = torch.stack([stage.pi.weights() for stage in stages])
-        pi = torch.exp(torch.einsum('r...ki,rkio->r...ko', membership_log(value), weights))
-        x = pi.transpose(-1, -2).flatten(-2).flatten(1, -2)
-        maps = [stage.sigma.svd for stage in stages]
-        x = reflect(x, [m.q_in for m in maps], False)
-        diagonal = torch.stack([m.singular_values() for m in maps])
-        x = x[..., :maps[0].rank] * diagonal[:, None]
-        if maps[0].n_out > maps[0].rank:
-            x = F.pad(x, (0, maps[0].n_out - maps[0].rank))
-        x = reflect(x, [m.q_out for m in maps], True)
-        if stages[0].sigma.bias is not None:
-            x = x + torch.stack([stage.sigma.bias for stage in stages])[:, None]
-        if stages[0].sigma.nonlinear:
-            x = torch.tanh(x)
-        value = x.reshape(*pi.shape[:-2], -1, 2).transpose(-1, -2)
-        if stages[0].reduce_output:
-            value = clamp_activation(value[..., 0, :] - value[..., 1, :], -1., 1.)
-    return value
+    """Each marker uses its own versioned paired operator and learning receipt."""
+    return torch.stack([stack(value[i]) for i, stack in enumerate(stacks)])
 
 
 def smooth_lanes(x: torch.Tensor) -> torch.Tensor:
@@ -1204,6 +938,27 @@ class SigmaPi4Stack(nn.Module):
                         naive=naive,
                     )
                 )
+            with torch.no_grad():
+                for level, stage in enumerate(self.stages):
+                    raw = stage.pi.raw
+                    if level:
+                        # Start subsequent products as unit-mass pass-throughs.
+                        # A second dense random mixture washes out contrast.
+                        nn.init.eye_(raw[0])
+                    else:
+                        raw.uniform_(-1., 1.)
+                        mass = 1. if pairs > 1 else .5
+                        raw.copy_(F.normalize(raw, p=1, dim=1) * mass)
+                    if not stage.sigma.zero:
+                        # Alternating pole offsets break global swap symmetry
+                        # without preferring either pole across the population.
+                        bias = raw.new_zeros(stage.sigma._out2)
+                        bias[::4] = 1.
+                        bias[3::4] = 1.
+                        stage.sigma.bias = nn.Parameter(bias)
+                    elif stage.reduce_output:
+                        # The readout already clips the measured difference.
+                        stage.sigma.nonlinear = False
             if few is not None:
                 raw = self.stages[0].pi.raw
                 with torch.no_grad():
@@ -1271,9 +1026,7 @@ def dormant_reads(owners, weights, selected, threshold):
 class SparsePi4(SparsePiLDU):
     """Solve-free 4-value drop-in replacement for :class:`Layers.SparsePiLDU`.
 
-    Replaces ``unit_solve`` triangular substitution loops in ``back`` with
-    static-step factor-only :func:`cgls_solve_free` over ``unit_apply`` /
-    :func:`unit_apply_t`, keeping exact ``unit_solve`` available under ``naive=True``.
+    The legacy slot layout is decoded into a shared signed map.
     Uses coarse power-of-two active slot/entry buckets (``_bucket_slots``,
     ``_bucket_n``) during compilation so Inductor allocates O(active) buffers
     instead of full capacity (``2 * entries``).
@@ -1506,9 +1259,7 @@ class SparsePi4(SparsePiLDU):
         return True
 
     def back(self, y: torch.Tensor) -> torch.Tensor:
-        """Invert ``[slots, ..., 2]`` via cached SVD + Cauchy step or CGLS fallback."""
-        if self.naive:
-            return super().back(y)
+        """Invert ``[slots, ..., 2]`` via the published or current device factors."""
         if not torch.compiler.is_compiling() and not self._n:
             return torch.zeros_like(y)
         flat = y.movedim(-1, 1).flatten(0, 1)
@@ -1517,9 +1268,9 @@ class SparsePi4(SparsePiLDU):
         svd = self._svd_factors
         if svd is not None and svd[0] == self._topology and svd[1] <= y.shape[0]:
             _, occ_slots, U, s_inv, Vh = svd
-            solved = _svd_cauchy_solve(U, s_inv, Vh, flat, live_full, matvec, rmatvec, occ_rows=2 * occ_slots)
+            solved = _cached_inverse(U, s_inv, Vh, flat, live_full, matvec)
         else:
-            solved = cgls_solve_free(matvec, rmatvec, flat, steps=self.cgls_steps, sum_dim=0, x_mask=live_full)
+            solved = _occupied_inverse(matvec, flat, live_full)
         return solved.unflatten(0, (y.shape[0], 2)).movedim(1, -1)
 
     @torch.no_grad()
@@ -1546,9 +1297,7 @@ class SparsePi4(SparsePiLDU):
 class SparseSigma4(SelectedSigma):
     """Solve-free 4-value drop-in replacement for :class:`Layers.SelectedSigma`.
 
-    Replaces ``unit_solve`` loops in :meth:`back` and :meth:`_compact_back` with
-    static-step factor-only :func:`cgls_solve_free`, retaining ``unit_solve``
-    strictly under ``naive=True``. Also provides :meth:`back_lanes_4` so
+    The slot compatibility adapter uses a factored inverse so
     disputed/both pairs ``(for, against)`` can round-trip without premature
     subtraction.
     """
@@ -1676,8 +1425,8 @@ class SparseSigma4(SelectedSigma):
     def _sums(self, values, inputs, rows, stream_rows, *, piles=False,
               reduce_lanes=False, signed_input=False, filtered_presence=False, full_routes=None):
         matrix = getattr(self, '_graph_matrix', None)
-        if matrix is not None and piles and not filtered_presence:
-            return matrix.forward(values, inputs, rows, stream_rows)
+        if matrix is not None and piles:
+            return matrix.forward(values, inputs, rows, stream_rows, filtered=filtered_presence)
         # A full bank with no indexed routes has zero contribution
         # outside its candidate seats. Avoid constructing an empty LDU.
         sparse = None
@@ -1717,10 +1466,17 @@ class SparseSigma4(SelectedSigma):
         return torch.where(valid, dense, sparse)
 
     def back_rows(self, a, inputs, known=None, *, checkpointed=False, support=None):
+        matrix = getattr(self, '_graph_matrix', None)
+        if matrix is not None:
+            ids = as_index(inputs, matrix.op.weight.device)
+            both = matrix.reverse(signed_lanes(a, dim=-1), index_range(self.nOutput, ids.device), ids, known, support)
+            return both[..., 0] - both[..., 1]
         sparse = super().back_rows(a, inputs, known, checkpointed=checkpointed)
         return self._complete_inverse(sparse, a, inputs, known, support)
 
     def back_presence(self, sums, inputs, known=None, *, measured=False, checkpointed=False, support=None):
+        # Presence has a single unknown per percept. Established routes
+        # determine their own inputs before wide candidates see the residual.
         sparse = super().back_presence(sums, inputs, known, measured=measured, checkpointed=checkpointed)
         if measured:
             return sparse
@@ -1737,8 +1493,8 @@ class SparseSigma4(SelectedSigma):
         if not len(ids):
             return sums.new_zeros(0, *sums.shape[1:])
         matrix = getattr(self, '_graph_matrix', None)
-        if matrix is not None and not gate and (known is None or matrix.op.free_inverse is not None):
-            return matrix.reverse(sums, index_range(self.nOutput, sums.device), ids, known)
+        if matrix is not None:
+            return matrix.reverse(sums, index_range(self.nOutput, sums.device), ids, known, filtered=gate)
         # 1. Sparse indexed entries via SelectedSigma's two-lane normalized transpose.
         active = torch.arange(self.nOutput, device=sums.device)
         if self.four_routes is not None or not self.negation.scale:
@@ -1792,9 +1548,9 @@ class SparseSigma4(SelectedSigma):
 
     def back_lanes(self, sums, active_rows, known=None, *, full_routes=None, products=None):
         matrix = getattr(self, '_graph_matrix', None)
-        if matrix is not None and known is None:
+        if matrix is not None:
             ids = index_range(self.nInput, sums.device) if products is None else products
-            return ids, matrix.reverse(sums, active_rows, ids)
+            return ids, matrix.reverse(sums, active_rows, ids, known)
         cols, result = super().back_lanes(sums, active_rows, known)
         if not hasattr(self, 'source_range'):
             return cols, result
@@ -1834,77 +1590,51 @@ class SparseSigma4(SelectedSigma):
         return index_range(self.nInput, device=sums.device), out.index_add(0, ids, projected.movedim(-1, 0).to(sums))
 
     def _complete_inverse(self, sparse, a, inputs, known, support, *, nonneg_both_lanes=False):
-        """Solve the residual on columns still free after the indexed solve."""
+        """Restricted candidate inverse when indexed inputs have already been recovered."""
         if not hasattr(self, 'full_start') or not len(inputs):
             return sparse
-        # Exit bf16/fp16 autocast so CGLS + Ruiz equilibration run in fp32 without rounding blowup.
-        with torch.amp.autocast(device_type=a.device.type, enabled=False):
-            ids = as_index(inputs, a.device)
-            owners = self.owner_table().flatten()
-            occupied = torch.zeros(self.nInput + 1, device=a.device, dtype=torch.bool)
-            occupied.scatter_(0, torch.where(owners >= 0, owners, self.nInput), True)
-            free = ~occupied.index_select(0, ids.clamp(0, self.nInput))
-            if support is not None:
-                free = free & support
-            solve_dtype = torch.float32 if a.dtype in (torch.float16, torch.bfloat16) else a.dtype
+        ids = as_index(inputs, a.device)
+        occupied = torch.zeros(self.nInput + 1, device=a.device, dtype=torch.bool)
+        owners = self.owner_table().flatten()
+        occupied.scatter_(0, torch.where(owners >= 0, owners, self.nInput), True)
+        if known is not None:
+            given, held = known
+            held = as_index(held, a.device)
+            occupied.scatter_(0, held, True)
+        free = (ids >= 0) & ~occupied.index_select(0, ids.clamp(0, self.nInput))
+        if support is not None:
+            free = free & support
+
+        def complete(base, rows, signed, allowed):
+            # The two poles are separate observations of the SAME scalar
+            # presence. Form their equations from a single signed weight.
+            target = rows.float()
+            def equations(cols):
+                w = signed(cols).float()
+                return torch.cat((w.relu(), (-w).relu())) if nonneg_both_lanes else w
             if nonneg_both_lanes:
-                w_fn = lambda cols: torch.cat(self._full_weights_lanes(cols), dim=0)
-                t0 = a[..., 0].narrow(0, self.full_start, self.n_candidates).movedim(0, -1)
-                t1 = a[..., 1].narrow(0, self.full_start, self.n_candidates).movedim(0, -1)
-                target = torch.cat((t0, t1), dim=-1).to(solve_dtype)
-                determined = support is not None or ids.numel() <= 2 * self.n_candidates
-                # With more columns than equations, occupancy (including
-                # repeated IDs) decides which solve applies on device.
-                ambiguous = not determined
-            else:
-                w_fn = self._full_weights
-                target = a.narrow(0, self.full_start, self.n_candidates).movedim(0, -1).to(solve_dtype)
-                determined = False
-            if known is not None:
-                values, known_ids = known
-                target = target - F.linear(values.movedim(0, -1).to(solve_dtype), w_fn(known_ids).to(solve_dtype))
-            weights = w_fn(inputs).to(solve_dtype)
-            residual = target - F.linear(sparse.movedim(0, -1).to(solve_dtype), weights)
-            eps = torch.finfo(solve_dtype).eps
-            if nonneg_both_lanes and (determined or ambiguous):
-                # Two Ruiz equilibration passes on stacked (w⁺, w⁻) equations keep
-                # over/well-determined candidate solves exact with minimal stabilization.
-                wn = weights
-                res_r = residual
-                total_col_scale = weights.new_ones(weights.shape[1])
-                for _ in range(2):
-                    row_norm = wn.detach().pow(2).sum(-1, keepdim=True).sqrt()
-                    row_live = row_norm > 0
-                    wn = torch.where(row_live, wn / row_norm.clamp_min(eps), 0.)
-                    res_r = torch.where(row_live.squeeze(-1), res_r / row_norm.squeeze(-1).clamp_min(eps), 0.)
-                    col_norm = wn.detach().pow(2).sum(0).sqrt()
-                    col_live = col_norm > 0
-                    wn = torch.where(col_live, wn / col_norm.clamp_min(eps), 0.)
-                    total_col_scale = torch.where(col_live, total_col_scale * col_norm.clamp_min(eps), total_col_scale)
-                delta = linear_cgls_solve_free(
-                    wn, res_r,
-                    steps=max(self.cgls_steps, min(2 * weights.shape[0], 32)),
-                    damping=1e-7,
-                    x_mask=free,
-                )
-                final_col_live = weights.detach().pow(2).sum(0) > 0
-                delta = torch.where(final_col_live, delta / total_col_scale.clamp_min(eps), 0.)
-                if determined:
-                    return sparse + delta.movedim(-1, 0).to(sparse)
-                exact = delta
-            # Normalize weights to max-abs <= 1 so damping=1e-3 acts relative to active weights.
-            scale = weights.detach().abs().amax().clamp(min=eps, max=1.)
-            weights = weights / scale
-            residual = residual / scale
-            delta = linear_cgls_solve_free(
-                weights, residual,
-                steps=min(self.cgls_steps, 2 * self.n_candidates if nonneg_both_lanes else self.n_candidates),
-                damping=1e-3 if nonneg_both_lanes else 0.0,
-                x_mask=free,
-            )
-            if nonneg_both_lanes and ambiguous:
-                delta = torch.where(free.sum(-1).amax() <= 2 * self.n_candidates, exact, delta)
-            return sparse + delta.movedim(-1, 0).to(sparse)
+                target = torch.cat((target[..., 0], target[..., 1]))
+            if known is not None and len(held):
+                target = target - F.linear(given.float().movedim(0, -1), equations(held)).movedim(-1, 0)
+            w = equations(ids)
+            residual = target - F.linear(base.float().movedim(0, -1), w).movedim(-1, 0)
+            delta = Operator(w * allowed, lazy=True).inverse(residual)
+            return base + delta.to(base)
+
+        with torch.autocast(a.device.type, enabled=False):
+            if getattr(self, 'rf_capacity', 0):
+                # Adopted rows no longer belong to the candidate pool.
+                # Recover their live support first and protect it from reuse.
+                rf = a.new_zeros(self.rf_capacity, self.nInput, dtype=torch.float32)
+                rf.scatter_add_(1, self.rf_indices.clamp_min(0),
+                                self.rf_weights.float().masked_fill(
+                                    (self.rf_indices < 0) | ~self.rf_live[:, None], 0.))
+                def promoted(cols):
+                    return rf.index_select(1, cols.clamp(0, self.nInput - 1))
+                sparse = complete(sparse, a.narrow(0, self.rf_start, self.rf_capacity), promoted, free)
+                free = free & ~promoted(ids).ne(0).any(0)
+            return complete(sparse, a.narrow(0, self.full_start, self.n_candidates),
+                            self._full_weights, free)
 
     def forward(self, values, inputs, rows, *, include_candidates=False,
                 candidate_inputs=None, **options):
@@ -2044,20 +1774,16 @@ class SparseSigma4(SelectedSigma):
         return self._svd_compact is not None or self._svd_full is not None
 
     def back(self, a: torch.Tensor) -> torch.Tensor:
-        """Way back over concepts' slots ``[nOutput, F]`` via cached SVD + Cauchy or CGLS."""
-        if self.naive:
-            return super().back(a)
+        """Way back over concepts' slots ``[nOutput, F]`` via device factors."""
         matvec, rmatvec, live_mask = self._full_ldu_operators(a.dtype, a.device)
         live_full = live_mask.expand_as(a)
         svd = self._svd_full
         if svd is not None and svd[0] == self._topology and svd[1] == self.nOutput:
-            return _svd_cauchy_solve(*svd[2:], a, live_full, matvec, rmatvec)
-        return cgls_solve_free(matvec, rmatvec, a, steps=self.cgls_steps, sum_dim=0, x_mask=live_full)
+            return _cached_inverse(*svd[2:], a, live_full, matvec)
+        return _occupied_inverse(matvec, a, live_full)
 
     def _compact_back(self, a_act: torch.Tensor, layout: dict) -> torch.Tensor:
-        """Compact way back over active concept slots via cached SVD + Cauchy or CGLS."""
-        if self.naive:
-            return super()._compact_back(a_act, layout)
+        """Compact way back over active concept slots via device factors."""
         n_slots = layout["active_slots"].shape[0]
         y = a_act.new_zeros(n_slots, a_act.shape[1])
         if layout["out_slot_idx"].shape[0]:
@@ -2066,9 +1792,9 @@ class SparseSigma4(SelectedSigma):
         live_full = concept_mask.expand_as(y)
         svd = self._svd_compact
         if svd is not None and svd[0] == self._topology and svd[1] == n_slots:
-            z = _svd_cauchy_solve(*svd[2:], y, live_full, matvec, rmatvec)
+            z = _cached_inverse(*svd[2:], y, live_full, matvec)
         else:
-            z = cgls_solve_free(matvec, rmatvec, y, steps=self.cgls_steps, sum_dim=0, x_mask=live_full)
+            z = _occupied_inverse(matvec, y, live_full)
         return z.index_select(0, layout["held_sym_slot_idx"])
 
     def back_lanes_4(self, piles: torch.Tensor, inputs: torch.Tensor,

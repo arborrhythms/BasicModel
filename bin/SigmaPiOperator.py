@@ -1,0 +1,330 @@
+"""Shared signed Sigma/Pi maps. Axes are [destination, source] and [source, ..., pole]."""
+from typing import NamedTuple
+
+import torch
+from torch.nn import functional as F
+
+K = 16
+
+
+class DelayedColumns(NamedTuple):
+    """The complete structural delay block supplied by Salience.past."""
+    values: torch.Tensor
+    ids: torch.Tensor
+
+
+def orthogonalize(q):
+    """Newton–Schulz retraction for a near-orthonormal frame."""
+    return .5 * q @ (3 * torch.eye(q.size(1), device=q.device, dtype=q.dtype) - q.T @ q)
+
+
+def _basis(w):
+    """Parallel cyclic Jacobi rotations of the small row Gram matrix.
+
+    Only used to initialize a bank or reconcile its projected support. Fixed
+    sweeps avoid convergence reads and Metal linalg's CPU fallback.
+    """
+    n = w.size(0)
+    eye = torch.eye(n, device=w.device, dtype=w.dtype)
+    if n < 2:
+        return eye
+    width = n + n % 2
+    # The final participant in an odd group is a bye.
+    order = torch.arange(width, device=w.device)
+    match = torch.stack([torch.cat((order[:1], order[1:].roll(t))) for t in range(width - 1)])
+    partner = match.flip(1).gather(1, match.argsort(1))[:, :n]
+    partner = torch.where(partner < n, partner, order[:n])
+    a = w @ w.T
+    q = eye
+    for _ in range(7):
+        for other in partner.unbind():
+            diag = a.diagonal()
+            b = a[order[:n], other]
+            diff = diag - diag[other]
+            sign = torch.where(diff == 0, torch.where(order[:n] < other, 1., -1.), diff.sign())
+            tangent = 2 * b * sign / (diff.abs() + torch.hypot(diff, 2*b)).clamp_min(1e-30)
+            tangent = torch.where(order[:n] == other, 0., tangent)
+            c = torch.rsqrt(1 + tangent.square())
+            # The block rotation has two entries per column. Apply directly
+            # instead of forming three dense square matrix products.
+            sn = tangent * c
+            q = q * c + q.index_select(1, other) * sn
+            a = a * c + a.index_select(1, other) * sn
+            a = a * c[:, None] + a.index_select(0, other) * sn[:, None]
+            a = .5 * (a + a.T)
+    return orthogonalize(q)
+
+
+@torch.no_grad()
+def factors(w):
+    with torch.autocast(w.device.type, enabled=False):
+        return _factors(w.float())
+
+
+def _factors(w):
+    """Thin factors of a signed bank, including rank-deficient inputs."""
+    if not w.numel():
+        return w.new_empty(w.size(0), 0), w.new_empty(0), w.new_empty(w.size(1), 0)
+    transposed = w.size(0) > w.size(1)
+    a = w.T if transposed else w
+    u = _basis(a)
+    v = a.T @ u
+    s = v.norm(dim=0)
+    s, at = s.sort(descending=True)
+    u, v = u[:, at], v[:, at]
+    # Only the reciprocal is regularized. Retain small forward gains.
+    cutoff = (s.amax() * torch.finfo(s.dtype).eps).clamp_min(torch.finfo(s.dtype).tiny)
+    live = s > cutoff
+    v = v / s.clamp_min(cutoff)
+    # Complete null directions with a projected coordinate. Only the
+    # supported directions contribute to the reciprocal.
+    cols = []
+    for i in range(len(s)):
+        vec = v[:, i]
+        if i:
+            prior = torch.stack(cols, 1)
+            index = prior.square().sum(1).argmin().view(1)
+            unit = torch.zeros_like(vec).scatter(0, index, 1.)
+            vec = torch.where(live[i], vec, unit)
+            vec = vec - prior @ (prior.T @ vec)
+        else:
+            vec = torch.where(live[i], vec, torch.zeros_like(vec).index_fill(0, at.new_zeros(1), 1.))
+        cols.append(F.normalize(vec, dim=0))
+    v = orthogonalize(torch.stack(cols, 1))
+    s = torch.where(live, s, 0.)
+    return (v, s, u) if transposed else (u, s, v)
+
+
+def inverse_matrix(triple):
+    u, s, v = triple
+    if not s.numel():
+        return v.new_zeros(v.size(0), u.size(0))
+    cutoff = (s.amax() * 2.**-12).clamp_min(2.**-20)
+    reciprocal = torch.where(s > cutoff, s.reciprocal(), 0.)
+    with torch.autocast(u.device.type, enabled=False):
+        return (v * reciprocal) @ u.T
+
+
+def paired(w, x):
+    """Split signed edges, never evidence. x is [source, ..., 2]."""
+    if not w.size(1):
+        return x.new_zeros(len(w), *x.shape[1:])
+    flat = x.flatten(1, -2) if x.ndim > 2 else x[:, None]
+    with torch.autocast(x.device.type, enabled=False):
+        flat = flat.float()
+        # Select a right derivative at zero so a silent head can learn.
+        pos = torch.where(w >= 0, w, 0.)
+        y = pos @ flat.flatten(1) + (-w).relu() @ flat.flip(-1).flatten(1)
+    return y.reshape(len(w), *x.shape[1:]).to(x)
+
+
+def filtered_pair(w, x):
+    """Two gates on one percept presence, each illuminating its own pole."""
+    if not w.size(1):
+        return x.new_zeros(len(w), *x.shape[1:])
+    with torch.autocast(x.device.type, enabled=False):
+        pos = w.relu() @ x[..., 0].reshape(w.size(1), -1).float()
+        neg = (-w).relu() @ x[..., 1].reshape(w.size(1), -1).float()
+    return torch.stack((pos, neg), -1).reshape(len(w), *x.shape[1:]).to(x)
+
+
+def gather_dot(indices, weights, x):
+    """Each promoted row reads just K addresses, independently on both poles."""
+    lanes = x[indices.clamp_min(0)]
+    shape = (*weights.shape, *([1] * (x.ndim - 1)))
+    w = weights.masked_fill(indices < 0, 0.).view(shape)
+    return (w.relu() * lanes + (-w).relu() * lanes.flip(-1)).sum(1).to(x)
+
+
+class _Inverse(torch.autograd.Function):
+    """Constant-rank Moore–Penrose derivative without differentiating Jacobi."""
+    @staticmethod
+    def forward(ctx, w, m):
+        ctx.save_for_backward(w, m)
+        return m
+
+    @staticmethod
+    def backward(ctx, g):
+        w, m = ctx.saved_tensors
+        with torch.autocast(w.device.type, enabled=False):
+            gm = g.float() @ m.T
+            a = g.T @ m
+            return (-m.T @ gm + (a - (w @ m) @ a) @ m.T
+                    + m.T @ (gm.T - (gm.T @ m) @ w)), None
+
+
+class Operator:
+    """One signed map, two execution layouts and one joint pseudoinverse."""
+
+    def __init__(self, weights, rows=None, *, held=None, narrow=0, record=False,
+                 chart='sigma', rank=None, lazy=False):
+        self.rows, self.held, self.narrow = rows, held, narrow
+        self.chart = chart
+        self.rank = min(weights.shape) if rank is None else rank
+        if not 0 <= self.rank <= min(weights.shape) or chart not in ('sigma', 'pi'):
+            raise ValueError('invalid operator rank or chart')
+        self.samples = [] if record else None
+        self.weight = weights.float()
+        self._triple = self._inverse = self.free_inverse = None
+        if not lazy or held is not None or narrow or rank is not None:
+            self.refresh(weights)
+
+    @property
+    def triple(self):
+        if self._triple is None:
+            self._triple = factors(self.weight)
+        return self._triple
+
+    @property
+    def U(self):
+        return self.triple[0]
+
+    @property
+    def sigma(self):
+        return self.triple[1]
+
+    @property
+    def V(self):
+        return self.triple[2]
+
+    @property
+    def M(self):
+        if self._inverse is None:
+            self._inverse = inverse_matrix(self.triple)
+        return self._inverse
+
+    def _map(self, conditional=False, support=None):
+        w = self.weight
+        if conditional and self.free_inverse is None:
+            raise ValueError("no held layout published for this operator")
+        if conditional and (support is not None or w.requires_grad):
+            w = w.clone()
+            w[:, self.held] = 0
+        if support is not None:
+            w = w * support.to(w)
+            m = inverse_matrix(factors(w))
+        else:
+            m = self.free_inverse if conditional else self.M
+        return _Inverse.apply(w, m) if w.requires_grad and torch.is_grad_enabled() else m
+
+    @torch.no_grad()
+    def refresh(self, weights):
+        self.weight = weights.detach().float().clone()
+        u, s, v = factors(self.weight)
+        r = self.rank
+        self._triple = (u[:, :r], s[:r], v[:, :r])
+        with torch.autocast(weights.device.type, enabled=False):
+            rebuilt = (self.U * self.sigma) @ self.V.T
+        # Exact zeros belong to topology. Preserve declared unit exponents
+        # at the mandatory-factor boundary through fp32 retraction.
+        if r < len(s):
+            self.weight = rebuilt
+        else:
+            boundary = self.weight == 0
+            if self.chart == 'pi':
+                boundary = boundary | (self.weight.abs() == 1)
+            self.weight = torch.where(boundary, self.weight, rebuilt)
+        self._inverse = inverse_matrix(self.triple)
+        self.free_inverse = None
+        if self.held is not None:
+            free = self.weight.clone()
+            free[:, self.held] = 0
+            self.free_inverse = inverse_matrix(factors(free))
+        if self.narrow and self.weight.size(1):
+            self.indices = self.weight[:self.narrow].abs().topk(min(K, self.weight.size(1)), 1).indices
+            self.weights = self.weight[:self.narrow].gather(1, self.indices)
+        else:
+            self.indices = self.weight.new_empty((self.narrow, 0), dtype=torch.long)
+            self.weights = self.weight.new_empty((self.narrow, 0))
+
+    def apply(self, x):
+        with torch.autocast(x.device.type, enabled=False):
+            y = self.weight @ x.reshape(len(x), -1).float()
+        return y.reshape(len(self.weight), *x.shape[1:]).to(x)
+
+    def inverse(self, y, *, conditional=False, columns=None):
+        m = self._map(conditional)
+        if columns is not None:
+            m = m.index_select(0, columns)
+        with torch.autocast(y.device.type, enabled=False):
+            x = m @ y.reshape(len(y), -1).float()
+        return x.reshape(len(m), *y.shape[1:]).to(y)
+
+    def forward(self, x, *, filtered=False):
+        if filtered:
+            y = filtered_pair(self.weight, x)
+        else:
+            y = paired(self.weight[self.narrow:], x)
+            if self.narrow:
+                y = torch.cat((gather_dot(self.indices, self.weights, x), y))
+        if self.samples is not None:
+            # Keep a matched summary for each pole, never a full activation tape.
+            self.samples.append((x.detach().reshape(len(x), -1, 2).mean(1),
+                                 y.detach().reshape(len(y), -1, 2).mean(1)))
+        return y
+
+    def product(self, logs, x):
+        """Exit the log chart, preserving absent inputs and mandatory zeroes."""
+        if self.chart != 'pi':
+            raise ValueError('expected a log chart')
+        w = self.weight
+        absent = (x <= 0).float()
+        pool = w[self.narrow:]
+        mandatory = torch.where(pool.abs() >= 1., pool.sign(), 0.)
+        hard = paired(mandatory, absent)
+        if self.narrow:
+            hard = torch.cat((gather_dot(self.indices, self.weights.sign(), absent), hard))
+        # Presence follows the same polarity routing as the exponents.
+        # A live but disconnected source cannot enable an absent product.
+        present = paired(pool.sign(), (x > 0).float())
+        if self.narrow:
+            present = torch.cat((gather_dot(self.indices, self.weights.sign(), (x > 0).float()), present))
+        valid = (present > 0) & (hard == 0)
+        return torch.where(valid, logs, -torch.inf).exp()
+
+    def reverse(self, y, *, conditional=False, columns=None, known=None, support=None, filtered=False):
+        if known is not None:
+            supplied, held = known
+            held = torch.as_tensor(held, dtype=torch.long, device=y.device)
+            if supplied.ndim < y.ndim:
+                supplied = torch.stack((supplied, torch.zeros_like(supplied)), -1)
+            y = y - paired(self.weight.index_select(1, held), supplied)
+            if not conditional:
+                free = torch.ones(self.weight.size(1), device=y.device, dtype=torch.bool)
+                free.scatter_(0, held, False)
+                support = free if support is None else support & free
+        m = self._map(conditional, support)
+        read = filtered_pair if filtered else paired
+        return read(m if columns is None else m.index_select(0, columns), y)
+
+    @torch.no_grad()
+    def oja(self, x, y, rate, *, defer_refresh=False):
+        """Matched input/output columns. Sanger updates and diagonal regression."""
+        x, y = x.float().flatten(1), y.float().flatten(1)
+        if not x.size(1) or not self.weight.numel():
+            return self.weight if defer_refresh else None
+        scale = torch.maximum(x.norm(dim=0), y.norm(dim=0)).clamp_min(1.)
+        x, y = x / scale, y / scale
+        a, b = self.V.T @ x, self.U.T @ y
+        def step(q, samples, projections):
+            update = samples @ projections.T - q @ (projections @ projections.T).triu()
+            return orthogonalize(orthogonalize(q + (rate / x.size(1)) * update))
+        v, u = step(self.V, x, a), step(self.U, y, b)
+        sigma = (self.sigma + rate * ((b - self.sigma[:, None]*a)*a).mean(1)).clamp_min(0)
+        w = (u * sigma) @ v.T
+        if self.narrow:
+            old = self.weight[:self.narrow]
+            w[:self.narrow] = w[:self.narrow].masked_fill(old == 0, 0.)
+        if defer_refresh:
+            # Apply all brick-local support changes before retracting once.
+            return w
+        if self.narrow:
+            self.refresh(w)
+        else:
+            self.weight = w
+            self._triple = (u, sigma, v)
+            self._inverse = inverse_matrix(self.triple)
+            if self.held is not None:
+                free = w.clone()
+                free[:, self.held] = 0
+                self.free_inverse = inverse_matrix(factors(free))
