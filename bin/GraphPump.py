@@ -87,12 +87,17 @@ def descend(reader, inputs, before, previous_stm, buffer, active, rows, tree, en
     current = torch.where((rows & (tree < 0))[:, None, None],
                           torch.maximum(before.current, inputs.current), inputs.current)
     source = current.transpose(0, 1).unsqueeze(2)
-    if 'visualize' in enabled and previous_stm is not None:
+    if ('visualize' in enabled or 'extend' in enabled) and previous_stm is not None:
         from IntensionProcess import present_stm_root
         root = present_stm_root(owner, previous_stm, before.current,
                                 quantize_unidentified=s.quantize_unidentified)
-        rooted = (tree == names.index('visualize')) & (STMChunks.root(previous_stm) >= 0)
+        use_root = tree == names.index('visualize')
+        if 'extend' in enabled:
+            empty = source.abs().amax((0, 2, 3)) == 0
+            use_root = use_root | (empty & (tree == names.index('extend')))
+        rooted = use_root & (STMChunks.root(previous_stm) >= 0)
         source = torch.where(rooted[None, :, None, None], root, source)
+    seed = source
     # LookNetwork supplies a learned emphasis only. There is no request descent.
     emphasis, _ = s.read.look_intension(encoded, rows)
     highlight = Salience._at_concepts(owner, emphasis)
@@ -152,10 +157,12 @@ def descend(reader, inputs, before, previous_stm, buffer, active, rows, tree, en
         if name in enabled:
             value = field
             if name == 'extend':
-                value = torch.maximum(before.current.transpose(0, 1), field)
+                from IntensionProcess import merge_extension
+                up = before.current.transpose(0, 1).unsqueeze(2)
+                value = merge_extension(owner, seed, up, down).squeeze(2)
             elif name == 'intend':
                 from IntensionProcess import peak
-                value = peak(source, before.current.transpose(0, 1).unsqueeze(2), down).squeeze(2)
+                value = peak(seed, before.current.transpose(0, 1).unsqueeze(2), down).squeeze(2)
             changed = torch.where((tree == names.index(name))[:, None, None],
                                   value.transpose(0, 1), inputs.current)
             inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(changed))

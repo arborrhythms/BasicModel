@@ -302,6 +302,11 @@ def extend(owner, current, *, stm=None, quantize_unidentified=True):
         field = torch.where(empty, seed.to(field).expand_as(field), field)
     up = process(owner, field, present_only=True, include_wholes=True, include_parts=False)
     down = process(owner, field, present_only=True, include_wholes=False, include_parts=True, transpose=True)
+    return merge_extension(owner, field, up, down)
+
+
+def merge_extension(owner, field, up, down):
+    """Combine the two directions only at established structural seats."""
     # An unassigned candidate can respond to every seed at random.
     # It is not a structural witness. Preserve explicit seed evidence.
     from FieldProjection import seated_names

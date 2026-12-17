@@ -182,3 +182,73 @@ def test_stop_suppresses_parallel_emission_and_read():
     assert choice['look'].tolist() == [True, False]
     assert choice['stroke'].tolist() == [True, False]
     assert choice['tree'].tolist() == [1, -1]
+
+
+def test_full_canvas_accepts_reinforcement_and_defers_new_address_error():
+    import pytest
+    from BreakPacket import BreakPacket
+    from GraphPump import output
+    from Proprioception import MotorJunctions
+
+    canvas = (torch.tensor([[[1]]]), torch.tensor([[[.25]]]),
+              torch.tensor([[[1., 0.]]]), torch.ones(1, dtype=torch.long))
+    command = MotorJunctions(torch.tensor([[1]]), torch.tensor([[.25]]),
+                             torch.tensor([[1., 0.]]), torch.ones(1))
+    packet = BreakPacket()
+    with pytest.raises(OverflowError, match='motor junction exceeds canvas capacity'):
+        with accelerator_rules(), HostReads() as census, packet.brick(1, 'cpu'):
+            reinforced, _ = output(canvas, command, 4)
+            rejected, feedback = output(reinforced, command._replace(where=command.where.flip(1)), 4)
+            assert not census.count()
+    assert packet.reads == 1
+    assert reinforced[1].item() == .5
+    assert all(torch.equal(a, b) for a, b in zip(reinforced, rejected, strict=True))
+    assert not feedback.any()
+
+
+def test_segment_opening_discards_future_readings_and_resets_only_arrivals():
+    from types import SimpleNamespace
+    from GraphPump import opening
+
+    held = torch.tensor([[[.4, -.9], [.7, -.2]]])
+    model = SimpleNamespace(_sentence_order_zero_reverse=SimpleNamespace(_pump_bottom=held))
+    walk = SimpleNamespace(bank=SimpleNamespace(row_ids=torch.tensor([0])))
+    inputs = SimpleNamespace(current=torch.ones(2, 1, 2))
+    live = torch.tensor([[True, False], [True, False]])
+    initial = opening(model, walk, inputs, live)
+    assert torch.equal(initial.expected, torch.tensor([[[.4, 0.], [.7, 0.]]]))
+    carry = initial._replace(feedback=torch.ones_like(initial.feedback))
+    next_tick = carry.reset(torch.tensor([True, False]), opening(model, walk, inputs, ~live))
+    assert torch.equal(next_tick.expected, torch.tensor([[[0., .9], [.7, 0.]]]))
+    assert not next_tick.feedback[0].any() and next_tick.feedback[1].all()
+
+
+def test_set_operations_use_resident_stm_operand_without_another_walk(monkeypatch):
+    from types import SimpleNamespace
+    from Memory import STMChunks
+    import IntensionProcess
+    from SentenceAttends import Attends
+
+    class Inputs:
+        current = torch.tensor([[[.5, .25]], [[.25, .75]]])
+        previous = torch.tensor([[[0., 1.]], [[.75, .25]]])
+
+        def cognitive_state(self):
+            return SimpleNamespace(with_symbols=lambda symbols: symbols)
+
+        def with_cognitive(self, symbols):
+            return symbols
+
+    reader = SimpleNamespace(model=SimpleNamespace(single_pump=True),
+                             _walk_state=SimpleNamespace(owner=None))
+    operand = torch.tensor([[[[.75, .5]], [[1., 0.]]]])
+    monkeypatch.setattr(STMChunks, 'root', lambda stm: torch.tensor([0, -1]))
+    monkeypatch.setattr(IntensionProcess, 'present_stm_root', lambda *a, **kw: operand)
+    def forbid(*args, **kwargs):
+        raise AssertionError('second traversal')
+    monkeypatch.setattr(IntensionProcess, 'extend', forbid)
+    for name, expected in [('union', [[.75, .25], [.75, .25]]),
+                           ('intersection', [[.5, .5], [.25, .75]])]:
+        result, _ = Attends._field_step(reader, name, torch.ones(2, dtype=torch.bool),
+                                         object(), Inputs(), None)
+        assert torch.equal(result[:, 0], torch.tensor(expected))

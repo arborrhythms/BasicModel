@@ -1282,7 +1282,10 @@ class Attends:
             )
             if stm is not None:
                 stm_seed = IntensionProcess.present_stm_root(owner, stm, current, quantize_unidentified=quantize)
-                rhs_stm = IntensionProcess.extend(owner, stm_seed)
+                # The pump combines the resident operand at the apex. An
+                # independent extension here would recurse up and down.
+                rhs_stm = (stm_seed if getattr(self.model, 'single_pump', False)
+                           else IntensionProcess.extend(owner, stm_seed))
                 rooted = STMChunks.root(stm) >= 0
                 rhs = torch.where(rooted[None, :, None, None], rhs_stm, rhs_prev)
             else:
