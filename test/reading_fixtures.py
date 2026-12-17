@@ -639,6 +639,33 @@ def take_offered_rules(model, monkeypatch):
     return offers
 
 
+def remember_at_close(model, monkeypatch):
+    """Store each sentence by ``remember()``: where a row's supplied round
+    takes ``done`` while ``remember`` is open (STM holds a root it has not
+    recorded), the row takes ``remember`` first. Install it before the
+    fixture that supplies the rest of the rounds, which then runs first.
+    ``remember`` must be in ``rulesAvailable``. Returns the count of
+    remembers taken, one entry a round with any."""
+    from Language import LanguageSpace
+    chooser = model._stm_reducer()
+    choose_look = chooser.choose_look
+    column = LanguageSpace.TREE_OPERATORS.index('remember')
+    taken = []
+
+    def round_choice(key, can_look, **options):
+        given, open_ = options.get('replay_action'), options.get('tree_open')
+        if given is not None and open_ is not None:
+            remember = (given == 1) & open_[:, column].to(given.device)
+            if bool(remember.any()):
+                taken.append(int(remember.sum()))
+                options['replay_action'] = torch.where(
+                    remember, push_action(chooser, options) + 1 + column, given)
+        return choose_look(key, can_look, **options)
+
+    monkeypatch.setattr(chooser, 'choose_look', round_choice)
+    return taken
+
+
 def take_no_rule(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of the looks
     and their words alone: ``look`` while a word is left, the ``enqueue`` of
