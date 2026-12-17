@@ -2775,18 +2775,9 @@ class BaseModel(Mereology, nn.Module):
         # and their features' projection are the walk's, the rest compose's.
         walk = getattr(language, 'generate_parameters', None)
         generate = {id(p) for p in walk() if id(p) in available} if callable(walk) else set()
-        # ``look``'s network learns from the losses that flow through the
-        # request; Attention learns from the credit of its sampled choice,
-        # with the chooser. The encoding the three networks share is
-        # stepped by this one group and by no other. The backward takes
-        # every objective's gradient on every parameter
-        # (``GradientProjection.backward``), so with
-        # ``architecture.sharedEncodingGradient`` the request's losses, the
-        # compose lesson through Attention and the output loss through
-        # ``act`` all reach its STM embedding; without it ``look`` and
-        # ``act`` read the embedding detached and Attention's credit alone
-        # trains it.
-        attention = parameters([look, getattr(self, 'shared_encoding', None)])
+        # The shared tree read has no parameters. Each consumer owns
+        # the weights it applies to the readout.
+        attention = parameters([look])
         compose = ((parameters([getattr(operation, 'chooser', None)]) - generate)
                    | parameters([getattr(self, 'attention_network', None)]))
         decoder = generate | parameters([getattr(op, 'gl', op) for op in
@@ -15754,10 +15745,16 @@ class BasicModel(BaseModel):
         self.__dict__.pop("_projection_writers", None)
         # Keep the initial and later compiled entries structurally identical.
         # The optimizer now steps once per brick after all rows finish.
+        self._confirmed_remembers = []
         try:
             with share_meaning_metadata():
                 yield
+            # The packet has succeeded and closed. Resolve explicit trees
+            # before the resident idea cache publishes this brick to LTM.
+            for record, trust in self._confirmed_remembers:
+                self._write_remembered_trees(self.symbolSpace.ltm_store, record, trust)
         finally:
+            self.__dict__.pop('_confirmed_remembers', None)
             self._opening_errors = None
             self._sentence_ends = False
             self._sentence_reconstruction = False
@@ -21657,7 +21654,7 @@ class BasicModel(BaseModel):
                         partial=(None,) * B, comprehensions=None,
                         meanings=(None,) * B, observed=None, observed_depths=None,
                         layout=None, roles=None, clauses=(None,) * B, symbol_ids=(None,) * B,
-                        reference_plans=(), _tensor_only=True)
+                        reference_plans=(), incoming_trust=incoming_trust, _tensor_only=True)
             if record is not None:
                 semantic_depth = torch.where(active, depths.clamp_min(0), -1)
                 from SentenceField import end_points
@@ -22201,6 +22198,19 @@ class BasicModel(BaseModel):
                 for b, meaning in enumerate(view['meanings'])
                 if meaning is not None and bool(active[b])}
 
+    def _write_remembered_trees(self, store, pending_rem, trust, active=None):
+        # Each successful remember supplies its own root. LTM joins nothing.
+        from SentenceAttends import staged_clauses
+        for b, clauses in enumerate(staged_clauses(pending_rem)):
+            if (active is not None and not bool(active[b])) or not clauses:
+                continue
+            # The writer plans before it writes, and writes nothing
+            # where the store has not the room.
+            if (store.write_wff(clauses, trust=trust, owner=self._concept_owner(),
+                                limit=self.memories_per_sentence) is None
+                    and not store.__dict__.get('_writes_deferred', False)):
+                self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
+
     @kept_close
     def _commit_sentence(self, state, sid, active, observation):
         """Publish the sentence's path (its ``observation``) before the next
@@ -22222,8 +22232,22 @@ class BasicModel(BaseModel):
             if not torch.compiler.is_compiling() and observation.get('_tensor_only', False):
                 store = getattr(self.symbolSpace, 'ltm_store', None)
                 from MemoryActivity import deferred
+                pending = self.__dict__.pop('_pending_direct_remembers', None)
+                if pending is not None and store is not None and not getattr(self, '_drop_brick_ltm', False):
+                    # Successful remembers form a prefix per stream. Keep
+                    # their device records alive only through this break.
+                    valid = pending[-1] & active[:, None]
+                    trees = (*pending[:-1], valid)
+                    trust = observation['incoming_trust']
+
+                    def confirm(any_valid):
+                        if any_valid:
+                            self._confirmed_remembers.append((trees, trust))
+
+                    packet.report_bit(valid.any(), confirm)
+                    active = active & ~valid.any(-1)
                 if (isinstance(store, LTM0) and not self.idea_transitions and not store.writes_deferred
-                        and not deferred() and self.__dict__.get('_pending_direct_remembers') is None):
+                        and not deferred()):
                     from STMParse import closing_points
                     record = observation['record']
                     roots = record.packed_parse.roots if record.packed_parse is not None else state[1][26][:, sid]
@@ -22401,17 +22425,7 @@ class BasicModel(BaseModel):
                         activations=written_clauses[b].get(('activations', id(clause)), ()))
         pending_rem = self.__dict__.pop('_pending_direct_remembers', None)
         if store is not None and pending_rem is not None and not getattr(self, '_drop_brick_ltm', False):
-            # Each successful remember supplies its own root. LTM joins nothing.
-            from SentenceAttends import staged_clauses
-            for b, clauses in enumerate(staged_clauses(pending_rem)):
-                if (active is not None and not bool(active[b])) or not clauses:
-                    continue
-                # The writer plans before it writes, and writes nothing
-                # where the store has not the room.
-                if (store.write_wff(clauses, trust=observation['incoming_trust'], owner=self._concept_owner(),
-                                    limit=self.memories_per_sentence) is None
-                        and not store.__dict__.get('_writes_deferred', False)):
-                    self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
+            self._write_remembered_trees(store, pending_rem, observation['incoming_trust'], active)
         if store is not None:
             roots = silent_heads
             proprio = self.conceptualSpace.stm.proprioception
@@ -23652,7 +23666,7 @@ class BasicModel(BaseModel):
                         mask=present,
                         category='reconstruction',
                     )
-                    if not torch.compiler.is_compiling() and bool(r_valid.any()):
+                    if not torch.compiler.is_compiling() and (observation.get('_tensor_only') or bool(r_valid.any())):
                         self._pending_direct_remembers = tuple(
                             t.detach() for t in remembered[:REM_VALID + 1])
                 chosen = self._commit_sentence(chosen, sid, present, observation)

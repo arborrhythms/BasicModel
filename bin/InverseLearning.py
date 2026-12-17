@@ -849,8 +849,12 @@ class InverseConceptualOrderTrainer:
             if len(r):
                 src = field[..., coords.clamp_min(0)].movedim(-2, 0)
                 error = logs[inside][live].unsqueeze(-1)
-                step = (membership_log(src) * error * (src > 0)).flatten(1, -2).mean(1)
-                self._propose(layer, 'exponents', r, (layer.exponents[r] + lr * step * (coords >= 0)).clamp_min(0))
+                power = layer.exponents[r]
+                required = ((coords >= 0) & (power > 0)).view(len(r), *([1] * (src.ndim - 2)), -1)
+                complete = ((src > 0) | ~required).all(-1, keepdim=True)
+                chart = torch.where(src > 0, src, 1.).log()
+                step = (chart * error * complete).flatten(1, -2).mean(1)
+                self._propose(layer, 'exponents', r, (power + lr * step * (coords >= 0)).clamp_min(0))
             if hasattr(layer, 'full_start'):
                 seat = cols - lo - layer.full_start
                 dense = inside & (seat >= 0) & (seat < layer.n_candidates)
@@ -858,9 +862,16 @@ class InverseConceptualOrderTrainer:
                 if dense.any():
                     x = field.flatten(0, -2)
                     err = logs[dense].flatten(1)
-                    change = err @ (x - 1) / x.size(0)
+                    # d log(Pi) / d exponent is the input log coordinate.
+                    # Silent readings do not carry any product evidence.
+                    rows = seat[dense]
                     w = layer.candidate_weight
-                    self._propose(layer, 'candidate_weight', seat[dense], (w[seat[dense]] + lr * change.to(w)).clamp_min(0))
+                    chart = membership_log(x.to(err))
+                    required = layer.receptive_weights()[rows] >= 1
+                    missing = required.to(err) @ (x <= 0).to(err).T
+                    valid = x.any(-1) & (missing == 0)
+                    change = (err * valid) @ chart / x.size(0)
+                    self._propose(layer, 'candidate_weight', rows, (w[rows] + lr * change.to(w)).clamp_min(0))
             lo += layer.nOutput
         pi = self.store.symbol_table.pi
         count = int(pi._n)

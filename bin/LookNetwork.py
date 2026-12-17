@@ -3,7 +3,7 @@ network, which forms the request.
 
 Each round the cognitive state and STM are encoded once
 (:class:`SharedEncoding`): the summaries of the current field and of the
-trace, proprioception's rows, and the embedding of the STM nodes. With
+trace, proprioception's rows, and the working tree. With
 the unit delay (``architecture.perceptDelay``) the trace is what the cycle
 of each look leaves (:func:`prime`; plan §9.5). ``look`` reads the encoding,
 in which proprioception's rows hold the place of its own last look, and
@@ -286,9 +286,7 @@ class Encoded(NamedTuple):
     proprio: torch.Tensor
     #: The percepts' rows ``[B, 3 * percept_seats]``. Read by ``look`` only.
     percepts: torch.Tensor
-    #: The embedding of the STM nodes and the depth ``[B, stm_width]``.
-    #: Read by all three; its node embedding is the encoding's one learned
-    #: part (``architecture.sharedEncodingGradient``).
+    #: Ordered roots and their operands, read directly from cognition.
     stm: torch.Tensor
 
 
@@ -303,11 +301,8 @@ class SharedEncoding(_CodebookBank, nn.Module):
       rows, as the state holds them. The percepts have ``percept_seats``
       seats (:data:`PERCEPT_SEATS` where none is given); a state that
       holds more occurrences is refused, and none is dropped;
-    - the embedding of the STM nodes (:meth:`stm`), its one learned part
-      (``stm_node``). A node gives its intension, evidence, order, activity,
-      whether it holds an operator and which one made it, whether it has a
-      child, its ``.where`` and ``.when``, its recency and whether it has
-      been remembered.
+    - native records at the ordered roots and the left and right operand
+      means over the live graph. No learned transform or node permutation.
 
     With ``concept_dim == 0`` (a reader built alone on row-indexed fields)
     the fields are read flat and the stack through
@@ -317,13 +312,8 @@ class SharedEncoding(_CodebookBank, nn.Module):
                  percept_seats=PERCEPT_SEATS, order_caps=None, sigma_pi=None):
         super().__init__()
         from Memory import STMChunks
-        from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+        from architecture import WHERE_WIRES, WHEN_WIRES, STATE_WIRES
         from Proprioception import SEATS
-        from util import TheXMLConfig
-        #: Whether the STM embedding is a Sigma/Pi stack
-        #: (``architecture.sigmaPiPredictors``).
-        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=True)
-                                 if sigma_pi is None else sigma_pi)
         self.rows = int(rows)
         self.stack = (int(stack[0]), int(stack[1]))
         self.concept_dim = int(concept_dim)
@@ -338,7 +328,6 @@ class SharedEncoding(_CodebookBank, nn.Module):
         #: The occurrences of a sentence the percepts' rows have seats for.
         self.percept_seats = int(percept_seats)
         self.percept_width = 3 * self.percept_seats
-        self.stm_node = None
         if self.concept_dim > 0:
             # Physical inventory boundaries are fixed at construction. Empty
             # orders have no geometry and consume no input parameters.
@@ -347,16 +336,12 @@ class SharedEncoding(_CodebookBank, nn.Module):
                 raise ValueError('order capacities must partition the concept inventory')
             self.order_caps = tuple(width for width in caps if width)
             self.fields_width = len(self.order_caps) * 4 * (self.concept_dim + 1)
-            nodes = STMChunks.nodes(self.stack[0]) if self.stack[0] > 0 and self.stack[1] > 0 else 0
-            self.stm_width = 0
-            if nodes > 0:
-                hidden = 32
-                features = self.stack[1] + 9 + WHERE_WIRES + WHEN_WIRES + self.operators
-                if self.use_sigma_pi:
-                    self.stm_node = sigma_pi_stack(features, hidden, hidden, live=True, device=device)
-                else:
-                    self.stm_node = nn.Linear(features, hidden, device=device)
-                self.stm_width = nodes * hidden + 1
+            # Valid, evidence pair, order, physical concept, activity,
+            # operator presence, ordered links, recency and remembered.
+            self.node_width = (self.stack[1] + 11 + WHERE_WIRES + WHEN_WIRES
+                               + STATE_WIRES + self.operators)
+            self.stm_width = ((self.stack[0] + 2) * self.node_width + self.stack[0] + 1
+                              if self.stack[0] and self.stack[1] else 0)
         else:
             self.fields_width = 4 * self.rows
             self.stm_width = STMChunks.request_width(*self.stack)
@@ -367,8 +352,9 @@ class SharedEncoding(_CodebookBank, nn.Module):
         self._field_cache = {}
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        if self.use_sigma_pi:
-            drop_retired_keys(self, state_dict, prefix)
+        for key in tuple(state_dict):
+            if key.startswith(prefix + "stm_node."):
+                del state_dict[key]
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def _summary(self, field, slot):
@@ -427,40 +413,56 @@ class SharedEncoding(_CodebookBank, nn.Module):
         return fields
 
     def stm(self, stack, like):
-        """The STM tree ``stack`` (:class:`Memory.STMChunks`) as the three
-        networks read it ``[B, stm_width]``, in the batch, device and dtype
-        of ``like``; zeros where there is no tree."""
-        B = like.shape[0]
+        """Read the graph without a learned per-node encoder.
+
+        Keep every root in order. Each ordered operand edge contributes to
+        its side once, including repeated uses of a shared descendant.
+        The chooser also reads individual nodes through TreeRead.
+        """
+        from Memory import STMChunks as C
+        from TemporaryPools import TreeSymbols, BindSymbolLinks
         if stack is None or not self.stm_width:
-            return like.new_zeros((B, self.stm_width))
-        from Memory import STMChunks
-        if self.stm_node is None:
-            return STMChunks.request_view(stack).to(like)
-        flat = STMChunks.flat_view(stack)
-        buf = flat.intension.detach().to(like)
-        valid = flat.valid.to(buf)[..., None]
-        one = lambda value: value.detach().to(buf)[..., None]
-        ev = flat.evidence.detach().to(buf)
-        order = one(flat.order + 1) * 0.25
-        has_op = one(flat.op >= 0)
-        has_child = one((flat.children >= 0).any(-1))
-        made = buf.new_zeros((*flat.op.shape, self.operators))
+            return like.new_zeros(len(like), self.stm_width)
+        # A raw tree is accepted for standalone network calls.
+        tree = stack if isinstance(stack, TreeSymbols) else BindSymbolLinks.tree_symbols(stack, self.rows)
+        if not self.concept_dim:
+            return C.request_view(tree.graph).to(like)
+        n = tree.nodes
+        count = n.valid.size(1)
+        def scalar(value):
+            return value[..., None].to(like)
+
         language = None if self._language_ref is None else self._language_ref()
-        if self.operators and language is not None:
-            symbols = language.parts_of_speech._operation_symbols
-            if symbols is not None and symbols.numel() == self.operators:
-                made = ((flat.op[..., None] == symbols.to(flat.op.device)) & (flat.op[..., None] >= 0)).to(buf)
-        recency = buf.new_zeros(valid.shape) if flat.recency is None else one(flat.recency)
-        remembered = buf.new_zeros(valid.shape) if flat.remembered is None else one(flat.remembered)
-        node = torch.cat((buf, valid, ev, order, one(flat.activity), has_op, has_child,
-                          flat.where.detach().to(buf), flat.when.detach().to(buf), made,
-                          recency, remembered), dim=-1) * valid
-        if self.use_sigma_pi:
-            embedded = F.relu(sigma_pi_read(self.stm_node, node)).to(buf) * valid
+        symbols = None if language is None else language.parts_of_speech._operation_symbols
+        if symbols is None or not self.operators:
+            made = like.new_zeros(*n.valid.shape, self.operators)
         else:
-            embedded = F.relu(self.stm_node(node)) * valid
-        depth = (flat.depth.to(buf) / float(max(1, self.stack[0])))[:, None]
-        return torch.cat((embedded.flatten(1), depth), dim=-1)
+            made = ((n.op[..., None] == symbols.to(like.device)) & (n.op[..., None] >= 0)).to(like)
+        # The chooser observes the node values as given. Reading the
+        # graph must not retain a second route through earlier pumps.
+        links = (n.children + 1).to(like) / count
+        operator = scalar(n.op >= 0) if self.operators else scalar(n.op + 1) / self.rows
+        metadata = torch.cat((scalar(n.valid),
+            n.evidence.detach().to(like), scalar(n.order + 1) * .25,
+            scalar(n.concept + 1) / self.rows, scalar(n.activity.detach()), operator,
+            links, n.where.detach().to(like), n.when.detach().to(like), n.state.detach().to(like),
+            made, scalar(n.recency.detach()), scalar(n.remembered)), -1)
+        roots = n.vine
+        # Reduce over graph edges without gathering a full vector per edge.
+        children = n.children.transpose(1, 2)
+        live = (children >= 0) & n.valid[:, None]
+        weights = like.new_zeros(len(like), 2, count).scatter_add(
+            2, children.clamp_min(0), live.to(like))
+        weights = weights / weights.sum(-1, keepdim=True).clamp_min(1)
+        # Keep the wide value bank in place. Join values to metadata
+        # only after selecting roots and reducing ordered edges.
+        values = n.intension.detach().to(like)
+        seats = roots.clamp_min(0)
+        ordered = torch.cat((C.gather(values, seats), C.gather(metadata, seats)), -1)
+        ordered = torch.where((roots >= 0)[..., None], ordered, 0.)
+        operands = torch.cat((torch.bmm(weights, values), torch.bmm(weights, metadata)), -1).to(like)
+        return torch.cat((ordered.flatten(1), operands.flatten(1),
+                          (roots + 1).to(like) / count, scalar(n.depth) / self.stack[0]), -1)
 
     @staticmethod
     def _tail_features(cognitive_state, device, dtype):
@@ -504,7 +506,8 @@ class SharedEncoding(_CodebookBank, nn.Module):
                 raise ValueError(f'the shared encoding seats {self.percept_seats} occurrences of a sentence '
                                  f'(SharedEncoding.percept_seats); the state holds {rows.shape[1]}')
             percepts = F.pad(rows, (0, 0, 0, self.percept_seats - rows.shape[1])).flatten(1)
-        return self.of(fields, stack, tail=tail, proprio=proprio, percepts=percepts)
+        tree = cognitive_state.tree if cognitive_state.tree is not None else stack
+        return self.of(fields, tree, tail=tail, proprio=proprio, percepts=percepts)
 
 
 class LookNetwork(_CodebookBank, nn.Module):
@@ -517,7 +520,7 @@ class LookNetwork(_CodebookBank, nn.Module):
 
     Its first layer is its own: ``first`` over the fields' summaries, and a
     projection of each other part of the encoding (the binding seats,
-    proprioception's rows, the percepts' rows, the STM embedding), each
+    proprioception's rows, the percepts' rows, the tree readout), each
     starting at zero. Above it stand the request layers:
     ``ask`` and ``ask_against``, ``where``, ``where_end`` and ``when``.
 
@@ -548,7 +551,7 @@ class LookNetwork(_CodebookBank, nn.Module):
                                                sigma_pi=self.use_sigma_pi)
             encoding = self.own_encoding
         self.__dict__['_encoding_ref'] = weakref.ref(encoding)
-        #: Whether ``look``'s losses train the shared STM embedding.
+        #: Whether ``look``'s losses can reach a differentiable tree input.
         self.shared_gradient = bool(TheXMLConfig.get('architecture.sharedEncodingGradient', default=True))
         if self.use_sigma_pi:
             self._sigma_pi_layers(encoding, device)

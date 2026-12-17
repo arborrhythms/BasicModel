@@ -2001,10 +2001,26 @@ is unchanged. An anonymous row has no vocabulary entry or named object.
 The full and indexed weights are stored separately. Both supply the same
 pre-chart Sigma sums, symbol columns, two-lane field and unit delay.
 A contemporaneous full Sigma reads the preceding order. It can also read
-the bias and delayed inputs when those columns exist. A coordinate Pi
-takes a product of weighted factors in either layout. Membership w below
-one contributes 1 − w + wx for coordinate x, unit membership contributes
-x, and a stronger entry contributes x raised to w. An empty field is silent.
+the bias and delayed inputs when those columns exist.
+
+A coordinate Pi reads each lane as a weighted product. It sums logs with
+nonnegative exponents and exponentiates the result. For dense candidates
+the computation is `exp(membership_log(x) @ W.T)`. The initial positive
+exponents in each row sum to 0.25 before the concentration gate. Learning
+can change this sum. A dense candidate uses the usual log floor of 1e-6
+for weak coordinates. A missing coordinate with exponent at least one
+silences that candidate. Every positively weighted input is required in
+an indexed conjunction. Empty fields and empty products are silent.
+Local inverse learning multiplies the log residual by the same input
+log coordinates and excludes silent or incomplete observations.
+
+Each ascent evaluates a finalized source order once. Higher Sigmas reuse
+those coordinate products with gradients intact and read current named
+symbols, bias and delay. The products expire at the end of the ascent.
+Descent rebuilds products as it changes the field. Bellman credit uses
+detached costs across rounds, independently of this within-ascent reuse.
+The spatial overlap calculation in `BasicPercepts.read_where` is unchanged.
+
 The full rows keep their addresses when weights go to zero. The model
 does not copy a concentrated row into another identity or reset it at
 sentence boundaries.

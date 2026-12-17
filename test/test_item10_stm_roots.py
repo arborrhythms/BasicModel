@@ -274,3 +274,53 @@ def test_batched_reference_release_retain_and_reclaim():
     assert links.sigma_refcount.tolist() == [[1, 2], [0, 0]]
     assert links.sigma_occ[1].eq(-1).all()
     assert links.sigma_occ[0].eq(11).all()
+
+
+def test_attention_reads_live_graph_metadata_and_ordered_edges_without_slot_embedding(monkeypatch):
+    from AttentionNetwork import AttentionNetwork
+    from LookNetwork import SharedEncoding
+    from HostReads import HostReads, accelerator_rules
+
+    state = C.empty(2, 2, 5, nodes=9, order_caps=(6, 6))
+    state, _ = put(state, torch.rand(2, 5), 2)
+    state, _ = put(state, torch.rand(2, 5), 4)
+    state = join(state, torch.rand(2, 5), 7)
+    book = torch.nn.Module()
+    book.W = torch.rand(12, 5)
+    enc = SharedEncoding(12, stack=(2, 5), concept_dim=5, codebook=book)
+    layer = torch.nn.Module()
+    layer._menu_rows, layer.chooser, layer._rule_owner = torch.arange(4), None, None
+    attention = AttentionNetwork(enc, layer, width=8)
+    assert not tuple(enc.parameters())
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the chooser must not re-pack the tree")
+    monkeypatch.setattr(C, 'flat_view', forbidden)
+    base = CognitiveState.from_open(torch.rand(2, 12, 2))
+    cog, bank = base.with_tree(state)
+    assert cog.tree is bank
+    assert cog.tree.graph is state
+    assert bank.evidence.data_ptr() == cog.bind_slice.data_ptr()
+    silent = cog.write_bind_seats(torch.zeros_like(cog.bind_slice))
+    assert not silent.tree.nodes.evidence.any()
+    assert torch.equal(silent.tree.nodes.valid, C.held(state))
+    assert cog.tree.nodes.evidence.any()
+    nodes = cog.tree.nodes
+    for view, column in ((nodes.intension, C.BUFFER), (nodes.concept, C.ROWS),
+                         (nodes.activity, C.ACTIVATIONS), (nodes.op, C.OPERATOR),
+                         (nodes.state, C.STATE), (nodes.where, C.WHERE), (nodes.when, C.WHEN),
+                         (nodes.recency, C.RECENCY), (nodes.remembered, C.REMEMBERED),
+                         (nodes.identity, C.IDENTITY), (nodes.children, C.CHILDREN)):
+        assert view is state[column]
+    assert cog.stored().tree is None
+    assert cog.detached().tree.values.data_ptr() == bank.values.data_ptr()
+    with accelerator_rules(), HostReads() as reads:
+        first = attention(cog).encoded.stm
+        moved = list(state)
+        moved[C.CHILDREN] = state[C.CHILDREN].clone()
+        moved[C.CHILDREN][0] = moved[C.CHILDREN][0].flip(-1)
+        moved[C.BUFFER] = state[C.BUFFER].clone()
+        moved[C.BUFFER][1, -1] = 999  # unreferenced seat
+        other = attention(base.with_tree(tuple(moved))[0]).encoded.stm
+    reads.assert_boundary()
+    assert not torch.equal(other[0], first[0])
+    assert torch.equal(other[1], first[1])

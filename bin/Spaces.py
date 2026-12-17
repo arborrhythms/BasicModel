@@ -17168,7 +17168,7 @@ class ConceptualSpace(Space):
         return out, names
 
     def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None, pools=None,
-                          *, source_range=None):
+                          *, source_range=None, prior=None):
         """Pool selected seats per source order, independently for each stream.
 
         Full and indexed products share the symbol columns. The bias and
@@ -17199,6 +17199,9 @@ class ConceptualSpace(Space):
         # independent path owns any coordinate gradient in its old order.
         pair = (not codes.requires_grad and codes.size(-1) > 128
                 and field.numel() * 2 * 128 <= (1 << 20))
+        # Each entry holds one finalized source order for this ascent only.
+        # Keep checkpoint inputs immutable so replay sees the original prefix.
+        products = [] if prior is None else list(prior)
         results = []
         lo = 0
         pending = None
@@ -17208,6 +17211,21 @@ class ConceptualSpace(Space):
                 break
             hi = lo + layer.nOutput
             if hi == lo:
+                if prior is not None and order >= len(prior):
+                    products.append(None)
+                continue
+            stated_cols = columns[lo:hi]
+            if prior is not None and order < len(prior):
+                # Named symbols can depend on other orders. Refresh their
+                # stated values and mix them with the saved coordinate Pi.
+                saved, dense = prior[order]
+                if support is not None and order == 0:
+                    from ConceptEvidence import simultaneous
+                    stated_cols = simultaneous(stated_cols, support)
+                promoted = (layer.coordinates[:, 0] >= 0).view(-1, 1, 1, 1)
+                symbols = torch.where(promoted, saved, stated_cols)
+                results.append(layer.merge_candidates(symbols, dense, stated_cols))
+                lo = hi
                 continue
             # A candidate-only Sigma masks every other current order.
             # Keep the physical offsets and the independent bias/delay
@@ -17234,7 +17252,6 @@ class ConceptualSpace(Space):
             if bands is not None:
                 from ConceptEvidence import mux
                 pooled = mux(pooled, lanes, bands, self.basic_percepts.width, sensory=order == 0)
-            stated_cols = columns[lo:hi]
             if support is not None and order == 0:
                 from ConceptEvidence import simultaneous
                 # Pool coincident readings at each instant before OrderFieldPi so
@@ -17243,12 +17260,18 @@ class ConceptualSpace(Space):
                 stated_cols = simultaneous(stated_cols, support)
             if pools is not None:
                 pools.append(pooled.detach())
-            symbols, _ = layer(pooled, stated_cols)
+            if prior is None:
+                symbols, _ = layer(pooled, stated_cols)
+            else:
+                symbols, dense = layer(pooled, stated_cols, separate=True)
+                products.append((symbols, dense))
+                symbols = layer.merge_candidates(symbols, dense, stated_cols)
             results.append(symbols)
             lo = hi
-        return torch.cat((*results, columns[lo:])), ids
+        result = torch.cat((*results, columns[lo:])), ids
+        return result if prior is None else (*result, tuple(products))
 
-    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None, support=None):
+    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None, support=None, ascent=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), each column's for less against (the store's
@@ -17295,6 +17318,7 @@ class ConceptualSpace(Space):
             # ones without sparse entries. All rows use the same symbols.
             field_columns = None
             if hasattr(store, 'field_pi'):
+                prior = None if ascent is None else tuple(ascent)
                 if (not compiling and torch.is_grad_enabled() and field.requires_grad
                         and field.numel() > 1 << 23):
                     # A multi-sentence opening is much wider than a focused
@@ -17302,13 +17326,16 @@ class ConceptualSpace(Space):
                     # the observer or the learned update.
                     from torch.utils.checkpoint import checkpoint
                     from HostReads import checkpoint_context
-                    field_columns, all_cols = checkpoint(
+                    projection = checkpoint(
                         self._field_pi_columns, store, field, addresses, _get_delayed(),
-                        target_order, bands, support, use_reentrant=False,
+                        target_order, bands, support, prior=prior, use_reentrant=False,
                         preserve_rng_state=False, context_fn=checkpoint_context)
                 else:
-                    field_columns, all_cols = self._field_pi_columns(
-                        store, field, addresses, _get_delayed(), target_order, bands, support)
+                    projection = self._field_pi_columns(
+                        store, field, addresses, _get_delayed(), target_order, bands, support, prior=prior)
+                field_columns, all_cols = projection[:2]
+                if ascent is not None:
+                    ascent[:] = projection[2]
                 if any(hasattr(s, 'full_start') for s, _ in per_order):
                     cols = all_cols
                     values_sub = field_columns
@@ -17439,6 +17466,9 @@ class ConceptualSpace(Space):
             p_rel = p_rel.to(field).expand(S, B).detach()
         # The way up reaches every order the structure holds: an order with
         # no row reads nothing.
+        # index_copy below only writes the new order. Previous orders
+        # stay fixed until this call ends. Never share with a later pump.
+        ascent = []
         for k in range(1, len(caps)):
             start, count = sum(caps[:k]), caps[k]
             if not packed:
@@ -17449,7 +17479,8 @@ class ConceptualSpace(Space):
                 continue
             end = start + count
             rows = torch.arange(start, end, device=field.device)
-            raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous, target_order=k, bands=bands, support=support)
+            raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous,
+                                              target_order=k, bands=bands, support=support, ascent=ascent)
             addresses = inventory[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)

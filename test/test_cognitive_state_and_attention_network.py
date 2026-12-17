@@ -38,6 +38,8 @@ def _small_model(tmp_path, monkeypatch, *, batch_size=1):
         concept_rows=64,
         dimension=16,
         ltm_capacity=32,
+        architecture_overrides={'sigmaPiPredictors': False, 'viterbiCredit': False},
+        training_overrides={'inverseSigmaPi': False},
     )
 
 
@@ -154,8 +156,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
     """Attention, ``look`` and ``act`` each hold layers of their own; the
     encoding they share is the model's and no network's. One round of
     Attention and of ``look`` traces as one graph, and a loss on the scores
-    and on the request reaches each network's own layers and the shared
-    STM embedding."""
+    and on the request reaches each network's own tree input weights."""
     model = _small_model(tmp_path, monkeypatch)
     try:
         att_net = model.attention_network
@@ -165,12 +166,12 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         assert att_net.encoding is shared and rr.encoding is shared
         assert att_net.width == att_net.first.out_features
 
-        owned = [{id(p) for p in module.parameters()} for module in (att_net, rr, motor, shared, op_layer)]
+        owned = [{id(p) for p in module.parameters()} for module in (att_net, rr, motor, op_layer)]
         assert all(ids for ids in owned)
         for i, first in enumerate(owned):
             for second in owned[i + 1:]:
                 assert first.isdisjoint(second)
-        assert {name for name, _ in shared.named_parameters()} == {'stm_node.weight', 'stm_node.bias'}
+        assert not tuple(shared.parameters())
 
         B = 2
         V = int(rr.rows)
@@ -182,8 +183,9 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         rows = torch.tensor([True, False])
 
         def fn(symbols, primed, chose, *tree):
-            round_ = att_net(CognitiveState.from_open(symbols, primed=primed), tree)
-            return round_.scores, round_.percepts, rr.look(round_.encoded, chose)
+            live, _ = CognitiveState.from_open(symbols, primed=primed).with_tree(tree)
+            out = att_net(live)
+            return out.scores, out.percepts, rr.look(out.encoded, chose)
 
         compiled = torch.compile(fn, fullgraph=True, backend="eager")
         eager = fn(cog.symbols, cog.primed, rows, *s)
@@ -205,7 +207,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         assert request.shape[1] == B
         (scores.sum() + request.sum()).backward()
         for weight in (att_net.first.weight, att_net.stm_proj.weight, att_net.op_head, rr.first.weight,
-                       rr.stm_proj.weight, rr.ask.weight, shared.stm_node.weight):
+                       rr.stm_proj.weight, rr.ask.weight):
             assert weight.grad is not None and float(weight.grad.abs().sum()) > 0
     finally:
         model.End()
@@ -242,11 +244,16 @@ def test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_st
         model.End()
 
 
-def test_basic_model_xml_ownership_of_the_three_networks():
+def test_basic_model_xml_ownership_of_the_three_networks(tmp_path):
     from Models import BaseModel
     from data import Data
 
-    model, _ = BaseModel.from_config("data/BasicModel.xml", data=Data())
+    from pathlib import Path
+    config = tmp_path / 'BasicModel.xml'
+    config.write_text(Path('data/BasicModel.xml').read_text().replace(
+        '<architecture>', '<architecture><sigmaPiPredictors>false</sigmaPiPredictors>').replace(
+        '<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>'))
+    model, _ = BaseModel.from_config(str(config), data=Data())
     try:
         assert isinstance(model.attention_network, AttentionNetwork)
         reg = model.where_registry
@@ -257,7 +264,8 @@ def test_basic_model_xml_ownership_of_the_three_networks():
         look_params = {id(p) for module in (model.inputSpace.look_network, model.shared_encoding)
                        for p in module.parameters()}
         assert id(model.inputSpace.look_network.tail_proj.weight) in look_params
-        assert id(model.shared_encoding.stm_node.weight) in look_params
+        assert not tuple(model.shared_encoding.parameters())
+        assert id(model.inputSpace.look_network.stm_proj.weight) in look_params
         attention_params = {id(p) for p in model.attention_network.parameters()}
         assert attention_params
         assert attention_params <= {id(p) for p in owners["compose_lesson"]}
@@ -298,7 +306,7 @@ def test_proprioception_takes_rows_of_the_field_and_look_reads_them():
         assert torch.equal(with_record.detached().proprio_slice, with_record.proprio_slice)
         with pytest.raises(ValueError):
             with_record.with_proprioception(seated(record, silent))
-        rr = LookNetwork(rows=V, width=8, concept_dim=0, stack=(0, 0), codebook=None)
+        rr = LookNetwork(rows=V, width=8, concept_dim=0, stack=(0, 0), codebook=None, sigma_pi=False)
         units = lambda state: rr.units(rr.encoding(state))
         plain = units(cog)
         torch.testing.assert_close(units(with_record), plain, rtol=0, atol=0)

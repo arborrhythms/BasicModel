@@ -158,8 +158,8 @@ def test_2_no_networks_parameters_reach_anothers_output():
     assert not torch.equal(after[0], scores)
     for held, now in zip((request, concepts, where), after[1:]):
         torch.testing.assert_close(now, held, rtol=0, atol=0)
-    # The shared STM embedding is no network's own.
-    owned = [{id(p) for p in module.parameters()} for module in (net.attention, net.look, net.act, net.shared)]
+    assert not tuple(net.shared.parameters())
+    owned = [{id(p) for p in module.parameters()} for module in (net.attention, net.look, net.act)]
     for index, first in enumerate(owned):
         assert first and all(first.isdisjoint(second) for second in owned[index + 1:])
 
@@ -231,9 +231,9 @@ def test_6_attentions_percepts_are_read_the_next_round_and_by_look_and_act_in_th
         for call in calls:
             if call[0] == 'attention':
                 _, args, kwargs, out = call
-                assert not kwargs and len(args) == 2
-                state, tree = args
-                assert isinstance(state, CognitiveState) and (tree is None or isinstance(tree, tuple))
+                assert not kwargs and len(args) == 1
+                state, = args
+                assert isinstance(state, CognitiveState) and state.tree is not None
                 found = state.proprio_slice[..., 0]
                 if bool(found[:, :SEATS - OWN].any()) and written is not None and found.shape[1] == SEATS:
                     # A round after another of its path.
@@ -522,8 +522,8 @@ def test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them(tmp_path,
         assert record_width(menu) <= SEATS - 8
         calls, forward = [], attention.forward
 
-        def spied(state, tree):
-            out = forward(state, tree)
+        def spied(state):
+            out = forward(state)
             calls.append((state.proprio_slice[..., 0], out))
             return out
 
@@ -586,21 +586,21 @@ def test_the_three_networks_read_one_encoding_and_look_alone_reads_the_percepts(
 
 
 def _stm_gradients(net):
-    """Whether a loss on each network's output reaches the shared STM
-    embedding (``SharedEncoding.stm_node``)."""
+    """Probe each consumer's gradient to a differentiable tree readout."""
     state, tree = _state(), _tree(2)
     encoded = net.shared(state, tree)
+    encoded.stm.requires_grad_()
     losses = dict(attention=net.attention.scores(net.attention.units(encoded)).sum(),
                   look=net.look.look(encoded).sum(),
                   act=sum(part.sum() for part in _stroke(net, state, encoded, _canvas())))
-    weight = net.shared.stm_node.weight
+    weight = encoded.stm
     return {name: torch.autograd.grad(loss, weight, retain_graph=True, allow_unused=True)[0] is not None
             for name, loss in losses.items()}
 
 
-def test_shared_encoding_gradient_says_which_losses_train_the_stm_embedding(monkeypatch):
+def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(monkeypatch):
     """``architecture.sharedEncodingGradient``: true, Attention's loss,
-    ``look``'s and ``act``'s all reach the shared STM embedding; false,
+    ``look``'s and ``act``'s all reach the tree readout; false,
     ``look`` and ``act`` read it detached and Attention's alone does."""
     from util import TheXMLConfig
     assert _stm_gradients(_networks()) == dict(attention=True, look=True, act=True)
@@ -620,12 +620,7 @@ def test_shared_encoding_gradient_says_which_losses_train_the_stm_embedding(monk
     assert moved and moved <= own
 
 
-def test_one_optimizer_group_steps_the_shared_encoding_and_every_loss_moves_it(tmp_path, monkeypatch):
-    """In a model: the shared encoding is in the ``attention`` group and in
-    no other, and in one optimizer; the compose lesson's parameters hold
-    Attention and the output's hold ``act``; and a loss through each of the
-    three networks leaves a gradient on the shared STM embedding, which
-    that one optimizer steps."""
+def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
     tmp_path.mkdir(parents=True, exist_ok=True)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
                                   ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
@@ -634,51 +629,48 @@ def test_one_optimizer_group_steps_the_shared_encoding_and_every_loss_moves_it(t
         optimizer = model.getOptimizer()
         groups = model.objective_parameter_groups(optimizer)
         shared = list(model.shared_encoding.parameters())
-        assert shared
+        assert not shared
         held = {name: {id(p) for p in group} for name, group in groups.items()}
-        for parameter in shared:
-            assert [name for name in ('reconstruction', 'expectation', 'output', 'attention')
-                    if id(parameter) in held[name]] == ['attention']
-            assert id(parameter) not in held['compose_lesson'] | held['generate_lesson']
-            stepping = [inner for inner in optimizer.optimizers
-                        if any(p is parameter for group in inner.param_groups for p in group['params'])]
-            assert len(stepping) == 1 and stepping[0].objective_owner == 'attention'
         assert {id(p) for p in model.attention_network.parameters()} <= held['compose_lesson']
         assert {id(p) for p in model.outputSpace.motor_network.parameters()} <= held['output']
         assert {id(p) for p in model.inputSpace.look_network.parameters()} <= held['attention']
-        # A loss through each network reaches the embedding, as the
-        # backward takes it (every objective's gradient on every parameter).
         attention, look, act, encoding = (model.attention_network, model.inputSpace.look_network, model.outputSpace.motor_network,
                                           model.shared_encoding)
         assert look.shared_gradient and act.shared_gradient
         with torch.no_grad():
             for weight in (attention.stm_proj.weight, look.stm_proj.weight, act.stm_scale,
                            attention.op_head, look.ask.weight, act.where_scale):
-                weight.normal_()
+                weight.normal_(std=.02)
+            # Keep the request in the responsive range of its sigmoid.
+            look.ask_bias.zero_()
+            attention.first.bias.fill_(1.)
+            look.first.bias.fill_(1.)
         owner, stm = model._concept_owner(), model.conceptualSpace.stm
         with torch.no_grad():
             owner.similarity_codebook.W[:4].normal_()
         look.clear_caches()
         encoding.clear_caches()
         rows = int(owner.nVectors)
-        device = encoding.stm_node.weight.device
+        device = attention.stm_proj.weight.device
         state = CognitiveState.from_open(torch.rand(1, rows, 2, device=device),
                                          primed=torch.rand(1, rows, 2, device=device))
         tree = ShortTermMemory(batch=1, capacity=stm.capacity, concept_dim=stm.concept_dim).state
         tree, _ = STMChunks.deposit(tree, torch.randn(1, stm.concept_dim), torch.ones(1, dtype=torch.bool),
                                     order=torch.zeros(1, dtype=torch.long))
         tree = tuple(part.to(device) if torch.is_tensor(part) else part for part in tree)
-        before = encoding.stm_node.weight.detach().clone()
-        for loss_of in (lambda e: attention.scores(attention.units(e)).sum(),
-                        # The look's request is its two-lane intension alone: no place half follows the rows.
-                        lambda e: look.look(e).sum(),
-                        lambda e: act.project_concepts(state, encoded=e)[1].sum()):
+        for weight, loss_of in (
+                (attention.stm_proj.weight, lambda e: attention.scores(attention.units(e)).sum()),
+                (look.stm_proj.weight, lambda e: look.look(e).sum()),
+                (act.stm_scale, lambda e: act.project_concepts(state, encoded=e)[1].sum())):
+            stepping = [inner for inner in optimizer.optimizers
+                        if any(p is weight for group in inner.param_groups for p in group['params'])]
+            assert len(stepping) == 1
+            before = weight.detach().clone()
             optimizer.zero_grad()
             loss_of(encoding(state, tree)).backward()
-            assert encoding.stm_node.weight.grad is not None and bool(encoding.stm_node.weight.grad.any())
+            assert weight.grad is not None and weight.grad.isfinite().all() and weight.grad.any(), stepping[0].objective_owner
             optimizer.step()
-            assert not torch.equal(encoding.stm_node.weight.detach(), before)
-            before = encoding.stm_node.weight.detach().clone()
+            assert not torch.equal(weight.detach(), before)
     finally:
         model.End()
 

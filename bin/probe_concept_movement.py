@@ -62,8 +62,8 @@ def capture(model, path):
     columns = owner._field_pi_columns
     signals = {}
 
-    def watch(layer, field, addresses, delayed, target_order, bands=None, support=None, pools=None):
-        result = columns(layer, field, addresses, delayed, target_order, bands, support, pools)
+    def watch(layer, field, addresses, delayed, target_order, bands=None, support=None, pools=None, **options):
+        result = columns(layer, field, addresses, delayed, target_order, bands, support, pools, **options)
         if support is not None and field.shape[2] == 2 and target_order:
             # The scalar join recomposes the opening before it is observed.
             # Save the principal symbol's scalar response in its source order.

@@ -29,8 +29,8 @@ def test_look_network_flat_stm_and_geometry():
     )
     s = STMChunks.apply_choice(s, choice)
 
-    reader = LookNetwork(V, H, stack=(C, D), concept_dim=D, codebook=codebook)
-    assert reader.encoding.stm_node is not None and reader.stm_proj is not None
+    reader = LookNetwork(V, H, stack=(C, D), concept_dim=D, codebook=codebook, sigma_pi=False)
+    assert not tuple(reader.encoding.parameters()) and reader.stm_proj is not None
 
     opened = torch.rand(B, V, 2)
     memory = torch.rand(B, V, 2)
@@ -47,7 +47,7 @@ def test_look_network_flat_stm_and_geometry():
         comp_out = compiled(opened, memory, tail, *s)
         torch.testing.assert_close(comp_out, eager_out, atol=0, rtol=0)
 
-    # Make stm_proj non-zero so gradients flow into stm_node too.
+    # Make stm_proj non-zero to exercise the tree input.
     with torch.no_grad():
         reader.stm_proj.weight.fill_(0.05)
         reader.ask.weight.normal_(std=0.05)

@@ -6752,3 +6752,139 @@ weights are inspected. The six sentence fullgraph tests passed during
 development before the final eager memory changes. Slow coverage used
 `RUN_SLOW=1 RUN_SLOW_FRACTION=1`. All 131 documentation link tests passed
 in a temporary checkout layout with the parent WikiOracle docs present.
+
+### Direct tree read on ArborStudio
+
+2026-12-17, from `e0e498163`. The live cognitive state now exposes tree
+columns by native offset. The shared read has no trained slot embedding.
+Each consumer learns its own weights on ordered roots and two summaries
+of operand edges. The pending-argument reader still sees individual links.
+The new inputs change the model. Loading an older checkpoint can
+reinitialize incompatible consumer weights, so use fresh optimizer state.
+The timing checks do not establish learning parity.
+
+Direct MPS bf16 eager on `ArborStudio.local`, fallback enabled, allocator
+watermarks 0.35 high and 0.30 low. One warmup brick and one measured brick
+of `math_chain` on `BasicModel_dev4096.xml` with space cuts, seed 1,
+`singlePump` and `branchOnChoice` enabled, other settings as in the previous
+receipt. Use `test/bench_tree_pump.py --seed 1 --batch-size 8 --profile`
+or change to `--batch-size 16 --sentences-per-brick 4`. Counts include
+cutoffs. Allocator and driver values are end samples in MiB.
+
+| S | B | Seconds | Completed | Words | Sent/s | Words/s | Alloc | Driver |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 8 | 5.238 | 8 | 39 | 1.527 | 7.446 | 947 | 3660 |
+| 4 | 16 | 22.044 | 38 | 192 | 1.724 | 8.710 | 1464 | 9492 |
+
+The respective loop times were 3.803 and 15.455 s. Gradient computation
+took 0.395 and 3.224 s. Previous rates were 1.49 and 1.727 sentences/s.
+These individual bricks show no convincing throughput change.
+
+With `--profile-rounds`, the S=1 B=8 brick took 6.891 s. Synchronizing
+around individual operations adds overhead. The following exclusive
+times in ms locate repeated work within those 52 pumps.
+
+| Region | Ascent calls | Ascent ms | Descent calls | Descent ms |
+|---|---|---|---|---|
+| Pool coordinates | 520 | 503 | 208 | 145 |
+| Sparse Pi | 520 | 94 | 208 | 33 |
+| Dense candidate Pi | 520 | 504 | 208 | 109 |
+| Other field Pi column work | 208 | 1006 | 208 | 164 |
+
+The text bank reused its prepared basis on 52 of 52 reads. The shared
+tree read took 115 ms for the brick, pending grammar 161 ms and action
+selection 58 ms. The four ascending targets read one, two, three and four
+source orders. Test reusing finalized lower-order products within each
+ascent before changing the algebra. Commit `2f53a1926` changed conceptual
+Pi below unit membership to the factor `1 - w * (1 - x)`. Restoring
+`exp(log(x) @ W)` there would change both values and gradients.
+
+The default (non-space-cut) `test/probe_brick_host_boundary.py` on the
+same host used `--model data/BasicModel_dev4096.xml --data math_chain
+--warmup-bricks 1 --measure-bricks 1 --seed 1` with the batch and sentence
+settings below. These runs used accelerator rules and the XML architecture
+defaults, separately from the single-pump timings.
+
+| S | B | Pre / packet / post | Steady graphs | Input reconstruction |
+|---|---|---|---|---|
+| 1 | 8 | 0 / 1 / 0 | 0 | 0.7472136616706848 |
+| 2 | 4 | 0 / 1 / 0 | 0 | 0.5962924957275391 |
+| 2 | 8 | 0 / 1 / 0 | 0 | 0.6684001684188843 |
+
+All three probes exited 0. CPU checks passed 45 focused tree and
+Attention tests. The six fullgraph tests passed during development, as
+did 131 documentation link checks. The wider CPU run had 159 passes and
+one failure in `test_projection_collects_local_credit_without_optimizer_ownership`.
+The zero upstream gradient was intermittent on both this branch and
+the unchanged parent (10 and 11 failures across two sets of 32 unseeded
+calls). The assertion is unchanged.
+
+The parent failed all three direct remember quota cases. The packed
+commit returned before the explicit trees reached the writer. Successful
+requests now survive to the packet and are written after the transaction
+closes, before the resident idea cache publishes. All three cases passed.
+
+### Conceptual Pi and Viterbi on ArborStudio
+
+2026-12-17 on `codex/single-pump-graph-tree-exec` against `e6a9f6785`.
+[OrderFieldPi](../bin/Layers.py) now uses log coordinates. Fresh candidate
+rows start with 0.25 total positive exponent mass before the gate. Existing
+checkpoint weights retain their stored scale. The earlier fractional rule
+and the new exponent rule give different activations and gradients. Test
+learning from a fresh start before carrying trained candidate banks over.
+
+The ascent retains completed coordinate products for one pump. It merges
+them with current named symbols and evaluates the next source order. A
+four-order fixture compares values, input credit and call counts with a
+recomputed ascent. The joint-candidate test compares credit to every
+participating candidate bank. The single-pump training test checks detached
+Bellman targets and advantages, a differentiable critic loss and a single
+post-break inverse commit.
+
+Direct `ArborStudio.local` MPS bf16 eager, one warmup and one steady brick,
+same command and memory guard as [the tree run](#direct-tree-read-on-arborstudio).
+The XML overrides were `singlePump=true` and `branchOnChoice=true`. Viterbi,
+Sigma/Pi predictors, local inverse learning and the boundary cut were on.
+The memory columns give end samples in MiB. Completed counts include cutoffs.
+
+| S | B | Completed | Words | Seconds before → after | Sent/s before → after | Words/s | Attends s | Gradients s | Alloc | Driver |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 8 | 8 | 39 | 5.238 → 4.581 | 1.527 → 1.746 | 8.513 | 3.133 | 0.338 | 945 | 3772 |
+| 4 | 16 | 38 | 192 | 22.044 → 18.369 | 1.724 → 2.069 | 10.452 | 12.414 | 2.766 | 1463 | 9492 |
+
+A separate B=8 `--profile-rounds` run counted 208 upward coordinate pools,
+208 sparse calls and 208 dense calls across 52 pumps, down from 520 each.
+A parameter check on two successive training bricks found finite changes
+in both Attention heads. The maximum absolute change in the second brick
+was about 7.02e-5 for the operator head and 9.94e-5 for the value head.
+These runs exercise credit flow. They do not measure held-out learning.
+
+On the default XML path the [same host-boundary commands](#direct-tree-read-on-arborstudio)
+all exited 0. The three measured reconstruction values match the previous
+ArborStudio run exactly. This compares the reported reconstruction scalar
+only. The conceptual activations intentionally changed.
+
+| S | B | Reads before / packet / after | Steady graphs | Input reconstruction |
+|---|---|---|---|---|
+| 1 | 8 | 0 / 1 / 0 | 0 | 0.7472136616706848 |
+| 2 | 4 | 0 / 1 / 0 | 0 | 0.5962924957275391 |
+| 2 | 8 | 0 / 1 / 0 | 0 | 0.6684001684188843 |
+
+After a rounding fix to the indexed backward pass, 32 unseeded CPU
+repetitions compared repeated routes and AOT gradients in float32 and
+bf16, including a 1040-wide dense gradient comparison. Direct MPS
+float32 and bf16 checks also confirmed repeated-coordinate credit
+and finite input and exponent gradients.
+
+CPU verification used `RUN_SLOW=1 RUN_SLOW_FRACTION=1`. The 208-test run
+passed 207 and exposed an exact-equality difference in the sparse exponent
+gradient after route compaction. Reducing a contiguous vector per edge
+fixed that difference. The subsequent 80-test rerun covering the affected
+suites passed, along with 200 randomized compaction checks. Six sentence
+fullgraph tests and 131 documentation tests passed during development.
+
+The intermittent upstream-credit issue listed in [Open issues](../todo.md#open-issues)
+also appeared during development. In 32 further unseeded draws, 10 had
+zero upstream gradient despite nonzero incoming error. All 10 produced
+identical saturated inverse outputs for both terms of the local difference.
+The assertion and upstream credit rule are unchanged.

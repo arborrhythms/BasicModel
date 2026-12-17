@@ -270,11 +270,14 @@ def test_predictors_sigma_pi_stack_shapes_and_reload():
     from LookNetwork import Encoded, LookNetwork, SharedEncoding
     from SigmaPi4 import SigmaPi4Stack
 
-    # SharedEncoding.stm_node under sigma_pi=True
+    # Both predictors read exactly the same graph.
     enc = SharedEncoding(8, stack=(4, 6), concept_dim=6, sigma_pi=True)
-    assert isinstance(enc.stm_node, SigmaPi4Stack)
     enc_default = SharedEncoding(8, stack=(4, 6), concept_dim=6, sigma_pi=False)
-    assert isinstance(enc_default.stm_node, torch.nn.Linear)
+    from Memory import STMChunks
+    assert not tuple(enc.parameters()) and not tuple(enc_default.parameters())
+    tree = STMChunks.empty(3, 4, 6)
+    like = torch.zeros(3, 8)
+    assert torch.equal(enc.stm(tree, like), enc_default.stm(tree, like))
 
     # LookNetwork with concept_dim == 0 and concept_dim > 0
     for cdim in (0, 6):

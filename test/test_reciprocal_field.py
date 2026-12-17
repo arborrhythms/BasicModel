@@ -69,15 +69,16 @@ def test_sleep_respects_budget_and_restores_saved_candidates(tmp_path, monkeypat
         fresh.End()
 
 
-def test_fractional_pi_has_a_floor_and_compresses_small_differences():
-    from Layers import _dense_products
+def test_log_pi_has_a_floor_and_preserves_weak_cue_ratios():
+    from Layers import EPS_LOG
     powers = torch.full((1, 8), 1 / 8)
     cues = torch.zeros(3, 8)
     cues[1, 0] = 1 / 128
     cues[2, 0] = 2 / 128
-    empty, weak, stronger = _dense_products(cues, powers, fractional=True).flatten()
+    empty, weak, stronger = torch.ops.basicmodel.order_field_pi_dense(cues, powers).flatten()
     assert empty == 0  # has_field masks the exact zero input.
-    assert weak > (7 / 8) ** 8
+    torch.testing.assert_close(weak, weak.new_tensor((EPS_LOG ** 7 / 128) ** (1 / 8)), atol=0., rtol=1e-5)
+    torch.testing.assert_close(stronger / weak, weak.new_tensor(2 ** (1 / 8)))
     assert 0 < stronger - weak < 1 / 128
 
 

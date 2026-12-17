@@ -3,12 +3,19 @@ import pytest
 import torch
 
 
-def _reference_product(x, weight):
-    power = weight.clamp_min(0)
-    powered = x.clamp_min(torch.finfo(x.dtype).tiny).pow(power)
-    factor = torch.where(power < 1, 1 - power * (1 - x),
-                         torch.where(x > 0, powered, 0.))
-    return factor.prod(-1) * power.any(-1)
+def _reference_product(x, weight, *, dense=False):
+    """Explicit log reduction, independent of the fused matrix product."""
+    power = torch.where(weight > 0, weight, 0.)
+    if dense:
+        from Layers import EPS_LOG
+        live = (x > EPS_LOG) & (x <= 1)
+        logs = torch.where(live, x, x.detach().clamp(EPS_LOG, 1.)).log()
+        required = power >= 1
+    else:
+        logs = torch.where(x > 0, x, 1.).log()
+        required = power > 0
+    valid = power.any(-1) & ~((x <= 0) & required).any(-1)
+    return torch.where(valid, (power * logs).sum(-1).exp(), 0.)
 
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
@@ -28,7 +35,7 @@ def test_order_field_pi_dense_parity_and_memory(dtype):
         weight[2, 10:15] = 0.0
     weight.requires_grad_(True)
 
-    ref = _reference_product(field.unsqueeze(-2), weight) * field.any(-1, keepdim=True)
+    ref = _reference_product(field.unsqueeze(-2), weight, dense=True) * field.any(-1, keepdim=True)
     dy = torch.randn_like(ref)
     ref_df, ref_dw = torch.autograd.grad(ref, (field, weight), dy)
 

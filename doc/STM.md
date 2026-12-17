@@ -15,8 +15,15 @@ absolute symbol indices. Both kinds of tree share one differentiable node
 table with the existing grammar. A permanent seat gets its order from the
 inventory boundaries. A temporary expression without a permanent seat has
 one result-order witness on the node. Root handles contain neither value
-nor order. The existing inverse position index remains for readers of
-`STMChunks.STACK`.
+nor order. Readers derive stack positions from the ordered root array.
+
+`CognitiveState.tree` carries the bank during a round. Its `nodes` view
+names the same device tensors the grammar uses. Occupancy follows links
+even when both evidence lanes are silent. Attention gathers the ordered
+roots and reduces left and right operand edges separately. The grammar
+reader follows the links for individual pending arguments. No learned
+slot embedding or sorted copy sits between cognition and Attention.
+`stored()` drops the round view. The sentence owns the graph between choices.
 
 `TreeSymbols.resume` moves a suspended root to the application end or
 exposes a held operand there. A reduction creates a fresh parent with
