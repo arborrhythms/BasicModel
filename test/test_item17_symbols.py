@@ -101,6 +101,17 @@ def _read_lesson_at_start(sentences, cut=None):
     return model, patch, fields
 
 
+@pytest.fixture
+def non_ramsified(monkeypatch):
+    """``architecture.ramsifiedOrders`` false for the spaces made in a test
+    (data/Paradox.xml): a concept may read another of its own order, one
+    step back. Strict ramification, the default, has no such column."""
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **kw:
+                        False if key == 'architecture.ramsifiedOrders' else get(key, *a, **kw))
+
+
 @pytest.fixture(scope='module')
 def lesson_at_start():
     from taught_cut import taught_cut
@@ -340,7 +351,7 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
     from Spaces import ConceptualSpace
     from test_item18_expect import lesson, read
     from Omission import Draw
-    from nomination_fixtures import readings_before_nomination
+    from nomination_fixtures import nominated_forms, readings_before_nomination
     from PrependedSymbols import word_view
     model = lesson(tmp_path, monkeypatch)
     # The words go on the tree (the loop forces no enqueue, 572b84e38b), chosen
@@ -351,7 +362,10 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
         examples = ('alpha gamma', 'beta delta')
         concepts = []
         for text in examples:
+            # Observation creates no words (b6ee83f84e): the primitive
+            # properties are read, then the forms are declared.
             readings_before_nomination(model, lambda: read(model, text))
+            nominated_forms(model, (text,))
             read(model, text)
             # The two words are units 0 and 2: the delimiter read between
             # them has its own unit.
@@ -904,12 +918,13 @@ def _small_space():
     return cs, store, ids, rows
 
 
+@pytest.mark.usefixtures('non_ramsified')
 def test_cert_d_green_things_collect_from_the_order_below():
     """(d) One kind of order two states the symbol of an order-zero concept
     (Felix) and that of an order-one concept (cats); either evidenced is
     enough. Each order reads the order just below: Felix's column is raised
-    to order one, a row whose slot's diagonal is Felix's symbol, and the
-    kind reads that row. A symbol whose Pi covers concepts of two orders is
+    to order one, a row that reads Felix's symbol alone, and the kind reads
+    that row. A symbol whose Pi covers concepts of two orders is
     refused; a concept of the kind's own order is read one step back."""
     cs, store, ids, rows = _small_space()
     felix, cats, _, green, other = rows
@@ -919,7 +934,11 @@ def test_cert_d_green_things_collect_from_the_order_below():
     raised = store.ladder_rows_of(felix)[1]
     assert store.concept_of_row(raised) == ids[0] and cs.concept_id_at_row(raised) == ids[0]
     _, sigma, local = store.sigma_of(raised)
-    assert sigma.inputs_read(local) == [felix] and sigma.diagonal(local) is not None
+    # The rung reads Felix's column alone. The two-channel Sigma has four
+    # independent routes and no slot pivots (7a23c593db), so it holds no
+    # symbol and has no slot diagonal; the reads below pass Felix through.
+    assert sigma.inputs_read(local) == [felix] and sigma.four_routes is not None
+    assert int(sigma.held[local]) == -1 and sigma.diagonal(local) is None
     assert set(_stated_things(cs, green)) == {('sym', raised), ('sym', cats)}
     assert (table.of(ids[0]), table.of(ids[1])) == (felix, cats)
     inventory = torch.tensor([raised, cats, green])
@@ -1191,6 +1210,7 @@ def test_the_symbol_of_a_concept_is_its_rows():
     assert table.of(cats) == rows[2] and table.reading(felix) == [rows[1]]
 
 
+@pytest.mark.usefixtures('non_ramsified')
 def test_mutual_testimony_is_replayed_in_both_directions_without_retyping():
     from Memory import LTM0
     cs, store, ids, rows = _small_space()
@@ -1296,6 +1316,7 @@ def test_a_kind_reads_its_members_own_symbol_to_the_field_it_read_before():
     torch.testing.assert_close(value, torch.tensor([math.tanh(2 * .5), 0.]))
 
 
+@pytest.mark.usefixtures('non_ramsified')
 def test_two_concepts_of_one_order_contain_each_other_one_step_back(monkeypatch):
     """``a`` and ``b``, of order one, each hold an entry on the other one
     step back; ``a`` reads ``x`` now. Both keep their order, and the pair is
