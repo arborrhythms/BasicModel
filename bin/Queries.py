@@ -1067,40 +1067,29 @@ class ThoughtLTMCapability:
             if stamp is not None:
                 store.__dict__['_query_content'] = stamp, has_content
         results = matches(store,forest(owner,description,work=work) if has_content else ())
-        trust = store.trust[results.ids]
-        degrees = torch.where(trust[:,None] < 0,results.values.flip(-1),results.values)*trust.abs()[:,None]
-        exact_degrees = degrees * torch.where(trust[:,None] < 0,
-            results.values.flip(-1),results.values).eq(1)
-        # Only the four lane winners can be acquired. Transfer their full
-        # evidence together so a budget cutoff can still use the other lanes
-        # of an admitted witness. matches returns consecutive window rows.
-        addressed = {}
-        incomplete = []
-        if len(degrees) and has_content:
-            scores = torch.cat((exact_degrees, degrees), 1)
-            if scores.element_size() < 4:
-                scores = scores.float()
-            best = scores.argmax(0)
-            packet = torch.cat((best[:, None].to(scores), scores.index_select(0, best)), 1)
-            for lane, (offset, *values) in enumerate(packet.tolist()):
-                row = start + int(offset)
-                if values[lane] <= 0 or row in addressed:
-                    continue
-                if len(addressed) >= max_records:
-                    incomplete.append('record_limit')
-                elif not work.consume('record'):
-                    incomplete.append('work_budget')
-                else:
-                    addressed[row] = values
-                    from MemoryActivity import accessed
-                    accessed(store, row)
-
-        # Match tensor argmax's first-row tie break, independent of admission order.
-        ordered = sorted(addressed)
+        addressed, incomplete = [], []
+        values, winners = [0.] * 4, [-1] * 4
+        if len(results.ids) and has_content:
+            from ExtendedRecall import occurrence_winners
+            from MemoryActivity import accessed
+            rows, best, degrees, cutoff = occurrence_winners(
+                store.trust[results.ids][None], results.values[None],
+                results.ids.new_tensor([max_records]), results.ids.new_tensor([work.remaining]))
+            # Only the typed proof adapter needs occurrence objects. Keep
+            # offsets relative to the bounded window and retain fp64 inputs.
+            facts = torch.cat((rows[0], best[0], cutoff, degrees[0].to(
+                torch.float64 if degrees.dtype == torch.float64 else torch.float32))).tolist()
+            addressed = [start + int(offset) for offset in facts[:4] if offset >= 0]
+            winners = [int(offset) for offset in facts[4:8]]
+            values = facts[9:]
+            if facts[8]:
+                incomplete.append('record_limit' if facts[8] == 1 else 'work_budget')
+            work.require('record', len(addressed))
+            for row in addressed:
+                accessed(store, row)
         def admitted(lane):
-            row = max(ordered, key=lambda r: addressed[r][lane], default=None)
-            value = addressed[row][lane] if row is not None else 0.
-            return value, (store.occurrence_of(row),) if value > 0 else ()
+            offset = winners[lane]
+            return values[lane], (store.occurrence_of(start + offset),) if offset >= 0 else ()
         exact, exact_witnesses = zip(admitted(0), admitted(1))
         luminous, existence_witnesses = zip(admitted(2), admitted(3))
         proof = pervasion(owner,description,work=work,max_records=max_records)

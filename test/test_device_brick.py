@@ -176,3 +176,53 @@ def test_stale_focus_cannot_supply_a_point_or_an_emission():
     assert [item.semantic_id for item in actual] == [item.semantic_id for item in expected]
     for item, reference in zip(actual, expected, strict=True):
         torch.testing.assert_close(item.request.roles, reference.request.roles, rtol=0, atol=0)
+
+
+def test_focus_repeated_existence_closes_only_the_same_operand():
+    from SentenceAttends import choose_nodes, repeated_existence
+    from Language import OperationSelectionLayer
+    from types import SimpleNamespace as NS
+    from Meaning import ConceptualMeaning
+    chooser = OperationSelectionLayer(d_model=8)
+    with torch.no_grad():
+        chooser.chooser.mlp[-1].weight.zero_()
+        chooser.chooser.mlp[-1].bias.zero_()
+    value = torch.rand(8)
+    previous = ConceptualMeaning.from_description(value, role_refs=(('sym', 4), None, None))
+    changed = ConceptualMeaning.from_description(value + 1, role_refs=previous.role_refs)
+    renamed = ConceptualMeaning.from_description(value, role_refs=(('sym', 5), None, None))
+    state = torch.rand(4, 6, 8)
+    requests = torch.rand(4, 6, 2, 8)
+    reads = torch.ones(4, 2)
+    rows = torch.tensor([0, 1])
+    stops = torch.tensor([False, True])
+    children = torch.full((4, 2, 3), -1, dtype=torch.long)
+    legal = torch.ones(4, 2, dtype=torch.bool)
+    remaining = torch.tensor([1, 2, 3, 0])
+    with checked_brick():
+        repeats = torch.cat([repeated_existence((NS(semantic_id='exist', request=v), None), previous)
+                             for v in (previous.detached(), changed, renamed, previous)])
+        args = (chooser, reads, state, requests, rows, stops, children, legal, remaining, repeats)
+        actual = choose_nodes(*args)
+    assert actual[0].tolist() == [1, 0, 0, -1]
+    assert actual[2].tolist() == [True, True, True, False]
+    assert actual[1][0].tolist() == [0., 1.]
+    compiled = torch.compile(choose_nodes, backend='aot_eager', fullgraph=True)
+    torch.testing.assert_close(compiled(*args), actual, rtol=0, atol=0)
+
+
+def test_signed_occurrence_winners_share_the_selected_work_budget():
+    from ExtendedRecall import occurrence_winners
+    scores = torch.tensor([[1., .5], [1., 0.], [.75, 0.], [0., .75]]).expand(4, -1, -1)
+    trust = torch.tensor([.5, -.5, 1., 1.]).expand(4, -1)
+    work = torch.tensor([4, 2, 0, 3])
+    limit = torch.tensor([4, 4, 2, 1])
+    with checked_brick():
+        rows, winners, values, cutoff = occurrence_winners(trust, scores, limit, work)
+    assert rows.tolist() == [[0, 1, 2, 3], [0, 1, -1, -1], [-1] * 4, [0, -1, -1, -1]]
+    assert winners.tolist() == [[0, 1, 2, 3], [0, 1, 0, 1], [-1] * 4, [0, -1, 0, 0]]
+    assert values.tolist() == [[.5, .5, .75, .75], [.5] * 4, [0.] * 4, [.5, 0., .5, .25]]
+    assert cutoff.tolist() == [0, 2, 2, 1]
+    compiled = torch.compile(occurrence_winners, backend='aot_eager', fullgraph=True)
+    torch.testing.assert_close(compiled(trust, scores, limit, work),
+                               (rows, winners, values, cutoff), rtol=0, atol=0)

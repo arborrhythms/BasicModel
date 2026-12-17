@@ -6296,8 +6296,10 @@ class BasicModel(BaseModel):
                 attend_meanings(active, long, incomplete=not limit,
                     reader=reader, work=work, space_id=PrimedSymbolReader.SPACE_LTM))
 
+    _repeated_read = object()
+
     def _choose_selected_thought_action(self, root, active, actions, *, row,
-                                        level, pressure, evidence=None, work=None, admission=False):
+                                        level, pressure, evidence=None, work=None, admission=False, previous=None):
         """All compatible operations enter the grammar's existing softmax."""
         from Queries import GrammarRequest
         actions_seq = tuple(actions)
@@ -6323,10 +6325,13 @@ class BasicModel(BaseModel):
         remaining = 1 if admission or work is None else work.remaining
         if not remaining and None in actions_seq:
             return None
+        cutoff_only = previous is not None and None not in actions_seq and tree is not None
+        if cutoff_only:
+            actions_seq += (None,)
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad):
             chosen, _, valid = choose_thought(
                 chooser, None if tree is None else stm.state, int(row), viewed, actions_seq,
-                tree, remaining)
+                tree, remaining, previous, cutoff_only)
         if len(actions_seq) == 1:
             from Meaning import require_sentence_tensor
             require_sentence_tensor(valid[0].bool(), 'thought selected an illegal operation')
@@ -6334,6 +6339,8 @@ class BasicModel(BaseModel):
         index = int(torch.where(valid[0], chosen[0], -1))
         if index < 0:
             raise RuntimeError('thought selected an illegal operation')
+        if cutoff_only and index == len(actions_seq) - 1:
+            return self._repeated_read
         return actions_seq[index]
 
     from MemoryActivity import trial_activity as _trial_activity, read_stream as _read_stream
@@ -6803,12 +6810,17 @@ class BasicModel(BaseModel):
                     if opening_choice is not None:
                         opening_choice = None
                     else:
+                        prior = None if outcome is None else outcome.get('result')
+                        options = {}
+                        if (prior is not None and prior.semantic_id == 'exist'
+                                and not set(prior.incomplete).difference(('unavailable_ltm',))):
+                            options['previous'] = prior.request
                         action = self._choose_selected_thought_action(
                             meaning, state.contexts[-1].meaning, actions, row=row,
                             level=state.level, pressure=state.pressure,
-                            evidence=evidence_context, work=meter)
-                    if action is None and outcome is not None:
-                        if not can_conclude(value, actions):
+                            evidence=evidence_context, work=meter, **options)
+                    if (action is None or action is self._repeated_read) and outcome is not None:
+                        if action is None and not can_conclude(value, actions):
                             raise ValueError('cannot conclude with open references and work remaining')
                         if meter.consume('controller'):
                             if search_exhausted():

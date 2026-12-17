@@ -596,7 +596,25 @@ class LookInputs(NamedTuple):
                              opening_before=kept(before.opening_before, self.opening_before))
 
 
-def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, remaining):
+def repeated_existence(actions, previous):
+    """Compare consecutive reads of the same signed, addressed operand.
+
+    Only immediate repeats qualify. An intervening operation may have changed
+    the tree, its bindings, or the accessible occurrence window.
+    """
+    def repeats(action):
+        if action is not None and action.semantic_id == 'exist':
+            value = action.request
+            if (value.role_refs == previous.role_refs and value.polarity == previous.polarity
+                    and value.scope == previous.scope and not value.constituents
+                    and not previous.constituents):
+                return (value.role_mask == previous.role_mask).all() & (value.roles == previous.roles).all()
+        return previous.role_mask.new_zeros(())
+    return torch.stack([repeats(action) for action in actions])[None]
+
+
+def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, remaining,
+                 repeats=None, cutoff_only=False):
     """Score a rectangular proposal table using the compose chooser.
 
     Children [B, candidates, arity] are resident STM slots, with -1 for
@@ -610,13 +628,23 @@ def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, re
     held = resident.gather(1, slots).reshape_as(children)
     available = ((valid & held.bool()) | children.eq(-1)).all(-1)
     mask = legal & available & remaining.gt(0)[:, None]
-    logits = chooser.thought_menu(state, requests, rows, stops, mask)
+    # A field with unresolved operands can settle an unchangeable read,
+    # but cannot voluntarily stop while another operation could advance it.
+    scoreable = mask & ~stops[None] if cutoff_only else mask
+    logits = chooser.thought_menu(state, requests, rows, stops, scoreable)
     chosen, probability, live = chooser.select_logits(logits, structural=None)
+    if repeats is not None:
+        # Test the actual winner. Removing every repeated candidate before
+        # the choice could send the field into an unrelated side effect.
+        finish = mask & stops[None]
+        settle = live & repeats.gather(1, chosen.clamp_min(0)[:, None])[:, 0] & finish.any(1)
+        chosen = torch.where(settle, finish.long().argmax(1), chosen)
+        probability = torch.where(settle[:, None], finish.to(probability), probability)
     return torch.where(live, chosen, -1), probability, live
 
 
 def choose_resident(chooser, reads, stamps, state, proposals, rows, stops,
-                    columns, enabled, remaining, at, whens, occupied, offered=None):
+                    columns, enabled, remaining, at, whens, occupied, offered=None, repeats=None, cutoff_only=False):
     """Focused selection over [stream, operation, role] operand addresses.
 
     A repeated stamp is ambiguous even if the two seats have the same
@@ -639,10 +667,10 @@ def choose_resident(chooser, reads, stamps, state, proposals, rows, stops,
     if offered is not None:
         valid = valid & offered
     return choose_nodes(chooser, reads, state, proposals, rows, stops, children,
-                        valid & legal[None], remaining)
+                        valid & legal[None], remaining, repeats, cutoff_only)
 
 
-def choose_thought(chooser, stm, row, active, actions, tree, remaining):
+def choose_thought(chooser, stm, row, active, actions, tree, remaining, previous=None, cutoff_only=False):
     """Translate explicit grammatical requests into the resident-node menu.
 
     A chunk reference names an exact .when, not just a matching payload.
@@ -678,8 +706,9 @@ def choose_thought(chooser, stm, row, active, actions, tree, remaining):
     at = rows.new_tensor([[item[0] for item in addressed]])
     whens = stamps.new_tensor([item[1:] for item in addressed]).reshape(1, len(addressed), stamps.size(-1))
     occupied = torch.stack([(request if request is not None else active).role_mask for request in requests])[None]
+    repeats = None if previous is None else repeated_existence(actions, previous)
     return choose_resident(chooser, reads, stamps, state, proposals, rows, stops, columns,
-                           enabled, rows.new_tensor([remaining]), at, whens, occupied, offered)
+                           enabled, rows.new_tensor([remaining]), at, whens, occupied, offered, repeats, cutoff_only)
 
 def _projection_demand(scheduled, names):
     """One host packet at the synchronous dispatch boundary, outside capture.
