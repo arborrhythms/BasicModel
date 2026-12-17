@@ -21615,7 +21615,10 @@ class BasicModel(BaseModel):
         current_stm, lang, _feedback = state
         B, _K, D = current_stm[0].shape
         packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
-        training_brick = (packet is not None and getattr(packet, '_training_scope', None) is not None)
+        # Evaluation shares the outer transaction, but its callers inspect
+        # the typed tree and its operand references after the read.
+        training_brick = (getattr(self, '_sentence_training', False)
+                          and packet is not None and getattr(packet, '_training_scope', None) is not None)
         has_grammar_lessons = (
             getattr(self, '_reading_lesson_enabled', False)
             and self.grammar_lesson_weight > 0
