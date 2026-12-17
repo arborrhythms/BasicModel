@@ -2,6 +2,11 @@
 
 **Discussion draft. No scheduling or network change has been made.**
 
+**Timing revision, December 16.** [One graph pump per unit of cognition](2026-12-16-single-pump-cognition.md)
+moves Attention to the apex after the current ascent. It gives `attend()`
+an explicit role and makes motor junctions part of the shared descent.
+The parallel schedule below remains a comparison for that proposal.
+
 ## What happens on every round?
 
 **Attention sets the cognitive field.** One grammatical operation,
