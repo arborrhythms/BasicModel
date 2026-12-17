@@ -1038,8 +1038,9 @@ def test_meaning_flags_open_slots_zero_tensor_reads_and_shared_closure_plan(monk
     from Layers import SelectedSigma
     from Spaces import ConceptualSpace
 
-    # 1. Constructing ConceptualMeaning from Python mask + reading role_mask_flags / open_slots
-    # must perform zero tensor.tolist() / item() / bool() / int() calls on role_mask.
+    # 1. Constructing ConceptualMeaning from a Python mask and reading open_slots
+    # perform no tensor.tolist(). 9c9ec6de75 retired the cached host flags:
+    # role_mask_flags is the serial consumers' one read of the three roles.
     roles = torch.zeros(3, 4, dtype=torch.float32)
     roles[0] = 1.0
     roles[1] = 0.5
@@ -1063,7 +1064,7 @@ def test_meaning_flags_open_slots_zero_tensor_reads_and_shared_closure_plan(monk
     assert open_slots(meaning) == (('referent', 2),)
     # Second call hits cached _open_slots_default without touching role_mask or recomputing.
     assert open_slots(meaning) == (('referent', 2),)
-    assert calls == []
+    assert calls == [torch.Size([3])]
 
     # 2. ConceptualSpace._prepare_closure_plan_host stores the 5-tuple in _closure_plan
     # and eager closure() reuses that exact _closure_plan instead of _closure_plan_cached.
