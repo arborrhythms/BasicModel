@@ -399,6 +399,11 @@ class ConceptualField:
     # readings]``, where the field was read by the order-zero Sigma: the
     # way back reads it where the chart saturates (NumericPercepts.reverse).
     sums: Any = None
+    # The basic percept rows the order-zero Sigma read with an occurrence,
+    # in its input order ``[rows]`` (long), as they stood at the read: the
+    # way back goes down to these, not to rows admitted since
+    # (NumericPercepts.reverse).
+    sensory: Any = None
     what: Any = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:

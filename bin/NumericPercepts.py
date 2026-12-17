@@ -89,7 +89,16 @@ class NumericPercepts:
         if owner.percept_delay:
             owner.keep_concept_activations(evidence, torch.as_tensor(rows, dtype=torch.long, device=evidence.device))
         ids = torch.tensor([owner.concept_id_at_row(row) for row in rows], dtype=torch.long, device=values.device)
-        return ConceptualField(ids, evidence, bank.where, bank.when, percepts, sums=sums)
+        read = torch.tensor(self._rows_read(basic), dtype=torch.long, device=values.device)
+        return ConceptualField(ids, evidence, bank.where, bank.when, percepts, sums=sums, sensory=read)
+
+    @staticmethod
+    def _rows_read(basic):
+        """The basic percepts the Sigma reads: each of intensity, then each
+        thing; a row that holds no basic percept (not admitted, or with no
+        occurrence) is neither a value nor a thing."""
+        width = min(int(basic.capacity), len(basic.index))
+        return [p for p in sorted(basic.sensory_rows()) if p < width and basic.occurrences[p] is not None]
 
     def reverse(self, field):
         """The way back from what is read for: each basic percept's row
@@ -135,11 +144,10 @@ class NumericPercepts:
                     sums = field.sums.to(evidence)[mine]
                     lanes = torch.where(sums.tanh() == evidence[mine], sums, lanes)
                 a = evidence.new_zeros(sigma.nOutput, *evidence.shape[1:]).index_copy(0, rows[mine], lanes)
-            # The basic percepts the Sigma reads: each of intensity, then each
-            # thing; a row that holds no basic percept (not admitted, or with
-            # no occurrence) is neither a value nor a thing.
-            width = min(int(basic.capacity), len(basic.index))
-            read = [p for p in sorted(basic.sensory_rows()) if p < width and basic.occurrences[p] is not None]
+            # The rows the field's own read went down from; a percept admitted
+            # since was not part of it.
+            read = (self._rows_read(basic) if field.sensory is None
+                    else [int(p) for p in field.sensory.tolist()])
         else:
             read = []
         if read:

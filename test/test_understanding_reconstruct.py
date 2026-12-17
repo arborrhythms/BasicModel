@@ -117,9 +117,18 @@ def test_runbatch_reverse_cost_equals_reconstruct_of_its_understanding(model):
         u = model._last_understanding
         assert isinstance(u, Understanding)
         recorded = {name: value for name, value, *_ in model.environment.teacher.errors.terms()}
-        rev, cost = model.reverseReconstruct(u, target=u.execution[0])
+        # The same reconstruction, scored as runBatch scores it: under the
+        # batch's autocast (util.amp_context) and into an Error registry,
+        # whose term is normalized by the target, not a mean.
+        from Layers import Error
+        from util import amp_context
+        again = Error()
+        autocast, _ = amp_context()
+        with autocast:
+            rev, cost = model.reverseReconstruct(u, target=u.execution[0], registry=again)
+        redone = {name: value for name, value, *_ in again.terms()}
     if "reconstruction_reverse" in recorded and cost is not None:
-        assert torch.allclose(recorded["reconstruction_reverse"], cost)
+        assert torch.allclose(recorded["reconstruction_reverse"], redone["reconstruction_reverse"])
 
 
 def test_reconstruct_core_mixed_bf16_ideas_and_fp32_cost():
