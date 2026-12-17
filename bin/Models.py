@@ -22232,6 +22232,7 @@ class BasicModel(BaseModel):
             if not torch.compiler.is_compiling() and observation.get('_tensor_only', False):
                 store = getattr(self.symbolSpace, 'ltm_store', None)
                 from MemoryActivity import deferred
+                silent_active = active
                 pending = self.__dict__.pop('_pending_direct_remembers', None)
                 if pending is not None and store is not None and not getattr(self, '_drop_brick_ltm', False):
                     # Successful remembers form a prefix per stream. Keep
@@ -22245,15 +22246,15 @@ class BasicModel(BaseModel):
                             self._confirmed_remembers.append((trees, trust))
 
                     packet.report_bit(valid.any(), confirm)
-                    active = active & ~valid.any(-1)
+                    silent_active = active & ~valid.any(-1)
                 if (isinstance(store, LTM0) and not self.idea_transitions and not store.writes_deferred
                         and not deferred()):
                     from STMParse import closing_points
                     record = observation['record']
                     roots = record.packed_parse.roots if record.packed_parse is not None else state[1][26][:, sid]
-                    slots, partial = closing_points(record, roots, state[1][19], active)
+                    slots, partial = closing_points(record, roots, state[1][19], silent_active)
                     heads = SilenceLayer.write_packed(store, slots, record.end_depth,
-                                                      active & packet.sound(), partial)
+                                                      silent_active & packet.sound(), partial)
                     self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], heads)
                 self._sentence_fields[sid] = (None,) * len(active)
                 # The rows that closed a tree, held on the device for a
