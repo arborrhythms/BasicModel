@@ -391,27 +391,14 @@
     },
     {
       "file": "bin/PrependedSymbols.py",
-      "function": "stage",
-      "attributes": [
-        "symbol_when",
-        "when"
-      ],
-      "role": "shared chunk provenance",
-      "previous_absolute_time": false,
-      "now": "Reads current model time for a new STM stamp; candidate recency compares event-minus-present differences, never absolute phases.",
-      "line": 150,
-      "reads": "difference"
-    },
-    {
-      "file": "bin/PrependedSymbols.py",
-      "function": "prepare_host_stage",
+      "function": "_stage_candidates",
       "attributes": [
         "when"
       ],
       "role": "shared chunk provenance",
       "previous_absolute_time": false,
-      "now": "The host staging of stage for a forward compiled whole: orders candidates by their latest event time, most recent first, as stage does; recency only, never an absolute phase given to a scorer.",
-      "line": 382,
+      "now": "The one candidate staging that stage and prepare_host_stage share: orders candidates by their latest event time, most recent first; recency compares event-minus-present differences, never absolute phases (4708b44708 moved this read out of both).",
+      "line": 387,
       "reads": "difference"
     },
     {
