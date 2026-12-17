@@ -11,7 +11,7 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | Percept synthesis and analysis | `boundary`, `synthesize` |
 | Compose and generate | `conjunction`, `disjunction`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
 | Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
-| Thought operators | `ask`, `recall`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
+| Thought operators | `ask`, `recall`, `part`, `whole`, `not`, `non`, `bind`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
 | Loop controls | `look`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on available operands.
@@ -52,7 +52,6 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `act` | A and S2. Map live symbols (`CognitiveState`) via `MotorNetwork` into a `MotorCortex` brush stroke accumulating until close; in thought, record an emission. | [test_act_reads_live_symbols_without_popping_stm](../test/test_item14_tree_operators.py) |
 | `done` | A. End the operator loop for the current sentence. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
 | `recall` | S2. Recall the best match for the top of STM. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
-| `exist` | S2. Signed occurrence evidence or the strongest trusted matches to the requested extension on each lane. | [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py) |
 | `is-a`, `has-a` | S2. The same signed relation read as thought `part` (geometrically bounded by concept codes for *knowing*, Alec 2026-12-15; contrast `query`/`recall`/`is_part` for *heard* LTM testimony), with member first for `is-a` and whole first for `has-a`. | [test_directed_definition_keeps_one_edge_for_sleep](../test/test_item18_operators_a.py) |
 | `define` | S2. Equality of the two codes; both directions written. | [test_74_define_writes_two_parts_and_counts_their_witnesses](../test/test_item18_operators_a.py) |
 | `infer`, `inferBackward` | S2. A rule applied to a premise; a rule's antecedent sought as a subgoal. | [test_backward_writes_unknown_question_then_forward_uses_filled_premise](../test/test_thought_infer.py) |
@@ -71,3 +70,5 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 ## Retired from the complete grammar
 
 `verb`, `change`, `modifier`, `preposition`, `isTrue`, `isPart`, `isWhole` and `isEqual` are commented out in their lists. A grammar that declares them can still use their implementations.
+
+`exist` (signed occurrence evidence, or the strongest trusted matches to the requested extension on each lane) is commented out of the default thought menu since 2026-12-16. Grammars that declare it, as the explicit test grammars do, still run it: [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py).
