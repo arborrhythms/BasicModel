@@ -4802,7 +4802,7 @@ class BaseModel(Mereology, nn.Module):
         # Earlier checkpoints appended the previously predicted word to this input.
         first_key = 'inputSpace.look_network.first.weight'
         reader = look
-        if reader is not None and first_key in state:
+        if reader is not None and first_key in state and hasattr(reader, 'first'):
             width = reader.first.in_features
             if state[first_key].shape[1] == width + reader.rows:
                 state[first_key] = state[first_key][:, :width].clone()

@@ -167,6 +167,43 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
         return grad_q, None, None, None
 
 
+def sigma_pi_stack(inputs, outputs, hidden, *, live=False, device=None):
+    """An opt-in (``architecture.sigmaPiPredictors``) Sigma/Pi replacement
+    for a dense layer. Its last stage starts at zero, like the zeroed heads it
+    replaces. ``live`` gives a ReLU-gated encoder unit singular values
+    instead: a stack whose output is exactly zero passes no gradient
+    through the ReLU, so it would never leave its start."""
+    from SigmaPi4 import SigmaPi4Stack
+    stack = SigmaPi4Stack(int(inputs), int(outputs), hidden=int(hidden), pairs=1,
+                          mode='householder', n_reflections=4, reduce_output=True)
+    if live:
+        with torch.no_grad():
+            stack.stages[-1].sigma.svd.raw_sigma.fill_(1.)
+    return stack if device is None else stack.to(device)
+
+
+def sigma_pi_read(stack, x):
+    """``stack`` over signed features ``x`` ``[..., D]`` read as smooth
+    two-lane memberships (:func:`SigmaPi4.smooth_lanes`), in the stack's
+    device and dtype; ``[..., outputs]`` in the stack's dtype."""
+    from SigmaPi4 import smooth_lanes
+    w = stack.stages[0].pi.raw
+    return stack(smooth_lanes(x.to(device=w.device, dtype=w.dtype)))
+
+
+def drop_retired_keys(module, state_dict, prefix):
+    """A checkpoint of the dense layers read by a Sigma/Pi module: the keys
+    it no longer holds are dropped, and those it does not give start as
+    built."""
+    current = module.state_dict()
+    for key in [k for k in state_dict if k.startswith(prefix) and k[len(prefix):] not in current]:
+        state_dict.pop(key)
+    for name, target in current.items():
+        value = state_dict.get(prefix + name)
+        if value is None or value.shape != target.shape or value.dtype != target.dtype:
+            state_dict[prefix + name] = target.detach().clone()
+
+
 #: The occurrences of a sentence the percepts' rows have seats for. A
 #: sentence's bank sets its own count of occurrences, so no bound on it can
 #: be read from the model; a state that holds more than the seats is
@@ -266,11 +303,16 @@ class SharedEncoding(_CodebookBank, nn.Module):
     :meth:`Memory.STMChunks.request_view`, with no learned part."""
 
     def __init__(self, rows, device=None, stack=(0, 0), concept_dim=0, codebook=None, language=None,
-                 percept_seats=PERCEPT_SEATS, order_caps=None):
+                 percept_seats=PERCEPT_SEATS, order_caps=None, sigma_pi=None):
         super().__init__()
         from Memory import STMChunks
         from BasicPercepts import WHERE_WIRES, WHEN_WIRES
         from Proprioception import SEATS
+        from util import TheXMLConfig
+        #: Whether the STM embedding is a Sigma/Pi stack
+        #: (``architecture.sigmaPiPredictors``).
+        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+                                 if sigma_pi is None else sigma_pi)
         self.rows = int(rows)
         self.stack = (int(stack[0]), int(stack[1]))
         self.concept_dim = int(concept_dim)
@@ -299,7 +341,10 @@ class SharedEncoding(_CodebookBank, nn.Module):
             if nodes > 0:
                 hidden = 32
                 features = self.stack[1] + 9 + WHERE_WIRES + WHEN_WIRES + self.operators
-                self.stm_node = nn.Linear(features, hidden, device=device)
+                if self.use_sigma_pi:
+                    self.stm_node = sigma_pi_stack(features, hidden, hidden, live=True, device=device)
+                else:
+                    self.stm_node = nn.Linear(features, hidden, device=device)
                 self.stm_width = nodes * hidden + 1
         else:
             self.fields_width = 4 * self.rows
@@ -309,6 +354,11 @@ class SharedEncoding(_CodebookBank, nn.Module):
         """Release the cached codebook rows and field summaries."""
         self._inv_norm_cache = None
         self._field_cache = {}
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if self.use_sigma_pi:
+            drop_retired_keys(self, state_dict, prefix)
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def _summary(self, field, slot):
         """One field's centroids and log masses, flattened in order then lane.
@@ -394,7 +444,10 @@ class SharedEncoding(_CodebookBank, nn.Module):
         node = torch.cat((buf, valid, ev, order, one(flat.activity), has_op, has_child,
                           flat.where.detach().to(buf), flat.when.detach().to(buf), made,
                           recency, remembered), dim=-1) * valid
-        embedded = F.relu(self.stm_node(node)) * valid
+        if self.use_sigma_pi:
+            embedded = F.relu(sigma_pi_read(self.stm_node, node)).to(buf) * valid
+        else:
+            embedded = F.relu(self.stm_node(node)) * valid
         depth = (flat.depth.to(buf) / float(max(1, self.stack[0])))[:, None]
         return torch.cat((embedded.flatten(1), depth), dim=-1)
 
@@ -463,9 +516,15 @@ class LookNetwork(_CodebookBank, nn.Module):
     (``own_encoding``); the model's reads the model's
     (``model.shared_encoding``), which it does not own."""
 
-    def __init__(self, rows, width, device=None, stack=(0, 0), concept_dim=0, codebook=None, encoding=None):
+    def __init__(self, rows, width, device=None, stack=(0, 0), concept_dim=0, codebook=None, encoding=None,
+                 sigma_pi=None):
         super().__init__()
         from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+        from util import TheXMLConfig
+        #: Whether the first layer and the request heads are Sigma/Pi stacks
+        #: (``architecture.sigmaPiPredictors``).
+        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=False)
+                                 if sigma_pi is None else sigma_pi)
         self.rows = int(rows)
         self.width = int(width)
         self.stack = (int(stack[0]), int(stack[1]))
@@ -474,12 +533,15 @@ class LookNetwork(_CodebookBank, nn.Module):
         self._inv_norm_cache = None
         if encoding is None:
             self.own_encoding = SharedEncoding(self.rows, device=device, stack=self.stack,
-                                               concept_dim=self.concept_dim, codebook=codebook)
+                                               concept_dim=self.concept_dim, codebook=codebook,
+                                               sigma_pi=self.use_sigma_pi)
             encoding = self.own_encoding
         self.__dict__['_encoding_ref'] = weakref.ref(encoding)
-        from util import TheXMLConfig
         #: Whether ``look``'s losses train the shared STM embedding.
         self.shared_gradient = bool(TheXMLConfig.get('architecture.sharedEncodingGradient', default=True))
+        if self.use_sigma_pi:
+            self._sigma_pi_layers(encoding, device)
+            return
 
         self.first = nn.Linear(encoding.fields_width, self.width, device=device)
         if self.concept_dim > 0:
@@ -510,6 +572,32 @@ class LookNetwork(_CodebookBank, nn.Module):
             nn.init.zeros_(top.weight)
             if top.bias is not None:
                 nn.init.zeros_(top.bias)
+
+    #: The logit range of a flat (``concept_dim == 0``) Sigma/Pi request
+    #: head, whose stack reads out in ``[-1, 1]``.
+    SIGMA_PI_LOGIT_SCALE = 4.0
+
+    def _sigma_pi_layers(self, encoding, device):
+        """The Sigma/Pi first layer and request heads: one encoder over the
+        whole encoding ``look`` reads, and the two request heads, each with
+        its start bias."""
+        self.has_stm = encoding.stm_width > 0
+        total_in = (encoding.fields_width + 8 + encoding.proprio_width + encoding.percept_width
+                    + (encoding.stm_width if self.has_stm else 0))
+        self.encoder = sigma_pi_stack(total_in, self.width, self.width, live=True, device=device)
+        self.stm_proj = None
+        out_dim = self.concept_dim if self.concept_dim > 0 else max(1, self.rows)
+        ask_hidden = min(self.width, max(32, min(out_dim, 64)))
+        self.ask = sigma_pi_stack(self.width, out_dim, ask_hidden, device=device)
+        self.ask_against = sigma_pi_stack(self.width, out_dim, ask_hidden, device=device)
+        bias = 1 if self.concept_dim > 0 else out_dim
+        self.ask_bias = nn.Parameter(torch.zeros(bias, device=device))
+        self.ask_against_bias = nn.Parameter(torch.zeros(bias, device=device))
+
+    def _ask(self, head, h):
+        """A Sigma/Pi request head over ``h`` in the dtype of ``h``."""
+        out = sigma_pi_read(head, h).to(h.dtype)
+        return out * self.SIGMA_PI_LOGIT_SCALE if self.concept_dim <= 0 else out
 
     @property
     def encoding(self):
@@ -542,7 +630,7 @@ class LookNetwork(_CodebookBank, nn.Module):
 
     def set_ask_start(self, value):
         val = float(value)
-        if self.concept_dim > 0:
+        if self.concept_dim > 0 or self.use_sigma_pi:
             self.ask_bias.fill_(val)
             self.ask_against_bias.fill_(val)
         else:
@@ -554,7 +642,9 @@ class LookNetwork(_CodebookBank, nn.Module):
         return self.encoding.given(symbols, primed)
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        if self.concept_dim > 0:
+        if self.use_sigma_pi:
+            drop_retired_keys(self, state_dict, prefix)
+        elif self.concept_dim > 0:
             current = self.state_dict()
             for name, target in current.items():
                 key = prefix + name
@@ -567,6 +657,16 @@ class LookNetwork(_CodebookBank, nn.Module):
         """``look``'s units from the round's ``encoded`` (:class:`Encoded`).
         ``rows`` ``[B]`` bool: the rows that make a look; the units of
         every other row are zero, whatever it holds."""
+        if self.use_sigma_pi:
+            parts = [encoded.fields, encoded.tail.detach(), encoded.proprio, encoded.percepts]
+            if self.has_stm:
+                parts.append(encoded.stm if self.shared_gradient else encoded.stm.detach())
+            w = self.encoder.stages[0].pi.raw
+            cat = torch.cat([part.to(device=w.device, dtype=w.dtype) for part in parts], -1)
+            hidden = F.relu(sigma_pi_read(self.encoder, cat))
+            if rows is not None:
+                hidden = torch.where(rows[:, None], hidden, torch.zeros_like(hidden))
+            return hidden
         hidden = self.first(encoded.fields)
         like = dict(device=hidden.device, dtype=hidden.dtype)
         hidden = hidden + self.tail_proj(encoded.tail.detach().to(**like))
@@ -584,6 +684,8 @@ class LookNetwork(_CodebookBank, nn.Module):
         """Two-lane intension ``[B, concept_dim, 2]`` in conceptual space (or None when flat)."""
         if self.concept_dim <= 0:
             return None
+        if self.use_sigma_pi:
+            return torch.stack((self._ask(self.ask, h), self._ask(self.ask_against, h)), -1)
         return torch.stack((self.ask(h), self.ask_against(h)), -1)
 
     def request(self, h, *, intension=None):
@@ -591,8 +693,8 @@ class LookNetwork(_CodebookBank, nn.Module):
         if self.concept_dim > 0:
             W, inv_norm = self._codebook_weights_and_inv_norm(h.device, h.dtype)
             if intension is None:
-                q = self.ask(h)
-                q_against = self.ask_against(h)
+                q = self._ask(self.ask, h) if self.use_sigma_pi else self.ask(h)
+                q_against = self._ask(self.ask_against, h) if self.use_sigma_pi else self.ask_against(h)
             else:
                 q, q_against = intension.unbind(-1)
             if self._geometry is None and not torch.compiler.is_compiling() and W.numel() > 4_000_000:
@@ -604,6 +706,10 @@ class LookNetwork(_CodebookBank, nn.Module):
                 logits_against = _normalized_linear(q_against, W, inv_norm) + self.ask_against_bias
             asked = torch.sigmoid(logits).transpose(0, 1)
             asked_against = torch.sigmoid(logits_against).transpose(0, 1)
+        elif self.use_sigma_pi:
+            asked = torch.sigmoid(self._ask(self.ask, h) + self.ask_bias.to(h)).transpose(0, 1)
+            asked_against = torch.sigmoid(self._ask(self.ask_against, h)
+                                          + self.ask_against_bias.to(h)).transpose(0, 1)
         else:
             asked = torch.sigmoid(self.ask(h)).transpose(0, 1)
             asked_against = torch.sigmoid(self.ask_against(h)).transpose(0, 1)
