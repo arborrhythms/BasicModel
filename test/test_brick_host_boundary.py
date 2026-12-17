@@ -272,3 +272,96 @@ def test_reference_preview_keeps_fixed_device_pages_and_masks_evicted_seats():
     assert codes.shape == (pool.reference_ledger.capacity,)
     assert seats[0, 0, -1] == pool.reference_ledger._codes.lookup(key)
     assert (seats[1, :, -1] == _NONE).all()
+
+
+def test_completed_field_keeps_signed_trust_and_validates_at_break():
+    from Meaning import ConceptualMeaning
+    from Understanding import SentenceEndState
+    value = ConceptualMeaning.from_description(torch.ones(8))
+    weight = torch.tensor(-.5)
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as reads:
+        with packet.brick(1, weight.device):
+            state = SentenceEndState(value, trust=weight, evidence=(weight.clamp_min(0), -weight))
+            saved = state.detached()
+            weight.zero_()
+            reads.phase = 'packet'
+    reads.assert_boundary()
+    assert packet.reads == 1
+    assert saved.trust == -.5 and saved.evidence == (0., .5)
+    with pytest.raises(ValueError, match='source trust'):
+        with packet.brick(1, weight.device):
+            SentenceEndState(value, trust=torch.tensor(2.))
+            assert packet.reads == 1
+
+
+def test_requested_transient_and_known_payloads_need_no_selection_read():
+    pool = _mtm(capacity=4)
+    ledger = pool.reference_ledger
+    key = _open(pool, 0)
+    alias = ('ltm', 's', 2)
+    pool.bind(key, alias, kind=5, when=1)
+    requested = int(ledger.transient_ids[-1])
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(1, ledger.transient_ids.device):
+            assert ledger.tokens_for((key, alias)) == [key, key]
+            assert ledger._allocate_id(requested) == requested
+            census.phase = 'packet'
+    census.assert_boundary()
+    before = ledger.transient_used.clone()
+    with pytest.raises(RuntimeError, match='already in use'):
+        with packet.brick(1, before.device):
+            ledger._allocate_id(requested)
+            assert packet.reads == 1
+    assert torch.equal(ledger.transient_used, before)
+
+
+def test_stored_extension_merges_members_and_ignores_padding_on_device():
+    from Extension import _stored_values
+    parents = torch.tensor([4, 4, 7])
+    children = torch.tensor([1, 2, 2])
+    owner = SimpleNamespace(_concept_allocator=SimpleNamespace(
+        symbolic_part_edges=lambda: (parents, children)))
+    ids = torch.tensor([4, 7, 5, -1, 8])
+    votes = torch.tensor([[.2, .7], [.6, .1], [.5, .4], [1., 1.], [0., 0.]], requires_grad=True)
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(1, ids.device):
+            names, lanes = _stored_values(owner, ids, votes)
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert names[names >= 0].tolist() == [1, 2, 5]
+    assert not lanes[names < 0].any()
+    assert torch.equal(lanes[names >= 0], torch.tensor([[.2, .7], [.6, .7], [.5, .4]]))
+    lanes.sum().backward()
+    assert votes.grad.tolist() == [[1., 2.], [1., 0.], [1., 1.], [0., 0.], [0., 0.]]
+
+
+def test_journal_publication_uses_held_then_operation_then_original():
+    from ChunkJournal import publication_values
+    held = torch.tensor([[11., 12.]])
+    journal = torch.tensor([[1., 4., 2., 3., 5., 6.]], requires_grad=True)
+    sources = torch.tensor([[[0, 0, 1, -1], [0, 1, 2, 0]],
+                            [[-1, -1, -1, -1], [0, 2, 2, -1]]])
+    base = torch.full((2, 2, 2), .5)
+    with accelerator_rules(), HostReads() as census:
+        values = publication_values(sources, held, journal, base)
+    census.assert_boundary()
+    assert values.tolist() == [[[2., 4.], [11., 12.]], [[.5, .5], [5., 6.]]]
+    values.sum().backward()
+    assert journal.grad.tolist() == [[0., 1., 1., 0., 1., 1.]]
+
+
+def test_overlap_reservation_covers_nested_and_repeated_forms():
+    from BasicPercepts import run_capacity
+    import itertools
+    forms = (b'aa', b'aaa', b'aba', b'ab', b'ba')
+    for width in range(8):
+        capacity = run_capacity(forms, width)
+        for units in itertools.product(b'ab', repeat=width):
+            raw = bytes(units)
+            count = sum(raw.startswith(form, i) for form in forms for i in range(width))
+            assert count <= capacity
+    assert run_capacity((b'ab',), 8) == 4
+    assert run_capacity((b'aa',), 8) == 7

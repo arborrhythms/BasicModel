@@ -6027,7 +6027,7 @@ class BasicModel(BaseModel):
         discourse = getattr(symbol_space, 'expectation', None)
         registry = _boundary_registry(self)
         concept_owner = registry.space if registry is not None else self.conceptualSpace
-        from ConceptSpread import rule_order
+        from ConceptSpread import rule_scores
         return ThoughtGrammarContext(
             word_stream=freeze(stream),
             conceptual_space=ThoughtConceptualCapability(
@@ -6039,7 +6039,7 @@ class BasicModel(BaseModel):
                 memory=self._what_memory(), discourse=discourse, row=row,
                 reference_close=getattr(getattr(concept_owner, 'components', None), 'reference_close', None),
                 reference_decisions=reference_decisions,
-                expected=rule_order(concept_owner, row)),
+                expected_scores=rule_scores(concept_owner, row)),
             taxonomy=ThoughtTaxonomyCapability(concept_owner),
             work=work, continuation=continuation,
             stm=getattr(self._what_memory(), '_thought_stm', None),
@@ -14489,6 +14489,7 @@ class BasicModel(BaseModel):
                 leaves=leaf_slab[b].index_select(0, pos.to(leaf_slab.device)),
                 actions=acts[:L], action_index=action_index, targets=targets[b], end_state=end_state[b],
                 word_ids=selected_lexical_ids,
+                empty_lexicon=getattr(getattr(self, 'inputSpace', None), '_ar_empty_lexicon', False),
                 parse_pairs=(None if parse_roots is None else self._reconstruction_stack()._parse_pairs[b]),
                 parse_roots=None if parse_roots is None else parse_roots[b],
                 parse_words=None if parse_roots is None else pos,
@@ -22066,9 +22067,12 @@ class BasicModel(BaseModel):
             field = None if clause is None else (
                 clause.point[None] if clause.relation is None else clause.meaning.roles[[2, 0, 1]])
             references = values[chunks.REFS].new_zeros(len(clauses),2,2)
-            top = int(chunks.at(values)[b])
-            if top >= 0:
-                references[b,1] = values[chunks.REFS][b,top,1]
+            top = chunks.at(values)[b]
+            seat = top.clamp_min(0).reshape(1)
+            def held(column, fallback):
+                value = column[b].index_select(0, seat)[0]
+                return torch.where(top >= 0, value, fallback)
+            references[b,1] = held(values[chunks.REFS], 0)[1]
             stamps = values[chunks.WHEN].new_zeros(len(clauses),4)
             point = values[0].new_zeros(len(clauses),values[0].shape[-1])
             # A relation has role vectors rather than an idea point. Its
@@ -22079,12 +22083,10 @@ class BasicModel(BaseModel):
             # over its wires here (Alec, 2026-12-11).
             if clause is not None and clause.point is not None:
                 point[b] = clause.point.detach()
-            elif top >= 0:
-                point[b] = values[0][b,top].detach()
-            elif field is not None:
-                point[b] = field[-1].detach()
-            elif isinstance(location,int):
-                point[b] = store.slots[location].detach().to(point)
+            else:
+                fallback = (field[-1].detach() if field is not None else
+                            store.slots[location].detach().to(point) if isinstance(location, int) else 0)
+                point[b] = held(values[0].detach(), fallback)
             if location is not None:
                 occurrence = store.occurrence_of(location)
                 references[b,0] = references.new_tensor((chunks.RELATION if isinstance(location,tuple)
@@ -22093,8 +22095,8 @@ class BasicModel(BaseModel):
             # else the top chunk's.
             if clause is not None and clause.when is not None:
                 stamps[b] = clause.when.to(stamps)
-            elif top >= 0:
-                stamps[b] = values[chunks.WHEN][b,top]
+            else:
+                stamps[b] = held(values[chunks.WHEN], 0)
             gate = torch.arange(len(clauses),device=point.device) == b
             values = chunks.keep_close(values,gate,refs=references,value=point,when=stamps)
             if location is None:
@@ -22168,8 +22170,9 @@ class BasicModel(BaseModel):
             program, native = observation['entries'][b], admitted[b]
             # Admission already omitted every absent or incomplete stream.
             if native is None or program is None:
-                if native is None and program is not None and bool(view['mask'][b]):
-                    raise ValueError('a completed trial lost its reading at admission')
+                if native is None and program is not None:
+                    from Meaning import require_sentence_tensor
+                    require_sentence_tensor(~view['mask'][b], 'a completed trial lost its reading at admission')
                 entries.append(None)
                 continue
             references = program.reference_ids
@@ -22575,8 +22578,13 @@ class BasicModel(BaseModel):
         queries = []
         retained_ids = set()
         contexts = getattr(disc, '_inter_context', None)
-        active_streams = (active.tolist() if disc is not None and (contexts is None or any(contexts))
-                          else [False] * B)
+        active_streams = None
+        if active is getattr(self.inputSpace, '_sentence_present_mask', None):
+            active_streams = getattr(self.inputSpace, '_delivered_presence', None)
+        if disc is None or (contexts is not None and not any(contexts)):
+            active_streams = (False,) * B
+        elif active_streams is None or len(active_streams) != B:
+            active_streams = active.tolist()
         for b in range(B):
             query = like.new_zeros(D)
             frames = (() if not active_streams[b] else
@@ -22622,7 +22630,8 @@ class BasicModel(BaseModel):
                 from ThoughtReferences import open_slots
                 owner = self._concept_owner()
                 lexical = word_view(self.inputSpace, 'concept_ids')
-                cues = set() if lexical is None else set(lexical[b].tolist())
+                cues = (set() if lexical is None or getattr(self.inputSpace, '_ar_empty_lexicon', False)
+                        else set(lexical[b].tolist()))
                 for frame in frames:
                     # The admitted word-derived symbols in this recent
                     # closing remain ordinary dictionary candidates even

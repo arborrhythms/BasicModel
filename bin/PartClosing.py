@@ -456,9 +456,14 @@ class PartClosing:
         from IdentityRows import carrier
         point = clause.identity['result']
         record = self.prepare(clause)
-        if kind == OCCURRENCE and torch.equal(carrier(self.owner, point),
-                                              carrier(self.owner, record['value'].point)):
-            return None
+        if kind == OCCURRENCE:
+            held = record['value'].point
+            if point is held:
+                # Same journal output. Still validate its carrier.
+                carrier(self.owner, point)
+                return None
+            if torch.equal(carrier(self.owner, point), carrier(self.owner, held)):
+                return None
         return point
 
     def event_order(self, clause, *, context, **witnesses):

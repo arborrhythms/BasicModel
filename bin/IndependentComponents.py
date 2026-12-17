@@ -439,7 +439,7 @@ class IndependentComponents(nn.Module):
         losses = []
         for b, meaning in enumerate(meanings):
             loss = like.new_zeros(())
-            if meaning is not None and bool(active[b]):
+            if meaning is not None:
                 prediction = predictions[b] if predictions is not None else None
                 if prediction is not None and self.individual_ids:
                     residual = self.innovation(meaning.roles.detach(), prediction.roles.detach(),
@@ -448,7 +448,7 @@ class IndependentComponents(nn.Module):
                 elif len(changes):
                     loss = self.verbs.loss(changes)
             losses.append(loss)
-        return torch.stack(losses)
+        return torch.where(active, torch.stack(losses), 0.)
 
     @torch.no_grad()
     def _allocate_change(self, direction):
@@ -474,20 +474,21 @@ class IndependentComponents(nn.Module):
         chart = self._ready()
         if not len(chart.rows):
             return
+        if prediction is None or not self.individual_ids:
+            return
         store = self.owner._closed_clause_store()
-        retained = store.row(row)
-        identity = retained['row_id']
-        witness = (retained['occurrence'], int(store.names_issued))
+        occurrence = store.occurrence_of(row)
+        identity = store.row_name(row) if isinstance(row, int) else store.row(row)['row_id']
+        witness = (occurrence, int(store.names_issued))
         before = {id(p) for p in self.parameters()}
         # A's individuals were admitted from the kept NP occurrences at this
         # close. Whole-row residual recurrence is not individual identity.
         # The deferred order-two mechanism owns cross-document recurrence.
-        if prediction is not None and self.individual_ids:
-            residual = self.innovation(meaning.roles.detach(), prediction.roles.detach(),
-                orders=self.role_orders(meaning), prediction_orders=self.role_orders(prediction))
-            self._innovations[identity] = residual.detach().cpu()
-            self.verbs.observe(residual, witness=witness,
-                allocate=self._allocate_change)
+        residual = self.innovation(meaning.roles.detach(), prediction.roles.detach(),
+            orders=self.role_orders(meaning), prediction_orders=self.role_orders(prediction))
+        self._innovations[identity] = residual.detach().cpu()
+        self.verbs.observe(residual, witness=witness,
+            allocate=self._allocate_change)
         model = getattr(self.owner, '_model', None)
         if model is not None:
             model.__dict__.setdefault('_fresh_synthesis_params', []).extend(

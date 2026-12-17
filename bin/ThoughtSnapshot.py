@@ -45,8 +45,8 @@ class ThoughtSnapshot:
         # The store's count of row names: a name once issued is never reissued.
         self.store_names = None if store is None else (store, store.names_issued.detach().clone())
         self.store_names_host = (
-            None if (store is None or torch.compiler.is_compiling() or not hasattr(store, '_names_issued_value'))
-            else store._names_issued_value()
+            None if (store is None or torch.compiler.is_compiling() or not hasattr(store, '_known_names_issued'))
+            else store._known_names_issued()
         )
         from Memory import STMChunks
         stm = getattr(getattr(model, 'conceptualSpace', None), 'stm', None)

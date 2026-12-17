@@ -40,11 +40,11 @@ def write(store,index,entry):
     count(store,'written',int(bool((entry[0]>=0).any())))
 
 
-def matches(concepts,values,question_ids,question_values,question_orders):
+def matches(concepts,values,question_ids,question_values,question_orders, *, order_count=None):
     """One gather over the flat window, independently reduced at each order."""
     ids,permutation=question_ids.sort()
     q,orders=question_values[permutation],question_orders[permutation]
-    K=max(1,int(orders.max())+1)
+    K = max(1, int(orders.max()) + 1) if order_count is None else order_count
     positions=torch.searchsorted(ids,concepts).clamp_max(max(0,len(ids)-1))
     found_orders=orders[positions]
     valid=(concepts>=0)&(ids[positions]==concepts)&(found_orders>=0)

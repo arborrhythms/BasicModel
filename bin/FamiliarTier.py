@@ -647,7 +647,7 @@ def commit_read_words(owner, reading, *, batch, document, position, clause=None,
     A grammar's participant selection does not erase a word that was read.
     The observed lexical order supplies this occurrence's witness.
     """
-    if reading is None or reading.word_ids is None:
+    if reading is None or reading.word_ids is None or getattr(reading, 'empty_lexicon', False):
         return
     pool, store = owner.mtm, owner._closed_clause_store()
     retained, pending = {}, [clause]

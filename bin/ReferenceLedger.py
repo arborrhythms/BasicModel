@@ -1122,10 +1122,19 @@ class ReferenceLedger(nn.Module):
 
     def _allocate_id(self, requested=None):
         available = ~self.transient_used
-        if requested is not None:
-            available &= self.transient_ids == int(requested)
         if not len(available):
             raise RuntimeError('identity transient id pool is empty')
+        if requested is not None and isinstance(requested, int):
+            # The introducing journal already owns this handle. Only
+            # availability, not its address, depends on the live slab.
+            from Meaning import require_sentence_tensor
+            grant = available & (self.transient_ids == requested)
+            require_sentence_tensor(grant.any(),
+                'identity transient id pool exhausted or requested id already in use', RuntimeError)
+            self.transient_used.logical_or_(grant)
+            return requested
+        if requested is not None:
+            available &= self.transient_ids == int(requested)
         # One packet: whether a seat is free, the first, and its identity.
         first = available.long().argmax()
         free, index, identity = torch.stack((available.any().long(), first, self.transient_ids[first])).tolist()
@@ -1287,7 +1296,32 @@ class ReferenceLedger(nn.Module):
 
     def tokens_for(self, references):
         """Materialize keys together only for the typed payload consumer."""
-        return self._decode('entry', self.token_codes(references).tolist())
+        # A typed caller can already hold the exact payload key. A
+        # detached name, actor event or native id still needs resolution.
+        result, unresolved = [], []
+        for ref in references:
+            if not self.entries:
+                result.append(None)
+                continue
+            if self._codes.lookup(ref) is not None:
+                if ref in self.entries:
+                    result.append(ref)
+                    continue
+                name = self.names.get(ref)
+                if name is not None and name.token in self.entries:
+                    result.append(name.token)
+                    continue
+            elif not isinstance(ref, int):
+                result.append(None)
+                continue
+            unresolved.append((len(result), ref))
+            result.append(None)
+        if unresolved:
+            indices, aliases = zip(*unresolved)
+            keys = self._decode('entry', self.token_codes(aliases).tolist())
+            for i, key in zip(indices, keys, strict=True):
+                result[i] = key
+        return result
 
     def token_of(self, occurrence):
         if not isinstance(occurrence, int) and self._codes.lookup(occurrence) is None:
@@ -1854,6 +1888,9 @@ class ReferenceLedger(nn.Module):
     def close(self, store, *, stream=None, references=()):
         """Advance once after a kept sentence; staging and reads never call this."""
         self.pending_step += 1
+        if not self.pending and not self.entries and not self.accesses:
+            self.closes[stream] = self.closes.get(stream, 0) + 1
+            return
         expired = self.pending_live & (self.pending_step - self.pending_rows[:, P_STEP] > self.horizon)
         # Expiring requests and updating clocks do not rebind entries.
         # Resolve all references against that same pre-close snapshot.

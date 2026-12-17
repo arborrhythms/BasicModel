@@ -189,7 +189,9 @@ class Evaluation:
         self.refs = (program.actions.new_full((len(program.actions), 2), -1)
                      if program.operation_refs is None else program.operation_refs.clone())
         self.case_values = None if program.case_values is None else torch.zeros_like(program.case_values)
-        self.case_selected = None if program.case_selected is None else torch.zeros_like(program.case_selected)
+        # An unvisited case head has no selection. Allocate its mask
+        # only when this traversal actually evaluates a case.
+        self.case_selected = None
         self.timeline = None if program.timeline_actions is None else program.timeline_actions.clone()
         self.result = None
         self.equality_terms = []
@@ -395,6 +397,8 @@ class Evaluation:
             width = 0 if layout is None else layout[0]
             self.case_values = self.case_values.index_copy(0, self.ids.new_tensor([at]),
                 torch.nn.functional.pad(case.fold(meaning_start=width)[0], (width, 0))[None])
+            if self.case_selected is None:
+                self.case_selected = torch.zeros_like(self.program.case_selected)
             self.case_selected = self.case_selected.index_copy(0, self.ids.new_tensor([at]), case.selected[:1])
         order = denoted_order(rule, tuple(orders), tuple(OrderReference(v) for v in refs[:arity]), None)
         reference = refs[head-1] if head and head <= len(refs) else -1

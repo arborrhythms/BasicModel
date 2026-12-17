@@ -65,7 +65,8 @@ def query_pattern(goal, kind, left, right, values=None, excluded=()):
     roles = goal.roles.clone()
     if values is not None:
         roles[0] = values.to(roles)
-    mask = (left is not None, goal.role_mask_flags()[1], right is not None)
+    mask = goal.role_mask.clone()
+    mask[0], mask[2] = left is not None, right is not None
     data = bindings(goal)
     data['_query_relation'] = kind
     data['_query_exclude'] = tuple(excluded)
@@ -600,6 +601,10 @@ def commit(model, result, *, row):
     store = getattr(getattr(model, 'symbolSpace', None), 'ltm_store', None)
     occurrence = bindings(result.meaning).get('_query_occurrence')
     prior = None if store is None or occurrence is None else store.location(occurrence)
+    # An unresolved working read never rewrites its source. There is no
+    # reason to materialize the prior meaning or compare its tensor content.
+    if prior is not None and has_open_slots(result.meaning):
+        return prior
     if prior is not None:
         retained = store.meaning_of(prior)
         current = result.meaning
@@ -614,10 +619,6 @@ def commit(model, result, *, row):
             # that entry by its content, including a chain whose predicate
             # is not executable; preserve its original entry time.
             return prior
-    if prior is not None and has_open_slots(result.meaning):
-        # An unresolved working read does not rewrite its source or create
-        # another copy of the same question.
-        return prior
     if prior is not None and components is not None and model.training:
         for kind, role in bindings(result.meaning).get('_bound_roles', ()):
             reference = result.meaning.role_refs[role]

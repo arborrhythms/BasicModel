@@ -196,6 +196,8 @@ def consolidate_naming(model, *, cues=None):
     if not cues:
         return
     words = owner._word_definition_ids()
+    if not words:
+        return
     alloc = owner._concept_allocator
     from ScalarPercepts import place_row
     place = place_row(owner)

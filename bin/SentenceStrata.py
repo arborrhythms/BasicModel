@@ -272,7 +272,9 @@ class Tree:
             store.parts.hold_edges(index.before, index.after)
             return index.pair_runs(pairs, {name: index.units[word]
                                            for (word, _), name in zip(shifts, names, strict=True)})
-        if trace.parse_pairs is not None:
+        from ParseForest import ParseForest
+        if trace.parse_pairs is not None and not isinstance(index, ParseForest):
+            # Imported readings may have a flat action index only.
             from STMParse import copy_pairs
             pairs, head = copy_pairs(trace.parse_pairs, trace.parse_roots,
                 trace.parse_words.index_select(0, words), names, trace.parse_order)
@@ -295,8 +297,15 @@ class Tree:
                 head = operand if head is None else join(operand, head)
             return head
 
+        # ParseForest already resolved the chooser's actual pair heads,
+        # including transpositions. Keep only the operations reached by its
+        # roots, in journal order, without re-reading the same pair slab.
+        reachable = set(index.roots)
+        for at in reversed(range(len(index.steps))):
+            if at in reachable:
+                reachable.update(index.operands[at])
         for at, (kind, local, _) in enumerate(index.steps):
-            if kind in (1, 2):
+            if kind in (1, 2) and at in reachable:
                 rules = language._compose_binary_rules if kind == 1 else language._compose_unary_rules
                 operator = language.parts_of_speech.seats[operation_name(rules[local])].concept
                 operands = sequence([heads[child] for child in index.operands[at]])

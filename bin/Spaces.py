@@ -9365,6 +9365,7 @@ class InputSpace(Space):
         self._sentence_end_mask = None
         self._sentence_present_mask = None
         self._delivered_presence = None
+        self._interval_capacity = None
         self._ar_empty_lexicon = False
         # Optional pre-built embedding bypass: callers stage a tensor
         # here so forward() skips
@@ -9547,6 +9548,7 @@ class InputSpace(Space):
         self._sentence_end_mask = None
         self._sentence_present_mask = None
         self._delivered_presence = None
+        self._interval_capacity = None
         self._ar_empty_lexicon = False
 
     def sentence_unit_count(self, sentence, trailing_space=False):
@@ -10294,6 +10296,8 @@ class InputSpace(Space):
         )
         max_words = 0
         max_occurrences = 0
+        interval_count = 0
+        scalars = getattr(self, "_scalar_values", None)
         # This is input structure, available from the delivered byte rows
         # before embedding. Use it for sizing the serial reading allowance.
         present = []
@@ -10307,8 +10311,10 @@ class InputSpace(Space):
                         (text.encode("utf-8") if isinstance(text, str)
                          else bytes(text))
                         for text in host_tokens[b] if text is not None)
-                    words_b = len(fn(raw)) if fn is not None else len(
-                        Meronomy.percept_spans(raw))
+                    from StreamBrick import interval_capacity
+                    units = fn(raw) if fn is not None else Meronomy.percept_spans(raw)
+                    words_b = len(units)
+                    interval_count = max(interval_count, interval_capacity(units, len(raw)))
                 pixels_b = (
                     len(scenes[b])
                     if scenes is not None and b < len(scenes) and scenes[b] is not None
@@ -10318,9 +10324,9 @@ class InputSpace(Space):
                 max_occurrences = max(max_occurrences, words_b + pixels_b)
                 present.append(words_b > 0 or
                     (scenes is not None and b < len(scenes) and scenes[b] is not None) or
-                    (self._scalar_values is not None and b < len(self._scalar_values)
-                     and self._scalar_values[b] is not None))
+                    (scalars is not None and b < len(scalars) and scalars[b] is not None))
         self._delivered_presence = tuple(present) if host_tokens is not None else None
+        self._interval_capacity = interval_count if host_tokens is not None else None
         if max_occurrences > capacity:
             raise SentenceTooLong(
                 "sentence has %d occurrences exceeding occurrenceCapacity=%d; "
@@ -14884,8 +14890,13 @@ class ConceptualSpace(Space):
         capacity = None if capacity_raw is None else int(capacity_raw)
         # Unseated relation handles live in LTM1's own allocation. Their
         # monotonic numbers are not reserved concept-bank coordinates.
-        unseated = sum(self._concept_row_of(symbol) is None
-                       for symbol in alloc.parts.indices().tolist())
+        unseated = 0
+        if len(alloc.parts):
+            # Intersect relation handles with occupied concept seats on
+            # device. Only the scalar extent is needed by the allocator.
+            handles = torch.arange(alloc.parts.capacity, device=alloc.parts.ref_kinds.device)
+            seats = alloc.layer(0).concept_rows(handles)
+            unseated = int((alloc.parts._occupied() & (seats < 0)).sum())
         return nxt, nxt + n - int(alloc.reclaimed_seats) - unseated - len(alloc.reserved_word_symbols), capacity
 
     def _preflight_concept_row(self, order=0, *, context="word admission", count=1):
@@ -16475,6 +16486,8 @@ class ConceptualSpace(Space):
         bank = basic.lookup(percepts, extents, rows,
             stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
+            interval_capacity=getattr(model.inputSpace, '_interval_capacity', None),
+            shared_encoding=True,
             dtype=self.similarity_codebook.W.dtype, when=when,
             delivered=(getattr(model.inputSpace, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),

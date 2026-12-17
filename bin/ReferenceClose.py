@@ -413,7 +413,7 @@ class ReferenceClose(nn.Module):
         return dict(tuple(records.items())[-self.components.source_capacity:])
 
     def occurrences(self, row):
-        frame = __import__('ReferenceContext').SituationFrame.from_row(self.store.row(row))
+        frame = __import__('ReferenceContext').SituationFrame.from_store(self.store, row)
         return tuple(('sym', context['identity']) if isinstance(context['identity'], int)
                      else context['identity'] or self.store.occurrence_of(location)
                      for location, context in self.context_records((frame,)).values())
@@ -1191,8 +1191,10 @@ class ReferenceClose(nn.Module):
             content = self.coordinates(node.point)
             predicate = self.predicate_coordinates(request.get('predicate'))
             cue = self.cue(request.get('cue'))
-            if not self.has_word(node) and not bool(content.any()):
-                content = self.expected_content(predicate, role)
+            if not self.has_word(node):
+                # Elision is a property of the current content, not a
+                # reason to bring the candidate point back to the host.
+                content = torch.where(content.any(), content, self.expected_content(predicate, role))
             menu = individuals
             if introductions and node.composition is not None:
                 # A trial-local introduction is constructed from its operands.
@@ -1200,8 +1202,11 @@ class ReferenceClose(nn.Module):
                 menu = {key: record for key, record in individuals.items()
                         if key not in introductions or not self._term_depends_on(
                             introductions[key], node.composition, local_bindings)}
-            if (request.get('sign_leaf') or request.get('no_op_leaf')):
+            if (mode != 'mint' and 'compose_bind' in request) or request.get('sign_leaf') or request.get('no_op_leaf'):
+                # A compose bind carries its own chooser decision. The
+                # close consumes that handle without scoring a second menu.
                 choices, phi = (), self.policy.new_empty((0, FEATURES))
+                logits = self.policy.new_empty(0)
             else:
                 choices, phi, logits = self.score(content, predicate, cue, role, menu,
                     stream=stream, asserted=site['asserted'], member_order=order)

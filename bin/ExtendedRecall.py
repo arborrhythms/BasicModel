@@ -31,11 +31,22 @@ def matches(store, forest, *, start=None, stop=None):
         if not len(field.ids) or field.missing:
             return ConceptSet(indices,values.new_zeros(len(indices),2),field.missing)
         ids = field.ids
-        orders = ids.new_tensor([0 if owner is None else -1 if cid < 0
-            or owner._concept_row_of(cid) is None
-            else owner._row_order(owner._concept_row_of(cid)) for cid in ids.tolist()])
-        positive,present = product(concepts,values,ids,field.values,orders)
-        negative,_ = product(concepts,-values,ids,field.values,orders)
+        if owner is None:
+            orders = torch.where(ids >= 0, 0, -1)
+            count = 1
+        elif not hasattr(owner._concept_allocator, 'layer'):
+            # External stores can supply orders without physical seat blocks.
+            orders = ids.new_tensor([owner._concept_allocator.order_of(cid) if cid >= 0 else -1
+                                     for cid in ids.tolist()])
+            count = len(owner._order_caps())
+        else:
+            seats = owner._concept_allocator.layer(0).concept_rows(ids)
+            caps = owner._order_caps()
+            ends = seats.new_tensor(caps).cumsum(0)[:-1]
+            orders = torch.where(seats >= 0, torch.bucketize(seats, ends, right=True), -1)
+            count = len(caps)
+        positive,present = product(concepts,values,ids,field.values,orders,order_count=count)
+        negative,_ = product(concepts,-values,ids,field.values,orders,order_count=count)
         poles = reduce(torch.stack((positive,negative),-1),operation='intersection',dim=1,mask=present)
         return ConceptSet(indices,poles)
     def visit(node):

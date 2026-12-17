@@ -1712,12 +1712,19 @@ class Memory(MemoryStore, nn.Module):
                 return symbol in present
             return bool(column[:n].eq(symbol).any())
 
-        def _names_issued_value(self) -> int:
+        def _known_names_issued(self):
+            """Only a value already published for this tensor version."""
             cached = self.__dict__.get('_names_issued_cache')
             if (not torch.compiler.is_compiling() and not self.names_issued.is_inference()
                     and cached is not None and cached[0] is self.names_issued
                     and cached[1] == self.names_issued._version):
                 return cached[2]
+            return None
+
+        def _names_issued_value(self) -> int:
+            known = self._known_names_issued()
+            if known is not None:
+                return known
             val = int(self.names_issued)
             if not torch.compiler.is_compiling() and not self.names_issued.is_inference():
                 self.__dict__['_names_issued_cache'] = (self.names_issued, self.names_issued._version, val)
@@ -1799,11 +1806,22 @@ class Memory(MemoryStore, nn.Module):
             return cached
 
         def _write_referent(self, row, reference):
-            column, _, refs = self._occupied_referents()
+            # A fresh working store owns its supplied references. Preserve
+            # that prefix for a subsequent typed read, but never download
+            # historical rows merely to append one more.
+            column = self.referent
+            supplied = None
+            if not torch.compiler.is_compiling() and not column.is_inference():
+                old = self.__dict__.get('_referent_cache')
+                if row == 0 and self._known_count() == 0:
+                    supplied = []
+                elif (old is not None and old[0] is column and old[1] == column._version
+                      and row == len(old[2])):
+                    supplied = old[2]
             column[row] = column.new_tensor(reference)
-            if row == len(refs) and not torch.compiler.is_compiling() and not column.is_inference():
-                refs.append(list(reference))
-                self._referent_cache = (column, column._version, refs)
+            if supplied is not None:
+                supplied.append(list(reference))
+                self._referent_cache = (column, column._version, supplied)
 
         def rebuild_caches(self):
             self._ensure_observations()
@@ -2006,6 +2024,8 @@ class Memory(MemoryStore, nn.Module):
 
         @staticmethod
         def _idea_evidence(value):
+            if torch.is_tensor(value):
+                return value.clamp_min(0), (-value).clamp_min(0)
             return max(value, 0.), max(-value, 0.)
 
         def evidence_of(self, index):
@@ -3221,7 +3241,7 @@ class Memory(MemoryStore, nn.Module):
             (:meth:`add_transition`), ``transitions`` ``[capacity]``: true at
             each relation row that is a transition."""
             super()._save_to_state_dict(destination, prefix, keep_vars)
-            destination[prefix + 'transitions'] = self.transition.detach().to('cpu', copy=True)
+            destination[prefix + 'transitions'] = self.transition.detach().clone()
 
         def _load_from_state_dict(self, state, prefix, *args, **kwargs):
             import warnings
@@ -3586,12 +3606,17 @@ class Memory(MemoryStore, nn.Module):
             if (self.handle_reserved is not None
                     and getattr(self.handle_reserved, '__func__', None) is type(self).contains
                     and isinstance(reserved_src, type(self))):
-                free = (~reserved_src._occupied()).clone()
-                free[0] = False
-                needed = min(self.capacity - 1, len(pairs) * 3 + 1)
-                candidate_seats = free.nonzero().flatten()[:needed].tolist()
-                if len(candidate_seats) < len(pairs):
-                    candidate_seats = free.nonzero().flatten().tolist()
+                # Two new symbol names per edge can disqualify at most
+                # two additional seats. An empty parent reserves none.
+                limit = min(self.capacity, reserved_src.capacity)
+                needed = min(limit - 1, len(pairs) * 3 + 1)
+                if reserved_src._known_count() == 0:
+                    candidate_seats = range(1, needed + 1)
+                else:
+                    taken = reserved_src._occupied()[1:limit]
+                    seats = torch.arange(1, limit, device=taken.device)
+                    free = torch.where(taken, limit, seats).sort().values[:needed]
+                    candidate_seats = [seat for seat in free.tolist() if seat < limit]
                 seat_pos = 0
                 for left, right in pairs:
                     left, right = resolve(left), resolve(right)
@@ -5004,7 +5029,7 @@ class LongTermMemory(Memory, Memory.Ideas):
             return {}
         seats = self.referent.new_tensor(unique)
         references = self.referent.index_select(0, seats).tolist()
-        weights = self.trust.index_select(0, seats).tolist()
+        weights = self.trust.detach().index_select(0, seats).unbind()
         return {i: (self._decode_referent(*reference), weight)
                 for i, reference, weight in zip(unique, references, weights, strict=True)}
 

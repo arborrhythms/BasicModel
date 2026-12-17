@@ -920,7 +920,7 @@ class ThoughtLTMCapability:
 
     def __init__(self, *, store, equal, tau_id,
                  memory=None, discourse=None, row=0, reference_close=None,
-                 reference_decisions=None, expected=()):
+                 reference_decisions=None, expected=(), expected_scores=None):
         if not callable(store) or not callable(equal):
             raise TypeError('thought LTM capability requires bounded reader callables')
         object.__setattr__(self, '_ThoughtLTMCapability__store', store)
@@ -929,7 +929,8 @@ class ThoughtLTMCapability:
         object.__setattr__(self, '_ThoughtLTMCapability__memory', memory)
         object.__setattr__(self, '_ThoughtLTMCapability__discourse', discourse)
         object.__setattr__(self, '_ThoughtLTMCapability__row', int(row))
-        object.__setattr__(self, '_ThoughtLTMCapability__expected', tuple(expected))
+        object.__setattr__(self, '_ThoughtLTMCapability__expected',
+                           tuple(expected) if expected_scores is None else expected_scores)
         object.__setattr__(self, '_ThoughtLTMCapability__reference_close', reference_close)
         object.__setattr__(self, '_ThoughtLTMCapability__reference_decisions', reference_decisions)
 
@@ -946,7 +947,13 @@ class ThoughtLTMCapability:
         from Memory import SYMBOL
         rows = []
         index_limit = min(max_records, work.remaining // 4)
-        for row in object.__getattribute__(self, '_ThoughtLTMCapability__expected')[:index_limit]:
+        expected = object.__getattribute__(self, '_ThoughtLTMCapability__expected')
+        if not index_limit:
+            return ()
+        # A typed implication proof alone needs the bounded host addresses.
+        ranked = (expected.argsort(descending=True, stable=True)[:index_limit].tolist()
+                  if torch.is_tensor(expected) else expected[:index_limit])
+        for row in ranked:
             if not work.consume('index'):
                 break
             cid = owner.concept_id_at_row(row)
@@ -1063,7 +1070,8 @@ class ThoughtLTMCapability:
         if stamp is not None and cached is not None and cached[0] == stamp:
             has_content = cached[1]
         else:
-            has_content = start < len(store) and bool(values[start:len(store)].any())
+            has_content = (start < len(store) and not getattr(store, 'empty_episodes', lambda: False)()
+                           and bool(values[start:len(store)].any()))
             if stamp is not None:
                 store.__dict__['_query_content'] = stamp, has_content
         results = matches(store,forest(owner,description,work=work) if has_content else ())

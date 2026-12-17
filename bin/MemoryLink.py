@@ -1,10 +1,7 @@
 """One kept-close linking rule for reference, event and state occurrences."""
 from dataclasses import dataclass, replace
-from weakref import WeakKeyDictionary
 
 import torch
-
-_CAND_HOST_CACHE = WeakKeyDictionary()
 
 from ConceptualMatch import match
 from MemberRead import share_percept_reads
@@ -85,29 +82,26 @@ def chunk_candidates(owner, kind, order, stream):
               if entry.refinement.get('member_kind', 'reference') == kind
               and entry.refinement.get('member_order') == order
               for address in entry.occurrences}
-    read_t = state[chunks.READ]
-    refs_t = state[chunks.REFS]
-    def _tkey(t):
-        base = t._base if t._base is not None else t
-        return (id(base), getattr(base, '_version', None), t.shape, t.storage_offset())
-    state_ver = (_tkey(read_t), _tkey(state[chunks.ROWS]), _tkey(state[chunks.RULE]),
-                 _tkey(state[chunks.CHILDREN]), _tkey(state[chunks.OPERATOR]), _tkey(state[chunks.BLOCK_ENDS]), _tkey(refs_t))
-    cand_cache = _CAND_HOST_CACHE.get(owner)
-    if cand_cache is None or cand_cache[0] != state_ver:
-        table = torch.stack((
-            (read_t > 0).to(torch.long),
-            chunks.orders(state),
-            refs_t[:, :, 0, 0].to(torch.long),
-            refs_t[:, :, 0, 1].to(torch.long),
-        ), -1).tolist()
-        _CAND_HOST_CACHE[owner] = (state_ver, table)
-    else:
-        table = cand_cache[1]
-    for index, (is_read, slot_order, ref_kind, member) in enumerate(table[stream]):
-        if not is_read or slot_order != order or ref_kind != wanted:
+    # Read only this stream. Resolve the entire address column against
+    # names, direct keys and event actors before decoding member payloads.
+    ledger = owner.mtm.reference_ledger
+    kinds, members = state[chunks.REFS][stream, :, 0].long().unbind(-1)
+    eligible = ((state[chunks.READ][stream] > 0) & (chunks.orders(state)[stream] == order)
+                & (kinds == wanted))
+    prefix = ('ltm', store.address_domain) if wanted == chunks.OCCURRENCE else ('sym',)
+    base = ledger._codes.lookup((*prefix, 0))
+    if base is not None:
+        structural = (members >= 0) & (members < ledger._codes._LOW)
+        seats = ledger.resolve_seats(base + members, members, torch.zeros_like(eligible), eligible)
+        eligible &= ~structural | (seats < 0)
+    page = torch.stack((eligible.long(), members), -1)
+    for index, (keep, member) in enumerate(page.tolist()):
+        if not keep:
             continue
-        address = ('ltm', store.address_domain, member) if wanted == chunks.OCCURRENCE else ('sym', member)
-        if address in pooled or owner.mtm.token_of(address) is not None:
+        address = (*prefix, member)
+        if address in pooled:
+            continue
+        if (base is None or not 0 <= member < ledger._codes._LOW) and owner.mtm.token_of(address) is not None:
             continue
         result[address] = dict(value=owner.mtm.read_member(address, live=True),
             role=0, position=(index, 0), in_stm=True)
@@ -358,7 +352,8 @@ def preview(resolver, plan, clause, reading, *, stream, when, episode=None, reta
             proposed.append((('event', record['action']), record['result'], node.where,
                              closing.event_order(node, context=state, **witnesses)))
         pending.extend((*node.children, *node.companions))
-    if reading is not None and reading.word_ids is not None:
+    if (reading is not None and reading.word_ids is not None
+            and not getattr(reading, 'empty_lexicon', False)):
         for index, word in enumerate(reading.word_ids.tolist()):
             if word in owner.basic_percepts.words:
                 from torch.nn.functional import pad
@@ -379,9 +374,14 @@ def preview(resolver, plan, clause, reading, *, stream, when, episode=None, reta
         plan['link_choices'][key] = selected
         coordinates = (lambda point: point) if key[0] == 'percept' else resolver.coordinates
         projected_key = (key[0], selected)
-        covered = (value if selected is None else projected[projected_key] if projected_key in projected else
-            owner.mtm.value_of(selected) if owner.mtm.token_of(selected) is not None else
-            owner.mtm.read_member(selected))
+        if selected is None:
+            covered = value
+        elif projected_key in projected:
+            covered = projected[projected_key]
+        else:
+            token = owner.mtm.token_of(selected)
+            covered = (owner.mtm.read_member(selected) if token is None else
+                       owner.mtm.value_of(owner.mtm.entries[token]))
         plan['link_coverage'].append((coordinates(value), coordinates(covered)))
         if selected is not None:
             # These collections read the maximum of their members. Later

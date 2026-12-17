@@ -671,7 +671,7 @@ def identity_origins(identities, known, metadata, selected, journalled, position
     words = -sources[first]-1
     introduced = journalled & (selected[:, 3] < 0) & (selected[:, 2] == identities[:, None])
     actions = torch.nn.functional.pad(introduced, (0, 1), value=True).int().argmax(-1)
-    local = known[:, 0] == 0
+    local = (known[:, 0] == 0) & (identities > 0)
     require_sentence_tensor(~local | has_shift | (actions < len(journalled)),
                             'local identity in reading has no introducing operation in its journal', RuntimeError, streams=True)
     resolved = (member & (metadata[:, RESOLVED-2] != 0)).any(-1)
@@ -712,6 +712,28 @@ def identity_activity(scope, records):
     return (scope[..., IDENTITY] > 0).any(1) | (records[..., columns] > 0).any((1, 2))
 
 
+def publication_values(sources, held, journal, base):
+    """Read both timelines in parallel. A held seat wins over an operation."""
+    column, left, right, seat = sources.unbind(-1)
+    result = base
+    # An untouched retained identity can have a wider carrier than
+    # this trial. Only a publication uses the trial's carrier.
+    if base.shape[-1] != journal.shape[-1] // 3 or base.shape[-1] != held.shape[-1]:
+        from Meaning import require_sentence_tensor
+        require_sentence_tensor(((column < 0) & (seat < 0)).all(),
+                                'journal publication and identity widths differ')
+        return base
+    if len(journal):
+        operands = journal.reshape(len(journal), 3, -1)
+        lhs = operands[column.clamp_min(0), left.clamp_min(0)]
+        rhs = operands[column.clamp_min(0), right.clamp_min(0)]
+        merged = torch.where((left == right)[..., None], lhs, torch.maximum(lhs, rhs))
+        result = torch.where((column >= 0)[..., None], merged, result)
+    if len(held):
+        result = torch.where((seat >= 0)[..., None], held[seat.clamp_min(0)], result)
+    return result
+
+
 def capture(owner, state, scope, records, values, *, batch, positions, columns, actions,
             may_have_identities=True):
     """Translate the kept journal to closing handles, after the tensor walk.
@@ -741,14 +763,20 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
         identity_ids, codes = journal_associations(ledger, mentioned)
         sources = publication_sources(row, identity_ids, state[chunks.IDENTITY][batch],
             state[chunks.TIMELINE][batch], chunks.named(state)[batch], state[chunks.REFS][batch, :, 0, 0])
-        # Only the typed timeline adapter needs host addresses. Preserve the
-        # original tensor ordering for identity_origins and operand gathers.
-        packed = torch.cat((identity_ids[:, None], codes[:, None], sources.flatten(1)), 1)
-        pages = [page for page in packed.tolist() if page[0] > 0]
-        identity_ids = identity_ids[:len(pages)]
-        tokens = ledger._decode('entry', (page[1] for page in pages))
+        from BreakPacket import current
+        resident = current() is not None and not pool.entries
+        if resident:
+            # No retained timelines to resolve. Leave zero padding behind
+            # the live first mentions. Only a positive id can own a handle.
+            pages, tokens = (), ()
+        else:
+            pages = [page for page in torch.stack((identity_ids, codes), 1).tolist() if page[0] > 0]
+            identity_ids, sources = identity_ids[:len(pages)], sources[:len(pages)]
+            tokens = ledger._decode('entry', (page[1] for page in pages))
     else:
+        resident = False
         identity_ids = row.new_empty(0)
+        sources = row.new_empty((0, 2, 4))
         pages, tokens = (), ()
     for page, token in zip(pages, tokens, strict=True):
         identity = page[0]
@@ -767,23 +795,26 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
         base = (pool.value_of(entry).to(values) if token is not None else values.new_zeros(values.shape[-1]//3))
         branch = (pool.value_of(entry, timeline=len(entry.timelines)-1).to(values)
                   if token is not None and len(entry.timelines)>1 else base)
-        pair = [base, branch]
-        for timeline, (column, left, right, seat) in enumerate((page[2:6], page[6:])):
-            if seat >= 0:
-                pair[timeline] = state[0][batch, seat]
-            elif column >= 0:
-                operands = values[batch, column].reshape(3, -1)
-                pair[timeline] = (operands[left] if left == right else
-                                  torch.maximum(operands[left], operands[right]))
-        actual.append(pair[0])
-        alternative.append(pair[1])
-    origins, leaves = identity_origins(identity_ids, row.new_tensor(known).reshape(-1, 3),
-                                       metadata, selected, journalled, positions)
+        actual.append(base)
+        alternative.append(branch)
+    width = values.shape[-1] // 3
+    if resident:
+        durable_ids = row.new_tensor(sorted(set(alloc.concepts).difference(alloc.retired)) + [-1])
+        at = torch.searchsorted(durable_ids[:-1], identity_ids)
+        durable = (identity_ids > 0) & (durable_ids[at] == identity_ids)
+        known = torch.stack((durable, torch.where(durable, identity_ids, 0), durable), 1)
+    else:
+        known = row.new_tensor(known).reshape(-1, 3)
+    base = (torch.stack((torch.stack(actual), torch.stack(alternative)), 1)
+            if actual else values.new_zeros(len(identity_ids), 2, width))
+    pair = publication_values(sources, state[0][batch], values[batch], base)
+    pair = torch.where((identity_ids > 0)[:, None, None], pair, 0.)
+    origins, leaves = identity_origins(identity_ids, known, metadata, selected, journalled, positions)
     events = selected[:, 2:8].clone()
     original = events[:, (0, 1, 2, 4)]
     keys = torch.cat((row.new_zeros(1), identity_ids))
     addresses = torch.arange(len(keys), device=row.device)
-    translated = torch.where(original[..., None] == keys, addresses, 0).amax(-1)
+    translated = torch.where((keys > 0) & (original[..., None] == keys), addresses, 0).amax(-1)
     translated[:, 3] = torch.where((translated[:, 3] == 0) & (original[:, 3] != 0),
                                    -1, translated[:, 3])
     events[:, (0, 1, 2, 4)] = translated
@@ -814,9 +845,9 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
     operand_rows = alloc.layer(0).concept_rows(selected[:, :2])
     requested = selected[:, REFERENCE_WITNESS+2:REFERENCE_WITNESS+4]
     unresolved = torch.where(operand_rows >= 0, -1, requested)
-    return dict(identity_ids=identity_ids,identity_origins=origins,identity_values=torch.stack(actual) if actual else values.new_zeros(0,width),
+    return dict(identity_ids=identity_ids,identity_origins=origins,identity_values=pair[:, 0],
         identity_actions=events,identity_leaves=leaves,timeline_actions=timeline,
-        timeline_values=torch.stack(alternative) if alternative else values.new_zeros(0,width),
+        timeline_values=pair[:, 1],
         operation_resolved=selected[:,REFERENCE_WITNESS:REFERENCE_WITNESS+2].bool(),
         operation_orders=unresolved,
         held_refresh=torch.where(journalled[:,None,None],selected[:,OPERAND_REFRESH:OPERAND_REFRESH+6].reshape(-1,2,3),-1),

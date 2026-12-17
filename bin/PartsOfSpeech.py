@@ -355,7 +355,7 @@ class PartsOfSpeech(nn.Module):
             yield
             return
         sources = [p.word_ids for p in programs
-                   if p is not None and p.word_ids is not None]
+                   if p is not None and p.word_ids is not None and not getattr(p, 'empty_lexicon', False)]
         if len(sources) < 2 or all(t.device.type == 'cpu' for t in sources):
             yield
             return
@@ -384,6 +384,8 @@ class PartsOfSpeech(nn.Module):
         occupied = {}
         if program.word_ids is None:
             words = [None] * len(program.leaves)
+        elif getattr(program, 'empty_lexicon', False):
+            words = [-1] * len(program.leaves)
         else:
             cached = getattr(self, '_cached_word_ids', None)
             entry = None if cached is None else cached.get(id(program.word_ids))
@@ -495,35 +497,43 @@ class PartsOfSpeech(nn.Module):
     def _occupied_field(self, field, program, words, occupied, stream, *, preview=False):
         """Keep the word evidence and place; only the concept address changes."""
         from Understanding import ConceptualField
-        source = field.concept_ids.tolist()
-        ids = sorted(set(source) | set(self.concepts.values()))
-        lookup = {cid: i for i, cid in enumerate(ids)}
+        from Extension import _coordinates, _resident
+        source = field.concept_ids
+        classes = source.new_tensor(tuple(self.concepts.values()))
+        ids, inverse = _coordinates(torch.cat((source, classes)))
+        # A negative id is a vacant seat. Repeated vacancies never compete
+        # with evidence at an occupied concept.
+        rows = inverse[:len(source)]
+        index = rows[:, None, None, None].expand_as(field.evidence)
+        evidence = field.evidence.new_zeros(len(ids), *field.evidence.shape[1:]).scatter_reduce(
+            0, index, field.evidence, 'amax', include_self=False)
+        lookup = dict(zip(self.concepts, inverse[len(source):].split(1)))
         places, times = field.where.clone(), field.when.clone()
-        evidence = field.evidence.new_zeros(len(ids), *field.evidence.shape[1:])
-        evidence[[lookup[cid] for cid in source]] = field.evidence
+        resident = _resident()
         for position, arguments in occupied.items():
             if words[position] is None or words[position] < 0:
                 continue
             if program.word_extents is None:
                 raise ValueError('kept argument evidence requires the word input extents')
             where = program.word_extents[position].to(places)
-            matches = (places[stream] == where).all(-1).nonzero().flatten()
-            if len(matches):
-                at = int(matches[0])
-            else:
-                at = places.shape[1]
+            matches = (places[stream] == where).all(-1)
+            missing = ~matches.any()
+            # First match wins. The last seat is reserved for a new
+            # extent, and remains empty when the extent already exists.
+            at = torch.cat((matches, matches.new_ones(1))).int().argmax().reshape(1)
+            if resident or bool(missing):
                 place = places.new_zeros(len(places), 1, 2)
                 time = times.new_zeros(len(times), 1, 2)
-                place[stream, 0] = where
+                place[stream, 0] = torch.where(missing, where, 0)
                 if program.symbol_when is not None:
                     from RowTime import encoder
                     tick = encoder().decode_index(program.symbol_when[position])
-                    time[stream, 0] = torch.stack((tick, tick+1)).to(time)
+                    time[stream, 0] = torch.where(missing, torch.stack((tick, tick+1)).to(time), 0)
                 places, times = torch.cat((places, place), 1), torch.cat((times, time), 1)
                 evidence = torch.nn.functional.pad(evidence, (0, 0, 0, 1))
             pair = program.leaf_evidence[position].detach().to(evidence)
             for name in arguments:
-                row = lookup[self.concepts[name]]
+                row = lookup[name]
                 # The read is a copy: a view saved for backward and then
                 # overwritten would tie the graph to itself, never freed.
                 evidence[row, stream, at] = torch.maximum(evidence[row, stream, at].clone(), pair)
@@ -531,7 +541,7 @@ class PartsOfSpeech(nn.Module):
                     address = self.owner._concept_row_of(self.concepts[name])
                     observed = self.owner._observed_knowing
                     observed[stream, address] = torch.maximum(observed[stream, address], pair)
-        return ConceptualField(field.concept_ids.new_tensor(ids), evidence, places, times, field.percepts)
+        return ConceptualField(ids, evidence, places, times, field.percepts)
 
     @torch.no_grad()
     def observe_seat(self, name, operands):

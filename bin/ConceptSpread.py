@@ -23,7 +23,6 @@ one and in order, more rows that give, a higher value.
 """
 from dataclasses import dataclass
 from typing import NamedTuple
-from weakref import ref as _weakref
 import torch
 
 
@@ -110,19 +109,14 @@ class Structure:
         return self.concepts + self.symbols + self.percepts
 
 
+def rule_scores(owner, row):
+    """Freeze only the requested stream. Most operators never read rules."""
+    return owner._expected_knowing[int(row)].detach().amax(-1)
+
+
 def rule_order(owner, row):
-    expected = owner._expected_knowing
-    row_i = int(row)
-    base = expected._base if expected._base is not None else expected
-    ver = getattr(base, '_version', None)
-    cache = getattr(owner, '_rule_order_cache', None)
-    if (cache is None or cache[0]() is not base or cache[1] != ver
-            or cache[2] != expected.shape or cache[3] != expected.storage_offset()):
-        rows_sorted = expected.detach().amax(-1).argsort(dim=-1, descending=True, stable=True).tolist()
-        table = tuple(tuple(r) for r in rows_sorted)
-        cache = (_weakref(base), ver, expected.shape, expected.storage_offset(), table)
-        owner._rule_order_cache = cache
-    return cache[4][row_i]
+    """Explicit inspection of the entire rule ranking."""
+    return tuple(rule_scores(owner, row).argsort(descending=True, stable=True).tolist())
 
 
 def definition_depth(store, size, topology):
