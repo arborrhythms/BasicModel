@@ -86,7 +86,9 @@ def test_grammar_declares_three_independent_kinds(monkeypatch):
     from util import init_config,TheXMLConfig
     init_config(path='data/model.xml',defaults_path='data/model.xml')
     grammar=Grammar();grammar.configure(TheXMLConfig.get('SymbolSpace.language.grammar'))
+    # symbolize and interpret are reference rules by their generate table.
     monkeypatch.setattr(TheGrammar,'rules',grammar.rules)
+    monkeypatch.setattr(TheGrammar,'rules_downward',grammar.rules_downward)
     assert not GrammarPhases.configured().per_word
     # §6 keeps the default dense numeric substrate; its declared field
     # names do not enable a new conceptual read at order zero.

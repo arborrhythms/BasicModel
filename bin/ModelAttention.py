@@ -530,7 +530,7 @@ def percept_bank_rows(owner):
     rows = sorted({row for cid in owner.interpret.lexical_identities()
                    if (row := owner._concept_row_of(cid)) is not None})
     from RoundTensors import row_table
-    return row_table(owner, 'lexical', rows, owner.similarity_codebook.W.device)
+    return row_table(owner.interpret, 'lexical', rows, owner.similarity_codebook.W.device)
 
 
 def forecast_percept(model, active, *, history=None):
@@ -549,7 +549,7 @@ def forecast_percept(model, active, *, history=None):
         indices = torch.arange(owner._order_caps()[0], device=active.device, dtype=torch.long)
     else:
         from RoundTensors import row_table
-        indices = row_table(owner, 'order_zero', sorted(row for row in owner._row_to_concept()
+        indices = row_table(owner.order_zero, 'order_zero', sorted(row for row in owner._row_to_concept()
             if owner._row_order(row) == 0), active.device)
     weights = owner._observed_knowing[:len(active), indices].detach().amax(-1)
     codes = owner.similarity_codebook.lookup_rows(indices).detach()[..., :expectation.width]

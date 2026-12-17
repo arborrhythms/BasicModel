@@ -183,7 +183,8 @@ def test_migration_keeps_corpus_continuation_owners_and_selected_optimizer_slots
 
 def test_rejecting_commit_captures_value_pool_and_source_then_reraises(tmp_path, monkeypatch):
     from test_reference_close import fixture, close
-    resolver, _, atoms = fixture()
+    # The owner holds its store weakly; this name keeps it alive.
+    resolver, store, atoms = fixture()
     owner = resolver.components.owner
     object.__setattr__(owner, '_model', SimpleNamespace(_receipt_directory=tmp_path))
     frame, _, _ = close(resolver, atoms[0], atoms[4], 'mint', (), document='capture', sentence=0)
