@@ -31,7 +31,10 @@ def concept_values(owner, field, reading):
     order-zero concept row."""
     sigma = owner.install_order_zero()
     value = torch.zeros(sigma.nOutput)
-    for i, cid in enumerate(field.concept_ids.tolist()):
+    # A field's ids are shared ``[V]`` or per stream ``[V, B]`` (as
+    # Interpret and Extension read them); this reads stream 0.
+    ids = field.concept_ids if field.concept_ids.ndim == 1 else field.concept_ids[:, 0]
+    for i, cid in enumerate(ids.tolist()):
         row = owner._concept_row_of(int(cid)) if cid >= 0 else None
         if row is not None and row < sigma.nOutput:
             value[row] = float(field.evidence[i, 0, reading, 0] - field.evidence[i, 0, reading, 1])

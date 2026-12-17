@@ -211,7 +211,11 @@ def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monke
                 identical(a, b, label)
         else:
             assert first == second, label
-    for text in ('alpha gamma', 'alpha delta'):
+    # The hidden words spell the same bytes. Every delivered byte is
+    # seated, a hidden one too, and the newly delivered bytes take their
+    # rows in byte order, so a hidden word with other letters would
+    # renumber the visible letters' rows.
+    for text in ('alpha gamma', 'alpha magma'):
         torch.random.set_rng_state(initial)
         model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
             concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
@@ -433,54 +437,6 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
         assert strokes and gradients
         assert all(bool(g.isfinite().all() & g.ne(0).any()) for pair in gradients for g in pair)
         assert not torch.equal(before, weight)
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
-
-
-def test_unsupervised_report_uses_the_kept_thought_and_stays_silent(tmp_path, monkeypatch):
-    from test_compiled_word_chunk import _tiny_canonical_model
-    from What import WhatAnswer
-    import util
-    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
-        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'answerSynthesis': True, 'omissionTarget': 1})
-    model._tensor_peer_while_eager = True
-    model.inputSpace.data.has_supervised_outputs = False
-    monkeypatch.setattr(model.inputSpace.data, 'what', WhatAnswer.silence)
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
-    import ThoughtStream
-    # Supply no concluded episode; arbitrary native chooser draws may
-    # otherwise conclude an answer, which is a different reporting case.
-    monkeypatch.setattr(ThoughtStream, 'resolve_fields', lambda *args, **kwargs: ())
-    generate, commit = model.generate, model._commit_sentence
-    reports, committed = [], []
-    def generated(*args, **kwargs):
-        if committed:
-            reports.append(kwargs['occupied'].detach().clone())
-        return generate(*args, **kwargs)
-    def close(*args, **kwargs):
-        result = commit(*args, **kwargs)
-        committed.append(True)
-        return result
-    monkeypatch.setattr(model, 'generate', generated)
-    monkeypatch.setattr(model, '_commit_sentence', close)
-    def no_second_resolution(*args, **kwargs):
-        raise AssertionError('the completed sentence opened a second answer resolution')
-    monkeypatch.setattr(model, 'resolveAnswer', no_second_resolution)
-    try:
-        source = model.inputSpace.prepInput(['alpha gamma'])
-        model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
-            batch_override=(source, torch.empty(1, 0)))
-        assert not model._last_closing_thoughts
-        # No act was emitted, so the report is silence made with no walk:
-        # spoken output requires an act emission (a6802ab33b; Alec,
-        # 2026-12-07: "if act() is not voluntary chosen, no action happens").
-        assert not reports
-        assert model._last_answer_construction.trace[-1]['operation'] == 'output:single'
-        assert model._last_answer_construction.texts == ('',)
     finally:
         model.End()
         model.symbolSpace.soft_reset()

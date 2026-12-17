@@ -239,6 +239,10 @@ def test_compiled_orders_follow_live_targets_and_preserve_gradients():
         store = owner._concept_allocator.layer(0)
         assert store.orders
         field = torch.rand(owner.nVectors, 2, 1, 2)
+        # 9c9ec6de75 bounds the compiled code chart: a lower order may light
+        # at most a power of two <= 2**20 // width rows (an overfull chart invalidates the
+        # brick). Light every other row, within that bound in every order.
+        field[1::2] = 0
         error = torch.randn_like(field)
 
         def read(x):

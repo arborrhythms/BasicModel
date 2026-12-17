@@ -73,8 +73,19 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     # The words are read in their order (a supplied reading).
     from reading_fixtures import SourceOrder
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    # Each sentence is stored by remember() at its close: a training close
+    # writes no sentence to LTM by itself (9c9ec6de75, acd1b77703).
+    from reading_fixtures import take_binary_rules, remember_at_close
+    model.languageSpace.make_available('remember')
+    remembered = remember_at_close(model, monkeypatch)
+    # The per-sentence thought loop is retired: thinking is the thought loop
+    # running on, not a think over each closed sentence. A close that keeps
+    # its reading still offers one (SentencePath.think), whose untaught
+    # draws can replace a field with what they concluded. None concludes
+    # here, so each field is the sentence as stored.
+    import ThoughtStream
+    monkeypatch.setattr(ThoughtStream, 'resolve_fields', lambda *args, **kwargs: ())
     # The push of each word is supplied in the test only: the loop forces none.
-    from reading_fixtures import take_binary_rules
     take_binary_rules(model, monkeypatch, operation='compound')
     original = model._sentence_train_step
     def step(loss):
@@ -87,6 +98,8 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         b_idx = brick_index[0]
         events.append(('commit', b_idx))
         result = commit(*args)
+        # Both streams' sentences were stored by remember().
+        assert sum(remembered) == 2 * (b_idx + 1)
         disc = model.symbolSpace.expectation
         context = tuple(tuple(row) for row in disc._inter_context_occurrences)
         # Each stream holds its kept sentence occurrences. Document covers
@@ -184,7 +197,11 @@ def test_disabled_sentence_prediction_leaves_adam_momentum_unused():
     lang[6], lang[10], lang[11] = root[:, None], root.repeat(1, 3)[:, None], torch.ones(1, 1)
     cost, *_ = BasicModel._sentence_path_cost(
         model, ((root[:, None],), lang, None), 0, torch.tensor([True]))
-    cost.sum().backward()
+    # 1c5c7a258a books compose.silence on every sentence, with no host read
+    # to skip it; with prediction disabled no term of the cost has a graph.
+    torch.testing.assert_close(cost, torch.zeros(1), rtol=0, atol=0)
+    if cost.requires_grad:
+        cost.sum().backward()
     assert predictor.grad is None
     optimizer.step()
     torch.testing.assert_close(predictor, before, rtol=0, atol=0)

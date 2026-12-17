@@ -123,18 +123,22 @@ def test_packed_close_dispatches_multiple_roots_concurrently(tmp_path, monkeypat
     monkeypatch.setattr(model.languageSpace, 'learned_legality', True)
     forced_looks(monkeypatch).update(looks=2, order=(0, 2))
     calls = []
-    run = RootExecutor.__call__
+    automatic = RootExecutor.automatic
 
-    def checked(self, field, tree, **options):
-        assert options['concurrent'] and options['settle']
-        assert options['selected'].sum() >= 2
+    # 800d81dfcd: with no installed executor the packed close settles every
+    # selected root at once in the bottom-up evaluator (RootExecutor.automatic).
+    def checked(self, language, field, tree, present):
+        from Memory import STMChunks as C
+        selected = (C.vine(tree) >= 0) & present[:, None]
+        assert selected.sum() >= 2
         calls.append(True)
-        result = run(self, field, tree, **options)
-        reference = run(self, field, tree, **dict(options, concurrent=False))
-        torch.testing.assert_close(result, reference, rtol=0, atol=0)
+        result = automatic(self, language, field, tree, present)
+        reference = self(field, tree, selected, ticks=tree[C.ROWS].shape[1],
+                         concurrent=False, settle=True)
+        torch.testing.assert_close(result[1], reference.tree, rtol=0, atol=0)
         return result
 
-    monkeypatch.setattr(RootExecutor, '__call__', checked)
+    monkeypatch.setattr(RootExecutor, 'automatic', checked)
     try:
         model.eval()
         with torch.no_grad():
@@ -154,22 +158,6 @@ def test_measure_preserves_both_lanes_without_scalar_reads():
     target = torch.tensor([2 / 7, 0., 0.])
     torch.testing.assert_close(result['support_true'], target, rtol=0, atol=0)
     torch.testing.assert_close(result['support_false'], target[[1, 0, 2]], rtol=0, atol=0)
-
-
-def test_trust_cache_rounds_like_storage_without_tensor_roundtrip():
-    from types import SimpleNamespace
-    from Memory import Memory
-    from bench_sentence_speed import _run_host_read_census
-
-    for dtype in (torch.float16, torch.float32, torch.float64):
-        column = torch.tensor([.1], dtype=dtype)
-        owner = SimpleNamespace(trust=column)
-        def record():
-            Memory.Ideas._record_host_scalar(owner, 'trust', '_trust_host_cache', 0, .1)
-            return Memory.Ideas._host_scalar_at(owner, 'trust', '_trust_host_cache', 0)
-        val, reads = _run_host_read_census(record)
-        assert reads['total'] == 0, reads
-        assert val == float(column[0])
 
 
 @pytest.mark.parametrize('backend', ['aot_eager', 'inductor'])

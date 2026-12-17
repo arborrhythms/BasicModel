@@ -87,7 +87,10 @@ def test_only_declared_words_enter_the_reconstruction_bank(tmp_path):
         isp = model.inputSpace
         active = isp._ar_grammar_leaf_mask
         assert owner._concept_allocator.next_id > before
-        assert model._active_inventory_rows > active_before
+        # 2f53a19268 seats full receptive fields in the upper orders, so the
+        # active prefix already reaches past them at construction; the
+        # declared words' rows must lie inside it.
+        assert model._active_inventory_rows >= max(active_before, owner._concept_allocator.next_id)
         from PrependedSymbols import word_view, lookup_view
         assert (word_view(isp, 'concept_rows')[active] >= 0).all()
         assert (word_view(isp, 'object_rows')[active] >= 0).all()
@@ -126,8 +129,10 @@ def test_staging_rejects_missing_or_unusable_reconstruction_bank(tmp_path, monke
     monkeypatch.setattr(model, "_stage_snapshot_bytes", broken_stage)
     try:
         if fault == 'second_row_empty':
-            from nomination_fixtures import forms_short_of_nomination
-            forms_short_of_nomination(model, ["quorp flarn", "wug blim"])
+            # Only declared words are bank candidates (b6ee83f84e); the
+            # fault then empties the second row alone.
+            from nomination_fixtures import nominated_forms
+            nominated_forms(model, ["quorp flarn", "wug blim"])
             _stage(model)
             assert int(model.inputSpace._reconstruction_missing_sentence_count) == 1
             assert not bool(model.inputSpace._reconstruction_sentence_available[1, 0])

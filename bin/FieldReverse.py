@@ -45,8 +45,13 @@ class NativeDecode(nn.Module):
             sizes = list(map(len, runs))
             if stop > len(self.lengths) or max(sizes) > width:
                 raise OverflowError('native spelling exceeds decoder construction capacity')
-            packed = bytearray().join(raw.ljust(width, b'\0') for raw in runs)
-            block = torch.frombuffer(packed, dtype=torch.uint8).reshape(len(runs), width)
+            if torch.compiler.is_compiling():
+                # A captured caller (stage_analysis_spans under fullgraph)
+                # cannot trace bytearray.join; the table is a constant there.
+                block = torch.tensor([[*raw, *(0,) * (width - len(raw))] for raw in runs], dtype=torch.uint8)
+            else:
+                packed = bytearray().join(raw.ljust(width, b'\0') for raw in runs)
+                block = torch.frombuffer(packed, dtype=torch.uint8).reshape(len(runs), width)
             self.spellings[start:stop].copy_(block, non_blocking=True)
             self.lengths[start:stop].copy_(torch.tensor(sizes, device='cpu'), non_blocking=True)
         self._admitted = len(table)

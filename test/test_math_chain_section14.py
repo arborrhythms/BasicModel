@@ -321,10 +321,12 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
         return result
     monkeypatch.setattr(ThoughtLTMCapability, 'recall', empty_query_scope)
     chooser = model._selected_thought_chooser(None)
-    logits = chooser.thought_logits
-    offered = []
+    # A thought is chosen from the focused menu (9c9ec6de75): its requests
+    # are read by thought_inputs and its scores made by thought_menu.
+    inputs, menu = chooser.thought_inputs, chooser.thought_menu
+    offered, pending = [], []
     def query_then_conclude(active, requests, **reads):
-        value = logits(active, requests, **reads)
+        result = inputs(active, requests, **reads)
         def operation(request):
             if request is None:
                 return 'conclude'
@@ -336,10 +338,15 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
         # after the real search rule permits it; all closing assertions stay.
         chosen = 'conclude' if None in requests else 'recall'
         allowed = torch.tensor([operation(candidate) == chosen for candidate in requests],
-                               device=value.device)
+                               device=result[0].device)
         assert allowed.any()
-        return value.masked_fill(~allowed, -torch.inf)
-    monkeypatch.setattr(chooser, 'thought_logits', query_then_conclude)
+        pending.append(allowed)
+        return result
+    def forced_menu(*args, **kwargs):
+        value = menu(*args, **kwargs)
+        return value.masked_fill(~pending.pop(), -torch.inf) if pending else value
+    monkeypatch.setattr(chooser, 'thought_inputs', query_then_conclude)
+    monkeypatch.setattr(chooser, 'thought_menu', forced_menu)
     commits, trials, examples = [], {}, []
     commit = ThoughtStream.commit
     def committed_episode(*args, **kwargs):

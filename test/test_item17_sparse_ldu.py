@@ -121,8 +121,10 @@ def test_the_first_pis_way_back_is_the_percept_each_row_keeps(lesson):
     from types import SimpleNamespace
     from BasicPercepts import held_at, field_factor, muxed, where_of, when_of, WHERE_WIRES, WHEN_WIRES
     basic = lesson.basic_percepts
-    # The basic percepts' rows that brought a concept.
-    rows = sorted(lesson._concept_allocator.brought)
+    # The basic percepts' rows that brought a concept, and the places: a
+    # place is nominated with no concept of its own, which only a declared
+    # word brings (b6ee83f84e).
+    rows = sorted(set(lesson._concept_allocator.brought) | set(basic.place_rows))
     what, where, when = basic.kept_percept(rows)
     R, width = len(rows), basic.width
     assert what.shape == (R, width) and where.shape == (R, WHERE_WIRES, 2) and when.shape == (R, WHEN_WIRES, 2)

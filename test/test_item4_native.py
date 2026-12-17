@@ -10,7 +10,6 @@ from Models import BasicModel
 from SymbolField import SymbolField
 from Understanding import Understanding
 from What import What
-import ThoughtStream
 
 
 def case(omitted=False, relation=False):
@@ -94,17 +93,14 @@ def test_relation_chain_survives_native_close_and_store():
     case(relation=True)
 
 
-def test_sentence_prime_is_cleared_before_thought_and_next_peer_input(tmp_path,monkeypatch,eager_reading):
+def test_sentence_prime_is_cleared_before_the_next_peer_input(tmp_path,monkeypatch,eager_reading):
+    # The per-sentence thought close is retired (9c9ec6de75, acd1b77703): the
+    # prime is held to its sentence, cleared before the next peer input and
+    # on an interrupted sentence.
     from test_compiled_word_chunk import _tiny_canonical_model, _stage_fullgraph_tensor_peer
     model=_tiny_canonical_model(tmp_path,monkeypatch,input_width=16,word_buckets='8',stm_capacity=3,chooser_depth=1)
     model.eval();model.set_sentence_expectation(True)
-    reducer=model._stm_reducer();seen=[];close=ThoughtStream.resolve_fields
-    def boundary(*args,**kwargs):
-        assert getattr(reducer,'_expectation_prime',None) is None
-        assert getattr(reducer,'_symbol_expectation_read',None) is None
-        seen.append(True)
-        return close(*args,**kwargs)
-    monkeypatch.setattr(ThoughtStream,'resolve_fields',boundary)
+    reducer=model._stm_reducer()
     try:
         for words in (['cat','dog'],['dog','cat']):
             assert getattr(reducer,'_expectation_prime',None) is None
@@ -115,7 +111,6 @@ def test_sentence_prime_is_cleared_before_thought_and_next_peer_input(tmp_path,m
                     result=model._forward_with_compiled_sentence_state(raw)
                 model._publish_compiled_sentence_state(result);model._end_step()
             model.End();model.symbolSpace.soft_reset()
-        assert len(seen)>=2
         with pytest.raises(RuntimeError,match='interrupted sentence'):
             with model._sentence_run():
                 reducer._expectation_prime=torch.ones(1)

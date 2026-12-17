@@ -2752,6 +2752,8 @@ class BasicPercepts(nn.Module):
                     observed = observed.repeat_interleave(W_s, dim=1)
                     holds = holds.repeat_interleave(W_s, dim=2)
                     containing = containing.repeat_interleave(W_s, dim=2)
+                    if support is not None:
+                        support = support.repeat_interleave(W_s, dim=2)
                 if s_flat is not None:
                     s_wires = enc.encode(s_flat).to(what)
                 elif real.shape[1] > 0:

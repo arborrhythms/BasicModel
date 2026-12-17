@@ -15728,6 +15728,7 @@ class BasicModel(BaseModel):
         self._sentence_optimizer = optimizer if training else None
         self._sentence_path_costs = []
         self._sentence_fields = {}
+        self._sentence_completed = {}
         self._kept_path_output = None
         self._sentence_understandings = {}
         self._sentence_open_fields = {}
@@ -21623,12 +21624,23 @@ class BasicModel(BaseModel):
         )
         tensor_only = torch.compiler.is_compiling() or (
             training_brick
-            and not self._has_answer_supervision()
+            # Clause decoding is a cold adapter of training alone: a
+            # sentence read for evaluation or inspection keeps its close.
+            and getattr(self, '_sentence_training', False)
+            # A supervised numeric answer reads the sentence's understanding
+            # field (SentencePath.output), which this close leaves empty.
+            and (getattr(self, 'answer_synthesis', False) or not self._has_answer_supervision())
             and kept is None
             and not admit
             and getattr(self, '_attention_part_lesson', None) is None
             and getattr(self, 'equality_loss_weight', 0.) <= 0
             and not has_grammar_lessons
+            # A supplied truth is recorded from its selected closing.
+            and getattr(getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None),
+                        '__dict__', {}).get('_clause_assertion') is None
+            # A remember stages its clauses for the ordered close to write.
+            and 'remember' not in getattr(getattr(self, 'languageSpace', None),
+                                          'enabled_tree_operators', tuple)()
         )
         if tensor_only:
             depths = lang[11][:, sid]
@@ -22220,6 +22232,9 @@ class BasicModel(BaseModel):
                                                       active & packet.sound(), partial)
                     self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], heads)
                 self._sentence_fields[sid] = (None,) * len(active)
+                # The rows that closed a tree, held on the device for a
+                # reader after the step (LearningEvaluation).
+                self._sentence_completed[sid] = observation['mask'] & active
                 self._last_leaf_reading_entries = (None,) * len(active)
                 self.__dict__.pop('_last_leaf_readings_cache', None)
             return state
@@ -23590,8 +23605,10 @@ class BasicModel(BaseModel):
             if sentence_field is not None:
                 self.inputSpace._ar_grammar_leaf_mask = sentence_field.grammar_leaves(source_leaf_mask)
                 if not torch.compiler.is_compiling():
-                    # _sentence_leaf_positions reads the live field directly.
-                    self._sentence_read_order = None
+                    # The read order stays on the device until a reader of
+                    # it (a fragment's leaves) brings it to the host.
+                    from FragmentRead import ReadOrders
+                    self._sentence_read_order = ReadOrders(sentence_field.source_columns())
             elif looks is not None and not torch.compiler.is_compiling():
                 orders = looks.source_orders()
                 self._sentence_read_order = tuple(orders[b] for b in range(B))

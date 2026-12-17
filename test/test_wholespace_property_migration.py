@@ -112,10 +112,15 @@ def test_aligned_model_accepts_unequal_inventory_capacities(tmp_path):
     # The configured 16 is the room of order zero; each order above has half
     # the one below; every order's declared seats come on top: the thought
     # operations at zero, the formal arguments at one, the operators at
-    # two.
-    seats = order_reservations(TheGrammar)
-    assert seats[1] == len(model._concept_owner()._concept_allocator.formal_arguments)
-    assert seats[2] == len(operation_names(TheGrammar.rules_upward))
+    # two. Under SigmaPi4 every active order also seats its layer's
+    # candidate nodes (2f53a19268, ``Models._layer_reservations``).
+    grammar_seats = order_reservations(TheGrammar)
+    assert grammar_seats[1] == len(model._concept_owner()._concept_allocator.formal_arguments)
+    assert grammar_seats[2] == len(operation_names(TheGrammar.rules_upward))
+    from util import TheXMLConfig
+    nodes = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+    seats = model._layer_reservations(TheGrammar)
+    assert seats == tuple(seat + nodes for seat in grammar_seats)
     caps = model._concept_owner()._order_caps()
     assert [cap - seat for cap, seat in zip(caps, seats)] == [max(1, 16 >> k) for k in range(len(caps))]
     assert model.nConceptCodes == sum(caps)

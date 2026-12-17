@@ -300,6 +300,8 @@ def test_prior_statement_is_a_reference_candidate_before_noun_columns_exist(has_
         languageSpace=SimpleNamespace(_compose_binary_rules=()),
         _concept_owner=lambda: owner, _sentence_reference_types=lambda _: None,
         conceptualSpace=SimpleNamespace(),
+        # An input space that delivered no presence mask (1156cec3f2).
+        inputSpace=SimpleNamespace(),
         where_registry=WhereRegistry((('conceptual', 8),)))
     bank = BasicModel._sentence_reference_bank(model, torch.tensor([True]), torch.zeros(1, 4))
     from Occurrence import operand_name

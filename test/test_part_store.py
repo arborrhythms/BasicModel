@@ -28,15 +28,18 @@ def test_taxonomy_and_nested_relations_share_symbol_rows():
 def test_sentence_handles_include_new_relations_until_the_next_presentation():
     store = LTM1(16)
     old = store.add(2, 3)
+    # The handles are a [capacity] mask of rows on the store's device (21bc807be9).
+    def handles():
+        return set(store._sentence_handles.nonzero().flatten().tolist())
     with store.sentence_handles():
         new = store.add(3, 4)
         with store.sentence_handles():
-            assert store._sentence_handles == {old, new}
+            assert handles() == {old, new}
             store.retain([new])
-        assert old in store._sentence_handles
+        assert old in handles()
         assert store.find(2, 3) is None
     with store.sentence_handles():
-        assert store._sentence_handles == {new}
+        assert handles() == {new}
 
 
 def test_pair_rewitnesses_both_lanes_without_a_relation_kind():

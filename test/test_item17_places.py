@@ -202,7 +202,9 @@ def test_place_cones_expose_sensory_rows_without_allocating_concepts(tmp_path, m
                 read(model, 'Felix')
                 basic, concept = places_of(model)
                 rows = set(basic.place_rows)
-                assert rows and rows <= basic.promoted_rows
+                # 8945332045: a sensory row is readable on sight; its
+                # publication waits for the close (flush_observations).
+                assert rows and rows <= basic.sensory_rows()
                 assert not concept
                 assert set(owner._concept_allocator.concepts) == before
                 assert all(len(point) == 2 for point in basic.place_rows.values())

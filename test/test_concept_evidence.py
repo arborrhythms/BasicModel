@@ -58,6 +58,7 @@ def test_membership_read_keeps_both_until_symbol_readout():
     assert float(corners(symbols(read.detach()))[0, 0, 2]) == 0.
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_kind_of_a_both_member_and_an_absent_member_is_one_signed_value():
     cs = _cs()
     row = _mint_row(cs, 1, 101)

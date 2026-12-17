@@ -351,6 +351,20 @@ def test_intuition_may_answer_and_retired_face_is_absent():
     selected = invoke(model, registry, registry.form('infer', value, rule))
     assert accepted(selected.evidence['meaning'])
     assert 'intuit' in THOUGHT_EXECUTORS and 'intuit' in registry.executable_operation_ids
+    # Since c4d0098c3b intuit writes the field only into a sentence whose
+    # concept prediction is open; outside one it only predicts.
+    closed = invoke(model, registry, registry.form('intuit', value))
+    assert not closed.evidence['knowing_written']
+    from ConceptSpread import open_prediction
+    from IntuitionField import open_field
+    from SentenceField import publish
+    from Understanding import ConceptualField
+    owner = model._concept_owner()
+    object.__setattr__(model, 'conceptualSpaces', (owner,))
+    span = torch.tensor([[[0, 1]]])
+    ids = torch.tensor([ref[1] for ref in refs])
+    publish(model, open_field(model, ConceptualField(ids, torch.zeros(len(ids), 1, 1, 2), span, span, None)))
+    open_prediction(model, torch.tensor([True]))
     result = invoke(model, registry, registry.form('intuit', value))
     assert result.evidence_kind == 'intuition'
     assert result.value is None and result.evidence.get('meaning') is None

@@ -75,7 +75,8 @@ def test_update_has_no_mtm_promotion_or_close_observer():
              and ((isinstance(node.func, ast.Name) and node.func.id == 'promote_candidates')
                   or (isinstance(node.func, ast.Attribute) and node.func.attr == 'promote_candidates'))]
     assert not calls
-    assert 'consolidate(owner' in text
+    # 8945332045 moved idea consolidation out of the close into sleep replay.
+    assert 'consolidate(' not in text
     assert 'derive_class_placements' not in text and 'condition(' not in text
     assert 'SerialConcepts' not in text
 

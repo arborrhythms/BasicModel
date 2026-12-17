@@ -65,7 +65,15 @@ def test_small_inventory_pairs_words_without_allocating_letter_rows(config, capa
         # thought predicates at order zero.
         alloc = owner._concept_allocator
         seats = tuple(owner._order_reservations)
-        assert sum(seats[1:]) == (len(alloc.formal_arguments) + len(alloc.operator_concepts))
+        # Each active order also seats ``candidateNodes`` full receptive
+        # fields inside its Sigma and Pi (2f53a19268).
+        from Language import TheGrammar
+        from PartsOfSpeech import order_reservations
+        from util import TheXMLConfig
+        fixed = order_reservations(TheGrammar)
+        assert sum(fixed[1:]) == (len(alloc.formal_arguments) + len(alloc.operator_concepts))
+        full = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+        assert seats == tuple(f + full for f in fixed)
         assert owner._order_caps()[0] == capacity + seats[0]
         taper = sum(max(1, capacity >> order) for order in range(1, max(owner._order_limit, len(seats) - 1) + 1))
         assert owner.nVectors == capacity + taper + sum(seats)
@@ -74,10 +82,20 @@ def test_small_inventory_pairs_words_without_allocating_letter_rows(config, capa
         assert admitted and admitted[-1] == word_rows
         # A kept relation may seat an argument at its parsed order, including
         # zero. Covers and these arguments are concepts, never letter words.
+        # The full receptive fields of each order are seated at construction
+        # (2f53a19268, seat_full_rows): ordinary rows with no vocabulary.
+        full = set()
+        for layer in (owner.order_zero, *owner._concept_allocator.layer(0).orders):
+            if hasattr(layer, 'full_start'):
+                full.update(range(layer.candidate_start, layer.candidate_start + layer.n_candidates))
+        assert full
         for row in set(owner._concept_allocator.layer()._tensor_row_keys) - word_rows:
             cid = owner.concept_id_at_row(row)
             if 'word' in owner._concept_allocator.symbol_types.get(cid, ()):
                 continue  # the words, which stand for themselves
+            if row in full:
+                assert row in constructed and not owner.concept_parts(cid)
+                continue
             if owner.is_frozen(cid):
                 # §27.2 seats the grammar's fixed thought identities during
                 # construction; none is a letter admitted by this reading.

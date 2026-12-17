@@ -814,30 +814,23 @@ def single_period_codes(addresses, period):
 @pytest.mark.usefixtures('taught_models')
 def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
     """Step 2, a record. On the lesson's distinct sentences, for every word
-    p: a request for p's place concept alone, carried down as the source
-    carries it (``Salience.salience``, ``SentenceAttends.look``), the share
-    and the returned activity at p and at every other word; then a request
-    on p's ``.where`` wires directly (shared size, ``field_factor``, as
-    ``place_factor`` reads a row's entries). The margin between p and its
-    nearest rival in each. Then the direct request's margin with the
-    ``.where`` made of one quadrature pair at each of several periods
-    (measured, not built). Asserted only that places were asked."""
+    p: a request on p's ``.where`` wires directly (shared size,
+    ``field_factor``, as ``place_factor`` reads a row's entries), and the
+    margin between p and its nearest rival. Then the direct request's margin
+    with the ``.where`` made of one quadrature pair at each of several
+    periods (measured, not built). Concepts are opaque to the harness, so no
+    request is built on a place's concept. Asserted only that places were
+    asked."""
     from AttentionLesson import live_slots
     from BasicPercepts import WHERE_WIRES, field_factor, where_of
     from Places import readings
-    from Salience import salience
-    from SentenceAttends import Attends, extent_of, look, word_activity
-    from test_item17_places import minimal, model_for, nominate, places_of
+    from SentenceAttends import Attends
+    from test_item17_places import minimal, model_for, nominate
     from test_item18_expect import read
     model = model_for(tmp_path, monkeypatch)
     try:
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)
-        basic, concept = places_of(model)
-        by_key = {tuple(round(v, 6) for v in basic.place_rows[row][0].tolist()): inventory
-                  for row, inventory in concept.items()}
-        owner = model._concept_owner()
-        V = int(owner.nVectors)
         rows, starts = [], []
         run = Attends.run
         def probe(self, **kwargs):
@@ -847,10 +840,8 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
                 model.perceptualSpace.set_sentence_bank(bank)
                 W = self.walk.known.shape[1]
                 slots = live_slots(self.walk.spans)[0]
-                concepts = model._attention_word_concepts[:, :W]
                 wires, _, _ = readings(bank)
                 token = bank.token[0]
-                own = bank.activity.clone()
                 lanes = where_of(bank.table, bank.width)
                 starts.append([int(bank.where[0, p, 0]) for p in slots])
                 for p in slots:
@@ -858,18 +849,6 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
                     direct = per_word(field_factor(lanes.float(), entries)[0, 0], token, W)
                     record = dict(text=text_now[0], p=p, direct=margin(direct, p, slots),
                                   direct_taken=int(direct.argmax()) == p)
-                    inventory = by_key.get(tuple(round(v, 6) for v in wires[0, p].float().tolist()))
-                    if inventory is not None:
-                        request = owner.similarity_codebook.W.new_zeros(V, 1, 2)
-                        request[inventory, 0, 0] = 1.
-                        share = per_word(salience(owner, bank, request).events[0], token, W)
-                        field, activity, _ = look(model, bank, request, own)
-                        returned = word_activity(field, concepts, self.walk.known,
-                                                 extent_of(bank, activity, W), own, bank)[0]
-                        record.update(share=margin(share, p, slots), share_taken=int(share.argmax()) == p,
-                                      returned=margin(returned, p, slots),
-                                      returned_taken=bool(torch.isfinite(returned[p]))
-                                      and int(returned.argmax()) == p)
                     rows.append(record)
             return run(self, **kwargs)
         monkeypatch.setattr(Attends, 'run', probe)
@@ -906,11 +885,10 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
                     taken += int(score.argmax()) == i
                     count += 1
             periods[period] = dict(least=round(least, 6), mean=round(total / count, 6), taken=f'{taken} of {count}')
-        print(dict(places=len(concept), sentences=len(texts), starts=starts,
-                   through_the_place_concept=dict(share=summary('share'), returned=summary('returned')),
+        print(dict(sentences=len(texts), starts=starts,
                    on_the_where_wires=summary('direct'),
                    ladder=dict(long=long, short=short, text_slice=model.where_registry.slices['text']),
                    single_period=periods))
-        assert any('share' in r for r in rows)
+        assert rows and all('direct' in r for r in rows)
     finally:
         model.End()

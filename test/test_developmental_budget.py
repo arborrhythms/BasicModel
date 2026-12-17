@@ -26,7 +26,9 @@ def test_attention_cap_resizes_across_batches_and_preserves_replay(monkeypatch):
         ModelAttention.stage_input(model)
         walk = model._attention_open(sentence=0)
         assert walk.limit.tolist() == [turns, turns]
-        assert walk.history.actions.shape == (2, turns)
+        # The history's storage is the static bound the admitted slab
+        # allows; the allowance itself is held on the device (920a08fcba).
+        assert walk.history.actions.shape == (2, 32)
         assert model.attention_budget == 32
         reading = walk.reading()
         assert reading.actions.shape == reading.alternatives.shape == reading.probabilities.shape == (2, 32)

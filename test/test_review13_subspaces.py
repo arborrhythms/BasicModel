@@ -136,18 +136,25 @@ def test_support_reports_exact_zeros_and_minimum_absolute_coordinate():
 
 def test_actual_serial_code_uses_two_form_subspaces_and_a_separate_bipolar_context(eager_reading, monkeypatch):
     from test_mm_xor import _fresh_model
-    from nomination_fixtures import readings_before_nomination
+    from nomination_fixtures import nominated_sentences
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
-    # The forms are words from the reading in which MTM nominates them.
-    read = lambda: model.forward(model.inputSpace.prepInput(['hello world', 'hello there']))
-    readings_before_nomination(model, read)
+    # Reading creates no word (b6ee83f84e): the forms are declared.
+    texts = ['hello world', 'hello there']
+    nominated_sentences(model, texts)
     cb = model._concept_owner().similarity_codebook
     # The words are placed when a push puts them on the tree; the loop forces
     # no push and an untaught chooser under learned legality takes none, so
     # the reading is supplied (in the test only).
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    read()
+    # A placement is published after a training step (f192590f64), not by a
+    # bare forward; a zero rate keeps the weights as they were.
+    batch = model.inputSpace.prepInput(texts)
+    model.runBatch(batch_override=(batch, batch), batchSize=len(texts),
+                   optimizer=torch.optim.SGD(model.parameters(), lr=0.0), train=True)
+    # The words are read again over the codes the step published.
+    with torch.no_grad():
+        model.forward(model.inputSpace.prepInput(texts))
     assert cb.mereology.identity_width == 64
     assert cb.mereology.property_width == 64
     assert cb.mereology.percept_width == 128

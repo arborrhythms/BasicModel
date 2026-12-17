@@ -63,6 +63,7 @@ def test_others_can_reference_frozen():
     assert cs.add_concept_edge(rB, rA) is not None
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 def test_frozen_weights_no_grad():
     """Backprop cannot move a frozen concept's edge values; unfrozen
     edges keep training."""

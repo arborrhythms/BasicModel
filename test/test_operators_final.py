@@ -38,18 +38,21 @@ def test_bilattice_rule_survives_operator_rename():
 def test_meaning_width_zero_disables_bootstrap_without_changing_form(monkeypatch, eager_reading):
     from test_mm_xor import _fresh_model
     from util import TheXMLConfig
-    from nomination_fixtures import readings_before_nomination
+    from nomination_fixtures import nominated_sentences
     from reading_fixtures import read_in_source_order
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
     try:
         # A placement is witnessed at a kept close of a read sentence; an
         # untaught chooser need not read one, so the reading is supplied.
         read_in_source_order(model, monkeypatch)
-        # The forms are words from the reading in which MTM nominates them.
-        read = lambda: model.forward(model.inputSpace.prepInput(['hello world', 'loving there']))
-        readings_before_nomination(model, read)
-        with torch.no_grad():
-            read()
+        # Reading creates no word (b6ee83f84e): the forms are declared.
+        texts = ['hello world', 'loving there']
+        nominated_sentences(model, texts)
+        # A placement is published after a training step (f192590f64), not
+        # by a bare forward; a zero rate keeps the weights as they were.
+        batch = model.inputSpace.prepInput(texts)
+        model.runBatch(batch_override=(batch, batch), batchSize=len(texts),
+                       optimizer=torch.optim.SGD(model.parameters(), lr=0.0), train=True)
         derived = model._concept_owner().similarity_codebook.mereology
         assert derived.context_audit()
         from MereologicalCodes import MereologicalCodes

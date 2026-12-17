@@ -11281,8 +11281,9 @@ class PartSpace(Space):
 
         A byte is read through its identity atom (``form_part_rows``, its
         leaf) and located by its radix row (``byte_store_rows``). Every
-        delivered byte is seated, a hidden one too: its rows are fixed by
-        its value alone.
+        delivered byte is seated, a hidden one too. The bytes not yet seated
+        take their rows in byte order, so a byte's rows depend on the other
+        new bytes delivered with it.
         """
         store = self.percept_store
         identity = getattr(store, 'identity', None) if store is not None else None
@@ -16446,14 +16447,15 @@ class ConceptualSpace(Space):
         from Occurrence import event_intervals
         when = event_intervals(self, extents.shape[:2], device=extents.device)
         source = getattr(getattr(model, 'perceptualSpace', None), '_forward_input', None) or {}
-        input_space = getattr(model, 'inputSpace', None)
+        # A fixture model may have no input space: it delivers no bounds.
+        isp = getattr(model, 'inputSpace', None)
         bank = basic.lookup(percepts, extents, rows,
             stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
-            interval_capacity=getattr(input_space, '_interval_capacity', None),
+            interval_capacity=getattr(isp, '_interval_capacity', None),
             shared_encoding=True,
             dtype=self.similarity_codebook.W.dtype, when=when,
-            delivered=(getattr(input_space, '_delivered_length', None)
+            delivered=(getattr(isp, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
             registry=getattr(model, 'where_registry', None),
             when_encoding=getattr(model, 'when_encoding', None),

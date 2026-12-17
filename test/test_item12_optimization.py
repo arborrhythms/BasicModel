@@ -1038,8 +1038,9 @@ def test_meaning_flags_open_slots_zero_tensor_reads_and_shared_closure_plan(monk
     from Layers import SelectedSigma
     from Spaces import ConceptualSpace
 
-    # 1. Constructing ConceptualMeaning from Python mask + reading role_mask_flags / open_slots
-    # must perform zero tensor.tolist() / item() / bool() / int() calls on role_mask.
+    # 1. Constructing ConceptualMeaning from a Python mask and reading open_slots
+    # perform no tensor.tolist(). 9c9ec6de75 retired the cached host flags:
+    # role_mask_flags is the serial consumers' one read of the three roles.
     roles = torch.zeros(3, 4, dtype=torch.float32)
     roles[0] = 1.0
     roles[1] = 0.5
@@ -1063,7 +1064,7 @@ def test_meaning_flags_open_slots_zero_tensor_reads_and_shared_closure_plan(monk
     assert open_slots(meaning) == (('referent', 2),)
     # Second call hits cached _open_slots_default without touching role_mask or recomputing.
     assert open_slots(meaning) == (('referent', 2),)
-    assert calls == []
+    assert calls == [torch.Size([3])]
 
     # 2. ConceptualSpace._prepare_closure_plan_host stores the 5-tuple in _closure_plan
     # and eager closure() reuses that exact _closure_plan instead of _closure_plan_cached.
@@ -1206,9 +1207,10 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
 
 @pytest.mark.usefixtures('taught_models')
 def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, monkeypatch, eager_reading):
-    """Across single-sentence bricks with hard_eos=[False], MTM, LTM, STM, and
-    discourse situation_references update at brick end and carry into Brick 2's
-    reference bank until hard_eos=[True].
+    """Across single-sentence bricks with hard_eos=[False], each sentence
+    stored by remember(), MTM, LTM, STM, and discourse situation_references
+    update at brick end and carry into Brick 2's reference bank until
+    hard_eos=[True].
     """
     from test_meronomy_ladder import _build_ladder_variant
     from reading_fixtures import force_absolute_reading, read_in_source_order
@@ -1220,7 +1222,7 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
     # Take sum on the two numerical bricks. On this ladder an untaught
     # chooser can spend its rounds on non or null after the first word.
     model = _build_ladder_variant(tmp_path, 'step4_cross_brick', [
-        ('</grammar>', '</grammar><rulesAvailable>look enqueue symbolize interpret sum</rulesAvailable>'),
+        ('</grammar>', '</grammar><rulesAvailable>look enqueue symbolize interpret sum remember</rulesAvailable>'),
         ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>'),
         ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>'),
     ])
@@ -1238,9 +1240,15 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
     # The loop takes the grammar's rounds (item 1.4, step 4 iii): each is
     # supplied, one rule after each look and one at the close, so that the
     # sentence composes whatever the untaught chooser's scores.
-    from reading_fixtures import take_offered_rules
-    take_offered_rules(model, monkeypatch)
+    # Each sentence is stored by remember() at its close: a training close
+    # writes no sentence to LTM by itself (9c9ec6de75, acd1b77703). The
+    # supplied rounds are installed after the forced reading's pushes, so
+    # that they, not the untaught chooser, take each round (an untaught
+    # chooser may take remember after the first word).
     force_absolute_reading(model)
+    from reading_fixtures import take_offered_rules, remember_at_close
+    remembered = remember_at_close(model, monkeypatch)
+    take_offered_rules(model, monkeypatch)
     try:
         nominated_sentences(model, ['1 plus 2', '3 plus 4'])
         optimizer = model.getOptimizer(lr=1e-4)
@@ -1267,6 +1275,8 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
         refs_after_brick1 = len(discourse.situation_references(0))
         ltm_after_brick1 = len(store)
         stm_norm_after_brick1 = float(model.conceptualSpace.stm._live_buffer[0].abs().sum().item())
+        assert remembered, 'Brick 1 was not stored by remember()'
+        remembered_after_brick1 = len(remembered)
         assert refs_after_brick1 == 1
         assert ltm_after_brick1 > ltm_before
         assert stm_norm_after_brick1 > 0.0
@@ -1286,6 +1296,7 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
             train=True, batchSize=1, optimizer=optimizer, split='runtime',
             source_rows=[[1]], batch_override=(raw2, torch.zeros(1, 1, 0)),
         )
+        assert len(remembered) > remembered_after_brick1
         assert len(discourse.situation_references(0)) == 2
         assert len(store) > ltm_after_brick1
         assert any(count >= 1 for count in observed_refs), f"Brick 2 bank never saw Brick 1 referent: {observed_refs}"

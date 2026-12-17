@@ -3489,9 +3489,11 @@ class Attends:
         extent, words, looked, lit = flat[n_cf:n_cf + 4]
         look_state = flat[n_cf + 4] if meta['has_look_state'] else None
         perceived, inventory = meta['perceived'], meta['inventory_rows']
-        # Checkpoint replay closes over _run. Do not keep the first pass's
-        # output tensors in that closure for the lifetime of the tape.
-        meta = None
+        # ``_run`` holds ``meta`` through the checkpoint frame, and the frame is
+        # held by the saved-tensor hooks of the graph ``perceived`` carries: a
+        # cycle through C++ that gc cannot break. Empty it so the sentence's
+        # graph goes when the sentence does.
+        meta.clear()
         return look_field, extent, words, looked, lit, perceived, inventory, look_state
 
     def _ascend(self, state, request, own, concepts, unread, current, previous,

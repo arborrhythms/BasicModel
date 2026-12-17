@@ -234,11 +234,15 @@ def test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats(monke
             torch.testing.assert_close(program.concept_ids, word_ids[b, valid[b]], rtol=0, atol=0)
             torch.testing.assert_close(objects[b][0], expected, rtol=0, atol=0)
             torch.testing.assert_close(objects[b][1], word_view(source, 'object_ids')[b, valid[b]], rtol=0, atol=0)
-            assert bool((expected > 0).all())
+            # Reading creates no word (b6ee83f84e): a form short of
+            # nomination read for the first time has no object.
+            assert bool((expected > 0).all()) if preadmit else not bool((expected > 0).any())
         from Memory import SYMBOL
-        assert len(plans) == len(inputs) and all(plans)
-        assert all(ref is not None and ref[0] == SYMBOL for plan in plans for ref in plan)
-        assert seat_counts and all(before == after for before, after in seat_counts)
+        if preadmit:
+            assert len(plans) == len(inputs) and all(plans)
+            assert all(ref is not None and ref[0] == SYMBOL for plan in plans for ref in plan)
+            assert seat_counts
+        assert all(before == after for before, after in seat_counts)
         torch.testing.assert_close(model.symbolSpace.ltm_store.relations('definition'), definitions)
     finally:
         model.End()

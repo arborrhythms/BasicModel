@@ -180,12 +180,13 @@ def test_intuit_deposits_only_when_selected_and_derives_higher_orders(monkeypatc
     assert not hasattr(model, '_intuition_teacher')
     from test_thought_infer import idea
     content = idea(registry, refs[0])
-    from Queries import _MenuEntry
-    requests = tuple(_MenuEntry(registry.operation_spec(name), registry.form(name, content), ())
+    from Queries import GrammarRequest
+    # 9c9ec6de75 retired ThoughtMenu/_MenuEntry: the menu is the tuple of GrammarRequests.
+    requests = tuple(GrammarRequest(registry.operation_spec(name), registry.form(name, content), ())
                      for name in ('intuit', 'recall'))
     menu = registry.field_candidates(requests)
-    # The menu holds parallel columns; each request is offered once, in order.
-    assert menu.semantic_ids == ('intuit', 'recall')
+    # Each request is offered once, in order.
+    assert tuple(item.semantic_id for item in menu) == ('intuit', 'recall')
     assert tuple(item.request for item in menu) == tuple(item.request for item in requests)
 
 

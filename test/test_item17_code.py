@@ -447,10 +447,12 @@ def test_49_the_numeric_certificate_keeps_its_bar():
     owner = model._concept_owner()
     basic = owner.basic_percepts
     values = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]]).unsqueeze(-1)
-    field = model.numeric_percepts.read(values)
+    model.numeric_percepts.read(values)
     places = sorted(basic.place_rows)
-    axes = [owner.concept_id_at_row(owner.concept_of_basic_percept(row)) for row in places]
-    features = [field.evidence[field.concept_ids == cid][0].amax(1).tolist() for cid in axes]
+    # b6ee83f84e: reading names no place (numeric_xor.fit skips unnamed
+    # places); each place is told by its own sensory row's reading.
+    perception, sensory = owner._percept_field, sorted(basic.sensory_rows())
+    features = [perception.values[sensory.index(row)].amax(1).tolist() for row in places]
     print(dict(fx=features[0], fy=features[1], mse=error))
     assert features[0] != features[1]
 

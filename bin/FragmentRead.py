@@ -195,8 +195,34 @@ def leaf_positions(model, looks, batch):
     for b in range(batch):
         slots = taken(looks, b)
         rows.append(frozenset(p for p, slot in enumerate(orders[b]) if slot in slots)
-                    if b < len(orders) else frozenset())
+                    if slots and b < len(orders) else frozenset())
     return tuple(rows)
+
+
+class ReadOrders:
+    """Each row's read order (its source columns in arrival order, then
+    ``-1``) held on the device and brought to the host as lists of columns
+    at its first read, so a sentence whose close reads no order makes no
+    host read for it."""
+
+    def __init__(self, columns):
+        self._columns = columns
+        self._orders = None
+
+    def _read(self):
+        if self._orders is None:
+            self._orders = tuple([at for at in row if at >= 0]
+                                 for row in self._columns.tolist())
+        return self._orders
+
+    def __len__(self):
+        return int(self._columns.shape[0])
+
+    def __getitem__(self, row):
+        return self._read()[row]
+
+    def __iter__(self):
+        return iter(self._read())
 
 
 def seat(language, program, at, slots, nodes=None):
