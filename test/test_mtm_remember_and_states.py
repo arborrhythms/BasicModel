@@ -244,18 +244,42 @@ def test_remember_legality_needs_a_root_not_remembered_as_it_stands(tmp_path, mo
         model.End()
 
 
-def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sigma_pi", [False, True], ids=["linear", "sigma_pi"])
+def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly(tmp_path, monkeypatch, sigma_pi):
+    """Attention's first layer reads the reserved bind tail
+    (``encoded.tail``) and its weights have one writer: compose's optimizer
+    for the linear layer, the layer's local inverse trainer for Sigma/Pi. With
+    ``architecture.sigmaPiPredictors`` off the tail has its own zeroed
+    ``tail_proj``, so a bind tail changes nothing until trained; with it on
+    the tail is one slice of the live Sigma/Pi ``encoder``'s input."""
     model = _small_model(
         tmp_path,
         monkeypatch,
         rules_available="look done enqueue remember",
+        architecture_overrides={"sigmaPiPredictors": sigma_pi},
     )
     try:
         att_net = model.attention_network
-        rr = model.inputSpace.look_network
-        groups = model.objective_parameter_groups(model.getOptimizer())
-        att_ids = {id(p) for p in groups["attention"]}
-        assert id(rr.tail_proj.weight) in att_ids
+        assert att_net.use_sigma_pi is sigma_pi
+        # The chooser's weights are the compose writer's, part of
+        # reconstruction (Models.objective_parameter_groups); the "attention"
+        # group is the look network's.
+        groups = {name: {id(p) for p in group}
+                  for name, group in model.objective_parameter_groups(model.getOptimizer()).items()}
+        reader = att_net.encoder if sigma_pi else att_net.tail_proj
+        reader_ids = {id(p) for p in reader.parameters()}
+        assert reader_ids
+        if sigma_pi:
+            # Sigma/Pi layers learn locally (InverseLearning.InverseSession):
+            # each encoder stage has its own trainer's receipt, and no
+            # optimizer group holds its weights.
+            assert all(torch.is_tensor(getattr(stage, '_inverse_receipt', None)) for stage in reader.stages)
+            assert not any(p.requires_grad for p in reader.parameters())
+            assert not reader_ids & set().union(*groups.values())
+        else:
+            assert reader_ids <= groups["compose_lesson"] <= groups["reconstruction"]
+            for other in ("attention", "expectation", "output", "generate_lesson"):
+                assert not reader_ids & groups[other], other
 
         V = int(model._concept_owner().nVectors)
         D = int(model.conceptualSpace.concept_dim)
@@ -265,13 +289,14 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
         cog_b = cog_a.write_bind_seats(torch.tensor([[[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [0.0, 0.0]]]))
         stm = STMChunks.empty(1, model.conceptualSpace.stm.capacity, D, percepts=2)
 
-        # Zero-init parity: tail_proj starts at zero so reserved tail preserves parity.
+        if not sigma_pi:
+            # Zero-init parity: tail_proj starts at zero so reserved tail preserves parity.
+            h_base = att_net.units(att_net.encoding(cog_base, stm))
+            h_zero = att_net.units(att_net.encoding(cog_a, stm))
+            torch.testing.assert_close(h_base, h_zero)
+            with torch.no_grad():
+                att_net.tail_proj.weight.fill_(0.15)
         h_base = att_net.units(att_net.encoding(cog_base, stm))
-        h_zero = att_net.units(att_net.encoding(cog_a, stm))
-        torch.testing.assert_close(h_base, h_zero)
-
-        with torch.no_grad():
-            att_net.tail_proj.weight.fill_(0.15)
         h_a = att_net.units(att_net.encoding(cog_a, stm))
         h_b = att_net.units(att_net.encoding(cog_b, stm))
         assert not torch.allclose(h_a, h_base)
