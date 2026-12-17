@@ -207,7 +207,8 @@ def test_accessible_reads_each_identity_once(monkeypatch):
         return original(reference, **kwargs)
     monkeypatch.setattr(pool, 'value_of', counted)
     records = resolver.accessible(STMChunks.empty(1, 8, len(atoms)), include_pool=True)
-    assert len(records) == 3 and calls == [key]
+    # The held token is passed itself since d2d446ceaf: one read, no lookup.
+    assert len(records) == 3 and calls == [pool.entries[key]]
 
 
 @pytest.mark.parametrize('case', ['exclusive', 'part', 'kind', 'empty', 'tiny'])
