@@ -189,6 +189,8 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                         if full and not len(act_rows) and (learning is None or compact_learning) else None)
         if full:
             act_rows = torch.cat((act_rows, sigma.candidate_indices() + sigma.full_start))
+            if hasattr(sigma, '_graph_matrix'):
+                act_rows = sigma._graph_matrix.op.rows
         if not act_rows.shape[0]:
             continue
         lo = store.order_start(order)
@@ -350,8 +352,19 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 if shared_delay is None:
                     shared_delay = inputs[sigma._bias_column:, :, :1].clone()
                 inputs = (inputs[a:b].clone(), shared_delay)
-            learning.append((owner, order, (act_rows, error, receipt_cols, inputs, changed, logs,
-                                            values.detach(), fields)))
+            # RF rows use the device-local Oja update, never candidate offsets.
+            receipt_rows = act_rows
+            if source_range is not None and hasattr(sigma, '_graph_matrix'):
+                receipt_rows = act_rows[-sigma.n_candidates:]
+                error = error[-sigma.n_candidates:]
+            # Only named Pi edges use the original concept values at
+            # commit. Do not pin an entire inventory per order per pump.
+            saved = values.detach()
+            if compact_learning and not compiling and pi._n < len(saved):
+                src = pi.entry_input[:pi._n].clamp(0, len(saved)-1)
+                saved = (len(saved), saved.index_select(0, src))
+            learning.append((owner, order, (receipt_rows, error, receipt_cols, inputs, changed, logs,
+                                            saved, fields)))
         values = result[0]
         if return_delayed and has_delayed:
             delayed_trace = result[1]

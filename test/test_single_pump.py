@@ -651,3 +651,22 @@ def test_large_scoped_max_preserves_zero_ties_and_gradients():
     grad, = torch.autograd.grad(actual.sum(), values)
     ref, = torch.autograd.grad(expected.sum(), values)
     torch.testing.assert_close(grad, ref)
+
+
+def test_reverse_uses_only_addressed_junctions_and_maps_back_to_physical_rows():
+    from GraphPump import bottom_rows
+    from Articulation import Articulation
+    from SensoryField import Surface
+    bank = torch.tensor([7, 1])
+    words = Articulation(torch.tensor([[3, 4]]), torch.tensor([[[1, 5], [5, -1]]]),
+                         torch.tensor([[.7, .8]]), torch.tensor([[True, True]]), None)
+    surface = Surface.open(torch.tensor([[[0, 1]]]), torch.tensor([[[0, 1]]]), 1, 32)
+    with accelerator_rules(), HostReads() as reads:
+        rows, valid, local = bottom_rows(bank, words, 32)
+        values = torch.ones(len(rows), 1, 2) * valid[:, None, None]
+        image = surface.imagine(values, torch.tensor([True]), rows=rows, valid=valid)
+    reads.assert_boundary()
+    assert rows[valid].tolist() == [7, 1, 5]
+    assert local.percepts.tolist() == [[[1, 3], [3, -1]]]
+    assert image.field.img_count.sum() == 3
+    assert image.field.img_count[0, 0, [1, 5, 7]].eq(1).all()

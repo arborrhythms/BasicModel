@@ -82,9 +82,11 @@ def strongest_concept(evidence, rows, ids, live, capacity):
                 torch.where(ok[:, None], evidence[at, stream, place], 0.))
 
 
-def attend(current, emphasis, selected):
-    """A deliberate highlight augments the ordinary active field."""
-    return (current + torch.where(selected[None, :, None, None], emphasis, 0.)).clamp(0., 1.)
+def attend(current, emphasis, selected, *, owner=None, combine="add"):
+    """A highlight adds evidence. The ordinary reverse supplies its sensory effect."""
+    from IntensionProcess import apply
+    boost = torch.where(selected[None, :, None, None], emphasis.clamp_min(0.), 0.)
+    return apply(owner, current, boost, combine=combine).clamp(0., 1.)
 
 
 def output(canvas, junctions, capacity):
@@ -206,6 +208,27 @@ def descend(owner, tick):
     return tick._replace(down=down, learning=learning)
 
 
+def bottom_rows(bank, articulation, capacity):
+    """Fixed-width union of observed and articulable addresses, with holes.
+
+    Preserve the observation order for credit and give each output a single
+    physical address even if several lexical entries name the same percept.
+    """
+    if articulation is None:
+        return bank, None, None
+    extra = articulation.percepts
+    raw = torch.cat((bank, extra.reshape(-1)))
+    valid = (raw >= 0) & (raw < capacity)
+    addresses = raw.masked_fill(~valid, capacity)
+    positions = torch.arange(len(raw), device=raw.device)
+    first = positions.new_full((capacity + 1,), len(raw)).scatter_reduce(
+        0, addresses, positions, 'amin')
+    slot = first[addresses]
+    unique = valid & (positions == slot)
+    projected = articulation._replace(percepts=slot[len(bank):].view_as(extra).masked_fill((extra < 0) | (extra >= capacity), -1))
+    return addresses.masked_fill(~unique, 0), unique, projected
+
+
 def manifest(tick):
     """PS exposes the sensory expectation and emits from the same junctions."""
     import Salience
@@ -216,11 +239,12 @@ def manifest(tick):
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
     canvas = buffer.painted
-    # Only motor output and free imagination need unobserved rows.
-    whole = brush is not None or 'visualize' in enabled or 'imagine' in enabled
-    rows = range(len(owner.basic_percepts.index)) if whole else s.bank.row_ids
-    bottom = Salience.visualize(owner, down, rows).squeeze(2)
-    expected = bottom.index_select(0, s.bank.row_ids) if whole else bottom
+    rows, valid, articulation = bottom_rows(s.bank.row_ids, articulation, owner.basic_percepts.capacity)
+    known = Salience.past(owner, down[..., 0])
+    bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True, known=known).squeeze(2)
+    if valid is not None:
+        bottom = bottom * valid[:, None, None]
+    expected = bottom[:len(s.bank.row_ids)]
     if learning is not None:
         # Match the upward encounter with its own downward target at the
         # same physical rows. No second inverse or speculative witness.
@@ -242,7 +266,7 @@ def manifest(tick):
         from architecture import WHERE_WIRES
         feedback = source.new_zeros(len(active), WHERE_WIRES + 2)
     if 'imagine' in enabled and buffer.surface is not None:
-        image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'))
+        image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'), rows=rows, valid=valid)
         buffer = buffer._replace(surface=buffer.surface.commit_image(image))
     if 'visualize' in enabled or ('imagine' in enabled and buffer.surface is None):
         take = tree == names.index('visualize')

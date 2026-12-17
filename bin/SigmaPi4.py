@@ -1718,7 +1718,7 @@ class SparseSigma4(SelectedSigma):
         if not len(ids):
             return sums.new_zeros(0, *sums.shape[1:])
         matrix = getattr(self, '_graph_matrix', None)
-        if matrix is not None and not gate and (known is None or matrix.op.free_factors is not None):
+        if matrix is not None and not gate and (known is None or matrix.op.free_inverse is not None):
             return matrix.reverse(sums, index_range(self.nOutput, sums.device), ids, known)
         # 1. Sparse indexed entries via SelectedSigma's two-lane normalized transpose.
         active = torch.arange(self.nOutput, device=sums.device)

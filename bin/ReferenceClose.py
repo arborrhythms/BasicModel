@@ -451,11 +451,15 @@ class ReferenceClose(nn.Module):
         start = 0 if derived is None else derived.percept_event_width
         return self.store.coordinate_exclusions(start, order=order)
 
-    def exclusion_query(self, *, order):
-        """Read observed exclusion once, for grouping or a bind's candidates."""
+    def exclusion_mask(self, *, order=None):
+        """Symmetric order-by-coordinate mask for device bind menus."""
         derived = getattr(self.components.owner.similarity_codebook, 'mereology', None)
         start = 0 if derived is None else derived.percept_event_width
-        pairs = self.store.coordinate_exclusion_mask(start, order=order)
+        return self.store.coordinate_exclusion_mask(start, order=order)
+
+    def exclusion_query(self, *, order):
+        """Read observed exclusion once, for grouping or a bind's candidates."""
+        pairs = self.exclusion_mask(order=order)
         if pairs is None:
             return lambda a, b: False
         if order is None:

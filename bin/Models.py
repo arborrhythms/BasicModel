@@ -2672,7 +2672,7 @@ class BaseModel(Mereology, nn.Module):
         # entire preallocated reserve. Future masked checkpoints overwrite it
         # with their persisted active prefix.
         self._configure_aligned_active_codebooks()
-        self._concept_owner().seat_full_rows()
+        self._concept_owner().seat_full_rows(sparse=self.sparse_graph)
         self.normalize_candidates = bool(TheXMLConfig.get('architecture.normalizeCandidates', default=False))
         if self.normalize_candidates:
             import CandidateBudget
@@ -18114,6 +18114,7 @@ class BasicModel(BaseModel):
         from SensoryField import permeability
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=False)
         self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=False)
+        self.candidate_shrink = float(TheXMLConfig.get("architecture.candidateShrink", default=.01))
         self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
         if not 0 <= self.expectation_beta <= 1:
@@ -22844,8 +22845,7 @@ class BasicModel(BaseModel):
                              close_references=bool(getattr(self, '_component_reading', False)),
                              lexical_capacity=lexical_capacity, literal_ids=literals,
                              interpret_forced=bool(getattr(getattr(self._concept_owner(), 'interpret', None), 'mandatory', False)),
-                             exclusions=(None if components is None else ids.new_tensor(
-                                 components.reference_close.exclusion_pairs()).reshape(-1, 3)))
+                             exclusions=(None if components is None else components.reference_close.exclusion_mask()))
 
     def set_diagnostics(self, enabled: bool):
         """Toggle optional non-causal diagnostic recording on BasicModel."""

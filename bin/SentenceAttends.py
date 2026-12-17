@@ -3363,7 +3363,8 @@ class Attends:
 
     @staticmethod
     def _checkpointed_narrow(narrow_field, model, bank, request, own, concepts, known, unread, current,
-                             *, field_caps, previous=None, proprio=None, intension=None, projected=None):
+                             *, field_caps, previous=None, proprio=None, intension=None, projected=None,
+                             window=None):
         """Run narrow_field under activation checkpointing to bound per-round tape memory."""
         from torch.utils.checkpoint import checkpoint as _torch_checkpoint
         from Understanding import ConceptualField as _ConceptualField
@@ -3383,8 +3384,12 @@ class Attends:
             if has_prop:
                 idx += 1
             inten = args[idx] if has_int else None
+            page = bank
+            if window is not None:
+                from StreamBrick import slice_stream_bank
+                page, own_arg, *_ = slice_stream_bank(*window, own_arg)
             lf, ex, wd, lk, lt, perc, inv, lst = narrow_field(
-                model, bank, req, own_arg, conc, kn, unr, cur,
+                model, page, req, own_arg, conc, kn, unr, cur,
                 field_caps=field_caps, return_state=True, projected=projected,
                 **({} if prev is None else dict(previous=prev)),
                 **({} if prop is None else dict(proprio=prop)),
@@ -3433,10 +3438,26 @@ class Attends:
         regions = None if s.compiling else s.regions
         stream_win = getattr(s, 'stream_window', None)
         use_window = stream_win is not None and sent_idx is not None
+        use_ckpt = (
+            os.environ.get('BASICMODEL_CHECKPOINT_NARROW', '1') != '0'
+            and torch.is_grad_enabled()
+            and not torch.compiler.is_compiling()
+            and not getattr(self, '_capturing_compose', False)
+        )
+        window = None
         if use_window:
             from StreamBrick import slice_stream_bank, unpad_stream_narrow
-            bank_arg, own_arg, w_idx, w_valid, o_idx, o_valid = slice_stream_bank(
-                stream_win, bank, sent_idx, own)
+            if use_ckpt and not regions and model.single_pump:
+                # Hold the shared bank and this turn's addresses. A captured
+                # copy of every gathered table would live until backward.
+                window = stream_win, bank, sent_idx
+                bank_arg, own_arg = bank, own
+                lane = torch.arange(len(sent_idx), device=sent_idx.device)
+                at = sent_idx.clamp(0, stream_win.word_idx.size(1)-1)
+                w_idx, w_valid, o_idx, o_valid = (t[lane, at] for t in stream_win[:4])
+            else:
+                bank_arg, own_arg, w_idx, w_valid, o_idx, o_valid = slice_stream_bank(
+                    stream_win, bank, sent_idx, own)
             concepts_arg = concepts.gather(1, w_idx).masked_fill(~w_valid, -1)
             known_arg = state.known.gather(1, w_idx) & w_valid
             unread_arg = unread.gather(1, w_idx) & w_valid
@@ -3452,18 +3473,12 @@ class Attends:
                 if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, 1)
         narrow_field = s.narrow_fn
-        use_ckpt = (
-            os.environ.get('BASICMODEL_CHECKPOINT_NARROW', '1') != '0'
-            and torch.is_grad_enabled()
-            and not torch.compiler.is_compiling()
-            and not getattr(self, '_capturing_compose', False)
-        )
         if use_ckpt:
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = (
                 self._checkpointed_narrow(
                     narrow_field, model, bank_arg, request, own_arg, concepts_arg, known_arg, unread_arg, current,
                     field_caps=self._native_field_caps, previous=previous,
-                    proprio=own_rows, intension=intension, projected=projected))
+                    proprio=own_rows, intension=intension, projected=projected, window=window))
         else:
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
                 model, bank_arg, request, own_arg, concepts_arg, known_arg, unread_arg, current,

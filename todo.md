@@ -107,13 +107,14 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
-- **Item 1.0 paired sparse matrices.** [ArborStudio results](doc/Testing.md#paired-sparse-graph-on-arborstudio)
-  show 1.38 sentences/s at 63.9% density. Measure after learned pruning
-  and test held-out learning with the SVD inverse before enabling by
-  default. Investigate sparse kernel cost and SVD refresh outside the
-  brick. Execution shares one matrix per paired Sigma or field Pi.
-  Editable candidate banks and specialized named-symbol and filtered
-  percept paths remain. Check sparse capture under Inductor.
+- **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
+  reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
+  Measure held-out learning, promotion frequency and conditioning over
+  long runs before changing defaults. Each order reserves up to eight
+  destinations. Design growth once these fill. The paired inverse still
+  keeps a dense inverse over connected seats. Test larger promoted
+  populations and Inductor capture. Named symbol and filtered percept
+  reads keep their specialized paths.
 - **Item 1.0 idle work.** [Device dispatch](doc/Testing.md#device-only-choice-dispatch)
   keeps choices on the accelerator. Reduce work on inactive lanes without
   restoring Python branching. The 10 sentences/s B=8 goal remains open.

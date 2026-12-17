@@ -869,7 +869,9 @@ class InverseConceptualOrderTrainer:
             self._propose(bank, 'raw_values', r, (bank.raw_values[r] + step).clamp_min(0))
 
     def _products(self, cols, logs, values, pools, lr):
-        active = self._active(logs) & (cols >= 0) & (cols < len(values))
+        packed = isinstance(values, tuple)
+        size, values = values if packed else (len(values), values)
+        active = self._active(logs) & (cols >= 0) & (cols < size)
         cols, logs = cols[active], logs[active]
         if not len(cols):
             return
@@ -921,8 +923,8 @@ class InverseConceptualOrderTrainer:
         row, inp = pi.entry_row[:count], pi.entry_input[:count]
         lookup = cols.new_full((pi.nOutput,), -1)
         lookup[cols[stated]] = torch.arange(len(cols), device=cols.device)[stated]
-        edge = ((lookup[row] >= 0) & (inp >= 0) & (inp < len(values))).nonzero().flatten()
-        x = values[inp[edge]].gather(-1, pi.lane_sources[edge, None, None, :].expand(-1, *values.shape[1:]))
+        edge = ((lookup[row] >= 0) & (inp >= 0) & (inp < size)).nonzero().flatten()
+        x = values[edge if packed else inp[edge]].gather(-1, pi.lane_sources[edge, None, None, :].expand(-1, *values.shape[1:]))
         delta = (membership_log(x) * (x > 0) * logs[lookup[row[edge]]]).flatten(1).mean(1)
         floor = (pi.entry_kind[edge] == pi.DIAGONAL).to(pi.value)
         self._propose(pi, 'value', edge, torch.maximum(floor, pi.value[edge] + lr * delta))
@@ -1378,6 +1380,7 @@ class InverseSession:
         from SigmaPi4 import SigmaPi4Layer, SigmaPi4Stack
         self.dense = []
         self.sparse = []
+        self.candidate_shrink = getattr(model, "candidate_shrink", .01)
         self.recording = False
         self.receipts = []
         self.cut_upstream = bool(cut_upstream)
@@ -1437,6 +1440,17 @@ class InverseSession:
         for trainer in self.sparse:
             trainer.apply_brick((order, receipt) for owner, order, receipt in self.receipts
                                 if owner is trainer.cs)
+            first = trainer.cs.order_zero
+            if hasattr(first, '_graph_matrix'):
+                from SparseGraph import adopt
+                for sigma in (first, *trainer.store.orders):
+                    if not hasattr(sigma, 'rf_live'):
+                        continue
+                    banks = [sigma._graph_matrix]
+                    pi = trainer.store.field_pi[sigma.candidate_order]
+                    if hasattr(pi, 'rf_live'):
+                        banks.append(pi._graph_matrix)
+                    adopt(banks, self.candidate_shrink)
         self.clear()
 
 

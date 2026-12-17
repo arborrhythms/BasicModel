@@ -15311,7 +15311,7 @@ class ConceptualSpace(Space):
     #: factor at the floor.
     INTUIT_ROW_START = 2
 
-    def seat_full_rows(self):
+    def seat_full_rows(self, *, sparse=False):
         """Give dense receptive fields ordinary concept rows and principal symbols.
 
         No vocabulary or observation is involved. Addresses are fixed before
@@ -15340,6 +15340,15 @@ class ConceptualSpace(Space):
             if pi.n_candidates:
                 pi.seat_candidates(order, first)
                 pi.full_start = first - lo
+            if sparse:
+                from SparseGraph import reserve
+                start = first + count
+                room = min(8, count, hi - start)
+                for i, cid in enumerate(self._new_concepts(room, context='promoted receptive fields')):
+                    self._declare_concept_row(order, cid, seat=start+i)
+                reserve(sigma, start-lo, room)
+                if pi.n_candidates:
+                    reserve(pi, start-lo, room)
 
     def install_order_zero(self):
         """Order zero after its Pi: the Sigma (``order_zero``) over the basic
@@ -16316,14 +16325,14 @@ class ConceptualSpace(Space):
                 if layer is not None and order < len(blocks):
                     caps[order] += layer.reader_count
                     if hasattr(layer, 'full_start'):
-                        caps[order] += layer.n_candidates
+                        caps[order] += layer.n_candidates + getattr(layer, "rf_capacity", 0)
             caps[0] = max(caps[0], int(self.outputShape[0]))
             return tuple(min(blocks[i], n) if i < len(blocks) else 0 for i, n in enumerate(caps))
         inputs = set(percepts)
         rows = {row for row, source in sigma.entry_pairs() if source in inputs} if sigma is not None else set()
         for layer in (sigma, *store.orders):
             if hasattr(layer, 'full_start'):
-                rows.update(range(layer.candidate_start, layer.candidate_start + layer.n_candidates))
+                rows.update(range(layer.candidate_start, layer.candidate_start + layer.n_candidates + getattr(layer, "rf_capacity", 0)))
         parents = {}
         behind = self._behind_of(store)
         for target, column in store._index:
@@ -16412,6 +16421,9 @@ class ConceptualSpace(Space):
         for sigma in (self.order_zero, *store.orders):
             if hasattr(sigma, 'full_start'):
                 reached[sigma.candidate_start:sigma.candidate_start + sigma.n_candidates] = True
+                if hasattr(sigma, 'rf_live'):
+                    start = sigma.candidate_start + sigma.n_candidates
+                    reached[start:start+sigma.rf_capacity] = sigma.rf_live[:, None]
         reached = reached & live[:, None]
         # Orders above the configured reading depth have no field seat.
         reached[sum(blocks):] = False

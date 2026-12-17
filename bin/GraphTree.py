@@ -26,7 +26,7 @@ class Attachment(NamedTuple):
 
 def highlight(owner, current, tree, node):
     """Light the operator and its children without reinterpreting their codes."""
-    from IntensionProcess import apply
+    from GraphPump import attend
     children = C.gather(tree[C.CHILDREN], node.clamp_min(0))
     slots = torch.cat((node[:, None], children), 1)
     rows = C.gather(tree[C.ROWS], slots.clamp_min(0))
@@ -37,8 +37,8 @@ def highlight(owner, current, tree, node):
     seed = torch.zeros_like(current).scatter_reduce(
         1, torch.where(valid, rows, 0)[..., None].expand_as(values),
         torch.where(valid[..., None], values, 0.), 'amax')
-    changed = apply(owner, current.transpose(0, 1).unsqueeze(2),
-                    seed.transpose(0, 1).unsqueeze(2), combine='max')
+    changed = attend(current.transpose(0, 1).unsqueeze(2), seed.transpose(0, 1).unsqueeze(2),
+                     node >= 0, owner=owner, combine='max')
     return changed.squeeze(2).transpose(0, 1), seed
 
 

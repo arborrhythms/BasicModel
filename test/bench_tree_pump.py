@@ -23,6 +23,8 @@ def main():
     parser.add_argument('--sentences-per-brick', type=int, default=1)
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--sparse-graph', action='store_true')
+    parser.add_argument('--no-branch-on-choice', action='store_true',
+                        help='Compatibility spelling. Dispatch always stays on device.')
     parser.add_argument('--profile', action='store_true')
     parser.add_argument('--profile-rounds', action='store_true',
                         help='Synchronize at each round region and report exclusive times')
@@ -105,8 +107,8 @@ def main():
                     def matrix(op, *a, **kw):
                         prepare(op, *a, **kw)
                         calls['matrices'] += 1
-                        calls['coefficients'] += op.weight._nnz()
-                        calls['capacity'] += op.weight.numel()
+                        calls['narrow_rows'] += op.narrow
+                        calls['wide_rows'] += len(op.weight) - op.narrow
                     patch.setattr(Operator, '__init__', matrix)
                 import GradientProjection
                 import SentenceTraining
@@ -177,6 +179,8 @@ def main():
                 counters.clear()
                 calls.clear()
                 _sync(device)
+                from torch._dynamo.utils import counters as graph_counts
+                before_graphs = graph_counts['stats']['unique_graphs']
                 start = time.perf_counter()
                 result = orig(owner, *a, **kw)
                 _sync(device)
@@ -188,6 +192,7 @@ def main():
                 if args.profile:
                     counters['runBatch'] = wall - sum(counters.values())
                 report = dict(brick=len(results), device=str(device), B=args.batch_size, S=args.sentences_per_brick,
+                    graphs=graph_counts['stats']['unique_graphs'] - before_graphs,
                     seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,

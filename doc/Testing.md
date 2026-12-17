@@ -7091,3 +7091,93 @@ operands and compares input gradients to a dense reference.
 The final CPU matrix and single-pump run passed all 30 tests. The six
 existing sentence fullgraph cases passed with slow coverage enabled.
 Those cases do not certify Inductor capture of the opt-in COO operator.
+
+### Device factors and receptive fields
+
+2026-12-17, from `cc841a6e22`. The previous COO and CPU factorization
+measurements above are historical. The optional `sparseGraph` path now
+uses [device-resident factors](../bin/SparseGraph.py) for paired conceptual
+Sigma and field Pi. The default XML stays unchanged.
+
+* Each order has one signed map. A positive coefficient preserves a pole
+  and a negative coefficient exchanges the poles. The pseudoinverse gets
+  its own sign split. The net projection is the identity on the retained
+  input row space, up to floating-point error. No inverse recovers
+  components in the null space. Disputed inputs survive on connected rows.
+* The thin rank is the smaller bank dimension. Fixed cyclic Jacobi
+  rotations initialize the basis and reconcile constrained weights after
+  support changes. After successful training, Sanger updates use paired
+  summaries of the observed inputs and outputs. Two Newton–Schulz steps
+  retract each frame. Singular values at or below the larger of
+  2⁻²⁰ and 2⁻¹² times the largest get zero reciprocal. A separate
+  conditional map excludes the held delay after its contribution is removed.
+* Established rows gather up to 16 children. Wide candidates use dense
+  multiplication. A candidate needs nonzero activity and the same support
+  of at most 16 children for two learning breaks. Sigma and its field Pi
+  move together when both qualify. Each order predeclares up to eight
+  destination seats. A full reserve leaves candidates in place. The
+  short benchmarks do not establish how often learned promotion occurs.
+* PS reverse projects the bank and articulable addresses once. Indexed
+  imagination writes only those physical cells. With S=4 the initial
+  steady run hit the 9.83 GiB allocator guard. Saving just the named
+  product inputs and rebuilding each sentence slice inside checkpoint
+  replay avoids retaining 220 copies of the sliced bank.
+
+Direct ArborStudio MPS bf16 eager, accelerator rules, allocator ratios
+0.35 high and 0.30 low. Each run used one warmup and one measured
+`math_chain` brick with space cuts and seed 1. Use
+`test/bench_tree_pump.py --seed 1 --batch-size 8 --profile --sparse-graph`
+or change to `--batch-size 16 --sentences-per-brick 4`. Omit
+`--sparse-graph` for the single-pump control. Times in seconds include
+learning. Counts include cutoffs. Allocated and driver MiB are end
+samples. Graph counts in eager mode do not certify Inductor capture.
+
+| S × B | Single pump | Completed | Words | Wall s | Sent/s | Words/s | Attends s | Gradients s | Reconstruction | Alloc / driver MiB | Steady graphs |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 × 8 | Control | 8 | 39 | 3.992 | 2.004 | 9.768 | 2.702 | 0.341 | 0.6190747618675232 | 949 / 3500 | 0 |
+| 1 × 8 | Receptive fields | 8 | 39 | 4.622 | 1.731 | 8.439 | 2.611 | 0.336 | 0.5690165162086487 | 961 / 3596 | 0 |
+| 4 × 16 | Control | 38 | 192 | 22.917 | 1.658 | 8.378 | 17.305 | 2.821 | 0.6233350038528442 | 1467 / 8860 | 0 |
+| 4 × 16 | Receptive fields | 38 | 192 | 16.225 | 2.342 | 11.833 | 9.962 | 2.696 | 0.541382908821106 | 1478 / 8924 | 0 |
+
+At B=8 the new bank beat the earlier COO run (1.38 sent/s) but
+trailed the control. Learning at the break took 0.823 s and preparing
+the matrices took 0.226 s. At S=4 B=16 these took 2.030 s and 0.213 s.
+The signed operator and seat layout change reconstruction. These are
+single-brick observations without a held-out learning comparison.
+
+An isolated 16 × 128 MPS check with fallback disabled covered conditional
+inversion and the online update. The ATen observer counted zero reads.
+Frobenius errors for the two Gram matrices against identity were
+4.30e-7 and 5.33e-7. Maximum absolute error in W M W against W was 1.43e-6.
+
+Separate native runs used `test/probe_brick_host_boundary.py --aten-census`
+with `--model data/BasicModel_dev4096.xml --data math_chain --batch-size 8
+--warmup-bricks 1 --measure-bricks 1 --seed 1` for default XML. For the
+tree runs use `--tree-pump --no-branch-on-choice --seed 1` with the batch,
+sentence and bank switches above. The compatibility switch keeps device
+dispatch. The first S=4 census found 3 / 1 / 0. Reference binding now
+contracts the symmetric exclusion mask directly and avoids reading the
+maximum of just-uploaded orders. Reconstruction and completions matched
+the profiles exactly after this correction.
+
+| Path | S × B | Before / packet / after | Steady graphs | Reconstruction |
+|---|---|---|---:|---:|
+| Default XML | 1 × 8 | 0 / 1 / 0 | 0 | 0.7472136616706848 |
+| Tree control | 1 × 8 | 0 / 1 / 0 | 0 | 0.6190747618675232 |
+| Tree receptive fields | 1 × 8 | 0 / 1 / 0 | 0 | 0.5690165162086487 |
+| Tree receptive fields | 4 × 16 | 0 / 1 / 0 | 0 | 0.541382908821106 |
+
+The final S=4 native census took 16.472 s (2.307 sent/s, 38 completions,
+192 words, 1478 / 8916 MiB). Eager accelerator execution still evaluates
+the scheduled budget, 52 rounds at S=1 and 220 at S=4 in these profiles.
+Finishing earlier masks state updates. It does not skip those kernels.
+A captured loop can terminate when the last lane finishes if the
+higher-order loop is safe for capture.
+
+CPU with slow fraction 1 passed all 49 sparse graph, log chart ascent,
+sparse brick and single pump checks. The related sentence brick, host
+boundary, host reads and Viterbi suites passed 97 tests. In the additional
+STM, identity threading and reference close suites 78 passed and the
+existing phase registry withheld four reidentification certificates
+because `mtm_reidentification` has no lesson artifact. Documentation links
+were checked with the parent WikiOracle docs mounted beside a clean mirror.

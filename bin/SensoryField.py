@@ -147,10 +147,25 @@ class Surface(NamedTuple):
         return Surface(SensoryField(mean, count, image, seen),
                        self.pages, torch.where(last > 0, focus, self.focus))
 
-    def imagine(self, values, lanes):
+    def imagine(self, values, lanes, *, rows=None, valid=None):
         """Paint dense physical rows [percept, batch, pole] only at the held address."""
         field = self.field
         batch, _, width = field.img_count.shape
+        if rows is not None:
+            if valid is None:
+                valid = (rows >= 0) & (rows < width)
+            # Only touched physical cells receive a count and a new mean.
+            addresses = self.focus[:, None] * width + rows.clamp(0, width - 1)[None]
+            offsets = torch.arange(batch, device=rows.device)[:, None] * field.img_count.size(1) * width
+            slots = (offsets + addresses).flatten()
+            mean, count = field.img_mean.view(-1, 2), field.img_count.flatten()
+            use = (lanes[:, None] & valid[None]).flatten()
+            next_mean, _ = _write(mean[slots], count[slots], values.transpose(0, 1).reshape(-1, 2), use)
+            delta = next_mean - mean[slots]
+            mean = mean.index_add(0, slots, delta.to(mean))
+            count = count.index_add(0, slots, use.to(count))
+            return self._replace(field=field._replace(img_mean=mean.view_as(field.img_mean),
+                                                       img_count=count.view_as(field.img_count)))
         n = values.shape[0]
         if n > width:
             raise ValueError("imagined rows exceed basicPerceptCapacity")

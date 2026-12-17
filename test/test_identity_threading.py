@@ -274,6 +274,9 @@ def test_compose_menu_uses_the_resolvers_observed_exclusions():
     state,_=chunks.deposit(state,atoms[:1],torch.tensor([True]),identity=101,row=1,named=True)
     for own in (atoms[1],atoms[0],atoms[0]+atoms[1],atoms[1]*0):
         *_,available=chunks.bind_menu(state,own.reshape(1,1,-1),orders=torch.tensor([[1]]),exclusions=exclusions)
+        *_,masked=chunks.bind_menu(state,own.reshape(1,1,-1),orders=torch.tensor([[1]]),
+                                   exclusions=resolver.exclusion_mask())
+        assert torch.equal(masked, available)
         assert available[0,0,0]
         # §50 also excludes empty meaning. The other three inputs are either
         # contained, containing, or a witnessed incompatible coordinate.
