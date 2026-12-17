@@ -1597,6 +1597,25 @@ class SparseSigma4(SelectedSigma):
         """Non-negative two-channel ``(w⁺, w⁻)`` full candidate weights on legal inputs."""
         from Layers import weight_read
         ids = as_index(inputs, self.candidate_weight.device)
+        neg_param = getattr(self, 'candidate_against', None)
+        gate = None
+        reuse = False
+        if hasattr(self, 'full_start'):
+            # The norm belongs to the whole legal row, never the current
+            # selection. Both poles share support without signed cancellation.
+            held = (self.candidate_weight,) if neg_param is None else (self.candidate_weight, neg_param)
+            gate = self._kept_gate('_lane_mass', *held, key=(tuple(self.source_range), self._bias_column)
+                                   if hasattr(self, 'source_range') else ())
+            # The versioned gate already identifies both parameters,
+            # their layout and the source range. Cache only a frozen
+            # whole-inventory read, never an autograd or inference tensor.
+            reuse = (not torch.compiler.is_compiling() and not torch.is_inference_mode_enabled()
+                     and not any(p.requires_grad for p in held)
+                     and ids.numel() == self.nInput and ids is index_range(self.nInput, ids.device))
+            if reuse:
+                previous = self.__dict__.get('_inventory_routes')
+                if previous is not None and previous[0] is gate:
+                    return previous[1]
         clamped = ids.clamp(0, self.nInput - 1)
         valid = (ids >= 0) & (ids < self.nInput)
         if hasattr(self, 'source_range'):
@@ -1605,18 +1624,14 @@ class SparseSigma4(SelectedSigma):
             lo, hi = self.source_range
             valid = valid & (((ids >= lo) & (ids < hi)) | (ids >= self._bias_column))
         w_pos = weight_read(self.candidate_weight, 0.).clamp_min(0.)
-        neg_param = getattr(self, 'candidate_against', None)
         w_neg = torch.zeros_like(w_pos) if neg_param is None else weight_read(neg_param, 0.).clamp_min(0.)
-        if hasattr(self, 'full_start'):
-            # The norm belongs to the whole legal row, never the current
-            # selection. Both poles share support without signed cancellation.
-            held = (self.candidate_weight,) if neg_param is None else (self.candidate_weight, neg_param)
-            gate = self._kept_gate('_lane_mass', *held, key=(tuple(self.source_range), self._bias_column)
-                                   if hasattr(self, 'source_range') else ())
+        if gate is not None:
             w_pos, w_neg = w_pos * gate, w_neg * gate
-        w_pos = w_pos.index_select(1, clamped) * valid
-        w_neg = w_neg.index_select(1, clamped) * valid
-        return w_pos, w_neg
+        if reuse:
+            routes = w_pos * valid, w_neg * valid
+            self.__dict__['_inventory_routes'] = (gate, routes)
+            return routes
+        return w_pos.index_select(1, clamped) * valid, w_neg.index_select(1, clamped) * valid
 
     def _full_weights(self, inputs):
         w_pos, w_neg = self._full_weights_lanes(inputs)
@@ -1641,9 +1656,13 @@ class SparseSigma4(SelectedSigma):
 
     def _sums(self, values, inputs, rows, stream_rows, *, piles=False,
               reduce_lanes=False, signed_input=False, filtered_presence=False, full_routes=None):
-        sparse = super()._sums(values, inputs, rows, stream_rows, piles=piles,
-                              reduce_lanes=reduce_lanes, signed_input=signed_input,
-                              filtered_presence=filtered_presence)
+        # A full bank with no indexed routes has zero contribution
+        # outside its candidate seats. Avoid constructing an empty LDU.
+        sparse = None
+        if not hasattr(self, 'full_start') or self.floating or self.live_places.numel():
+            sparse = super()._sums(values, inputs, rows, stream_rows, piles=piles,
+                                  reduce_lanes=reduce_lanes, signed_input=signed_input,
+                                  filtered_presence=filtered_presence)
         if not hasattr(self, 'full_start'):
             return sparse
         # Both layouts contribute pre-chart sums to SelectedSigma.read_lanes.
@@ -1669,7 +1688,11 @@ class SparseSigma4(SelectedSigma):
             dense = dense.index_select(0, take.reshape(-1))
         valid = (local >= 0) & (local < self.n_candidates)
         valid = valid.reshape(*valid.shape, *([1] * (dense.ndim - valid.ndim)))
-        return torch.where(valid, dense, torch.zeros_like(dense) if sparse is None else sparse)
+        # Autocast can narrow the linear projection. An empty indexed
+        # sum still participates in dtype promotion before the chart.
+        if sparse is None:
+            sparse = values.new_zeros((1,)) if len(inputs) and len(rows) else torch.zeros_like(dense)
+        return torch.where(valid, dense, sparse)
 
     def back_rows(self, a, inputs, known=None, *, checkpointed=False, support=None):
         sparse = super().back_rows(a, inputs, known, checkpointed=checkpointed)

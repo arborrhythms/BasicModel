@@ -723,8 +723,11 @@ class InverseConceptualOrderTrainer:
     def apply_brick(self, receipts):
         self._pending = {}
         try:
+            sigma_batches = {}
             for order, receipt in receipts:
-                self.apply_receipt(order, receipt)
+                self.apply_receipt(order, receipt, batches=sigma_batches)
+            for (sigma, rate, *_), group in sigma_batches.items():
+                self._candidate_batch(sigma, rate, group)
             for bank in self._pending.values():
                 bank.apply_local_updates()
         finally:
@@ -792,6 +795,44 @@ class InverseConceptualOrderTrainer:
                     b.mul_(cap / norm.clamp_min(cap))
             self._propose(sigma, 'candidate_weight', seats, blocks[0])
             self._propose(sigma, 'candidate_against', seats, blocks[1])
+
+    def _candidate_batch(self, sigma, lr, group):
+        """Contract matched candidate-only descents together after the break.
+
+        Receipts have already passed the per-round validity and RMS checks.
+        Keep separate row counts and norm caps before averaging proposals.
+        """
+        pos, neg = sigma.candidate_weight, sigma.candidate_against
+        rows, delta, ids, inputs = group[0]
+        width = len(ids) * delta[0].numel()
+        # Bound temporary operands on long bricks and wide openings.
+        tile = max(1, min(32, (1 << 22) // max(width, pos.numel())))
+        for offset in range(0, len(group), tile):
+            chunk = group[offset:offset + tile]
+            rows, errors, ids, pairs = zip(*chunk)
+            seats = torch.stack(rows) - sigma.full_start
+            d = torch.stack(errors).float().flatten(2)
+            columns = torch.stack(ids)
+            current, delay = map(torch.stack, zip(*pairs))
+            x = torch.cat((current, delay.expand(-1, -1, -1, current.size(3), -1)), 1).float()
+            used = x.flatten(2).ne(0).any(-1)
+            counts = used.sum(1)
+            active = d.ne(0).any(-1) & (counts > 0)[:, None]
+            rate = lr / d.size(2) / counts.clamp_min(1)
+            blocks = []
+            for w, v in ((pos, x), (neg, x.flip(-1))):
+                step = d.bmm(v.flatten(2).transpose(1, 2)) * rate[:, None, None]
+                block = w[seats]
+                block.scatter_add_(2, columns[:, None].expand_as(step), step.to(w))
+                blocks.append(block.clamp_min_(0))
+            cap = self.cfg.svd_s_max
+            if cap is not None:
+                norm = sum(b.square().sum(-1, keepdim=True) for b in blocks).sqrt()
+                for b in blocks:
+                    b.mul_(cap / norm.clamp_min(cap))
+            take = seats[active]
+            self._propose(sigma, 'candidate_weight', take, blocks[0][active])
+            self._propose(sigma, 'candidate_against', take, blocks[1][active])
 
     def _percepts(self, ids, obs, decoded, held, down):
         # The decoder reads signed presences. Match by physical address,
@@ -887,7 +928,7 @@ class InverseConceptualOrderTrainer:
         self._propose(pi, 'value', edge, torch.maximum(floor, pi.value[edge] + lr * delta))
 
     @torch.no_grad()
-    def apply_receipt(self, order, receipt):
+    def apply_receipt(self, order, receipt, *, batches=None):
         """Consume one matched descent, after the optimizer succeeds."""
         if order == 0:
             self._percepts(*receipt)
@@ -898,10 +939,17 @@ class InverseConceptualOrderTrainer:
         k = self.store._order_of_sigma.index(order)
         lr = self.cfg.lr * self.cfg.layer_lr_ratio ** (len(self.store.orders) - 1 - k)
         error = self._precision_scale(f"sigma{order}", residual).clamp(-1, 1)
-        if isinstance(inputs, tuple):
-            current, delay = inputs
-            inputs = torch.cat((current, delay.expand(-1, -1, current.size(2), -1)))
-        self._sigma_rows(self.store.orders[k], rows, error, ids, inputs, lr)
+        sigma = self.store.orders[k]
+        # Salience packs just the legal source block, bias and delay for
+        # a full bank without indexed routes. All its rows are candidates.
+        if isinstance(inputs, tuple) and batches is not None and len(rows):
+            key = (sigma, lr, rows.shape, error.shape, ids.shape, inputs[0].shape, inputs[1].shape)
+            batches.setdefault(key, []).append((rows, error, ids, inputs))
+        else:
+            if isinstance(inputs, tuple):
+                current, delay = inputs
+                inputs = torch.cat((current, delay.expand(-1, -1, current.size(2), -1)))
+            self._sigma_rows(sigma, rows, error, ids, inputs, lr)
         self._products(cols, logs, values, pools, lr)
 
     @torch.no_grad()

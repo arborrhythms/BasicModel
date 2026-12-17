@@ -174,3 +174,48 @@ def test_occupied_match_uses_handles_or_same_order_coordinates():
     for a, b in zip(actual, expected, strict=True):
         assert torch.equal(a, b)
     assert actual[1].tolist() == [[False, True, True, False], [False] * 4, [False, False, True, False]]
+
+
+def test_frozen_sigma_reuses_full_routes_until_either_lane_changes():
+    from SigmaPi4 import SparseSigma4
+    from RoundTensors import index_range
+    layer = SparseSigma4(16, 8, 2, n_candidates=3)
+    layer.full_start, layer.source_range, layer._bias_column = 5, (3, 7), 12
+    layer.requires_grad_(False)
+    ids = index_range(16, layer.candidate_weight.device)
+    for lane in (layer.candidate_weight, layer.candidate_against):
+        full = layer._full_weights_lanes(ids)
+        repeated = layer._full_weights_lanes(ids)
+        assert all(a is b for a, b in zip(full, repeated))
+        lane[:, 5].add_(1)
+        new = layer._full_weights_lanes(ids)
+        assert not all(torch.equal(a, b) for a, b in zip(full, new))
+        torch.testing.assert_close(new, layer._full_weights_lanes(ids.clone()), rtol=0, atol=0)
+    layer.requires_grad_(True)
+    sum(v.sum() for v in layer._full_weights_lanes(ids)).backward()
+    assert layer.candidate_weight.grad.any() and layer.candidate_against.grad.any()
+
+
+def test_empty_indexed_sigma_preserves_autocast_promotion():
+    from SigmaPi4 import SparseSigma4
+    layer = SparseSigma4(16, 8, 2, n_candidates=3)
+    layer.full_start, layer.source_range, layer._bias_column = 5, (3, 7), 12
+    x = torch.rand(16, 2, 3, 2)
+    ids = torch.arange(16)
+    rows = torch.arange(8)
+    assert not layer.live_places.numel()
+    with torch.autocast('cpu', dtype=torch.bfloat16):
+        for options in (dict(piles=True), dict(reduce_lanes=True)):
+            actual = layer._sums(x, ids, rows, False, **options)
+            indexed = super(SparseSigma4, layer)._sums(x, ids, rows, False, **options)
+            def project(v, w):
+                return torch.nn.functional.linear(v.movedim(0, -1), w).movedim(-1, 0)
+            if options.get('piles'):
+                pos, neg = layer._full_weights_lanes(ids)
+                full = project(x, pos) + project(x.flip(-1), neg)
+            else:
+                full = project(x[..., 0] - x[..., 1], layer._full_weights(ids))
+            expected = torch.cat((indexed[:5], full))
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+            assert actual.dtype == x.dtype
+            assert not actual[:5].any()

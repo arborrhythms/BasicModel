@@ -80,3 +80,95 @@ def test_ascent_reuses_source_products_with_equal_values_and_gradients(monkeypat
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     dy = torch.randn_like(actual)
     torch.testing.assert_close(torch.autograd.grad(actual, a, dy), torch.autograd.grad(expected, a, dy))
+
+
+def test_candidate_ascent_uses_packed_temporal_support(monkeypatch):
+    """An identity symbol can pool its readings before scattering to inventory."""
+    from test_item11_joint_candidates import student
+    import ConceptEvidence
+    model = student()
+    try:
+        owner = model._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        layers = (owner.order_zero, *store.orders)
+        caps = tuple(s.n_candidates for s in layers)
+        seats = torch.cat([s.candidate_seats for s in layers])
+        addresses = seats[:, None].expand(-1, 2).clone()
+        addresses[0, 1] = -1
+        x = torch.rand(len(seats), 2, 3, 2, requires_grad=True)
+        support = ConceptEvidence.coincidence(torch.tensor([
+            [[0, 1], [0, 1], [1, 2]], [[0, 1], [1, 2], [-1, -1]]]))
+        delayed = torch.rand(store.nOutput, 2, 2, requires_grad=True)
+        widths = []
+        pool = ConceptEvidence.simultaneous
+        def measure(v, mask):
+            widths.append(v.shape[0])
+            return pool(v, mask)
+        monkeypatch.setattr(ConceptEvidence, 'simultaneous', measure)
+        prior = []
+        for k in range(1, len(layers)):
+            start = sum(caps[:k])
+            def read(prefix):
+                return owner._concept_rung_presence(
+                    x, start, start + caps[k], inventory_rows=addresses, previous=delayed,
+                    target_order=k, support=support, ascent=prefix)
+            expected = read(None)
+            widths.clear()
+            actual = read(prior)
+            torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+            assert store.field_pi[0].nOutput not in widths
+            if k > 1:
+                assert not widths
+            dy = torch.randn_like(actual)
+            variables = (x, delayed)
+            torch.testing.assert_close(torch.autograd.grad(actual, variables, dy, retain_graph=True),
+                                       torch.autograd.grad(expected, variables, dy))
+    finally:
+        model.End()
+
+
+def test_batched_learning_matches_successive_receipts(monkeypatch):
+    from test_item11_joint_candidates import student
+    from InverseLearning import InverseConceptualOrderTrainer
+    model = student()
+    try:
+        owner = model._concept_owner()
+        trainer = InverseConceptualOrderTrainer(owner)
+        store = trainer.store
+        batches, reference, weights = [], [], []
+        for order, sigma in zip(store._order_of_sigma, store.orders):
+            lo, hi = sigma.source_range
+            rows = sigma.candidate_indices() + sigma.full_start
+            ids = torch.cat((torch.arange(lo, hi), torch.arange(sigma._bias_column, sigma.nInput)))
+            layer = store.field_pi[order - 1]
+            cols = layer.candidate_seats
+            weights.extend((sigma.candidate_weight, sigma.candidate_against, layer.candidate_weight))
+            for step in range(4):
+                delta = torch.randn(len(rows), 2, 1, 2)
+                delta[:step] = 0.
+                current = torch.rand(hi-lo, 2, 1, 2)
+                current[::2] = 0.
+                delay = torch.rand(len(ids) - len(current), 2, 1, 2)
+                log = torch.randn(len(cols), 2, 1, 2)
+                log[step:] = 0.
+                pools = (None,) * (order-1) + (torch.rand(2, 1, 2, layer.nInput),)
+                data = (rows, delta, ids, (current, delay), cols, log, torch.zeros(store.nOutput, 2, 1, 2), pools)
+                batches.append((order, data))
+                reference.append((order, (*data[:3], torch.cat(data[3]), *data[4:])))
+        before = [p.detach().clone() for p in weights]
+        trainer.apply_brick(reference)
+        expected = [p.detach().clone() for p in weights]
+        assert all(not torch.equal(a, b) for a, b in zip(before, expected))
+        stats = trainer._rms_state.copy()
+        trainer._rms_state.clear()
+        with torch.no_grad():
+            for p, old in zip(weights, before):
+                p.copy_(old)
+        def forbidden(*a, **kw):
+            raise AssertionError('candidate-only records used the serial Sigma writer')
+        monkeypatch.setattr(trainer, '_sigma_rows', forbidden)
+        trainer.apply_brick(batches)
+        torch.testing.assert_close(weights, expected)
+        torch.testing.assert_close(trainer._rms_state, stats)
+    finally:
+        model.End()

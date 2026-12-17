@@ -6888,3 +6888,83 @@ also appeared during development. In 32 further unseeded draws, 10 had
 zero upstream gradient despite nonzero incoming error. All 10 produced
 identical saturated inverse outputs for both terms of the local difference.
 The assertion and upstream credit rule are unchanged.
+
+### Packed ascent and batched inverse learning
+
+2026-12-17, compared with `c6f4434fb`. The [single-pump setup](#direct-tree-read-on-arborstudio)
+is unchanged. These are direct ArborStudio MPS bf16 eager measurements
+with the two XML overrides, space cuts and accelerator rules. The timing
+run uses one warmup and one steady brick. The driver and allocation
+columns sample the end of the brick in MiB. They cannot establish the peak.
+
+* The ascent pools simultaneous readings before scattering principal
+  symbols into the inventory. Named conjunctions keep the full path.
+  Only the newly reached order supplies coordinates for its Pi product.
+  Earlier products remain available to readers that span orders.
+* An empty indexed Sigma skips its sparse traversal. The result still
+  promotes to the indexed input dtype before the activation function.
+  Omitting that promotion moved the default B=8 steady reconstruction
+  to 0.746598482131958 under autocast. The CPU regression compares both
+  read modes against an explicit indexed and dense combination.
+* Frozen Sigma routes can reuse the full legal layout until either pole
+  changes. After the break, matching candidate-only inverse updates share
+  a batched matrix multiply per pole. RMS tracking remains sequential,
+  and each proposal keeps its own activity count and norm limit.
+
+For a separate check with the device schedule, run
+`test/probe_brick_host_boundary.py --tree-pump --no-branch-on-choice --seed 1 --batch-size 8`.
+Omitting `--no-branch-on-choice` also measures the eager dispatch reads
+and makes the strict probe fail.
+The benchmark reads the reported loss after the packet and wall timer.
+
+With the unmodified XML the three `probe_brick_host_boundary.py` cases on
+ArborStudio exited 0. Every steady reconstruction exactly matched the
+[previous measurement](#conceptual-pi-and-viterbi-on-arborstudio).
+
+| S | B | Pre / packet / post | Steady graphs (eager) | Input reconstruction |
+|---|---|---|---|---|
+| 1 | 8 | 0 / 1 / 0 | 0 | 0.7472136616706848 |
+| 2 | 4 | 0 / 1 / 0 | 0 | 0.5962924957275391 |
+| 2 | 8 | 0 / 1 / 0 | 0 | 0.6684001684188843 |
+
+The profiled eager dispatch runs used `branchOnChoice=true`. Times
+for Attention, gradient computation and candidate learning
+(`InverseConceptualOrderTrainer.apply_brick`) are exclusive seconds.
+The 38 completions at S=4 include cutoffs, as in the baseline.
+
+| S | B | Completed | Words | Seconds before → after | Sent/s before → after | Words/s | Attention | Gradients | Candidate learning | Alloc | Driver |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 8 | 8 | 39 | 4.581 → 3.534 | 1.746 → 2.264 | 11.035 | 2.345 | 0.305 | 0.436 | 950 | 3612 |
+| 4 | 16 | 38 | 192 | 18.369 → 13.809 | 2.069 → 2.752 | 13.904 | 8.960 | 2.396 | 1.098 | 1467 | 9518 |
+
+At B=8 the 52 rounds took 45 ms each on average. Time outside
+Attention was 1.189 s. Even without any round cost this exceeds the
+0.8 s brick budget at 10 sentences/s. Reduce both the per-round work
+and the number of separate post-break inverse updates. The larger
+brick saved time without reducing the final driver sample.
+
+On the second B=8 training brick both Viterbi heads changed by finite
+amounts. Maximum absolute updates were 7.02e-5 for operators and
+9.94e-5 for values. Two of the four candidate Pi banks changed.
+No held-out learning or Inductor speed claim follows from these runs.
+
+CPU verification passed 212 targeted tests and all six sentence fullgraph
+cases with `RUN_SLOW=1 RUN_SLOW_FRACTION=1`. The strengthened autocast
+comparison passed in a separate nine-test sparse-brick rerun.
+
+The space-cut B=8 host census is separate from the timing above.
+With eager branching, both the parent and this revision failed the
+strict check at 105 / 1 / 0 on MPS. CPU gave the same counts. There
+were 52 loop predicates, 52 operator dispatches and one turn summary.
+The MPS steady reconstruction was identical on the two revisions
+(0.6190747618675232). With `--no-branch-on-choice`, the CPU probe
+exited 0 at 0 / 1 / 0.
+
+On ArborStudio the same no-branch probe passed at 0 / 1 / 0 on both
+revisions, with steady reconstruction 0.6190747618675232 on both.
+With the census removed, `test/bench_tree_pump.py --seed 1 --batch-size 8 --profile --no-branch-on-choice`
+took 3.627 s for 8 sentences and 39 words (2.206 sentences/s and
+10.753 words/s). Attention took 2.480 s, gradients 0.312 s and
+inverse order updates 0.402 s. Final allocation and driver readings
+were 948 and 3612 MiB. This is the B=8 result to use for the device
+speed goal. All 131 documentation checks passed in the parent-doc layout.

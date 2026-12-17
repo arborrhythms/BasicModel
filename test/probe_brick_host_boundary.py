@@ -1,6 +1,7 @@
 """Fail on a host read during a measured training brick.
 
-Forward benchmark arguments to bench_sentence_speed.py. Use --cpu-shortcuts
+Forward arguments to bench_sentence_speed.py, or pass --tree-pump to run
+bench_tree_pump.py with its own arguments. Use --cpu-shortcuts
 only for the separate CPU schedule diagnostic. For MPS Inductor,
 --aten-census observes runtime operators without changing Dynamo guards.
 It requires the Xcode command line tools and a release build of PyTorch.
@@ -62,6 +63,10 @@ def runtime_reads(census, observer):
 
 
 def main():
+    tree = '--tree-pump' in sys.argv
+    if tree:
+        sys.argv.remove('--tree-pump')
+        import bench_tree_pump
     aten = '--aten-census' in sys.argv
     if aten:
         sys.argv.remove('--aten-census')
@@ -111,11 +116,13 @@ def main():
     with TemporaryDirectory() as output, patch.object(BreakPacket, 'brick', measured):
         observer = metal_observer(output) if aten else None
         args = list(sys.argv)
-        for key, value in (('--output', output), ('--mode', 'steady')):
+        defaults = () if tree else (('--output', output), ('--mode', 'steady'))
+        for key, value in defaults:
             if not any(arg == key or arg.startswith(key + '=') for arg in args):
                 args.extend((key, value))
         with patch.object(sys, 'argv', args):
-            bench_sentence_speed.main()
+            benchmark = bench_tree_pump if tree else bench_sentence_speed
+            benchmark.main()
     if not counts:
         raise AssertionError('No training brick measured after warmup')
     for census in counts:
