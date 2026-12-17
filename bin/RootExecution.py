@@ -157,17 +157,17 @@ class RootExecutor:
                if getattr(rule, 'order_contract', None) is not None}
         return cls(kernels(language), rule_ids=ids, batch_trainable=batch_trainable)
 
-    def automatic(self, language, field, tree, present, *, branch=False):
+    def automatic(self, language, field, tree, present):
         """Settle the forest without keeping tick history or reading its depth."""
         selected = (C.vine(tree) >= 0) & present[:, None]
-        return self._run(field, tree, selected, automatic=(language, present), branch=branch)
+        return self._run(field, tree, selected, automatic=(language, present))
 
     def __call__(self, field, tree, selected=None, *, ticks=1, concurrent=True, dependencies=None, settle=False):
         return self._run(field, tree, selected, ticks=ticks, concurrent=concurrent,
                          dependencies=dependencies, settle=settle)
 
     def _run(self, field, tree, selected, *, ticks=1, concurrent=True, dependencies=None,
-             settle=False, automatic=None, branch=False):
+             settle=False, automatic=None):
         if ticks < 1:
             raise ValueError("execution needs at least one tick")
         roots = C.vine(tree)
@@ -227,7 +227,7 @@ class RootExecutor:
             return bad, opened, ((bad != old) | (opened != waiting)).any()
 
         changed = (invalid | pending).any()
-        if automatic is not None and not (branch and not torch.compiler.is_compiling()):
+        if automatic is not None:
             # N edges suffice even with sharing. Cycles cannot become ready.
             ready_nodes = torch.zeros_like(invalid)
             for _ in range(n):
@@ -238,16 +238,6 @@ class RootExecutor:
             invalid, pending, _ = torch.while_loop(
                 lambda old, waiting, changed: changed.clone(), propagate,
                 (invalid, pending, changed))
-        elif automatic is not None:
-            ready_nodes = torch.zeros_like(invalid)
-            while True:
-                invalid, pending, changed = propagate(invalid, pending, changed)
-                next_ready = ((~has_left | ready_nodes.gather(1, a))
-                              & (~has_right | ready_nodes.gather(1, b)))
-                keep_going = bool((changed | (next_ready != ready_nodes).any()).item())
-                ready_nodes = next_ready
-                if not keep_going:
-                    break
         else:
             while bool(changed):
                 invalid, pending, changed = propagate(invalid, pending, changed)
@@ -270,7 +260,7 @@ class RootExecutor:
             matched_nodes = torch.stack(matched).any(0) if matched else torch.zeros_like(under)
             eligible = ~multi | (under & ready_nodes & matched_nodes)
             result = list(tree)
-            result[C.BUFFER], _ = evaluate(language, tree, eligible=eligible, branch=branch)
+            result[C.BUFFER], _ = evaluate(language, tree, eligible=eligible)
             evidence = C.gather(tree[C.TRUTH], index)
             positive = tree[C.ACTIVATIONS].gather(1, index)
             fallback = torch.stack((positive, torch.zeros_like(positive)), -1)

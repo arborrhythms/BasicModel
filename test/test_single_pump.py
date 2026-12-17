@@ -463,47 +463,37 @@ def test_direct_read_credit_targets_enqueue_without_request_or_idle():
     assert heads.grad[0, 0, 2, -1] < 0
 
 
-def test_branch_on_choice_matches_dense_single_pump_and_skips_idle_work(tmp_path, monkeypatch):
+def test_legacy_branch_setting_cannot_download_choices(tmp_path, monkeypatch):
     from Assessment import begin_echo_lesson
-    import SentenceAttends
+    from SentenceAttends import Attends
     from test_item18_expect import lesson
     from test_item17_places import nominate
 
-    rules_calls = []
-    orig_step = SentenceAttends.Attends._step_round
-    step_calls = []
+    original = Attends._run_compose_loop_body
+    calls = []
 
-    def spy_step(self, *args, **kwargs):
-        step_calls.append(len(step_calls))
-        return orig_step(self, *args, **kwargs)
+    def checked(self):
+        with HostReads() as census:
+            result = original(self)
+        census.assert_boundary()
+        calls.append(census.count())
+        return result
 
-    monkeypatch.setattr(SentenceAttends.Attends, '_step_round', spy_step)
     model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done',
                    dict(singlePump=True, branchOnChoice=True))
     try:
-        assert model.branch_on_choice is True
         begin_echo_lesson(model, include_act=True)
         model.eval()
         nominate(model, ('alpha',))
-        # Capture baseline output with branch_on_choice=False under accelerator_rules
-        model.branch_on_choice = False
-        with accelerator_rules():
-            with torch.no_grad():
-                dense_out = model.understand(model.inputSpace.prepInput(['alpha']))
-        dense_steps = len(step_calls)
-        step_calls.clear()
-
-        # Run again with branch_on_choice=True on the same fixed-schedule device rules
-        model.branch_on_choice = True
-        with accelerator_rules():
-            with torch.no_grad():
-                branch_out = model.understand(model.inputSpace.prepInput(['alpha']))
-        branch_steps = len(step_calls)
-        assert branch_steps <= dense_steps
-        for key, a in dense_out.__dict__.items():
-            b = branch_out.__dict__.get(key)
-            if torch.is_tensor(a) and torch.is_tensor(b):
-                torch.testing.assert_close(a, b)
+        monkeypatch.setattr(Attends, '_run_compose_loop_body', checked)
+        with accelerator_rules(), torch.no_grad():
+            first = model.understand(model.inputSpace.prepInput(['alpha']))
+            assert calls == [0]
+            second = model.understand(model.inputSpace.prepInput(['alpha']))
+            assert calls == [0, 0]
+        for key, a in first.__dict__.items():
+            if torch.is_tensor(a):
+                torch.testing.assert_close(a, vars(second)[key])
     finally:
         model.End()
 
@@ -539,7 +529,7 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
     from Assessment import begin_echo_lesson
 
     model = lesson(tmp_path, monkeypatch, 'look enqueue sign act done',
-                   dict(singlePump=True, branchOnChoice=True))
+                   dict(singlePump=True))
     try:
         begin_echo_lesson(model)
         model.eval()
@@ -552,8 +542,11 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
 
         def forced(scores, legal, idle, pending, available, opened, push_open,
                    looks, pushes, trees, reverses, act, temperature, *options):
-            action = (pushes, looks + rule, 1)[events.count('choose')]
-            events.append('choose')
+            # Closed lanes continue through the masked schedule.
+            i = events.count('choose')
+            action = (pushes, looks + rule, 1)[min(i, 2)]
+            if i < 3:
+                events.append('choose')
             forced_scores = torch.full_like(scores, -8.)
             forced_scores[:, action] = 8.
             return choose(forced_scores, legal, torch.zeros_like(idle), pending, available, opened,
@@ -566,6 +559,9 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
 
         def installed(*args):
             grammar, inputs, node, seed, missed = result = attach(*args)
+            if (args[2] < 0).all():
+                assert (node < 0).all() and not missed.any()
+                return result
             assert not missed.any() and (node >= 0).all()
             tree = grammar[2][0]
             assert C.gather(tree[C.CHILDREN], node)[0, 0] >= 0
@@ -576,6 +572,10 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
         def evaluated(model, grammar, node, place, ascent, seed):
             result = finish(model, grammar, node, place, ascent, seed)
             tree = result[2][0]
+            if (node < 0).all():
+                assert all(torch.equal(a, b) for a, b in zip(tree, grammar[2][0], strict=True)
+                           if torch.is_tensor(a))
+                return result
             assert C.gather(tree[C.ACTIVATIONS], node).gt(0).all()
             assert torch.equal(tree[C.CHILDREN], grammar[2][0][C.CHILDREN])
             events.append('evaluate')

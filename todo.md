@@ -24,7 +24,7 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
 ### Assigned to Codex (Priority Queue: Item 1.0 Speed + Item 0.5 Curriculum)
 
 1. **Item 1.0 Speed & Compiler Optimization (target: ≥ 10 sent/s on MPS `B=8` `bf16`):**
-   - **December 17 single-pump follow-up.** [Packed ascent and batched inverse learning](doc/Testing.md#packed-ascent-and-batched-inverse-learning) raised eager dispatch from 1.75 to 2.26 sentences/s at B=8. The 52 rounds took 2.345 s and the rest of the brick took 1.189 s. Both need to shrink. See [Open issues](#open-issues) for schedule coverage.
+   - **December 17 single-pump follow-up.** [Packed ascent and batched inverse learning](doc/Testing.md#packed-ascent-and-batched-inverse-learning) raised eager dispatch from 1.75 to 2.26 sentences/s at B=8. The 52 rounds took 2.345 s and the rest of the brick took 1.189 s. Both need to shrink. The [current device schedule](doc/Testing.md#device-only-choice-dispatch) supersedes eager host dispatch.
    - **Static-shape / zero-recompile Inductor regions:** Eliminate data-dependent `shape` / guard recompiles across warmup → steady bricks (including dynamic-allocation/layout guards and `LookForecast` `CheckpointError` at `B>4` plus `cprofile` late-objective gradient leak).
      - **CPU host reads, 2026-12-14.** Cached role flags survive sentence close. Tree typing and reachability use bounded tensor propagation, and paired inversion selects its solution on device. Grammar variants use masks. CPU eager still schedules nonempty work queues by shape. See [measurements and remaining reads](doc/Testing.md#item-10-host-reads-and-native-word-identities).
      - **Brick memory, December 14.** [CPU measurements](doc/Testing.md#item-10-brick-memory-and-item-11-reading-checks) show no saved tensors surviving the first two training bricks. Rematerializing Pi products lowered B=8 peak RSS through brick 1 from 8559 to 6842 MiB in separate draws. Verify MPS Inductor again. Query evidence now batches winners. Total B=8 reads and throughput still vary with the work performed.
@@ -107,11 +107,9 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
-- **Item 1.0 device dispatch.** The eager `branchOnChoice` benchmark
-  synchronizes to check whether to continue, pick operator families and
-  decode the final turn count. Track the [two schedules](doc/Testing.md#packed-ascent-and-batched-inverse-learning)
-  separately. Keep the no-branch probe green while moving idle work
-  suppression to the device. The 10 sentences/s B=8 goal remains open.
+- **Item 1.0 idle work.** [Device dispatch](doc/Testing.md#device-only-choice-dispatch)
+  keeps choices on the accelerator. Reduce work on inactive lanes without
+  restoring Python branching. The 10 sentences/s B=8 goal remains open.
 - **Intermittent zero upstream credit with the local cut disabled.**
   `test/test_inverse_sigma_pi.py::test_projection_collects_local_credit_without_optimizer_ownership`
   can produce an all-zero upstream weight gradient. The [tree baseline](doc/Testing.md#direct-tree-read-on-arborstudio)
@@ -217,7 +215,7 @@ Standing rules:
     - [ ] **Retire `SymbolField.anticipate` / `SymbolField.read` (and `SymbolField.arrive`):** Do not predict symbols outside general graph propagation; let the single-pump concept graph handle symbol expectation.
     - [ ] **Replace `apply_rule` (`stage_cs_lang` / `compose_word` + `field.remember`) with graph-native tree execution:** Call `interpret` / `apply()` on STM tree nodes to highlight the corresponding objects/concepts in cognition, and let the single bottom-to-top graph pass (`process()` / `_pump_up`) execute them directly.
     - [ ] **Simplify / retire `propagate` in `RootExecutor.automatic`:** Allow non-WFF / nonsensical parses (*"Green ideas sleep furiously"*, *"step scale sigh run sleep"*) to evaluate to bad values rather than running a multi-pass `propagate` gate; keep only minimal bounds safety if needed once tree execution moves into the graph.
-    - [ ] **Benchmark `S=4, B=16` (`singlePump=true, branchOnChoice=true`) on ArborStudio** (hit 10.66 GiB MPS cap on 24 GiB M2 MacBook) together with Codex's in-flight `enqueue()` speedup.
+    - [x] **Benchmark S=4 B=16 on ArborStudio.** [Historical eager dispatch run](doc/Testing.md#packed-ascent-and-batched-inverse-learning) reached 2.752 sentences/s. The Python choice branch has since been retired.
   - [ ] Audit per-order work, mixed-stream completion and learning against a single-stream reference. Separate failed command attempts from padded work. Diagnose repeated failures without discarding their credit and verify held-out skills before replacing the default forecast and motor paths.
   - [ ] **Stage 4 — Expectation audit.** [Documentation reconciliation](doc/Testing.md#registered-rounds-and-documentation-review-2026-12-15) covers the seven required documents. Keep [all six mechanisms](doc/ExpectationRetention.md#which-expectation-is-being-tested) until separate parity checks cover gradients, omission, delayed relations and Sleep replay. Planning, dreaming and Shankar’s Golden Rule experiment remain proposed research.
   - **Eliminate Inductor recompiles (`graphs → 0` after warmup) & optimize hot paths:** Replace dynamic-shape guards causing 93% compile overhead in `B=4`. The geometry audit rules out retiring structural coordinates. Measure captured tile cost and the remaining quadratic relation masks before widening the code bank.

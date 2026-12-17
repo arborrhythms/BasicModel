@@ -92,7 +92,7 @@ def kernels(language):
     return list(_cached_kernels_state(language)[1])
 
 
-def evaluate(language, tree, *, leaves=None, eligible=None, branch=False):
+def evaluate(language, tree, *, leaves=None, eligible=None):
     """``[B, C, D]``: every node's value computed from the leaves up, and
     ``[B, C]`` where a node was computed (a rule's node whose operator has a
     kernel). ``leaves`` ``[B, C, D]`` gives the leaves' values in place of
@@ -115,7 +115,7 @@ def evaluate(language, tree, *, leaves=None, eligible=None, branch=False):
     known = held & ~computable
     out = value
     computed = torch.zeros_like(held)
-    if not (free(value) or (branch and not torch.compiler.is_compiling())):
+    if not free(value):
         # A mask keeps even an idle lane's adapter activations live for
         # backward. Save the bank once per block and replay only pure kernels.
         siblings = eligible is not None and held.shape[1] <= 8

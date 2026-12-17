@@ -6891,6 +6891,9 @@ The assertion and upstream credit rule are unchanged.
 
 ### Packed ascent and batched inverse learning
 
+The two schedules and CLI options below describe commit `68fec6c4f`.
+For current commands see [Device-only choice dispatch](#device-only-choice-dispatch).
+
 2026-12-17, compared with `c6f4434fb`. The [single-pump setup](#direct-tree-read-on-arborstudio)
 is unchanged. These are direct ArborStudio MPS bf16 eager measurements
 with the two XML overrides, space cuts and accelerator rules. The timing
@@ -6968,3 +6971,32 @@ took 3.627 s for 8 sentences and 39 words (2.206 sentences/s and
 inverse order updates 0.402 s. Final allocation and driver readings
 were 948 and 3612 MiB. This is the B=8 result to use for the device
 speed goal. All 131 documentation checks passed in the parent-doc layout.
+
+### Device-only choice dispatch
+
+The single-pump benchmark now uses device masks for the round decisions.
+Older XML with `branchOnChoice=true` remains valid. The setting no longer
+enables Python dispatch. The benchmark accepts neither branching switch.
+Use the following command on ArborStudio with the MPS bf16 eager settings
+and memory guard from [the tree run](#direct-tree-read-on-arborstudio).
+
+```sh
+PYTHONPATH=bin .venv/bin/python test/probe_brick_host_boundary.py --tree-pump --seed 1 --batch-size 8 --sentences-per-brick 1
+```
+
+The census counts host reads in the measured brick. Python still enqueues
+tensor operations in eager mode. Inactive streams can still incur compute
+because the device masks suppress writes. A passing census establishes
+neither zero dispatch cost nor physical elimination of idle rounds.
+
+Direct ArborStudio MPS bf16 eager, `math_chain` with space cuts, one warmup
+and one measured brick. All three single-pump probes exited 0.
+
+| S | B | Before / packet / after | Completed | Input reconstruction |
+|---|---|---|---|---|
+| 1 | 8 | 0 / 1 / 0 | 8 | 0.6190747618675232 |
+| 2 | 4 | 0 / 1 / 0 | 5 | 0.6341307759284973 |
+| 2 | 8 | 0 / 1 / 0 | 9 | 0.6702032089233398 |
+
+The S=1 B=8 reconstruction matches both earlier schedules exactly.
+The former eager branching benchmark recorded 105 / 1 / 0 on that case.

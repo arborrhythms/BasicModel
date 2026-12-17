@@ -18107,7 +18107,6 @@ class BasicModel(BaseModel):
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=False)
-        self.branch_on_choice = bool(TheXMLConfig.get("architecture.branchOnChoice", default=False))
         self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
         if not 0 <= self.expectation_beta <= 1:
@@ -23069,8 +23068,7 @@ class BasicModel(BaseModel):
                     # The path begins with restored history. Give its first
                     # word the same grad contract as subsequent word carries,
                     # without connecting it to a previous optimizer version.
-                    restored = (before if self.single_pump and self.branch_on_choice else
-                                tuple(_carries_with_grad(bank) for bank in before))
+                    restored = tuple(_carries_with_grad(bank) for bank in before)
                     self._restore_sentence_state(restored)
                     self.languageSpace._reference_bank = reference_bank
                     field = None

@@ -112,6 +112,7 @@
       </xs:element>
       <xs:element name="projectOnDemand" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="singlePump" type="xs:boolean" minOccurs="0" default="false"/>
+      <!-- Legacy input only. Device execution always masks choices on the accelerator. -->
       <xs:element name="branchOnChoice" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="synchronousRounds" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="expectationBeta" minOccurs="0" default="0.1">

@@ -746,20 +746,6 @@ def _projection_demand(scheduled, names):
     return bool(read), bool(paint), set(operators)
 
 
-def _execution_demand(scheduled, names, pending):
-    """Single-packet dispatch mask for eager ``projectOnDemand`` compose loops."""
-    look, rule, push, tree, reverse, stroke = (scheduled[i] for i in (3, 4, 5, 6, 8, 10))
-    if stroke is None:
-        stroke = tree == names.index('act') if 'act' in names else torch.zeros_like(look)
-    flags = torch.stack((
-        pending.any(), look.any(), push.any(), (rule >= 0).any(),
-        (tree >= 0).any(), (reverse >= 0).any(), stroke.any(),
-    )).to(tree.dtype)
-    p_flag, r_flag, push_flag, rule_flag, tree_flag, rev_flag, paint_flag, *ops = torch.cat((flags, tree)).tolist()
-    return (bool(p_flag), bool(r_flag), bool(push_flag), bool(rule_flag),
-            bool(tree_flag), bool(rev_flag), bool(paint_flag), set(ops))
-
-
 class LoopOperators(NamedTuple):
     """A path's compose loop as its cost reads it (:meth:`Attends.operators`)."""
     rounds: torch.Tensor
@@ -1533,7 +1519,6 @@ class Attends:
         open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         budget = walk.history.actions.shape[1]
         capturing = torch.compiler.is_compiling()
-        branch_sync = bool(getattr(self.model, 'branch_on_choice', False)) and not capturing
         fixed_schedule = (capturing or not free(self.present)
                           or getattr(self.model, '_fixed_round_schedule', False))
         enabled_tree = self.model.languageSpace.enabled_tree_operators()
@@ -1750,13 +1735,8 @@ class Attends:
                                 lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
-        # branchOnChoice already resolved this bit at issue. Dense schedules
-        # carry the same fixed shapes and mask inactive attachments on device.
-        tree_due = not branch_sync
-
         def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
                        has_tree=True, has_reverse=True, has_stroke=True, fields=None):
-            nonlocal tree_due
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 stream_active_live(s.full_live, s.word_slots, stream_plan, stream_carry[0])
@@ -1775,9 +1755,8 @@ class Attends:
                 place = torch.where(active & (carry.node >= 0), slots[0], -1)
                 inputs, ascent = self._pump_up(state, incoming, inputs, carry, cur_live,
                     None if stream_carry is None else stream_carry[0], active,
-                    (carry.seed, place) if tree_due else ())
-                if tree_due:
-                    grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
+                    (carry.seed, place))
+                grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
                 field = ascent[0]
                 eligible = cur_live & ~state.accepted & active[:, None]
                 if self.supplied is not None:
@@ -1808,7 +1787,7 @@ class Attends:
             previous_stm = grammar[2][0]
             if sync:
                 committed_inputs, committed_buffer = inputs, buffer
-            active_trees = None if fixed_schedule or branch_sync or not has_tree else set(tree[tree >= 0].tolist())
+            active_trees = None if fixed_schedule or not has_tree else set(tree[tree >= 0].tolist())
             field_ops = active_trees if fields is None else fields
             addressed = acting_now is not None and buffer.surface is not None
             if lagged:
@@ -1825,23 +1804,6 @@ class Attends:
                     (cur_live & ~state.accepted).any(-1))
                 encoded = s.attention_network.encoding(cog)
                 view = (encoded, stack, record)
-            if branch_sync:
-                _stroke_op = (acting_now if acting_now is not None
-                              else (tree == self.model.languageSpace.TREE_OPERATORS.index('act')
-                                    if s.has_act and 'act' in enabled_tree else torch.zeros_like(rows)))
-                has_look, has_push, has_rule, has_tree, has_reverse, has_stroke = torch.stack((
-                    rows.any(), pushing.any(), (rule >= 0).any(),
-                    (tree >= 0).any(), (reverse >= 0).any(),
-                    _stroke_op.any() if s.has_act else rows.new_zeros(()),
-                )).tolist()
-                has_stroke = bool(s.has_act and has_stroke)
-                if has_tree and fields is None:
-                    active_trees = set(tree[tree >= 0].tolist())
-                    field_ops = active_trees
-                else:
-                    active_trees = None if fixed_schedule or branch_sync or not has_tree else set(tree[tree >= 0].tolist())
-                    field_ops = active_trees if fields is None else fields
-
             def apply_rule(grammar, word_at):
                 took = rule >= 0
                 closing = took & ~(cur_live & ~state.accepted).any(-1)
@@ -1871,26 +1833,21 @@ class Attends:
 
 
             if pump:
-                word, pushed = torch.full_like(rule, -1), {}
-                if has_push:
-                    grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
-                    word = torch.where(pushing, peak.place, -1)
-                    state.record(word.clamp_min(0), pushing)
-                    inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
-                    inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
-                    if buffer.surface is not None:
-                        surface = buffer.surface.observe(s.bank.row_ids, ascent[5].values.detach(),
-                                                         eligible, word, expected=carry.expected.detach())
-                        buffer = buffer._replace(surface=surface)
-                if has_rule:
-                    column = (rounds.turn - 1).expand_as(rule)
-                    closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
-                    grammar, inputs, node, seed, missed = GraphTree.attach(
-                        self.model, state.chooser, rule, column, grammar, inputs)
-                else:
-                    node, seed = torch.full_like(rule, -1), opening.seed
-                if branch_sync:
-                    tree_due = has_rule
+                # The push and rule masks select the writes on each stream.
+                pushed = {}
+                grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
+                word = torch.where(pushing, peak.place, -1)
+                state.record(word.clamp_min(0), pushing)
+                inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
+                inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
+                if buffer.surface is not None:
+                    surface = buffer.surface.observe(s.bank.row_ids, ascent[5].values.detach(),
+                                                     eligible, word, expected=carry.expected.detach())
+                    buffer = buffer._replace(surface=surface)
+                column = (rounds.turn - 1).expand_as(rule)
+                closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
+                grammar, inputs, node, seed, missed = GraphTree.attach(
+                    self.model, state.chooser, rule, column, grammar, inputs)
             elif acting_now is not None:
                 # Each reader has a private cursor. Reserve the departing
                 # address without waiting for the grammar's arrival result.
@@ -2309,32 +2266,6 @@ class Attends:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             if capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
-            elif branch_sync and not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
-                tree_names = self.model.languageSpace.TREE_OPERATORS
-                for tick in range(budget):
-                    step = unpack(result)
-                    pending = _pending_mask(step)
-                    (has_pending, has_look, has_push, has_rule,
-                     has_tree, has_reverse, has_stroke, fields) = _execution_demand(step[0], tree_names, pending)
-                    if not has_pending:
-                        if not pump and self.supplied is None and walk.known.shape[1]:
-                            dummy = torch.ones_like(walk.known, dtype=torch.float32)
-                            for _ in range(tick, budget):
-                                torch.multinomial(dummy, 1)
-                        break
-                    result = pack(_body_step(
-                        step, has_look=has_look, has_push=has_push, has_rule=has_rule,
-                        has_tree=has_tree, has_reverse=has_reverse,
-                        has_stroke=bool(s.has_act and has_stroke), fields=fields))
-            elif branch_sync:
-                for tick in range(budget):
-                    if not bool(_pending_mask(unpack(result)).any()):
-                        if not pump and self.supplied is None and walk.known.shape[1]:
-                            dummy = torch.ones_like(walk.known, dtype=torch.float32)
-                            for _ in range(tick, budget):
-                                torch.multinomial(dummy, 1)
-                        break
-                    result = pack(_body_step(unpack(result)))
             else:
                 # The static fallback also serves eager accelerators. Hold
                 # all carries still after the last row finishes.
@@ -2429,7 +2360,7 @@ class Attends:
         # distinguish the executed turns; the recurrence itself stops at done.
         capturing = torch.compiler.is_compiling()
         pushed_all = self._look_inputs.history.decisions['pushed']
-        if capturing or (not free(pushed_all) and not branch_sync):
+        if capturing or not free(pushed_all):
             walk.taken = budget
             self._round_count = budget + 1
             self._decision_count = self._field_count = walk.taken
@@ -2463,7 +2394,7 @@ class Attends:
             from RootExecution import RootExecutor
             language = self.model.languageSpace
             field, tree = RootExecutor.from_language(language).automatic(
-                language, self._look_inputs.state, stm, self.present, branch=branch_sync)
+                language, self._look_inputs.state, stm, self.present)
             self._look_inputs = self._look_inputs.with_cognitive(field)
             grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         close_state(grammar)

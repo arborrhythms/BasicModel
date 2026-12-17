@@ -25,8 +25,6 @@ def main():
     parser.add_argument('--profile', action='store_true')
     parser.add_argument('--profile-rounds', action='store_true',
                         help='Synchronize at each round region and report exclusive times')
-    parser.add_argument('--branch-on-choice', action=argparse.BooleanOptionalAction, default=True,
-                        help='Use eager host dispatch. Disable for a device-only boundary check.')
     parser.add_argument('--viterbi', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--inverse', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
@@ -34,10 +32,7 @@ def main():
     args = parser.parse_args()
     args.profile |= args.profile_rounds
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
-    config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>'
-                                     '<branchOnChoice>true</branchOnChoice>')
-    if not args.branch_on_choice:
-        config = config.replace('<branchOnChoice>true', '<branchOnChoice>false')
+    config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
     if not args.viterbi:
         config = config.replace('<architecture>', '<architecture><viterbiCredit>false</viterbiCredit>')
     if not args.predictors:
@@ -51,7 +46,7 @@ def main():
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
-            assert model.single_pump and model.branch_on_choice == args.branch_on_choice
+            assert model.single_pump
             assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
             from AttentionNetwork import AttentionNetwork
@@ -181,7 +176,6 @@ def main():
                 if args.profile:
                     counters['runBatch'] = wall - sum(counters.values())
                 report = dict(brick=len(results), device=str(device), B=args.batch_size, S=args.sentences_per_brick,
-                    branch_on_choice=model.branch_on_choice,
                     seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
