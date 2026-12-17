@@ -9973,6 +9973,12 @@ class OrderFieldPi(Layer):
     def forward(self, field, stated, *, separate=False):
         """Evaluate coordinate products. An ascent can reuse them before
         merging the current stated columns at each higher order."""
+        matrix = getattr(self, '_graph_matrix', None)
+        if matrix is not None:
+            symbols, dense = matrix.forward(field, stated)
+            if separate:
+                return symbols, dense
+            return self.merge_candidates(symbols, dense, stated), None
         indices, exponents = self.coordinates, self.exponents
         rows = None
         if torch.compiler.is_compiling():

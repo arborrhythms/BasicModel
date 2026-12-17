@@ -64,6 +64,7 @@ class LaneStreamPlan(NamedTuple):
     max_packed: int            # max(1, max(count))
     max_words: int = 0         # widest manifest interval, zero if unavailable
     max_occurrences: int = 0   # byte and property seats for one sentence
+    round_bound: int = 0      # latest possible drain, computed while packing
 
     def to(self, device) -> LaneStreamPlan:
         """Move tensor fields to ``device`` if needed."""
@@ -75,7 +76,7 @@ class LaneStreamPlan(NamedTuple):
             self.count.to(device=device),
             self.stops_brick.to(device=device),
             self.target,
-            self.max_packed, self.max_words, self.max_occurrences,
+            self.max_packed, self.max_words, self.max_occurrences, self.round_bound,
         )
 
 
@@ -92,7 +93,7 @@ def can_split_stream_separator(unit_span_fn, separator: str = " ") -> bool:
     return bool(first and second and second[0] > first[-1])
 
 
-def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None) -> LaneStreamPlan:
+def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attention_budget=None) -> LaneStreamPlan:
     """Compute word-index ``[starts, ends)`` spans aligned to the live unit tiler."""
     import Meronomy
 
@@ -105,6 +106,7 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None) -> Lan
     stops_brick = torch.tensor(brick.stops_brick, dtype=torch.bool)
     sep_bytes = brick.separator.encode("ascii", errors="replace")
 
+    widths = [[0] * len(items) for items in brick.lane_texts]
     max_words = max_occurrences = 1
     for b, items in enumerate(brick.lane_texts):
         counts[b] = len(items)
@@ -132,6 +134,7 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None) -> Lan
                 e_idx = max(s_idx, inside[-1] + 1)
                 starts[b, j] = s_idx
                 ends[b, j] = e_idx
+                widths[b][j] = e_idx - s_idx
                 max_words = max(max_words, e_idx - s_idx)
                 units = unit_spans[s_idx:e_idx]
                 if units:
@@ -146,7 +149,31 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None) -> Lan
         stops_brick=stops_brick,
         target=int(brick.target),
         max_packed=S, max_words=max_words, max_occurrences=max_occurrences,
+        round_bound=(drain_bound(widths, brick.stops_brick, attention_budget)
+                     if attention_budget is not None else 0),
     )
+
+
+def drain_bound(widths, stops, attention_budget):
+    """Upper bound on executed rounds from the host packing manifest alone.
+
+    Every target lane must finish by the sum of its sentence caps.
+    The last admission is strictly before the earliest such deadline.
+    A draining lane can spend at most one more sentence cap after admission.
+    """
+    caps = [[min(max(1, attention_budget), 4 * n + 8) for n in lane] for lane in widths]
+    deadline = min((sum(lane) for lane, stop in zip(caps, stops, strict=True) if stop and lane),
+                   default=None)
+    last = 0
+    for lane in caps:
+        prefix = 0
+        for j, cap in enumerate(lane):
+            if deadline is not None and j >= deadline:
+                break
+            start = prefix if deadline is None else min(prefix, deadline - 1)
+            last = max(last, start + cap)
+            prefix += cap
+    return max(1, last)
 
 
 def stream_round_budget(attention_budget: int, max_units: int, max_packed: int) -> int:
@@ -190,7 +217,7 @@ def step_stream_state(present: torch.Tensor, rounds_closed: torch.Tensor, plan: 
                       lane_stopped: torch.Tensor, brick_stopping: torch.Tensor,
                       sent_rounds: torch.Tensor | None = None,
                       sent_limit: torch.Tensor | None = None):
-    """Advance finished lanes to their next sentence and signal first-lane-done stop."""
+    """Admit until the first target closes, then drain each in-flight sentence once."""
     closed_eff = rounds_closed
     if sent_rounds is not None and sent_limit is not None:
         closed_eff = closed_eff | (sent_rounds >= sent_limit)
@@ -200,8 +227,9 @@ def step_stream_state(present: torch.Tensor, rounds_closed: torch.Tensor, plan: 
     next_stopping = brick_stopping | hit_target
     can_advance = finished & ~next_stopping & (sent_idx + 1 < plan.count)
     next_sent_idx = sent_idx + can_advance.long()
-    next_stopped = lane_stopped | (finished & ~can_advance) | next_stopping
-    next_closed = torch.where(can_advance, torch.zeros_like(rounds_closed), closed_eff | next_stopping)
+    # Closing admission never interrupts a sentence already in progress.
+    next_stopped = lane_stopped | (finished & ~can_advance)
+    next_closed = torch.where(can_advance, torch.zeros_like(rounds_closed), closed_eff | next_stopped)
     return next_sent_idx, next_completed, next_stopped, next_stopping, can_advance, next_closed
 
 

@@ -1,4 +1,5 @@
 """One matched traversal per Attention choice."""
+import pytest
 import torch
 from HostReads import HostReads, accelerator_rules
 
@@ -55,6 +56,8 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         begin_echo_lesson(model, include_act=True)
         model.eval()
         nominate(model, ('alpha',))
+        # A single pump can read a window larger than the legacy look projection.
+        monkeypatch.setattr(model.shared_encoding, 'percept_seats', 0)
         events = []
         choose = Attention.stage_choices
         def forced(scores, legal, idle, pending, available, opened, push_open,
@@ -107,6 +110,20 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
             committed.append(written)
             return result, written
         monkeypatch.setattr(GraphPump, 'enqueue', check)
+        # Count only typed pump traversals, excluding sentence staging.
+        from GraphPump import Ascent, Descent
+        path = []
+        def trace(space, method, kind, label):
+            original = getattr(space, method)
+            def call(x, *args, **kw):
+                if isinstance(x, kind):
+                    path.append(label)
+                return original(x, *args, **kw)
+            monkeypatch.setattr(space, method, call)
+        for space, label in ((model, 'M'), (model.perceptualSpace, 'PS'),
+                             (model._concept_owner(), 'CS'), (model.symbolSpace, 'SS')):
+            trace(space, 'forward', Ascent, label)
+            trace(space, 'reverse', Descent, '-' + label)
         wrap(SentenceAttends, 'narrow', 'up')
         wrap(Salience, 'imagine', 'down')
         wrap(GraphPump, 'output', 'output')
@@ -114,6 +131,7 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         _, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['alpha'])),
                              single_pump=True)
         assert events == ['up','choose','down','output'] * 3
+        assert path == ['M', 'PS', 'CS', 'SS', '-M', '-SS', '-CS', '-PS'] * 3
         assert torch.stack(committed).sum() == 1
         for stage in ('Ascent', 'Attention', 'Descent', 'Feedback'):
             assert profile['networks'][stage]['calls'] == 3
@@ -121,7 +139,8 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         model.End()
 
 
-def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sparse_graph", [False, True])
+def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, sparse_graph):
     from pathlib import Path
     from types import SimpleNamespace
     from Models import BaseModel
@@ -133,7 +152,8 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
     config = tmp_path / 'pump.xml'
     base = Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml'
     config.write_text(base.read_text().replace('<architecture>',
-        '<architecture><singlePump>true</singlePump><viterbiCredit>true</viterbiCredit>'
+        f'<architecture><singlePump>true</singlePump><sparseGraph>{str(sparse_graph).lower()}</sparseGraph>'
+        '<viterbiCredit>true</viterbiCredit>'
         '<sigmaPiPredictors>true</sigmaPiPredictors>').replace('<training>',
         '<training><inverseSigmaPi>true</inverseSigmaPi><localBoundaryCut>true</localBoundaryCut>'))
     model, _ = BaseModel.from_config(str(config), data=Data())
@@ -170,6 +190,8 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
             commit()
         monkeypatch.setattr(session, 'commit', checked)
         model.runEpoch(optimizer=opt, batchSize=1, split='train', max_batches=1)
+        assert model.sparse_graph == sparse_graph
+        assert not any(hasattr(m, "_graph_matrix") for m in model.modules())
         assert called == [True] and not session.receipts
         assert credits and all(t.isfinite().all() for group in credits for t in group)
     finally:
@@ -463,47 +485,37 @@ def test_direct_read_credit_targets_enqueue_without_request_or_idle():
     assert heads.grad[0, 0, 2, -1] < 0
 
 
-def test_branch_on_choice_matches_dense_single_pump_and_skips_idle_work(tmp_path, monkeypatch):
+def test_legacy_branch_setting_cannot_download_choices(tmp_path, monkeypatch):
     from Assessment import begin_echo_lesson
-    import SentenceAttends
+    from SentenceAttends import Attends
     from test_item18_expect import lesson
     from test_item17_places import nominate
 
-    rules_calls = []
-    orig_step = SentenceAttends.Attends._step_round
-    step_calls = []
+    original = Attends._run_compose_loop_body
+    calls = []
 
-    def spy_step(self, *args, **kwargs):
-        step_calls.append(len(step_calls))
-        return orig_step(self, *args, **kwargs)
+    def checked(self):
+        with HostReads() as census:
+            result = original(self)
+        census.assert_boundary()
+        calls.append(census.count())
+        return result
 
-    monkeypatch.setattr(SentenceAttends.Attends, '_step_round', spy_step)
     model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done',
                    dict(singlePump=True, branchOnChoice=True))
     try:
-        assert model.branch_on_choice is True
         begin_echo_lesson(model, include_act=True)
         model.eval()
         nominate(model, ('alpha',))
-        # Capture baseline output with branch_on_choice=False under accelerator_rules
-        model.branch_on_choice = False
-        with accelerator_rules():
-            with torch.no_grad():
-                dense_out = model.understand(model.inputSpace.prepInput(['alpha']))
-        dense_steps = len(step_calls)
-        step_calls.clear()
-
-        # Run again with branch_on_choice=True on the same fixed-schedule device rules
-        model.branch_on_choice = True
-        with accelerator_rules():
-            with torch.no_grad():
-                branch_out = model.understand(model.inputSpace.prepInput(['alpha']))
-        branch_steps = len(step_calls)
-        assert branch_steps <= dense_steps
-        for key, a in dense_out.__dict__.items():
-            b = branch_out.__dict__.get(key)
-            if torch.is_tensor(a) and torch.is_tensor(b):
-                torch.testing.assert_close(a, b)
+        monkeypatch.setattr(Attends, '_run_compose_loop_body', checked)
+        with accelerator_rules(), torch.no_grad():
+            first = model.understand(model.inputSpace.prepInput(['alpha']))
+            assert calls == [0]
+            second = model.understand(model.inputSpace.prepInput(['alpha']))
+            assert calls == [0, 0]
+        for key, a in first.__dict__.items():
+            if torch.is_tensor(a):
+                torch.testing.assert_close(a, vars(second)[key])
     finally:
         model.End()
 
@@ -539,7 +551,7 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
     from Assessment import begin_echo_lesson
 
     model = lesson(tmp_path, monkeypatch, 'look enqueue sign act done',
-                   dict(singlePump=True, branchOnChoice=True))
+                   dict(singlePump=True))
     try:
         begin_echo_lesson(model)
         model.eval()
@@ -552,8 +564,11 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
 
         def forced(scores, legal, idle, pending, available, opened, push_open,
                    looks, pushes, trees, reverses, act, temperature, *options):
-            action = (pushes, looks + rule, 1)[events.count('choose')]
-            events.append('choose')
+            # Closed lanes continue through the masked schedule.
+            i = events.count('choose')
+            action = (pushes, looks + rule, 1)[min(i, 2)]
+            if i < 3:
+                events.append('choose')
             forced_scores = torch.full_like(scores, -8.)
             forced_scores[:, action] = 8.
             return choose(forced_scores, legal, torch.zeros_like(idle), pending, available, opened,
@@ -566,6 +581,9 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
 
         def installed(*args):
             grammar, inputs, node, seed, missed = result = attach(*args)
+            if (args[2] < 0).all():
+                assert (node < 0).all() and not missed.any()
+                return result
             assert not missed.any() and (node >= 0).all()
             tree = grammar[2][0]
             assert C.gather(tree[C.CHILDREN], node)[0, 0] >= 0
@@ -576,6 +594,10 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
         def evaluated(model, grammar, node, place, ascent, seed):
             result = finish(model, grammar, node, place, ascent, seed)
             tree = result[2][0]
+            if (node < 0).all():
+                assert all(torch.equal(a, b) for a, b in zip(tree, grammar[2][0], strict=True)
+                           if torch.is_tensor(a))
+                return result
             assert C.gather(tree[C.ACTIVATIONS], node).gt(0).all()
             assert torch.equal(tree[C.CHILDREN], grammar[2][0][C.CHILDREN])
             events.append('evaluate')
@@ -631,3 +653,22 @@ def test_large_scoped_max_preserves_zero_ties_and_gradients():
     grad, = torch.autograd.grad(actual.sum(), values)
     ref, = torch.autograd.grad(expected.sum(), values)
     torch.testing.assert_close(grad, ref)
+
+
+def test_reverse_uses_only_addressed_junctions_and_maps_back_to_physical_rows():
+    from GraphPump import bottom_rows
+    from Articulation import Articulation
+    from SensoryField import Surface
+    bank = torch.tensor([7, 1])
+    words = Articulation(torch.tensor([[3, 4]]), torch.tensor([[[1, 5], [5, -1]]]),
+                         torch.tensor([[.7, .8]]), torch.tensor([[True, True]]), None)
+    surface = Surface.open(torch.tensor([[[0, 1]]]), torch.tensor([[[0, 1]]]), 1, 32)
+    with accelerator_rules(), HostReads() as reads:
+        rows, valid, local = bottom_rows(bank, words, 32)
+        values = torch.ones(len(rows), 1, 2) * valid[:, None, None]
+        image = surface.imagine(values, torch.tensor([True]), rows=rows, valid=valid)
+    reads.assert_boundary()
+    assert rows[valid].tolist() == [7, 1, 5]
+    assert local.percepts.tolist() == [[[1, 3], [3, -1]]]
+    assert image.field.img_count.sum() == 3
+    assert image.field.img_count[0, 0, [1, 5, 7]].eq(1).all()

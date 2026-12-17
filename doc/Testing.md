@@ -6891,6 +6891,9 @@ The assertion and upstream credit rule are unchanged.
 
 ### Packed ascent and batched inverse learning
 
+The two schedules and CLI options below describe commit `68fec6c4f`.
+For current commands see [Device-only choice dispatch](#device-only-choice-dispatch).
+
 2026-12-17, compared with `c6f4434fb`. The [single-pump setup](#direct-tree-read-on-arborstudio)
 is unchanged. These are direct ArborStudio MPS bf16 eager measurements
 with the two XML overrides, space cuts and accelerator rules. The timing
@@ -6968,3 +6971,296 @@ took 3.627 s for 8 sentences and 39 words (2.206 sentences/s and
 inverse order updates 0.402 s. Final allocation and driver readings
 were 948 and 3612 MiB. This is the B=8 result to use for the device
 speed goal. All 131 documentation checks passed in the parent-doc layout.
+
+### Device-only choice dispatch
+
+The single-pump benchmark now uses device masks for the round decisions.
+Older XML with `branchOnChoice=true` remains valid. The setting no longer
+enables Python dispatch. The benchmark accepts neither branching switch.
+Use the following command on ArborStudio with the MPS bf16 eager settings
+and memory guard from [the tree run](#direct-tree-read-on-arborstudio).
+
+```sh
+PYTHONPATH=bin .venv/bin/python test/probe_brick_host_boundary.py --tree-pump --seed 1 --batch-size 8 --sentences-per-brick 1
+```
+
+The census counts host reads in the measured brick. Python still enqueues
+tensor operations in eager mode. Inactive streams can still incur compute
+because the device masks suppress writes. A passing census establishes
+neither zero dispatch cost nor physical elimination of idle rounds.
+
+Direct ArborStudio MPS bf16 eager, `math_chain` with space cuts, one warmup
+and one measured brick. All three single-pump probes exited 0.
+
+| S | B | Before / packet / after | Completed | Input reconstruction |
+|---|---|---|---|---|
+| 1 | 8 | 0 / 1 / 0 | 8 | 0.6190747618675232 |
+| 2 | 4 | 0 / 1 / 0 | 5 | 0.6341307759284973 |
+| 2 | 8 | 0 / 1 / 0 | 9 | 0.6702032089233398 |
+
+The S=1 B=8 reconstruction matches both earlier schedules exactly.
+The former eager branching benchmark recorded 105 / 1 / 0 on that case.
+
+### Paired sparse graph on ArborStudio
+
+2026-12-17, from `f2d136988`. A focused single pump now enters
+`BasicModel.forward` with a cached encounter and `BasicModel.reverse` with
+the chosen command. The [pump test](../test/test_single_pump.py) follows
+three decisions through PS → CS → SS and SS → CS → PS. PS reads the
+percept bank, CS evaluates the orders and SS exposes their symbolic field.
+The return resolves intent, descends once, then produces sensory expectations
+and motor output. A bank-only return requests the bank's rows directly.
+Motor and imagination consumers can need rows absent from the input.
+They share a single full bottom read when enabled.
+
+The [experimental matrix path](../bin/SparseGraph.py) requires
+`architecture.sparseGraph=true`, `singlePump=true`, independent lanes and
+`training.inverseSigmaPi=true`. It is off by default. An occupied Sigma
+uses one COO matrix with adjacent scalar indices for each pair. A field
+Pi uses one exponent matrix applied to batched log coordinates. Established
+and candidate rows share each execution matrix. The local learning and
+checkpoint formats still own the editable parameters. A zero coefficient
+drops out of the next sparse layout without moving its seat. No new
+threshold prunes small positive coefficients.
+
+The inverse uses thin SVD factors at the brick boundary. Singular values
+at or below max(2⁻²⁰, 2⁻¹² times the largest singular value) contribute
+zero. When the delay is known, subtract its contribution and invert only
+the free columns. Wide rectangular SVDs exceed MPS threadgroup limits on
+this machine. Preparation uses CPU before entering the brick, then sends
+the sparse operator and inverse factors to the device. The timing includes
+preparation. The census starts inside the brick. This experiment covers
+the conceptual field products and paired Sigma reads. Named symbol
+membership, filtered percept gates and the base percept encoding retain
+their specialized paths.
+
+Direct MPS bf16 eager on ArborStudio, one warmup and one steady B=8
+S=1 brick, `math_chain` with space cuts. Use the [device command](#device-only-choice-dispatch)
+and add `--sparse-graph` for the new matrices. For timing, run
+`test/bench_tree_pump.py --seed 1 --batch-size 8 --profile` with or without
+that flag. Both completed eight sentences and 39 words. Memory columns
+are final samples in MiB. Times are seconds.
+
+| Path | Wall | Sent/s | Words/s | Attention | Gradients | Input reconstruction | Alloc | Driver |
+|---|---|---|---|---|---|---|---|---|
+| Restored space chain | 3.497 | 2.288 | 11.153 | 2.307 | 0.305 | 0.6190747618675232 | 949 | 3604 |
+| Paired sparse and SVD | 5.806 | 1.378 | 6.717 | 4.006 | 0.302 | 0.6226478219032288 | 945 | 3636 |
+
+The chain alone reproduced the previous steady reconstruction exactly.
+The sparse experiment changed it. Nine matrices contained 1,436,042
+nonzeros over 2,247,296 positions (63.9% density on the compact rows).
+Matrix preparation took 232 ms including the sorted adjoint. Each run made 52 focused ascents.
+
+To isolate SpMM, a separate timing run kept the same matrix and SVD
+preparation, materialized `op.weight.cpu().to_dense().to(device)` once
+per operator at the break and replaced only the sparse multiplication
+in `Operator.apply` with dense `@`. This diagnostic took 3.676 s
+(2.176 sentences/s), including 1.982 s in Attention and 207 ms in
+preparation. Reconstruction was 0.6226478815078735. The large timing
+difference at this density is primarily in the forward kernel. These
+one-brick comparisons do not establish a density crossover or learning
+quality. The diagnostic is separate from production.
+
+All three MPS sparse probes exited 0 under accelerator rules and in
+the final native ATen census.
+
+| S | B | Completed | Pre / packet / post | Input reconstruction |
+|---|---|---|---|---|
+| 1 | 8 | 8 | 0 / 1 / 0 | 0.6226478219032288 |
+| 2 | 4 | 5 | 0 / 1 / 0 | 0.6323564648628235 |
+| 2 | 8 | 9 | 0 / 1 / 0 | 0.669325590133667 |
+
+The initial chain run passed 91 CPU tests. The subsequent matrix run
+passed 80 of 81, and a narrower rerun passed 43 of 44. Both failures
+were the existing [intermittent zero upstream credit](../todo.md#open-issues)
+case at `test_inverse_sigma_pi.py:263`. That test constructs a dense
+`SigmaPi4Layer` without a conceptual graph. Its assertion is unchanged.
+The paired matrix tests check one sparse multiply per read, mixed rows,
+pruned edges, exact absence, dependent rows, delayed input conditioning
+and inverse log credit. Both versions of the Viterbi training test passed.
+
+The native census (`--aten-census`) caught an issue beyond the Python
+probe. The first B=8 sparse run made five ATen scalar reads during MPS
+COO coalescing in backward. Ordinary input gradients now use the
+coalesced transpose of the same W prepared before the brick. It carries
+no independent parameters. Local inverse credit continues to use the
+SVD. The B=8 native census returned to 0 / 1 / 0 with unchanged
+reconstruction. A regression checks the coalesced forward and adjoint
+operands and compares input gradients to a dense reference.
+
+The final CPU matrix and single-pump run passed all 30 tests. The six
+existing sentence fullgraph cases passed with slow coverage enabled.
+Those cases do not certify Inductor capture of the opt-in COO operator.
+
+### Device factors and receptive fields
+
+2026-12-17, from `cc841a6e22`. The previous COO and CPU factorization
+measurements above are historical. The optional `sparseGraph` path now
+uses [device-resident factors](../bin/SparseGraph.py) for paired conceptual
+Sigma and field Pi. The default XML stays unchanged.
+
+* Each order has one signed map. A positive coefficient preserves a pole
+  and a negative coefficient exchanges the poles. The pseudoinverse gets
+  its own sign split. The net projection is the identity on the retained
+  input row space, up to floating-point error. No inverse recovers
+  components in the null space. Disputed inputs survive on connected rows.
+* The thin rank is the smaller bank dimension. Fixed cyclic Jacobi
+  rotations initialize the basis and reconcile constrained weights after
+  support changes. After successful training, Sanger updates use paired
+  summaries of the observed inputs and outputs. Two Newton–Schulz steps
+  retract each frame. Singular values at or below the larger of
+  2⁻²⁰ and 2⁻¹² times the largest get zero reciprocal. A separate
+  conditional map excludes the held delay after its contribution is removed.
+* Established rows gather up to 16 children. Wide candidates use dense
+  multiplication. A candidate needs nonzero activity and the same support
+  of at most 16 children for two learning breaks. Sigma and its field Pi
+  move together when both qualify. Each order predeclares up to eight
+  destination seats. A full reserve leaves candidates in place. The
+  short benchmarks do not establish how often learned promotion occurs.
+* PS reverse projects the bank and articulable addresses once. Indexed
+  imagination writes only those physical cells. With S=4 the initial
+  steady run hit the 9.83 GiB allocator guard. Saving just the named
+  product inputs and rebuilding each sentence slice inside checkpoint
+  replay avoids retaining 220 copies of the sliced bank.
+
+Direct ArborStudio MPS bf16 eager, accelerator rules, allocator ratios
+0.35 high and 0.30 low. Each run used one warmup and one measured
+`math_chain` brick with space cuts and seed 1. Use
+`test/bench_tree_pump.py --seed 1 --batch-size 8 --profile --sparse-graph`
+or change to `--batch-size 16 --sentences-per-brick 4`. Omit
+`--sparse-graph` for the single-pump control. Times in seconds include
+learning. Counts include cutoffs. Allocated and driver MiB are end
+samples. Graph counts in eager mode do not certify Inductor capture.
+
+| S × B | Single pump | Completed | Words | Wall s | Sent/s | Words/s | Attends s | Gradients s | Reconstruction | Alloc / driver MiB | Steady graphs |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 × 8 | Control | 8 | 39 | 3.992 | 2.004 | 9.768 | 2.702 | 0.341 | 0.6190747618675232 | 949 / 3500 | 0 |
+| 1 × 8 | Receptive fields | 8 | 39 | 4.622 | 1.731 | 8.439 | 2.611 | 0.336 | 0.5690165162086487 | 961 / 3596 | 0 |
+| 4 × 16 | Control | 38 | 192 | 22.917 | 1.658 | 8.378 | 17.305 | 2.821 | 0.6233350038528442 | 1467 / 8860 | 0 |
+| 4 × 16 | Receptive fields | 38 | 192 | 16.225 | 2.342 | 11.833 | 9.962 | 2.696 | 0.541382908821106 | 1478 / 8924 | 0 |
+
+At B=8 the new bank beat the earlier COO run (1.38 sent/s) but
+trailed the control. Learning at the break took 0.823 s and preparing
+the matrices took 0.226 s. At S=4 B=16 these took 2.030 s and 0.213 s.
+The signed operator and seat layout change reconstruction. These are
+single-brick observations without a held-out learning comparison.
+
+An isolated 16 × 128 MPS check with fallback disabled covered conditional
+inversion and the online update. The ATen observer counted zero reads.
+Frobenius errors for the two Gram matrices against identity were
+4.30e-7 and 5.33e-7. Maximum absolute error in W M W against W was 1.43e-6.
+
+Separate native runs used `test/probe_brick_host_boundary.py --aten-census`
+with `--model data/BasicModel_dev4096.xml --data math_chain --batch-size 8
+--warmup-bricks 1 --measure-bricks 1 --seed 1` for default XML. For the
+tree runs use `--tree-pump --no-branch-on-choice --seed 1` with the batch,
+sentence and bank switches above. The compatibility switch keeps device
+dispatch. The first S=4 census found 3 / 1 / 0. Reference binding now
+contracts the symmetric exclusion mask directly and avoids reading the
+maximum of just-uploaded orders. Reconstruction and completions matched
+the profiles exactly after this correction.
+
+| Path | S × B | Before / packet / after | Steady graphs | Reconstruction |
+|---|---|---|---:|---:|
+| Default XML | 1 × 8 | 0 / 1 / 0 | 0 | 0.7472136616706848 |
+| Tree control | 1 × 8 | 0 / 1 / 0 | 0 | 0.6190747618675232 |
+| Tree receptive fields | 1 × 8 | 0 / 1 / 0 | 0 | 0.5690165162086487 |
+| Tree receptive fields | 4 × 16 | 0 / 1 / 0 | 0 | 0.541382908821106 |
+
+The final S=4 native census took 16.472 s (2.307 sent/s, 38 completions,
+192 words, 1478 / 8916 MiB). Eager accelerator execution still evaluates
+the scheduled budget, 52 rounds at S=1 and 220 at S=4 in these profiles.
+Finishing earlier masks state updates. It does not skip those kernels.
+A captured loop can terminate when the last lane finishes if the
+higher-order loop is safe for capture.
+
+CPU with slow fraction 1 passed all 49 sparse graph, log chart ascent,
+sparse brick and single pump checks. The related sentence brick, host
+boundary, host reads and Viterbi suites passed 97 tests. In the additional
+STM, identity threading and reference close suites 78 passed and the
+existing phase registry withheld four reidentification certificates
+because `mtm_reidentification` has no lesson artifact. Documentation links
+were checked with the parent WikiOracle docs mounted beside a clean mirror.
+
+### Draining a packed brick on ArborStudio
+
+The first lane to finish its target closes admission across the batch.
+A packing capacity hit also counts as a target. A lane already reading
+a sentence can finish voluntarily or hit its existing sentence limit.
+Simultaneous finishers do not start another sentence. The cursor advances
+by each lane's own completed count. Unstarted sentences remain available.
+A single-pump brick checks at the packet that every lane has stopped.
+
+Packing computes a tighter upper bound before device execution. Let D
+be the smallest sum of sentence limits among target lanes. For a sentence
+with preceding limits summing to P and its own limit L, it can finish no
+later than min(P, D − 1) + L. Without a target the ordinary limit P + L
+applies. The longest such path bounds the schedule. This removed 49 of
+the previous 220 scheduled rounds at S=4 B=16. The computed bound must
+allow for a lane starting another sentence just before admission closes.
+
+**Remaining limitation.** MPS eager freezes the carried state after the
+last lane finishes but still submits kernels through that bound. On
+ArborStudio, PyTorch 2.15.0, a warmed fullgraph `torch.while_loop` over
+two MPS tensors, with condition `i < 3` and body `(i + 1, x + .5)`,
+produced five native scalar reads with each of the eager and Inductor
+backends. This is why that loop cannot replace the eager schedule
+under a zero-read boundary. True early termination needs device control
+over dispatch of the whole differentiable round. A host poll would
+violate the brick boundary.
+
+The following runs used ArborStudio MPS bf16 eager, accelerator rules,
+space cuts, one warmup and one measured training brick. Use
+`test/probe_brick_host_boundary.py --aten-census --tree-pump --no-branch-on-choice --sparse-graph --seed 1 --batch-size 4 --sentences-per-brick 10 --occurrence-capacity 128`.
+Vary S and B as shown. Omit the capacity switch for the default 64.
+The override applies only to the benchmark's temporary XML. The 64-seat
+S=10 run could pack just 8, 7, 6 and 6 sentences. Capacity 128 is the
+matched comparison. Counts include cutoffs. Round counts come from
+active histories via the existing packet. Memory is sampled at the end,
+with high and low allocator ratios of 0.35 and 0.30.
+
+| S | B | Capacity | Last active / scheduled | Completed | Words | Wall s | Sent/s | Words/s | Reconstruction | Alloc / driver MiB | Reads | Steady graphs |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| 4 | 16 | 64 | 156 / 171 | 53 | 264 | 19.162 | 2.766 | 13.777 | 0.5542296171 | 1463 / 9060 | 0 / 1 / 0 | 0 |
+| 10 | 4 | 64 | 276 / 276 | 27 | 122 | 20.484 | 1.318 | 5.956 | 0.5696369410 | 910 / 4604 | 0 / 1 / 0 | 0 |
+| 4 | 4 | 128 | 156 / 171 | 14 | 62 | 12.066 | 1.160 | 5.138 | 0.7516515255 | 868 / 4156 | 0 / 1 / 0 | 0 |
+| 10 | 4 | 128 | 364 / 379 | 35 | 157 | 27.498 | 1.273 | 5.709 | 0.7229841352 | 932 / 6144 | 0 / 1 / 0 | 0 |
+| 4 | 8 | 128 | 156 / 171 | 27 | 131 | 14.470 | 1.866 | 9.053 | 0.5767738223 | 1123 / 5638 | 0 / 1 / 0 | 0 |
+| 10 | 8 | 128 | 364 / 379 | 67 | 317 | 43.611 | 1.536 | 7.269 | 0.5921128988 | 1315 / 9208 | 0 / 1 / 0 | 0 |
+
+The B=8 comparison includes a fix discovered after the B=4 and B=16
+runs. At S=10 the full packed bank exceeded the old look encoder's
+256 percept seats. The pump reads its active window in ascent and uses
+Attention's fields, tree and proprioception. It now omits the separate
+look projection. The bank and individual windows retain their own
+overflow checks. S=4 B=8 reconstruction and counts matched the run
+before removing this projection.
+
+For B=8 the S=4 lanes finished 4, 4, 4, 3, 3, 3, 3, 3 sentences.
+The first target finished at round 120, followed by 36 drain rounds.
+S=10 finished 10, 8, 9, 9, 8, 8, 8, 7 with the same 36 drain rounds
+after round 328. The drain shrank from 23% to 10% of active wall rounds.
+Throughput still fell at B=8. The S=10 warmup alone achieved 2.12 sent/s
+versus 1.54 measured, so these single samples cannot establish the cause.
+At B=4 throughput increased by about 10%. Workload, padding and memory
+vary with the packed text. These runs do not establish trained parse speed.
+
+For sizing a single parse, let n count the actual enqueued leaves, u
+the unary nodes and c other serial commands (swaps, revisits, separate
+actions). For a unary/binary tree with one root, the number of binary
+nodes is n − 1. There are 2(n − 1) + u references to child nodes.
+With one enqueue per leaf and one final done, the nominal pump count
+is 2n + u + c. This is a baseline for measuring learned behavior. It
+cannot safely bound arbitrary operator sequences. Spaces, punctuation
+and subword splits can change n. The space-cut harness exposes runs
+of whitespace as units too.
+
+CPU regression checks passed 133 cases across sentence bricks, host
+boundary, host reads, single pump, sparse graph and Viterbi. After the
+look projection fix, 72 boundary, pump and sparse brick checks passed,
+as did 21 Attention and pump traversal checks. Documentation links
+passed in the parent-doc mirror.
+The separate `test_item17_look_network.py` suite had the same five
+failures and three passes here and in a clean archive of parent
+`433d8df96`. Those tests directly access a linear request head's
+`weight` or `bias` on a SigmaPi4Stack. No assertions were relaxed.

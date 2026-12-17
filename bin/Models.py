@@ -2672,7 +2672,7 @@ class BaseModel(Mereology, nn.Module):
         # entire preallocated reserve. Future masked checkpoints overwrite it
         # with their persisted active prefix.
         self._configure_aligned_active_codebooks()
-        self._concept_owner().seat_full_rows()
+        self._concept_owner().seat_full_rows(sparse=self.sparse_graph)
         self.normalize_candidates = bool(TheXMLConfig.get('architecture.normalizeCandidates', default=False))
         if self.normalize_candidates:
             import CandidateBudget
@@ -9136,7 +9136,12 @@ class BasicModel(BaseModel):
 
     @_sentence_query_mask
     def forward(self, inputData, *, incoming_trust=None):
-        """Read through the common sentence driver; raw calls never optimize."""
+        """Advance one cached encounter or enter the sentence driver for raw input."""
+        from GraphPump import Ascent
+        if isinstance(inputData, Ascent):
+            perception = self.perceptualSpace(inputData)
+            concepts = inputData.owner(perception)
+            return self.symbolSpace(concepts)
         if getattr(self, '_forward_host_prepared', False):
             return self._forward_per_stage(inputData, incoming_trust=incoming_trust)
         self.begin_reading()
@@ -15813,7 +15818,8 @@ class BasicModel(BaseModel):
         if call['train']:
             from DefinitionFold import prepare_host
             prepare_host(self._concept_owner(), TheDevice.get())
-        with self._concept_owner().mtm.resident_ideas(self), \
+        import SparseGraph
+        with SparseGraph.prepared(self), self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
                 self.environment.packet.training_brick(streams, TheDevice.get()):
@@ -17707,7 +17713,7 @@ class BasicModel(BaseModel):
                         f"{self.environment.train_batches_seen} total).")
                     break
                 if use_stream_bricks:
-                    from StreamBrick import build_lane_stream_plan, stream_round_budget
+                    from StreamBrick import build_lane_stream_plan
                     brick = ds.sentence_stream_brick(
                         brick_sentences,
                         max_words=int(self.occurrence_capacity),
@@ -17718,8 +17724,8 @@ class BasicModel(BaseModel):
                         break
                     from Corpus import admit_stage
                     admit_stage(self, ds, brick.all_sources)
-                    plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn)
-                    max_units = max(self.inputSpace.sentence_unit_count(t) for t in brick.joined_texts)
+                    plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
+                                                  attention_budget=self.attention_budget)
                     inputTensor = self.inputSpace.prepInput(brick.joined_texts)
                     outputTensor = sentence_stub_output
                     B_step = B_eff
@@ -17747,8 +17753,7 @@ class BasicModel(BaseModel):
                     self._brick_grad_scale = 1.0
                     self._drop_brick_ltm = True
                     self._active_stream_plan = plan
-                    self._active_stream_budget = stream_round_budget(
-                        self.attention_budget, max_units, plan.max_packed)
+                    self._active_stream_budget = plan.round_bound
                     self._last_stream_completed = None
                     try:
                         result, _ = self.runBatch(
@@ -18108,7 +18113,8 @@ class BasicModel(BaseModel):
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=False)
-        self.branch_on_choice = bool(TheXMLConfig.get("architecture.branchOnChoice", default=False))
+        self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=False)
+        self.candidate_shrink = float(TheXMLConfig.get("architecture.candidateShrink", default=.01))
         self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
         if not 0 <= self.expectation_beta <= 1:
@@ -22854,8 +22860,7 @@ class BasicModel(BaseModel):
                              close_references=bool(getattr(self, '_component_reading', False)),
                              lexical_capacity=lexical_capacity, literal_ids=literals,
                              interpret_forced=bool(getattr(getattr(self._concept_owner(), 'interpret', None), 'mandatory', False)),
-                             exclusions=(None if components is None else ids.new_tensor(
-                                 components.reference_close.exclusion_pairs()).reshape(-1, 3)))
+                             exclusions=(None if components is None else components.reference_close.exclusion_mask()))
 
     def set_diagnostics(self, enabled: bool):
         """Toggle optional non-causal diagnostic recording on BasicModel."""
@@ -23085,8 +23090,7 @@ class BasicModel(BaseModel):
                     # The path begins with restored history. Give its first
                     # word the same grad contract as subsequent word carries,
                     # without connecting it to a previous optimizer version.
-                    restored = (before if self.single_pump and self.branch_on_choice else
-                                tuple(_carries_with_grad(bank) for bank in before))
+                    restored = tuple(_carries_with_grad(bank) for bank in before)
                     self._restore_sentence_state(restored)
                     self.languageSpace._reference_bank = reference_bank
                     field = None
@@ -26330,7 +26334,12 @@ class BasicModel(BaseModel):
         return self.perceptualSpace.reverse(sub)
 
     def reverse(self, x, *, field):
-        """The common grammar-free decoder, from order zero to input percepts."""
+        """Invert a pump through SS, CS and PS, or decode a sentence to raw input."""
+        from GraphPump import Descent
+        if isinstance(x, Descent):
+            intent = self.symbolSpace.reverse(x)
+            concepts = self._concept_owner().reverse(intent)
+            return self.perceptualSpace.reverse(concepts)
         if self.numeric_percepts is not None:
             value = self.numeric_percepts.reverse(field)
             x.set_event(value)

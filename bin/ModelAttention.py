@@ -389,6 +389,8 @@ def stage_input(model):
     stream_plan = getattr(model, '_active_stream_plan', None)
     packed = 1 if stream_plan is None else max(1, int(stream_plan.max_packed))
     budget = min(model.attention_budget * packed, 4 * W + 8 * packed)
+    if stream_plan is not None and stream_plan.round_bound:
+        budget = min(budget, stream_plan.round_bound)
     actual_budget = (4 * max_units + 8 * packed).clamp_max(budget)
     if stream_plan is not None:
         model._active_stream_budget = budget

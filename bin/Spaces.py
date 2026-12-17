@@ -12070,6 +12070,9 @@ class PartSpace(Space):
         model can retain the full cumulative fold ladder explicitly without
         changing this public PS/WS-symmetric signature.
         """
+        import GraphPump
+        if isinstance(in_sub, GraphPump.Ascent):
+            return in_sub.perceive()
         x_subspace = in_sub
         if isinstance(x_subspace, SubSpaceView):
             word_local_parts = bool(
@@ -12223,6 +12226,9 @@ class PartSpace(Space):
         attention / VQ chain. ``invertible`` paths use the LDU solve to
         avoid materializing the dense inverse weights.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Descent):
+            return GraphPump.manifest(subspace)
         activity = getattr(subspace, '_radix_activity', None)
         if activity is not None:
             event = self.percept_store.decode_activity(activity)[:, None]
@@ -12649,6 +12655,9 @@ class ModalSpace(Space):
         demuxed subspace or via slicing the muxed event), runs each
         through its dedicated branch space, then re-muxes the outputs.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Ascent):
+            return subspace.perceive()
         if subspace.is_empty():
             return subspace
         self.subspace.copy_context(subspace)
@@ -12703,6 +12712,9 @@ class ModalSpace(Space):
         runs each modal sub-space's reverse, then re-concatenates them
         into the original muxed layout for the outgoing subspace.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Descent):
+            return GraphPump.manifest(subspace)
         if subspace.is_empty():
             return subspace
         self._adopt_reverse_carrier(subspace)
@@ -15300,7 +15312,7 @@ class ConceptualSpace(Space):
     #: factor at the floor.
     INTUIT_ROW_START = 2
 
-    def seat_full_rows(self):
+    def seat_full_rows(self, *, sparse=False):
         """Give dense receptive fields ordinary concept rows and principal symbols.
 
         No vocabulary or observation is involved. Addresses are fixed before
@@ -15329,6 +15341,15 @@ class ConceptualSpace(Space):
             if pi.n_candidates:
                 pi.seat_candidates(order, first)
                 pi.full_start = first - lo
+            if sparse:
+                from SparseGraph import reserve
+                start = first + count
+                room = min(8, count, hi - start)
+                for i, cid in enumerate(self._new_concepts(room, context='promoted receptive fields')):
+                    self._declare_concept_row(order, cid, seat=start+i)
+                reserve(sigma, start-lo, room)
+                if pi.n_candidates:
+                    reserve(pi, start-lo, room)
 
     def install_order_zero(self):
         """Order zero after its Pi: the Sigma (``order_zero``) over the basic
@@ -16305,14 +16326,14 @@ class ConceptualSpace(Space):
                 if layer is not None and order < len(blocks):
                     caps[order] += layer.reader_count
                     if hasattr(layer, 'full_start'):
-                        caps[order] += layer.n_candidates
+                        caps[order] += layer.n_candidates + getattr(layer, "rf_capacity", 0)
             caps[0] = max(caps[0], int(self.outputShape[0]))
             return tuple(min(blocks[i], n) if i < len(blocks) else 0 for i, n in enumerate(caps))
         inputs = set(percepts)
         rows = {row for row, source in sigma.entry_pairs() if source in inputs} if sigma is not None else set()
         for layer in (sigma, *store.orders):
             if hasattr(layer, 'full_start'):
-                rows.update(range(layer.candidate_start, layer.candidate_start + layer.n_candidates))
+                rows.update(range(layer.candidate_start, layer.candidate_start + layer.n_candidates + getattr(layer, "rf_capacity", 0)))
         parents = {}
         behind = self._behind_of(store)
         for target, column in store._index:
@@ -16401,6 +16422,9 @@ class ConceptualSpace(Space):
         for sigma in (self.order_zero, *store.orders):
             if hasattr(sigma, 'full_start'):
                 reached[sigma.candidate_start:sigma.candidate_start + sigma.n_candidates] = True
+                if hasattr(sigma, 'rf_live'):
+                    start = sigma.candidate_start + sigma.n_candidates
+                    reached[start:start+sigma.rf_capacity] = sigma.rf_live[:, None]
         reached = reached & live[:, None]
         # Orders above the configured reading depth have no field seat.
         reached[sum(blocks):] = False
@@ -16453,7 +16477,10 @@ class ConceptualSpace(Space):
             stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
             interval_capacity=getattr(isp, '_interval_capacity', None),
-            shared_encoding=True,
+            # A packed pump reads one sentence window at a time. The legacy
+            # LookNetwork seat limit applies to its encoder, not the backing bank.
+            shared_encoding=not (getattr(model, 'single_pump', False)
+                                 and getattr(model, '_active_stream_plan', None) is not None),
             dtype=self.similarity_codebook.W.dtype, when=when,
             delivered=(getattr(isp, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
@@ -20508,6 +20535,9 @@ class ConceptualSpace(Space):
             downstream consumers continue to receive a SubSpace whose
             event matches what was pushed onto STM.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Ascent):
+            return subspace.cognize(self)
         # The serial per-word caller stages a transient row gate on the space
         # so the public two-argument Space contract remains unchanged. Direct
         # and parallel callers have no staged gate and retain prior behavior.
@@ -20864,6 +20894,9 @@ class ConceptualSpace(Space):
         (this is the codebook's own inverse, owned by the basis, not
         a substrate fold), so reverse stages see the natural shape.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Descent):
+            return GraphPump.descend(self, subspace)
         if subspace.is_empty():
             return subspace
         target = self._adopt_reverse_carrier(subspace)

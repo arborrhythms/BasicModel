@@ -15177,7 +15177,10 @@ class SymbolSpace(Space):
     # products are host dicts read before captured regions, so the island changes
     # no numerics). Moved here from Models._chart_compose_at_C / _ss_*_eager.
     def forward(self, snap):
-        """Grammar COMPOSE over the STM snapshot (populates current_rules)."""
+        """Expose the pump's symbolic field or compose a legacy grammar snapshot."""
+        import GraphPump
+        if isinstance(snap, GraphPump.Ascent):
+            return snap.symbols()
         if snap is None:
             return
         if getattr(self, '_grammar_is_default_only', True):
@@ -15186,7 +15189,10 @@ class SymbolSpace(Space):
             self._compose_eager(snap)
 
     def reverse(self, snap):
-        """Explicit legacy grammar report; absent from the live reverse chain."""
+        """Resolve pump intent or generate a legacy grammar report."""
+        import GraphPump
+        if isinstance(snap, GraphPump.Descent):
+            return GraphPump.intent(snap)
         if snap is None:
             return
         if getattr(self, '_grammar_is_default_only', True):

@@ -1204,7 +1204,16 @@ class STMChunks:
             # With an open order each candidate supplies its own typed read.
             # A dummy still has no order; ReferenceContext rejects that close.
             available = available & ((orders[..., None] < 0) | (orders[..., None] == ranks[:, None]))
-        if exclusions is not None:
+        if exclusions is not None and exclusions.ndim == 3:
+            # A witnessed conflict needs one exclusive coordinate on each side.
+            # Contract one order at a time without expanding a square per candidate.
+            size = min(width, exclusions.size(-1))
+            a, b = own[..., :size] >= .3, candidates[..., :size] >= .3
+            left, right = (a & ~b).float(), b & ~a
+            for order, mask in enumerate(exclusions):
+                opposed = (left @ mask[:size, :size].float()) > 0
+                available = available & ~((opposed & right).any(-1) & (ranks[:, None] == order))
+        elif exclusions is not None:
             x, y = exclusions[:, 1], exclusions[:, 2]
             ax, ay = own.index_select(-1, x) >= .3, own.index_select(-1, y) >= .3
             bx, by = candidates.index_select(-1, x) >= .3, candidates.index_select(-1, y) >= .3
@@ -1896,10 +1905,9 @@ class Memory(MemoryStore, nn.Module):
             n = len(self)
             support = (self.slots[:n].detach() >= .3).float()
             owner = self.owner()
-            orders = self._resolved_orders().clamp_min(0)
-            count = 1 if owner is None else len(owner._order_caps())
-            if n:
-                count = max(count, int(orders.max().item()) + 1)
+            resolved = [max(0, self.order_of_row(row)) for row in range(n)]
+            count = max(1 if owner is None else len(owner._order_caps()), max(resolved, default=0) + 1)
+            orders = self.referent.new_tensor(resolved)
             separate = support[None] * (torch.arange(count, device=support.device)[:, None] == orders)[..., None]
             self._coordinate_counts = separate.sum(1)
             self._coordinate_joint = separate.transpose(1, 2) @ separate

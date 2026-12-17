@@ -252,10 +252,14 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
         bank = stamp_bank_state(bank, sal.state, basic=basic, for_read=True)
     row_filter = sal.row_lanes if open_state and not sync else None
     pump = getattr(model, 'single_pump', False)
-    reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps, row_filter=row_filter,
-                        proprio=proprio, expectation=sal.row_lanes if pump else None,
-                        beta=model.expectation_beta if pump else None,
-                        attachment=projected[2:] if pump and projected is not None and len(projected)>2 else None)
+    if pump and projected is not None:
+        from GraphPump import Ascent
+        reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
+                                       sal.row_lanes, model.expectation_beta, projected[2:] or None))
+    else:
+        reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
+                            row_filter=row_filter, proprio=proprio, expectation=sal.row_lanes if pump else None,
+                            beta=model.expectation_beta if pump else None)
     if return_state and return_band:
         stamp = (sal.state, sal.row_lanes) if sync else _attended_state(sal, activity)
         return reading[0], activity, lit_rows(reading[1]), reading, stamp, sal.where_when
@@ -744,20 +748,6 @@ def _projection_demand(scheduled, names):
     flags = torch.stack((look.any(), stroke.any())).to(tree.dtype)
     read, paint, *operators = torch.cat((flags, tree)).tolist()
     return bool(read), bool(paint), set(operators)
-
-
-def _execution_demand(scheduled, names, pending):
-    """Single-packet dispatch mask for eager ``projectOnDemand`` compose loops."""
-    look, rule, push, tree, reverse, stroke = (scheduled[i] for i in (3, 4, 5, 6, 8, 10))
-    if stroke is None:
-        stroke = tree == names.index('act') if 'act' in names else torch.zeros_like(look)
-    flags = torch.stack((
-        pending.any(), look.any(), push.any(), (rule >= 0).any(),
-        (tree >= 0).any(), (reverse >= 0).any(), stroke.any(),
-    )).to(tree.dtype)
-    p_flag, r_flag, push_flag, rule_flag, tree_flag, rev_flag, paint_flag, *ops = torch.cat((flags, tree)).tolist()
-    return (bool(p_flag), bool(r_flag), bool(push_flag), bool(rule_flag),
-            bool(tree_flag), bool(rev_flag), bool(paint_flag), set(ops))
 
 
 class LoopOperators(NamedTuple):
@@ -1533,7 +1523,6 @@ class Attends:
         open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         budget = walk.history.actions.shape[1]
         capturing = torch.compiler.is_compiling()
-        branch_sync = bool(getattr(self.model, 'branch_on_choice', False)) and not capturing
         fixed_schedule = (capturing or not free(self.present)
                           or getattr(self.model, '_fixed_round_schedule', False))
         enabled_tree = self.model.languageSpace.enabled_tree_operators()
@@ -1685,7 +1674,7 @@ class Attends:
             def _pending_mask(unpacked):
                 rounds = unpacked[0]
                 sc = unpacked[-1]
-                stream_pending = (self.present & ~sc[2] & ~sc[3]) if sc is not None else torch.zeros_like(self.present)
+                stream_pending = (self.present & ~sc[2]) if sc is not None else torch.zeros_like(self.present)
                 if pump:
                     return (self.present & ~rounds[0].closed) | stream_pending
                 # A round is run while a row remains open (including no-op turns
@@ -1750,13 +1739,8 @@ class Attends:
                                 lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
-        # branchOnChoice already resolved this bit at issue. Dense schedules
-        # carry the same fixed shapes and mask inactive attachments on device.
-        tree_due = not branch_sync
-
         def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
                        has_tree=True, has_reverse=True, has_stroke=True, fields=None):
-            nonlocal tree_due
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 stream_active_live(s.full_live, s.word_slots, stream_plan, stream_carry[0])
@@ -1775,9 +1759,8 @@ class Attends:
                 place = torch.where(active & (carry.node >= 0), slots[0], -1)
                 inputs, ascent = self._pump_up(state, incoming, inputs, carry, cur_live,
                     None if stream_carry is None else stream_carry[0], active,
-                    (carry.seed, place) if tree_due else ())
-                if tree_due:
-                    grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
+                    (carry.seed, place))
+                grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
                 field = ascent[0]
                 eligible = cur_live & ~state.accepted & active[:, None]
                 if self.supplied is not None:
@@ -1808,7 +1791,7 @@ class Attends:
             previous_stm = grammar[2][0]
             if sync:
                 committed_inputs, committed_buffer = inputs, buffer
-            active_trees = None if fixed_schedule or branch_sync or not has_tree else set(tree[tree >= 0].tolist())
+            active_trees = None if fixed_schedule or not has_tree else set(tree[tree >= 0].tolist())
             field_ops = active_trees if fields is None else fields
             addressed = acting_now is not None and buffer.surface is not None
             if lagged:
@@ -1825,24 +1808,6 @@ class Attends:
                     (cur_live & ~state.accepted).any(-1))
                 encoded = s.attention_network.encoding(cog)
                 view = (encoded, stack, record)
-            if branch_sync:
-                _stroke_op = (acting_now if acting_now is not None
-                              else (tree == self.model.languageSpace.TREE_OPERATORS.index('act')
-                                    if s.has_act and 'act' in enabled_tree else torch.zeros_like(rows)))
-                has_look_step, has_push, has_rule, has_tree, has_reverse, has_stroke = torch.stack((
-                    rows.any(), pushing.any(), (rule >= 0).any(),
-                    (tree >= 0).any(), (reverse >= 0).any(),
-                    _stroke_op.any() if s.has_act else rows.new_zeros(()),
-                )).tolist()
-                has_look = False if pump else bool(has_look_step)
-                has_stroke = bool(s.has_act and has_stroke)
-                if has_tree and fields is None:
-                    active_trees = set(tree[tree >= 0].tolist())
-                    field_ops = active_trees
-                else:
-                    active_trees = None if fixed_schedule or branch_sync or not has_tree else set(tree[tree >= 0].tolist())
-                    field_ops = active_trees if fields is None else fields
-
             def apply_rule(grammar, word_at):
                 took = rule >= 0
                 closing = took & ~(cur_live & ~state.accepted).any(-1)
@@ -1872,28 +1837,21 @@ class Attends:
 
 
             if pump:
-                word, pushed = torch.full_like(rule, -1), {}
-                if has_push:
-                    grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
-                    word = torch.where(pushing, peak.place, -1)
-                    state.record(word.clamp_min(0), pushing)
-                    inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
-                    inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
-                    if buffer.surface is not None:
-                        surface = buffer.surface.observe(s.bank.row_ids, ascent[5].values.detach(),
-                                                         eligible, word, expected=carry.expected.detach())
-                        buffer = buffer._replace(surface=surface)
-                else:
-                    pushing = torch.zeros_like(rows)
-                if has_rule:
-                    column = (rounds.turn - 1).expand_as(rule)
-                    closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
-                    grammar, inputs, node, seed, missed = GraphTree.attach(
-                        self.model, state.chooser, rule, column, grammar, inputs)
-                else:
-                    node, seed = torch.full_like(rule, -1), opening.seed
-                if branch_sync:
-                    tree_due = has_rule
+                # The push and rule masks select the writes on each stream.
+                pushed = {}
+                grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
+                word = torch.where(pushing, peak.place, -1)
+                state.record(word.clamp_min(0), pushing)
+                inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
+                inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
+                if buffer.surface is not None:
+                    surface = buffer.surface.observe(s.bank.row_ids, ascent[5].values.detach(),
+                                                     eligible, word, expected=carry.expected.detach())
+                    buffer = buffer._replace(surface=surface)
+                column = (rounds.turn - 1).expand_as(rule)
+                closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
+                grammar, inputs, node, seed, missed = GraphTree.attach(
+                    self.model, state.chooser, rule, column, grammar, inputs)
             elif acting_now is not None:
                 # Each reader has a private cursor. Reserve the departing
                 # address without waiting for the grammar's arrival result.
@@ -2241,9 +2199,10 @@ class Attends:
             else:
                 slots = (word_at, closed, failed_ops)
             if pump:
-                inputs, buffer, outgoing = GraphPump.descend(
+                command = GraphPump.Descent(
                     self, inputs, committed_inputs, previous_stm, buffer, active & ~rounds.closed,
                     tree, encoded, acting_now, _pool_tail_of(loop_state[8]), cur_live, enabled_tree, ascent[5])
+                inputs, buffer, outgoing = self.model.reverse(command, field=None)
                 outgoing = outgoing._replace(node=node, seed=seed.detach())
             elif sync:
                 # read_look already composed the full hierarchy and spread
@@ -2312,32 +2271,6 @@ class Attends:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             if capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
-            elif branch_sync and not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
-                tree_names = self.model.languageSpace.TREE_OPERATORS
-                for tick in range(budget):
-                    step = unpack(result)
-                    pending = _pending_mask(step)
-                    (has_pending, has_look, has_push, has_rule,
-                     has_tree, has_reverse, has_stroke, fields) = _execution_demand(step[0], tree_names, pending)
-                    if not has_pending:
-                        if not pump and self.supplied is None and walk.known.shape[1]:
-                            dummy = torch.ones_like(walk.known, dtype=torch.float32)
-                            for _ in range(tick, budget):
-                                torch.multinomial(dummy, 1)
-                        break
-                    result = pack(_body_step(
-                        step, has_look=has_look, has_push=has_push, has_rule=has_rule,
-                        has_tree=has_tree, has_reverse=has_reverse,
-                        has_stroke=bool(s.has_act and has_stroke), fields=fields))
-            elif branch_sync:
-                for tick in range(budget):
-                    if not bool(_pending_mask(unpack(result)).any()):
-                        if not pump and self.supplied is None and walk.known.shape[1]:
-                            dummy = torch.ones_like(walk.known, dtype=torch.float32)
-                            for _ in range(tick, budget):
-                                torch.multinomial(dummy, 1)
-                        break
-                    result = pack(_body_step(unpack(result)))
             else:
                 # The static fallback also serves eager accelerators. Hold
                 # all carries still after the last row finishes.
@@ -2361,7 +2294,7 @@ class Attends:
                 rows, rules, push, tree, reverse = (scheduled[i] for i in (3, 4, 5, 6, 8))
                 sc = loop_out[-1]
                 stream_pending = (
-                    (self.present & ~sc[2] & ~sc[3])
+                    (self.present & ~sc[2])
                     if sc is not None else torch.zeros_like(self.present)
                 )
                 pending = ((self.present & ~scheduled[0].closed) | stream_pending | rows | push |
@@ -2394,7 +2327,7 @@ class Attends:
             self._viterbi_values = None
             self._viterbi_step_costs = None
         if final_stream_carry is not None:
-            _, final_completed, _, _, final_active_hist, final_seg_hist, *_ = final_stream_carry
+            _, final_completed, stopped, _, final_active_hist, final_seg_hist, *_ = final_stream_carry
             self.completed_sentences = final_completed.detach()
             self._stream_active_hist = final_active_hist
             self._stream_seg_hist = final_seg_hist
@@ -2405,6 +2338,11 @@ class Attends:
                 if packet is None:
                     self.model._last_stream_completed = self.completed_sentences.tolist()
                 else:
+                    if pump:
+                        packet.require(stopped, 'single pump exhausted its schedule before all lanes drained')
+                    if getattr(self.model, '_report_stream_rounds', False):
+                        packet.report_counts(final_active_hist[:-1].sum(0),
+                                             partial(setattr, self.model, '_last_stream_rounds'))
                     packet.report_counts(self.completed_sentences,
                                          partial(setattr, self.model, '_last_stream_completed'))
         else:
@@ -2432,7 +2370,7 @@ class Attends:
         # distinguish the executed turns; the recurrence itself stops at done.
         capturing = torch.compiler.is_compiling()
         pushed_all = self._look_inputs.history.decisions['pushed']
-        if capturing or (not free(pushed_all) and not branch_sync):
+        if capturing or not free(pushed_all):
             walk.taken = budget
             self._round_count = budget + 1
             self._decision_count = self._field_count = walk.taken
@@ -2466,8 +2404,7 @@ class Attends:
             from RootExecution import RootExecutor
             language = self.model.languageSpace
             field, tree = RootExecutor.from_language(language).automatic(
-                language, self._look_inputs.state, stm, self.present,
-                branch=branch_sync, skip_propagate=pump and branch_sync)
+                language, self._look_inputs.state, stm, self.present)
             self._look_inputs = self._look_inputs.with_cognitive(field)
             grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         close_state(grammar)
@@ -3368,7 +3305,12 @@ class Attends:
         if view is None:
             cognitive, held_stack, record = self._round_view(
                 state, rounds, inputs, held_stack, buffer, pool_carry, words_left)
-            if committed is None:
+            if concept_ready is not None:
+                # The pump has already read its active percept window. Only the
+                # separate look network consumes the padded percept projection.
+                encoded = s.attention_network.encoding(cognitive, include_percepts=False)
+                attention = s.attention_network.decide(encoded, held_stack)
+            elif committed is None:
                 attention = s.attention_network(cognitive)
             else:
                 attention = committed[0]._replace(encoded=s.attention_network.encoding(cognitive))
@@ -3431,7 +3373,8 @@ class Attends:
 
     @staticmethod
     def _checkpointed_narrow(narrow_field, model, bank, request, own, concepts, known, unread, current,
-                             *, field_caps, previous=None, proprio=None, intension=None, projected=None):
+                             *, field_caps, previous=None, proprio=None, intension=None, projected=None,
+                             window=None):
         """Run narrow_field under activation checkpointing to bound per-round tape memory."""
         from torch.utils.checkpoint import checkpoint as _torch_checkpoint
         from Understanding import ConceptualField as _ConceptualField
@@ -3451,8 +3394,12 @@ class Attends:
             if has_prop:
                 idx += 1
             inten = args[idx] if has_int else None
+            page = bank
+            if window is not None:
+                from StreamBrick import slice_stream_bank
+                page, own_arg, *_ = slice_stream_bank(*window, own_arg)
             lf, ex, wd, lk, lt, perc, inv, lst = narrow_field(
-                model, bank, req, own_arg, conc, kn, unr, cur,
+                model, page, req, own_arg, conc, kn, unr, cur,
                 field_caps=field_caps, return_state=True, projected=projected,
                 **({} if prev is None else dict(previous=prev)),
                 **({} if prop is None else dict(proprio=prop)),
@@ -3503,10 +3450,26 @@ class Attends:
         regions = None if s.compiling else s.regions
         stream_win = getattr(s, 'stream_window', None)
         use_window = stream_win is not None and sent_idx is not None
+        use_ckpt = (
+            os.environ.get('BASICMODEL_CHECKPOINT_NARROW', '1') != '0'
+            and torch.is_grad_enabled()
+            and not torch.compiler.is_compiling()
+            and not getattr(self, '_capturing_compose', False)
+        )
+        window = None
         if use_window:
             from StreamBrick import slice_stream_bank, unpad_stream_narrow
-            bank_arg, own_arg, w_idx, w_valid, o_idx, o_valid = slice_stream_bank(
-                stream_win, bank, sent_idx, own)
+            if use_ckpt and not regions and model.single_pump:
+                # Hold the shared bank and this turn's addresses. A captured
+                # copy of every gathered table would live until backward.
+                window = stream_win, bank, sent_idx
+                bank_arg, own_arg = bank, own
+                lane = torch.arange(len(sent_idx), device=sent_idx.device)
+                at = sent_idx.clamp(0, stream_win.word_idx.size(1)-1)
+                w_idx, w_valid, o_idx, o_valid = (t[lane, at] for t in stream_win[:4])
+            else:
+                bank_arg, own_arg, w_idx, w_valid, o_idx, o_valid = slice_stream_bank(
+                    stream_win, bank, sent_idx, own)
             concepts_arg = concepts.gather(1, w_idx).masked_fill(~w_valid, -1)
             known_arg = state.known.gather(1, w_idx) & w_valid
             unread_arg = unread.gather(1, w_idx) & w_valid
@@ -3522,18 +3485,12 @@ class Attends:
                 if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, 1)
         narrow_field = s.narrow_fn
-        use_ckpt = (
-            os.environ.get('BASICMODEL_CHECKPOINT_NARROW', '1') != '0'
-            and torch.is_grad_enabled()
-            and not torch.compiler.is_compiling()
-            and not getattr(self, '_capturing_compose', False)
-        )
         if use_ckpt:
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = (
                 self._checkpointed_narrow(
                     narrow_field, model, bank_arg, request, own_arg, concepts_arg, known_arg, unread_arg, current,
                     field_caps=self._native_field_caps, previous=previous,
-                    proprio=own_rows, intension=intension, projected=projected))
+                    proprio=own_rows, intension=intension, projected=projected, window=window))
         else:
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
                 model, bank_arg, request, own_arg, concepts_arg, known_arg, unread_arg, current,

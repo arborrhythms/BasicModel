@@ -21,12 +21,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-size', type=int, required=True)
     parser.add_argument('--sentences-per-brick', type=int, default=1)
+    parser.add_argument('--occurrence-capacity', type=int,
+                        help='Override the packing capacity in the temporary benchmark XML')
     parser.add_argument('--seed', type=int, required=True)
+    parser.add_argument('--sparse-graph', action='store_true')
+    parser.add_argument('--no-branch-on-choice', action='store_true',
+                        help='Compatibility spelling. Dispatch always stays on device.')
     parser.add_argument('--profile', action='store_true')
     parser.add_argument('--profile-rounds', action='store_true',
                         help='Synchronize at each round region and report exclusive times')
-    parser.add_argument('--branch-on-choice', action=argparse.BooleanOptionalAction, default=True,
-                        help='Use eager host dispatch. Disable for a device-only boundary check.')
     parser.add_argument('--viterbi', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--inverse', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
@@ -34,10 +37,12 @@ def main():
     args = parser.parse_args()
     args.profile |= args.profile_rounds
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
-    config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>'
-                                     '<branchOnChoice>true</branchOnChoice>')
-    if not args.branch_on_choice:
-        config = config.replace('<branchOnChoice>true', '<branchOnChoice>false')
+    config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
+    if args.occurrence_capacity is not None:
+        config = config.replace('<occurrenceCapacity>64</occurrenceCapacity>',
+                                f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
+    if args.sparse_graph:
+        config = config.replace('</singlePump>', '</singlePump><sparseGraph>true</sparseGraph>')
     if not args.viterbi:
         config = config.replace('<architecture>', '<architecture><viterbiCredit>false</viterbiCredit>')
     if not args.predictors:
@@ -51,7 +56,7 @@ def main():
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
-            assert model.single_pump and model.branch_on_choice == args.branch_on_choice
+            assert model.single_pump and model.sparse_graph == args.sparse_graph
             assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
             from AttentionNetwork import AttentionNetwork
@@ -65,6 +70,7 @@ def main():
             model._batch_size_calibrated = True
             _install_space_cut(patch, model)
             model.sentences_per_brick = args.sentences_per_brick
+            model._report_stream_rounds = True
             counters = Counter()
             stack = []
             regions = []
@@ -77,7 +83,7 @@ def main():
                         print('PHASE', fn.__name__, torch.mps.current_allocated_memory() // 2**20,
                               torch.mps.driver_allocated_memory() // 2**20, flush=True)
                     name = fn.__name__
-                    key = name
+                    key = "matrix_preparation" if name == "__init__" else name
                     if args.profile_rounds:
                         if name in ('_field_pi_columns', 'occupied_products', '_field_codes',
                                     'order_field_pi_sparse', 'order_field_pi_dense', 'field', 'order_fields'):
@@ -101,6 +107,15 @@ def main():
                             stack[-1] += duration
                 return measure
             if args.profile:
+                if args.sparse_graph:
+                    from SparseGraph import Operator
+                    prepare = timed(Operator.__init__)
+                    def matrix(op, *a, **kw):
+                        prepare(op, *a, **kw)
+                        calls['matrices'] += 1
+                        calls['narrow_rows'] += op.narrow
+                        calls['wide_rows'] += len(op.weight) - op.narrow
+                    patch.setattr(Operator, '__init__', matrix)
                 import GradientProjection
                 import SentenceTraining
                 from InverseLearning import InverseSession, InverseConceptualOrderTrainer
@@ -170,6 +185,8 @@ def main():
                 counters.clear()
                 calls.clear()
                 _sync(device)
+                from torch._dynamo.utils import counters as graph_counts
+                before_graphs = graph_counts['stats']['unique_graphs']
                 start = time.perf_counter()
                 result = orig(owner, *a, **kw)
                 _sync(device)
@@ -181,8 +198,10 @@ def main():
                 if args.profile:
                     counters['runBatch'] = wall - sum(counters.values())
                 report = dict(brick=len(results), device=str(device), B=args.batch_size, S=args.sentences_per_brick,
-                    branch_on_choice=model.branch_on_choice,
-                    seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
+                    graphs=graph_counts['stats']['unique_graphs'] - before_graphs,
+                    capacity=owner.occurrence_capacity, scheduled=owner._active_stream_budget if stream else None,
+                    lane_rounds=owner._last_stream_rounds if stream else None, lane_counts=counts,
+                    packed=list(map(len, texts)), seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
