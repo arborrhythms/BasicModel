@@ -66,7 +66,7 @@ class WhereRegistry:
         rows = [(lo, *self.boxes[name][0], *self.boxes[name][1])
                 for name, (lo, hi) in self.slices.items() if hi > lo]
         self.encoding.register_buffer('box_table',
-            torch.tensor(rows, dtype=torch.long).reshape(len(rows), 1 + 2 * WHERE_AXES),
+            torch.tensor(rows, dtype=torch.long, device="cpu").reshape(len(rows), 1 + 2 * WHERE_AXES),
             persistent=False)
         self.operations_origin = None
 
