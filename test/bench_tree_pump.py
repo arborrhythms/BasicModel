@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--batch-size', type=int, required=True)
     parser.add_argument('--sentences-per-brick', type=int, default=1)
     parser.add_argument('--seed', type=int, required=True)
+    parser.add_argument('--sparse-graph', action='store_true')
     parser.add_argument('--profile', action='store_true')
     parser.add_argument('--profile-rounds', action='store_true',
                         help='Synchronize at each round region and report exclusive times')
@@ -33,6 +34,8 @@ def main():
     args.profile |= args.profile_rounds
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
+    if args.sparse_graph:
+        config = config.replace('</singlePump>', '</singlePump><sparseGraph>true</sparseGraph>')
     if not args.viterbi:
         config = config.replace('<architecture>', '<architecture><viterbiCredit>false</viterbiCredit>')
     if not args.predictors:
@@ -46,7 +49,7 @@ def main():
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
-            assert model.single_pump
+            assert model.single_pump and model.sparse_graph == args.sparse_graph
             assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
             from AttentionNetwork import AttentionNetwork
@@ -72,7 +75,7 @@ def main():
                         print('PHASE', fn.__name__, torch.mps.current_allocated_memory() // 2**20,
                               torch.mps.driver_allocated_memory() // 2**20, flush=True)
                     name = fn.__name__
-                    key = name
+                    key = "matrix_preparation" if name == "__init__" else name
                     if args.profile_rounds:
                         if name in ('_field_pi_columns', 'occupied_products', '_field_codes',
                                     'order_field_pi_sparse', 'order_field_pi_dense', 'field', 'order_fields'):
@@ -96,6 +99,15 @@ def main():
                             stack[-1] += duration
                 return measure
             if args.profile:
+                if args.sparse_graph:
+                    from SparseGraph import Operator
+                    prepare = timed(Operator.__init__)
+                    def matrix(op, *a, **kw):
+                        prepare(op, *a, **kw)
+                        calls['matrices'] += 1
+                        calls['coefficients'] += op.weight._nnz()
+                        calls['capacity'] += op.weight.numel()
+                    patch.setattr(Operator, '__init__', matrix)
                 import GradientProjection
                 import SentenceTraining
                 from InverseLearning import InverseSession, InverseConceptualOrderTrainer

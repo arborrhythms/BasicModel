@@ -1651,11 +1651,14 @@ class SparseSigma4(SelectedSigma):
 
     def sums_with_routes(self, values, inputs, rows):
         """Return raw sums and the same gated weights for the return trip."""
-        routes = self._full_weights_lanes(inputs)
+        routes = None if hasattr(self, '_graph_matrix') else self._full_weights_lanes(inputs)
         return self._sums(values, inputs, rows, False, piles=True, full_routes=routes), routes
 
     def _sums(self, values, inputs, rows, stream_rows, *, piles=False,
               reduce_lanes=False, signed_input=False, filtered_presence=False, full_routes=None):
+        matrix = getattr(self, '_graph_matrix', None)
+        if matrix is not None and piles and not filtered_presence:
+            return matrix.forward(values, inputs, rows, stream_rows)
         # A full bank with no indexed routes has zero contribution
         # outside its candidate seats. Avoid constructing an empty LDU.
         sparse = None
@@ -1714,6 +1717,9 @@ class SparseSigma4(SelectedSigma):
         ids = torch.as_tensor(inputs, device=sums.device, dtype=torch.long)
         if not len(ids):
             return sums.new_zeros(0, *sums.shape[1:])
+        matrix = getattr(self, '_graph_matrix', None)
+        if matrix is not None and not gate and (known is None or matrix.op.free_factors is not None):
+            return matrix.reverse(sums, index_range(self.nOutput, sums.device), ids, known)
         # 1. Sparse indexed entries via SelectedSigma's two-lane normalized transpose.
         active = torch.arange(self.nOutput, device=sums.device)
         if self.four_routes is not None or not self.negation.scale:
@@ -1766,6 +1772,10 @@ class SparseSigma4(SelectedSigma):
         return out
 
     def back_lanes(self, sums, active_rows, known=None, *, full_routes=None, products=None):
+        matrix = getattr(self, '_graph_matrix', None)
+        if matrix is not None and known is None:
+            ids = index_range(self.nInput, sums.device) if products is None else products
+            return ids, matrix.reverse(sums, active_rows, ids)
         cols, result = super().back_lanes(sums, active_rows, known)
         if not hasattr(self, 'source_range'):
             return cols, result

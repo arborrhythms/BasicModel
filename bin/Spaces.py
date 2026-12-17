@@ -12069,6 +12069,9 @@ class PartSpace(Space):
         model can retain the full cumulative fold ladder explicitly without
         changing this public PS/WS-symmetric signature.
         """
+        import GraphPump
+        if isinstance(in_sub, GraphPump.Ascent):
+            return in_sub.perceive()
         x_subspace = in_sub
         if isinstance(x_subspace, SubSpaceView):
             word_local_parts = bool(
@@ -12222,6 +12225,9 @@ class PartSpace(Space):
         attention / VQ chain. ``invertible`` paths use the LDU solve to
         avoid materializing the dense inverse weights.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Descent):
+            return GraphPump.manifest(subspace)
         activity = getattr(subspace, '_radix_activity', None)
         if activity is not None:
             event = self.percept_store.decode_activity(activity)[:, None]
@@ -12648,6 +12654,9 @@ class ModalSpace(Space):
         demuxed subspace or via slicing the muxed event), runs each
         through its dedicated branch space, then re-muxes the outputs.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Ascent):
+            return subspace.perceive()
         if subspace.is_empty():
             return subspace
         self.subspace.copy_context(subspace)
@@ -12702,6 +12711,9 @@ class ModalSpace(Space):
         runs each modal sub-space's reverse, then re-concatenates them
         into the original muxed layout for the outgoing subspace.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Descent):
+            return GraphPump.manifest(subspace)
         if subspace.is_empty():
             return subspace
         self._adopt_reverse_carrier(subspace)
@@ -20506,6 +20518,9 @@ class ConceptualSpace(Space):
             downstream consumers continue to receive a SubSpace whose
             event matches what was pushed onto STM.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Ascent):
+            return subspace.cognize(self)
         # The serial per-word caller stages a transient row gate on the space
         # so the public two-argument Space contract remains unchanged. Direct
         # and parallel callers have no staged gate and retain prior behavior.
@@ -20862,6 +20877,9 @@ class ConceptualSpace(Space):
         (this is the codebook's own inverse, owned by the basis, not
         a substrate fold), so reverse stages see the natural shape.
         """
+        import GraphPump
+        if isinstance(subspace, GraphPump.Descent):
+            return GraphPump.descend(self, subspace)
         if subspace.is_empty():
             return subspace
         target = self._adopt_reverse_carrier(subspace)

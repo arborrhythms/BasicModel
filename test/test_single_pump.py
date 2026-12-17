@@ -1,4 +1,5 @@
 """One matched traversal per Attention choice."""
+import pytest
 import torch
 from HostReads import HostReads, accelerator_rules
 
@@ -107,6 +108,20 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
             committed.append(written)
             return result, written
         monkeypatch.setattr(GraphPump, 'enqueue', check)
+        # Count only typed pump traversals, excluding sentence staging.
+        from GraphPump import Ascent, Descent
+        path = []
+        def trace(space, method, kind, label):
+            original = getattr(space, method)
+            def call(x, *args, **kw):
+                if isinstance(x, kind):
+                    path.append(label)
+                return original(x, *args, **kw)
+            monkeypatch.setattr(space, method, call)
+        for space, label in ((model, 'M'), (model.perceptualSpace, 'PS'),
+                             (model._concept_owner(), 'CS'), (model.symbolSpace, 'SS')):
+            trace(space, 'forward', Ascent, label)
+            trace(space, 'reverse', Descent, '-' + label)
         wrap(SentenceAttends, 'narrow', 'up')
         wrap(Salience, 'imagine', 'down')
         wrap(GraphPump, 'output', 'output')
@@ -114,6 +129,7 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         _, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['alpha'])),
                              single_pump=True)
         assert events == ['up','choose','down','output'] * 3
+        assert path == ['M', 'PS', 'CS', 'SS', '-M', '-SS', '-CS', '-PS'] * 3
         assert torch.stack(committed).sum() == 1
         for stage in ('Ascent', 'Attention', 'Descent', 'Feedback'):
             assert profile['networks'][stage]['calls'] == 3
@@ -121,7 +137,8 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         model.End()
 
 
-def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sparse_graph", [False, True])
+def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, sparse_graph):
     from pathlib import Path
     from types import SimpleNamespace
     from Models import BaseModel
@@ -133,7 +150,8 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
     config = tmp_path / 'pump.xml'
     base = Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml'
     config.write_text(base.read_text().replace('<architecture>',
-        '<architecture><singlePump>true</singlePump><viterbiCredit>true</viterbiCredit>'
+        f'<architecture><singlePump>true</singlePump><sparseGraph>{str(sparse_graph).lower()}</sparseGraph>'
+        '<viterbiCredit>true</viterbiCredit>'
         '<sigmaPiPredictors>true</sigmaPiPredictors>').replace('<training>',
         '<training><inverseSigmaPi>true</inverseSigmaPi><localBoundaryCut>true</localBoundaryCut>'))
     model, _ = BaseModel.from_config(str(config), data=Data())
@@ -170,6 +188,8 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
             commit()
         monkeypatch.setattr(session, 'commit', checked)
         model.runEpoch(optimizer=opt, batchSize=1, split='train', max_batches=1)
+        assert model.sparse_graph == sparse_graph
+        assert not any(hasattr(m, "_graph_matrix") for m in model.modules())
         assert called == [True] and not session.receipts
         assert credits and all(t.isfinite().all() for group in credits for t in group)
     finally:

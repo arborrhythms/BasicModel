@@ -7000,3 +7000,94 @@ and one measured brick. All three single-pump probes exited 0.
 
 The S=1 B=8 reconstruction matches both earlier schedules exactly.
 The former eager branching benchmark recorded 105 / 1 / 0 on that case.
+
+### Paired sparse graph on ArborStudio
+
+2026-12-17, from `f2d136988`. A focused single pump now enters
+`BasicModel.forward` with a cached encounter and `BasicModel.reverse` with
+the chosen command. The [pump test](../test/test_single_pump.py) follows
+three decisions through PS → CS → SS and SS → CS → PS. PS reads the
+percept bank, CS evaluates the orders and SS exposes their symbolic field.
+The return resolves intent, descends once, then produces sensory expectations
+and motor output. A bank-only return requests the bank's rows directly.
+Motor and imagination consumers can need rows absent from the input.
+They share a single full bottom read when enabled.
+
+The [experimental matrix path](../bin/SparseGraph.py) requires
+`architecture.sparseGraph=true`, `singlePump=true`, independent lanes and
+`training.inverseSigmaPi=true`. It is off by default. An occupied Sigma
+uses one COO matrix with adjacent scalar indices for each pair. A field
+Pi uses one exponent matrix applied to batched log coordinates. Established
+and candidate rows share each execution matrix. The local learning and
+checkpoint formats still own the editable parameters. A zero coefficient
+drops out of the next sparse layout without moving its seat. No new
+threshold prunes small positive coefficients.
+
+The inverse uses thin SVD factors at the brick boundary. Singular values
+at or below max(2⁻²⁰, 2⁻¹² times the largest singular value) contribute
+zero. When the delay is known, subtract its contribution and invert only
+the free columns. Wide rectangular SVDs exceed MPS threadgroup limits on
+this machine. Preparation uses CPU before entering the brick, then sends
+the sparse operator and inverse factors to the device. The timing includes
+preparation. The census starts inside the brick. This experiment covers
+the conceptual field products and paired Sigma reads. Named symbol
+membership, filtered percept gates and the base percept encoding retain
+their specialized paths.
+
+Direct MPS bf16 eager on ArborStudio, one warmup and one steady B=8
+S=1 brick, `math_chain` with space cuts. Use the [device command](#device-only-choice-dispatch)
+and add `--sparse-graph` for the new matrices. For timing, run
+`test/bench_tree_pump.py --seed 1 --batch-size 8 --profile` with or without
+that flag. Both completed eight sentences and 39 words. Memory columns
+are final samples in MiB. Times are seconds.
+
+| Path | Wall | Sent/s | Words/s | Attention | Gradients | Input reconstruction | Alloc | Driver |
+|---|---|---|---|---|---|---|---|---|
+| Restored space chain | 3.497 | 2.288 | 11.153 | 2.307 | 0.305 | 0.6190747618675232 | 949 | 3604 |
+| Paired sparse and SVD | 5.806 | 1.378 | 6.717 | 4.006 | 0.302 | 0.6226478219032288 | 945 | 3636 |
+
+The chain alone reproduced the previous steady reconstruction exactly.
+The sparse experiment changed it. Nine matrices contained 1,436,042
+nonzeros over 2,247,296 positions (63.9% density on the compact rows).
+Matrix preparation took 232 ms including the sorted adjoint. Each run made 52 focused ascents.
+
+To isolate SpMM, a separate timing run kept the same matrix and SVD
+preparation, materialized `op.weight.cpu().to_dense().to(device)` once
+per operator at the break and replaced only the sparse multiplication
+in `Operator.apply` with dense `@`. This diagnostic took 3.676 s
+(2.176 sentences/s), including 1.982 s in Attention and 207 ms in
+preparation. Reconstruction was 0.6226478815078735. The large timing
+difference at this density is primarily in the forward kernel. These
+one-brick comparisons do not establish a density crossover or learning
+quality. The diagnostic is separate from production.
+
+All three MPS sparse probes exited 0 under accelerator rules and in
+the final native ATen census.
+
+| S | B | Completed | Pre / packet / post | Input reconstruction |
+|---|---|---|---|---|
+| 1 | 8 | 8 | 0 / 1 / 0 | 0.6226478219032288 |
+| 2 | 4 | 5 | 0 / 1 / 0 | 0.6323564648628235 |
+| 2 | 8 | 9 | 0 / 1 / 0 | 0.669325590133667 |
+
+The initial chain run passed 91 CPU tests. The subsequent matrix run
+passed 80 of 81, and a narrower rerun passed 43 of 44. Both failures
+were the existing [intermittent zero upstream credit](../todo.md#open-issues)
+case at `test_inverse_sigma_pi.py:263`. That test constructs a dense
+`SigmaPi4Layer` without a conceptual graph. Its assertion is unchanged.
+The paired matrix tests check one sparse multiply per read, mixed rows,
+pruned edges, exact absence, dependent rows, delayed input conditioning
+and inverse log credit. Both versions of the Viterbi training test passed.
+
+The native census (`--aten-census`) caught an issue beyond the Python
+probe. The first B=8 sparse run made five ATen scalar reads during MPS
+COO coalescing in backward. Ordinary input gradients now use the
+coalesced transpose of the same W prepared before the brick. It carries
+no independent parameters. Local inverse credit continues to use the
+SVD. The B=8 native census returned to 0 / 1 / 0 with unchanged
+reconstruction. A regression checks the coalesced forward and adjoint
+operands and compares input gradients to a dense reference.
+
+The final CPU matrix and single-pump run passed all 30 tests. The six
+existing sentence fullgraph cases passed with slow coverage enabled.
+Those cases do not certify Inductor capture of the opt-in COO operator.

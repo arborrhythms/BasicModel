@@ -107,15 +107,68 @@ def output(canvas, junctions, capacity):
     return canvas, junctions._replace(activity=strength).feedback(accepted, capacity)
 
 
-def descend(reader, inputs, before, previous_stm, buffer, active, tree, encoded,
-            acting, tail, live, enabled, observed):
-    """Resolve field requests, emphasis and motor drive on one set of columns."""
-    import Salience
-    from SentenceAttends import strongest
+class Ascent(NamedTuple):
+    """One cached encounter. Never opens a new sentence or advances STM."""
+    owner: object
+    bank: object
+    activity: torch.Tensor
+    previous: object
+    caps: object
+    proprio: object
+    expectation: torch.Tensor
+    beta: float
+    attachment: object
+    percepts: object = None
+    composition: object = None
+
+    def perceive(self):
+        return self._replace(percepts=self.owner.basic_percepts.read_bank(self.bank, self.activity))
+
+    def cognize(self, owner):
+        from SentenceAttends import bound_content
+        reading = gate(self.percepts, self.expectation, self.beta)
+        return self._replace(composition=bound_content(
+            owner, reading, self.previous, self.caps, proprio=self.proprio, attachment=self.attachment))
+
+    def symbols(self):
+        from Understanding import ConceptualField
+        knowing, binding, zero, acts, selected = self.composition
+        wires = self.owner._reading_wires(self.bank, None)
+        field = ConceptualField.from_composition(binding[2], knowing, self.percepts.where,
+                                                 self.percepts.when, wires)
+        return field, self.percepts, binding, zero, acts, selected
+
+
+class Descent(NamedTuple):
+    reader: object
+    inputs: object
+    before: object
+    previous_stm: object
+    buffer: object
+    active: torch.Tensor
+    tree: torch.Tensor
+    encoded: object
+    acting: object
+    tail: object
+    live: object
+    enabled: object
+    observed: object
+    source: object = None
+    seed: object = None
+    brush: object = None
+    articulation: object = None
+    down: object = None
+    learning: object = None
+
+
+def intent(tick):
+    """SS resolves the selected tree operand and motor intent."""
     from Memory import STMChunks
+    reader, inputs, before, previous_stm, buffer, active, tree, encoded, acting, tail, live, enabled = tick[:12]
     s = reader._walk_state
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
+    articulation = None
     # Ordinary activation directs the next encounter via this descent.
     source = inputs.current.transpose(0, 1).unsqueeze(2)
     if ('visualize' in enabled or 'extend' in enabled) and previous_stm is not None:
@@ -136,6 +189,13 @@ def descend(reader, inputs, before, previous_stm, buffer, active, tree, encoded,
                                                  encoded=encoded, cur_live=live, propose=True)
         source = (source + motor * acting[None, :, None, None]).clamp(0., 1.)
     source = torch.where(active[None, :, None, None], source, 0.)
+    return tick._replace(source=source, seed=seed, brush=brush, articulation=articulation)
+
+
+def descend(owner, tick):
+    """CS inverts all conceptual orders once for the shared intent."""
+    import Salience
+    reader, before, source = tick.reader, tick.before, tick.source
     prior = before.observed
     session = getattr(reader.model, '_inverse_session', None)
     local = session is not None and reader.model.training and torch.is_grad_enabled()
@@ -143,11 +203,24 @@ def descend(reader, inputs, before, previous_stm, buffer, active, tree, encoded,
     down, = Salience.imagine(owner, (source,),
                              previous=(None if prior is None else prior.transpose(0, 1),),
                              replay=True, learning=learning)
-    # Finish Order 0 once. Sensory rows, visualization and motor junctions
-    # are views of this same bottom, even when their demands coincide.
-    all_rows = range(len(owner.basic_percepts.index))
-    bottom = Salience.visualize(owner, down, all_rows).squeeze(2)
-    expected = bottom.index_select(0, s.bank.row_ids)
+    return tick._replace(down=down, learning=learning)
+
+
+def manifest(tick):
+    """PS exposes the sensory expectation and emits from the same junctions."""
+    import Salience
+    from SentenceAttends import strongest
+    (reader, inputs, before, _, buffer, active, tree, _, acting, _, _, enabled, observed,
+     source, seed, brush, articulation, down, learning) = tick
+    s = reader._walk_state
+    owner = s.owner
+    names = reader.model.languageSpace.TREE_OPERATORS
+    canvas = buffer.painted
+    # Only motor output and free imagination need unobserved rows.
+    whole = brush is not None or 'visualize' in enabled or 'imagine' in enabled
+    rows = range(len(owner.basic_percepts.index)) if whole else s.bank.row_ids
+    bottom = Salience.visualize(owner, down, rows).squeeze(2)
+    expected = bottom.index_select(0, s.bank.row_ids) if whole else bottom
     if learning is not None:
         # Match the upward encounter with its own downward target at the
         # same physical rows. No second inverse or speculative witness.
@@ -160,7 +233,7 @@ def descend(reader, inputs, before, previous_stm, buffer, active, tree, encoded,
     if brush is not None:
         where, pressure = brush
         motor = activity if articulation is None else articulation.activity(activity)
-        ids, power = strongest(all_rows, motor)
+        ids, power = strongest(rows, motor)
         from Proprioception import MotorJunctions
         junctions = MotorJunctions(ids, power, where, acting * pressure.flatten())
         canvas, feedback = output(canvas, junctions, owner.basic_percepts.capacity)
@@ -176,7 +249,7 @@ def descend(reader, inputs, before, previous_stm, buffer, active, tree, encoded,
         if buffer.surface is None:
             take = take | (tree == names.index('imagine'))
         take = take & (buffer.unit < 0)
-        ids, power = strongest(all_rows, bottom)
+        ids, power = strongest(rows, bottom)
         buffer = buffer._replace(percepts=torch.where(take[:, None], ids, buffer.percepts),
                                  activity=torch.where(take[:, None], power, buffer.activity))
     field = down.squeeze(2)

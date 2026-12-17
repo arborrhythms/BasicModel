@@ -252,10 +252,14 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
         bank = stamp_bank_state(bank, sal.state, basic=basic, for_read=True)
     row_filter = sal.row_lanes if open_state and not sync else None
     pump = getattr(model, 'single_pump', False)
-    reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps, row_filter=row_filter,
-                        proprio=proprio, expectation=sal.row_lanes if pump else None,
-                        beta=model.expectation_beta if pump else None,
-                        attachment=projected[2:] if pump and projected is not None and len(projected)>2 else None)
+    if pump and projected is not None:
+        from GraphPump import Ascent
+        reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
+                                       sal.row_lanes, model.expectation_beta, projected[2:] or None))
+    else:
+        reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
+                            row_filter=row_filter, proprio=proprio, expectation=sal.row_lanes if pump else None,
+                            beta=model.expectation_beta if pump else None)
     if return_state and return_band:
         stamp = (sal.state, sal.row_lanes) if sync else _attended_state(sal, activity)
         return reading[0], activity, lit_rows(reading[1]), reading, stamp, sal.where_when
@@ -2195,9 +2199,10 @@ class Attends:
             else:
                 slots = (word_at, closed, failed_ops)
             if pump:
-                inputs, buffer, outgoing = GraphPump.descend(
+                command = GraphPump.Descent(
                     self, inputs, committed_inputs, previous_stm, buffer, active & ~rounds.closed,
                     tree, encoded, acting_now, _pool_tail_of(loop_state[8]), cur_live, enabled_tree, ascent[5])
+                inputs, buffer, outgoing = self.model.reverse(command, field=None)
                 outgoing = outgoing._replace(node=node, seed=seed.detach())
             elif sync:
                 # read_look already composed the full hierarchy and spread

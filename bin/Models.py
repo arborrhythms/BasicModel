@@ -9136,7 +9136,12 @@ class BasicModel(BaseModel):
 
     @_sentence_query_mask
     def forward(self, inputData, *, incoming_trust=None):
-        """Read through the common sentence driver; raw calls never optimize."""
+        """Advance one cached encounter or enter the sentence driver for raw input."""
+        from GraphPump import Ascent
+        if isinstance(inputData, Ascent):
+            perception = self.perceptualSpace(inputData)
+            concepts = inputData.owner(perception)
+            return self.symbolSpace(concepts)
         if getattr(self, '_forward_host_prepared', False):
             return self._forward_per_stage(inputData, incoming_trust=incoming_trust)
         self.begin_reading()
@@ -15812,7 +15817,8 @@ class BasicModel(BaseModel):
         if call['train']:
             from DefinitionFold import prepare_host
             prepare_host(self._concept_owner(), TheDevice.get())
-        with self._concept_owner().mtm.resident_ideas(self), \
+        import SparseGraph
+        with SparseGraph.prepared(self), self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
                 self.environment.packet.training_brick(streams, TheDevice.get()):
@@ -18107,6 +18113,7 @@ class BasicModel(BaseModel):
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=False)
+        self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=False)
         self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
         if not 0 <= self.expectation_beta <= 1:
@@ -26306,7 +26313,12 @@ class BasicModel(BaseModel):
         return self.perceptualSpace.reverse(sub)
 
     def reverse(self, x, *, field):
-        """The common grammar-free decoder, from order zero to input percepts."""
+        """Invert a pump through SS, CS and PS, or decode a sentence to raw input."""
+        from GraphPump import Descent
+        if isinstance(x, Descent):
+            intent = self.symbolSpace.reverse(x)
+            concepts = self._concept_owner().reverse(intent)
+            return self.perceptualSpace.reverse(concepts)
         if self.numeric_percepts is not None:
             value = self.numeric_percepts.reverse(field)
             x.set_event(value)
