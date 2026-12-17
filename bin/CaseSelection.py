@@ -215,8 +215,12 @@ def stage_case_bank(space, required_ids, *, limit):
     store = allocator.layer(0)
     basis = space.similarity_codebook.W
     batch = required_ids.shape[0] if required_ids.ndim >= 2 else None
-    required_names = required_ids.to(basis.device).flatten().unique(sorted=True)
-    roots = store.concept_rows(torch.where(required_names > 0, required_names, -1))
+    required_names = required_ids.to(basis.device).flatten().sort().values
+    # case_addresses ignores negative seats. Keep duplicates as padding so
+    # root rank still follows distinct identity order without a dynamic size.
+    distinct = required_names > 0
+    distinct[1:] &= required_names[1:] != required_names[:-1]
+    roots = store.concept_rows(torch.where(distinct, required_names, -1))
     topology = case_edges(store, basis.device)
     (edges, parents, children), _, depth = topology
     written = torch.zeros_like(edges, dtype=torch.bool) if store.values is None else store.values.detach()[edges] != 0

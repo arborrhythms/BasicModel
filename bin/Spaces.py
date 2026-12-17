@@ -9843,7 +9843,7 @@ class InputSpace(Space):
                 raw = getattr(sub, "_raw_surface", None)
                 if torch.is_tensor(raw) and raw.dim() == 2:
                     # Deliver on the live device (raw may be the CPU host slab).
-                    return raw.long().unsqueeze(1).to(TheDevice.get())
+                    return raw.to(device=torch.device(TheDevice.get()), dtype=torch.long).unsqueeze(1)
                 # Fallback (pre-embedded caches): rebuild from the batch rows.
                 rows = getattr(self, "_last_sentences", None)
                 if rows:
@@ -21282,20 +21282,20 @@ class WholeSpace(Space):
         if (IS_concepts is None or getattr(self, "_online_learning_frozen", False)
                 or not float(getattr(self, "boundary_learning_rate", 0.) or 0.) > 0.):
             return
+        self._apply_boundary_observation(self.boundary_observation(IS_concepts))
+
+    def boundary_observation(self, IS_concepts):
+        """Prepare candidate cuts from the admitted host bytes, before a walk."""
         u = IS_concepts[:, 0] if IS_concepts.ndim == 3 else IS_concepts
         idx = u.detach().long().clamp(0, 255).cpu()
         current, slab = self._unit_tiling_from_predicates(idx)
-        self._observe_candidate_tilings(idx, slab, current)
+        return self._boundary_candidates(idx, slab, current)
 
     def _observe_candidate_tilings(self, byte_idx, slab, current):
-        """Accrue, per candidate column present in the batch, the surfaces
-        of the wholes its tiling yields (host-side counters).  A candidate
-        is a column whose bytes stand as wholes of their own beside the
-        current mask (key ``("atom", c)``); the current tiling is the
-        baseline (key ``("current",)``)."""
-        if getattr(self, "_online_learning_frozen", False):
-            return
-        tab = self.__dict__.setdefault("_boundary_evidence", {})
+        if not getattr(self, '_online_learning_frozen', False):
+            self._apply_boundary_observation(self._boundary_candidates(byte_idx, slab, current))
+
+    def _boundary_candidates(self, byte_idx, slab, current):
         vals = byte_idx.tolist()
         slab, columns = slab
         atom_on, discard_on = (mask[columns] for mask in self._predicate_masks_host_cached())
@@ -21314,6 +21314,14 @@ class WholeSpace(Space):
         candidates = [(("current",), current.tolist())]
         candidates.extend((("atom", col), spans) for col, spans in
                           zip(columns[selected].tolist(), proposed, strict=True))
+        return vals, candidates
+
+    def _apply_boundary_observation(self, observation):
+        """Charge the actual reading only. Target-only passes contribute nothing."""
+        if getattr(self, '_online_learning_frozen', False):
+            return
+        vals, candidates = observation
+        tab = self.__dict__.setdefault("_boundary_evidence", {})
         # A column missing from a batch would have left its tiling
         # unchanged. Count those presentations too, including the ones
         # before a candidate's first occurrence. Otherwise the learner

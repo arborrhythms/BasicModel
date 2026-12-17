@@ -247,7 +247,12 @@ def stage_input(model):
         model._attention_meters=tuple(QueryWorkBudget(model.attention_budget) for _ in range(B))
     present = getattr(isp, '_sentence_present_mask', None)
     stream_plan = getattr(model, '_active_stream_plan', None)
-    if stream_plan is not None:
+    if stream_plan is not None and len(pending) == B:
+        from Meaning import require_sentence_tensor
+        limits = stream_plan.count.new_tensor([m.remaining + m.spent for m in pending])
+        require_sentence_tensor(limits == stream_plan.count * model.attention_budget,
+                                'packed sources disagree with the stream allowance')
+    elif stream_plan is not None:
         counts = stream_plan.count.to(torch.long).tolist()
         for meter, count in zip(model._attention_meters, counts, strict=True):
             meter.size_for_presentation(model.attention_budget, count)

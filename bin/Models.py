@@ -9284,6 +9284,15 @@ class BasicModel(BaseModel):
             seat(delivery[1])
             self._delivery_seated = delivery[0]
             self._delivery_longest = self._longest_unit(delivery[1])
+            ws = getattr(self, 'wholeSpace', None)
+            if (hasattr(ws, 'boundary_observation') and not getattr(ws, '_online_learning_frozen', False)
+                    and float(getattr(ws, 'boundary_learning_rate', 0.) or 0.) > 0.):
+                # Match the byte truncation in InputSpace._lex_batch and the
+                # two trailing pad positions used by the analysis stem.
+                width = 1 << (delivery[2] + 1).bit_length()
+                if self.inputSpace.byte_mode:
+                    width = min(width, self.inputSpace.outputShape[0])
+                self._delivery_cuts = (delivery[0], ws.boundary_observation(delivery[0][..., :width]))
             identity = getattr(self.perceptualSpace.percept_store, 'identity', None)
             if identity is not None:
                 identity.prepare_forms(self)
@@ -9404,7 +9413,12 @@ class BasicModel(BaseModel):
                 _interp.spelling_seats(torch.empty(0, dtype=torch.long, device=device))
 
     def _present_input_sentence(self, input_data, executor):
-        self._stage_host_surface()
+        # runBatch admits a host delivery once. Direct public reads can
+        # arrive without a batch and still need the same admission.
+        isp = getattr(self, 'inputSpace', None)
+        delivery = getattr(isp, '_staged_delivery', None)
+        if delivery is None or delivery[0] is not getattr(isp, '_host_input_slab', None):
+            self._stage_host_surface()
         own_forward = (executor is None or executor == self.forward
                        or executor is getattr(self, '_active_compiled_step', None))
         def _invoke():
@@ -14985,8 +14999,13 @@ class BasicModel(BaseModel):
             _pad_spans = self.word_brackets or (torch.is_tensor(analysis_input) and analysis_input.device.type != 'cpu')
             _spans = (_ss.stage_analysis_spans(analysis_input, padded=_pad_spans)
                       if hasattr(_ss, "stage_analysis_spans") else None)
+            cuts = self.__dict__.pop('_delivery_cuts', None)
             if hasattr(_ss, "observe_boundaries") and not target_only:
-                _ss.observe_boundaries(analysis_input)
+                if (cuts is not None and delivered is not None
+                        and cuts[0] is getattr(self.inputSpace, '_last_host_slab', None)):
+                    _ss._apply_boundary_observation(cuts[1])
+                else:
+                    _ss.observe_boundaries(analysis_input)
             _kinds = getattr(_ss, "_staged_analysis_kinds", None)
             # Preserve the complete eager cut for diagnostics. The live
             # WS kernel has exactly inputShape[0] locations and already
@@ -15729,6 +15748,13 @@ class BasicModel(BaseModel):
         # when a caller owns the epoch loop instead of BasicModel.trainModel.
         if call['train'] and call['optimizer'] is not None:
             self._optimizer = call['optimizer']
+        # Admit the supplied host bytes before any sentence operation. The
+        # vocabulary allocator can extend the optimizer here, never mid-walk.
+        self._install_unit_span_fn()
+        if call['optimizer'] is not None and getattr(self, 'perceptualSpace', None) is not None:
+            object.__setattr__(self.perceptualSpace, '_radix_optimizer', call['optimizer'])
+        if getattr(self.inputSpace, '_host_input_slab', None) is not None:
+            self._stage_host_surface()
         self._concept_owner().mtm.reference_ledger.finish_requests(prune=True)
         with self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
@@ -15798,7 +15824,6 @@ class BasicModel(BaseModel):
             (BatchResult, nextBatchNum) on success, or (None, batchNum) when
             the dataset is exhausted.
         """
-        self._install_unit_span_fn()
         self._sentence_prediction_drained = False
         self._compose_complete = None
         # Completion belongs to this derivation, including serial/parallel
@@ -15828,12 +15853,6 @@ class BasicModel(BaseModel):
         object.__setattr__(self, "_tensor_final_end_slots", None)
         object.__setattr__(self, "_tensor_final_end_depth", None)
         object.__setattr__(self, "_tensor_sentence_roots_live", None)
-        # A caller may supply an optimizer built outside ``getOptimizer``.
-        # Make the live owner visible to the PartSpace admission boundary.
-        if optimizer is not None and getattr(
-                self, "perceptualSpace", None) is not None:
-            object.__setattr__(
-                self.perceptualSpace, "_radix_optimizer", optimizer)
         # Enabling a previously absent expectation head changes the graph.
         if getattr(self, "_compiled_step_needs_rebuild", False):
             self.enable_compiled_step()
@@ -15916,6 +15935,11 @@ class BasicModel(BaseModel):
             optimizer.zero_grad()
         with torch.set_grad_enabled(bool(train)):
             self._stage_attention_meters(training=bool(train))
+            if getattr(self, '_active_stream_plan', None) is not None and source_rows is not None:
+                # The cursor already owns the exact packed source list.
+                # Each source supplies one non-renewable sentence allowance.
+                self._pending_attention_meters = tuple(
+                    QueryWorkBudget(self.attention_budget * len(lane)) for lane in source_rows)
 
         # Teacher owns the lesson, clean complete-input target, and error-term
         # registration window. Objective corpus addresses staged by runEpoch
