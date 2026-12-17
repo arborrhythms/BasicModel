@@ -122,11 +122,14 @@ def test_individuals_read_each_live_token_once_per_interpretation(monkeypatch):
     expected = resolver.individuals(records)
     assert set(expected) == {introduction}
     before = snapshot(resolver)
-    calls, read = [], resolver.token_value
-    def counted(reference):
-        calls.append(reference)
-        return read(reference)
-    monkeypatch.setattr(resolver, 'token_value', counted)
+    # 920a08fcba: an interpretation reads the live entry's value directly
+    # from the pool, once per token, not through ReferenceClose.token_value.
+    pool = resolver.components.owner.mtm
+    calls, read = [], pool.value_of
+    def counted(entry):
+        calls.append(next(token for token, held in pool.entries.items() if held is entry))
+        return read(entry)
+    monkeypatch.setattr(pool, 'value_of', counted)
     for iteration in range(2):
         actual = resolver.individuals(records)
         assert set(actual) == set(expected)
