@@ -2176,23 +2176,26 @@ class Memory(MemoryStore, nn.Module):
             try:
                 if not isinstance(meaning, ConceptualMeaning) or meaning.roles.shape[-1] != self.nDim:
                     raise ValueError('idea width differs from its store')
-                occupied = [i for i, v in enumerate(meaning.role_mask_flags()) if v]
-                if len(occupied) != 1:
-                    raise ValueError('LongTermMemory (LTM0) stores one idea; write semantic pairs through write_clause')
+                from Meaning import require_sentence_tensor
+                require_sentence_tensor(meaning.role_mask.sum() == 1,
+                    'LongTermMemory (LTM0) stores one idea; write semantic pairs through write_clause')
                 self._validate_local_references(meaning)
                 if evidence is None:
                     if not math.isfinite(float(trust)):
                         raise ValueError('idea trust must be finite')
                     trust = max(-1., min(1., float(trust)))
                 pair = (max(float(trust), 0.), max(-float(trust), 0.)) if evidence is None else tuple(map(float, evidence))
-                slot_idx = occupied[0]
+                # Absent roles are zero and cannot carry references. Preserve
+                # the single occupied role's value and exact gradient route.
+                slot = meaning.role_mask.long().argmax().reshape(1)
                 if referent is None:
-                    referent = meaning.role_refs[slot_idx] or dict(meaning.bindings).get('_identity')
+                    referent = next((ref for ref in meaning.role_refs if ref is not None), None)
+                    referent = referent or dict(meaning.bindings).get('_identity')
                 reference = self._reference_value(referent)
                 if entry is None and isinstance(self, LongTermMemory) and meaning.extension:
                     from EpisodicMemory import for_meaning
                     entry = for_meaning(self, meaning)
-                row = self._append_point(meaning.roles[slot_idx], pair, reference, entry,
+                row = self._append_point(meaning.roles.index_select(0, slot)[0], pair, reference, entry,
                                          surprise, meaning, order=order)
                 if source_event_id is not None and row is not None:
                     smap = getattr(self, '_source_event_map', None)

@@ -1241,6 +1241,20 @@ class ReferenceLedger(nn.Module):
         unique = (identities >= 0) & (identity.sum(-1) == 1)
         return torch.where(candidate | occurrence, found, torch.where(unique, identity.long().argmax(-1), -1))
 
+    def identity_codes(self, identities, direct=None):
+        """Resolve integer identities in parallel, including optional key aliases."""
+        rows = self.entry_rows
+        ids = identities[..., None]
+        mask = self.entry_live & ((rows[:, E_NATIVE] == ids) | (rows[:, E_SYMBOL] == ids)
+                                  | (rows[:, E_TRANSIENT] == ids)) & (ids != _NONE)
+        result = torch.where(mask.sum(-1) == 1, torch.where(mask, rows[:, E_KEY], _NONE).amax(-1), _NONE)
+        if direct is not None:
+            hit = self.name_live & (self.name_rows[:, N_MENTION] == direct[..., None])
+            result = torch.where(hit.any(-1), torch.where(hit, self.name_rows[:, N_TOKEN], _NONE).amax(-1), result)
+            known = (self.entry_live & (rows[:, E_KEY] == direct[..., None])).any(-1)
+            result = torch.where(known, direct, result)
+        return result
+
     def token_of(self, occurrence):
         """Resolve a key, name, identity or actor event by masked matches on device."""
         code = self._codes.lookup(occurrence)
@@ -1282,7 +1296,8 @@ class ReferenceLedger(nn.Module):
     def _room(self, retain=()):
         """Free one seat at capacity by masked lexicographic argmin eviction."""
         rows, live = self.entry_rows, self.entry_live
-        if int(live.sum()) < self.capacity:
+        # A live entry requires a prior insertion, even after restore.
+        if self._births < self.capacity or int(live.sum()) < self.capacity:
             return
         device = rows.device
         protected = [self._codes.lookup(key) for key in map(self.token_of, retain) if key is not None]
@@ -1514,6 +1529,9 @@ class ReferenceLedger(nn.Module):
         key = self.token_of(reference)
         if key is None:
             raise ValueError('link count requires a retained collection')
+        return self._record_key(key, occurrence, stream, kind=kind, order=order)
+
+    def _record_key(self, key, occurrence, stream, *, kind=None, order=None):
         entry = self.entries[key]
         refinement = dict(entry.refinement)
         mentions = dict(refinement.get('mentions', {}))
@@ -1622,7 +1640,7 @@ class ReferenceLedger(nn.Module):
             entry, occurrences=members, count=entry.count + 1,
             when=when, where=self._where(where, entry.where),
         )
-        return self.record_link(key, occurrence, stream, kind=kind, order=order)
+        return self._record_key(key, occurrence, stream, kind=kind, order=order)
 
     def bind(self, antecedent, occurrence, *, kind, when, value=None, reading=None, where=None):
         token = self.token_of(antecedent)

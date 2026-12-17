@@ -724,15 +724,28 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
     if may_have_identities:
         mentioned = torch.cat((metadata[:, IDENTITY-2], selected[:, (2, 3, 4, 6)].reshape(-1)))
         ids = list(dict.fromkeys(member for member in mentioned.tolist() if member > 0))
-        ids.sort(key=lambda identity: pool.token_of(identity) is None)
     known = []
     actual,alternative = [],[]
     identity_ids = row.new_tensor(ids)
-    publications = (publication_sources(row, identity_ids, state[chunks.IDENTITY][batch],
-        state[chunks.TIMELINE][batch], chunks.named(state)[batch], state[chunks.REFS][batch, :, 0, 0]).tolist()
-        if ids else ())
-    for index, identity in enumerate(ids):
-        token = pool.token_of(identity)
+    if ids:
+        from ReferenceLedger import _NONE
+        ledger = pool.reference_ledger
+        aliases = [ledger._codes.lookup(identity) for identity in ids]
+        direct = (None if all(code is None for code in aliases) else
+                  identity_ids.new_tensor([_NONE if code is None else code for code in aliases]))
+        codes = ledger.identity_codes(identity_ids, direct)
+        # Known entries precede introductions, preserving journal order
+        # within each group, including repeated uses of the same identity.
+        order = (codes == _NONE).long().argsort(stable=True)
+        identity_ids = identity_ids.index_select(0, order)
+        sources = publication_sources(row, identity_ids, state[chunks.IDENTITY][batch],
+            state[chunks.TIMELINE][batch], chunks.named(state)[batch], state[chunks.REFS][batch, :, 0, 0])
+        pages = torch.cat((order[:, None], codes.index_select(0, order)[:, None], sources.flatten(1)), 1).tolist()
+        tokens = ledger._decode('entry', (page[1] for page in pages))
+    else:
+        pages, tokens = (), ()
+    for page, token in zip(pages, tokens, strict=True):
+        identity = ids[page[0]]
         if token is not None:
             entry = pool.entries[token]
             # Candidate counters are pool keys, never LTM occurrence addresses
@@ -745,11 +758,11 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
             known.append((1, identity, 1))
         else:
             known.append((0, 0, 0))
-        base = (pool.value_of(token).to(values) if token is not None else values.new_zeros(values.shape[-1]//3))
-        branch = (pool.value_of(token, timeline=len(pool.entries[token].timelines)-1).to(values)
-                  if token is not None and len(pool.entries[token].timelines)>1 else base)
+        base = (pool.value_of(entry).to(values) if token is not None else values.new_zeros(values.shape[-1]//3))
+        branch = (pool.value_of(entry, timeline=len(entry.timelines)-1).to(values)
+                  if token is not None and len(entry.timelines)>1 else base)
         pair = [base, branch]
-        for timeline, (column, left, right, seat) in enumerate(publications[index]):
+        for timeline, (column, left, right, seat) in enumerate((page[2:6], page[6:])):
             if seat >= 0:
                 pair[timeline] = state[0][batch, seat]
             elif column >= 0:

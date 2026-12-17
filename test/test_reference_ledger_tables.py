@@ -234,3 +234,24 @@ def test_break_reclaims_request_storage_without_renumbering_live_handles():
     assert ledger.keep_request(dict(cue=cue))[1] > slot
     with pytest.raises(KeyError):
         ledger.request_payload(slot)
+
+
+def test_journal_identity_codes_match_typed_lookup_with_holes_and_collisions():
+    from HostReads import HostReads, accelerator_rules
+    from ReferenceLedger import E_NATIVE, _NONE
+    mtm = _mtm()
+    ledger = mtm.reference_ledger
+    a, b = _open(mtm, 0), _open(mtm, 1)
+    first, second = (mtm.entries[k].transient for k in (a, b))
+    ids = torch.tensor([first, second, 999, first])
+    expected = [mtm.token_of(i) for i in ids.tolist()]
+    with accelerator_rules(), HostReads() as census:
+        codes = ledger.identity_codes(ids)
+    census.assert_boundary()
+    assert ledger._decode('entry', codes.tolist()) == expected == [a, b, None, a]
+    # An ambiguous integer alone cannot choose either actor.
+    ledger.entry_rows[1, E_NATIVE] = first
+    assert ledger.identity_codes(ids).tolist() == [_NONE, codes[1].item(), _NONE, _NONE]
+    ledger.entry_rows[1, E_NATIVE] = _NONE
+    mtm.forget(a)
+    assert ledger._decode('entry', ledger.identity_codes(ids).tolist()) == [None, b, None, None]

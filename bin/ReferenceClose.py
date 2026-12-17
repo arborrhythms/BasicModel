@@ -1573,22 +1573,19 @@ class ReferenceClose(nn.Module):
                 # enclosing relation's same role as well. Preserve the
                 # predicate/complement when thought asks for that referent.
                 meaning = value.meaning
-                meaning_flags = meaning.role_mask_flags()
                 data = bindings(meaning)
                 forwards = dict(data.get('_forward_references', ()))
                 sites = dict(data.get('_reference_sites', ()))
                 opened = list(data.get('_open_references', ()))
                 for role, ref in enumerate(refs):
                     if (value.relation is None or role not in (0, 2)
-                            or not meaning_flags[role]
                             or not (isinstance(ref, tuple) and ref[:1] == ('clause',))):
                         continue
                     child = children[ref[1]].meaning
-                    if child.role_mask_flags() != (True, False, False):
-                        continue
                     marks = bindings(child)
                     name = dict(marks.get('_forward_references', ())).get(0)
-                    if name is None:
+                    if (name is None or not meaning.role_mask_flags()[role]
+                            or child.role_mask_flags() != (True, False, False)):
                         continue
                     forwards[role] = name
                     opened.append(('referent', role))
