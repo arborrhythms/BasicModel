@@ -184,6 +184,8 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             continue
         layout = sigma._compact_layout(device)
         act_rows = layout['act_out_rows']
+        source_range = (getattr(sigma, 'source_range', None)
+                        if full and not len(act_rows) and learning is None else None)
         if full:
             act_rows = torch.cat((act_rows, sigma.candidate_indices() + sigma.full_start))
         if not act_rows.shape[0]:
@@ -207,7 +209,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     addr = geometry.rows.to(device)[:, None].expand(-1, B)
                     lanes_sub, _ = owner._field_pi_columns(
                         store, values, addr, delayed_cur, target_order=order,
-                        bands=bands, support=support)
+                        bands=bands, support=support, source_range=source_range)
                 elif compiling or not free(values):
                     # Bound the code chart to one million elements per stream.
                     # Reserve extra room for wide codes. Narrow codes can
@@ -219,23 +221,28 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     lower, ids = _lower_rows(values, lo, capacity)
                     lanes_sub, _ = owner._field_pi_columns(
                         store, lower, ids[:, None].expand(-1, B), delayed_cur, target_order=order,
-                        bands=bands, support=support, pools=pools)
+                        bands=bands, support=support, pools=pools, source_range=source_range)
                 else:
                     nz = (values[:lo].detach().amax(dim=(1, 2, 3)) > 0).nonzero().flatten()
                     if nz.numel():
                         lanes_sub, _ = owner._field_pi_columns(
                             store, values.index_select(0, nz), nz[:, None].expand(-1, B),
-                            delayed_cur, target_order=order, bands=bands, support=support, pools=pools)
+                            delayed_cur, target_order=order, bands=bands, support=support, pools=pools, source_range=source_range)
                     else:
                         lanes_sub = store.product_columns(values, read_rows, delayed_cur)
             elif full:
                 lanes_sub = store.product_columns(values, read_rows, delayed_cur)
             else:
                 lanes_sub = columns(cols, delayed_cur)
+            # Each live Pi slot owns one output. Without indexed reads
+            # or a delayed return, no other column can receive this VJP.
+            products = (pi.slot_output[:pi._slots] if source_range is not None
+                        and not compiling and next_trace is None
+                        and hasattr(sigma, 'sums_with_routes') else None)
             projected = sigma.back_targets(
                 lanes_sub, cols, act_rows, target_act, active_act,
                 charted=charted, transpose=transpose_path, log_dtype=log_dtype,
-                with_error=learning is not None)
+                with_error=learning is not None, products=products)
             changed_cols, changed_vals = projected[:2]
             if next_trace is not None and has_delayed:
                 d_src = changed_cols - room - 1
@@ -244,14 +251,14 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 d_vals = torch.where(d_mask.reshape(-1, *([1] * (changed_vals.ndim - 1))),
                                      changed_vals, 0.)
                 next_trace = next_trace.index_add(0, d_idx, d_vals.to(next_trace))
-            mask = changed_cols < room
+            mask = (changed_cols >= 0) & (changed_cols < room)
             mask_cols = mask.reshape(-1, *([1] * (changed_vals.ndim - 1)))
             c_cols = torch.where(mask, changed_cols, store.bias_column())
             c_vals = torch.where(mask_cols, changed_vals, 0.)
             # Reuse `lanes_sub` for columns present in `act_uniq_owners` so `held_sub`
             # shares the exact autograd path with `stand` (avoiding float32 cancellation).
             if cols.shape[0]:
-                pos = torch.searchsorted(cols, c_cols).clamp_max(cols.shape[0] - 1)
+                pos = c_cols if full else torch.searchsorted(cols, c_cols).clamp_max(cols.shape[0] - 1)
                 held_sub = lanes_sub.index_select(0, pos)
             else:
                 held_sub = columns(c_cols, None)

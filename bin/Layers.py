@@ -8855,7 +8855,7 @@ class SelectedSigma(Layer):
         return not self.negation.scale or getattr(self, 'four_routes', None) is not None
 
     def back_targets(self, lanes_sub, cols, act_rows, target_act, active_act, *,
-                     charted, transpose, log_dtype, with_error=False):
+                     charted, transpose, log_dtype, with_error=False, products=None):
         """Read the active targets and project the masked residual to input columns."""
         full = hasattr(self, 'full_start')
         if self.uses_lane_routes():
@@ -8866,7 +8866,7 @@ class SelectedSigma(Layer):
                 stand = self.sums(lanes_sub, cols, act_rows, piles=True)
             target = bounded_atanh(target_act.to(log_dtype), EPS_LOG) if charted else target_act.to(log_dtype)
             residual = torch.where(active_act[..., None], target - stand.to(log_dtype), 0.).to(lanes_sub.dtype)
-            result = (self.back_lanes(residual, act_rows, full_routes=routes) if reuse
+            result = (self.back_lanes(residual, act_rows, full_routes=routes, products=products) if reuse
                       else self.back_lanes(residual, act_rows))
             return (*result, residual) if with_error else result
         stand = self.sums(lanes_sub, cols, act_rows, reduce_lanes=True)
@@ -8881,7 +8881,9 @@ class SelectedSigma(Layer):
         difference = difference.to(lanes_sub.dtype)
         if full or transpose:
             # Pivot-free Sigma, explicit transpose mode, or missing held pivots falls back to normalized transpose.
-            result = self.back_lanes(signed_lanes(torch.where(active_act, difference, 0.)), act_rows)
+            lanes = signed_lanes(torch.where(active_act, difference, 0.))
+            result = (self.back_lanes(lanes, act_rows) if products is None
+                      else self.back_lanes(lanes, act_rows, products=products))
         else:
             changed_cols, signed = self.back_sparse(torch.where(active_act, difference, 0.))
             result = changed_cols, signed_lanes(signed)
@@ -10014,6 +10016,17 @@ class OrderFieldPi(Layer):
                     state[row, k] = 0
         return row, k
 
+    def prepare_routes(self):
+        """Index promoted products once when the topology is admitted."""
+        indices = self.coordinates
+        if indices.is_inference():
+            return
+        layout = self.__dict__.get('_product_rows')
+        if layout is None or layout[0] is not indices or layout[1] != indices._version:
+            with torch.inference_mode(False):
+                rows = (indices[:, 0] >= 0).nonzero().flatten()
+            self._product_rows = (indices, indices._version, rows)
+
     def forward(self, field, stated):
         """A coordinate contributes its evidence in proportion to membership.
 
@@ -10022,20 +10035,26 @@ class OrderFieldPi(Layer):
         product (BasicPercepts.read_where) in either storage layout.
         """
         indices, exponents = self.coordinates, self.exponents
-        if torch.compiler.is_compiling() and torch.is_grad_enabled():
-            indices, exponents = _snapshot_field_pi(indices, exponents)
-        elif (not torch.compiler.is_compiling() and indices.device.type == 'cpu'
-              and not indices.is_inference() and indices.numel()):
-            # An empty room often survives hundreds of rounds. Invalidate
-            # the eager shortcut on either buffer replacement or mutation.
-            cache = self.__dict__.get('_empty_routes')
-            if cache is None or cache[0] is not indices or cache[1] != indices._version:
-                cache = (indices, indices._version, not bool(indices[:, 0].ge(0).any()))
-                self.__dict__['_empty_routes'] = cache
-            if cache[2]:
-                # Empty views still propagate explicit zero gradients.
-                indices, exponents = indices[:0], exponents[:0]
-        symbols = torch.ops.basicmodel.order_field_pi_sparse(field, indices, exponents, stated)
+        rows = None
+        if torch.compiler.is_compiling():
+            if torch.is_grad_enabled():
+                indices, exponents = _snapshot_field_pi(indices, exponents)
+        elif not indices.is_inference():
+            if free(indices):
+                self.prepare_routes()
+            layout = self.__dict__.get('_product_rows')
+            if layout is not None and layout[0] is indices and layout[1] == indices._version:
+                rows = layout[2]
+        if rows is None:
+            symbols = torch.ops.basicmodel.order_field_pi_sparse(field, indices, exponents, stated)
+        elif not rows.numel():
+            # Empty operands keep the explicit zero gradients of the dense read.
+            symbols = torch.ops.basicmodel.order_field_pi_sparse(field, indices[:0], exponents[:0], stated)
+        else:
+            active = torch.ops.basicmodel.order_field_pi_sparse(
+                field, indices.index_select(0, rows), exponents.index_select(0, rows),
+                stated.index_select(0, rows))
+            symbols = stated.index_copy(0, rows, active)
         if not self.n_candidates:
             return symbols, None
         weights = self.receptive_weights().to(field)

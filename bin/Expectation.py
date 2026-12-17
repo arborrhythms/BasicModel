@@ -555,7 +555,7 @@ class ConceptExpectation(ExpectationBase):
 
 
 def symbol_activations(keys, values, occupied, lanes=None, *, identities=None, bank_ids=None, key_valid=None,
-                       key_orders=None, value_orders=None):
+                       key_orders=None, value_orders=None, with_known=False, sparse=False):
     """Identify raw observations before applying gain; return two native lanes.
 
     Native handles identify activated rows. Without a handle, only exact
@@ -565,14 +565,31 @@ def symbol_activations(keys, values, occupied, lanes=None, *, identities=None, b
     keys, values = keys.detach(), values.detach()
     B, N, _ = keys.shape
     if not N:
-        return values.new_zeros(B, 0, 2)
-    indices, matched = match_symbols(keys, values, identities=identities, bank_ids=bank_ids,
-        key_valid=key_valid, key_orders=key_orders, value_orders=value_orders)
+        empty = values.new_zeros(B, 0, 2)
+        return (empty, occupied[:, :0]) if with_known else empty
+    if (sparse and values.device.type == 'mps' and (B == 1 or keys.stride(0) == 0)
+            and identities is not None and bank_ids is not None and bank_ids.ndim == 1
+            and key_valid is None and key_orders is not None and key_orders.ndim == 1
+            and value_orders is not None and B * values.shape[1] * N <= _MATCH_CDIST_MAX_ELEMS):
+        from MetalNumerics import occupied_match
+        distances = occupied_match(keys[0], values, occupied, identities, bank_ids, key_orders, value_orders)
+        best, indices = distances.min(-1)
+        matched = torch.isfinite(best)
+    else:
+        indices, matched = match_symbols(keys, values, identities=identities, bank_ids=bank_ids,
+            key_valid=key_valid, key_orders=key_orders, value_orders=value_orders)
     if lanes is None:
         lanes = torch.stack((occupied.to(values), torch.zeros_like(occupied).to(values)), -1)
     source = torch.where((occupied & matched)[..., None], lanes.detach().to(values), 0.)
-    return values.new_zeros(B, N, 2).scatter_reduce(
+    activation = values.new_zeros(B, N, 2).scatter_reduce(
         1, indices[..., None].expand(-1, -1, 2), source, reduce='amax', include_self=True)
+    if with_known:
+        # Membership does not depend on gain. A known value can have
+        # zero evidence on both poles, or only against evidence.
+        known = values.new_zeros(B, N).scatter_reduce(
+            1, indices, (occupied & matched).to(values), reduce='amax') > 0
+        return activation, known
+    return activation
 
 
 # The nearest keys by the product form at which the direct distance is taken.

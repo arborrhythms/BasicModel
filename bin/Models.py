@@ -15810,6 +15810,10 @@ class BasicModel(BaseModel):
         proprio = getattr(self.conceptualSpace.stm, 'proprioception', None)
         if proprio is not None and streams is not None:
             proprio.reserve_heads(streams, streams)
+        alloc = getattr(self._concept_owner(), '_concept_allocator', None)
+        if alloc is not None:
+            for layer in getattr(alloc.layer(0), 'field_pi', ()):
+                layer.prepare_routes()
         # Resolve membership topology before retaining the first field.
         # The brick only selects active witnesses from this device table.
         if call['train']:
@@ -23077,6 +23081,7 @@ class BasicModel(BaseModel):
                     self._sentence_field = field
                     from SymbolField import SymbolField
                     symbol_field = SymbolField(getattr(self.symbolSpace, 'expectation', None),
+                        sparse=self.project_on_demand and self.synchronous_rounds,
                         strength=self.word_expectation_gain, epsilon=self.expectation_epsilon,
                         saturation=self.expectation_saturation,
                         _regions=getattr(self, '_compiled_sentence_regions', None))
@@ -23120,7 +23125,8 @@ class BasicModel(BaseModel):
                         payload = self._attention_sentence_payload(payload, index, reading=reading)
                     payload = (*payload[:9], *latches[0], payload[11], *payload[12:])
                     observe_compounds(current_stm, payload[7].reshape(B), field, compound_field)
-                    symbol_field.anticipate(current_stm, language=self.languageSpace)
+                    symbol_field.anticipate(current_stm, language=self.languageSpace,
+                                            command_rows=payload[7].reshape(B))
                     symbol_read = symbol_field.read(
                         incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
                         incoming_lanes=raw_lanes, incoming_rows=payload[8].reshape(B))
@@ -23164,21 +23170,21 @@ class BasicModel(BaseModel):
                             round_compounds.words = self._sentence_primed_bank.codes.detach()
                             round_compounds.word_valid = self._sentence_primed_bank.terminal_valid
                             round_symbols = SymbolField(symbol_field.owner, strength=symbol_field.strength,
-                                epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions)
+                                epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions, sparse=symbol_field.sparse)
                             scratch_cache[0], scratch_cache[1] = round_compounds, round_symbols
                         round_compounds.codes, round_compounds.valid = compounds
                         round_symbols.losses.clear()
                         round_symbols.loss_turns.clear()
                         round_symbols.reports.clear()
                         round_symbols.pending = None
-                        round_symbols.before = None
+                        round_symbols.known = None
                     else:
                         round_compounds = object.__new__(LiveConstituents)
                         round_compounds.words = self._sentence_primed_bank.codes.detach()
                         round_compounds.word_valid = self._sentence_primed_bank.terminal_valid
                         round_compounds.codes, round_compounds.valid = (value.clone() for value in compounds)
                         round_symbols = SymbolField(symbol_field.owner, strength=symbol_field.strength,
-                            epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions)
+                            epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions, sparse=symbol_field.sparse)
                     round_symbols.opening = symbol_field.opening
                     round_symbols.source_lanes = symbol_state
                     return use_scratch, round_compounds, round_symbols
