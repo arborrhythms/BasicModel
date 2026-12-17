@@ -90,7 +90,7 @@ def _lower_rows(values, lo, capacity=512):
     return torch.where(active[:, None, None, None], lower, 0.), ids
 
 
-def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None, percept_field=...):
+def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None, percept_field=..., compact_learning=False):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -185,7 +185,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         layout = sigma._compact_layout(device)
         act_rows = layout['act_out_rows']
         source_range = (getattr(sigma, 'source_range', None)
-                        if full and not len(act_rows) and learning is None else None)
+                        if full and not len(act_rows) and (learning is None or compact_learning) else None)
         if full:
             act_rows = torch.cat((act_rows, sigma.candidate_indices() + sigma.full_start))
         if not act_rows.shape[0]:
@@ -330,7 +330,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         else:
             result = descend()
         if learning is not None:
-            # Only the opening reconstruction supplies these detached operands.
+            # The opening or a matched focused descent supplies detached operands.
             # Keep mutations outside torch.cond and the optimizer outside the graph.
             rest = result[2 if return_delayed and has_delayed else 1:]
             if cond_branch:
@@ -338,7 +338,14 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 changed = sigma._back_lanes_layout(device)[3]
             else:
                 error, inputs, changed, logs, *fields = rest
-            learning.append((owner, order, (act_rows, error, cols, inputs, changed, logs,
+            receipt_cols = cols
+            if source_range is not None:
+                # The candidate Sigma cannot read any other current order.
+                # Preserve the column IDs alongside the compact operands.
+                a, b = source_range
+                receipt_cols = torch.cat((cols[a:b], cols[sigma._bias_column:]))
+                inputs = torch.cat((inputs[a:b], inputs[sigma._bias_column:]))
+            learning.append((owner, order, (act_rows, error, receipt_cols, inputs, changed, logs,
                                             values.detach(), fields)))
         values = result[0]
         if return_delayed and has_delayed:
@@ -422,7 +429,8 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=F
     return lanes.clamp(0., 1.)
 
 
-def imagine(owner, requests, *, previous=None, present_only=None, charted=True, transpose=False, geometry=None, replay=False):
+def imagine(owner, requests, *, previous=None, present_only=None, charted=True, transpose=False,
+            geometry=None, replay=False, learning=None):
     """One upper descent for independent queries with a common reading axis.
 
     Concatenate streams, never occurrences. A motor query may exclude
@@ -456,7 +464,7 @@ def imagine(owner, requests, *, previous=None, present_only=None, charted=True, 
                 delay = torch.cat([v if v is not None else default for v in pieces], dim=1)
     if geometry is not None:
         field = geometry.take(field)
-    if (replay and torch.is_grad_enabled() and not torch.compiler.is_compiling()
+    if (learning is None and replay and torch.is_grad_enabled() and not torch.compiler.is_compiling()
             and not free(field) and field.numel() >= (1 << 16)):
         # The packed loop holds the inventory fixed but rotates the active
         # percepts and delay. Replay this round's snapshots, never the next
@@ -475,7 +483,8 @@ def imagine(owner, requests, *, previous=None, present_only=None, charted=True, 
                           context_fn=checkpoint_context)
     else:
         down = above(owner, field, charted=charted, previous=delay, queries=count,
-                     transpose=transpose, geometry=geometry)
+                     transpose=transpose, geometry=geometry, learning=learning,
+                     compact_learning=learning is not None and not torch.compiler.is_compiling())
     if geometry is not None:
         down = geometry.expand_rows(down, owner.nVectors)
     return down.chunk(count, dim=1)

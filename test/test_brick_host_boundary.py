@@ -547,13 +547,27 @@ def test_packed_memory_mixed_lanes_and_second_append_stay_on_device():
 @pytest.mark.parametrize('sentences,batch', [(1, 8), (2, 4), (2, 8)])
 def test_packed_training_one_packet(monkeypatch, eager_reading, sentences, batch):
     """Exercise the packed grammar after initialization, including backward."""
+    _packed_packet(monkeypatch, sentences, batch)
+
+
+@pytest.mark.parametrize('sentences', [1, 2])
+def test_single_pump_one_packet(tmp_path, monkeypatch, eager_reading, sentences):
+    from pathlib import Path
+    base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
+    config = tmp_path / 'pump.xml'
+    config.write_text(base.read_text().replace(
+        '<architecture>', '<architecture><singlePump>true</singlePump><viterbiCredit>true</viterbiCredit>'))
+    _packed_packet(monkeypatch, sentences, 2, config)
+
+
+def _packed_packet(monkeypatch, sentences, batch, config=None):
     from contextlib import contextmanager
     from pathlib import Path
     from Models import BaseModel
     from data import Data, SentenceStreamDataset
     from test_item10_sentence_bricks import _install_space_cut
 
-    config = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
+    config = config or Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     data = Data()
     data.load('math_chain')
     data.refresh_math_chain(answer_line=False)

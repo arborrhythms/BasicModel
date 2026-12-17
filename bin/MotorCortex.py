@@ -167,7 +167,8 @@ class MotorNetwork(nn.Module):
         inputs = self.fields_width + 8 + encoding.proprio_width + encoding.stm_width
         self.four_lane = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4
         self.sparse = (SparseMotor(self.fields_width, encoding.proprio_width, self.query_width + WHERE_WIRES)
-                       if TheXMLConfig.get('architecture.synchronousRounds', default=False) else None)
+                       if (TheXMLConfig.get('architecture.singlePump', default=False) or
+                           TheXMLConfig.get('architecture.synchronousRounds', default=False)) else None)
         for i in range(depth if self.sparse is None else 0):
             last = i == depth - 1
             outputs = self.query_width + WHERE_WIRES if last else self.width
@@ -485,8 +486,11 @@ class MotorNetwork(nn.Module):
         rows = range(len(owner.basic_percepts.index))
         native_unit = self._native_unit(owner, rows)
         selected = None
-        if active is not None and active.device.type == 'cpu' and not torch.compiler.is_compiling():
+        from HostReads import free
+        if active is not None and free(active):
             selected = active.nonzero().flatten()
+            if count is not None:
+                count = count.index_select(0, selected)
             def take(x):
                 return None if x is None else x.index_select(0, selected)
             cognitive_state = cognitive_state._replace(

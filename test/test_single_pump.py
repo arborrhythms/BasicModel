@@ -1,0 +1,132 @@
+"""One matched traversal per Attention choice."""
+import torch
+from HostReads import HostReads, accelerator_rules
+
+
+def test_silent_junction_cannot_advance_or_replay_a_stroke():
+    from GraphPump import output
+    ids = torch.full((2, 3, 1), -1, dtype=torch.long)
+    canvas = ids, torch.zeros_like(ids).float(), torch.zeros(2, 3, 2), torch.zeros(2, dtype=torch.long)
+    at = torch.tensor([[1., 0.], [1., 0.]])
+    power = torch.tensor([[0.4], [0.7]], requires_grad=True)
+    permit = torch.tensor([1., 0.], requires_grad=True)
+    with accelerator_rules(), HostReads() as census:
+        first, feedback = output(canvas, torch.tensor([[1], [2]]), power, at, permit)
+        paused, quiet = output(first, torch.tensor([[2], [1]]), power, at.flip(1), permit * 0)
+        repeated, _ = output(paused, torch.tensor([[1], [2]]), power, at, permit)
+        final, _ = output(repeated, torch.tensor([[2], [1]]), power, at.flip(1), permit)
+    census.assert_boundary()
+    assert first[3].tolist() == [1, 0] and final[3].tolist() == [2, 0]
+    assert final[0][0, :, 0].tolist() == [1, 2, -1]
+    assert torch.equal(feedback[0], at[0] * .4) and not feedback[1].any()
+    assert not quiet.any()
+    for a,b in zip(first,paused,strict=True):
+        assert torch.equal(a,b)
+    first[1].sum().backward()
+    assert power.grad[1] == 0 and permit.grad[1] != 0
+
+
+def test_encounter_keeps_raw_sources_and_delayed_modality():
+    from GraphPump import gate
+    from types import SimpleNamespace
+    from dataclasses import make_dataclass
+    Field = make_dataclass('Field', ['values'])
+    evidence = torch.tensor([[[[0.,1.]]], [[[1.,0.]]]])
+    raw = Field(evidence)
+    mixed = gate(raw, torch.tensor([[[1.,0.]], [[0.,0.]]]), .5)
+    assert mixed is not raw and torch.equal(mixed.values, evidence * .5)
+    assert torch.equal(gate(raw, torch.ones(2,1,2), 1.).values, evidence)
+    assert raw.values.sum() == 2
+
+
+def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
+    import Attention
+    import Salience
+    import SentenceAttends
+    import GraphPump
+    from Assessment import begin_echo_lesson
+    from test_item18_expect import lesson
+    from test_item17_places import nominate
+
+    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done', dict(singlePump=True))
+    try:
+        begin_echo_lesson(model, include_act=True)
+        model.eval()
+        nominate(model, ('alpha',))
+        events = []
+        choose = Attention.stage_choices
+        def forced(scores, legal, idle, pending, available, opened, push_open,
+                   looks, pushes, trees, reverses, act, temperature, *options):
+            tick = events.count('choose')
+            events.append('choose')
+            f = torch.full_like(scores, -8.)
+            if tick == 0:
+                f[:, 0] = 8.
+                f[:, trees + model.languageSpace.TREE_OPERATORS.index('imagine')] = 8.
+                f[:, act] = 8.
+            elif tick == 1:
+                f[:, pushes] = 8.
+            else:
+                f[:, 1] = 8.
+            return choose(f, legal, torch.zeros_like(idle), pending, available, opened, push_open,
+                          looks, pushes, trees, reverses, act, 0., *options)
+        monkeypatch.setattr(Attention, 'stage_choices', forced)
+        def wrap(module, name, event):
+            original = getattr(module, name)
+            def observe(*args, **kwargs):
+                if event == 'down':
+                    assert len(args[1]) == 1 and args[1][0].size(2) == 1
+                events.append(event)
+                return original(*args, **kwargs)
+            monkeypatch.setattr(module, name, observe)
+        wrap(SentenceAttends, 'narrow', 'up')
+        wrap(Salience, 'imagine', 'down')
+        wrap(GraphPump, 'output', 'output')
+        model.understand(model.inputSpace.prepInput(['alpha']))
+        assert events == ['up','choose','down','output'] * 3
+    finally:
+        model.End()
+
+
+def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from Models import BaseModel
+    from data import Data, SentenceStreamDataset
+    from Assessment import begin_echo_lesson
+    from test_item10_sentence_bricks import _install_space_cut
+    from BreakPacket import current
+
+    config = tmp_path / 'pump.xml'
+    base = Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml'
+    config.write_text(base.read_text().replace('<architecture>',
+        '<architecture><singlePump>true</singlePump><viterbiCredit>true</viterbiCredit>'
+        '<sigmaPiPredictors>true</sigmaPiPredictors>').replace('<training>',
+        '<training><inverseSigmaPi>true</inverseSigmaPi><localBoundaryCut>true</localBoundaryCut>'))
+    model, _ = BaseModel.from_config(str(config), data=Data())
+    try:
+        begin_echo_lesson(model, include_act=True)
+        model.environment.teacher = None
+        model.train()
+        model.ergodic = False
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        data = model.inputSpace.data
+        data.train_input = ['a', 'b']
+        ds = SentenceStreamDataset(data.train_input, 1)
+        monkeypatch.setattr(data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(data, 'data_loader', lambda *a, **kw: SimpleNamespace(dataset=ds))
+        opt = model.getOptimizer()
+        session = model._inverse_session
+        called = []
+        commit = session.commit
+        def checked():
+            assert current() is None
+            assert sum(order == 0 for _,order,_ in session.receipts) > 1
+            called.append(True)
+            commit()
+        monkeypatch.setattr(session, 'commit', checked)
+        model.runEpoch(optimizer=opt, batchSize=1, split='train', max_batches=1)
+        assert called == [True] and not session.receipts
+    finally:
+        model.End()

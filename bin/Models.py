@@ -18119,7 +18119,8 @@ class BasicModel(BaseModel):
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
-        self.synchronous_rounds = TheXMLConfig.get("architecture.synchronousRounds", default=False)
+        self.single_pump = TheXMLConfig.get("architecture.singlePump", default=False)
+        self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
         if not 0 <= self.expectation_beta <= 1:
             raise ValueError("expectationBeta must be in [0, 1]")

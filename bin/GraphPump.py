@@ -1,0 +1,189 @@
+"""One Attention decision between a sensory ascent and a shared descent."""
+from dataclasses import replace
+from typing import NamedTuple
+
+import torch
+
+
+class Pump(NamedTuple):
+    # Physical rows, streams, evidence lanes. These describe the *next* encounter.
+    expected: torch.Tensor
+    focus: torch.Tensor
+    feedback: torch.Tensor
+    # A one-step teacher for the deliberate highlight. The recurrent
+    # projection and the policy's local credit have different lifetimes.
+    request: torch.Tensor
+
+    def reset(self, mask, opening):
+        return Pump(torch.where(mask[None, :, None], opening.expected, self.expected),
+                    torch.where(mask[None, :, None], opening.focus, self.focus),
+                    torch.where(mask[:, None], 0., self.feedback),
+                    torch.where(mask[None, :, None], opening.request, self.request))
+
+
+def opening(model, walk, inputs, live):
+    from architecture import WHERE_WIRES
+    current = inputs.current
+    carrier = getattr(model, '_sentence_order_zero_reverse', None)
+    held = getattr(carrier, '_pump_bottom', None)
+    rows = walk.bank.row_ids
+    # Without reconstruction (e.g. standalone reading) start fully open.
+    if held is None:
+        expected = current.new_ones(len(rows), len(current), 2)
+    else:
+        signed = held.index_select(0, rows)
+        if live is not None and signed.shape[-1] == live.shape[-1]:
+            signed = torch.where(live[None], signed, 0.)
+        expected = torch.stack((signed.relu().amax(2), (-signed).relu().amax(2)), -1).clamp_max(1)
+    focus = current.transpose(0, 1).detach().contiguous()
+    return Pump(expected.to(current), focus,
+                current.new_zeros(len(current), WHERE_WIRES), focus)
+
+
+def gate(percepts, expected, beta):
+    """Keep the raw bank for targets. Apply modality once before Order 0."""
+    from SensoryField import encounter
+    values = encounter(percepts.values, expected[:, :, None].to(percepts.values), beta).experience
+    return replace(percepts, values=values)
+
+
+def attend(current, emphasis, selected):
+    """A deliberate highlight augments the ordinary active field."""
+    return (current + torch.where(selected[None, :, None, None], emphasis, 0.)).clamp(0., 1.)
+
+
+def output(canvas, ids, activity, where, pressure):
+    """Accept a motor junction write and return only this pump's feedback."""
+    from MotorCortex import sum_stroke
+    from Meaning import require_sentence_tensor
+    valid = (ids >= 0) & (activity > 0)
+    strength = torch.where(valid, activity, 0.)
+    drive = torch.where(valid.any(1), pressure, 0.)
+    write = drive > 0
+    old_ids, _, addresses, count = canvas
+    same = (old_ids >= 0).any(-1) & (addresses == where[:, None]).all(-1)
+    room = same.any(1) | (count < old_ids.size(1))
+    require_sentence_tensor(~write | room, 'motor junction exceeds canvas capacity',
+                            OverflowError, streams=True)
+    accepted = write & room
+    stroke = (torch.where(valid, ids, -1)[:, None], strength[:, None], where[:, None])
+    canvas = sum_stroke(canvas, stroke, torch.where(room, drive, 0.))
+    value = (drive[:, None] * strength.amax(1, keepdim=True)).clamp(0., 1.)
+    return canvas, torch.where(accepted[:, None], where * value, 0.).detach()
+
+
+def descend(reader, inputs, before, previous_stm, buffer, active, rows, tree, encoded,
+            acting, tail, live, enabled, observed):
+    """Resolve field requests, emphasis and motor drive on one set of columns."""
+    import Salience
+    from SentenceAttends import strongest
+    from Memory import STMChunks
+    s = reader._walk_state
+    owner = s.owner
+    names = reader.model.languageSpace.TREE_OPERATORS
+    # A fixation can select a single receipt without silencing the rest
+    # of the ascent. Explicit field operations own their edited lanes.
+    current = torch.where((rows & (tree < 0))[:, None, None],
+                          torch.maximum(before.current, inputs.current), inputs.current)
+    source = current.transpose(0, 1).unsqueeze(2)
+    if 'visualize' in enabled and previous_stm is not None:
+        from IntensionProcess import present_stm_root
+        root = present_stm_root(owner, previous_stm, before.current,
+                                quantize_unidentified=s.quantize_unidentified)
+        rooted = (tree == names.index('visualize')) & (STMChunks.root(previous_stm) >= 0)
+        source = torch.where(rooted[None, :, None, None], root, source)
+    # LookNetwork supplies a learned emphasis only. There is no request descent.
+    emphasis, _ = s.read.look_intension(encoded, rows)
+    highlight = Salience._at_concepts(owner, emphasis)
+    source = attend(source, highlight, rows)
+    canvas = buffer.painted
+    brush = None
+    if canvas is not None and s.has_act:
+        motor, brush, articulation = reader._act(before, acting, canvas, pool_tail=tail,
+                                                 encoded=encoded, cur_live=live, propose=True)
+        source = (source + motor * acting[None, :, None, None]).clamp(0., 1.)
+    source = torch.where(active[None, :, None, None], source, 0.)
+    prior = before.observed
+    session = getattr(reader.model, '_inverse_session', None)
+    local = session is not None and reader.model.training and torch.is_grad_enabled()
+    learning = session.receipts if local else None
+    down, = Salience.imagine(owner, (source,),
+                             previous=(None if prior is None else prior.transpose(0, 1),),
+                             replay=True, learning=learning)
+    # Finish Order 0 once. Sensory rows, visualization and motor junctions
+    # are views of this same bottom, even when their demands coincide.
+    all_rows = range(len(owner.basic_percepts.index))
+    bottom = Salience.visualize(owner, down, all_rows).squeeze(2)
+    expected = bottom.index_select(0, s.bank.row_ids)
+    if learning is not None:
+        # Match the upward encounter with its own downward target at the
+        # same physical rows. No second inverse or speculative witness.
+        raw = observed.values.detach().amax(2, keepdim=True)
+        raw = torch.where(active[None, :, None, None], raw, 0.)
+        decoded = (expected[..., 0] - expected[..., 1]).detach().unsqueeze(2)
+        ids = s.bank.row_ids
+        learning.append((owner, 0, (ids, raw, ids, decoded, down[:owner.order_zero.nOutput].detach())))
+    activity = (bottom[..., 0] - bottom[..., 1]).relu()
+    if brush is not None:
+        where, pressure = brush
+        motor = activity if articulation is None else articulation.activity(activity)
+        ids, power = strongest(all_rows, motor)
+        canvas, feedback = output(canvas, ids, power, where, acting * pressure.flatten())
+        buffer = buffer._replace(painted=canvas)
+    else:
+        from architecture import WHERE_WIRES
+        feedback = source.new_zeros(len(active), WHERE_WIRES)
+    if 'imagine' in enabled and buffer.surface is not None:
+        image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'))
+        buffer = buffer._replace(surface=buffer.surface.commit_image(image))
+    if 'visualize' in enabled or ('imagine' in enabled and buffer.surface is None):
+        take = tree == names.index('visualize')
+        if buffer.surface is None:
+            take = take | (tree == names.index('imagine'))
+        take = take & (buffer.unit < 0)
+        ids, power = strongest(all_rows, bottom)
+        buffer = buffer._replace(percepts=torch.where(take[:, None], ids, buffer.percepts),
+                                 activity=torch.where(take[:, None], power, buffer.activity))
+    field = down.squeeze(2)
+    for name in ('parts', 'extend', 'intend'):
+        if name in enabled:
+            value = field
+            if name == 'extend':
+                value = torch.maximum(before.current.transpose(0, 1), field)
+            elif name == 'intend':
+                from IntensionProcess import peak
+                value = peak(source, before.current.transpose(0, 1).unsqueeze(2), down).squeeze(2)
+            changed = torch.where((tree == names.index(name))[:, None, None],
+                                  value.transpose(0, 1), inputs.current)
+            inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(changed))
+    if s.attention_network.viterbi_credit:
+        # Train the request from the next reading's concept error. The
+        # measured perceptual error is a detached Bellman cost in this mode.
+        expected = expected.detach()
+    return inputs, buffer, Pump(expected, field.detach().contiguous(), feedback,
+                                highlight.squeeze(2))
+
+
+def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn):
+    """Publish prior command, motor feedback and cognitive time together."""
+    from Proprioception import SEATS, last_round, looks, seated, where_code
+    from RowTime import encoder
+    if not getattr(state.chooser, 'use_proprioception', False):
+        return rounds
+    model = reader.model
+    step = rounds.turn.expand_as(active) if sent_turn is None else sent_turn
+    clock = model.conceptualSpace.stm.model_state
+    now = encoder().encode(clock.when_time + step)
+    canvas = buffer.painted
+    record = last_round(rounds, words_left=(live & ~state.accepted).any(-1),
+        unit_pending=buffer.unit >= 0,
+        motor_room=torch.ones_like(active) if canvas is None else canvas[3] < canvas[0].size(1),
+        now=now, where=where_code(model.where_registry, inputs.where),
+        stroke=outgoing.feedback, looked=looks(inputs.history.occurrences),
+        motor_fill=None if canvas is None else canvas[3][:, None] / canvas[0].size(1))
+    blink = reader._blink_column
+    if blink is not None:
+        record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
+    own = reader._walk_state.attention_network.own
+    new = seated(record, rounds.seats[:, SEATS - own:])[..., 0]
+    return rounds._replace(seats=torch.where((active & (step > 0))[:, None], new.to(rounds.seats), 0.))
