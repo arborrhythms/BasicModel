@@ -565,7 +565,7 @@ def test_complete_grammar_exposes_its_declared_canonical_thought_operations():
     registry = GrammaticalThoughtRegistry.install(_cs(), grammar)
     # whole and inferBackward declare reversed arguments in the part and infer families.
     assert set(registry.executable_operation_ids) == {
-        "ask", "recall", "part", "not", "non", "bind", "exist",
+        "ask", "recall", "part", "not", "non", "bind",
         "is-a", "has-a", "boundary", "internalIdentity", "externalIdentity",
         "referentialIdentity",
         "define", "infer", "intuit", "implies", "act", "measure",

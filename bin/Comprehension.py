@@ -37,7 +37,7 @@ def detached(value, memo=None):
 
 def from_stack(value, points, memo=None):
     """Keep native idea values and closing metadata, not numerical inner nodes."""
-    from ClauseRow import Composition
+    from ClauseRow import Clause, Composition
     # Roles and their occupied lanes were formed before staging. Only the
     # composition carries points that can acquire a new STM address here.
     if isinstance(value, ConceptualMeaning):
@@ -56,6 +56,19 @@ def from_stack(value, points, memo=None):
                 updates[field.name] = points.get(id(value))
             elif field.name != 'extension':
                 updates[field.name] = from_stack(getattr(value, field.name), points, memo)
+        # An event and its composition can denote the very same journal
+        # output. Preserve that alias through the move to STM. Sign and
+        # literal readings can substitute a percept for the operated point.
+        if isinstance(value, Clause) and value.identity is not None and value.composition is not None:
+            term = value.composition
+            staged = updates['composition'].point
+            request = value.reference_request or {}
+            if (staged is not None and term.point is not None
+                    and value.identity.get('result') is term.point
+                    and term.operation != 'sign' and not request.get('sign_leaf')
+                    and not request.get('no_op_leaf') and staged.shape == term.point.shape
+                    and staged.dtype == term.point.dtype):
+                updates['identity'] = dict(updates['identity'], result=staged)
         result = replace(value, **updates)
     elif isinstance(value, dict):
         result = {key: from_stack(item, points, memo) for key, item in value.items()}

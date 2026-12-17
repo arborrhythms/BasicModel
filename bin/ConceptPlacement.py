@@ -62,7 +62,7 @@ def _profiles(store, order, at, start, width, table):
     if getattr(parent, 'nnz', 0):
         # Exclude the bias and delayed columns. Combine repeated places
         # before calculating each parent's share of positive evidence.
-        pairs = at.new_tensor(parent._host_view()[2])
+        pairs = parent.entry_addresses().to(at)
         targets, cols = pairs.T
         valid = (cols >= start) & (cols < start + width)
         heads = lookup[(cols - start).clamp(0, width - 1)]
@@ -254,7 +254,7 @@ def _same_order_mereology(owner, store, order, at, start, width):
         return None, None
     lookup = at.new_full((width,), -1)
     lookup[at - start] = torch.arange(n, device=at.device)
-    pairs = at.new_tensor(layer._host_view()[2])
+    pairs = layer.entry_addresses().to(at)
     targets, cols = pairs.T
     # Targets in this order correspond to global rows [start, start + width).
     t_local = targets
@@ -264,7 +264,7 @@ def _same_order_mereology(owner, store, order, at, start, width):
         return None, None
     ti = lookup[t_local.clamp(0, width - 1)]
     ci = lookup[c_local.clamp(0, width - 1)]
-    places = layer._host_view()[4]
+    places = layer.occupied_places()
     if getattr(layer, 'four_routes', None) is not None:
         w = layer.four_routes.detach().index_select(0, places.to(layer.four_routes.device))[:, 0, 0].to(at.device)
     else:

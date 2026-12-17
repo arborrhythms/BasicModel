@@ -215,8 +215,10 @@ def stage(model):
     if can_hide:
         width = valid.shape[-1]
         forms = torch.nn.functional.pad(draw.forms, (0, max(0, width-draw.forms.shape[-1])))
-        if forms.shape[-1] > width and bool(forms[..., width:].any()):
-            raise ValueError('an omitted percept disappeared from its staged layout')
+        if forms.shape[-1] > width:
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(~forms[..., width:], 'an omitted percept disappeared from its staged layout',
+                                    streams=True)
         forms = forms[..., :width]
         prepared['draw'] = Draw(draw.words, forms, draw.protected, draw.drawn)
     else:
@@ -256,10 +258,10 @@ def stage(model):
     if hiding or 'unit_spans' not in native:
         surface, units = prepared['units']
         prepared['word_bytes'] = TargetWords((surface, units))
-        if hiding and getattr(ps, 'form_links', None) is not None and 'unit_longest' in source:
+        if hiding and getattr(ps, 'form_links', None) is not None:
             from WordSurfaces import bytes_at
             lengths = (units[..., 1] - units[..., 0]).clamp_min(0)
-            width = min(surface.shape[1], source['unit_longest'])
+            width = min(surface.shape[1], source.get('unit_longest', surface.shape[1]))
             data, _ = bytes_at(surface, units, lengths > 0, width)
             prepared['withheld_form_rows'] = ps.form_links.read(
                 data.flatten(0, 1), lengths.flatten(), admit=False).reshape_as(lengths)
@@ -267,9 +269,8 @@ def stage(model):
     if not hiding:
         prepared.pop('units')
         return
-    width = native.get('byte_width')
-    if width is None:
-        width = int((surface != 0).sum(1).amax()) if len(surface) else 0
+    # native_values already masks the padded columns.
+    width = native.get('byte_width', surface.shape[1])
     values, native_valid = native_values(ps, surface, width)
     prepared.update(native_values=values, native_valid=native_valid)
     # Every unit at fixed shape; the hidden ones take their visible reading.

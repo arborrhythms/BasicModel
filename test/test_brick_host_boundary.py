@@ -430,3 +430,242 @@ def test_masked_silence_keeps_live_rows_and_stable_occurrence_names():
             SilenceLayer.write_masked(actual, torch.ones(3, dtype=torch.bool))
             assert packet.reads == 1
     assert len(actual) == 3 and torch.equal(before, actual.row_names)
+
+
+def test_staged_event_reuses_only_its_own_composed_point():
+    from ClauseRow import Clause, Composition
+    from Comprehension import from_stack
+    from Meaning import ConceptualMeaning
+    point = torch.rand(8)
+    term = Composition(point)
+    staged = point.clone()
+    for result in (point, point.clone()):
+        clause = Clause(ConceptualMeaning.from_description(point), point=point,
+                        composition=term, identity=dict(event=1, result=result))
+        with accelerator_rules(), HostReads() as census:
+            resolved = from_stack(clause, {id(term): staged})
+        census.assert_boundary()
+        assert resolved.composition.point is staged
+        assert resolved.identity['result'] is (staged if result is point else result)
+        assert clause.identity['result'] is result
+
+
+def test_transient_seat_is_resident_until_break():
+    from ReferenceLedger import E_TRANSIENT
+    mtm = _mtm(capacity=4)
+    first = _open(mtm, 0)
+    ledger = mtm.reference_ledger
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.training_brick(1, ledger.entry_live.device):
+            key = _open(mtm, 1)
+            identity = mtm.entries[key].transient
+            assert torch.is_tensor(identity)
+            packet.require((ledger.entry_live & (ledger.entry_rows[:, E_TRANSIENT] == identity)).any(),
+                           'missing reserved token')
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert packet.reads == 1
+    assert type(mtm.entries[key].transient) is int
+    assert mtm.entries[key].transient == mtm.entries[first].transient + 1
+    assert ledger.table_report()['consistent']
+
+
+def test_failed_brick_decodes_transient_for_rollback_without_publishing():
+    mtm = _mtm()
+    packet = BreakPacket()
+    published = []
+    with pytest.raises(ValueError, match='reject'):
+        with packet.training_brick(1, 'cpu'):
+            key = _open(mtm, 0)
+            packet.report_bit(torch.tensor(True), published.append)
+            packet.require(torch.tensor(False), 'reject')
+    assert packet.reads == 1 and not published
+    assert type(mtm.entries[key].transient) is int
+    mtm.forget(key)
+    assert not mtm.reference_ledger.transient_used.any()
+
+
+def test_binding_an_actor_address_keeps_event_and_does_not_decode_it():
+    mtm = _mtm(capacity=4)
+    actor, target = _open(mtm, 0), _open(mtm, 1)
+    address = ('ltm', 's', 10)
+    event = Event(address, 3, 0, 2)
+    mtm.entries[actor] = mtm.entries[actor].with_actual(events=(event,))
+    assert mtm.token_of(address) == actor
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(1, 'cpu'):
+            mtm.reference_ledger.bind(target, address, kind=5, when=3)
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert mtm.token_of(address) == target
+    assert mtm.entries[actor].events == (event,)
+
+
+def test_clocked_mention_closes_without_exporting_the_ledger():
+    mtm = _mtm()
+    key = _open(mtm, 0)
+    ledger = mtm.reference_ledger
+    ledger.keep_access(key, 0)
+    with accelerator_rules(), HostReads() as census:
+        ledger.close(None, stream=0, references=(key,))
+    census.assert_boundary()
+    assert ledger.closes[0] == 1
+    assert ledger.accesses[key][0] == 1
+    assert ledger.entries[key].refinement['mentions'][key] == (0, 1)
+
+
+def test_packed_memory_mixed_lanes_and_second_append_stay_on_device():
+    from Interpret import SilenceLayer
+    from Memory import LTM0
+    from architecture import WHERE_WIRES, WHEN_WIRES
+    width = WHERE_WIRES + WHEN_WIRES
+    store = LTM0(width, capacity=6, episodic_concepts=2)
+    slots = torch.rand(5, 3, width)
+    depth = torch.tensor([-1, 1, -1, 1, 1])
+    active = torch.tensor([True, True, True, False, True])
+    sound = torch.tensor([True, True, True, True, False])
+    partial = torch.tensor([0, 0, 2, 0, 0])
+    slots[3:] = torch.nan
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(len(depth), slots.device):
+            heads = SilenceLayer.write_packed(store, slots, depth, active & sound, partial)
+            more = SilenceLayer.write_masked(store, depth < 0)
+            census.phase = 'packet'
+    census.assert_boundary()
+    assert packet.reads == 1
+    assert heads.tolist() == [-3, -4, -6, -1, -1]
+    assert more.tolist() == [-7, -1, -8, -1, -1]
+    assert len(store) == 6
+    assert store.row_names.tolist() == list(range(1, 7))
+    assert torch.equal(store.slots[1:4], torch.stack((slots[1, 0], slots[2, 1], slots[2, 0])))
+    assert not store.slots[[0, 4, 5]].any()
+
+
+@pytest.mark.parametrize('sentences,batch', [(1, 8), (2, 4), (2, 8)])
+def test_packed_training_one_packet(monkeypatch, eager_reading, sentences, batch):
+    """Exercise the packed grammar after initialization, including backward."""
+    from contextlib import contextmanager
+    from pathlib import Path
+    from Models import BaseModel
+    from data import Data, SentenceStreamDataset
+    from test_item10_sentence_bricks import _install_space_cut
+
+    config = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
+    data = Data()
+    data.load('math_chain')
+    data.refresh_math_chain(answer_line=False)
+    model, _ = BaseModel.from_config(str(config), data=data)
+    try:
+        model.train()
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        model.sentences_per_brick = sentences
+        texts = list('abcd') * (batch * sentences)
+        model.inputSpace.data.train_input = texts
+        ds = SentenceStreamDataset(texts, batch)
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda *a, **kw: SimpleNamespace(dataset=ds))
+        optimizer = model.getOptimizer()
+        model._optimizer = optimizer
+        model.runEpoch(optimizer=optimizer, batchSize=batch, split='train', max_batches=1)
+        packet = model.environment.packet
+        brick, read = packet.brick, packet.read
+        census = HostReads()
+
+        def transfer():
+            census.phase = 'packet'
+            try:
+                return read()
+            finally:
+                census.phase = 'after'
+
+        @contextmanager
+        def measured(*args, **kwargs):
+            with accelerator_rules(), census, brick(*args, **kwargs):
+                yield packet
+
+        monkeypatch.setattr(packet, 'read', transfer)
+        monkeypatch.setattr(packet, 'brick', measured)
+        model.runEpoch(optimizer=optimizer, batchSize=batch, split='train', max_batches=1)
+        census.assert_boundary()
+        assert census.count('packet') == 1
+    finally:
+        model.End()
+
+
+def test_omission_targets_keep_negative_lane_and_duplicate_names_on_device():
+    from LookForecast import LookForecast
+    forecast = object.__new__(LookForecast)
+    forecast.rows = (1, 3)
+    forecast.index = torch.tensor([-1, 0, -1, 1, -1])
+    form = torch.tensor([[0, 0, 1], [2, -1, 1]])
+    targets = dict(bytes=True, word_bytes=(), withheld_form_rows=form,
+                   draw=SimpleNamespace(forms=torch.ones(2, 3, 1, dtype=torch.bool)))
+    # The third word exists in the inventory but is outside this forecast.
+    table = SimpleNamespace(concept_rows=lambda names: torch.where(names > 0, names - 10, -1))
+    forecast.owner = SimpleNamespace(_model=SimpleNamespace(_omission_targets=targets),
+        form_identity=SimpleNamespace(form_names=torch.tensor([13, 11, 12])),
+        _concept_allocator=SimpleNamespace(layer=lambda _: table))
+    values = torch.rand(2, 2, 2, requires_grad=True)
+    extent = torch.tensor([[True, True, False], [True, True, True]])
+    with accelerator_rules(), HostReads() as census:
+        restored = forecast._with_withheld_targets(values, extent)
+        grad, = torch.autograd.grad(restored.sum(), values)
+    census.assert_boundary()
+    expected = values.detach().clone()
+    expected[0, 1, 0] = expected[1, 0, 0] = 1.
+    assert torch.equal(restored, expected)
+    assert torch.equal(grad, (expected != 1.).to(grad))
+
+
+def test_metal_sentence_regions_do_not_compile_scalar_branch_selectors(monkeypatch):
+    """Metal currently lowers each full-order cond to a Python item()."""
+    import FieldReverse
+    import SentenceAttends
+    import util
+    from Models import BasicModel
+    model = SimpleNamespace(conceptualSpaces=(), languageSpace=None)
+    compiled = []
+    def capture(fn, **kwargs):
+        compiled.append(fn)
+        return object()
+    monkeypatch.setattr(util, 'compile', capture)
+    import torch._functorch.config as config
+    with config.patch(donated_buffer=False):
+        for key in ('IOBUF', 'FUSE', 'REALIZE'):
+            monkeypatch.setenv('BASICMODEL_MPS_' + key, '16')
+        BasicModel._enable_sentence_regions(model, 'inductor', 'mps')
+    regions = model._compiled_sentence_regions
+    assert regions['narrow'] is SentenceAttends.narrow
+    assert regions['field_reverse'] is FieldReverse._reverse_core
+    from ChunkJournal import ChunkJournal
+    assert regions["chunk_journal_apply"] == ChunkJournal._apply_core
+    assert len(compiled) == len(regions) - 3
+    assert SentenceAttends.Attends._look_and_spread_core in compiled
+
+
+def test_feature_table_reads_live_sigma_without_decoding_pairs():
+    from FeatureTable import FeatureTable
+    table = FeatureTable()
+    basic = SimpleNamespace(index=(0, 1), occurrences=(), revision=1, identity_width=2,
+                            place_rows={}, width=2, value_codes=torch.eye(2), full=True,
+                            what_weights=lambda at: torch.eye(2).index_select(0, at))
+    # Two signs address the same percept. As in order_zero_reads the
+    # last physical place wins. A delayed column cannot supply a form.
+    weights = torch.tensor([5., 1., 3., -2., 2., 3.])
+    sigma = SimpleNamespace(value=weights, _topology=0, nOutput=3, nInput=4,
+        occupied_places=lambda: torch.arange(6),
+        entry_addresses=lambda: torch.tensor([[0, 0], [0, 0], [0, 1], [1, 1], [1, 3], [2, 1]]),
+        weights=lambda: weights)
+    owner = SimpleNamespace(order_zero=sigma, basic_percepts=basic, nVectors=3,
+                            _oz_keyed_rows=lambda device: torch.arange(2, device=device))
+    rows, fallback = torch.arange(3), torch.tensor([-1, 0, -1])
+    with accelerator_rules(), HostReads() as census:
+        first = table.forms(owner, rows, fallback)
+        weights[3] = 1.
+        second = table.forms(owner, rows, fallback)
+    census.assert_boundary()
+    assert torch.equal(first, torch.tensor([[.25, .75], [1., 0.], [0., 0.]]))
+    assert torch.equal(second, torch.tensor([[.25, .75], [0., 1.], [0., 0.]]))

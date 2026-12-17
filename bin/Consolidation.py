@@ -639,13 +639,8 @@ class Consolidation:
         def _has_zeroed() -> bool:
             for sigma in getattr(store, "orders", ()):
                 if hasattr(sigma, "forget_zeroed") and sigma.nnz:
-                    _, live = sigma._host_view()[:2]
-                    if live:
-                        w = sigma.w(occupied_only=True).detach().cpu().tolist()
-                        pk = sigma._cpu_buf("place_kind")
-                        if any((p % sigma.K) > 0 and int(pk[p]) != sigma.DIAGONAL and abs(val) < self._MIN_WEIGHT
-                               for p, val in zip(live, w)):
-                            return True
+                    if sigma.zeroed_mask(self._MIN_WEIGHT).any():
+                        return True
             if pi_layer is not None and hasattr(pi_layer, "forget_zeroed") and pi_layer._n:
                 w = pi_layer.w(occupied_only=True).detach().cpu().tolist()
                 if any(r != inp and abs(w[e]) < self._MIN_WEIGHT for (r, inp), e in pi_layer._entry_of.items()):

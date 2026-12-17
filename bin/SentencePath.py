@@ -412,7 +412,7 @@ def think(model, path, sid, active):
         with model._committed_thought_scope(sid, ready):
             results = close(model, preview, sentence=sid, ready=ready,
                 images=model._sentence_closing_images(path.observation, active, rows=ready),
-                readings=path.observation['entries'])
+                readings=path.observation['entries'], clauses=path.observation['clauses'])
         path.observation.update(thoughts=results, thought_fields=tuple(preview),
                                 thought_inputs=inputs)
     finally:

@@ -205,7 +205,7 @@ def retain(stm, meaning, when, row, index, *, pair, point=False):
     return meaning
 
 
-def begin(memory, meaning, row):
+def begin(memory, meaning, row, *, point=False):
     stm = getattr(memory, '_thought_stm', None)
     if stm is None:
         return None
@@ -214,7 +214,7 @@ def begin(memory, meaning, row):
     for reference in dict.fromkeys(meaning.role_refs):
         if reference is not None and reference[0] == 'chunk':
             read(stm, reference[1], row)
-    return bindings(put(stm, meaning, row=row)).get('_chunk_when')
+    return bindings(put(stm, meaning, row=row, point=point)).get('_chunk_when')
 
 
 def _write_serial(context, value, *, point=False):

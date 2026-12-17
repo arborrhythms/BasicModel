@@ -37,9 +37,9 @@ def force_requested_thought(model):
     return model
 
 
-def model_for(cs, store=None):
+def model_for(cs, store=None, grammar_file='complete.grammar'):
     grammar = Grammar()
-    grammar.load_from_grammar_file('complete.grammar')
+    grammar.load_from_grammar_file(grammar_file)
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
 
     model = BasicModel()

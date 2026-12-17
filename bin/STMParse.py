@@ -4,9 +4,22 @@ Heads use Memory's native typed references. Occurrences name input columns;
 the close translates them to located Ideas names. Each structural column owns
 two Relations rows, so an application needs neither allocation nor a host read.
 """
+from typing import NamedTuple
+
 import torch
 
 from Memory import OCCURRENCE, SYMBOL, RELATION, STMChunks
+
+
+class PackedParse(NamedTuple):
+    """Immutable trace for the kept sentence and later inspection."""
+    positions: torch.Tensor
+    actions: torch.Tensor
+    targets: torch.Tensor
+    columns: torch.Tensor
+    roots: torch.Tensor
+    pairs: torch.Tensor
+    active: torch.Tensor
 
 
 def push(state, word, gate):
@@ -179,3 +192,35 @@ def program(word_events, order, kind, local, offsets, word_owners, owners, sente
     reverse = count - 1 - torch.arange(target_width, device=order.device)
     targets = torch.where(reverse >= 0, targets.gather(1, reverse.clamp(0, targets.shape[1] - 1)), -1)
     return positions, actions[:, :target_width], targets, columns[:, :target_width]
+
+
+def closing_points(record, roots, values, active):
+    """Resolve the retained vine from the numerical journal on the device.
+
+    The parse stores ordinary occurrence columns and odd operator-pair
+    handles. A failed reduction can leave a forest of such operands. The
+    writer, like the end-state reader, takes the newest operand first.
+    """
+    from Meaning import require_sentence_tensor
+    depth = record.end_depth
+    kind, address = roots.unbind(-1)
+    count = (kind != 0).long().sum(1)
+    partial = torch.where(active & (depth < 0) & (count > 1), count, 0)
+    width = max(roots.shape[1], record.end_slots.shape[1])
+    size = record.end_slots.shape[-1]
+    slot = torch.arange(width, device=depth.device)[None]
+    take = (partial[:, None] - 1 - slot).clamp_min(0)
+    kind, address = kind.gather(1, take), address.gather(1, take)
+    word = (kind == OCCURRENCE) & (address >= 0) & (address < record.word_values.shape[1])
+    op = ((kind == RELATION) & (address >= 0) & (address % 2 == 1)
+          & (address < 2 * values.shape[1]))
+    require_sentence_tensor((slot >= partial[:, None]) | word | op,
+                            'partial reading has an unavailable operand', streams=True)
+    def gather(bank, index):
+        if not bank.shape[1]:
+            return bank.new_zeros(len(depth), width, size)
+        return bank.gather(1, index.clamp(0, bank.shape[1] - 1)[..., None].expand(-1, -1, size))
+    points = torch.where(word[..., None], gather(record.word_values, address),
+                         gather(values[..., 2*size:3*size], address // 2))
+    completed = torch.nn.functional.pad(record.idea_slots, (0, 0, 0, width - record.idea_slots.size(1)))
+    return torch.where((partial > 0)[:, None, None], points, completed), partial

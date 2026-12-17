@@ -63,9 +63,9 @@ def _signature(semantic_id, *roles):
         THOUGHT_EXECUTORS[semantic_id], tuple(roles))
 
 
-def _world(capacity=64, *, order_limit=None, reserve_grammar=False):
+def _world(capacity=64, *, order_limit=None, reserve_grammar=False, grammar_file='complete.grammar'):
     grammar = Grammar()
-    grammar.load_from_grammar_file('complete.grammar')
+    grammar.load_from_grammar_file(grammar_file)
     from PartsOfSpeech import order_reservations
     reservations = order_reservations(grammar) if reserve_grammar else ()
     cs = _cs(nS=capacity, order_limit=order_limit, order_reservations=reservations)

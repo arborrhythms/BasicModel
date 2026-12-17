@@ -32,29 +32,11 @@ class FeatureTable:
         return self.retained, self.fallback
 
     def refresh(self, owner, basic, device):
-        sigma = getattr(owner, 'order_zero', None)
-        reads = None if sigma is None else (id(sigma.value), sigma.value._version, sigma._topology)
-        revision = (reads, id(basic), basic.revision, device)
+        revision = (id(basic), basic.revision, device)
         if revision == self.revision:
             return
-        pairs = {(row, percept): weight for row, percept, weight in owner.order_zero_reads()}
-        keys = sorted(pairs)
         def indices(items):
             return torch.tensor(items, dtype=torch.long, device=device)
-        self.rows = indices([row for row, _ in keys])
-        self.percepts = indices([percept for _, percept in keys])
-        self.weights = torch.tensor([pairs[key] for key in keys], device=device).reshape(-1)
-        # Each wired row has a static list until the Sigma revision
-        # changes. Group by true fan-in to preserve reduction order.
-        groups = {}
-        by_row = {}
-        for i, (row, percept) in enumerate(keys):
-            if pairs[row, percept] > 0:
-                by_row.setdefault(row, []).append(i)
-        for row, slots in by_row.items():
-            groups.setdefault(len(slots), []).append((row, slots))
-        self.groups = [(indices([r for r, _ in group]), indices([v for _, v in group]))
-                       for group in groups.values()]
         self.towers = []
         self._tower_kinds = []
         id_w = basic.identity_width
@@ -129,10 +111,25 @@ class FeatureTable:
         codes = self.codes(basic, torch.arange(len(basic.index), device=rows.device), band)
         result = codes.new_zeros(owner.nVectors, codes.shape[-1])
         wired = torch.zeros(owner.nVectors, dtype=torch.bool, device=rows.device)
-        for group, take in self.groups:
-            weight = self.weights[take].to(codes)
-            values = codes[self.percepts[take]]
-            result[group] = ((values * weight[..., None]).sum(1) / weight.sum(1, keepdim=True)).clamp(0, 1)
-            wired[group] = True
+        sigma = getattr(owner, 'order_zero', None)
+        if sigma is not None and sigma.occupied_places().numel():
+            # Read current weights directly. A row may address one percept
+            # twice (value and negation). Keep the last physical place,
+            # matching the inspection adapter before filtering by sign.
+            row, col = sigma.entry_addresses().unbind(1)
+            keys, order = (row * sigma.nInput + col).sort(stable=True)
+            last = torch.cat((keys[:-1] != keys[1:], wired.new_ones(1)))
+            row, col = row[order], col[order]
+            keyed = wired.clone()
+            keyed[owner._oz_keyed_rows(rows.device)] = True
+            places = sigma.occupied_places().index_select(0, order)
+            weights = sigma.weights().detach().flatten().index_select(0, places).to(codes)
+            valid = last & keyed[row] & (col < len(codes)) & (weights > 0)
+            weights = torch.where(valid, weights, 0.)
+            total = codes.new_zeros(len(wired)).index_add_(0, row, weights)
+            wired = total > 0
+            values = codes.index_select(0, col.clamp_max(len(codes) - 1))
+            result.index_add_(0, row, values * weights[:, None])
+            result = (result / torch.where(wired, total, 1.)[:, None]).clamp(0, 1)
         use = ~wired[rows] & (fallback >= 0)
         return torch.where(use[:, None], codes[torch.where(use, fallback, 0)], result[rows])

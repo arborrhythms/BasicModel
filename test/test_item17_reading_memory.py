@@ -252,8 +252,9 @@ def test_the_stm_head_names_the_operators_and_their_operands(tmp_path, monkeypat
                 applications.append(name)
         assert read_pair(head) == sequence([expected[root] for root in index.roots])
         owner = model._concept_owner()
-        from ReadingMemory import read_occurrences
+        from ReadingMemory import read_occurrences, reading_operands
         held = list(read_occurrences(owner, store, head))
+        assert list(reading_operands(owner, tree)) == held
         assert len(held) == len(concepts)
         assert Counter(cid for _, cid, _ in held) == Counter(concepts)
         for row, cid, address in held:

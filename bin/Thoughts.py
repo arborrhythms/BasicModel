@@ -752,7 +752,7 @@ class LevelledThoughtHistory:
             self._episode_live[b].extend(stored)
         return stored[0]
 
-    def begin_thought_episode(self, meaning, *, b=0, work_budget=32, opened_by_chooser=False):
+    def begin_thought_episode(self, meaning, *, b=0, work_budget=32, opened_by_chooser=False, point=False):
         b = self._thought_row(b)
         state = self.thought_state(b=b)
         if state is not None and not state.finished:
@@ -788,7 +788,7 @@ class LevelledThoughtHistory:
         # Reserve a cutoff and the one root finish, or just the pending finish.
         reserve = 1 if work_budget == 0 else 2
         self._retain_thought_history(list(self._what_slots[b]) + events, reserve)
-        when = begin(self, meaning, b)
+        when = begin(self, meaning, b, point=point)
         events[0] = events[0]._copy_with(address=when)
         self._episode_live[b] = []
         try:

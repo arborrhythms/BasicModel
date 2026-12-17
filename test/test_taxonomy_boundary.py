@@ -76,9 +76,9 @@ def test_model_taxonomy_entries_skip_global_vector_proposal_setup(monkeypatch, t
         model.End()
 
 
-def test_open_taxonomy_reports_a_neighbor_without_a_payload_without_allocating():
+def test_open_taxonomy_reports_a_neighbor_without_a_payload_without_allocating(existence_grammar):
     cs = _cs()
-    model = model_for(cs)
+    model = model_for(cs, grammar_file=existence_grammar)
     a, b = (("sym", cs.new_concept()) for _ in range(2))
     force_order(cs, a[1], 0)
     cs._csw_concept_row(0, a[1])

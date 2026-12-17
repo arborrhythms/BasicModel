@@ -1788,7 +1788,6 @@ class Memory(MemoryStore, nn.Module):
             self.__dict__.pop('_names_issued_cache', None)
             self.__dict__.pop('_name_cache', None)
             self.__dict__.pop('_slot_band_flags', None)
-            self.__dict__.pop('_silent_observation_revision', None)
 
         def _occupied_referents(self):
             column = self.referent
@@ -1854,7 +1853,10 @@ class Memory(MemoryStore, nn.Module):
 
         @property
         def _idea_revision(self):
-            return id(self.slots), self.slots._version, id(self.referent), self.referent._version, len(self)
+            # A masked append owns the new extent on device. Tensor
+            # identity and version suffice to invalidate all observations.
+            return (id(self.slots), self.slots._version, id(self.referent), self.referent._version,
+                    id(self.count), self.count._version)
 
         def _order_at(self, row):
             return self.order_of_row(row)
@@ -1882,15 +1884,8 @@ class Memory(MemoryStore, nn.Module):
                 refs[refs[:, 0] == 0, 1] = -1
                 state[prefix + 'referent'] = refs
 
-        def _silent_observations_current(self):
-            return self.__dict__.get('_silent_observation_revision') == (
-                id(self.slots), self.slots._version,
-                id(self.referent), self.referent._version,
-                id(self.count), self.count._version,
-            )
-
         def _ensure_observations(self):
-            if self._silent_observations_current() or self._observation_revision == self._idea_revision:
+            if self._observation_revision == self._idea_revision:
                 return
             n = len(self)
             support = (self.slots[:n].detach() >= .3).float()
@@ -1906,9 +1901,12 @@ class Memory(MemoryStore, nn.Module):
 
         def coordinate_exclusion_mask(self, start=0, *, order=None):
             """Pairs with eight disjoint observations on each side, in the owner's coordinates."""
-            self._ensure_observations()
+            # Two disjoint sets of eight require at least sixteen ideas.
             known = self._known_count()
-            if (known is not None and known < 16) or (order is not None and not 0 <= order < len(self._coordinate_counts)):
+            if known is not None and known < 16:
+                return None
+            self._ensure_observations()
+            if order is not None and not 0 <= order < len(self._coordinate_counts):
                 return None
             eligible = self._coordinate_counts >= 8
             joint = self._coordinate_joint
@@ -1923,7 +1921,7 @@ class Memory(MemoryStore, nn.Module):
             return () if mask is None else tuple(map(tuple, mask.triu(1).nonzero().tolist()))
 
         def _append_cache_state(self):
-            return self._silent_observations_current() or self._observation_revision == self._idea_revision
+            return self._observation_revision == self._idea_revision
 
         def _append_cached(self, row, valid, reference):
             if valid:
@@ -2504,10 +2502,16 @@ class Memory(MemoryStore, nn.Module):
         def expire(self):
             if len(self):
                 self.slots = self.slots.detach().clone()
+            # A private tree expires as a unit. Release its edges first
+            # so resetting the ideas never scans a discarded topology.
+            working = self.__dict__.get('_working_mode', False)
+            if working:
+                self.parts.expire()
             self.reset()
             if self.__dict__.get('_working_slots') is not None:
                 self.working.clear()
-            self.parts.expire()
+            if not working:
+                self.parts.expire()
             if self.__dict__.get('_working_mode', False):
                 self.generation = getattr(self, 'generation', 0) + 1
                 self._next_row_name = 0
@@ -2616,7 +2620,9 @@ class Memory(MemoryStore, nn.Module):
             """Drop the transitions that name a row not in ``keep``, and the last
             idea of a stream when it is such a row: a forgotten idea leaves no
             link behind."""
-            transitions = self.parts.transition_rows()
+            # A working point has no incident relations. Resetting its
+            # store must not enumerate the entire transition slab.
+            transitions = () if self.parts._known_count() == 0 else self.parts.transition_rows()
             last = self.__dict__.get('_transitions_last')
             openings = self.__dict__.get('_percept_openings')
             if not transitions and not last and not openings:
@@ -4581,7 +4587,7 @@ _REFERENCE_LEDGER_ATTRS = frozenset({
     'alternative_mention', 'in_window', 'append_path', 'alternative',
     'pack_free_transient_ids', '_detach', '_room', '_support',
     '_allocate_id', '_release_id', '_where',
-    'live_keys', 'tokens_at', 'names_of', 'names_by_tokens', 'table_report',
+    'live_keys', 'tokens_at', 'names_of', 'table_report',
 })
 
 
@@ -4776,7 +4782,7 @@ class MediumTermMemory(Memory):
                     tick = torch.as_tensor(0 if when is None else when, device=dev, dtype=torch.long)
                     links.bind_batch(
                         torch.arange(batch, device=dev) == stream,
-                        links.sigma_occ.new_full((batch,), identity),
+                        torch.as_tensor(identity, device=dev, dtype=links.sigma_occ.dtype).expand(batch),
                         links.sigma_occ.new_full((batch,), m0_ref if m0_ref >= 0 else abs(hash(occurrence)) % 1_000_000_000),
                         _as_vec(vec, links.width, device=dev, dtype=dtype).expand(batch, -1),
                         _as_vec(entry.where, links.where_wires, device=dev, dtype=dtype).expand(batch, -1),

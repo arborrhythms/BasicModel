@@ -41,7 +41,7 @@ def unlift_dead_tokens(graph, inputs):
     graph.recompile()
 
 
-def compile_inductor(graph, inputs):
+def compile_inductor(graph, inputs, *, mode=None):
     from torch._inductor.compile_fx import compile_fx, compile_fx_inner
     import torch.utils._sympy.functions as _tsf
 
@@ -55,6 +55,9 @@ def compile_inductor(graph, inputs):
         unlift_dead_tokens(module, arguments)
         return compile_fx_inner(module, arguments, *args, **kwargs)
 
+    if mode is not None:
+        from torch._inductor import list_mode_options
+        return compile_fx(graph, inputs, inner_compile=inner, config_patches=list_mode_options(mode))
     return compile_fx(graph, inputs, inner_compile=inner)
 
 

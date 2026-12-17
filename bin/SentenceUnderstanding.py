@@ -199,6 +199,7 @@ class SentenceUnderstanding:
     meaning_root: torch.Tensor | None = None
     meaning_slots: torch.Tensor | None = None
     meaning_depth: torch.Tensor | None = None
+    packed_parse: tuple | None = None
 
     @property
     def idea_root(self):
@@ -215,7 +216,7 @@ class SentenceUnderstanding:
     _FIELD_NAMES = ('root', 'end_slots', 'end_depth', 'roots', 'depths', 'word_values', 'word_rows',
                     'word_valid', 'primed', 'sentence', 'constituents', 'constituent_valid',
                     'constituent_families', 'percept_expected', 'open_field', 'extension',
-                    'understanding_field', 'meaning_root', 'meaning_slots', 'meaning_depth')
+                    'understanding_field', 'meaning_root', 'meaning_slots', 'meaning_depth', 'packed_parse')
 
     def reader_features(self, *, attention=None, live=False):
         """Fixed linear summaries with the selected training boundary.
@@ -239,7 +240,7 @@ class SentenceUnderstanding:
     def detached(self):
         from SentenceBoundary import detached
         return type(self)(**{name: detached(getattr(self, name))
-                            if name in ('open_field', 'extension', 'understanding_field') or torch.is_tensor(getattr(self, name))
+                            if name in ('open_field', 'extension', 'understanding_field', 'packed_parse') or torch.is_tensor(getattr(self, name))
                             else getattr(self, name) for name in self._FIELD_NAMES})
 
 

@@ -6382,7 +6382,7 @@ class BasicModel(BaseModel):
     @_trial_activity(commit=True)
     @_read_stream('row')
     def run_selected_thought(self, meaning, *, row=0, work_budget=32,
-                             registry=None, work=None, operands=()):
+                             registry=None, work=None, operands=(), point=False):
         """One completed field, one grammar chooser and shared bounded work."""
         from ThoughtStream import commit
         self._assert_query_boundary(row)
@@ -6391,7 +6391,7 @@ class BasicModel(BaseModel):
         path = getattr(self, '_path_thinking', None)
         try:
             result = self._run_selected_thought_once(meaning, row=row,
-                work_budget=work_budget, registry=registry, work=work, operands=operands)
+                work_budget=work_budget, registry=registry, work=work, operands=operands, point=point)
         except Exception:
             before.restore()
             raise
@@ -6403,7 +6403,7 @@ class BasicModel(BaseModel):
         return result
 
     def _run_selected_thought_once(self, meaning, *, row=0, work_budget=32,
-                                  registry=None, work=None, operands=()):
+                                  registry=None, work=None, operands=(), point=False):
         """Execute one completed grammatical question as an ordinary episode.
 
         Composition only supplies ``meaning``.  This method is deliberately
@@ -6467,7 +6467,7 @@ class BasicModel(BaseModel):
         from ThoughtChunks import attach
         attach(memory, self.conceptualSpace.stm)
         root = memory.begin_thought_episode(meaning, b=row, work_budget=meter.remaining,
-            opened_by_chooser=opening_choice is not None)
+            opened_by_chooser=opening_choice is not None, point=point)
         episode = root.episode
         recorded_spend = initial_spend
 
@@ -8705,7 +8705,13 @@ class BasicModel(BaseModel):
                 os.environ.setdefault("BASICMODEL_MPS_FUSE", "64")
                 os.environ.setdefault("BASICMODEL_MPS_REALIZE", "8")
             from CompilerEffects import compile_inductor, retained_backward_compiler
-            _region_backend = retained_backward_compiler(compile_inductor)
+            compiler = compile_inductor
+            if device_type == "mps":
+                from functools import partial
+                # torch.compile does not pass mode to a callable backend.
+                mode = _util._effective_compile_mode(_util.TheCompileMode, device_type)
+                compiler = partial(compiler, mode=mode)
+            _region_backend = retained_backward_compiler(compiler)
         else:
             _region_backend = compile_backend
         self._compiled_region_backend = _region_backend
@@ -8716,9 +8722,20 @@ class BasicModel(BaseModel):
         import SentenceField
         import SentenceAttends
         import SymbolField
+        # Metal Inductor lowers each full-order Salience conditional to
+        # int(selector.item()) in both the forward and backward wrappers.
+        # The native MPS implementation already masks inactive targets.
+        # Compiling the multi-output journal update also connects unused
+        # outputs to the two backwards. Keep its native autograd edges so
+        # unused writers stay inactive and the narrow tape can be released.
+        native = (SentenceAttends.narrow, FieldReverse._reverse_core,
+                  ChunkJournal.ChunkJournal._apply_core) if (
+            _is_inductor and device_type == "mps") else ()
         first_region = True
         def _compile_region(fn):
             nonlocal first_region
+            if fn in native:
+                return fn
             compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend)
             first_region = False
             return compiled
@@ -8750,10 +8767,11 @@ class BasicModel(BaseModel):
         _journal = None if _lang is None else getattr(_lang, "chunk_journal", None)
         if _journal is not None:
             _journal._compiled_regions = self._compiled_sentence_regions
-        _compiled_count = len(self._compiled_sentence_regions)
+        _compiled_count = len(self._compiled_sentence_regions) - len(native)
         TheMessage(
             f"Whole-sentence region compile ({compile_backend} on {device_type}): "
-            f"{_compiled_count} fullgraph tensor regions enabled")
+            f"{_compiled_count} fullgraph tensor regions enabled"
+            + (f", native MPS narrow, field reverse and journal apply, mode={mode}" if native else ""))
 
     def enable_compiled_step(self):
         """Compile the per-batch forward and route runBatch through it.
@@ -9416,7 +9434,6 @@ class BasicModel(BaseModel):
                 # The products of L and U at a place's pair, found on the
                 # host before a forward compiled whole reads them.
                 _oz._products_at(device)
-                _oz.entry_pairs()
                 _oz._compact_layout(device)
                 # The piles' grouping of the table's terms, likewise.
                 _oz._pile_layout()
@@ -21598,7 +21615,10 @@ class BasicModel(BaseModel):
         current_stm, lang, _feedback = state
         B, _K, D = current_stm[0].shape
         packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
-        training_brick = (packet is not None and getattr(packet, '_training_scope', None) is not None)
+        # Evaluation shares the outer transaction, but its callers inspect
+        # the typed tree and its operand references after the read.
+        training_brick = (getattr(self, '_sentence_training', False)
+                          and packet is not None and getattr(packet, '_training_scope', None) is not None)
         has_grammar_lessons = (
             getattr(self, '_reading_lesson_enabled', False)
             and self.grammar_lesson_weight > 0
@@ -21608,6 +21628,7 @@ class BasicModel(BaseModel):
         )
         tensor_only = torch.compiler.is_compiling() or (
             training_brick
+            and not self._has_answer_supervision()
             and kept is None
             and not admit
             and getattr(self, '_attention_part_lesson', None) is None
@@ -21632,9 +21653,17 @@ class BasicModel(BaseModel):
                         reference_plans=(), _tensor_only=True)
             if record is not None:
                 semantic_depth = torch.where(active, depths.clamp_min(0), -1)
-                semantic_slots = record.end_slots * 0
-                semantic_root = semantic_slots[torch.arange(B, device=semantic_slots.device),
-                    (semantic_depth - 1).clamp_min(0)]
+                from SentenceField import end_points
+                semantic_slots, _ = end_points(record, active)
+                semantic_root = torch.where(mask[:, None], record.root, 0.)
+                if not torch.compiler.is_compiling():
+                    # Keep the winning trace with this trial. No second
+                    # selection or typed clause decoding before backward.
+                    from STMParse import PackedParse
+                    program = self._parse_program(sid)
+                    if program is not None:
+                        record = replace(record, packed_parse=PackedParse(
+                            *program, lang[26][:, sid].clone(), lang[25].clone(), active.clone()))
                 understanding_field = record.understanding_field
                 if understanding_field is None and record.open_field is not None:
                     from Understanding import ConceptualField
@@ -22189,12 +22218,15 @@ class BasicModel(BaseModel):
             if not torch.compiler.is_compiling() and observation.get('_tensor_only', False):
                 store = getattr(self.symbolSpace, 'ltm_store', None)
                 from MemoryActivity import deferred
-                silent_heads = None
                 if (isinstance(store, LTM0) and not self.idea_transitions and not store.writes_deferred
                         and not deferred() and self.__dict__.get('_pending_direct_remembers') is None):
-                    silent_heads = SilenceLayer.write_masked(store, silent)
-                if store is not None and silent_heads is not None:
-                    self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], silent_heads)
+                    from STMParse import closing_points
+                    record = observation['record']
+                    roots = record.packed_parse.roots if record.packed_parse is not None else state[1][26][:, sid]
+                    slots, partial = closing_points(record, roots, state[1][19], active)
+                    heads = SilenceLayer.write_packed(store, slots, record.end_depth,
+                                                      active & packet.sound(), partial)
+                    self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], heads)
                 self._sentence_fields[sid] = (None,) * len(active)
                 self._last_leaf_reading_entries = (None,) * len(active)
                 self.__dict__.pop('_last_leaf_readings_cache', None)
@@ -22356,10 +22388,6 @@ class BasicModel(BaseModel):
                         owner = self._concept_owner()
                         owner.mtm.close(store, stream=b, references=
                             getattr(owner, '_field_activated_references', {}).get(b, ()))
-                        derived = getattr(owner.similarity_codebook, 'mereology', None)
-                        context, key = ((None, None) if derived is None else
-                                        derived.close_context(entries[b], b))
-                        owner.record_placement_context(b, context, key)
                 if row is not None and row != -1 and retain:
                     disc.include_occurrence(b, store.occurrence_of(row),
                         symbols=written_clauses[b].get(('symbols', id(clause)), ()),
@@ -22436,8 +22464,19 @@ class BasicModel(BaseModel):
         # Native sentence admission also owns bounded factual recall. Keep
         # completed fields, never a second pooled prediction/observation path.
         history = self._recall_sentence_history(batch=len(fields))
+        # Only past-tense questions consume this history. Unsupervised
+        # training can publish its detached fields at a successful break.
+        defer_history = (packet is not None and getattr(packet, '_training_scope', None) is not None
+                         and not self._has_answer_supervision())
         for b, field in enumerate(fields):
-            if field is not None and bool(active[b]):
+            if field is None:
+                continue
+            if defer_history:
+                def publish_history(live, row=b, saved=field.detached()):
+                    if live:
+                        history.setdefault(row, collections.deque(maxlen=64)).append(saved)
+                packet.report_bit(active[b], publish_history)
+            elif bool(active[b]):
                 history.setdefault(b, collections.deque(maxlen=64)).append(field.detached())
         from ThoughtStream import commit as commit_thought, same_operands
         from ThoughtAnswer import bound_view, accepted
@@ -22660,8 +22699,12 @@ class BasicModel(BaseModel):
                         values[b, i] = point.detach().to(like)
                         retained = getattr(self.symbolSpace, 'ltm_store', None)
                         location = None if retained is None else retained.location(identity)
-                        order = (int(retained.row(location)['order']) if location is not None
-                                 else self._concept_owner()._concept_source_order(identity))
+                        if isinstance(location, int):
+                            order = retained.order_of_row(location)
+                        elif location is not None:
+                            order = int(retained.part_row(location[1])['order'])
+                        else:
+                            order = self._concept_owner()._concept_source_order(identity)
                         orders[b, i] = order
                         entries.append((identity, values[b, i].clone(), False, order))
             for i, frame in enumerate(frames, start=window):

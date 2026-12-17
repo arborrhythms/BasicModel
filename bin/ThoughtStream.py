@@ -658,7 +658,7 @@ def commit(model, result, *, row, admitted=None):
     return index
 
 
-def resolve_fields(model, fields, *, sentence=None, ready=None, images=None, readings=(), work_budget=None):
+def resolve_fields(model, fields, *, sentence=None, ready=None, images=None, readings=(), work_budget=None, clauses=()):
     """Resolve outstanding serial requests once. A completed field already owns its answer.
 
     Explicit query callers consume the results. Only the kept sentence path
@@ -691,13 +691,19 @@ def resolve_fields(model, fields, *, sentence=None, ready=None, images=None, rea
         model._thought_image = None if images is None else images.get(row)
         try:
             options = {}
+            # SentencePath forms an absolute field from its single fused
+            # point. Nested questions and case requests can own other roles.
+            if clauses and clauses[row] is not None:
+                clause = clauses[row]
+                if clause.relation is None and not clause.children and not question.constituents:
+                    options['point'] = True
             if readings and 'act' in model.grammatical_thoughts.executable_operation_ids:
                 program = readings[row]
                 if program is not None:
                     tree = program.tree
-                    from ReadingMemory import read_occurrences
+                    from ReadingMemory import reading_operands
                     options['operands'] = tuple(tree.ideas.raw_meaning_of(slot)
-                        for slot, _, address in read_occurrences(model._concept_owner(), tree.ideas, tree.trace.head)
+                        for slot, _, address in reading_operands(model._concept_owner(), tree)
                         if address is not None)
             result = model.run_selected_thought(question, row=row, work_budget=budget, **options)
         finally:

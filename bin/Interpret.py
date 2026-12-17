@@ -177,44 +177,80 @@ class SilenceLayer(GrammarLayer):
     @staticmethod
     @torch.no_grad()
     def write_masked(store, silent):
-        """Append NULL occurrences in lane order and return tagged heads.
+        """Append NULL occurrences in lane order, without reading the name floor."""
+        return SilenceLayer._append(store, silent[:, None], None)
 
-        The rank of a live lane is its offset from the old name floor.
-        No inactive stream takes an address. Write a contiguous prefix
-        without a data-dependent slice or duplicate scatter destinations.
+    @staticmethod
+    @torch.no_grad()
+    def write_packed(store, slots, depth, active, partial):
+        """Publish the resident points of the closing, oldest operand first.
+
+        Slots are newest first. A partial forest keeps its operands, a
+        silent lane takes one NULL row, and an absent lane takes no name.
+        The last point of each sequence supplies its head.
         """
+        count = torch.where(depth < 0, partial.clamp_min(1), depth)
+        index = torch.arange(slots.size(1), device=slots.device)
+        keep = active[:, None] & (index < count[:, None])
+        silence = (depth < 0) & (partial == 0)
+        points = torch.where(silence[:, None, None], 0., slots)
+        from Meaning import require_sentence_tensor
+        require_sentence_tensor(~active | (count <= slots.size(1)),
+                                'sentence exceeds its resident slot bound', OverflowError)
+        return SilenceLayer._append(store, keep.flip(1), points.flip(1))
+
+    @staticmethod
+    def _append(store, keep, points):
         from Meaning import require_sentence_tensor
         from RowTime import HORIZON
-        obs_valid = hasattr(store, '_append_cache_state') and store._append_cache_state()
-        first = len(store)
-        width = min(len(silent), store.capacity - first)
-        count = silent.sum(dtype=torch.long)
-        valid = (count <= width) & (store.names_issued + count <= HORIZON)
-        require_sentence_tensor(count <= width, 'LTM0 construction capacity exhausted', OverflowError)
-        require_sentence_tensor(store.names_issued + count <= HORIZON,
-                                'an occurrence time must fit the declared time ladder')
-        names = store.names_issued + silent.long().cumsum(0)
-        step = torch.arange(width, device=silent.device)
+        obs_valid = store._append_cache_state()
+        counts = keep.long().sum(1)
+        names = store.names_issued + counts.cumsum(0)
+        count = counts.sum()
+        room = store.count + count <= store.capacity
+        clock = store.names_issued + count <= HORIZON
+        require_sentence_tensor(room, 'LTM0 construction capacity exhausted', OverflowError)
+        require_sentence_tensor(clock, 'an occurrence time must fit the declared time ladder')
+        valid = room & clock
+        # Wrap padding only. Destinations are unique even with a full
+        # store and a zero-length append. No dynamic slice or scalar index.
+        width = min(keep.numel(), store.capacity)
+        step = torch.arange(width, device=keep.device)
+        seats = (store.count + step) % max(1, store.capacity)
+        if points is not None:
+            position = torch.arange(keep.numel(), device=keep.device)
+            order = torch.where(keep.flatten(), position, position + keep.numel()).argsort()[:width]
+            packed = points.flatten(0, 1).index_select(0, order).to(store.slots)
+            finite = (packed.isfinite().all(1) | (step >= count)).all()
+            require_sentence_tensor(finite, 'non-finite packed idea', FloatingPointError)
+            valid = valid & finite
         live = valid & (step < count)
         def write(column, fill):
-            rows = column.narrow(0, first, width)
+            rows = column.index_select(0, seats)
             gate = live.reshape(-1, *([1] * (column.ndim - 1)))
-            rows.copy_(torch.where(gate, fill, rows))
-        write(store.slots, 0.)
+            column.index_copy_(0, seats, torch.where(gate, fill, rows))
+        write(store.slots, 0. if points is None else packed)
         write(store.trust, 0.)
         write(store.referent, store.referent.new_tensor([0, -1]))
         write(store.activity, store.activity_config.default)
         write(store.row_names, store.names_issued + step + 1)
+        if hasattr(store, 'tree_links'):
+            write(store.tree_links, 0)
+            write(store.tree_bands, 0.)
+        if store.episodic_capacity:
+            write(store.episodic_concepts, -1)
+            write(store.episodic_values, 0.)
         added = torch.where(valid, count, 0)
         store.names_issued.add_(added)
         store.count.add_(added)
         if obs_valid:
-            store._silent_observation_revision = (
-                id(store.slots), store.slots._version,
-                id(store.referent), store.referent._version,
-                id(store.count), store.count._version,
-            )
-        return torch.where(valid & silent, -names - 2, -1)
+            if points is not None:
+                # These unbound observations have no referent or episode.
+                support = ((packed >= .3) & live[:, None]).float()
+                store._coordinate_counts[0].add_(support.sum(0))
+                store._coordinate_joint[0].add_(support.T @ support)
+            store._observation_revision = store._idea_revision
+        return torch.where(valid & (counts > 0), -names - 2, -1)
 
     @staticmethod
     def write(store, like):

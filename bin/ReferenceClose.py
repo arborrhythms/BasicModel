@@ -356,7 +356,6 @@ class ReferenceClose(nn.Module):
             if (entry.order is None and entry.refinement.get('member_kind', 'reference') == 'reference'
                     and pool.in_window(entry, stream)):
                 window_tokens.append(key)
-        names_map = pool.names_by_tokens(window_tokens) if window_tokens else {}
         for position, key in enumerate(window_tokens):
             entry = pool.entries[key]
             records.pop(entry.native,None)
@@ -367,7 +366,12 @@ class ReferenceClose(nn.Module):
             uses = [(occurrence,row) for occurrence,row in uses if isinstance(row,int)]
             # A mention's history needs the order of its rows and no time:
             # the store names its rows in the order it wrote them.
-            value = pool.value_of(entry, references=names_map.get(key, ()))
+            # The typed token already owns every mention in this close.
+            # A collection may share a member owned by a different token.
+            # Resolve only these payloads instead of exporting the name slab.
+            references = tuple((address, name.reading) for address in entry.occurrences
+                               if (name := pool.names.get(address)) is not None and name.token == key)
+            value = pool.value_of(entry, references=references)
             for use,(occurrence,location) in enumerate(uses):
                 following = uses[use+1][0][-1] if use+1 < len(uses) else float('inf')
                 events = [event for event in entry.events
@@ -394,10 +398,11 @@ class ReferenceClose(nn.Module):
                         position=(position, 0), identity=identity)
             activations = list(frame.activations)
             location = store.location(frame.occurrence) if frame.occurrence is not None else None
-            if (isinstance(location, int) and (mtm.token_of(store.occurrence_of(location)) is not None
-                                                or store.order_of_row(location) == 1)
-                    and not any(item[0] == store.occurrence_of(location) for item in activations)):
-                activations.append((store.occurrence_of(location), None, 0))
+            if isinstance(location, int):
+                ref = store.occurrence_of(location)
+                if (not any(item[0] == ref for item in activations)
+                        and (store.order_of_row(location) == 1 or mtm.token_of(ref) is not None)):
+                    activations.append((ref, None, 0))
             for token, entry in (() if frame.activations else mtm.entries.items()):
                 for event in entry.events:
                     if event.occurrence[-1] == frame.row_id:
@@ -1804,10 +1809,12 @@ class ReferenceClose(nn.Module):
                 # are owned by the open pass and its mint by the update.
                 closed_mentions.add(reference)
             elif isinstance(reference, tuple) and reference[:1] == ('ltm',):
-                kind = self._derivation_symbol(occurrence)
-                if kind is None and item['mode'] != 'mint' and not item.get('anonymous'):
+                opening = item['mode'] == 'mint' or item.get('own_object')
+                kind = None if opening and item.get('anonymous') else self._derivation_symbol(occurrence)
+                if (kind is None and item['mode'] != 'mint' and not item.get('anonymous')
+                        and reference != occurrence):
                     kind = self._derivation_symbol(reference)
-                if item['mode'] == 'mint' or item.get('own_object'):
+                if opening:
                     open_reference(occurrence, kind=None if item.get('anonymous') else kind,
                              when=when, value=node.point, reading=reading,
                              pending=bool(item.get('anonymous')), where=where, retain=retained,
@@ -1933,12 +1940,6 @@ class ReferenceClose(nn.Module):
         mtm.close(self.store, stream=plan.get('stream'),
             references=(*closed_mentions, *refinements, *events,
                 *getattr(self.components.owner, '_field_activated_references', {}).get(plan.get('stream'), ())))
-        owner = self.components.owner
-        derived = getattr(owner.similarity_codebook, 'mereology', None)
-        batch = int(plan.get('stream') or 0)
-        context, key = ((None, None) if derived is None else
-                        derived.close_context(kept_reading, batch))
-        owner.record_placement_context(batch, context, key)
         while len(mentions) > self.components.source_capacity:
             mentions.popitem(last=False)
         self.last_audit = tuple(audit)
