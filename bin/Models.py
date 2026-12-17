@@ -3001,7 +3001,9 @@ class BaseModel(Mereology, nn.Module):
             lr = float(self.cfg["architecture"]["training"]["learningRate"])
         if getattr(self, "inverse_sigma_pi", False):
             from InverseLearning import InverseSession
-            self._inverse_session = InverseSession(self, lr)
+            self._inverse_session = InverseSession(
+                self, lr, cut_upstream=getattr(self, "local_boundary_cut", False)
+            )
         params = []
         seen = set()
         for s in self.spaces:
@@ -18095,6 +18097,7 @@ class BasicModel(BaseModel):
         from Spaces import resolve_lexer as _resolve_lexer
         self.lexer = _resolve_lexer()
         self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", False)
+        self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", False)
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability

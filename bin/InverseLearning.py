@@ -1274,11 +1274,15 @@ __all__ = [
 class _LocalBridge(torch.autograd.Function):
     """Only the boundary activation survives. The receipt is a non-parameter
     leaf so AOT can accumulate repeated calls without mutating Python state.
+    When ``cut_upstream`` is enabled, the boundary severs the upstream
+    autograd chain (returning ``None`` for ``dx``) while still recording the
+    local inverse-remainder receipt for this stack's weights.
     """
     @staticmethod
-    def forward(ctx, x, receipt, layer):
+    def forward(ctx, x, receipt, layer, cut_upstream=False):
         ctx.layer = layer
         ctx.receipt_dtype = receipt.dtype
+        ctx.cut_upstream = bool(cut_upstream)
         y = layer._direct(x)
         ctx.save_for_backward(x, y)
         return y
@@ -1288,26 +1292,25 @@ class _LocalBridge(torch.autograd.Function):
     def backward(ctx, error):
         x, y = ctx.saved_tensors
         layer = ctx.layer
-        # The membership inverse is unsigned and affine. Difference two
-        # inverse proposals so zero error produces exactly zero credit.
         err_y = error.to(y.dtype)
-        dx = layer.reverse(y) - layer.reverse(y - err_y)
+        dx = None if ctx.cut_upstream else (layer.reverse(y) - layer.reverse(y - err_y)).to(x)
         r_dtype = ctx.receipt_dtype
         a = x.reshape(-1, 2 * layer.pi.nInput).to(r_dtype)
         b = err_y.reshape(a.shape[0], -1).to(r_dtype)
         live = b.ne(0).any(-1, keepdim=True)
         receipt = torch.cat((a * live, b, live.to(r_dtype)), -1).sum(0)
-        return dx.to(x), receipt, None
+        return dx, receipt, None, None
 
 
 class InverseSession:
     """Own local learning for one optimizer lifetime."""
-    def __init__(self, model, lr):
+    def __init__(self, model, lr, *, cut_upstream=False):
         from SigmaPi4 import SigmaPi4Layer, SigmaPi4Stack
         self.dense = []
         self.sparse = []
         self.recording = False
         self.receipts = []
+        self.cut_upstream = bool(cut_upstream)
         for module in model.modules():
             if type(module).__name__ in SIGMA_PI_MODULE_CLASSES - {'LinearLayer'}:
                 module._inverse_local = True
@@ -1316,9 +1319,15 @@ class InverseSession:
                     p.grad = None
         depth = {id(stage): i for stack in model.modules() if isinstance(stack, SigmaPi4Stack) or type(stack).__name__ == "MotorNetwork"
                  for i, stage in enumerate(reversed(stack.stages))}
+        entry_stages = {id(stack.stages[0]) for stack in model.modules()
+                        if (isinstance(stack, SigmaPi4Stack) or type(stack).__name__ == "MotorNetwork") and stack.stages}
+        non_entry_stages = {id(stage) for stack in model.modules()
+                            if (isinstance(stack, SigmaPi4Stack) or type(stack).__name__ == "MotorNetwork")
+                            for stage in stack.stages[1:]}
         for layer in model.modules():
             if isinstance(layer, SigmaPi4Layer):
                 layer.requires_grad_(False)
+                layer._cut_upstream = self.cut_upstream and (id(layer) in entry_stages or id(layer) not in non_entry_stages)
                 cfg = InverseSigmaPiConfig(lr=lr * .5 ** depth.get(id(layer), 0),
                                            use_readout_gain=False, settle_steps=1)
                 trainer = InverseSigmaPiStackTrainer(layer, cfg)
