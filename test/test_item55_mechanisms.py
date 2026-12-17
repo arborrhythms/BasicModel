@@ -407,6 +407,10 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 # Five leaves are held at the close: four nodes make the tree.
                 closes = (('add',) * 4, ('add', extra, 'add', 'add', 'add'))
                 route = lambda b: ({}, closes[b])
+                # A training close writes no sentence by itself (9c9ec6de75,
+                # acd1b77703): each walk's tree is stored by remember(),
+                # taken by both streams after their rules, before done.
+                language.make_available('remember')
             else:
                 # The first two words make a node as the second arrives; the
                 # third word and the two delimiters are held beside it at
@@ -419,13 +423,15 @@ def _native_step_comparison(tmp_path, monkeypatch):
             choose_look = chooser.choose_look
             names = list(operation.op_names) + list(operation.unary_names)
             assert len(operation.op_names) == chooser.r_reduce
+            from Language import LanguageSpace
+            remember = LanguageSpace.TREE_OPERATORS.index('remember')
             walk, observed = {}, []
             def round_choice(key, can_look, **options):
                 rules = options.get('rules')
                 if rules is None:
                     return choose_look(key, can_look, **options)
                 if not walk or walk.get('closed'):
-                    walk.update(closed=False, pushed=[0] * batch,
+                    walk.update(closed=False, pushed=[0] * batch, remembered=[False] * batch,
                                 queue=[[] for _ in range(batch)], closing=[False] * batch)
                 looks = 2 + len(chooser.fragment_kinds)
                 push, pushes = pushing(chooser, options, can_look), push_action(chooser, options)
@@ -447,6 +453,10 @@ def _native_step_comparison(tmp_path, monkeypatch):
                         action[b] = looks + column
                     elif bool(can_look[b]):
                         action[b] = 0
+                    elif paired and not walk['remembered'][b]:
+                        assert bool(options['tree_open'][b, remember]), (b, 'remember')
+                        walk['remembered'][b] = True
+                        action[b] = pushes + 1 + remember
                 walk['closed'] = all(walk['closing']) and not any(walk['queue']) and bool((action == 1).all())
                 options['replay_action'] = action
                 return choose_look(key, can_look, **options)
@@ -530,6 +540,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 for program in programs:
                     reference_requests(language, program.actions,leaf_orders=program.leaf_orders)
                 torch.testing.assert_close(programs[0].end_state,programs[1].end_state,rtol=0,atol=0)
+                assert all(walk['remembered'])
                 assert len(model.symbolSpace.ltm_store)
             finally:
                 model.End()
