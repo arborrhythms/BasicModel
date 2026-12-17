@@ -209,3 +209,27 @@ def test_device_trial_work_only_charges_the_kept_attention_reads():
     reads.assert_boundary()
     assert packet.reads == 1
     assert [dict(m.counts) for m in meters] == [{'look': 2}, {'look': 1, 'space-read': 1}, {}]
+
+
+def test_checkpoint_worker_checks_rejoin_only_the_originating_brick():
+    from contextvars import Context
+    from HostReads import checkpoint_context
+
+    packet = BreakPacket()
+    def worker(expected):
+        assert current() is None
+        with replay:
+            assert current() is expected
+            if expected is not None:
+                require_sentence_tensor(torch.tensor([True, False]), 'replay check', streams=True)
+        assert current() is None
+
+    with pytest.raises(ValueError, match=r'replay check \(streams \[1\]\)'):
+        with packet.brick(2, 'cpu'):
+            _, replay = checkpoint_context()
+            Context().run(worker, packet)
+            Context().run(worker, packet)
+            assert not packet.reads
+    assert packet.reads == 1
+    with packet.brick(2, 'cpu'):
+        Context().run(worker, None)
