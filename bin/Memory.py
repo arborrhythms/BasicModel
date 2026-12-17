@@ -1670,6 +1670,7 @@ class Memory(MemoryStore, nn.Module):
                 self.generation = 0
                 self._next_row_name = 0
             self.clear_caches()
+            self._record_names_issued(0)
 
         def _apply(self, fn, recurse=True):
             res = super()._apply(fn, recurse=recurse)
@@ -1682,6 +1683,17 @@ class Memory(MemoryStore, nn.Module):
             column = self.episodic_concepts
             self._empty_episode_version = None if torch.compiler.is_compiling() or column.is_inference() else (weakref.ref(column), column._version)
 
+        def empty_episodes(self):
+            """Whether the cleared inventory has had no writes since reset."""
+            if not self.episodic_capacity:
+                return True
+            if torch.compiler.is_compiling():
+                return False
+            empty = self._empty_episode_version
+            column = self.episodic_concepts
+            return (empty is not None and empty[0]() is column
+                    and not column.is_inference() and empty[1] == column._version)
+
         def _episode_reserves(self, symbol):
             """A freshly cleared episode bank cannot reserve a relation name."""
             if not self.episodic_capacity or not len(self):
@@ -1689,8 +1701,7 @@ class Memory(MemoryStore, nn.Module):
             column = self.episodic_concepts
             n = len(self)
             if not torch.compiler.is_compiling() and not column.is_inference():
-                empty = self._empty_episode_version
-                if empty is not None and empty[0]() is column and empty[1] == column._version:
+                if self.empty_episodes():
                     return False
                 present_cache = self.__dict__.get('_episode_present_cache')
                 if (present_cache is not None and present_cache[0] is column

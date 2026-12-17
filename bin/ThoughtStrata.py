@@ -44,9 +44,9 @@ class View:
             data = {name:unquote(item) for name,item in metadata['_metadata']}
             from EpisodicMemory import entry_set
             from Extension import Node
-            extension = entry_set(store, store.index_of_row(head[1]))
+            extension = None if store.empty_episodes() else entry_set(store, store.index_of_row(head[1]))
             return ConceptualMeaning(roles, raw_mask, **data, constituents=children,
-                extension=() if not len(extension.ids) else (Node(extension),))
+                extension=() if extension is None or not len(extension.ids) else (Node(extension),))
         return meaning(self.root)
 
     def __getattr__(self, name):
@@ -173,16 +173,25 @@ def _resize(store, capacity):
         store._external_memory = external
 
 
-def write(store, meaning, *, key):
+def write(store, meaning, *, key, point=False):
     nodes = []
     def visit(value):
         for child in value.constituents: visit(child)
         nodes.append(value)
     visit(meaning)
-    # The serialized tree needs the operand order, not a second mask per node.
-    masks = torch.stack([value.role_mask for value in nodes]).tolist()
-    count = sum(map(sum, masks))
-    slots = iter(tuple(i for i, live in enumerate(mask) if live) for mask in masks)
+    if point:
+        # A concept-valued reader supplies a single canonical NP1. A
+        # sentence kind alone cannot establish this (bind may use NP2).
+        from Meaning import require_sentence_tensor
+        if len(nodes) != 1:
+            raise ValueError('a point cannot include a child tree')
+        require_sentence_tensor(meaning.role_mask == meaning.role_mask.new_tensor([True, False, False]),
+                                'a concept result must occupy NP1')
+        count, slots = 1, iter(((0,),))
+    else:
+        masks = torch.stack([value.role_mask for value in nodes]).tolist()
+        count = sum(map(sum, masks))
+        slots = iter(tuple(i for i, live in enumerate(mask) if live) for mask in masks)
     branches = count-1
     if count > store._thought_capacity_bound:
         raise OverflowError('thought structure exceeds the declared sentence bound')

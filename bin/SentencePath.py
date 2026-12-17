@@ -7,33 +7,6 @@ from Understanding import Understanding, SentenceEndState
 from Meaning import ConceptualMeaning
 
 
-class Thinking:
-    """The traces of a path's thought, by row."""
-
-    def __init__(self):
-        self.traces, self.absences = {}, {}
-
-    def thought_trace(self, row):
-        trace = dict(actions=[], eligible=[], choices=[])
-        self.traces[row] = trace
-        return trace
-
-
-def record_thought_bind(trace, plan):
-    """A bind is one more decision of the episode."""
-    decision = plan['decision']
-    selected = decision['selected']
-    trace['actions'].append(selected)
-    trace['eligible'].append(len(decision['candidates']) > 1)
-    trace['choices'].append(dict(probability=decision['probabilities'][selected],
-        alternatives=1, category='expectation', bind=dict(
-            candidates=decision['candidates'], selected=selected,
-            greedy=decision['greedy'],
-            features=decision['features'].detach().cpu().tolist(),
-            logits=decision['logits'].detach().cpu().tolist(),
-            probabilities=decision['probabilities'].detach().cpu().tolist())))
-
-
 @dataclass
 class Path:
     state: tuple
@@ -41,7 +14,6 @@ class Path:
     observation: dict
     registry: Error
     parts: torch.Tensor
-    thinking: Thinking
     effects: object
     before_output: object
     construction: object = None
@@ -329,14 +301,13 @@ def finish(model, state, sid, active, *, trust):
         # answer reader start from what this sentence understood.
         publish(model, observation['record'].understanding_field)
         model._sentence_close_errors = registry
-        thinking = Thinking()
         if supervised:
             preview = fields(model, observation, sid, trust=observation['incoming_trust'])
             model._sentence_fields[sid] = tuple(preview)
             inputs = {row: field.query if field.query is not None else field.meaning
                       for row, field in enumerate(preview) if field is not None}
             ready = tuple(row for row, field in enumerate(preview) if field is not None and bool(active[row]))
-            model._path_thinking = thinking
+            model._path_thinking = True
             images = model._sentence_closing_images(observation, active)
             # The reading prime belongs to composition. Thought now starts
             # before the old outer finally that clears these transient views.
@@ -348,7 +319,7 @@ def finish(model, state, sid, active, *, trust):
                 thoughts = close(model, preview, sentence=sid, ready=ready, images=images,
                                 readings=observation['entries'])
             observation.update(thoughts=thoughts, thought_fields=tuple(preview),
-                               thought_absences=thinking.absences, thought_inputs=inputs)
+                               thought_inputs=inputs)
         before_output = ThoughtSnapshot(model) if supervised else None
         if supervised:
             cost, construction, output_trace = output(model, state, observation, sid, active, registry)
@@ -376,7 +347,7 @@ def finish(model, state, sid, active, *, trust):
         parts = components(registry, expectation, observation['record'].root.sum(-1)*0,
                            answer=answer_part(model.languageSpace, cost))
         attention = getattr(model, '_attention_words', None)
-        return Path(state, rebuilt, observation, registry, parts, thinking, effects, before_output,
+        return Path(state, rebuilt, observation, registry, parts, effects, before_output,
                     construction, output_trace, attention)
     finally:
         if before is not None:
@@ -434,15 +405,16 @@ def think(model, path, sid, active):
               for row, field in enumerate(preview) if field is not None}
     ready = tuple(row for row, field in enumerate(preview) if field is not None and here[row])
     model._sentence_fields[sid] = tuple(preview)
-    model._path_thinking = path.thinking
+    previous = getattr(model, "_path_thinking", None)
+    model._path_thinking = True
     try:
         with model._committed_thought_scope(sid, ready):
             results = close(model, preview, sentence=sid, ready=ready,
                 images=model._sentence_closing_images(path.observation, active), readings=path.observation['entries'])
         path.observation.update(thoughts=results, thought_fields=tuple(preview),
-                                thought_absences=path.thinking.absences, thought_inputs=inputs)
+                                thought_inputs=inputs)
     finally:
-        model._path_thinking = None
+        model._path_thinking = previous
 
 
 def keep_output(model, path, present=None):

@@ -6303,23 +6303,20 @@ class BasicModel(BaseModel):
         actions_seq = tuple(actions)
         if not actions_seq or any(a is not None and not isinstance(a, GrammarRequest) for a in actions_seq):
             raise ValueError('thought requires legal grammar candidates')
-        requests = tuple(None if a is None else a.request for a in actions_seq)
-        operators = tuple(None if a is None else a.semantic_id for a in actions_seq)
         chooser = self._selected_thought_chooser(active)
         # The next sentence may arrive after other owners update. Preserve
         # this decision's forward values while retaining its parameter credit.
         image = getattr(self, '_thought_image', None)
         viewed = (replace(active, roles=active.roles+image.image.to(active.roles))
                   if image is not None and image.image.shape == active.roles.shape else active)
-        walk = getattr(self, '_thought_walk', None)
-        # A thought of the sentence's path is not credited: its choice
-        # carries no policy graph.
-        policy_grad = walk is None
+        # Kept sentence choices have no separate policy credit. The episode
+        # history owns the selected request, witnesses and charged work.
+        policy_grad = getattr(self, '_path_thinking', None) is None
         from LookNetwork import field_symbols
         stm = getattr(getattr(self, 'conceptualSpace', None), 'stm', None)
         tree = (None if stm is None or not hasattr(stm, 'state')
                 else chooser.tree_read(stm.state, field_symbols(self))[min(int(row), stm.state[0].shape[0] - 1)])
-        from SentenceAttends import select_requests
+        from SentenceAttends import choose_thought
         # Admission decides whether a closed field opens an episode. It
         # executes no operation. A chosen episode with no work records its
         # cutoff immediately, without granting the executor an extra step.
@@ -6327,25 +6324,16 @@ class BasicModel(BaseModel):
         if not remaining and None in actions_seq:
             return None
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad):
-            chosen, probability, valid = select_requests(
-                chooser, None if tree is None else stm.state, int(row), viewed, requests, operators,
+            chosen, _, valid = choose_thought(
+                chooser, None if tree is None else stm.state, int(row), viewed, actions_seq,
                 tree, remaining)
         if len(actions_seq) == 1:
             from Meaning import require_sentence_tensor
             require_sentence_tensor(valid[0].bool(), 'thought selected an illegal operation')
-            index, is_valid, alt_val = 0, True, 0
-        else:
-            index_i, valid_i = torch.stack((chosen[0].long(), valid[0].long())).tolist()
-            index, is_valid, alt_val = int(index_i), bool(valid_i), len(actions_seq) - 1
-        if not is_valid:
+            return actions_seq[0]
+        index = int(torch.where(valid[0], chosen[0], -1))
+        if index < 0:
             raise RuntimeError('thought selected an illegal operation')
-        if walk is not None:
-            walk['actions'].append(index)
-            walk['eligible'].append(len(actions_seq)>1)
-            walk.setdefault('choices', []).append(dict(
-                probability=probability[0,index], alternatives=alt_val,
-                active=active.detached(), requests=tuple(None if r is None else r.detached() for r in requests),
-                action=index))
         return actions_seq[index]
 
     from MemoryActivity import trial_activity as _trial_activity, read_stream as _read_stream
@@ -6359,9 +6347,6 @@ class BasicModel(BaseModel):
         from ThoughtSnapshot import ThoughtSnapshot
         before = ThoughtSnapshot(self)
         path = getattr(self, '_path_thinking', None)
-        previous = getattr(self, '_thought_walk', None)
-        if path is not None:
-            self._thought_walk = path.thought_trace(row)
         try:
             result = self._run_selected_thought_once(meaning, row=row,
                 work_budget=work_budget, registry=registry, work=work, operands=operands)
@@ -6369,7 +6354,6 @@ class BasicModel(BaseModel):
             before.restore()
             raise
         finally:
-            self._thought_walk = previous
             if path is None:
                 before.restore(effects_only=True)
         if path is None and result.records:
@@ -6416,6 +6400,8 @@ class BasicModel(BaseModel):
 
         meter = QueryWorkBudget(work_budget) if work is None else work
         reading_options = {'operands': operands} if operands else {}
+        if getattr(self, '_path_thinking', None) is not None:
+            reading_options['focused'] = True
         opening_choice = None
         if not has_open_slots(meaning):
             # A closed field's first decision precedes all episode effects.
@@ -6687,12 +6673,8 @@ class BasicModel(BaseModel):
                         current, row=row, work=meter, continuation=schedule_subgoal,
                         reference_decisions=reference_decisions)
                     raw = registry.execute(current, context)
-                    walk = getattr(self, '_thought_walk', None)
-                    if reference_decisions and walk is not None:
-                        if len(reference_decisions) != 1:
-                            raise RuntimeError('one bind operation must have one reference decision')
-                        from SentencePath import record_thought_bind
-                        record_thought_bind(walk, reference_decisions[0])
+                    if len(reference_decisions) > 1:
+                        raise RuntimeError('one bind operation must have one reference decision')
                     from ThoughtStream import materialize
                     raw = materialize(raw)
                     if child_pending is None:
@@ -6800,14 +6782,14 @@ class BasicModel(BaseModel):
                     outcome = exhausted(current) if outcome is None else outcome
                 else:
                     value = current if outcome is None else outcome['meaning']
-                    available = tuple(candidates(value, state))
-                    conclusion = (None,) if can_conclude(value, available) else ()
-                    if outcome is None:
-                        actions = available + conclusion
-                        evidence_context = None
+                    # A closed field already paid for its opening choice.
+                    # Depositing the focus must not rebuild or reorder it.
+                    if opening_choice is not None:
+                        actions, action = opening_choice
                     else:
-                        actions = conclusion + available
-                        evidence_context = outcome['evidence']
+                        available = tuple(candidates(value, state))
+                        conclusion = (None,) if can_conclude(value, available) else ()
+                        actions = available + conclusion if outcome is None else conclusion + available
                     if not actions:
                         # With no legal operation there is no further work.
                         # Finish with the reference open, without concluding it.
@@ -6817,8 +6799,8 @@ class BasicModel(BaseModel):
                         outcome = return_child(parents.pop(), outcome)
                         current = outcome['meaning']
                         continue
+                    evidence_context = None if outcome is None else outcome['evidence']
                     if opening_choice is not None:
-                        actions, action = opening_choice
                         opening_choice = None
                     else:
                         action = self._choose_selected_thought_action(
@@ -22345,13 +22327,11 @@ class BasicModel(BaseModel):
         for b, field in enumerate(fields):
             if field is not None and bool(active[b]):
                 history.setdefault(b, collections.deque(maxlen=64)).append(field.detached())
-        from ThoughtStream import commit as commit_thought, write as write_thought
+        from ThoughtStream import commit as commit_thought
         from ThoughtAnswer import bound_view, accepted
         view['record'] = self._last_sentence_understanding
         closed_thoughts = []
         for row in streams:
-            for absence in observation.get('thought_absences', {}).get(row, ()):
-                write_thought(self, absence, row=row)
             result = dict(observation.get('thoughts', ())).get(row)
             if result is None:
                 continue

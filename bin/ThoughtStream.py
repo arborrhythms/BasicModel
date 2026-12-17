@@ -74,12 +74,12 @@ def query_pattern(goal, kind, left, right, values=None, excluded=()):
                     (('referent', 2),) if right is None else (), pair=(0., 0.), source_evidence=(0., 0.))
 
 
-def candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=()):
+def candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=(), focused=False):
     """The thought operations that can be taken next: those of
     :func:`_candidates` whose operator runs (``LanguageSpace.runs``, the
     flags set by ``rulesAvailable`` and raised by ``make_available``)."""
     requests = _candidates(registry, root, active, current, records, descriptions,
-                           stm=stm, operands=operands)
+                           stm=stm, operands=operands, focused=focused)
     owner = getattr(registry, '_rule_owner', None)
     if owner is None:
         return requests
@@ -103,15 +103,23 @@ def candidates(registry, root, active, current, records, descriptions=(), *, stm
     return tuple(request for request in requests if request.semantic_id in running)
 
 
-def _candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=()):
+def _candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=(), focused=False):
     from Queries import GrammarRequest
     results = slots(records)
     meanings = tuple(result.evidence.get('meaning') for result in results)
     meanings = tuple(value for value in meanings if value is not None)
-    premises = ()
+    premises, matched = (), None
+    focused = (focused and current.role_refs[1] is None and not has_open_slots(current)
+               and all(m.role_refs[k] is None for m in (root, active, current, *meanings)
+                       for k in (0, 2)))
     if stm is not None and hasattr(stm, 'state'):
-        from ThoughtChunks import held
-        premises = held(stm, getattr(registry, '_thought_row', 0))
+        from ThoughtChunks import held, focused_points
+        row = getattr(registry, '_thought_row', 0)
+        points = focused_points(stm, row) if focused else None
+        if points is None:
+            premises = held(stm, row)
+        else:
+            premises, matched = points
         resident = dict(premises)
         meanings = tuple(resident[when] if when in resident else value
             for value in meanings
@@ -120,26 +128,19 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
     # Existing grammatical alternatives also bind to each result slot.
     # Every operator the registry offers is a candidate, an open root or not:
     # what holds one back is only what it reads.
+    emissions = ((*operands, *meanings, current)
+                 if 'act' in registry.executable_operation_ids else ())
     requests = list(registry.controller_candidates(root, active, current,
-        descriptions=descriptions, result_meanings=meanings))
-    if 'act' in registry.executable_operation_ids:
-        available = (*operands, *meanings, current)
-        from ThoughtReferences import resident_roles
-        occupied, holes = resident_roles(available)
-        count = occupied.sum(-1)
-        eligible = ((count == 1) | (count == 3)) & ~holes.any(-1)
-        for operand, offer in zip(available, eligible.tolist(), strict=True):
-            if offer:
-                requests.append(GrammarRequest(registry.operation_spec('act'),
-                    registry.form('act', operand)))
+        descriptions=descriptions, result_meanings=meanings, emissions=emissions,
+        focused=focused, premises=premises, matched=matched))
     if 'infer' in registry.executable_operation_ids:
-        for where, premise in premises:
+        for index, (where, premise) in enumerate(premises):
             from Intuition import held_terms
             terms = held_terms(premise)
             if not terms:
                 request = registry.form('infer', premise, open_roles=('argin2',))
                 requests.append(GrammarRequest(registry.operation_spec('infer'),
-                    request, ('argin2',)))
+                    request, ('argin2',), None if matched is None else matched[index]))
                 continue
             for term, pair in zip(terms, bindings(premise)['_intuition_firings'], strict=True):
                 request = registry.form('infer', premise, premise)

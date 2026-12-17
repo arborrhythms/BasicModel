@@ -45,25 +45,56 @@ def _index_with_slot(stm, when, row):
     raise ValueError('thought chunk has no retained semantic reference')
 
 
-def held(stm, row):
-    """Enumerating a menu neither reads nor retains an evicted chunk."""
+def resident_views(stm, row):
+    """Keep seat validity on device until the consumer chooses its operands."""
     live_items = [(index, item) for index, item in enumerate(stm._thought_contents[row]) if item is not None]
     if not live_items:
-        return ()
+        return (), None
     state = stm.state
     stamps = state[chunks.WHEN][row]
     indices = state[chunks.READ].new_tensor([i for i, _ in live_items], dtype=torch.long)
     expected = stamps.new_tensor([item[0] for _, item in live_items])
     matched = ((state[chunks.READ][row].index_select(0, indices) > 0)
                & (stamps.index_select(0, indices) == expected).all(-1))
-    result = []
-    for live, (slot_i, (when, view)) in zip(matched.tolist(), live_items, strict=True):
-        if not live:
-            continue
-        meaning = view.read()
-        result.append((when, with_slots(meaning, open_slots(meaning),
-            pair=state[chunks.TRUTH][row, slot_i])))
-    return tuple(result)
+    return live_items, matched
+
+
+def _premise(stm, row, item):
+    slot, (when, view) = item
+    meaning = view.read()
+    return when, with_slots(meaning, open_slots(meaning),
+                            pair=stm.state[chunks.TRUTH][row, slot])
+
+
+def held(stm, row):
+    """Serial readers need only live semantic views, never evicted ones."""
+    items, matched = resident_views(stm, row)
+    if not items:
+        return ()
+    return tuple(_premise(stm, row, item)
+                 for item, live in zip(items, matched.tolist(), strict=True) if live)
+
+
+def focused_points(stm, row):
+    """Point proposals can use a masked seat even after its time was reused.
+
+    Retrieval frames and implication rules also supply typed witnesses and
+    exclusions. Those still need their variable-length semantic view.
+    """
+    items, matched = resident_views(stm, row)
+    if not items:
+        return (), None
+    for _, (_, view) in items:
+        if view.generation != view.store.generation:
+            return None
+    premises = tuple(_premise(stm, row, item) for item in items)
+    for _, value in premises:
+        data = bindings(value)
+        if (value.sentence_kind != 'idea' or any(value.role_refs)
+                or data.get('_rule_row') or data.get('_intuition_terms')
+                or data.get('_evidence_kind') == 'retrieval'):
+            return None
+    return premises, matched
 
 
 def recalled(stm, row, *, premises=None):
@@ -100,7 +131,7 @@ def read(stm, when, row):
     return with_slots(meaning, open_slots(meaning), pair=pair)
 
 
-def put(stm, meaning, when=None, row=0, *, existing=False):
+def put(stm, meaning, when=None, row=0, *, existing=False, point=False):
     state = stm.state
     if meaning.roles.shape[-1] != state[0].shape[-1]:
         raise ValueError('thought content differs from the constructed STM width')
@@ -139,12 +170,12 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
         state, _ = chunks.deposit(state, value.expand(state[0].shape[0], -1), gate,
             where=(-1.,) * WHERE_WIRES, when=when, truth=truth_val)
         slot_idx = int(avail_i)
-    meaning = retain(stm, meaning, when, row, slot_idx, pair=pair)
+    meaning = retain(stm, meaning, when, row, slot_idx, pair=pair, point=point)
     stm.set_state(state)
     return meaning
 
 
-def retain(stm, meaning, when, row, index, *, pair):
+def retain(stm, meaning, when, row, index, *, pair, point=False):
     """Keep the semantic view at a deposited slot's existing time and address."""
     data = bindings(meaning)
     data['_chunk_when'] = tuple(when)
@@ -152,7 +183,7 @@ def retain(stm, meaning, when, row, index, *, pair):
     rows = list(stm._thought_contents)
     contents = list(rows[row])
     from ThoughtStrata import write
-    contents[index] = (tuple(when), write(stm._thought_stores[row][index], meaning, key=when))
+    contents[index] = (tuple(when), write(stm._thought_stores[row][index], meaning, key=when, point=point))
     rows[row] = tuple(contents)
     stm._thought_contents = tuple(rows)
     return meaning
@@ -170,7 +201,7 @@ def begin(memory, meaning, row):
     return bindings(put(stm, meaning, row=row)).get('_chunk_when')
 
 
-def _write_serial(context, value):
+def _write_serial(context, value, *, point=False):
     """Write the selected content into the episode's focus node; where the
     focus was dropped (the tree held every node) the write is dropped."""
     stm, when, row = context.stm, context.focus_when, context.row
@@ -192,7 +223,7 @@ def _write_serial(context, value):
         value = replace(value, bindings=dict(bindings(value), _alternative_pairs=tuple(alternatives)))
         for other_when in matching:
             put(stm, value, other_when, row, existing=True)
-    return put(stm, value, when, row, existing=True)
+    return put(stm, value, when, row, existing=True, point=point)
 
 
 def stage(memory, result, row):
@@ -211,7 +242,12 @@ def stage(memory, result, row):
     evidence = dict(result.evidence)
     data = bindings(value)
     data['_evidence_kind'] = result.evidence_kind
-    value = _write_serial(context, replace(value, bindings=data))
+    # Existence on a concept returns the unary description. A direct
+    # LTM read instead returns the referenced clause with its own layout.
+    ref = result.request.role_refs[0]
+    point = (result.semantic_id == 'exist' and result.evidence_kind == 'existence'
+             and (ref is None or ref[0] != 'ltm') and value.sentence_kind == 'idea')
+    value = _write_serial(context, replace(value, bindings=data), point=point)
     evidence['meaning'] = value
     evidence['support_true'], evidence['support_false'] = evidence_pair_raw(value)
     if result.semantic_id == 'infer' and ('derivation' in evidence or 'intuition_derivation' in evidence):

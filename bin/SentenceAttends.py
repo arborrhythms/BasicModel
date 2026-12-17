@@ -616,7 +616,7 @@ def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, re
 
 
 def choose_resident(chooser, reads, stamps, state, proposals, rows, stops,
-                    columns, enabled, remaining, at, whens, occupied):
+                    columns, enabled, remaining, at, whens, occupied, offered=None):
     """Focused selection over [stream, operation, role] operand addresses.
 
     A repeated stamp is ambiguous even if the two seats have the same
@@ -636,19 +636,28 @@ def choose_resident(chooser, reads, stamps, state, proposals, rows, stops,
         children.scatter_(1, torch.where(at >= 0, at, width), seats)
     children = children[:, :width].reshape_as(occupied)
     valid = (children.eq(-1) | occupied).all(-1)
+    if offered is not None:
+        valid = valid & offered
     return choose_nodes(chooser, reads, state, proposals, rows, stops, children,
                         valid & legal[None], remaining)
 
 
-def select_requests(chooser, stm, row, active, requests, operators, tree, remaining):
+def choose_thought(chooser, stm, row, active, actions, tree, remaining):
     """Translate explicit grammatical requests into the resident-node menu.
 
     A chunk reference names an exact .when, not just a matching payload.
     Only an omitted operand gets -1. A missing or stale child is illegal.
     """
     from Memory import STMChunks
+    requests = tuple(None if a is None else a.request for a in actions)
+    operators = tuple(None if a is None else a.semantic_id for a in actions)
     state, proposals, rows, stops, columns = chooser.thought_inputs(
         active, requests, operators=operators, tree=tree)
+    offered = None
+    if any(a is not None and a.enabled is not None for a in actions):
+        yes = stops.new_ones(())
+        offered = torch.stack([yes if a is None or a.enabled is None else a.enabled
+                               for a in actions])[None]
     language = getattr(chooser, '_rule_owner', None)
     if language is None:
         enabled = stops.new_ones(1)
@@ -658,7 +667,8 @@ def select_requests(chooser, stm, row, active, requests, operators, tree, remain
     if stm is None:
         # Direct grammar inspection can have no constructed tree.
         legal = stops | ((columns >= 0) & enabled.index_select(0, columns.clamp_min(0)))
-        logits = chooser.thought_menu(state, proposals, rows, stops, legal[None])
+        logits = chooser.thought_menu(state, proposals, rows, stops,
+                                      legal[None] if offered is None else legal[None] & offered)
         return chooser.select_logits(logits, structural=None)
     reads = stm[STMChunks.READ][row:row+1]
     stamps = stm[STMChunks.WHEN][row:row+1]
@@ -669,7 +679,7 @@ def select_requests(chooser, stm, row, active, requests, operators, tree, remain
     whens = stamps.new_tensor([item[1:] for item in addressed]).reshape(1, len(addressed), stamps.size(-1))
     occupied = torch.stack([(request if request is not None else active).role_mask for request in requests])[None]
     return choose_resident(chooser, reads, stamps, state, proposals, rows, stops, columns,
-                           enabled, rows.new_tensor([remaining]), at, whens, occupied)
+                           enabled, rows.new_tensor([remaining]), at, whens, occupied, offered)
 
 def _projection_demand(scheduled, names):
     """One host packet at the synchronous dispatch boundary, outside capture.

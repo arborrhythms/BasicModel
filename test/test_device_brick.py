@@ -131,3 +131,48 @@ def test_resident_choice_rejects_stale_duplicate_and_unoccupied_roles():
     assert actual[2].tolist() == [True, False, False, False, True]
     compiled = torch.compile(choose_resident, backend='aot_eager', fullgraph=True)
     torch.testing.assert_close(compiled(*args), actual, atol=0, rtol=0)
+
+
+def test_focused_unnamed_operands_offer_the_same_ordered_menu_without_reads():
+    from test_normal_thought_controller import _catalog_world
+    from Meaning import ConceptualMeaning, share_meaning_metadata
+    from BreakPacket import BreakPacket
+    model, registry, *_ = _catalog_world()
+    v = torch.rand(model.shared_grammar.d_model)
+    root = ConceptualMeaning.from_description(v, sentence_kind='idea')
+    newer = ConceptualMeaning.from_description(v * .25, sentence_kind='idea')
+    options = dict(result_meanings=(newer, newer), emissions=(root, newer))
+    expected = registry.controller_candidates(root, root, root, **options)
+    packet = BreakPacket()
+    with share_meaning_metadata(), accelerator_rules(), HostReads() as census:
+        with packet.brick(1, v.device):
+            candidates = registry.controller_candidates(root, root, root, focused=True, **options)
+            census.phase = 'packet'
+    census.assert_boundary()
+    actual = [item for item in candidates if item.enabled is None or bool(item.enabled)]
+    assert [item.semantic_id for item in actual] == [item.semantic_id for item in expected]
+    for item, reference in zip(actual, expected, strict=True):
+        assert item.request.role_refs == reference.request.role_refs
+        torch.testing.assert_close(item.request.roles, reference.request.roles, rtol=0, atol=0)
+
+
+def test_stale_focus_cannot_supply_a_point_or_an_emission():
+    from test_normal_thought_controller import _catalog_world
+    from Meaning import ConceptualMeaning, share_meaning_metadata
+    from BreakPacket import BreakPacket
+    model, registry, *_ = _catalog_world()
+    root = ConceptualMeaning.from_description(torch.rand(model.shared_grammar.d_model), sentence_kind='idea')
+    stale = ConceptualMeaning.from_description(root.roles[0] + 1, sentence_kind='idea')
+    expected = registry.controller_candidates(root, root, root, emissions=(root,))
+    packet = BreakPacket()
+    with share_meaning_metadata(), accelerator_rules(), HostReads() as census:
+        with packet.brick(1, root.roles.device):
+            proposed = registry.controller_candidates(root, root, root, focused=True,
+                result_meanings=(stale,), emissions=(stale, root), premises=(((), stale),),
+                matched=torch.zeros(1, dtype=torch.bool))
+            census.phase = 'packet'
+    census.assert_boundary()
+    actual = [item for item in proposed if item.enabled is None or bool(item.enabled)]
+    assert [item.semantic_id for item in actual] == [item.semantic_id for item in expected]
+    for item, reference in zip(actual, expected, strict=True):
+        torch.testing.assert_close(item.request.roles, reference.request.roles, rtol=0, atol=0)

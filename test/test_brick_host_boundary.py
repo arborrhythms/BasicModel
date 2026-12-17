@@ -233,3 +233,23 @@ def test_replaying_joint_imagination_preserves_both_query_gradients():
     gradients = torch.autograd.grad(actual, (a, b), dy)
     torch.testing.assert_close(actual, reference, rtol=0, atol=0)
     torch.testing.assert_close(gradients, expected, rtol=0, atol=0)
+
+
+def test_focus_idea_roundtrip_reads_no_occupancy_from_device():
+    from Meaning import ConceptualMeaning
+    from ThoughtStrata import construct, write
+    from BreakPacket import BreakPacket
+    from ThoughtReferences import with_slots
+
+    value = torch.rand(8)
+    stores = construct(1, 2, 8, episodic_concepts=1)
+    meaning = with_slots(ConceptualMeaning.from_description(value, sentence_kind='idea'), ())
+    slot = stores[0][0]
+    packet = BreakPacket()
+    with accelerator_rules(), HostReads() as census:
+        with packet.brick(1, value.device):
+            restored = write(slot, meaning, key=None, point=True).read()
+            census.phase = 'packet'
+    census.assert_boundary()
+    torch.testing.assert_close(restored.roles, meaning.roles, rtol=0, atol=0)
+    assert torch.equal(restored.role_mask, meaning.role_mask)
