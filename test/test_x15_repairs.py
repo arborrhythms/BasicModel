@@ -86,11 +86,13 @@ def test_text_adapter_recognizes_a_recurrent_delimiter(monkeypatch):
     fields = dict(word_texts=[['a', ' ', 'b']], word_intervals=[[(0, 1), (1, 2), (2, 3)]],
                   unit_delimiters=torch.tensor([[False, True, False]]))
     words = {'a': 20, 'b': 21}
-    owner = SimpleNamespace(interpret=SimpleNamespace(word_for_form=words.get))
+    from Definitions import form_key
+    # b6ee83f84e hands word_for_form the unit's raw bytes; the reader keys forms by form_key.
+    owner = SimpleNamespace(interpret=SimpleNamespace(word_for_form=lambda form: words.get(form_key(form))))
     model = SimpleNamespace(inputSpace=SimpleNamespace(_word_active_mask=active,
         _ar_embedded_N=torch.zeros(1, 3, 4)), perceptualSpace=SimpleNamespace(_forward_input=fields),
         attention_budget=4, _concept_owner=lambda: owner, _stm_reducer=lambda: SimpleNamespace(d_model=4),
-        conceptualSpace=owner, _sentence_ends=True)
+        conceptualSpace=owner, _sentence_ends=True, environment=SimpleNamespace(grammar_phases=None))
     monkeypatch.setattr(ModelAttention, 'stage_percept_expectation', lambda *args: None)
     monkeypatch.setattr(ModelAttention, 'native_word_poles', lambda *args: torch.zeros(1, 3, 2))
     monkeypatch.setattr(ShortTermMemory, 'reserve_look_history', lambda *args: None)
