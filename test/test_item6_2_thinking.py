@@ -6,6 +6,7 @@ import ast
 from pathlib import Path
 import pytest
 import torch
+from chooser_fixtures import neutral_head
 
 from Language import Grammar, OperationSelectionLayer
 from Layers import WhatInteractionMemory, Error
@@ -296,8 +297,7 @@ def credit_chain_world(monkeypatch):
     with torch.no_grad():
         scorer = model.shared_grammar.chooser
         if not hasattr(scorer, 'reference_choice'):
-            scorer.mlp[-1].weight.zero_()
-            scorer.mlp[-1].bias.zero_()
+            neutral_head(scorer)
     from meaning_fixtures import replay_first_choice
     replay_first_choice(model,monkeypatch,0)
     model.train()

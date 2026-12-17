@@ -1,6 +1,7 @@
 """Fixed-width reads and allocation, including holes, misses and reuse."""
 from contextlib import contextmanager
 import torch
+from chooser_fixtures import neutral_head
 
 from HostReads import HostReads, accelerator_rules
 from Memory import MediumTermMemory, Relations
@@ -185,8 +186,7 @@ def test_focus_repeated_existence_closes_only_the_same_operand():
     from Meaning import ConceptualMeaning
     chooser = OperationSelectionLayer(d_model=8)
     with torch.no_grad():
-        chooser.chooser.mlp[-1].weight.zero_()
-        chooser.chooser.mlp[-1].bias.zero_()
+        neutral_head(chooser.chooser)
     value = torch.rand(8)
     previous = ConceptualMeaning.from_description(value, role_refs=(('sym', 4), None, None))
     changed = ConceptualMeaning.from_description(value + 1, role_refs=previous.role_refs)

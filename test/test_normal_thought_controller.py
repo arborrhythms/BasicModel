@@ -11,6 +11,7 @@ from types import MappingProxyType, SimpleNamespace
 
 import pytest
 import torch
+from chooser_fixtures import neutral_head
 import ThoughtStream
 
 from Language import Grammar, OperationSelectionLayer
@@ -68,8 +69,7 @@ def _catalog_world(grammar_file='complete.grammar'):
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     return model, registry, memory, part, whole
 
@@ -309,8 +309,7 @@ def test_completed_compose_program_enters_normal_controller_before_legacy_thinki
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
 
     with model._query_boundary_scope((0,)):
@@ -367,8 +366,7 @@ def test_completed_unary_concept_program_enters_the_normal_controller(
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     # Exist is thought-only. The completed field carries its selected
     # request directly, without an identity compose wrapper or parse replay.
@@ -423,7 +421,10 @@ def test_normal_controller_checkpoint_rebuilds_its_width_owned_policy():
     source, registry, _memory, part, whole = _world()
     chooser = source._selected_thought_chooser(registry.form('part', part, whole))
     with torch.no_grad():
-        chooser.chooser.mlp[-1].weight.fill_(.125)
+        # Mark the policy's head, so that the restored copy must carry it.
+        head = (chooser.chooser.sp_head.stages[-1].sigma.svd.raw_sigma if chooser.chooser.use_sigma_pi
+                else chooser.chooser.mlp[-1].weight)
+        head.fill_(.125)
     state = {key: value.detach().clone() for key, value in source.state_dict().items()}
     retired = 'selected_thought_choosers.8.mlp.0.weight'
     state[retired] = torch.ones(2, 2)
@@ -462,8 +463,7 @@ def test_selected_program_resolution_releases_completed_eval_episode(monkeypatch
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     model.reconstruct_in_loop = False
     model.eval()
@@ -518,8 +518,7 @@ def test_normal_boundary_refuses_unproved_semantic_meaning_as_its_answer_seed(mo
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     model.reconstruct_in_loop = False
     model.eval()
@@ -570,8 +569,7 @@ def test_normal_boundary_keeps_selected_prediction_provisional(
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     model.reconstruct_in_loop = False
     model.eval()
@@ -645,8 +643,7 @@ def test_normal_boundary_retains_the_unproved_controller_selected_operation(monk
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     model.reconstruct_in_loop = False
     model.eval()
@@ -705,8 +702,7 @@ def test_selected_program_precedes_the_legacy_surface_reasoner(monkeypatch):
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     model.reconstruct_in_loop = False
     model.reasoning_iterations = 1
@@ -765,8 +761,7 @@ def test_normal_boundary_never_falls_back_to_the_legacy_surface_reasoner(
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     model.reconstruct_in_loop = False
     model.reasoning_iterations = 1
@@ -826,8 +821,7 @@ def test_normal_what_uses_the_selected_thought_without_a_legacy_slot(monkeypatch
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     model.reconstruct_in_loop = False
     model.answer_synthesis = True
@@ -888,8 +882,7 @@ def test_selected_row_cannot_open_a_second_controller_for_another_row(monkeypatc
     model.what_thinking_detach = "episode"
     model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
     model.what_thinking_iterations = 2
     model.reconstruct_in_loop = False
