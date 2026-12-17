@@ -156,7 +156,11 @@ def put(stm, meaning, when=None, row=0, *, existing=False, point=False):
             raise ValueError('a new thought idea takes its .when from model time')
         _, available = chunks.allocate_chunk(state, gate)
         has_room = chunks.room(state)[row]
-        avail_i, has_room_i = torch.stack((available[row].long(), has_room.long())).tolist()
+        items, matched = resident_views(stm, row)
+        allocation = torch.stack((available[row].long(), has_room.long()))
+        if items:
+            allocation = torch.cat((allocation, matched.long()))
+        avail_i, has_room_i, *retained = allocation.tolist()
         if avail_i < 0:
             # With every node of the tree held the new node is dropped: the
             # idea is not placed and keeps no address in STM.
@@ -170,6 +174,17 @@ def put(stm, meaning, when=None, row=0, *, existing=False, point=False):
         state, _ = chunks.deposit(state, value.expand(state[0].shape[0], -1), gate,
             where=(-1.,) * WHERE_WIRES, when=when, truth=truth_val)
         slot_idx = int(avail_i)
+        # The composition preceding this allocation may have replaced or
+        # evicted an earlier semantic tree. Retire its view at publication,
+        # before another menu tries to traverse the old pair addresses.
+        if items and not all(retained):
+            rows = list(stm._thought_contents)
+            views = list(rows[row])
+            for (slot, _), live in zip(items, retained, strict=True):
+                if not live:
+                    views[slot] = None
+            rows[row] = tuple(views)
+            stm._thought_contents = tuple(rows)
     meaning = retain(stm, meaning, when, row, slot_idx, pair=pair, point=point)
     stm.set_state(state)
     return meaning
