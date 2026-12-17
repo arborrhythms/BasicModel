@@ -2176,8 +2176,6 @@ class ReferenceClose(nn.Module):
         from IndependentComponents import _unpack_state
         if _unpack_state(state).get('version') != 3:
             raise ValueError('reference checkpoint requires the native-row migration')
-        if self.store is not None:
-            self.store._participant_cache = None
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         if not any(key.startswith(prefix) for key in state_dict):

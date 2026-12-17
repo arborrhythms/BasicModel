@@ -476,20 +476,12 @@ def stage_values(owner, observed, *, percepts=None, structure_=None):
 
 def expected(owner, knowing, *, percepts=None, publish=True):
     """The expected concepts ``[B, W, 2]`` of the observed ``knowing``
-    ``[B, W, 2]`` (``W`` the inventory or its first order), detached; the
-    opening (``publish``) also records the expected basic percepts and parts
-    (``_expected_percepts``, ``_expected_parts``) and the expected symbols
-    (``_expected_symbols``)."""
+    ``[B, W, 2]`` (``W`` the inventory or its first order), detached."""
     B, width = knowing.shape[:2]
     V = int(owner.nVectors)
     observed = knowing.new_zeros(V, B, 2)
     observed[:width] = knowing.transpose(0, 1).detach()
-    value, graph = spread(owner, observed, percepts=percepts)
-    from LookForecast import ForecastTrial
-    if publish and not ForecastTrial.is_active(owner):
-        owner._expected_percepts = value[graph.percept_start:graph.part_start]
-        owner._expected_parts = (graph.part_keys, value[graph.part_start:])
-        owner._expected_symbols = value[graph.concepts:graph.percept_start]
+    value, _ = spread(owner, observed, percepts=percepts)
     return value[:V].transpose(0, 1)
 
 

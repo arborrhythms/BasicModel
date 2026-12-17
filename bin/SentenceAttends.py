@@ -858,7 +858,6 @@ class Attends:
         self._stream_seg_hist = None
         self._forget = forget
         self._stack = self._held = self._painted = self.done_field = None
-        self._round_log_ref = None
         self._hop_safe = True
 
     @property
@@ -2587,10 +2586,7 @@ class Attends:
         ``round_cost`` or ``illegal_operator_cost``.
         A menu without remember still pays for its rounds. With no answer
         either, compare the cost to the other active streams."""
-        viterbi_construction = (
-            self.__dict__.get('_last_viterbi_construction')
-            or self.__dict__.get('_answer_construction')
-        )
+        answer_construction = self.__dict__.get('_answer_construction')
         credit = (self._clause_returns(round_cost, normalize_answer=True) if normalize_answer
                   else self._clause_returns(round_cost))
         stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
@@ -2619,7 +2615,7 @@ class Attends:
             answer = getattr(self, '_answer_charge', None) if self._motor_output else None
             ans_delta = None
             if answer is not None:
-                ans_delta = self._answer_returns(viterbi_construction, answer.detach())
+                ans_delta = self._answer_returns(answer_construction, answer.detach())
                 if normalize_answer:
                     ans_delta = ans_delta * (2.0 / float(self.model.languageSpace.not_trying_cost))
             if records is not None:

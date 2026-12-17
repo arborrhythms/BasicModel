@@ -11385,7 +11385,6 @@ class BasicModel(BaseModel):
                     entry["cosine"] = (float(torch.dot(r, a)) / denom
                                        if denom > 0 else None)
             report[name] = entry
-        self._last_branch_diagnostics = report
         return report
 
     def _embed_answer_texts(self, texts):
@@ -11906,17 +11905,12 @@ class BasicModel(BaseModel):
         # Episode bookkeeping for the resolve step (mathematical thinking
         # spec 6): iteration 0 opens fresh scratchpads / pending referents /
         # policy records; later iterations reuse them.
-        self._what_current_iteration = int(iteration)
-        self._what_current_closure_pressure = float(closure_pressure)
         if int(iteration) == 0:
             if self._thinking_enabled():
                 self._what_pending = {}
                 self._what_policy_records = []
-                self._what_root_symbols = {}
-                self._what_episode_steps = []          # every iteration's step trace
             else:
-                for _k in ("_what_pending", "_what_policy_records",
-                           "_what_root_symbols", "_what_episode_steps"):
+                for _k in ("_what_pending", "_what_policy_records"):
                     self.__dict__.pop(_k, None)
             self._begin_referents(questions)
 
@@ -12183,7 +12177,6 @@ class BasicModel(BaseModel):
             answer=answers[0], answers=answers,
             slots=[answer.ltm_slot for answer in answers if answer.ltm_slot is not None],
             iterations=1, closure_pressures=[0.0])
-        self._last_what_thinking = result
         self._record_thinking(result)
         return result
 
@@ -15892,7 +15885,6 @@ class BasicModel(BaseModel):
             the dataset is exhausted.
         """
         self._sentence_prediction_drained = False
-        self._compose_complete = None
         # Completion belongs to this derivation, including serial/parallel
         # interleaving whose context batch can have a different row count.
         self._stm_post_depth = None
@@ -17034,8 +17026,8 @@ class BasicModel(BaseModel):
                 "_pending_direct_remembers",
                 "_last_output_walk_trace",
                 "_last_answer_target",
-                "_what_pending", "_what_policy_records", "_what_root_symbols",
-                "_what_episode_steps", "_what_referents", "_what_recall_sentence_history",
+                "_what_pending", "_what_policy_records",
+                "_what_referents", "_what_recall_sentence_history",
                 "_scalar_present", "_realized_steps_epoch",
             ):
                 self.__dict__.pop(_scratch_key, None)
@@ -18377,13 +18369,7 @@ class BasicModel(BaseModel):
             conceptOutputShape = [nConcepts, concept_dim + obj_concept]
 
         # -- Grammar path: progressive bottleneck per conceptual order --
-        if self.environment.grammar_phases.vector:
-            n_stages = self.bindingDepth
-            self._level_shapes_list = tuple(self._level_shapes(
-                nPercepts, percept_dim + obj_percept, n_stages))
-        else:
-            n_stages = self.bindingDepth
-            self._level_shapes_list = None
+        n_stages = self.bindingDepth
 
         # -- Per-stage arrays: independent ConceptualSpace / WholeSpace
         # per stage. The pipeline flows stage-by-stage with no shared
@@ -18795,8 +18781,6 @@ class BasicModel(BaseModel):
                                        vectors=self.perceptualSpace.vocabulary,
                                        field_capacity=self.conceptualSpaces[0].nVectors, data=self.environment.data)
 
-        self._symbol_shape = (nPercepts, percept_dim + obj_percept)
-
         # Build SymbolSpace -- the unified container for grammar
         # infrastructure (SymbolSubSpace, three SyntacticLayers, the
         # TruthLayer, and conditionally the DiscourseSpace substrate).
@@ -19000,17 +18984,9 @@ class BasicModel(BaseModel):
         # MPHF instrumentation handles -- always initialised so the
         # per-word body can use direct attribute reads (no getattr
         # fallback, which is a Dynamo graph break).
-        # Persistent empty CS seeds for the recurrent cell's pass-0
-        # (prevCS_forPS / prevCS_forSS). Built ONCE here instead of
-        # constructing a fresh SubSpace every _forward_body call: the
-        # per-forward object churn changes traced object-identity and
-        # is the prime suspect for splitting the compiled forward into
-        # 2 guarded graphs. These are zero-length ``is_empty()``
-        # sentinels; the recurrent cell only ``.is_empty()`` /
-        # ``.materialize()``s them (consumers write their own subspace,
-        # never the seed), so a shared persistent instance is
-        # behaviour-identical to the prior fresh-per-forward seed.
-        self._empty_seed_ps = self._empty_subspace()
+        # Persistent empty CS seed for the recurrent cell's pass-0
+        # ``prevCS_forSS``. Built ONCE here instead of constructing a fresh
+        # SubSpace every call.
         self._empty_seed_ss = self._empty_subspace()
         # Routing state lives with the conceptual owner via boolean lane latches.
         self.conceptualSpace.reset_peer_lanes()
@@ -20177,7 +20153,6 @@ class BasicModel(BaseModel):
         device = stm._buffer.device
         protect_depth = sentence_row_slots(self._sentence_relative_mask(B, device=device))
         complete = (stm._depth <= protect_depth) & (stm._depth > 0)
-        self._compose_complete = complete
         # Slot depth-1 is the oldest surviving constituent; incomplete
         # forests are flagged at publication rather than declared roots.
         post_depth = stm._depth
@@ -21601,7 +21576,6 @@ class BasicModel(BaseModel):
         for name, value in zip(('_choice_left_rows', '_choice_right_rows',
                                 '_choice_positions', '_choice_actions', '_choice_attempted'), lang[12:17]):
             setattr(trace, name, value)
-        trace._choice_ends = lang[18]
         trace._choice_values = lang[19][..., :3 * current_stm[0].shape[-1]]
         trace._choice_action_records = lang[19][..., 3 * current_stm[0].shape[-1]:]
         trace._choice_refs = lang[20][:,:,:2]
@@ -23346,7 +23320,6 @@ class BasicModel(BaseModel):
                                            record_arrival, packed_round, int(self.syntacticOrder),
                                            packed_legal)
                     looks._hop_safe = bool(native_support)
-                    looks._round_log_ref = round_log_ref
                     reading = looks.run(stack=lambda: path[0])
                     greedy_attention = reading
                     self._attention_greedy = reading
@@ -23463,7 +23436,6 @@ class BasicModel(BaseModel):
                     looks._answer_charge = (parts[:, 2] if path.construction is not None
                                             and getattr(self, '_sentence_answer_questions', None) else None)
                     looks._answer_construction = path.construction
-                    looks._last_viterbi_construction = path.construction
                     if looks._answer_charge is not None and getattr(looks, 'articulation', None) is not None:
                         path.registry.add('output.articulation', looks.articulation.loss(self),
                                           category='output', objective='output', side='A')
@@ -25112,7 +25084,6 @@ class BasicModel(BaseModel):
             trace._choice_positions = final_cs_lang[14].clone()
             trace._choice_actions = final_cs_lang[15].clone()
             trace._choice_attempted = final_cs_lang[16].clone()
-            trace._choice_ends = final_cs_lang[18].clone()
             trace._choice_values = final_cs_lang[19][..., :3 * concept_dim].clone()
             trace._choice_action_records = final_cs_lang[19][..., 3 * concept_dim:].clone()
             trace._choice_refs = final_cs_lang[20][:,:,:2].clone()

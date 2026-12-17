@@ -2537,24 +2537,7 @@ class Codebook(Tensor):
         # that never went through ``create``/``enable_ramsification``.
         self.ramsification = None
         self.ramsification_max_order = 0
-        # Per-position signed projection cache, populated by ``project``
-        # so ``project_reverse`` can recover the original input
-        # exactly. Shape ``[B, V, N]`` (or ``None`` when project hasn't
-        # been called this forward).
-        self._project_cache = None
-        # Invertible codebook (SVD-factored) state. When
-        # ``self.invertible`` is True, the project forward / reverse
-        # routes use cached SVD factors of ``W = U Σ V^T`` instead of
-        # ever materializing ``W`` in those paths:
-        #   forward:   y = x @ V @ diag(Σ) @ U^T
-        #   reverse:   x = y @ U @ diag(1/Σ) @ V^T
-        # Factors are recomputed lazily by ``_ensure_svd`` when W
-        # changes (``_svd_dirty`` flipped True by ``setW``).
         self.invertible = False
-        self._svd_U = None        # [N, K]
-        self._svd_S = None        # [K]
-        self._svd_V = None        # [D, K]
-        self._svd_dirty = True
 
     def configure_vq_ema(self, enabled):
         """Choose whether a subsequently-created custom VQ owns EMA state.
@@ -2811,7 +2794,6 @@ class Codebook(Tensor):
                 f"Rebuild the model with the required fixed capacity.")
         with torch.no_grad():
             W.data.copy_(value.detach().to(device=W.device, dtype=W.dtype))
-        self._svd_dirty = True
         self._bind_vq_to_owned_parameter()
         self._assert_frozen_parameter_identity()
         return True
@@ -2834,7 +2816,6 @@ class Codebook(Tensor):
         if value is None:
             if "W" not in self._parameters and "W" not in self._buffers:
                 self.W = None
-                self._svd_dirty = True
             elif "W" in self._buffers:
                 raise RuntimeError(
                     "Codebook.setW cannot clear registered buffer storage")
@@ -2848,7 +2829,6 @@ class Codebook(Tensor):
             if "W" in self._buffers:
                 del self._buffers["W"]
             self.W = value
-            self._svd_dirty = True
             self._bind_vq_to_owned_parameter()
             return
         if torch.is_tensor(value) and value.ndim >= 3:
@@ -2871,11 +2851,9 @@ class Codebook(Tensor):
             with torch.no_grad():
                 storage.copy_(value.detach().to(
                     device=storage.device, dtype=storage.dtype))
-            self._svd_dirty = True
             self._bind_vq_to_owned_parameter()
             return
         self.W = value
-        self._svd_dirty = True
 
     # -- Spec-aligned codebook surface ----------------------------------
     # doc/specs/2026-05-21-subspace-slot-architecture.md: callers needing
@@ -3138,7 +3116,6 @@ class Codebook(Tensor):
         if new_W is None:
             if "W" not in self._parameters and "W" not in self._buffers:
                 self.W = None
-                self._svd_dirty = True
             elif "W" in self._buffers:
                 raise RuntimeError(
                     "Codebook.replace_W cannot clear registered buffer storage")
@@ -3152,7 +3129,6 @@ class Codebook(Tensor):
             if "W" in self._buffers:
                 del self._buffers["W"]
             self.W = new_W
-            self._svd_dirty = True
             self._bind_vq_to_owned_parameter()
             return
         if not torch.is_tensor(new_W) or new_W.ndim != 2:
@@ -3172,12 +3148,10 @@ class Codebook(Tensor):
                 del self._parameters["W"]
                 self.W = nn.Parameter(new_W.detach().clone(),
                                       requires_grad=param.requires_grad)
-                self._svd_dirty = True
                 self._bind_vq_to_owned_parameter()
                 return
             with torch.no_grad():
                 param.data.copy_(new_W)
-            self._svd_dirty = True
             self._bind_vq_to_owned_parameter()
             return
         if "W" in self._buffers:
@@ -3189,11 +3163,9 @@ class Codebook(Tensor):
             with torch.no_grad():
                 storage.copy_(new_W.detach().to(
                     device=storage.device, dtype=storage.dtype))
-            self._svd_dirty = True
             self._bind_vq_to_owned_parameter()
             return
         self.W = new_W
-        self._svd_dirty = True
         self._bind_vq_to_owned_parameter()
 
     def _load_from_state_dict(
@@ -3256,7 +3228,6 @@ class Codebook(Tensor):
         # cached SVD factors of W and never materialize W in those
         # paths. SVD is lazily refreshed when ``setW`` invalidates it.
         self.invertible = bool(invertible)
-        self._svd_dirty = True
         # Stash the SVD-orthogonal-init request; applied below after the
         # initial W is allocated by ``addVectors``. With a random
         # codebook, ``project_reverse`` (which scales by 1/S) can blow
@@ -3338,7 +3309,6 @@ class Codebook(Tensor):
             # ``replace_W`` handles both branches (Parameter
             # in-place ``.data.copy_`` and plain-tensor reassignment).
             self.replace_W(W_ortho)
-        self._svd_dirty = True
 
     def set_category(self, idx, cat_id):
         """Tag codebook row ``idx`` with category index ``cat_id``.
@@ -3867,12 +3837,6 @@ class Codebook(Tensor):
             f"this codebook only covers nVectors prototypes."
         )
         self.codebookSize = nVec
-        # Growth invalidates the cached SVD factors: ``_ensure_svd`` will
-        # recompute on next call. Without this flip, ``project`` /
-        # ``project_reverse`` would reuse a stale K-dim factorization and
-        # raise a dimension mismatch when matmul'ing against the now-wider
-        # codebook.
-        self._svd_dirty = True
         if self.customVQ:
             # When ``architecture.codebookRetire`` is false (the default),
             # dead-code replacement is disabled: retired rows get reseeded
@@ -6807,7 +6771,6 @@ class SubSpace(nn.Module):
         self._note_write()
         self.where.setW(where_tensor)
         self.event.setW(None)
-        self._per_batch_event = None
         self._demuxed = True
 
     def set_when(self, when_tensor):
@@ -6818,7 +6781,6 @@ class SubSpace(nn.Module):
         self._note_write()
         self.when.setW(when_tensor)
         self.event.setW(None)
-        self._per_batch_event = None
         self._demuxed = True
 
     def demux(self, muxed):
@@ -7506,7 +7468,6 @@ class SubSpace(nn.Module):
                     if k is not None and k < recon.shape[-2]:
                         score = pres if pres is not None else recon.norm(dim=-1)
                         _, idx = torch.topk(score, k, dim=-1)
-                        self._topk_indices = idx
                         recon = torch.gather(
                             recon, -2,
                             idx.unsqueeze(-1).expand(-1, -1, recon.shape[-1]))
@@ -7579,7 +7540,6 @@ class SubSpace(nn.Module):
         if k is not None and k < x.shape[-2]:
             score = pres if pres is not None else x.norm(dim=-1)
             _, indices = torch.topk(score, k, dim=-1)
-            self._topk_indices = indices
             x = torch.gather(x, -2, indices.unsqueeze(-1).expand(-1, -1, x.shape[-1]))
 
         return x
@@ -9668,17 +9628,14 @@ class InputSpace(Space):
         host_tokens = [[] for _ in range(batch)]
 
         # The BYTES delivered to PS (the raw surface PS assembles) and the
-        # per-row text surfaces the analyse front end divides. _raw_slots
-        # carries this IS's slot count (the old token-loop truncation width).
+        # per-row text surfaces the analyse front end divides.
         self.subspace._raw_surface = input           # [B, N] raw byte buffer
-        self.subspace._raw_slots = nIdeas
         delivery = getattr(self, '_staged_delivery', None)
         self._staged_delivery = None
         self._delivered_length = None
-        self.subspace._ascii_delivery = False
         self._delivered_compact_length = None
         if delivery is not None and delivery[0] is host_slab:
-            (self._analyse_surfaces, self._delivered_length, self.subspace._ascii_delivery,
+            (self._analyse_surfaces, self._delivered_length, _,
              self._delivered_compact_length) = delivery[1:]
         else:
             self._analyse_surfaces = []
@@ -9704,7 +9661,6 @@ class InputSpace(Space):
         """One-shot per-run init."""
         super().Start()
         self._ar_embedded = None
-        self._ar_total = 0
         # Per-word cursor rewinds with the embedded buffer it walks.
         self._per_word_cursor = 0
         # Cached valid length rewinds with the buffer it summarises.
@@ -9777,9 +9733,8 @@ class InputSpace(Space):
         if not hard:
             return
         self._ar_embedded = None
-        self._ar_total = 0
         # The per-word cursor is batch-shared rebuildable scratch over
-        # ``_ar_embedded`` (same as ``_ar_total``); a hard Reset drops
+        # ``_ar_embedded``; a hard Reset drops
         # the buffer so the cursor rewinds to 0 with it.
         self._per_word_cursor = 0
         # ``_valid_len_host`` is a host-int summary of the same buffer.
@@ -10702,8 +10657,6 @@ class PartSpace(Space):
         invertible = TheXMLConfig.space(section, "invertible")
         nonlinear = TheXMLConfig.space(section, "nonlinear")
         naive = TheXMLConfig.get("architecture.naive")
-        # Always-on (XML knob retired); see ConceptualSpace for rationale.
-        self._svd_orthogonal_init_cfg = True
 
         # Stash all attributes BEFORE super().__init__() since _build_what_basis runs inside it
         self.ergodic = ergodic
@@ -10770,7 +10723,7 @@ class PartSpace(Space):
         if _requested_synthesis != "meronomy":
             raise ValueError("PartSpace.synthesis must be meronomy; old reading modes are retired")
         self.synthesis_mode = "meronomy"
-        self._meronomy = self._mereological = self._meronomy_words = True
+        self._meronomy = self._meronomy_words = True
         # Radix promotion defaults; ignored unless radix/meronomy builds a store.
         self.chunk_promotion_threshold = int(
             TheXMLConfig.space(section, "chunkPromotionThreshold"))
@@ -10804,7 +10757,6 @@ class PartSpace(Space):
         if _nin != -1 and _nout != -1 and _nin != _nout:
             percept_dim = _nout
         self._percept_width = percept_dim
-        self.subspace._nWordSlots = outputShape[0]
         self.params = []
         self.layers = nn.ModuleList()
         self.chunk_layer = ChunkLayer(
@@ -11982,7 +11934,6 @@ class PartSpace(Space):
         if getattr(self, '_mereology_raise', False):
             self.subspace.where.setW(word_offset_grid)
         self._embedded_input = what_event
-        self._last_tokens = batch_tokens
         # A compiled forward reads one shape, so it gets the delivered surface's
         # width (a row has no more parts than bytes); an eager one the widest row.
         import util
@@ -12228,8 +12179,6 @@ class PartSpace(Space):
                 isinstance(self.subspace.what, Embedding)
                 or getattr(self, 'percept_store', None) is not None):
             vspace = self._embed_ladder(vspace)
-        if getattr(vspace, '_demuxed', False) and vspace._index is not None:
-            self.subspace._byte_indices = vspace._index[:, :, 0].long()
         # Reading percepts does not apply a learned conceptual fold.
         x = self.forwardBegin(vspace, returnVectors=True)
         # The legacy ``QKVAttentionLayer`` pass was removed here (plan
@@ -13213,10 +13162,6 @@ class ConceptualSpace(Space):
         nonlinear = TheXMLConfig.space(section, "nonlinear")
         naive = TheXMLConfig.get("architecture.naive")
         monotonic = bool(TheXMLConfig.get("architecture.monotonic", default=False))
-        # SVD-orthogonalize the codebook at construction so ``project_reverse``
-        # (which scales by 1/Σ) is well-conditioned from t=0. Always on; the
-        # XML <svdOrthogonalInit> knob has been retired.
-        self._svd_orthogonal_init_cfg = True
         # Stage position within the per-stage cascade (Task G). Read by
         # ``forward`` to gate auto-META binding to stage 0 only -- pids
         # on the upstream ``perceptualSpace_ref._forward_input`` align
@@ -21106,7 +21051,6 @@ class WholeSpace(Space):
         """Initialize the one learned primitive-property inventory."""
         section = self.config_section
         nonlinear = TheXMLConfig.space(section, "nonlinear")
-        self._svd_orthogonal_init_cfg = True
         super().__init__(inputShape, spaceShape, outputShape, customVQ=False)
         self.register_buffer('_standalone_bytes_seen', torch.zeros(256, dtype=torch.bool), persistent=False)
         self.perceptualSpace_ref = None
@@ -21157,8 +21101,6 @@ class WholeSpace(Space):
         if cb is None or not isinstance(cb, Codebook):
             cb = getattr(self.subspace, 'event', None)
 
-        self._type_lut_cache = None
-        self._type_lut_version = None
         self.type_subspace = None
         self._build_type_subspace()
         self._build_boundary_predicates()
@@ -21728,7 +21670,6 @@ class WholeSpace(Space):
                 if 0 <= int(row) < int(tc.nVectors):
                     tc.set_property_kind(int(row), kinds)
         self.type_subspace = None
-        self._type_lut_cache = None
         return
 
     def type_property_rows(self):

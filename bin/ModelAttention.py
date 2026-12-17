@@ -533,7 +533,6 @@ def stage_percept_expectation(model, active):
     shape = (*active.shape, owner.width)
     model._percept_expected = owner.context_mean.new_zeros(shape)
     model._percept_arrival_loss = owner.context_mean.new_zeros(active.shape)
-    model._percept_prior = None
 
 
 def percept_bank_rows(owner):
