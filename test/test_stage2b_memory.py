@@ -156,6 +156,7 @@ def test_mtm_temporary_pools_red_balloon_timeline_and_bind():
 def test_stm_flat_view_and_export_m0_order():
     from types import SimpleNamespace
     from Memory import STMChunks, STMFlatView, ShortTermMemory
+    from OrderContract import rule_id
 
     torch.manual_seed(0)
     B, C, D = 2, 4, 8
@@ -182,6 +183,9 @@ def test_stm_flat_view_and_export_m0_order():
         operator=torch.full((B,), 42, dtype=torch.long),
         identity=None,
         chunk=None,
+        # eaeed6868d derives a node's order from its grammar contract and its
+        # operands' seats, not from the choice: implies takes the maximum.
+        rule_id=torch.full((B,), rule_id('implies'), dtype=torch.long),
     )
     s = STMChunks.apply_choice(s, choice)
     stm.set_state(s)
@@ -202,14 +206,16 @@ def test_stm_flat_view_and_export_m0_order():
     root_idx = int(flat.vine[0, 0])
     assert root_idx >= 0
     assert int(flat.op[0, root_idx]) == 42
-    assert int(flat.order[0, root_idx]) == 1
+    assert int(flat.order[0, root_idx]) == 2
     left_c, right_c = flat.children[0, root_idx].tolist()
     assert left_c >= 0 and right_c >= 0
     assert int(flat.order[0, left_c]) == 0 and int(flat.concept[0, left_c]) == 3
     assert int(flat.order[0, right_c]) == 2 and int(flat.concept[0, right_c]) == 5
 
     stm0, stm1 = stm.export_ideas_relations(stream=0)
-    assert set(stm0.order[:len(stm0)].tolist()) == {0, 1, 2}
+    # eaeed6868d stores no order for a working idea: it is derived from its
+    # seat, and this standalone export has no inventory to derive it from.
+    assert set(stm0.order[:len(stm0)].tolist()) == {0}
     assert len(stm1) == 1
 
     if hasattr(torch, 'compile'):
