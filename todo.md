@@ -24,6 +24,7 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
 ### Assigned to Codex (Priority Queue: Item 1.0 Speed + Item 0.5 Curriculum)
 
 1. **Item 1.0 Speed & Compiler Optimization (target: ≥ 10 sent/s on MPS `B=8` `bf16`):**
+   - [ ] **[One Sigma/Pi architecture](doc/plans/2026-12-17-unified-sigma-pi.md).** Share factor learning and reverse across cognition and predictors. Specialize narrow and candidate rows by storage. Remove the remaining percept CGLS calls and CPU Pi cache rebuild.
    - **December 17 single-pump follow-up.** [Packed ascent and batched inverse learning](doc/Testing.md#packed-ascent-and-batched-inverse-learning) raised eager dispatch from 1.75 to 2.26 sentences/s at B=8. The 52 rounds took 2.345 s and the rest of the brick took 1.189 s. Both need to shrink. The [current device schedule](doc/Testing.md#device-only-choice-dispatch) supersedes eager host dispatch.
    - **Static-shape / zero-recompile Inductor regions:** Eliminate data-dependent `shape` / guard recompiles across warmup → steady bricks (including dynamic-allocation/layout guards and `LookForecast` `CheckpointError` at `B>4` plus `cprofile` late-objective gradient leak).
      - **CPU host reads, 2026-12-14.** Cached role flags survive sentence close. Tree typing and reachability use bounded tensor propagation, and paired inversion selects its solution on device. Grammar variants use masks. CPU eager still schedules nonempty work queues by shape. See [measurements and remaining reads](doc/Testing.md#item-10-host-reads-and-native-word-identities).
@@ -210,6 +211,7 @@ Standing rules:
 ### Active Items
 
 - **1.0. Compiler, Speed & Concurrent Roots (target `≥ 10 sent/s` MPS `B=8` `bf16`):**
+  - [ ] **[Unify Sigma/Pi and verify zero solves](doc/plans/2026-12-17-unified-sigma-pi.md).** Audit the complete training batch through admission and consolidation, alongside the host-read gate.
   - [ ] **Device-side control.** Retire the separate close-time thought loop first. [Focused Attention](doc/ModelLoop.md#thought-within-focused-attention) chooses grammar and thought operations from one masked menu over resident STM nodes, sharing one round budget. Keep the old executor for parity checks until decisions, witnesses, credit and work agree. Never execute a completed field again at close.
     - Make stable graph addresses authoritative for STM, MTM and LTM, including shared operands and reference resolution. Represent concept sets by activation over a fixed inventory. Reserve scratch seats for novelty. Defer durable admission and layout changes to the brick break. Mask failed streams out of commits and report overflow, errors and metrics in one `BreakPacket`.
     - Express the [synchronous round](doc/plans/2026-12-15-attention-and-cognition.md) as a functional tensor transition. Attention writes the next focus while one operator, `look()` and `act()` read the same committed field. Then `cognize()` integrates once using the current focus and publishes the next field. Capture the whole loop without Python decisions between rounds.
