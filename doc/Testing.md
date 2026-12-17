@@ -5912,3 +5912,19 @@ Branch `antigravity/viterbi-bellman-sigmapi` off integrated `main` (`2f3fc9e668`
 
 - **Diagnosis:** Cutting cross-round grammar/pool carries (`viterbiCredit=true`) lowered steady brick time by `6.0%` (`52.96s -> 49.79s`), active gradient-receiving tensors (`69 -> 63`), and MPS driver footprint by `13.8%` (`3,119.6 -> 2,687.6 MiB`) with exact reconstruction parity. `~15.8s` of backward still remains inside the 52 rounds' per-round autograd (`_checkpointed_narrow` recomputation, `LookForecast`, and `ActivationPredictor`), and `SigmaPi4Stack` `SequentialHouseholder`/SVD layers cost `+6.1%` while still differentiated through autograd. Phase 2 should route per-round `ActivationPredictor` (`local_inverse_step`) and `LookForecast`/graph updates onto `@torch.no_grad()` local inverse updates so the per-round backward tape collapses too.
 
+#### Phase 2: 1-hop `OccurrenceCredit` + Householder `SigmaPi4Stack`
+
+- **Per-objective backward breakdown (`B=4` MPS `bf16` eager before Phase 2):** Total `GradientProjection.backward` `14.961s` (`reconstruction` `1.215s` / `6,141` nodes, `expectation` `0.077s` / `3,046` nodes, `chooser` `0.077s` / `4,704` nodes, **`attention` `13.208s` / `44,278` nodes — 88.3% of backward**). `OccurrenceCredit.forecast` in [LookForecast.py](../bin/LookForecast.py) was differentiating `imagine(owner, (field_d, focused), replay=True)` + `rows_asked` through all 5 concept orders every round solely for `LookNetwork` request gradients.
+- **Changes:** When `viterbiCredit=true`, `OccurrenceCredit.forecast(..., local_credit=True)` computes the perceptual ceiling under `torch.no_grad()`, retaining spatial `where` credit while replacing the 5-order autograd descent with a direct 1-hop concept-space MSE term in [SentenceAttends.py](../bin/SentenceAttends.py); `ActivationPredictor` `SigmaPi4Stack` switched from 11-level butterfly (`M=2048`) to `mode='householder', n_reflections=4` in [Expectation.py](../bin/Expectation.py).
+- **CPU checks:** [test_viterbi_sigmapi.py](../test/test_viterbi_sigmapi.py) **`6/6`** (`15.97s`), `test_brick_host_boundary.py` **`13/13`**, `test_item10_sentence_bricks.py` **`30/30`**, `test_item10_stage3.py` **`12/12`**, `test_doc_links.py` **`130/130`** (0 skips, 0 failures after `HostReads()` layout cache warmup fix).
+- **MPS `bf16` eager Phase 2 receipts (`data/BasicModel_dev4096.xml`, `math_chain`, `seed=1`, 1 warmup + 1 measured brick):**
+
+| Config | B | Conflicts | Steady (`sent/s`) | Measured brick (`s`) | `Attends.run` (`s`) | `GradientProjection.backward` (`s`) | `att_nodes` / `att_grad_s` | Alloc / Driver (`MiB`) | `input_reconstruction` |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---|
+| Baseline (`false` / `false`) | 4 | 0 | `0.057` (`70.313s`) | `69.712` | `30.658` | `16.990` | `55,821` / `15.270s` | `877.2 / 3,151.6` | `0.658434 -> 0.379815` |
+| `viterbiCredit=true` | 4 | 0 | **`0.140` (`28.605s`)** | **`28.169`** (`0.142`) | **`22.024`** | **`1.674`** (**10.1×**) | `9,888` / **`0.256s`** (**59.6×**) | `881.0 / 2,607.6` | `0.658434 -> 0.379675` |
+| `viterbiCredit=true` + `sigmaPiPredictors=true` | 4 | 0 | `0.118` (`34.005s`) | `33.581` (`0.119`) | `26.053` | `2.264` (`7.5×`) | `9,888` / `0.266s` | `882.5 / 2,847.6` | `0.658434 -> 0.379675` |
+| `viterbiCredit=true` | 8 | 0 | **`0.176` (`45.377s`)** | **`44.870`** (`0.178`) | `33.708` | `3.096` | `9,888` / `0.289s` | `996.2 / 3,895.6` | `0.651720 -> 0.506996` |
+
+Phase 2 collapses `attention` backward time by **`59.6×`** (`15.270s -> 0.256s`) and total brick backward by **`10.1×`** (`16.990s -> 1.674s`), bringing `B=4` steady throughput from `0.057 -> 0.140 sent/s` and `B=8` cleanly under `3.9 GiB` driver memory (`0.176 sent/s`). Forward `Attends.run` (`22.0s` / `33.7s`) is now the dominant remaining cost (`78%` of the brick).
+

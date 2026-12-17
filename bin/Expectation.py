@@ -255,8 +255,12 @@ class ActivationPredictor(nn.Module):
         # in them, and the present is on proprioception's record.
         if self.use_sigma_pi:
             from SigmaPi4 import SigmaPi4Stack
-            self.context = SigmaPi4Stack(4 * self.width, 2 * self.width, hidden=hidden, pairs=1, reduce_output=True)
-            self.local = SigmaPi4Stack(4, 2, hidden=max(8, hidden // 4), pairs=1, reduce_output=True)
+            self.context = SigmaPi4Stack(
+                4 * self.width, 2 * self.width, hidden=hidden, pairs=1,
+                mode='householder', n_reflections=4, reduce_output=True)
+            self.local = SigmaPi4Stack(
+                4, 2, hidden=max(8, hidden // 4), pairs=1,
+                mode='householder', n_reflections=4, reduce_output=True)
         else:
             self.context = nn.Sequential(nn.Linear(4 * self.width, hidden), nn.Tanh(),
                                          nn.Linear(hidden, 2 * self.width))

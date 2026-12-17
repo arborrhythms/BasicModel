@@ -391,7 +391,7 @@ class OccurrenceCredit:
         return other
 
     def forecast(self, request, field=None, previous=None, *, attended=None, activity=None,
-                 intension=None, projected=None):
+                 intension=None, projected=None, local_credit=False):
         """Reverse the focused concept field onto the attended percept rows,
         then locate the prediction with the cognition-inverted event band."""
         from LookNetwork import spatial_match
@@ -405,6 +405,16 @@ class OccurrenceCredit:
             what = projected[0][..., 0].T
         elif field is None:
             what = request.new_zeros(request.shape[1], len(self.bank.rows))
+        elif local_credit:
+            # Viterbi/local mode: evaluate the perceptual ceiling without
+            # differentiating through all 5 orders of the concept graph; the
+            # local 1-hop concept loss trains LookNetwork.ask directly.
+            field_d = field.detach()
+            prev_d = None if previous is None else previous.detach()
+            with torch.no_grad():
+                full, = imagine(self.owner, (field_d,), previous=(prev_d,))
+                actual = visualize(self.owner, full, self.bank.rows, signed=True)
+                what = actual.clamp(0., 1.).amax(-1).T
         else:
             # Undo the chart and its unit delay at the actual field. A
             # request is a gain: reducing charted activity before subtracting

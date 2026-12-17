@@ -156,3 +156,100 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
         assert torch.isfinite(model.attention_network.value_head.bias).all()
     finally:
         model.End()
+
+
+def test_occurrence_credit_local_mode_cuts_graph_and_preserves_look_gradients(tmp_path):
+    from types import SimpleNamespace
+    from Assessment import begin_echo_lesson
+    from LookForecast import OccurrenceCredit
+    from Models import BaseModel
+    from data import Data
+    from test_open_attend import _cs, _mint_row, wire_percepts
+
+    def _node_count(tensor):
+        if not torch.is_tensor(tensor) or not tensor.requires_grad:
+            return 0
+        seen, stack = set(), [tensor.grad_fn]
+        while stack:
+            fn = stack.pop()
+            if fn is None or fn in seen:
+                continue
+            seen.add(fn)
+            for nxt, _ in fn.next_functions:
+                if nxt is not None:
+                    stack.append(nxt)
+        return len(seen)
+
+    # 1. Verify OccurrenceCredit.forecast(..., local_credit=True) eliminates
+    # multi-order Salience.imagine autograd while retaining spatial credit + zero host reads.
+    cs = _cs(nS=64, order=2)
+    field = torch.zeros(cs.nVectors, 1, 1, 2)
+    for percept in (0, 1):
+        row = _mint_row(cs, 0, 9001 + percept)
+        sigma = wire_percepts(cs, row, percept)
+        sigma.set_w(sigma.find(row, percept), 1.)
+        field[row, 0, 0, 0] = 0.25
+    forecast = OccurrenceCredit.__new__(OccurrenceCredit)
+    forecast.owner = cs
+    forecast.choose_extent = True
+    forecast.bank = SimpleNamespace(
+        rows=(0, 1),
+        row_ids=torch.arange(2),
+        span=torch.zeros(1, 1, 2),
+        registry=None,
+        place_axes=None,
+    )
+    req_base = torch.ones(cs.nVectors, 1, 2, requires_grad=True)
+    req_local = torch.ones(cs.nVectors, 1, 2, requires_grad=True)
+    active = torch.tensor([[0, -1]])
+
+    # Warm one-time layout cache on cold synthetic ConceptualSpace before census.
+    with torch.no_grad():
+        forecast.forecast(req_local, field, attended=active, local_credit=True)
+
+    with accelerator_rules():
+        out_base = forecast.forecast(req_base, field, attended=active, local_credit=False)
+
+    with accelerator_rules(), HostReads() as census_local:
+        out_local = forecast.forecast(req_local, field, attended=active, local_credit=True)
+    census_local.assert_boundary()
+
+    assert _node_count(out_base) > 0
+    assert _node_count(out_local) < _node_count(out_base)
+
+    # 2. End-to-end MM_early.xml with viterbiCredit=true + local_credit runs cleanly with zero forecast host reads.
+    base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    cfg_path = tmp_path / 'mm_local.xml'
+    cfg_path.write_text(
+        base_xml
+        .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
+        .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>8</attentionBudget>')
+        .replace(
+            '<conceptLayers>3</conceptLayers>',
+            '<viterbiCredit>true</viterbiCredit><conceptLayers>3</conceptLayers>',
+        )
+    )
+    model, _ = BaseModel.from_config(str(cfg_path), data=Data())
+    try:
+        begin_echo_lesson(model, include_act=True)
+        model.train()
+        model._fixed_round_schedule = True
+        model.inputSpace.data.train_input = ['a', 'b', 'c', 'd']
+        model.inputSpace.data.train_output = None
+        opt = model.getOptimizer()
+        orig_forecast = OccurrenceCredit.forecast
+        forecast_census = HostReads()
+
+        def spy_forecast(self_oc, *a, **kw):
+            with accelerator_rules(), forecast_census:
+                return orig_forecast(self_oc, *a, **kw)
+
+        OccurrenceCredit.forecast = spy_forecast
+        try:
+            model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
+        finally:
+            OccurrenceCredit.forecast = orig_forecast
+        forecast_census.assert_boundary()
+        assert torch.isfinite(model.attention_network.value_head.weight).all()
+    finally:
+        model.End()

@@ -3280,9 +3280,11 @@ class Attends:
             own_rows = own_rows.contiguous()
         # Inactive lanes have no fixation window to grade; keep accelerator and captured paths free of scalar polls.
         idle = free(rows) and not rows.any()
+        viterbi_local = bool(getattr(s.attention_network, 'viterbi_credit', False))
         anticipated = (None if self.look_credit is None or idle else
                        self.look_credit.forecast(request, current, previous, attended=attended,
-                                                 activity=own, intension=intension, projected=projected))
+                                                 activity=own, intension=intension, projected=projected,
+                                                 local_credit=viterbi_local))
         unread = live & ~state.accepted & rows[:, None]
         stream_win = getattr(s, 'stream_window', None)
         use_window = stream_win is not None and sent_idx is not None
@@ -3415,6 +3417,22 @@ class Attends:
                 anticipated, torch.where(found[:, None], where, -1),
                 _core_fn=regions.get('occurrence_credit_observe') if regions else None)
             if term is not None:
+                if (viterbi_local and model.training and torch.is_grad_enabled()
+                        and torch.is_tensor(request) and request.requires_grad):
+                    # 1-hop concept-space local error: trains LookNetwork directly
+                    # without differentiating through all 5 concept-graph orders.
+                    target_c = next_field.detach().transpose(0, 1).clamp(0., 1.)
+                    v_c = min(request.shape[0], target_c.shape[0])
+                    if v_c > 0:
+                        target_c = target_c[:v_c]
+                        pred_c = request[:v_c].to(target_c)
+                        diff_sq = (pred_c - target_c).square()
+                        pos = target_c > 0
+                        concept_err = (torch.where(pos, diff_sq, 0.0).sum((0, 2))
+                                       / pos.sum((0, 2)).clamp_min(1)
+                                       + diff_sq.mean((0, 2)))
+                        scaled_err = torch.where(found & rows, concept_err.to(term[0]) * term[1].detach(), 0.0)
+                        term = (term[0] + scaled_err, term[1], term[2])
                 measurements.update(zip(('error', 'mass', 'scored'), term, strict=True))
         before = None if primed is None else primed[0]
         trace_request = request if projected is None else (request, projected[1])
