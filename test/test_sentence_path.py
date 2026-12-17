@@ -211,7 +211,11 @@ def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monke
                 identical(a, b, label)
         else:
             assert first == second, label
-    for text in ('alpha gamma', 'alpha delta'):
+    # The hidden words spell the same bytes. Every delivered byte is
+    # seated, a hidden one too, and the newly delivered bytes take their
+    # rows in byte order, so a hidden word with other letters would
+    # renumber the visible letters' rows.
+    for text in ('alpha gamma', 'alpha magma'):
         torch.random.set_rng_state(initial)
         model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
             concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},

@@ -11329,8 +11329,9 @@ class PartSpace(Space):
 
         A byte is read through its identity atom (``form_part_rows``, its
         leaf) and located by its radix row (``byte_store_rows``). Every
-        delivered byte is seated, a hidden one too: its rows are fixed by
-        its value alone.
+        delivered byte is seated, a hidden one too. The bytes not yet seated
+        take their rows in byte order, so a byte's rows depend on the other
+        new bytes delivered with it.
         """
         store = self.percept_store
         identity = getattr(store, 'identity', None) if store is not None else None
