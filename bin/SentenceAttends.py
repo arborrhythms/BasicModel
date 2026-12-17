@@ -127,23 +127,28 @@ def intuit_sensory(owner, buffer, current=None):
 
 
 def bound_content(owner, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
-                  proprio=None):
+                  proprio=None, attachment=None):
     """Read the conceptual field from the percepts at this look's inventory rows.
     ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
     Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
     rows, active = owner._active_order_zero_rows(percepts)
+    if attachment is not None:
+        seed, place = attachment
+        rows = torch.cat((rows, torch.arange(seed.size(1), device=rows.device)))
+        active = torch.cat((active, seed.detach().ne(0).any(-1).T))
     binding = owner._bind_attended_concepts(active, rows, opening=opening, previous=previous, live_caps=field_caps)
     caps, inventory, _ = binding
     zero = owner._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False,
                                     present_only=opening, row_filter=row_filter, proprio=proprio)
     if opening and owner.percept_delay:
         previous = zero.new_zeros(owner.nVectors, zero.shape[1], 2)
-    knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts)
+    knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts,
+                                                   **({} if attachment is None else dict(attachment=attachment)))
     return knowing, binding, zero.detach(), acts, selected
 
 
 def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=None, *, opening=False, row_filter=None,
-              proprio=None, expectation=None, beta=None):
+              proprio=None, expectation=None, beta=None, attachment=None):
     """Read the percepts and concepts of this fixation at its own inventory seats."""
     from Understanding import ConceptualField
     percepts = owner.basic_percepts.read_bank(bank, activity, fixation=fixation)
@@ -152,7 +157,8 @@ def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=No
         from GraphPump import gate
         reading = gate(percepts, expectation, beta)
     knowing, binding, zero, acts, selected = bound_content(
-        owner, reading, previous, field_caps, opening=opening, row_filter=row_filter, proprio=proprio)
+        owner, reading, previous, field_caps, opening=opening, row_filter=row_filter, proprio=proprio,
+        attachment=attachment)
     names = binding[2]
     wires = owner._reading_wires(bank, fixation)
     field = ConceptualField.from_composition(names, knowing, percepts.where, percepts.when, wires)
@@ -238,7 +244,7 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
         return reading[0], activity, lit_rows(reading[1]), reading
     sync = getattr(model, 'synchronous_rounds', False)
     sal = salience(owner, bank, request, field=field, previous=previous,
-                   intension=intension, activity=own, modality=sync, projected=projected)
+                   intension=intension, activity=own, modality=sync, projected=None if projected is None else projected[:2])
     activity = own if sync else attended_activity(sal.events, own)
     if (basic is not None and getattr(basic, 'state_entries', None) is not None
             and getattr(sal, 'state', None) is not None and getattr(bank, 'table', None) is not None):
@@ -248,7 +254,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
     pump = getattr(model, 'single_pump', False)
     reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps, row_filter=row_filter,
                         proprio=proprio, expectation=sal.row_lanes if pump else None,
-                        beta=model.expectation_beta if pump else None)
+                        beta=model.expectation_beta if pump else None,
+                        attachment=projected[2:] if pump and projected is not None and len(projected)>2 else None)
     if return_state and return_band:
         stamp = (sal.state, sal.row_lanes) if sync else _attended_state(sal, activity)
         return reading[0], activity, lit_rows(reading[1]), reading, stamp, sal.where_when
@@ -1743,8 +1750,13 @@ class Attends:
                                 lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
+        # branchOnChoice already resolved this bit at issue. Dense schedules
+        # carry the same fixed shapes and mask inactive attachments on device.
+        tree_due = not branch_sync
+
         def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
                        has_tree=True, has_reverse=True, has_stroke=True, fields=None):
+            nonlocal tree_due
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 stream_active_live(s.full_live, s.word_slots, stream_plan, stream_carry[0])
@@ -1759,8 +1771,13 @@ class Attends:
             if pump:
                 incoming, carry = scheduled
                 active = self.present & ~incoming.closed
+                import GraphTree
+                place = torch.where(active & (carry.node >= 0), slots[0], -1)
                 inputs, ascent = self._pump_up(state, incoming, inputs, carry, cur_live,
-                    None if stream_carry is None else stream_carry[0], active)
+                    None if stream_carry is None else stream_carry[0], active,
+                    (carry.seed, place) if tree_due else ())
+                if tree_due:
+                    grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
                 field = ascent[0]
                 eligible = cur_live & ~state.accepted & active[:, None]
                 if self.supplied is not None:
@@ -1855,22 +1872,28 @@ class Attends:
 
 
             if pump:
+                word, pushed = torch.full_like(rule, -1), {}
                 if has_push:
                     grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
                     word = torch.where(pushing, peak.place, -1)
                     state.record(word.clamp_min(0), pushing)
                     inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
                     inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
+                    if buffer.surface is not None:
+                        surface = buffer.surface.observe(s.bank.row_ids, ascent[5].values.detach(),
+                                                         eligible, word, expected=carry.expected.detach())
+                        buffer = buffer._replace(surface=surface)
                 else:
                     pushing = torch.zeros_like(rows)
-                    word = torch.full_like(peak.place, -1)
-                pushed = {}
-                if buffer.surface is not None:
-                    surface = buffer.surface.observe(s.bank.row_ids, ascent[5].values.detach(),
-                                                     eligible, word, expected=carry.expected.detach())
-                    buffer = buffer._replace(surface=surface)
                 if has_rule:
-                    grammar, closing, missed = apply_rule(grammar, slots[0])
+                    column = (rounds.turn - 1).expand_as(rule)
+                    closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
+                    grammar, inputs, node, seed, missed = GraphTree.attach(
+                        self.model, state.chooser, rule, column, grammar, inputs)
+                else:
+                    node, seed = torch.full_like(rule, -1), opening.seed
+                if branch_sync:
+                    tree_due = has_rule
             elif acting_now is not None:
                 # Each reader has a private cursor. Reserve the departing
                 # address without waiting for the grammar's arrival result.
@@ -2221,6 +2244,7 @@ class Attends:
                 inputs, buffer, outgoing = GraphPump.descend(
                     self, inputs, committed_inputs, previous_stm, buffer, active & ~rounds.closed,
                     tree, encoded, acting_now, _pool_tail_of(loop_state[8]), cur_live, enabled_tree, ascent[5])
+                outgoing = outgoing._replace(node=node, seed=seed.detach())
             elif sync:
                 # read_look already composed the full hierarchy and spread
                 # its selected reading. Field operations own their pump too.
@@ -2296,7 +2320,7 @@ class Attends:
                     (has_pending, has_look, has_push, has_rule,
                      has_tree, has_reverse, has_stroke, fields) = _execution_demand(step[0], tree_names, pending)
                     if not has_pending:
-                        if self.supplied is None and walk.known.shape[1]:
+                        if not pump and self.supplied is None and walk.known.shape[1]:
                             dummy = torch.ones_like(walk.known, dtype=torch.float32)
                             for _ in range(tick, budget):
                                 torch.multinomial(dummy, 1)
@@ -2308,7 +2332,7 @@ class Attends:
             elif branch_sync:
                 for tick in range(budget):
                     if not bool(_pending_mask(unpack(result)).any()):
-                        if self.supplied is None and walk.known.shape[1]:
+                        if not pump and self.supplied is None and walk.known.shape[1]:
                             dummy = torch.ones_like(walk.known, dtype=torch.float32)
                             for _ in range(tick, budget):
                                 torch.multinomial(dummy, 1)
@@ -2438,7 +2462,7 @@ class Attends:
                 ticks=self.model.root_ticks, concurrent=self.model.concurrent_roots)
             self._look_inputs = self._look_inputs.with_cognitive(reply.field)
             grammar = (*grammar[:2], (reply.tree, lang, feedback), *grammar[3:])
-        elif stm is not None and not capturing:
+        elif stm is not None and not capturing and not pump:
             from RootExecution import RootExecutor
             language = self.model.languageSpace
             field, tree = RootExecutor.from_language(language).automatic(
@@ -3315,7 +3339,7 @@ class Attends:
                 from OrderContract import reverse_menu
                 reverse_open = reverse_open & reverse_menu(held_stack, language._reverse_contracts)
         rules = done_open = rule_exec = None
-        if learned:
+        if learned or concept_ready is not None:
             depth = None if held_stack is None else held_stack[STMChunks.DEPTH]
             if self._rule_columns(chooser):
                 rules = self._static_rule_availability(language, left.device)[None].expand(len(open_rows), -1)
@@ -3336,6 +3360,8 @@ class Attends:
                     swaps = torch.cat((chooser._pair_rewrite_rules, needs_pair.new_zeros(chooser.r_apply)))
                     executable = torch.where(swaps[None], STMChunks.binary_roots(held_stack).any(-1)[:, None], executable)
                     rule_exec = free[:, None] & executable
+                    if not learned:
+                        rules = rules & rule_exec
         elif self._rule_columns(chooser):
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)
@@ -3432,10 +3458,11 @@ class Attends:
                 **({} if prop is None else dict(proprio=prop)),
                 **({} if inten is None else dict(intension=inten)))
             present = tuple(name for name in cf_names if getattr(lf, name) is not None)
-            meta['cf_present'] = present
-            meta['perceived'] = perc
-            meta['inventory_rows'] = inv
-            meta['has_look_state'] = lst is not None
+            if meta is not None:
+                meta['cf_present'] = present
+                meta['perceived'] = perc
+                meta['inventory_rows'] = inv
+                meta['has_look_state'] = lst is not None
             tensors = [getattr(lf, name) for name in present]
             tensors.extend((ex, wd, lk, lt))
             if lst is not None:
@@ -3461,8 +3488,11 @@ class Attends:
             object.__setattr__(look_field, name, val)
         extent, words, looked, lit = flat[n_cf:n_cf + 4]
         look_state = flat[n_cf + 4] if meta['has_look_state'] else None
-        return (look_field, extent, words, looked, lit,
-                meta['perceived'], meta['inventory_rows'], look_state)
+        perceived, inventory = meta['perceived'], meta['inventory_rows']
+        # Checkpoint replay closes over _run. Do not keep the first pass's
+        # output tensors in that closure for the lifetime of the tape.
+        meta = None
+        return look_field, extent, words, looked, lit, perceived, inventory, look_state
 
     def _ascend(self, state, request, own, concepts, unread, current, previous,
                 own_rows, intension, projected, sent_idx, focus):
@@ -3478,6 +3508,9 @@ class Attends:
             concepts_arg = concepts.gather(1, w_idx).masked_fill(~w_valid, -1)
             known_arg = state.known.gather(1, w_idx) & w_valid
             unread_arg = unread.gather(1, w_idx) & w_valid
+            if projected is not None and len(projected) > 2:
+                match = (w_idx == projected[3][:, None]) & w_valid
+                projected = (*projected[:3], torch.where(match.any(1), match.long().argmax(1), -1))
         else:
             bank_arg, own_arg, concepts_arg, known_arg, unread_arg = (
                 bank, own, concepts, state.known, unread)
@@ -3515,7 +3548,7 @@ class Attends:
             perceived = _dc_replace(perceived, keys=bank.row_keys)
         return look_field, extent, words, looked, lit, perceived, inventory_rows, look_state
 
-    def _pump_up(self, state, rounds, inputs, carry, live, sent_idx, active):
+    def _pump_up(self, state, rounds, inputs, carry, live, sent_idx, active, attachment=()):
         """Sensory and proprioceptive ascent precedes the current decision."""
         s = self._walk_state
         seats = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
@@ -3525,7 +3558,7 @@ class Attends:
                               live & ~state.accepted & active[:, None],
                               inputs.current.transpose(0, 1).unsqueeze(2),
                               None if inputs.observed is None else inputs.observed.transpose(0, 1),
-                              seats, None, (carry.expected.detach(), modality), sent_idx, modality)
+                              seats, None, (carry.expected.detach(), modality, *attachment), sent_idx, modality)
         fresh = at_rows(ascent[6], ascent[0], s.owner.nVectors, len(active),
                         detach=s.attention_network.viterbi_credit)
         symbols = torch.where(active[:, None, None], fresh, inputs.current)

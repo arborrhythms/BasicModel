@@ -804,6 +804,12 @@ def answer_charge(model, amounts, text, place=0):
     return errors.error('answer', excess, baseline).reshape(1)
 
 
+def _span_max(percepts, positions, bounds):
+    begin, end = bounds.unbind(-1)
+    mask = (positions >= begin[..., None]) & (positions < end[..., None])
+    return torch.where(mask[..., None], percepts[:, None], 0.).amax(2)
+
+
 def _reconstruct_core(recon_percepts, field_where, cost, raw, decoded,
                       word_values, word_valid, prior, bytes_hidden, sid_tensor, depths_width):
     """Compute reconstruction error tensors without mutating Python registries."""
@@ -811,17 +817,21 @@ def _reconstruct_core(recon_percepts, field_where, cost, raw, decoded,
     positions = torch.arange(recon_percepts.shape[1], device=recon_percepts.device)
     where_words = field_where[:, :W]
     if torch.compiler.is_compiling() or recon_percepts.numel() * where_words.shape[1] <= (1 << 22):
-        begin, end = where_words.unbind(-1)
-        mask = (positions >= begin[..., None]) & (positions < end[..., None])
-        ideas = torch.where(mask[..., None], recon_percepts[:, None], 0.).amax(2)
+        ideas = _span_max(recon_percepts, positions, where_words)
     else:
+        # amax saves the entire masked tile for tie gradients. Replay each
+        # tile from its bounds so the tape never holds the full word x
+        # percept x code product across a multi-sentence brick.
+        from torch.utils.checkpoint import checkpoint
+        from HostReads import checkpoint_context
         chunk = max(1, (1 << 22) // max(1, recon_percepts.numel()))
-        chunks = []
-        for bounds in where_words.split(chunk, dim=1):
-            begin, end = bounds.unbind(-1)
-            mask = (positions >= begin[..., None]) & (positions < end[..., None])
-            chunks.append(torch.where(mask[..., None], recon_percepts[:, None], 0.).amax(2))
-        ideas = torch.cat(chunks, 1)
+        def reduce_span(bounds):
+            if torch.is_grad_enabled() and recon_percepts.requires_grad:
+                return checkpoint(_span_max, recon_percepts, positions, bounds,
+                                  use_reentrant=False, preserve_rng_state=False,
+                                  context_fn=checkpoint_context)
+            return _span_max(recon_percepts, positions, bounds)
+        ideas = torch.cat([reduce_span(bounds) for bounds in where_words.split(chunk, dim=1)], 1)
     ideas = F.pad(ideas, (0, D - ideas.shape[-1])) if ideas.shape[-1] < D else ideas[..., :D]
     length = min(raw.shape[-1], decoded.shape[-1])
     dec_pos = torch.arange(length, device=raw.device)

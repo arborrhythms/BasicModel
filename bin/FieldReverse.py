@@ -475,7 +475,22 @@ def where_match(wires, grid, axes, sharpness):
     """Each leaf's match ``[..., addresses]`` of its ``.where`` wires against
     the grid's rows, axis by axis (each a slice of the wires), by distance:
     a softmax of the summed distances over the three axes."""
-    distance = sum((wires[..., None, lo:hi] - grid[:, lo:hi]).norm(dim=-1) for lo, hi in axes)
+    def distances(rows, points):
+        return sum((rows[..., None, lo:hi] - points[:, lo:hi]).norm(dim=-1) for lo, hi in axes)
+
+    if (not torch.compiler.is_compiling() and torch.is_grad_enabled()
+            and (wires.requires_grad or grid.requires_grad)
+            and wires.numel() * len(grid) > 1 << 24):
+        # Only the distances are needed by softmax. Recompute a bounded
+        # part of the wire x grid difference when its adjoint is needed.
+        from torch.utils.checkpoint import checkpoint
+        from HostReads import checkpoint_context
+        tile = max(1, (1 << 23) // wires.numel())
+        distance = torch.cat([checkpoint(distances, wires, points, use_reentrant=False,
+                                         preserve_rng_state=False, context_fn=checkpoint_context)
+                              for points in grid.split(tile)], -1)
+    else:
+        distance = distances(wires, grid)
     return torch.softmax(-sharpness * distance, -1)
 
 
@@ -647,13 +662,19 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     else:
         if L:
             q_t = q.transpose(-2, -1)
-            pasted_all = torch.matmul(q_t[:, None], offsets.permute(0, 2, 1, 3))
-            paste_idx = (position[:, None] + torch.arange(A, device=value.device)[None, :]).reshape(-1)
-            amounts = amounts.index_add(1, paste_idx, pasted_all.reshape(B, L * A, 256).to(amounts.dtype))
+            paste_idx = position[:, None] + torch.arange(A, device=value.device)[None, :]
+            # Bound both the shifted byte products and their gathered
+            # adjoints. A full B=16 address grid otherwise needs 512 MiB.
+            tile = L if torch.compiler.is_compiling() else max(1, (1 << 24) // max(1, B * A * 256))
+            for start in range(0, L, tile):
+                rhs = offsets[:, :, start:start + tile].permute(0, 2, 1, 3)
+                pasted = torch.matmul(q_t[:, None], rhs).reshape(B, -1, 256).to(amounts)
+                indices = paste_idx[start:start + tile].reshape(1, -1, 1)
+                amounts = amounts.scatter_add(1, indices.expand_as(pasted), pasted)
             if when is not None:
                 when_rhs = offsets.sum(-1).transpose(1, 2).unsqueeze(-1) * when_code[:, None, :, :]
                 when_all = torch.matmul(q_t[:, None], when_rhs)
-                when = when.index_add(1, paste_idx, when_all.reshape(B, L * A, when.shape[-1]).to(when.dtype))
+                when = when.index_add(1, paste_idx.flatten(), when_all.reshape(B, L * A, when.shape[-1]).to(when.dtype))
     # A percept said with no concept row (a delimiter held between two
     # readings) is pasted whole at its own start: each byte of its spelling.
     said = getattr(field, 'said', None)

@@ -24,10 +24,10 @@ from What import What
 def xor_model(request, tmp_path):
     init_device("cpu")
     cfg = str(_ROOT / "data" / "XOR_grammar.xml")
-    if request.param:
-        variant = tmp_path / 'inverse.xml'
+    if not request.param:
+        variant = tmp_path / 'ordinary.xml'
         variant.write_text(Path(cfg).read_text().replace(
-            '<training>', '<training><inverseSigmaPi>true</inverseSigmaPi>'))
+            '<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>'))
         cfg = str(variant)
     init_config(path=cfg, defaults_path=str(_ROOT / "data" / "model.xml"))
     data = Data()

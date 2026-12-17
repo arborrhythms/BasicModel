@@ -24,6 +24,8 @@
     <expectationBeta>0.1</expectationBeta>
     <pipelinedRounds>false</pipelinedRounds>
     <laggedRounds>false</laggedRounds>
+    <viterbiCredit>true</viterbiCredit>
+    <sigmaPiPredictors>true</sigmaPiPredictors>
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>
     <!-- Keep proprioception's record of the last round for Attention to
@@ -498,8 +500,11 @@
       <!-- Per-neuron certainty tracking in ergodic layers. -->
       <certainty>false</certainty>
 
+      <!-- Local Sigma/Pi updates stop upstream credit at each stack input.
+           Throughput measured, effect on learning quality still unmeasured. -->
+      <inverseSigmaPi>true</inverseSigmaPi>
+      <localBoundaryCut>true</localBoundaryCut>
       <!-- One shared native activation predictor, with local detached E. -->
-      <inverseSigmaPi>false</inverseSigmaPi>
       <sentenceExpectation>true</sentenceExpectation>
       <perceptExpectationGain>0</perceptExpectationGain>
       <symbolExpectationGain>0</symbolExpectationGain>

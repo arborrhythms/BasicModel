@@ -1,4 +1,4 @@
-"""Tests for scalar Bellman/Viterbi credit backup and opt-in SigmaPi predictors."""
+"""Tests for scalar Bellman/Viterbi credit backup and SigmaPi predictors."""
 from pathlib import Path
 from typing import NamedTuple
 import xml.etree.ElementTree as ET
@@ -126,6 +126,9 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
     cfg_path = tmp_path / 'mm_viterbi_sigmapi.xml'
     cfg_path.write_text(
         base_xml
+        # Here the critic is deliberately optimizer-owned. Inverse
+        # ownership and parameter updates are checked separately below.
+        .replace('<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>')
         .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
         .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>8</attentionBudget>')
         .replace(
@@ -156,8 +159,8 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
         assert all(torch.isfinite(p).all() for p in vh_params)
     finally:
         from util import TheXMLConfig
-        TheXMLConfig.set('architecture.viterbiCredit', False)
-        TheXMLConfig.set('architecture.sigmaPiPredictors', False)
+        TheXMLConfig.set('architecture.viterbiCredit', True)
+        TheXMLConfig.set('architecture.sigmaPiPredictors', True)
         model.End()
 
 
@@ -253,10 +256,11 @@ def test_occurrence_credit_local_mode_cuts_graph_and_preserves_look_gradients(tm
         finally:
             OccurrenceCredit.forecast = orig_forecast
         forecast_census.assert_boundary()
-        assert torch.isfinite(model.attention_network.value_head.weight).all()
+        head = tuple(model.attention_network.value_head.parameters())
+        assert head and all(torch.isfinite(p).all() for p in head)
     finally:
         from util import TheXMLConfig
-        TheXMLConfig.set('architecture.viterbiCredit', False)
+        TheXMLConfig.set('architecture.viterbiCredit', True)
         model.End()
 
 
@@ -407,9 +411,9 @@ def test_local_bridge_cached_y_and_inverse_session_with_sigmapi_predictors(tmp_p
                 assert all(torch.isfinite(p).all() for p in layer_m.parameters())
     finally:
         from util import TheXMLConfig
-        TheXMLConfig.set('architecture.viterbiCredit', False)
-        TheXMLConfig.set('architecture.sigmaPiPredictors', False)
-        TheXMLConfig.set('architecture.training.inverseSigmaPi', False)
+        TheXMLConfig.set('architecture.viterbiCredit', True)
+        TheXMLConfig.set('architecture.sigmaPiPredictors', True)
+        TheXMLConfig.set('architecture.training.inverseSigmaPi', True)
         model.End()
 
 
@@ -512,3 +516,31 @@ def test_viterbi_staged_motor_credit_routes_answer_and_stage_failures(monkeypatc
     # Stage 2 (motor) receives ans_delta (-7.0, +0.5, 0.0) plus only stage-2 failure penalty (+1.5 at round 2).
     torch.testing.assert_close(reshaped[0, :, 2], torch.tensor([-7.0, 0.5, 1.5]))
 
+
+
+def test_batched_backup_with_gaps_repeated_segments_and_discount():
+    costs = torch.rand(3, 17)
+    terminal = torch.rand_like(costs)
+    values = torch.rand_like(costs, requires_grad=True)
+    taken = torch.rand_like(costs) > .3
+    taken[0] = False
+    taken[1, ::2] = True
+    taken[1, 1::2] = False
+    segments = (torch.arange(17)[None].expand_as(taken) // 4) % 2
+    for gamma, lam in ((1., 1.), (.9, .45)):
+        expected = torch.zeros_like(costs)
+        for b, row in enumerate(taken):
+            following = None
+            for t in reversed(row.nonzero().flatten().tolist()):
+                future = terminal[b, t]
+                if following is not None and segments[b, t] == segments[b, following]:
+                    future = (1-lam)*values.detach()[b, following] + lam*expected[b, following]
+                expected[b, t] = costs[b, t] + gamma*future
+                following = t
+        with accelerator_rules(), HostReads() as census:
+            _, actual, loss = bellman_trace_backup(costs, terminal, taken, gamma=gamma,
+                values=values, td_lambda=lam, segment_ids=segments)
+        census.assert_boundary()
+        torch.testing.assert_close(actual, expected)
+        loss.sum().backward()
+        assert not values.grad[~taken].any()

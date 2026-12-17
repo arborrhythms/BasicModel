@@ -297,51 +297,6 @@ def test_set_operations_use_resident_stm_operand_without_another_walk(monkeypatc
         assert torch.equal(result[:, 0], torch.tensor(expected))
 
 
-def test_branch_on_choice_matches_dense_single_pump_and_skips_idle_work(tmp_path, monkeypatch):
-    from Assessment import begin_echo_lesson
-    import SentenceAttends
-    from test_item18_expect import lesson
-    from test_item17_places import nominate
-
-    rules_calls = []
-    orig_step = SentenceAttends.Attends._step_round
-    step_calls = []
-
-    def spy_step(self, *args, **kwargs):
-        step_calls.append(len(step_calls))
-        return orig_step(self, *args, **kwargs)
-
-    monkeypatch.setattr(SentenceAttends.Attends, '_step_round', spy_step)
-    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done',
-                   dict(singlePump=True, branchOnChoice=True))
-    try:
-        assert model.branch_on_choice is True
-        begin_echo_lesson(model, include_act=True)
-        model.eval()
-        nominate(model, ('alpha',))
-        # Capture baseline output with branch_on_choice=False under accelerator_rules
-        model.branch_on_choice = False
-        with accelerator_rules():
-            with torch.no_grad():
-                dense_out = model.understand(model.inputSpace.prepInput(['alpha']))
-        dense_steps = len(step_calls)
-        step_calls.clear()
-
-        # Run again with branch_on_choice=True on the same fixed-schedule device rules
-        model.branch_on_choice = True
-        with accelerator_rules():
-            with torch.no_grad():
-                branch_out = model.understand(model.inputSpace.prepInput(['alpha']))
-        branch_steps = len(step_calls)
-        assert branch_steps <= dense_steps
-        for key, a in dense_out.__dict__.items():
-            b = branch_out.__dict__.get(key)
-            if torch.is_tensor(a) and torch.is_tensor(b):
-                torch.testing.assert_close(a, b)
-    finally:
-        model.End()
-
-
 def test_open_pump_requires_command_even_when_idle_scores_win():
     from Attention import stage_choices
 
@@ -495,3 +450,173 @@ def test_direct_read_credit_targets_enqueue_without_request_or_idle():
     assert heads.grad[0, 0, 1, 3] < 0
     assert heads.grad[0, 0, 1, -1] > 0
     assert heads.grad[0, 0, 2, -1] < 0
+
+
+def test_branch_on_choice_matches_dense_single_pump_and_skips_idle_work(tmp_path, monkeypatch):
+    from Assessment import begin_echo_lesson
+    import SentenceAttends
+    from test_item18_expect import lesson
+    from test_item17_places import nominate
+
+    rules_calls = []
+    orig_step = SentenceAttends.Attends._step_round
+    step_calls = []
+
+    def spy_step(self, *args, **kwargs):
+        step_calls.append(len(step_calls))
+        return orig_step(self, *args, **kwargs)
+
+    monkeypatch.setattr(SentenceAttends.Attends, '_step_round', spy_step)
+    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done',
+                   dict(singlePump=True, branchOnChoice=True))
+    try:
+        assert model.branch_on_choice is True
+        begin_echo_lesson(model, include_act=True)
+        model.eval()
+        nominate(model, ('alpha',))
+        # Capture baseline output with branch_on_choice=False under accelerator_rules
+        model.branch_on_choice = False
+        with accelerator_rules():
+            with torch.no_grad():
+                dense_out = model.understand(model.inputSpace.prepInput(['alpha']))
+        dense_steps = len(step_calls)
+        step_calls.clear()
+
+        # Run again with branch_on_choice=True on the same fixed-schedule device rules
+        model.branch_on_choice = True
+        with accelerator_rules():
+            with torch.no_grad():
+                branch_out = model.understand(model.inputSpace.prepInput(['alpha']))
+        branch_steps = len(step_calls)
+        assert branch_steps <= dense_steps
+        for key, a in dense_out.__dict__.items():
+            b = branch_out.__dict__.get(key)
+            if torch.is_tensor(a) and torch.is_tensor(b):
+                torch.testing.assert_close(a, b)
+    finally:
+        model.End()
+
+
+def test_tree_ascent_seats_both_operands_and_operator_only_at_accepted_place():
+    from GraphTree import highlight, inject
+    from Memory import STMChunks as C
+
+    tree = list(C.empty(2, 3, 4))
+    tree[C.ROWS][:, :3] = torch.tensor([2, 4, 1])
+    tree[C.CHILDREN][:, 2] = torch.tensor([0, 1])
+    tree[C.TRUTH][:, :2] = torch.tensor([[.5, .25], [.25, .75]])
+    current = torch.zeros(2, 6, 2)
+    current[:, 5] = .5
+    changed, seed = highlight(None, current, tree, torch.tensor([2, -1]))
+    assert torch.equal(changed[1], current[1])
+    assert torch.equal(changed[:, 5], current[:, 5])
+    assert torch.equal(changed[0, [2, 4]], tree[C.TRUTH][0, :2])
+    assert changed[0, 1].tolist() == [1., 0.]
+    inventory = torch.tensor([[4, 2], [2, 4], [-1, 1], [1, 5], [5, -1]])
+    field = inject(torch.zeros(5, 2, 3, 2), inventory, seed, torch.tensor([1, -1]))
+    assert torch.equal(field[:2, 0, 1], tree[C.TRUTH][0, [1, 0]])
+    assert not field[:, 1].any() and not field[:, :, [0, 2]].any()
+    assert not field[2].any() and not field[4].any()
+
+
+def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, monkeypatch):
+    import Attention
+    import GraphTree
+    from Memory import STMChunks as C
+    from test_item18_expect import lesson
+    from test_item17_places import nominate
+    from Assessment import begin_echo_lesson
+
+    model = lesson(tmp_path, monkeypatch, 'look enqueue sign act done',
+                   dict(singlePump=True, branchOnChoice=True))
+    try:
+        begin_echo_lesson(model)
+        model.eval()
+        nominate(model, ('alpha',))
+        language = model.languageSpace
+        rule = len(language._compose_binary_rules) + next(
+            i for i, op in enumerate(language._compose_unary_rules) if op.method_name == 'sign')
+        choose = Attention.stage_choices
+        events = []
+
+        def forced(scores, legal, idle, pending, available, opened, push_open,
+                   looks, pushes, trees, reverses, act, temperature, *options):
+            action = (pushes, looks + rule, 1)[events.count('choose')]
+            events.append('choose')
+            forced_scores = torch.full_like(scores, -8.)
+            forced_scores[:, action] = 8.
+            return choose(forced_scores, legal, torch.zeros_like(idle), pending, available, opened,
+                          push_open, looks, pushes, trees, reverses, act, 0., *options)
+
+        def forbidden(*args, **kw):
+            raise AssertionError('legacy compose ran in a graph pump')
+
+        attach, finish = GraphTree.attach, GraphTree.finish
+
+        def installed(*args):
+            grammar, inputs, node, seed, missed = result = attach(*args)
+            assert not missed.any() and (node >= 0).all()
+            tree = grammar[2][0]
+            assert C.gather(tree[C.CHILDREN], node)[0, 0] >= 0
+            assert seed.any()
+            events.append('attach')
+            return result
+
+        def evaluated(model, grammar, node, place, ascent, seed):
+            result = finish(model, grammar, node, place, ascent, seed)
+            tree = result[2][0]
+            assert C.gather(tree[C.ACTIVATIONS], node).gt(0).all()
+            assert torch.equal(tree[C.CHILDREN], grammar[2][0][C.CHILDREN])
+            events.append('evaluate')
+            return result
+
+        monkeypatch.setattr(Attention, 'stage_choices', forced)
+        monkeypatch.setattr(language, 'choose_operation', forbidden)
+        monkeypatch.setattr(GraphTree, 'attach', installed)
+        monkeypatch.setattr(GraphTree, 'finish', evaluated)
+        with torch.no_grad(), accelerator_rules():
+            model.understand(model.inputSpace.prepInput(['alpha']))
+        assert events == ['choose', 'choose', 'attach', 'evaluate', 'choose']
+    finally:
+        model.End()
+
+
+def test_attached_operator_cannot_outvote_its_own_graph_response():
+    from types import SimpleNamespace
+    from GraphTree import result_peak
+
+    seed = torch.zeros(3, 7, 2)
+    seed[:, 2, 0] = 1.
+    evidence = torch.zeros(3, 3, 2, 2)
+    evidence[0, :, :, 0] = 1.
+    evidence[1, 0, 1] = torch.tensor([.1, .2])
+    evidence[2, 0, 0] = 1.
+    field = SimpleNamespace(evidence=evidence.requires_grad_(), concept_ids=torch.tensor([20, 40, 50]))
+    with accelerator_rules(), HostReads() as census:
+        result = result_peak(field, torch.tensor([2, 4, 5]), seed, torch.tensor([1, 0, -1]))
+    census.assert_boundary()
+    assert result.identity.tolist() == [40, 20, -1]
+    result.evidence.sum().backward()
+    assert torch.equal(evidence.grad[1, 0, 1], torch.ones(2))
+    assert not evidence.grad[:, 2].any()
+
+
+def test_large_scoped_max_preserves_zero_ties_and_gradients():
+    from BasicPercepts import scoped_max
+    # Cross the eager tile threshold with a partial tile and tied maxima.
+    values = torch.randint(0, 3, (257, 2, 128, 2)).float().requires_grad_()
+    scope = torch.rand(2, 63, 128) > .5
+    scope[:, 0] = False
+    scope[:, 1, :] = True
+    with torch.no_grad():
+        values[0].zero_()
+    actual = scoped_max(values, scope)
+    padded = torch.nn.functional.pad(values, (0, 0, 0, 1))
+    mask = torch.nn.functional.pad(scope, (0, 1), value=True)
+    expected = padded[:, :, None].masked_fill(~mask[None, ..., None], -torch.inf).amax(3)
+    assert torch.equal(actual, expected)
+    for output in (actual, expected):
+        assert torch.isfinite(output).all()
+    grad, = torch.autograd.grad(actual.sum(), values)
+    ref, = torch.autograd.grad(expected.sum(), values)
+    torch.testing.assert_close(grad, ref)

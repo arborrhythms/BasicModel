@@ -26,8 +26,8 @@ def measure(invoke, *, synchronize=None, single_pump=False):
         import GraphPump
         # Keep the old aggregate for other schedules. These stages are
         # exclusive, so Action time is removed from Descent.
-        rule = next(c for c in body.co_consts
-                    if isinstance(c, CodeType) and c.co_name == 'apply_rule')
+        import GraphTree
+        rule = GraphTree.attach.__code__
         stages.update({Attends._pump_up.__code__: "Ascent",
                        GraphPump.descend.__code__: "Descent",
                        GraphPump.enqueue.__code__: "Enqueue",

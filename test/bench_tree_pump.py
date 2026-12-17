@@ -1,0 +1,138 @@
+"""Standalone space-cut training benchmark for single-pump graph execution."""
+from collections import Counter
+from pathlib import Path
+import argparse
+import json
+import sys
+import tempfile
+import time
+
+import pytest
+import torch
+
+from bench_sentence_speed import _build_model_and_data, _memory_snapshot, _sync
+from HostReads import accelerator_rules
+from Models import BasicModel
+from SentenceAttends import Attends
+from test_item10_sentence_bricks import _install_space_cut
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--batch-size', type=int, required=True)
+    parser.add_argument('--sentences-per-brick', type=int, default=1)
+    parser.add_argument('--seed', type=int, required=True)
+    parser.add_argument('--profile', action='store_true')
+    parser.add_argument('--viterbi', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--inverse', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
+    args = parser.parse_args()
+    base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
+    config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>'
+                                     '<branchOnChoice>true</branchOnChoice>')
+    if not args.viterbi:
+        config = config.replace('<architecture>', '<architecture><viterbiCredit>false</viterbiCredit>')
+    if not args.predictors:
+        config = config.replace('<architecture>', '<architecture><sigmaPiPredictors>false</sigmaPiPredictors>')
+    if not args.inverse:
+        config = config.replace('<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>')
+    if not args.local:
+        config = config.replace('<training>', '<training><localBoundaryCut>false</localBoundaryCut>')
+    with tempfile.TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch:
+        xml = Path(folder) / 'bench.xml'
+        xml.write_text(config)
+        model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
+        try:
+            assert model.single_pump and model.branch_on_choice
+            assert model.inverse_sigma_pi == args.inverse
+            assert model.local_boundary_cut == args.local
+            from AttentionNetwork import AttentionNetwork
+            attention = next(m for m in model.modules() if isinstance(m, AttentionNetwork))
+            assert attention.viterbi_credit == args.viterbi
+            assert attention.use_sigma_pi == args.predictors
+            print('CONFIG', type(attention.encoder if args.predictors else attention.first).__name__,
+                  'viterbi', attention.viterbi_credit, 'inverse', model.inverse_sigma_pi, 'cut', model.local_boundary_cut, flush=True)
+            if args.batch_size > model._concept_owner().nStreams:
+                model.resize_streams(args.batch_size)
+            model._batch_size_calibrated = True
+            _install_space_cut(patch, model)
+            model.sentences_per_brick = args.sentences_per_brick
+            counters = Counter()
+            stack = []
+            def timed(fn):
+                def measure(*a, **kw):
+                    _sync(device)
+                    if device.type == 'mps' and fn.__name__ in ('run', '_gradients', '_sentence_path_cost'):
+                        print('PHASE', fn.__name__, torch.mps.current_allocated_memory() // 2**20,
+                              torch.mps.driver_allocated_memory() // 2**20, flush=True)
+                    start = time.perf_counter()
+                    stack.append(0.)
+                    try:
+                        return fn(*a, **kw)
+                    finally:
+                        _sync(device)
+                        duration = time.perf_counter() - start
+                        counters[fn.__name__] += duration - stack.pop()
+                        if stack:
+                            stack[-1] += duration
+                return measure
+            if args.profile:
+                import GradientProjection
+                import SentenceTraining
+                for cls, names in [(GradientProjection, ('_gradients', '_disjoint_writers', 'backward')),
+                    (SentenceTraining, ('measure',)), (BasicModel, ('_run_sentence_word_bricks', '_sentence_path_cost',
+                    '_commit_sentence', '_sentence_observation', '_sentence_reference_bank',
+                    '_run_tensor_peer_word_pipeline', '_forward_per_stage', '_sentence_train_step', '_backward_training_loss', '_stage_host_surface', '_prime_sentence_symbols')),
+                    (Attends, ('run',))]:
+                    for name in names:
+                        patch.setattr(cls, name, timed(getattr(cls, name)))
+            orig = BasicModel.runBatch
+            results = []
+            if args.profile:
+                import SentenceAttends
+                import Salience
+                # Replay is included in autograd time. Count it separately.
+                for module, name in ((SentenceAttends, 'narrow'), (Salience, 'above')):
+                    def count(fn):
+                        def counted(*a, **kw):
+                            calls[fn.__name__ + ('_replay' if getattr(model, '_sentence_backward', False) else '_forward')] += 1
+                            return fn(*a, **kw)
+                        return counted
+                    patch.setattr(module, name, count(getattr(module, name)))
+            calls = Counter()
+            def batch(owner, *a, **kw):
+                context = sys._getframe(1).f_locals
+                stream = getattr(owner, '_active_stream_plan', None) is not None
+                texts = context['brick'].lane_texts if stream else [[t] for t in context['inp_items']]
+                assert len(texts) == args.batch_size, (len(texts), args.batch_size)
+                counters.clear()
+                calls.clear()
+                _sync(device)
+                start = time.perf_counter()
+                result = orig(owner, *a, **kw)
+                _sync(device)
+                wall = time.perf_counter() - start
+                counts = owner._last_stream_completed if stream else [int(bool(t[0])) for t in texts]
+                words = sum(len(text.split()) for lane, n in zip(texts, counts, strict=True) for text in lane[:n])
+                mem = _memory_snapshot(device)
+                if args.profile:
+                    counters['runBatch'] = wall - sum(counters.values())
+                report = dict(brick=len(results), device=str(device), B=args.batch_size, S=args.sentences_per_brick,
+                    seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
+                    alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
+                    calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
+                results.append(report)
+                print("TREE", json.dumps(report), flush=True)
+                return result
+            patch.setattr(BasicModel, 'runBatch', batch)
+            model.train()
+            with accelerator_rules():
+                model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=2)
+            assert len(results) == 2
+        finally:
+            model.End()
+
+
+if __name__ == '__main__':
+    main()

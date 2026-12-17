@@ -49,12 +49,13 @@ def _networks():
     """The three networks over one shared encoding, each off its silent
     start, with a menu of ``MENU`` operators and no grammar."""
     book = _Held(W=torch.randn(V, D))
-    shape = dict(stack=(CAPACITY, D), concept_dim=D, codebook=book)
+    # These probes perturb individual dense heads and load their legacy keys.
+    shape = dict(stack=(CAPACITY, D), concept_dim=D, codebook=book, sigma_pi=False)
     shared = SharedEncoding(V, **shape)
     menu = _Held(_menu_rows=torch.arange(MENU), chooser=None, _rule_owner=None)
-    attention = AttentionNetwork(shared, menu, width=8)
+    attention = AttentionNetwork(shared, menu, width=8, sigma_pi=False)
     look = LookNetwork(V, 8, encoding=shared, **shape)
-    act = MotorNetwork(V, 8, encoding=shared, concept_dim=D, codebook=book)
+    act = MotorNetwork(V, 8, encoding=shared, concept_dim=D, codebook=book, sigma_pi=False)
     with torch.no_grad():
         for weight in (attention.op_head, attention.op_bias, attention.stm_proj.weight, attention.proprio_proj.weight,
                        attention.write.weight, look.stm_proj.weight, look.proprio_proj.weight, look.ask_against.weight,
@@ -191,7 +192,8 @@ def test_6_attentions_percepts_are_read_the_next_round_and_by_look_and_act_in_th
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32)
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
+                                  training_overrides={'inverseSigmaPi': False})
     try:
         attention, reader = model.attention_network, model.inputSpace.look_network
         with torch.no_grad():
@@ -509,7 +511,7 @@ def test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them(tmp_path,
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'attentionPercepts': 8})
+                                  ltm_capacity=32, architecture_overrides={'attentionPercepts': 8, 'sigmaPiPredictors': False})
     try:
         attention = model.attention_network
         assert attention.own == 8 and attention.write.weight.shape[0] == 8
@@ -626,7 +628,8 @@ def test_one_optimizer_group_steps_the_shared_encoding_and_every_loss_moves_it(t
     that one optimizer steps."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32)
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
+                                  training_overrides={'inverseSigmaPi': False})
     try:
         optimizer = model.getOptimizer()
         groups = model.objective_parameter_groups(optimizer)
@@ -799,7 +802,8 @@ def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_net
     # The tiny model is built with the loader stubbed, so that it starts fresh.
     load_weights = Models.BaseModel.load_weights
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32)
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
+                                  training_overrides={'inverseSigmaPi': False})
     try:
         reader = model.inputSpace.look_network
         assert isinstance(reader, LookNetwork) and not hasattr(model, 'request_read')

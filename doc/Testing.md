@@ -6636,3 +6636,119 @@ All six `test_sentence_fullgraph_regions.py` cases passed with
 and inverse checks. Before the import fix the parent revision also
 failed the ordinary whole-forward case with an uninitialized closure
 cell. The documentation link check passed 131 cases.
+
+## Single-pump graph tree execution
+
+2026-12-17, `codex/single-pump-graph-tree-exec`. The comparison starts
+at merge `deab7240d` of `45ba7fd9b8` and `11fda002c4`.
+
+**The effect on learning quality has not been measured.** The new
+defaults are `sigmaPiPredictors=true`, `viterbiCredit=true`,
+`training.inverseSigmaPi=true` and `training.localBoundaryCut=true`.
+The local cut drops upstream gradient paths at stack entry. The Bellman
+return still spans the selected trace within a sentence. This gives no
+guarantee of an optimal parse or of curriculum convergence. Old dense
+predictors and ordinary optimizer ownership can be selected explicitly
+by setting these flags to false. Check the architecture and optimizer
+when resuming an older checkpoint. The XML still leaves `singlePump`
+and `branchOnChoice` off.
+
+With the pump enabled, [GraphTree](../bin/GraphTree.py) attaches a
+selected operator to its STM children and records the parse. Their
+activations participate in the next ascent at a consumed position.
+A new response takes precedence over a lit input. If no new seat
+responds, the strongest witness remains. A cutoff can leave a final
+attachment with its grammatical head as the provisional value.
+Neither a dummy closing word nor automatic tree replay is needed.
+The ordinary compose path remains available with the pump disabled.
+The forced-rule test exercises attachment and the following ascent.
+It does not establish equivalence with the old reference or case logic.
+
+### ArborStudio training
+
+[bench_tree_pump.py](../test/bench_tree_pump.py) uses a temporary
+BasicModel_dev4096 configuration with both pump and branch enabled,
+math_chain, space_cut, accelerator rules, one warmup brick and one
+measured brick. The test seed applies only to this standalone probe.
+Run from BasicModel on ArborStudio.local with the allocator limits used
+on that host (9.83 GiB high watermark, below the 10.66 GiB ceiling).
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0
+export PYTORCH_ENABLE_MPS_FALLBACK=1 PYTHONPATH=bin OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+.venv/bin/python test/bench_tree_pump.py --seed 1 --profile --batch-size 4
+.venv/bin/python test/bench_tree_pump.py --seed 1 --profile --batch-size 8
+.venv/bin/python test/bench_tree_pump.py --seed 1 --profile --batch-size 16 --sentences-per-brick 4
+```
+
+These are single eager observations with synchronized phase timers
+around training, including backward and the update. Memory is a
+post-brick sample. Words count non-whitespace spans in completed source
+sentences. S=1 uses the epoch's nonempty input rows. S=4 uses the actual
+per-lane completion counts, which include budget cutoffs. The first
+finishing lane can stop the brick. The branch switch makes explicit
+host scheduling decisions under accelerator rules.
+
+| S | B | Wall s | Complete | Words | Sent/s | Words/s | Alloc / driver MiB | Attention s | Gradient computation s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 4 | 4.107 | 4 | 16 | 0.974 | 3.895 | 814 / 2528 | 2.995 | 0.224 |
+| 1 | 8 | 5.369 | 8 | 39 | 1.490 | 7.263 | 918 / 3660 | 3.928 | 0.392 |
+| 4 | 16 | 22.001 | 38 | 192 | 1.727 | 8.727 | 1440 / 9494 | 15.415 | 3.220 |
+
+At S=4 the warmup also finished 38 sentences. The initial implementation
+exceeded the allocator guard on the second brick. The passing revision
+shares the delay portion of each descent's learning inputs across orders,
+bounds the shifted byte products and replays large position and aperture
+reductions in tiles. At S=1 B=8 a separate silent-motor experiment took
+6.286 s with identical allocated memory before backward. It was left out.
+
+### Fixed costs and credit
+
+Exclusive milliseconds outside named children follow. The two residuals
+include host staging and symbol priming respectively on both sides of the
+comparison. They exclude Attention, path scoring, reference-bank creation,
+commit and the training step. CPU was fp32 with one OMP/MKL worker per
+process. Concurrent CPU tests and variable brick contents make these
+timings directional. The new defaults also move local updates into the
+outer batch time, so this comparison includes a change in work.
+
+| S=1 | B | runBatch other, before → after | sentence word bricks other, before → after | Attention, before → after |
+|---|---:|---:|---:|---:|
+| CPU | 4 | 412 → 628 | 932 → 1271 | 15931 → 15697 |
+| CPU | 8 | 521 → 728 | 1467 → 2222 | 27552 → 27172 |
+| MPS | 4 | 229 → 655 | 271 → 196 | 7561 → 2995 |
+| MPS | 8 | 240 → 738 | 322 → 274 | 8156 → 3928 |
+
+The earlier graph-only B=8 comparison with the previous learning defaults
+took 20.13 s versus 24.97 s on the merge. Attention fell to 4.15 s and
+gradient computation still took 15.47 s. In subsequent B=8 ablations
+with both predictors and Viterbi enabled, ordinary training took 18.32 s,
+inverse learning with upstream credit took 22.44 s, and inverse learning
+with the stack entry cut took 6.29 s. These measurements preceded the
+last memory changes. The first two replayed 88 ascents during backward.
+Detaching the cut input before constructing the autograd edge reduced
+that to zero. The local updates still receive error signals.
+
+An instrumented B=8 run found 22 reachable autograd nodes per chooser
+decision across all 52 pumps and 2,610 for the combined chooser objective.
+The operator and value heads changed in both bricks, the encoder in the
+second, and the write head in neither. The ordinary optimizer saw gradients
+on the perceptual basis, where and when entries, and the idle head and bias.
+All 52 rounds had zero motor drive in this sample. The pressure derivative
+at silence is intentional. These observations describe a hybrid learner.
+
+**Open work.** B=8 remains below 10 sentences/s. Attention evaluates dense
+Sigma/Pi stacks over padded inputs. Measure the occupancy of the STM
+embedding and legal menu before choosing a sparse implementation.
+Compare held-out learning and retention with the cut on and off before
+drawing conclusions from speed. The outer batch residual also increased.
+
+CPU verification passed 112 tests across single pump, brick host boundary,
+Viterbi and Sigma/Pi, sparse brick, root execution, local boundary cut,
+inverse training and understanding reconstruction. The legacy Attention
+suite passed 20 tests with explicit dense fixtures where individual dense
+weights are inspected. The six sentence fullgraph tests passed during
+development before the final eager memory changes. Slow coverage used
+`RUN_SLOW=1 RUN_SLOW_FRACTION=1`. All 131 documentation link tests passed
+in a temporary checkout layout with the parent WikiOracle docs present.

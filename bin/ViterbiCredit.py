@@ -94,43 +94,33 @@ def bellman_trace_backup(
     else:
         seg = segment_ids.to(device=device, dtype=torch.long).clamp_min(0)
 
-    val_det = None if values is None else values.detach().to(device=device, dtype=dtype)
-    cols = []
-    # For each stream, track the segment id and return of the next active round to the right.
-    next_g = torch.zeros((B,), device=device, dtype=dtype)
-    next_v = torch.zeros((B,), device=device, dtype=dtype)
-    has_future = torch.zeros((B,), device=device, dtype=torch.bool)
-    future_seg = torch.zeros((B,), device=device, dtype=torch.long)
-
-    lam = float(td_lambda)
-    g_scale = float(gamma)
-
-    for t in range(R - 1, -1, -1):
-        t_taken = taken[:, t]
-        t_seg = seg[:, t]
-        same_seg = has_future & (t_seg == future_seg)
-        if use_direct_terminal:
-            t_term = term_per_round[:, t]
-        else:
-            s_idx = t_seg.clamp(0, term_seg.shape[1] - 1)
-            t_term = term_seg.gather(1, s_idx[:, None])[:, 0]
-
-        if val_det is not None and lam < 1.0:
-            cont = (1.0 - lam) * next_v + lam * next_g
-        else:
-            cont = next_g
-
-        future = torch.where(same_seg, cont, t_term)
-        g_t = torch.where(t_taken, costs[:, t] + g_scale * future, 0.0)
-        cols.append(g_t)
-
-        next_g = torch.where(t_taken, g_t, next_g)
-        if val_det is not None:
-            next_v = torch.where(t_taken, val_det[:, t], next_v)
-        future_seg = torch.where(t_taken, t_seg, future_seg)
-        has_future = has_future | t_taken
-
-    targets = torch.stack(cols[::-1], dim=1).detach()
+    # Map each turn to the next taken turn, skipping holes. A segment
+    # change terminates the edge even if the same id reappears later.
+    terminal = term_per_round if use_direct_terminal else term_seg.gather(
+        1, seg.clamp_max(term_seg.size(1) - 1))
+    turn = torch.arange(R, device=device).expand(B, R)
+    ordered = torch.where(taken, turn, R).sort(1).values
+    rank = taken.long().cumsum(1)
+    following = torch.nn.functional.pad(ordered, (0, 1), value=R).gather(1, rank)
+    index = following.clamp_max(max(R - 1, 0))
+    linked = taken & (following < R) & (seg == seg.gather(1, index))
+    # Compose affine Bellman updates in parallel. Each pass doubles the
+    # distance represented by a column. A terminal column has slope zero.
+    lam = float(td_lambda) if values is not None and td_lambda < 1. else 1.
+    base = torch.where(linked, 0., terminal)
+    if lam != 1.:
+        critic = values.detach().to(device=device, dtype=dtype)
+        base = torch.where(linked, (1. - lam) * critic.gather(1, index), base)
+    targets = torch.where(taken, costs + float(gamma) * base, 0.)
+    slope = linked.to(dtype) * (float(gamma) * lam)
+    distance = 1
+    while distance < R:
+        targets = torch.where(linked, targets + slope * targets.gather(1, index), targets)
+        if distance * 2 < R:
+            linked = linked & linked.gather(1, index)
+            slope = slope * slope.gather(1, index)
+            index = index.gather(1, index)
+        distance *= 2
 
     if values is not None:
         val_f = values.to(device=device, dtype=dtype)

@@ -130,6 +130,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     if previous is not None and queries > 1 and previous.shape[1] == B_stream:
         previous = previous.repeat(1, queries, 1)
     delayed_holder = [previous]
+    shared_delay = None
 
     def _get_delayed():
         if delayed_holder[0] is None and has_delayed:
@@ -344,7 +345,11 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 # Preserve the column IDs alongside the compact operands.
                 a, b = source_range
                 receipt_cols = torch.cat((cols[a:b], cols[sigma._bias_column:]))
-                inputs = torch.cat((inputs[a:b], inputs[sigma._bias_column:]))
+                # The delay lanes are the same across all orders and
+                # readings. Save one bias + delay page per descent.
+                if shared_delay is None:
+                    shared_delay = inputs[sigma._bias_column:, :, :1].clone()
+                inputs = (inputs[a:b].clone(), shared_delay)
             learning.append((owner, order, (act_rows, error, receipt_cols, inputs, changed, logs,
                                             values.detach(), fields)))
         values = result[0]
@@ -524,7 +529,8 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only
     if return_delayed:
         concepts, delayed_trace = above(owner, concepts, charted=charted, previous=previous, return_delayed=True)
     else:
-        concepts = above(owner, concepts, charted=charted, previous=previous, learning=learning)
+        concepts = above(owner, concepts, charted=charted, previous=previous, learning=learning,
+                         compact_learning=learning is not None and not torch.compiler.is_compiling())
     known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
     percepts = rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known,
                           checkpointed=checkpointed)

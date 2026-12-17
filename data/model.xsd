@@ -122,8 +122,8 @@
       </xs:element>
       <xs:element name="pipelinedRounds" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="laggedRounds" type="xs:boolean" minOccurs="0" default="false"/>
-      <xs:element name="viterbiCredit" type="xs:boolean" minOccurs="0" default="false"/>
-      <xs:element name="sigmaPiPredictors" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="viterbiCredit" type="xs:boolean" minOccurs="0" default="true"/>
+      <xs:element name="sigmaPiPredictors" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="composeTemperature" minOccurs="0" default="0">
         <xs:simpleType><xs:restriction base="xs:double">
           <xs:minInclusive value="0"/>
@@ -1011,8 +1011,8 @@
       <xs:element name="certainty" type="xs:boolean" minOccurs="0"/>
       <!-- Local activation-prediction objectives at word and sentence boundaries. -->
       <xs:element name="wordExpectation" type="xs:boolean" minOccurs="0"/>
-      <xs:element name="inverseSigmaPi" type="xs:boolean" minOccurs="0" default="false"/>
-      <xs:element name="localBoundaryCut" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="inverseSigmaPi" type="xs:boolean" minOccurs="0" default="true"/>
+      <xs:element name="localBoundaryCut" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="sentenceExpectation" type="xs:boolean" minOccurs="0"/>
       <xs:element name="expectationPrime" type="xs:boolean" minOccurs="0"/>
       <xs:element name="independenceWeight" type="nonNegativeFloat" minOccurs="0"/>
