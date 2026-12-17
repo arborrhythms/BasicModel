@@ -12,8 +12,21 @@ from order_fixtures import order_zero_reads
 from symbol_fixtures import weigh
 
 
+@pytest.mark.usefixtures('reduced_evidence')
 @pytest.mark.parametrize('conceptual_pi', [False, True])
 def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
+    _check_alternatives(reduced=True)
+
+
+def test_order0_alternative_percepts_keep_both_piles(monkeypatch):
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs:
+        'no' if key == 'architecture.collapseEveryOrder' else get(key, *args, **kwargs))
+    _check_alternatives(reduced=False)
+
+
+def _check_alternatives(*, reduced):
     from basic_fixtures import with_own_codes
     from test_cs_sparse_weights import _mint_row
     cs = with_own_codes(_cs(), (65,))
@@ -53,12 +66,16 @@ def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
     sigma = cs.order_zero
     assert sorted(e for e in sigma.entries(concepts[0]) if e[0] in rows) == entries((1, 1, -1, -1))
     assert sorted(e for e in sigma.entries(concepts[1]) if e[0] in rows) == entries((-1, -1, 1, 1))
-    # Each concept, the alternative an ordinary one on the same inventory,
-    # is one number on one lane, held at 0 to 1, read by its own column.
+    # The chart decides whether the two piles cancel before the tanh.
     presence = published_presence(cs)
     seats = cs._field_inventory_rows().tolist()
-    for concept in concepts:
-        _, lanes = order_zero_expected(cs, concept, presence)
+    for i, concept in enumerate(concepts):
+        if reduced:
+            _, lanes = order_zero_expected(cs, concept, presence)
+        else:
+            lanes = members.reshape(2, 2).sum(1).tanh()
+            if i:
+                lanes = lanes.flip(0)
         torch.testing.assert_close(result[seats.index(concept), 0, 0], lanes.to(result), atol=1e-5, rtol=1e-5)
 
 

@@ -258,6 +258,23 @@ class Timeline(NamedTuple):
     events: tuple
 
 
+def typed_transients(entries):
+    """Snapshot scalar grants once for typed parse inspection.
+
+    A training transaction can also serve an interactive or supervised
+    reader. Leave its resident grants untouched until packet publication.
+    """
+    pending = [(key, token.transient) for key, token in entries.items()
+               if torch.is_tensor(token.transient)]
+    if not pending:
+        return entries.items()
+    keys, grants = zip(*pending)
+    values = torch.stack(grants).tolist()
+    ids = dict(zip(keys, values, strict=True))
+    return ((key, replace(token, transient=ids[key]) if key in ids else token)
+            for key, token in entries.items())
+
+
 @dataclass(frozen=True)
 class Token:
     occurrences: tuple
@@ -1151,7 +1168,9 @@ class ReferenceLedger(nn.Module):
             self.transient_used.logical_or_(grant)
             return requested
         if requested is not None:
-            available &= self.transient_ids == int(requested)
+            if torch.is_tensor(requested) and requested.ndim:
+                raise ValueError("a requested transient must be scalar")
+            available &= self.transient_ids == requested
         from BreakPacket import current
         packet = current()
         if packet is not None and getattr(packet, '_training_scope', None) is not None:

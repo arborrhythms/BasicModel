@@ -14428,8 +14428,9 @@ class BasicModel(BaseModel):
         pool = None if concept_owner is None else concept_owner.mtm
         transient_replacements = None
         if pool is not None:
+            from ReferenceLedger import typed_transients
             transient_replacements = {}
-            for key, entry in pool.entries.items():
+            for key, entry in typed_transients(pool.entries):
                 # Binding an occurrence ends pending status, but an
                 # unpromoted token still names its observed concept.
                 if (entry.transient is not None
