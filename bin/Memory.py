@@ -930,8 +930,11 @@ class STMChunks:
     @staticmethod
     def released(state, mask):
         """A parent or another root can still hold any of the selected nodes."""
+        from HostReads import free
         from TemporaryPools import BindSymbolLinks
         starts = STMChunks.root_mask(state) & ~mask
+        if free(mask):
+            return STMChunks.under(state, mask) & ~STMChunks.under(state, starts)
         closure = BindSymbolLinks.closure(state[STMChunks.CHILDREN])
         return BindSymbolLinks.below(closure, mask) & ~BindSymbolLinks.below(closure, starts)
 
@@ -4879,12 +4882,9 @@ class LongTermMemory(Memory, Memory.Ideas):
         self.defer_writes(False)
         try:
             import MemoryActivity
-            last_retained = None
             for rec in records:
                 if rec.target in ('ideas', 'ltm0'):
-                    res = getattr(self, rec.op)(*rec.args, **rec.kwargs)
-                    if rec.op in ('retain_idea_batch', 'retain_ideas') and res is not None:
-                        last_retained = res
+                    getattr(self, rec.op)(*rec.args, **rec.kwargs)
                 elif rec.target in ('relations', 'ltm1'):
                     getattr(self.parts, rec.op)(*rec.args, **rec.kwargs)
                 elif rec.target == 'activity':
@@ -4895,12 +4895,6 @@ class LongTermMemory(Memory, Memory.Ideas):
                         MemoryActivity._apply_store_effects(store, counts)
                     elif rec.op == 'decay':
                         MemoryActivity.decay(store, rec.args[0])
-                    elif rec.op == 'written_complete':
-                        rows_arg = rec.args[0]
-                        if not is_parts and len(rows_arg) == 0 and last_retained is not None:
-                            rows_arg = last_retained
-                            last_retained = None
-                        MemoryActivity.written_complete(store, rows_arg)
                 else:
                     raise ValueError(f'unknown LTM write target {rec.target!r}')
         finally:

@@ -119,12 +119,14 @@ def _build_model(config, *, identified_input, controlled):
         # Provisioning mechanism: independently identified input. This fixture
         # forces reading evidence as well as grammar, never authority.
         from dataclasses import replace
-        original_write = m.symbolSpace.ltm_store.write_clause
-        def identified(clause, **kwargs):
-            kwargs['evidence'] = (.8, 0.)
-            return original_write(replace(clause, evidence=(.8, 0.)), **kwargs)
+        def identify(write, _target):
+            def identified(clause, **kwargs):
+                kwargs['evidence'] = (.8, 0.)
+                return write(replace(clause, evidence=(.8, 0.)), **kwargs)
+            return identified
         if identified_input:
-            m.symbolSpace.ltm_store.write_clause = identified
+            from reading_fixtures import wrap_ltm_method
+            wrap_ltm_method(m.symbolSpace.ltm_store, 'write_clause', identify)
     return m
 
 

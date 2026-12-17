@@ -68,9 +68,13 @@ class IdeaCache:
         self.store, self._stamp = store, None
 
     def _carry(self, source, target):
-        """Give ``target`` what was attached to ``source`` after it was built."""
+        """Give ``target`` what was attached to ``source`` after it was built.
+        A method replaced on one store writes that store: it is refused, so a
+        brick cannot write past its resident rows."""
         for name, value in source.__dict__.items():
             if name not in self._constructed and name not in _DERIVED:
+                if callable(getattr(type(source), name, None)):
+                    raise TypeError(f'{name} is replaced on one store; replace it on its class')
                 target.__dict__[name] = value
         issued = source._names_issued_value()
         target.names_issued.fill_(issued)

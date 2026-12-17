@@ -73,11 +73,13 @@ def test_native_lane_attribution_keeps_extent_identity_and_all_tied_sources():
         [[[0., .8], [0., 0.]]],
         [[[.3, .8], [.9, .6]]],
         [[[1., 1.], [1., 1.]]]])
-    def read(*args):
+    def read(*args, keep=True):
+        assert not keep, 'a look reads without advancing the unit delay'
         calls.append(args)
         return field
-    owner = SimpleNamespace(similarity_codebook=SimpleNamespace(getW=lambda: torch.zeros(1)),
-        cs_read_memberships=read, _cs_field_concept_ids=torch.tensor([101, 103, 102, 999]),
+    owner = SimpleNamespace(similarity_codebook=SimpleNamespace(W=torch.zeros(1)),
+        cs_lookup=lambda percepts, extents: (percepts, extents),
+        cs_read_bank=read, _cs_field_concept_ids=torch.tensor([101, 103, 102, 999]),
         interpret=SimpleNamespace(word_for_form=lambda form: 101),
         definitions=SimpleNamespace(objects=lambda word: (102, 103)),
         _concept_row_of=lambda concept: concept-100)
@@ -93,7 +95,7 @@ def test_native_lane_attribution_keeps_extent_identity_and_all_tied_sources():
         actual = ModelAttention.native_word_poles(model, spans, [['token', 'token']],
             torch.ones(1, 2, dtype=torch.bool))
     assert ModelAttention.native_word_poles is original
-    assert owner.cs_read_memberships is read and len(calls) == 1
+    assert owner.cs_read_bank is read and len(calls) == 1
     torch.testing.assert_close(actual, torch.tensor([[[.7, .8], [.9, .6]]]))
     first, second = observations[-1][0]
     assert first['span'] == [0, 1] and second['span'] == [2, 3]

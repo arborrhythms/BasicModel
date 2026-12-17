@@ -178,7 +178,7 @@ def test_expectation_off_keeps_every_sentence_closing_in_ltm(tmp_path, monkeypat
     def capture(target, clause, **kwargs):
         written_rows = kwargs.setdefault('written_rows', {})
         row = append(target, clause, **kwargs)
-        if target is store:
+        if target is model.symbolSpace.ltm_store:  # the store in use: a brick's resident rows
             written.append(written_rows['root_occurrence'])
             from Occurrence import source_at
             sources.append(source_at(model,kwargs['stream'],0))

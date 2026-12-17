@@ -451,9 +451,9 @@ def _native_word_fields(model):
         if current is not model:
             return original(current, spans, forms, known)
         owner = model._concept_owner()
-        read = owner.cs_read_memberships
-        had_override = 'cs_read_memberships' in vars(owner)
-        override = vars(owner).get('cs_read_memberships')
+        read = owner.cs_read_bank
+        had_override = 'cs_read_bank' in vars(owner)
+        override = vars(owner).get('cs_read_bank')
         captured = []
 
         def field_read(*args, **kwargs):
@@ -462,14 +462,14 @@ def _native_word_fields(model):
                 owner._cs_field_concept_ids[:field.shape[0]].detach().cpu().clone()))
             return field
 
-        owner.cs_read_memberships = field_read
+        owner.cs_read_bank = field_read
         try:
             poles = original(current, spans, forms, known)
         finally:
             if had_override:
-                owner.cs_read_memberships = override
+                owner.cs_read_bank = override
             else:
-                del owner.cs_read_memberships
+                del owner.cs_read_bank
         readings = [[None for _ in row] for row in forms]
         if captured:
             field, ids = captured[-1]

@@ -11,8 +11,9 @@ def compile_word_brick(function, *, initial_phase=None):
         return function
     backend = util._COMPILE_BACKENDS[0] if backend == 'auto' else backend
     from CompileGuard import guarded_compile
+    from CompilerEffects import retained_backend
     return guarded_compile(function, initial_phase=initial_phase,
-                           backend=backend, fullgraph=True, dynamic=False)
+                           backend=retained_backend(backend), fullgraph=True, dynamic=False)
 
 
 def cached_word_sources(fold, cache, positions, active, *, assume_missing=False):

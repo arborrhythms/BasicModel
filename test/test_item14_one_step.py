@@ -153,9 +153,11 @@ def test_f_push_and_a_thought_operator_not_running_are_not_taken(tmp_path, monke
         for path in paths:
             for decision in path.decisions:
                 assert not bool(decision['pushed'].any())
-        offered = (SimpleNamespace(semantic_id='act'), SimpleNamespace(semantic_id='ask'))
+        offered = tuple(SimpleNamespace(semantic_id=name, operation=SimpleNamespace(semantic_id=name),
+                                        request=None, open_roles=())
+                        for name in ('act', 'ask'))
         monkeypatch.setattr(ThoughtStream, '_candidates', lambda *args, **kwargs: offered)
         taken = ThoughtStream.candidates(model.grammatical_thoughts, None, None, None, (), stm=None)
-        assert [request.semantic_id for request in taken] == ['ask']
+        assert taken.semantic_ids == ('ask',)
     finally:
         model.End()

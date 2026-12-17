@@ -208,34 +208,19 @@ def test_ltm_read_only_during_sentence_and_flushed_at_reset():
         assert idx == 0 and len(working) == 1
         assert len(store.pending_writes) == 0
 
-    # Deferred retain_idea_batch + written_complete replays retained rows cleanly on flush.
+    # A deferred retained row lands at the flush with the default activity of a new write.
     working.row_names[0] = 77
     working.referent[0] = 88
     rows_arg = torch.tensor([0], dtype=torch.long)
-    names_arg = working.row_names[rows_arg]
-    refs_arg = working.referent[rows_arg]
-    called_rows = []
-    orig_wc = MemoryActivity.written_complete
-
-    def track_wc(target_store, rows):
-        if target_store is store and not store.writes_deferred:
-            called_rows.append(list(rows))
-        return orig_wc(target_store, rows)
-
-    orig_mod_wc = MemoryActivity.written_complete
-    MemoryActivity.written_complete = track_wc
-    try:
-        with store.read_only_sentence():
-            retained = store.retain_idea_batch([(working, rows_arg, names_arg, refs_arg)], written=True)
-            assert len(retained) == 0
-            orig_mod_wc(store, retained)
-            assert len(store) == 2
-        flushed = store.flush_pending_writes()
-        assert flushed == 2
-        assert len(store) == 3
-        assert called_rows == [[2]]
-    finally:
-        MemoryActivity.written_complete = orig_mod_wc
+    with store.read_only_sentence():
+        retained = store.retain_idea_batch(
+            [(working, rows_arg, working.row_names[rows_arg], working.referent[rows_arg])], written=True)
+        assert len(retained) == 0
+        MemoryActivity.written_complete(store, retained)
+        assert len(store) == 2
+    assert store.flush_pending_writes() == 1
+    assert len(store) == 3 and store.row_name(2) == 77
+    assert float(store.activity[2]) == store.activity_config.default
 
 
 def test_relation_tables_are_device_masks_and_close_nested_removal_without_reads():
