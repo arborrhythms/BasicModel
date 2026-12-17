@@ -7519,3 +7519,89 @@ All gradient and displacement assertions are unchanged. The combined
 initial synthetic math and reading run reached its 1800-second limit
 during `test_checkpoint_certifies_sampled_and_evaluation_reading`.
 That certification remains unverified.
+
+## Tracing voluntary speech on ArborStudio, 2026-12-17
+
+On the 16-lane single-pump student above, the first active round chose
+`done` for both Ash and Aster. The motor score tied at zero against an
+idle score of about 0.012. No motor command reached the junctions and
+the canvas stayed empty. On the original standard student these probes
+repeated `look`. The following changes target single-pump text.
+
+1. Record the action heads, pressure and canvas count at
+   `Attends._choose_round`, `GraphPump.output` and `Attends.run`. Single
+   pump had dropped the learned progress scores along with the obsolete
+   pending-look state. Restoring progress alone produced strokes, but
+   still scored 0/8. The delayed question elicited “What” for both names.
+2. The [motor projection](../bin/Articulation.py) now scores two sources
+   from device-resident percept activity, current and one step back.
+   It ranks candidates by activity times native span. Sixteen initially
+   zero weights are shared across words. They encode preferences for each
+   source given single or multiple readings, prior presence and change in
+   active support. Training grades their native forms after the response.
+   Unrepresentable targets give no credit. An explicit empty answer
+   supplies negative credit. No question text, target or chart row enters
+   the forward projection.
+3. Learned pressure biases the shared menu toward acquiring a cue,
+   emitting and stopping after a stroke. The per-round mask requires
+   an enqueued cue for delayed evidence and all live units for pooled
+   current evidence. The selected activity goes through the existing
+   motor junctions, canvas and spelling decoder. This projection is
+   limited to single-pump text without a packed stream plan. Its two
+   candidates do not establish general multiword production.
+4. The first traced student reached 8/8 recall and 8/8 forms but only
+   8/19 immediate echoes before the echo lesson. After the lesson the
+   form score dropped to 6/8. The delayed field for Linden included
+   unrelated Aster, Beryl and Sorrel activity at about 0.204 each.
+   Reassigning an ephemeral address had retained the old occupant's
+   activation. Clearing current and previous traces, including paired
+   evidence, before installing new witnesses restored 8/8 forms on that
+   very checkpoint. A separate echo diagnostic scored 19/19.
+
+**Fresh student on ArborStudio, code `e8bc50a2a`.** The following commands
+use the MPS bf16 environment and sampling interval above. Use a new
+directory for the first command. The second command opens the saved
+student in a separate process, presenting one case at a time.
+
+```sh
+.venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --epochs 2 --single-pump --output restoreC
+.venv/bin/python bin/Assessment.py --model restoreC/student.xml --checkpoint restoreC/age-1.00.ckpt --age
+```
+
+| Reloaded row | Score |
+|---|---:|
+| One word, delayed | 8/8 |
+| Recognise a form | 8/8 |
+| Echo a word | 19/19 |
+| Felix | 10/11 |
+
+Teacher exited 0 at **age 1.00**. One delayed-recall block, including
+guided practice, and one echo block with interleaved review sufficed.
+The gate took 359.23 s, measured 1.059 comprehension sentences/s and
+2.608 chart cases/s, and peaked at 5987 MiB sampled driver memory.
+The earlier two-minute failure detection time excluded the later lessons.
+This successful run exceeds the 1–2 minute submit budget. It establishes
+one fresh certification, without a reliability estimate across starts.
+
+Checkpoint SHA-256
+`03c139ba7db80a5a6c436ff019f76f813802fea27a13d8b86a43307f766006ce`.
+
+CPU verification passed 102 tests covering single pump, articulation,
+opening credit, Teacher, early training, brick packet counts and four
+focused age regressions. The recycled-seat test uses an explicit Adam
+fixture for its optimizer-state assertions because the default inverse
+learner owns those weights. It now also checks both delay slots and
+both paired traces in a second stream.
+
+The independent serial assessment reproduced **age 1.00** at 1.11
+comprehension sentences/s and 0.54 chart cases/s (46 cases in 85.27 s).
+Total wall time was 111.77 s and sampled driver peak was 2437 MiB.
+
+**Output control.** With the restored weights unchanged, overriding
+only the pressure passed to `GraphPump.output` with zeros produced
+empty answers on all eight recall and all nineteen echo cases. In a
+separate unmuted check outside the chart, the written number words
+“one” through “eight” scored 8/8 after a question but 0/8 immediately
+(single letters). This student had no extra counting reinforcement.
+A delayed presentation allows admission of the whole form before the
+question. First-sight production of unadmitted forms remains open.

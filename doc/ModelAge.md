@@ -135,11 +135,11 @@ cover. Their ages are estimates.
 
 Assessed age tracks the highest row in [age-chart.json](../data/lessons/age-chart.json) with all lower measured rows passing (default target for `Teacher` + `Assessment` Stage 1 is advancing from `0.70` to `2.00`).
 
-| Age / Stage | Status (2026-12-13) | Notes |
+| Age / Stage | Status (early rows updated 2026-12-17) | Notes |
 | --- | --- | --- |
-| `0.70` (object permanence) | **Pass** (current ceiling) | Passed when vocabulary/rungs are declared |
+| `0.70` (object permanence) | **Pass** | 8/8 delayed answers on the reserved names |
 | `0.75` (recognise a form) | **Pass** | Verified by [test_item17_forms.py](../test/test_item17_forms.py) |
-| `1.00` (single-word echo via `act()`) | **Open** | Voluntary `act()` emission after `dequeue` not yet reliable on untaught/math words |
+| `1.00` (single-word echo via `act()`) | **Pass** | [Fresh single-pump student](Testing.md#tracing-voluntary-speech-on-arborstudio-2026-12-17) scored 19/19 after reload on ArborStudio. Felix remains 10/11 |
 | `1.50` (reciprocal naming: word ↔ intensity/pixel) | **Open** | Activation-only basic Π + L1-ball budget + non-negative Σ eliminate Order-1/2 saturation; matched vs. unmatched pair separation still improving |
 | `1.75–5.00` (reading order / grammar) | **Partial** | `test_reading_pretraining.py` passes with held-out reading order; sentence-level `act()` emission remains open |
 | `6.00` (exclusive or) | **Pass** | Standing XOR gate ([test_mm_xor.py](../test/test_mm_xor.py)) |
