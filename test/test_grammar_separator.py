@@ -82,6 +82,10 @@ def test_mixing_delimiter_is_perceived_pushed_and_said_again(monkeypatch, unadmi
     push = ShortTermMemory.functional_push_step_masked
     def observed_push(*args):
         frame = inspect.currentframe().f_back
+        # A word is pushed by the round's lexical_leaf (45ba7fd9b8); the
+        # round's own locals are its caller's.
+        index = frame.f_locals.get('index') if frame.f_code.co_name == 'lexical_leaf' else None
+        frame = frame.f_back if frame.f_code.co_name == 'lexical_leaf' else frame
         # The loop calls its arrival at every round, its gate naming the
         # rows a word arrives in (no host read decides whether to call it):
         # a call whose gate opens no row is a round at which nothing
@@ -94,7 +98,7 @@ def test_mixing_delimiter_is_perceived_pushed_and_said_again(monkeypatch, unadmi
         closing = torch.as_tensor(False if closing is None else closing).detach().reshape(-1).bool().expand_as(gate).clone()
         if (frame.f_code.co_name == 'stage_cs_lang' and frame.f_locals.get('round_column') is None
                 and bool((closing | gate).any())):
-            pushes.append((frame.f_locals['index'].detach().reshape(-1).expand_as(gate).clone(), gate, closing))
+            pushes.append(((frame.f_locals['index'] if index is None else index).detach().reshape(-1).expand_as(gate).clone(), gate, closing))
         return push(*args)
     monkeypatch.setattr(ShortTermMemory, 'functional_push_step_masked', staticmethod(observed_push))
     commit = model._commit_sentence

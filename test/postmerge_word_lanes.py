@@ -27,9 +27,11 @@ def word_deposits(sink):
         return result
     def deposit(state, value, active, *args, **kwargs):
         caller = inspect.currentframe().f_back
-        if caller.f_code.co_name == 'stage_cs_lang':
+        # A word's leaf is deposited by the round's lexical_leaf (45ba7fd9b8),
+        # within the round's stage_cs_lang.
+        if caller.f_code.co_name == 'lexical_leaf':
             local = caller.f_locals
-            model = local['self']
+            model = caller.f_back.f_locals['self']
             live = active.reshape(-1)
             walk = getattr(model, '_attention_words', None) is not None
             sink(dict(kind='deposit', walk=walk, count=int(live.sum()),
