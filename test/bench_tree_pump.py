@@ -21,6 +21,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-size', type=int, required=True)
     parser.add_argument('--sentences-per-brick', type=int, default=1)
+    parser.add_argument('--occurrence-capacity', type=int,
+                        help='Override the packing capacity in the temporary benchmark XML')
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--sparse-graph', action='store_true')
     parser.add_argument('--no-branch-on-choice', action='store_true',
@@ -36,6 +38,9 @@ def main():
     args.profile |= args.profile_rounds
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
+    if args.occurrence_capacity is not None:
+        config = config.replace('<occurrenceCapacity>64</occurrenceCapacity>',
+                                f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
     if args.sparse_graph:
         config = config.replace('</singlePump>', '</singlePump><sparseGraph>true</sparseGraph>')
     if not args.viterbi:
@@ -65,6 +70,7 @@ def main():
             model._batch_size_calibrated = True
             _install_space_cut(patch, model)
             model.sentences_per_brick = args.sentences_per_brick
+            model._report_stream_rounds = True
             counters = Counter()
             stack = []
             regions = []
@@ -193,7 +199,9 @@ def main():
                     counters['runBatch'] = wall - sum(counters.values())
                 report = dict(brick=len(results), device=str(device), B=args.batch_size, S=args.sentences_per_brick,
                     graphs=graph_counts['stats']['unique_graphs'] - before_graphs,
-                    seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
+                    capacity=owner.occurrence_capacity, scheduled=owner._active_stream_budget if stream else None,
+                    lane_rounds=owner._last_stream_rounds if stream else None, lane_counts=counts,
+                    packed=list(map(len, texts)), seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})

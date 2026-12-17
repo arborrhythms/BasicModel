@@ -56,6 +56,8 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         begin_echo_lesson(model, include_act=True)
         model.eval()
         nominate(model, ('alpha',))
+        # A single pump can read a window larger than the legacy look projection.
+        monkeypatch.setattr(model.shared_encoding, 'percept_seats', 0)
         events = []
         choose = Attention.stage_choices
         def forced(scores, legal, idle, pending, available, opened, push_open,

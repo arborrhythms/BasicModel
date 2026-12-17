@@ -17712,7 +17712,7 @@ class BasicModel(BaseModel):
                         f"{self.environment.train_batches_seen} total).")
                     break
                 if use_stream_bricks:
-                    from StreamBrick import build_lane_stream_plan, stream_round_budget
+                    from StreamBrick import build_lane_stream_plan
                     brick = ds.sentence_stream_brick(
                         brick_sentences,
                         max_words=int(self.occurrence_capacity),
@@ -17723,8 +17723,8 @@ class BasicModel(BaseModel):
                         break
                     from Corpus import admit_stage
                     admit_stage(self, ds, brick.all_sources)
-                    plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn)
-                    max_units = max(self.inputSpace.sentence_unit_count(t) for t in brick.joined_texts)
+                    plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
+                                                  attention_budget=self.attention_budget)
                     inputTensor = self.inputSpace.prepInput(brick.joined_texts)
                     outputTensor = sentence_stub_output
                     B_step = B_eff
@@ -17752,8 +17752,7 @@ class BasicModel(BaseModel):
                     self._brick_grad_scale = 1.0
                     self._drop_brick_ltm = True
                     self._active_stream_plan = plan
-                    self._active_stream_budget = stream_round_budget(
-                        self.attention_budget, max_units, plan.max_packed)
+                    self._active_stream_budget = plan.round_bound
                     self._last_stream_completed = None
                     try:
                         result, _ = self.runBatch(

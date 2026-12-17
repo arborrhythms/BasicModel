@@ -676,6 +676,17 @@ def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp
         model.End()
 
 
+def test_drain_bound_includes_last_admission_and_respects_short_lanes():
+    from StreamBrick import drain_bound
+    # First target can close at 24. The second lane can start its last
+    # 28-round sentence at round 23, but never at round 24.
+    widths = [[1, 1], [4, 5], [1]]
+    assert drain_bound(widths, [True, True, False], 64) == 51
+    assert drain_bound(widths, [True, True, False], 16) == 32
+    assert drain_bound(widths, [False, False, False], 64) == 52
+    assert drain_bound([[1], [], [9]], [False, False, True], 64) == 44
+
+
 def test_stream_brick_transition_and_segment_remaining_aot_fullgraph():
     from StreamBrick import (
         LaneStreamPlan,
@@ -722,10 +733,25 @@ def test_stream_brick_transition_and_segment_remaining_aot_fullgraph():
         sent_idx, completed, lane_stopped, brick_stopping, rounds_closed, taken, seg_id)
     for got_t, ref_t in zip(compiled, ref, strict=True):
         torch.testing.assert_close(got_t, ref_t, atol=0, rtol=0)
-    # Verify first-lane-done stops both lanes when lane 0 hits target count 3
-    assert ref[4].tolist() == [True, True]  # next_stopped
-    assert bool(ref[5]) is True             # next_stopping
-    assert ref[7].tolist() == [True, True]  # next_closed
+    # First finisher closes admission, leaving the second lane in flight.
+    assert ref[4].tolist() == [True, False]
+    assert bool(ref[5]) is True
+    assert ref[6].tolist() == [False, False]
+    assert ref[7].tolist() == [True, False]
+    assert ref[3].tolist() == [3, 0]
+    simultaneous = step_stream_state(present, torch.ones_like(rounds_closed), plan, sent_idx,
+                                     completed, lane_stopped, brick_stopping)
+    assert simultaneous[1].tolist() == [3, 1]
+    assert simultaneous[2].all() and not simultaneous[4].any()
+    for close in (True, False):
+        # Either a voluntary close or the sentence limit drains the lane.
+        tail = step_stream_state(present, torch.tensor([True, close]), plan, *ref[2:6],
+                                 sent_rounds=torch.tensor([2, 5]), sent_limit=torch.tensor([5, 5]))
+        assert tail[0].tolist() == [2, 0]
+        assert tail[1].tolist() == [3, 1]
+        assert tail[2].all() and tail[5].all() and not tail[4].any()
+        again = step_stream_state(present, tail[5], plan, *tail[:4])
+        assert torch.equal(again[1], tail[1])
     assert ref[8].tolist() == [[3, 2, 1, 2, 1, 0], [3, 2, 1, 0, 0, 0]]
 
 

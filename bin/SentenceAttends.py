@@ -1674,7 +1674,7 @@ class Attends:
             def _pending_mask(unpacked):
                 rounds = unpacked[0]
                 sc = unpacked[-1]
-                stream_pending = (self.present & ~sc[2] & ~sc[3]) if sc is not None else torch.zeros_like(self.present)
+                stream_pending = (self.present & ~sc[2]) if sc is not None else torch.zeros_like(self.present)
                 if pump:
                     return (self.present & ~rounds[0].closed) | stream_pending
                 # A round is run while a row remains open (including no-op turns
@@ -2294,7 +2294,7 @@ class Attends:
                 rows, rules, push, tree, reverse = (scheduled[i] for i in (3, 4, 5, 6, 8))
                 sc = loop_out[-1]
                 stream_pending = (
-                    (self.present & ~sc[2] & ~sc[3])
+                    (self.present & ~sc[2])
                     if sc is not None else torch.zeros_like(self.present)
                 )
                 pending = ((self.present & ~scheduled[0].closed) | stream_pending | rows | push |
@@ -2327,7 +2327,7 @@ class Attends:
             self._viterbi_values = None
             self._viterbi_step_costs = None
         if final_stream_carry is not None:
-            _, final_completed, _, _, final_active_hist, final_seg_hist, *_ = final_stream_carry
+            _, final_completed, stopped, _, final_active_hist, final_seg_hist, *_ = final_stream_carry
             self.completed_sentences = final_completed.detach()
             self._stream_active_hist = final_active_hist
             self._stream_seg_hist = final_seg_hist
@@ -2338,6 +2338,11 @@ class Attends:
                 if packet is None:
                     self.model._last_stream_completed = self.completed_sentences.tolist()
                 else:
+                    if pump:
+                        packet.require(stopped, 'single pump exhausted its schedule before all lanes drained')
+                    if getattr(self.model, '_report_stream_rounds', False):
+                        packet.report_counts(final_active_hist[:-1].sum(0),
+                                             partial(setattr, self.model, '_last_stream_rounds'))
                     packet.report_counts(self.completed_sentences,
                                          partial(setattr, self.model, '_last_stream_completed'))
         else:
@@ -3300,7 +3305,12 @@ class Attends:
         if view is None:
             cognitive, held_stack, record = self._round_view(
                 state, rounds, inputs, held_stack, buffer, pool_carry, words_left)
-            if committed is None:
+            if concept_ready is not None:
+                # The pump has already read its active percept window. Only the
+                # separate look network consumes the padded percept projection.
+                encoded = s.attention_network.encoding(cognitive, include_percepts=False)
+                attention = s.attention_network.decide(encoded, held_stack)
+            elif committed is None:
                 attention = s.attention_network(cognitive)
             else:
                 attention = committed[0]._replace(encoded=s.attention_network.encoding(cognitive))

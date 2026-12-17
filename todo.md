@@ -115,9 +115,12 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   keeps a dense inverse over connected seats. Test larger promoted
   populations and Inductor capture. Named symbol and filtered percept
   reads keep their specialized paths.
-- **Item 1.0 idle work.** [Device dispatch](doc/Testing.md#device-only-choice-dispatch)
-  keeps choices on the accelerator. Reduce work on inactive lanes without
-  restoring Python branching. The 10 sentences/s B=8 goal remains open.
+- **Item 1.0 idle work.** [Packed draining](doc/Testing.md#draining-a-packed-brick-on-arborstudio)
+  closes admission at the first target and lets every current sentence
+  finish. MPS eager still schedules 15 idle rounds at B=4 S=4 and S=10.
+  Implement device-side termination of the differentiable round and test
+  gradients and the native read census. PyTorch 2.15 MPS while-loop
+  predicates synchronise with the host. The 10 sentences/s B=8 goal remains open.
 - **Intermittent zero upstream credit with the local cut disabled.**
   `test/test_inverse_sigma_pi.py::test_projection_collects_local_credit_without_optimizer_ownership`
   can produce an all-zero upstream weight gradient. The [tree baseline](doc/Testing.md#direct-tree-read-on-arborstudio)

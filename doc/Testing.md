@@ -7181,3 +7181,86 @@ STM, identity threading and reference close suites 78 passed and the
 existing phase registry withheld four reidentification certificates
 because `mtm_reidentification` has no lesson artifact. Documentation links
 were checked with the parent WikiOracle docs mounted beside a clean mirror.
+
+### Draining a packed brick on ArborStudio
+
+The first lane to finish its target closes admission across the batch.
+A packing capacity hit also counts as a target. A lane already reading
+a sentence can finish voluntarily or hit its existing sentence limit.
+Simultaneous finishers do not start another sentence. The cursor advances
+by each lane's own completed count. Unstarted sentences remain available.
+A single-pump brick checks at the packet that every lane has stopped.
+
+Packing computes a tighter upper bound before device execution. Let D
+be the smallest sum of sentence limits among target lanes. For a sentence
+with preceding limits summing to P and its own limit L, it can finish no
+later than min(P, D − 1) + L. Without a target the ordinary limit P + L
+applies. The longest such path bounds the schedule. This removed 49 of
+the previous 220 scheduled rounds at S=4 B=16. The computed bound must
+allow for a lane starting another sentence just before admission closes.
+
+**Remaining limitation.** MPS eager freezes the carried state after the
+last lane finishes but still submits kernels through that bound. On
+ArborStudio, PyTorch 2.15.0, a warmed fullgraph `torch.while_loop` over
+two MPS tensors, with condition `i < 3` and body `(i + 1, x + .5)`,
+produced five native scalar reads with each of the eager and Inductor
+backends. This is why that loop cannot replace the eager schedule
+under a zero-read boundary. True early termination needs device control
+over dispatch of the whole differentiable round. A host poll would
+violate the brick boundary.
+
+The following runs used ArborStudio MPS bf16 eager, accelerator rules,
+space cuts, one warmup and one measured training brick. Use
+`test/probe_brick_host_boundary.py --aten-census --tree-pump --no-branch-on-choice --sparse-graph --seed 1 --batch-size 4 --sentences-per-brick 10 --occurrence-capacity 128`.
+Vary S and B as shown. Omit the capacity switch for the default 64.
+The override applies only to the benchmark's temporary XML. The 64-seat
+S=10 run could pack just 8, 7, 6 and 6 sentences. Capacity 128 is the
+matched comparison. Counts include cutoffs. Round counts come from
+active histories via the existing packet. Memory is sampled at the end,
+with high and low allocator ratios of 0.35 and 0.30.
+
+| S | B | Capacity | Last active / scheduled | Completed | Words | Wall s | Sent/s | Words/s | Reconstruction | Alloc / driver MiB | Reads | Steady graphs |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| 4 | 16 | 64 | 156 / 171 | 53 | 264 | 19.162 | 2.766 | 13.777 | 0.5542296171 | 1463 / 9060 | 0 / 1 / 0 | 0 |
+| 10 | 4 | 64 | 276 / 276 | 27 | 122 | 20.484 | 1.318 | 5.956 | 0.5696369410 | 910 / 4604 | 0 / 1 / 0 | 0 |
+| 4 | 4 | 128 | 156 / 171 | 14 | 62 | 12.066 | 1.160 | 5.138 | 0.7516515255 | 868 / 4156 | 0 / 1 / 0 | 0 |
+| 10 | 4 | 128 | 364 / 379 | 35 | 157 | 27.498 | 1.273 | 5.709 | 0.7229841352 | 932 / 6144 | 0 / 1 / 0 | 0 |
+| 4 | 8 | 128 | 156 / 171 | 27 | 131 | 14.470 | 1.866 | 9.053 | 0.5767738223 | 1123 / 5638 | 0 / 1 / 0 | 0 |
+| 10 | 8 | 128 | 364 / 379 | 67 | 317 | 43.611 | 1.536 | 7.269 | 0.5921128988 | 1315 / 9208 | 0 / 1 / 0 | 0 |
+
+The B=8 comparison includes a fix discovered after the B=4 and B=16
+runs. At S=10 the full packed bank exceeded the old look encoder's
+256 percept seats. The pump reads its active window in ascent and uses
+Attention's fields, tree and proprioception. It now omits the separate
+look projection. The bank and individual windows retain their own
+overflow checks. S=4 B=8 reconstruction and counts matched the run
+before removing this projection.
+
+For B=8 the S=4 lanes finished 4, 4, 4, 3, 3, 3, 3, 3 sentences.
+The first target finished at round 120, followed by 36 drain rounds.
+S=10 finished 10, 8, 9, 9, 8, 8, 8, 7 with the same 36 drain rounds
+after round 328. The drain shrank from 23% to 10% of active wall rounds.
+Throughput still fell at B=8. The S=10 warmup alone achieved 2.12 sent/s
+versus 1.54 measured, so these single samples cannot establish the cause.
+At B=4 throughput increased by about 10%. Workload, padding and memory
+vary with the packed text. These runs do not establish trained parse speed.
+
+For sizing a single parse, let n count the actual enqueued leaves, u
+the unary nodes and c other serial commands (swaps, revisits, separate
+actions). For a unary/binary tree with one root, the number of binary
+nodes is n − 1. There are 2(n − 1) + u references to child nodes.
+With one enqueue per leaf and one final done, the nominal pump count
+is 2n + u + c. This is a baseline for measuring learned behavior. It
+cannot safely bound arbitrary operator sequences. Spaces, punctuation
+and subword splits can change n. The space-cut harness exposes runs
+of whitespace as units too.
+
+CPU regression checks passed 133 cases across sentence bricks, host
+boundary, host reads, single pump, sparse graph and Viterbi. After the
+look projection fix, 72 boundary, pump and sparse brick checks passed,
+as did 21 Attention and pump traversal checks. Documentation links
+passed in the parent-doc mirror.
+The separate `test_item17_look_network.py` suite had the same five
+failures and three passes here and in a clean archive of parent
+`433d8df96`. Those tests directly access a linear request head's
+`weight` or `bias` on a SigmaPi4Stack. No assertions were relaxed.

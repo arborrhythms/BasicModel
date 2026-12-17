@@ -16475,7 +16475,10 @@ class ConceptualSpace(Space):
             stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
             interval_capacity=getattr(input_space, '_interval_capacity', None),
-            shared_encoding=True,
+            # A packed pump reads one sentence window at a time. The legacy
+            # LookNetwork seat limit applies to its encoder, not the backing bank.
+            shared_encoding=not (getattr(model, 'single_pump', False)
+                                 and getattr(model, '_active_stream_plan', None) is not None),
             dtype=self.similarity_codebook.W.dtype, when=when,
             delivered=(getattr(input_space, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),

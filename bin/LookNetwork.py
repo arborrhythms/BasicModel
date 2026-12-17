@@ -491,7 +491,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
             zeros(self.percept_width) if percepts is None else percepts.to(fields),
             self.stm(stack, fields))
 
-    def forward(self, cognitive_state, stack=None):
+    def forward(self, cognitive_state, stack=None, *, include_percepts=True):
         """The round's :class:`Encoded` from the :class:`CognitiveState` and
         the STM tree ``stack``."""
         fields = self.given(*cognitive_state.conceptual_fields())
@@ -499,7 +499,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
                 if int(cognitive_state.bind_slots) > 0 else None)
         proprio = cognitive_state.proprio_slice[..., 0] if int(cognitive_state.proprio_slots) else None
         percepts = None
-        if int(cognitive_state.percept_slots):
+        if include_percepts and int(cognitive_state.percept_slots):
             span = cognitive_state.percept_range
             rows = torch.cat((cognitive_state.opened[:, span, :1], cognitive_state.symbols[:, span]), -1)
             if rows.shape[1] > self.percept_seats:
