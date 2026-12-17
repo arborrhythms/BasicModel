@@ -229,8 +229,8 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
             events.append('look')
             return look(path, **kwargs)
 
-        def measured(path, active):
-            costs = objectives(path, active)
+        def measured(path, active, **kwargs):
+            costs = objectives(path, active, **kwargs)
             # The reconstruction goes down from the open field's values after
             # priming (ConceptualField.primed); its evidence is gathered from them.
             grad, = torch.autograd.grad(costs['reconstruction'], opened[0].primed,
