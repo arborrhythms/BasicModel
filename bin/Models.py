@@ -7313,9 +7313,14 @@ class BasicModel(BaseModel):
         registered[:len(seen), :seen.shape[1]].copy_(torch.where(present[:, None], seen, -1))
         # The public priming surface takes a compact common width, with
         # one padding seat for a batch whose pages are all empty.
-        occupied_columns = (seen >= 0).any(0)
-        occupied_columns[:1] = True
-        heat = owner.prime_seen(seen[:, occupied_columns], active_rows=present)
+        from HostReads import free
+        if free(seen):
+            occupied_columns = (seen >= 0).any(0)
+            occupied_columns[:1] = True
+            seen = seen[:, occupied_columns]
+        # prime_seen masks negative seats before scatter. Preserve the
+        # static chart on device rather than sizing a boolean gather.
+        heat = owner.prime_seen(seen, active_rows=present)
         if heat is None:
             raise RuntimeError('a reconstruction bank requires its concept priming surface')
         limit = int(self.reconstruction_basis_limit)
@@ -22575,6 +22580,11 @@ class BasicModel(BaseModel):
         sentence_meters = getattr(self, '_attention_meters', ())
         self.__dict__['_compiled_attention_spent'] = torch.tensor(
             [m.spent for m in sentence_meters], device=input_data.device, dtype=torch.long)
+        if getattr(self, '_compiled_sentence_regions', None):
+            # Only whole-sentence capture consumes these typed snapshots.
+            # Region compilation constructs the reference bank in the walk.
+            self._compiled_ref_banks = self._compiled_ref_types_host = None
+            return
         sources = self._word_symbol_concept_ids()
         words = word_view(self.inputSpace, 'concept_rows')
         like = torch.empty(
@@ -22804,8 +22814,12 @@ class BasicModel(BaseModel):
             required = self._word_symbol_concept_ids()
             if types is not None:
                 required = torch.cat((required, types.identities.flatten(1)), 1)
-            cases = stage_case_bank(self._concept_owner(), required, limit=self.reconstruction_basis_limit)
-            if self.languageSpace.verb_action() is not None and components is not None:
+            # Event inspection appends existing MTM entries into the free
+            # tail. Only the plain training bank can reserve padding there.
+            events = self.languageSpace.verb_action() is not None and components is not None
+            cases = stage_case_bank(self._concept_owner(), required, limit=self.reconstruction_basis_limit,
+                                    padded=getattr(self, '_sentence_training', False) and not events)
+            if events:
                 from CaseSelection import stage_event_cases
                 frames = [() if not active_streams[b] else
                           tuple(disc.situation_references(b))[-window:] for b in range(B)]

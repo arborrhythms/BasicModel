@@ -84,10 +84,11 @@ def _profiles(store, order, at, start, width, table):
         stated = indices[:, 0] < 0
         products = table.new_zeros(len(at), pi.nInput)
         products.scatter_add_(1, indices.clamp_min(0), pi.exponents[local].to(table).relu() * (indices >= 0))
-        if hasattr(pi, 'full_start'):
+        if hasattr(pi, 'full_start') and pi.n_candidates:
             slots = local - pi.full_start
             full = (slots >= 0) & (slots < pi.n_candidates)
-            products[full] = pi.candidate_weight[slots[full]].to(table).relu()
+            candidates = pi.candidate_weight.index_select(0, slots.clamp(0, pi.n_candidates - 1))
+            products = torch.where(full[:, None], candidates.to(table).relu(), products)
             stated &= ~full
         products = normalize(products, dim=1)
 

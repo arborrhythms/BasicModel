@@ -544,7 +544,14 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
         if _graph.routes is not None:
             for _t in _graph.routes:
                 _md(_t, 0)
-        opened = open_fn(model, sid, acts, prepared)
+        if acts.device.type == 'mps':
+            # Inductor lowers placement's strip loop to Python conditions
+            # on device scalars. The native strip schedule uses shape only.
+            from SentenceField import observe_field
+            observation = observe_field(model, sid, acts)
+            opened = open_fn(model, sid, acts, prepared, observation)
+        else:
+            opened = open_fn(model, sid, acts, prepared)
     model._definition_fold_field = acts.detach()
     from ConceptEvidence import symbols
     readings = symbols(acts)

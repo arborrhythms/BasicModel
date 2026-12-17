@@ -85,7 +85,7 @@ def primed(owner, field, *, prepared_prime=None):
     return replace(field, evidence=evidence, primed=after)
 
 
-def open_field(model, sid, a0, prepared_prime=None):
+def observe_field(model, sid, a0):
     owner = model._concept_owner()
     field = ConceptualField(owner._cs_field_concept_ids,
         F.pad(a0, (0, 0, 0, 0, 0, 0, 0, sum(owner._field_caps()) - len(a0))),
@@ -97,7 +97,12 @@ def open_field(model, sid, a0, prepared_prime=None):
         field = replace(field, what=perception.active_what(), wires=getattr(owner, '_cs_field_wires', None))
     field = join(model, sid, field)
     from IntuitionField import open_field as intuit
-    field = intuit(model, field)
+    return intuit(model, field)
+
+
+def open_field(model, sid, a0, prepared_prime=None, observation=None):
+    owner = model._concept_owner()
+    field = observe_field(model, sid, a0) if observation is None else observation
     # After the read up, one priming round: the values after it are the
     # concepts' values, what the looks read and the reconstruction undoes.
     field = primed(owner, field, prepared_prime=prepared_prime)
@@ -687,7 +692,7 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
 
 @torch.no_grad()
 def prepare_charge_forms(model, field, *, hidden=True, text_width=None):
-    """Precompute observed form indices and overlaps on the host before compiled ``charge``."""
+    """Stage observed form indices and overlaps on device before compiled ``charge``."""
     from FieldReverse import byte_rows, sentence_forms
     from Omission import target as omission_target
     radix = model.perceptualSpace.percept_store
@@ -705,16 +710,15 @@ def prepare_charge_forms(model, field, *, hidden=True, text_width=None):
         out = F.pad(bytes_hidden, (0, max(0, scope.shape[1] - bytes_hidden.shape[1])))[:, :scope.shape[1]]
         asked = scope & ~out
     rows_of, spellings, found, cover = sentence_forms(radix, raw.clamp(0, 255), asked, with_cover=True)
-    kept = found.nonzero(as_tuple=False).flatten()
-    rows_of = rows_of[kept]
-    spellings = spellings[kept]
-    found = found[kept]
-    cover = cover[:, :, kept]
+    # sentence_forms already returns the bounded inventory in hit order.
+    # Empty seats must contribute neither coverage nor a spelling.
+    spellings = torch.where(found[:, None], spellings, -1)
+    cover = torch.where(found[None, None, :], cover, 0)
     # Bucket even an empty inventory: an absent form (no bytes, no code,
     # no cover) adds nothing, and the sentence before the first observed
     # form compiles the same graph as the one after it.
     Fn = int(len(rows_of))
-    actual_L = max(1, int((spellings >= 0).sum(-1).max())) if Fn else 1
+    actual_L = max(1, spellings.shape[1])
     L_bucket = max(8, 1 << (actual_L - 1).bit_length())
     if spellings.shape[1] >= L_bucket:
         spellings = spellings[:, :L_bucket]
