@@ -6574,3 +6574,65 @@ The focused suite passed 30 cases. One existing test failed on both
 versions. test_stm_flat_view_and_export_m0_order expects order 1 for
 primitive operator 42 with a (4, 1, 1) seat inventory. Structural order
 resolution returns -1 for that out-of-range seat.
+
+### Direct enqueue from the current ascent
+
+The [direct schedule](plans/2026-12-16-single-pump-cognition.md#direct-enqueue)
+replaces the separate look command in singlePump. It ranks concept and
+location pairs across the whole current ascent. The old occurrence
+sampler, pending receipt and lexical arrival forecasts no longer run
+on a focused push. The grammar still maintains parse and reference
+journals. The default schedule remains available.
+
+On ArborStudio.local the full combination above used the same math_chain
+protocol, one warmup and one steady brick, MPS bf16, capped allocator,
+native ATen census and work mode. The checks below count completed
+sentences including cutoffs. Driver MiB is sampled at the brick boundary.
+
+| S | B | Mode | Done | Wall s | Sent/s | Forward s | Backward s | Looks | Pushes | Input reconstruction | Reads | Graphs / breaks | Alloc / driver MiB |
+|--:|--:|:--|--:|--:|--:|--:|--:|--:|--:|--:|:--|:--|--:|
+| 1 | 8 | Eager | 8 | 10.953 | 0.730 | 9.737 | 0.607 | 0 | 13 | 0.7468935251235962 | 0/1/0 | 0/0 | 1253/5054 |
+| 1 | 8 | Inductor | 8 | 10.844 | 0.738 | 9.638 | 0.597 | 0 | 13 | 0.7468934059143066 | 0/1/0 | 0/0 | 1258/5054 |
+| 2 | 4 | Eager | 5 | 20.156 | 0.248 | 18.593 | 0.796 | 0 | 2 | 0.5962738990783691 | 0/1/0 | 0/0 | 1195/4350 |
+| 2 | 8 | Eager | 9 | 24.105 | 0.373 | 21.853 | 1.464 | 0 | 8 | 0.6686067581176758 | 0/1/0 | 0/0 | 1908/7154 |
+
+The S=1 B=8 round profile measured 52 ascents, choices, enqueue slots,
+rule slots and descents, with zero separate sensation calls. Enqueue
+averaged 5.53 ms per masked call including sensory support, STM, parse
+and reference bookkeeping. This excludes peak selection before the
+choice. The earlier lexical path averaged 31.1 ms. The rule stage
+remains the largest at 92.0 ms per round. These measurements include
+synchronization and are single observations. There were 88 executing
+and 328 failed-only lane turns at S=1 B=8, with no commandless turns.
+S=2 still completed 5/8 and 9/16 sentences including cutoffs.
+
+The changed policy and objectives do not reproduce the previous
+0.7469938397407532 reconstruction. The separate look bias parameters
+no longer have gradient writers in this probe. No held-out language
+quality conclusion follows from this experiment.
+
+The CPU test in `test_single_pump.py` forces a first-turn enqueue
+with the occurrence sampler, look request, credit forecast, legacy
+enqueue and lexical payload path guarded against use. Other checks cover
+the winning location and both poles, masked streams, source bands,
+gradients and supervised pressure directly on enqueue.
+
+After moving the GraphPump import out of the conditional branch for
+whole-graph compilation, S=1 B=8 repeated at 11.952 s (0.669 sent/s)
+eager and 11.792 s (0.678 sent/s) Inductor. Both repeated their respective
+reconstruction values and the same 13 pushes. With only singlePump
+enabled at S=1 B=4, eager completed four sentences in 17.229 s
+(0.232 sent/s, 7.312 forward, 9.737 backward, 0.7354140281677246
+reconstruction, 9 pushes, 4552 MiB sampled driver). All three repeated
+0/1/0, zero looks and zero steady graphs or breaks.
+
+CPU checks with full slow-test coverage passed the 20 focused pump and
+packet cases, a 22-case run including the three original packed shapes,
+and 39 pump, stage 3 and Viterbi tests. An earlier broader run passed
+93 boundary, sentence brick, sparse execution and host read checks.
+These suites overlap.
+All six `test_sentence_fullgraph_regions.py` cases passed with
+`RUN_SLOW=1 RUN_SLOW_FRACTION=1`, including the multi-round ordinary
+and inverse checks. Before the import fix the parent revision also
+failed the ordinary whole-forward case with an uninitialized closure
+cell. The documentation link check passed 131 cases.

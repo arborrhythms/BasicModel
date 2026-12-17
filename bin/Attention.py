@@ -178,36 +178,33 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
         rest = idle[:, 2]
         gain = (drive - rest).clamp(0, 1)
-        # The pump reads committed operands. A pending/arriving unit
-        # cannot authorize an articulation, but older operands still can.
         admissible = opened if single_pump else opened & ~available & ~pending
         gain = torch.where(admissible & legal[:, min(act, width-1)] & can_emit, gain, 0.)
-        hold = torch.maximum(idle[:, 1], torch.where(available & ~pending, scores[:, 0], rest))
-        hold = torch.where(admissible & can_emit, torch.maximum(hold, drive), hold)
         grammar = ~percept & (col != act)
         if single_pump:
-            # The grammar head may abstain only when another head commands
-            # the pump. Enqueue can release a pending receipt, hold cannot.
-            available = available & legal[:, 0]
-            required = opened & ~(available & ~pending) & ~(gain > 0)
-            hold = hold.masked_fill(required, -torch.inf)
-            # A menu containing only blocked sensory or motor commands
-            # must terminate, with a finite distribution for credit.
+            # Sensory activation is automatic. The legacy look and fragment
+            # columns carry no command, score, or veto in this schedule.
+            legal = legal & ~percept
+            required = opened & ~(gain > 0)
+            hold = torch.maximum(idle[:, 1], drive).masked_fill(required, -torch.inf)
             exhausted = required & ~(legal & grammar).any(-1)
             legal = legal | (exhausted[:, None] & (col == 1))
+        else:
+            hold = torch.maximum(idle[:, 1], torch.where(available & ~pending, scores[:, 0], rest))
+            hold = torch.where(admissible & can_emit, torch.maximum(hold, drive), hold)
         idle = torch.stack((idle[:, 0], hold, rest), -1)
         c = draw(grammar, 1, opened)
         action, logits, prob, proposal = c
         done = action.eq(1) | ~opened
         push = action.eq(pushes) & (trees > pushes)
-        read = ~done & available & (~pending | (push & push_open))
+        read = torch.zeros_like(done) if single_pump else ~done & available & (~pending | (push & push_open))
         gain = torch.where(done, 0., gain)
         silent = torch.full_like(action, width)
         actions = torch.stack((torch.where(read, 0, silent), action,
                                torch.where(done, 1, torch.where(gain > 0, act, silent))), 1)
         def report(mask, quiet):
             return torch.cat((scores.masked_fill(~mask, -torch.inf), quiet[:, None]), -1).float()
-        heads = torch.stack((report(col == 0, idle[:, 0]), logits, report(motor, rest)), 1)
+        heads = torch.stack((report((col == 0) & (not single_pump), idle[:, 0]), logits, report(motor, rest)), 1)
         one, zero = torch.ones_like(prob), torch.zeros_like(prob)
         stages = StageHistory(actions, heads, torch.stack((one, prob, one), 1),
                               torch.stack((zero, proposal, zero), 1), torch.zeros_like(actions, dtype=torch.bool))

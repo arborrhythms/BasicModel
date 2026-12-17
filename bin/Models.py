@@ -22858,7 +22858,7 @@ class BasicModel(BaseModel):
 
     def _run_sentence_word_bricks(self, words, active, sentence_ids, stm, sub, sym,
                                 lang, empty_feedback, perceive, symbolize, native_support, compose_word,
-                                *, incoming_trust, word_sources=None):
+                                *, incoming_trust, word_sources=None, direct_leaf=None):
         from SentenceCompose import cached_word_sources
         from SentencePath import finish as finish_path, objectives as path_objectives
         trust = incoming_trust
@@ -23224,6 +23224,18 @@ class BasicModel(BaseModel):
                                       legal=(column, turns_left))
                     return could & rows[:, None]
 
+                def enqueue_concept(peak, rows, percepts, activity, stamp, grammar):
+                    sub, sym, path, latches, percept, field_state, compounds, lanes = grammar
+                    tree, lang, slot, where = direct_leaf(peak, rows, percepts, activity, stamp, *path[:2])
+                    written = slot >= 0
+                    if field is not None:
+                        current = field.at_round(field_state)
+                        current.enqueue(peak, where, written, lang)
+                        field_state = current.packed_state(sub[3:9] if native_support else ())
+                    lanes = STMChunks.write(lanes, slot, peak.evidence.to(lanes), written)
+                    return (sub, sym, (tree, lang, path[2]), latches, percept,
+                            field_state, compounds, lanes), written
+
                 def packed_arrival(word, rows, reading, fragment, attended_concept, sub, sym, path, latches, percept, field_state, compounds, symbol_state):
                     ar = torch.arange(B, device=words.device)
                     safe = word.clamp(0, W - 1)
@@ -23268,6 +23280,8 @@ class BasicModel(BaseModel):
 
                 def open_compose_loop():
                     state = open_arrivals()
+                    if self.single_pump:
+                        return state, ()
                     local = self._percept_arrival_loss[:, 0]
                     costs, reports = symbol_field.receipt_columns(local)
                     return state, (local, costs, reports)
@@ -23317,7 +23331,8 @@ class BasicModel(BaseModel):
                     # took runs one round, and the close below runs none.
                     # ``syntacticOrder`` caps the closing rounds a row takes
                     # (0: the budget alone bounds them).
-                    looks.compose_state = (open_compose_loop, packed_arrival, close_arrivals,
+                    arrival = enqueue_concept if self.single_pump else packed_arrival
+                    looks.compose_state = (open_compose_loop, arrival, close_arrivals,
                                            record_arrival, packed_round, int(self.syntacticOrder),
                                            packed_legal)
                     looks._hop_safe = bool(native_support)
@@ -24231,6 +24246,151 @@ class BasicModel(BaseModel):
                 return value.to(words.device).reshape(-1).expand(B)
             return torch.full((B,), value, device=words.device, dtype=torch.long)
 
+        import STMParse
+
+        def register_leaf(resolved, current_cs_lang, index, commit, word_ids, object_gate, lexical_word):
+            """Keep the same parse, scope and reference journals for both leaf sources."""
+            from Memory import STMChunks
+            clause_state = scope.push(current_cs_lang[17], commit.reshape(B), word_ids)
+            from ChunkJournal import push as chunk_push
+            id_cursor = current_cs_lang[30]
+            resolved, clause_state, id_cursor = chunk_push(resolved, clause_state, commit.reshape(B),
+                word=word_ids,index=index.clamp(0,width-1),resolved=object_gate,
+                free_ids=language._free_transient_ids,records=current_cs_lang[20],
+                trial_base=language.chunk_journal.trial_base,trial_limit=language.chunk_journal.trial_limit,
+                pending_ids=language.chunk_journal.pending_ids,
+                lexical_word=lexical_word,
+                id_cursor=id_cursor, free_count=getattr(language, '_free_transient_count', None),
+                _regions=_compiled_regions)
+            final_stm = STMParse.push(resolved, index.clamp(0, width - 1), commit.reshape(B))
+            word_events = STMChunks.write(current_cs_lang[28], index.reshape(-1).expand(B),
+                torch.stack((current_cs_lang[27].amax(-1) + 1,
+                    (current_cs_lang[28][..., 0] >= 0).sum(-1), final_stm[STMChunks.DEPTH]), -1), commit.reshape(B))
+            current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
+            case_state = current_cs_lang[case_start:] if case_enabled else ()
+            if case_enabled and sentence_transactions:
+                case_state = CaseFlow.push(case_state, language._reference_bank.cases,
+                                           word_ids, commit.reshape(B))
+            return final_stm, current_cs_lang, clause_state, case_state
+
+        def direct_leaf(peak, rows, percepts, activity, stamp, current_stm, lang):
+            """Place the winning physical concept without a lexical re-interpretation."""
+            from Memory import STMChunks
+            from GraphPump import deposit
+            index = peak.place.clamp_min(0)
+            def band(name, field):
+                source = word_view(isp, name)
+                if source is None:
+                    return torch.zeros_like(current_stm[field][:, 0])
+                return _gather_word(source, index).reshape(B, -1)
+            where = band('symbol_where', STMChunks.WHERE)
+            when = band('symbol_when', STMChunks.WHEN)
+            codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
+            tree, slot = deposit(current_stm, peak, rows, codes, where, when,
+                                 self.symbolSpace.ltm_store.when_start, percepts, activity, stamp)
+            committed = slot >= 0
+            tree, lang, clause, cases = register_leaf(
+                tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None)
+            columns = list(lang)
+            columns[0] = STMChunks.write(lang[0], index, peak.evidence.sum(-1, keepdim=True).to(lang[0]), committed)
+            columns[7] = ShortTermMemory.functional_wholes_push(
+                lang[7], committed, _gather_unit_column(unit_parent, index), index,
+                _gather_unit_column(unit_clause, index))
+            columns[17] = clause
+            columns[22] = language.push_unary_history(lang[22], committed[:, None])
+            occupation = _gather_word(occupations, index).reshape(B, 1, -1)
+            columns[24] = torch.where(committed[:, None, None],
+                                      torch.cat((occupation, lang[24][:, :-1]), 1), lang[24])
+            if case_enabled:
+                columns[case_start:] = cases
+            return tree, tuple(columns), slot, where
+
+        def lexical_leaf(cs_sym_payload, index, current_cs_lang, current_stm, attended_concept):
+            from Memory import STMChunks
+            (symbolic_event, symbolic_orders, row, activation, _, _, _, _, commit,
+             _, _, leaf_evidence) = cs_sym_payload[:12]
+            word_idea = symbolic_event[:, 0, :]
+            word_atoms = getattr(isp, '_ar_word_concept_atoms', None)
+            if torch.is_tensor(word_atoms):
+                # The read is signed; a stored word carries its unsigned
+                # form presence and the payload's two independent lanes.
+                word_idea = interpretation.activate(
+                    _gather_word(word_atoms, index).reshape(B, concept_dim),
+                    activation.reshape(B), evidence=leaf_evidence)
+                when_start = self.symbolSpace.ltm_store.when_start
+                if when_start is not None:
+                    band_start = max(0, when_start - WHERE_WIRES)
+                    word_idea[:, band_start:when_start + 4] = (
+                        symbolic_event[:, 0, band_start:when_start + 4])
+            if torch.is_tensor(grammar_leaf_mask) and not sentence_transactions:
+                commit = commit & _gather_word(grammar_leaf_mask, index).reshape_as(commit)
+
+            # With every node of the tree held the word is dropped: it is not
+            # placed, and nothing of it is written.
+            pre_state = current_stm
+            # The conceptual pass also reports its fold depth. A lexical
+            # leaf's order is the order of its staged word row, not that depth.
+            word_orders = word_view(isp, 'concept_orders') if canonical else concept_orders
+            word_rows = word_view(isp, 'concept_rows') if canonical else concept_rows
+            word_order = (_gather_word(word_orders, index).reshape(B)
+                          if torch.is_tensor(word_atoms) and torch.is_tensor(word_orders)
+                          else symbolic_orders[:, 0].to(dtype=torch.long))
+            if torch.is_tensor(word_atoms) and torch.is_tensor(word_rows):
+                row = _gather_word(word_rows, index).reshape(B)
+            has_word_row = row >= 0
+            if attended_concept is not None:
+                att_row, att_act, att_idea = attended_concept
+                row = torch.where(has_word_row, row, att_row.to(row))
+                word_order = torch.where(has_word_row, word_order, 0)
+                activation = torch.where(has_word_row, activation.reshape(B), att_act.to(activation)).reshape_as(activation)
+                if att_idea is not None:
+                    fallback_idea = (F.pad(att_idea, (0, concept_dim - att_idea.shape[-1]))
+                                     if att_idea.shape[-1] < concept_dim else att_idea[..., :concept_dim])
+                    word_idea = torch.where(has_word_row[:, None], word_idea, fallback_idea.to(word_idea))
+            grammar_order = torch.zeros_like(word_order)
+            commit = commit & (STMChunks.held(pre_state).sum(-1) < capacity).reshape(commit.shape)
+            pushed_word = ShortTermMemory.functional_push_step_masked(
+                pre_state, word_idea, commit, word_order, grammar_order,
+                row, activation)
+            wholes = ShortTermMemory.functional_wholes_push(
+                current_cs_lang[7], commit,
+                _gather_unit_column(unit_parent, index),
+                index.reshape(-1).expand(B),
+                _gather_unit_column(unit_clause, index))
+            # Stage one keeps the word. Its object is evaluated only after
+            # the read, by the same recorded formula used for its extension.
+            resolved = pushed_word
+            object_gate = commit.reshape(B) & has_word_row.reshape(B)
+            physical = STMChunks.at(resolved)
+            stamped = list(resolved)
+            _word_bands = {}
+            for field, name in ((STMChunks.WHERE,'symbol_where'), (STMChunks.WHEN,'symbol_when')):
+                bands = word_view(isp, name)
+                if torch.is_tensor(bands):
+                    gathered_band = _gather_word(bands, index).reshape(B, -1)
+                    _word_bands[field] = gathered_band
+                    stamped[field] = STMChunks.write(resolved[field], physical, gathered_band, commit.reshape(B))
+            when_start = self.symbolSpace.ltm_store.when_start
+            if when_start is not None:
+                point = STMChunks.gather(resolved[0],physical.clamp_min(0)[:,None])[:,0].clone()
+                when_vals = (_word_bands[STMChunks.WHEN] if STMChunks.WHEN in _word_bands
+                             else STMChunks.gather(stamped[STMChunks.WHEN],physical.clamp_min(0)[:,None])[:,0])
+                point[:,when_start:when_start+4] = when_vals
+                if when_start >= WHERE_WIRES:
+                    where_vals = (_word_bands[STMChunks.WHERE] if STMChunks.WHERE in _word_bands
+                                  else STMChunks.gather(stamped[STMChunks.WHERE],physical.clamp_min(0)[:,None])[:,0])
+                    point[:,when_start-WHERE_WIRES:when_start] = where_vals
+                stamped[0] = STMChunks.write(resolved[0],physical,point,commit.reshape(B))
+            resolved = tuple(stamped)
+            # The word tree carries lexical identities, not physical rows.
+            native_ids = word_view(isp, 'concept_ids')
+            word_ids = (_gather_word(native_ids, index).reshape(B) if torch.is_tensor(native_ids)
+                        else torch.full_like(current_stm[1], -1))
+            final_stm, current_cs_lang, clause_state, case_state = register_leaf(
+                resolved, current_cs_lang, index, commit, word_ids, object_gate,
+                word_ids if torch.is_tensor(native_ids) else None)
+            return final_stm, current_cs_lang, clause_state, case_state, wholes, commit, word_idea
+
         def stage_cs_lang(cs_sym_payload, index, _live,
                           current_cs_lang, current_stm, *, at_close=None, symbol_read=None, word_occupation=None, round_log=None,
                           round_column=None, turns_left=None, round_closes=False, only_rule=None, deposit=True, legal=False,
@@ -24287,117 +24447,26 @@ class BasicModel(BaseModel):
                     reference_scope=clause_state if sentence_transactions else None,
                     previous_unary=current_cs_lang[22],
                     policy_grad=False, symbol_read=None, legality=True)
-            word_idea = symbolic_event[:, 0, :]
-            word_atoms = getattr(isp, '_ar_word_concept_atoms', None)
-            if torch.is_tensor(word_atoms):
-                # The read is signed; a stored word carries its unsigned
-                # form presence and the payload's two independent lanes.
-                word_idea = interpretation.activate(
-                    _gather_word(word_atoms, index).reshape(B, concept_dim),
-                    activation.reshape(B), evidence=leaf_evidence)
-                when_start = self.symbolSpace.ltm_store.when_start
-                if when_start is not None:
-                    band_start = max(0, when_start - WHERE_WIRES)
-                    word_idea[:, band_start:when_start + 4] = (
-                        symbolic_event[:, 0, band_start:when_start + 4])
-            if torch.is_tensor(grammar_leaf_mask) and not sentence_transactions:
-                commit = commit & _gather_word(grammar_leaf_mask, index).reshape_as(commit)
-
-            # With every node of the tree held the word is dropped: it is not
-            # placed, and nothing of it is written.
             from Memory import STMChunks
-            pre_state = current_stm
-            pre_applied = torch.zeros_like(
-                current_stm[1], dtype=torch.bool)
+            # A direct pump has already committed its leaf. A grammar
+            # round has no lexical arrival, even in a mixed batch.
+            direct_round = self.single_pump and not deposit
+            if direct_round:
+                final_stm = current_stm
+                clause_state = current_cs_lang[17]
+                case_state = current_cs_lang[case_start:] if case_enabled else ()
+                wholes = current_cs_lang[7]
+                word_idea = symbolic_event[:, 0, :]
+            else:
+                (final_stm, current_cs_lang, clause_state, case_state,
+                 wholes, commit, word_idea) = lexical_leaf(
+                    cs_sym_payload, index, current_cs_lang, current_stm, attended_concept)
             pre_op = torch.full_like(current_stm[1], -1)
-            pre_valid = torch.zeros_like(pre_applied)
-            pre_loss = word_idea.new_zeros(B)
-            # The conceptual pass also reports its fold depth. A lexical
-            # leaf's order is the order of its staged word row, not that depth.
-            word_orders = word_view(isp, 'concept_orders') if canonical else concept_orders
-            word_rows = word_view(isp, 'concept_rows') if canonical else concept_rows
-            word_order = (_gather_word(word_orders, index).reshape(B)
-                          if torch.is_tensor(word_atoms) and torch.is_tensor(word_orders)
-                          else symbolic_orders[:, 0].to(dtype=torch.long))
-            if torch.is_tensor(word_atoms) and torch.is_tensor(word_rows):
-                row = _gather_word(word_rows, index).reshape(B)
-            has_word_row = row >= 0
-            if attended_concept is not None:
-                att_row, att_act, att_idea = attended_concept
-                row = torch.where(has_word_row, row, att_row.to(row))
-                word_order = torch.where(has_word_row, word_order, 0)
-                activation = torch.where(has_word_row, activation.reshape(B), att_act.to(activation)).reshape_as(activation)
-                if att_idea is not None:
-                    fallback_idea = (F.pad(att_idea, (0, concept_dim - att_idea.shape[-1]))
-                                     if att_idea.shape[-1] < concept_dim else att_idea[..., :concept_dim])
-                    word_idea = torch.where(has_word_row[:, None], word_idea, fallback_idea.to(word_idea))
-            grammar_order = torch.zeros_like(word_order)
-            commit = commit & (STMChunks.held(pre_state).sum(-1) < capacity).reshape(commit.shape)
-            pushed_word = ShortTermMemory.functional_push_step_masked(
-                pre_state, word_idea, commit, word_order, grammar_order,
-                row, activation)
-            wholes = ShortTermMemory.functional_wholes_push(
-                current_cs_lang[7], commit,
-                _gather_unit_column(unit_parent, index),
-                index.reshape(-1).expand(B),
-                _gather_unit_column(unit_clause, index))
-            chunk_slab, chunk_count = current_cs_lang[8], current_cs_lang[9]
-
-            # Stage one keeps the word. Its object is evaluated only after
-            # the read, by the same recorded formula used for its extension.
-            resolved = pushed_word
-            object_gate = commit.reshape(B) & has_word_row.reshape(B)
-            physical = STMChunks.at(resolved)
-            stamped = list(resolved)
-            _word_bands = {}
-            for field, name in ((STMChunks.WHERE,'symbol_where'), (STMChunks.WHEN,'symbol_when')):
-                bands = word_view(isp, name)
-                if torch.is_tensor(bands):
-                    gathered_band = _gather_word(bands, index).reshape(B, -1)
-                    _word_bands[field] = gathered_band
-                    stamped[field] = STMChunks.write(resolved[field], physical, gathered_band, commit.reshape(B))
-            when_start = self.symbolSpace.ltm_store.when_start
-            if when_start is not None:
-                point = STMChunks.gather(resolved[0],physical.clamp_min(0)[:,None])[:,0].clone()
-                when_vals = (_word_bands[STMChunks.WHEN] if STMChunks.WHEN in _word_bands
-                             else STMChunks.gather(stamped[STMChunks.WHEN],physical.clamp_min(0)[:,None])[:,0])
-                point[:,when_start:when_start+4] = when_vals
-                if when_start >= WHERE_WIRES:
-                    where_vals = (_word_bands[STMChunks.WHERE] if STMChunks.WHERE in _word_bands
-                                  else STMChunks.gather(stamped[STMChunks.WHERE],physical.clamp_min(0)[:,None])[:,0])
-                    point[:,when_start-WHERE_WIRES:when_start] = where_vals
-                stamped[0] = STMChunks.write(resolved[0],physical,point,commit.reshape(B))
-            resolved = tuple(stamped)
+            pre_valid = torch.zeros_like(current_stm[1], dtype=torch.bool)
+            chunk_slab, chunk_count = current_cs_lang[8:10]
             trace_state = current_cs_lang[1:6]
-            left_rows, right_rows = current_cs_lang[12], current_cs_lang[13]
+            left_rows, right_rows = current_cs_lang[12:14]
             position_slab, action_slab, attempted_slab = current_cs_lang[14:17]
-            final_stm = resolved
-            # The word tree carries lexical identities, not physical rows.
-            native_ids = word_view(isp, 'concept_ids')
-            word_ids = (_gather_word(native_ids, index).reshape(B) if torch.is_tensor(native_ids)
-                        else torch.full_like(current_stm[1], -1))
-            clause_state = scope.push(current_cs_lang[17], commit.reshape(B), word_ids)
-            from ChunkJournal import push as chunk_push
-            id_cursor = current_cs_lang[30]
-            resolved, clause_state, id_cursor = chunk_push(resolved, clause_state, commit.reshape(B),
-                word=word_ids,index=index.clamp(0,width-1),resolved=object_gate,
-                free_ids=language._free_transient_ids,records=current_cs_lang[20],
-                trial_base=language.chunk_journal.trial_base,trial_limit=language.chunk_journal.trial_limit,
-                pending_ids=language.chunk_journal.pending_ids,
-                lexical_word=(_gather_word(word_view(isp, 'concept_ids'), index).reshape(B)
-                    if torch.is_tensor(word_view(isp, 'concept_ids')) else None),
-                id_cursor=id_cursor, free_count=getattr(language, '_free_transient_count', None),
-                _regions=_compiled_regions)
-            import STMParse
-            final_stm = STMParse.push(resolved, index.clamp(0, width - 1), commit.reshape(B))
-            word_events = STMChunks.write(current_cs_lang[28], index.reshape(-1).expand(B),
-                torch.stack((current_cs_lang[27].amax(-1) + 1,
-                    (current_cs_lang[28][..., 0] >= 0).sum(-1), final_stm[STMChunks.DEPTH]), -1), commit.reshape(B))
-            current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
-            case_state = current_cs_lang[case_start:] if case_enabled else ()
-            if case_enabled and sentence_transactions:
-                case_state = CaseFlow.push(case_state, language._reference_bank.cases,
-                                           word_ids, commit.reshape(B))
             closing_events = current_cs_lang[18]
             # Only this round's choice can change. Record its numerical
             # frame locally, then publish the wide journal once.
@@ -24432,14 +24501,18 @@ class BasicModel(BaseModel):
                 reference_relations = current_cs_lang[21][streams, journal_columns]
             else:
                 operation_values, operation_refs, reference_relations = current_cs_lang[19:22]
-            unary_history = language.push_unary_history(current_cs_lang[22], commit)
-            if word_occupation is None:
-                word_occupation = _gather_word(occupations, index).reshape(B, -1)
-            word_occupation = word_occupation + language.parts_of_speech.expected_arguments(
-                symbol_read, word_occupation)
-            occupation_words = torch.where(commit.reshape(B, 1, 1),
-                torch.cat((word_occupation[:, None], current_cs_lang[24][:, :-1]), 1),
-                current_cs_lang[24])
+            if direct_round:
+                unary_history = current_cs_lang[22]
+                occupation_words = current_cs_lang[24]
+            else:
+                unary_history = language.push_unary_history(current_cs_lang[22], commit)
+                if word_occupation is None:
+                    word_occupation = _gather_word(occupations, index).reshape(B, -1)
+                word_occupation = word_occupation + language.parts_of_speech.expected_arguments(
+                    symbol_read, word_occupation)
+                occupation_words = torch.where(commit.reshape(B, 1, 1),
+                    torch.cat((word_occupation[:, None], current_cs_lang[24][:, :-1]), 1),
+                    current_cs_lang[24])
             log_probability_slab = current_cs_lang[23]
             round_active = (commit if deposit else row_gate).reshape(B).clone()
             post_op = torch.full_like(current_stm[1], -1)
@@ -24450,21 +24523,12 @@ class BasicModel(BaseModel):
             # SymbolSpace receives the concept's quantized 0-D reference
             # activation; identity is the staged object row.  Do not retain a
             # second word-wide copy of the continuous concept dictionary.
-            symbol_activation = torch.where(
-                row_gate,
-                activation.reshape(B, 1),
-                torch.zeros(B, 1, dtype=activation.dtype,
-                            device=activation.device))
-            next_symbol_activations = self._tensor_write_word_column(
-                current_cs_lang[0], index, symbol_activation)
-            write_word = row_gate
-            if not deposit or at_close:
-                # A separate closing is not another read of its source word.
-                # Keep that word's published activation when the NULL closing
-                # supplies a zero payload to the grammar.
-                write_word = torch.zeros_like(row_gate)
-            next_symbol_activations = torch.where(
-                write_word.reshape(B, 1, 1), next_symbol_activations, current_cs_lang[0])
+            next_symbol_activations = current_cs_lang[0]
+            if deposit and not at_close:
+                symbol_activation = torch.where(row_gate, activation.reshape(B, 1), 0.)
+                updated = self._tensor_write_word_column(next_symbol_activations, index, symbol_activation)
+                next_symbol_activations = torch.where(
+                    row_gate.reshape(B, 1, 1), updated, next_symbol_activations)
             # Every non-final packed sentence receives the same bounded NULL
             # closing as the ordinary post-loop sentence boundary. The root is
             # stored at that sentence's end-word column, then only those rows
@@ -24995,7 +25059,7 @@ class BasicModel(BaseModel):
                 words, active, sentence_ids, stm_state, cs_sub_state,
                 cs_sym_state, cs_lang_state, empty_feedback,
                 stage_cs_sub, stage_cs_sym, canonical,
-                stage_cs_lang, incoming_trust=trust, word_sources=source_fold)
+                stage_cs_lang, incoming_trust=trust, word_sources=source_fold, direct_leaf=direct_leaf)
         else:
             # Outside a sentence there is no loop of rounds, and a compose
             # rule is taken only by a round of the loop: the words are

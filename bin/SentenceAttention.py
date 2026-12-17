@@ -82,6 +82,20 @@ class SentenceField:
         field.use_packed_state(state)
         return field
 
+    def enqueue(self, peak, where, rows, language):
+        """Record the actual concept and evidence at the selected source."""
+        start = self.model.where_registry.decode(where).long()
+        extent = torch.where(where.ne(0).any(-1, keepdim=True),
+                             torch.stack((start, start + 1), -1), -1)
+        at = (self.positions[None] == peak.place[:, None]) & rows[:, None]
+        support = torch.nn.functional.pad(peak.evidence[:, None].to(self.support),
+                                          (0, 0, self.support.shape[2] - 1, 0))
+        state = Arrivals(*(getattr(self, name) for name in Arrivals._fields))
+        (self.where, self.support, self.identities, self.admission, self.valid,
+         self.iterations, self.arrival_turn, self.turn) = state.record(
+             at, extent, support, peak.identity, rows)
+        self.remember(peak.place, rows, language, arrives=True)
+
     def arrive(self, index, payload, native, rows, *, reading=None):
         """Retain only the interpreted occurrence's own evidence and address."""
         at, extent, support, identity = self.arrival_evidence(index, payload, native, rows, reading=reading)

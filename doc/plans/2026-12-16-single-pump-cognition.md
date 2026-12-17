@@ -20,14 +20,14 @@ with `laggedRounds`. The other experiments remain independent.
 The focused loop in [SentenceAttends](../../bin/SentenceAttends.py) reuses
 the opening reading when available. [GraphPump](../../bin/GraphPump.py)
 keeps physical expectations separate from raw observations. The ascent
-reuses the occurrence bank. An explicit look contributes a learned highlight
-to the same descent as ordinary activity. Union and intersection combine
+reuses the occurrence bank. Ordinary activity illuminates sensory cortex.
+There is no separate look choice or pending word in this schedule. Union and intersection combine
 the resident operand directly. Extension and intension consume the two
 directions already available. Motor proposals use the same bottom rows,
 with a pressure gate and a separate cursor per stream. An accepted stroke
 feeds its position, strongest address and strength into the following pump.
 
-With `viterbiCredit`, a local one-step concept error trains the highlight.
+With `viterbiCredit`, the policy learns from the commands actually issued.
 With `inverseSigmaPi`, the traversal stages sparse local learning records
 for the existing batch commit. `localBoundaryCut` remains separately selectable.
 The default loop and its trained heads remain available. The [measurements](../Testing.md#single-pump-cognition)
@@ -56,16 +56,14 @@ orders, quality equivalence and retirement of the old heads remain open.
 Apex means the decision point after the ascent. Attention can address a
 node at any order. It need not reduce the field to a single root. Treat `attend()`, `operator()` and `act()` as functions of
 one Attention decision. Every open FA pump must issue an explicit command.
-An individual head may hold when another head acts. The grammar head may
-hold only if a look can take a receipt now or the motor drive is positive.
-A pending receipt blocks that look until an enqueue releases it. If no
+The grammar head may hold when the motor drive is positive. If no
 command is available, issue `done`. The initial OA observation is independent
 of this FA choice.
 
 A failed command still counts as an attempt and retains its learning cost.
 A padded slot is outside the pump count even if the static device loop
-evaluates it. A separate `look()` may still acquire or select an
-occurrence. It must consume the common descent for its expectation.
+evaluates it. Seeing is automatic. Sensory activation alone cannot spend
+a turn or keep the grammar head idle.
 
 | Phase | Reads | Publishes |
 |---|---|---|
@@ -107,6 +105,31 @@ If an operation needs another ascent, preserve its continuation in STM and
 charge another pump. An explicit request to cognize or imagine consumes
 the corresponding phase of the schedule. No operator may recursively run
 a second graph traversal inside its handler.
+
+## Direct enqueue
+
+On each FA pump, the ascent preserves concept activity at each source
+location. Attention can choose `enqueue()` on that same pump, including
+the first. Among unread locations in the active sentence, select the
+concept and location with the greatest sum of positive For and Against
+magnitudes. Both lanes must come from that same position. An exact tie
+prefers the earlier location and then the first seat in the field. A
+supplied lesson can restrict the source positions. It cannot substitute a
+lexical concept for the winner. No positive evidence means no leaf.
+
+Deposit the winning physical concept with its evidence, source coordinates,
+state and percept support. Carry its identity into scope and parse records.
+Only a committed leaf consumes its source. An unsuccessful operation
+retains its policy cost. The common descent and the previous ascent
+supply the trace for the following pump. The shared Attention encoding,
+motor head and opening observation remain available.
+
+The old occurrence sampler, fragment request, pending unit, look policy
+credit and lexical arrival forecasts belong to the default schedule.
+Switching to direct enqueue changes those learning objectives. Keep the
+default available for comparison. Supervised pressure on unread input
+now targets enqueue directly. A deliberate `attend()` highlight remains
+a separate design question. The old look head is never invoked to provide it.
 
 ## How activation directs Attention
 
@@ -266,10 +289,8 @@ and `localBoundaryCut`.
    false by default in [the schema](../../data/model.xsd). Enabling them
    together does not select this new schedule. Require a separate opt-in
    for experimental behavior until the migration is accepted.
-3. Replace the dedicated LookNetwork descent and occurrence forecast tape
-   only after the shared read preserves the examined-window loss and
-   request gradient. If a distinct target cannot be derived locally,
-   record the missing dependency and keep the earlier path as a control.
+3. Compare the direct sensory route with the legacy look and arrival
+   objectives on held-out skills before changing the default.
    Audit [all six expectation mechanisms](../ExpectationRetention.md#which-expectation-is-being-tested)
    for concealed input, omission, priors, arrival, root and Sleep semantics.
 4. Replace the independent motor descent after matching cursor, articulation,

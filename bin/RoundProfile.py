@@ -30,7 +30,7 @@ def measure(invoke, *, synchronize=None, single_pump=False):
                     if isinstance(c, CodeType) and c.co_name == 'apply_rule')
         stages.update({Attends._pump_up.__code__: "Ascent",
                        GraphPump.descend.__code__: "Descent",
-                       Attends._enqueue.__code__: "Enqueue",
+                       GraphPump.enqueue.__code__: "Enqueue",
                        rule: "Rule",
                        Attends._field_step.__code__: "Field",
                        GraphPump.register.__code__: "Feedback"})
