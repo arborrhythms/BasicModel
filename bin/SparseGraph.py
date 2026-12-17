@@ -49,6 +49,8 @@ def _basis(w):
 @torch.no_grad()
 def factors(w):
     """Thin factors of a signed bank, including rank-deficient inputs."""
+    if not w.numel():
+        return w.new_empty(w.size(0), 0), w.new_empty(0), w.new_empty(w.size(1), 0)
     transposed = w.size(0) > w.size(1)
     a = w.T if transposed else w
     u = _basis(a)
@@ -80,6 +82,8 @@ def factors(w):
 
 def inverse_matrix(triple):
     u, s, v = triple
+    if not s.numel():
+        return v.new_zeros(v.size(0), u.size(0))
     cutoff = (s.amax() * 2.**-12).clamp_min(2.**-20)
     reciprocal = torch.where(s > cutoff, s.reciprocal(), 0.)
     return (v * reciprocal) @ u.T
@@ -121,8 +125,12 @@ class Operator:
             free = self.weight.clone()
             free[:, self.held] = 0
             self.free_inverse = inverse_matrix(factors(free))
-        self.indices = self.weight[:self.narrow].abs().topk(min(K, self.weight.size(1)), 1).indices
-        self.weights = self.weight[:self.narrow].gather(1, self.indices)
+        if self.narrow and self.weight.size(1):
+            self.indices = self.weight[:self.narrow].abs().topk(min(K, self.weight.size(1)), 1).indices
+            self.weights = self.weight[:self.narrow].gather(1, self.indices)
+        else:
+            self.indices = self.weight.new_empty((self.narrow, 0), dtype=torch.long)
+            self.weights = self.weight.new_empty((self.narrow, 0))
 
     def apply(self, x):
         with torch.autocast(x.device.type, enabled=False):
@@ -155,6 +163,8 @@ class Operator:
     def oja(self, x, y, rate, *, defer_refresh=False):
         """Matched input/output columns. Sanger updates and diagonal regression."""
         x, y = x.float().flatten(1), y.float().flatten(1)
+        if not x.size(1) or not self.weight.numel():
+            return self.weight if defer_refresh else None
         scale = torch.maximum(x.norm(dim=0), y.norm(dim=0)).clamp_min(1.)
         x, y = x / scale, y / scale
         a, b = self.V.T @ x, self.U.T @ y
