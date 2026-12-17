@@ -318,10 +318,14 @@ def test_answer_path_modules_join_the_live_optimizer_and_move(loop_model):
     optimizer = m.getOptimizer(lr=.001)
     m.runBatch(train=True, optimizer=optimizer, batchSize=2, batch_override=_loop_batch(m))
     ids = [id(p) for group in optimizer.param_groups for p in group['params']]
+    from learner_fixtures import local_ids
+    # Each policy parameter has one learner: the optimizer, once, or (under
+    # the inverse session) its own Sigma/Pi stage.
+    local = local_ids(m)
     policy = tuple(m.languageSpace.generate_parameters())
-    assert all(ids.count(id(p)) == 1 for p in policy)
+    assert all(ids.count(id(p)) == 1 or (id(p) in local and id(p) not in ids) for p in policy)
     groups = m.objective_parameter_groups(optimizer)
-    assert {id(p) for p in policy} <= {id(p) for p in groups['output']}
+    assert {id(p) for p in policy} - local <= {id(p) for p in groups['output']}
     m.to(dtype=torch.float64)
     assert all(p.dtype == torch.float64 for p in policy)
 
