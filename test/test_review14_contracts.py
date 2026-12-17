@@ -103,7 +103,9 @@ def test_sentence_reverse_reaches_native_prototypes_and_evidence(monkeypatch, ea
             # The native prototypes, and the order-zero Sigma that reads the
             # basic percepts (rule 8b; the feature table is no longer read).
             parameters = [self.perceptualSpace.subspace.what.W]
-            parameters += [self._concept_owner().order_zero.value]
+            # Its four routes hold the weights when two channels are read (7a23c593db).
+            sigma = self._concept_owner().order_zero
+            parameters += [sigma.value if sigma.four_routes is None else sigma.four_routes]
             parameters = list({id(p):p for p in parameters if torch.is_tensor(p) and p.requires_grad}.values())
             grads = torch.autograd.grad(total, parameters, retain_graph=True, allow_unused=True)
             observations.append([0. if g is None else float(g.detach().abs().max()) for g in grads])
@@ -113,6 +115,9 @@ def test_sentence_reverse_reaches_native_prototypes_and_evidence(monkeypatch, ea
     try:
         raw,target = next(iter(data.data_loader(split='train',num_streams=4)))
         batch = model.inputSpace.prepInput(raw), model.outputSpace.prepOutput(target)
+        # Reading creates no word (b6ee83f84e): the sentence's forms are declared.
+        from nomination_fixtures import nominated_sentences
+        nominated_sentences(model, [model._bytes_to_text(x).rstrip(chr(0)) for x in raw])
         # Check the training gradients from the native observation.
         model.runBatch(train=True, optimizer=optimizer, batchSize=4, split='train', batch_override=batch)
         assert int(model._concept_owner().basic_percepts.count) > 0
