@@ -360,6 +360,9 @@ def calibrate_model_batch_size(
             if torch.is_tensor(buf):
                 with torch.no_grad():
                     saved_ps_tensors.append((buf, buf.detach().clone()))
+    # The probe's readings seat their bytes and places in the first Pi's inventory.
+    basic = getattr(ps, "basic_percepts", None)
+    saved_basic = copy.deepcopy(basic.state_dict()) if basic is not None else None
     ltm_store = getattr(ss, "ltm_store", None) if ss is not None else None
     saved_ltm_count = int(ltm_store.count.item()) if (ltm_store is not None and hasattr(ltm_store, "count")) else 0
     saved_ltm_names_issued = (
@@ -582,6 +585,8 @@ def calibrate_model_batch_size(
         with torch.no_grad():
             for tgt, snap in saved_ps_tensors:
                 tgt.copy_(snap)
+        if saved_basic is not None:
+            basic.load_state_dict(saved_basic)
         for s, prev_frozen in saved_frozen:
             object.__setattr__(s, "_online_learning_frozen", prev_frozen)
 
