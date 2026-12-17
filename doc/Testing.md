@@ -5893,3 +5893,22 @@ reconstruction, and any first failing operator. Compare the shared symbol
 distance calculation and replay of the predictor, masked evidence and joint
 look credit against the original forward and backward results. This follow-up
 has no new MPS measurement.
+
+### Opt-in Bellman/Viterbi scalar credit and SigmaPi ActivationPredictor (2026-12-16)
+
+Branch `antigravity/viterbi-bellman-sigmapi` off integrated `main` (`2f3fc9e668`). Both `architecture.viterbiCredit` and `architecture.sigmaPiPredictors` remain `false` by default in [model.xsd](../data/model.xsd).
+
+- **What landed:** [ViterbiCredit.py](../bin/ViterbiCredit.py) (`bellman_trace_backup` with `S > 1` segment boundary isolation, `tree_bellman_backup` for parse-tree child credit, `detach_carry` to cut cross-round grammar/pool carries), optional scalar critic head `AttentionNetwork.value_head` (`output.viterbi_critic` on chooser/reconstruction ownership), and optional `SigmaPi4Stack` backing for `ActivationPredictor` in [Expectation.py](../bin/Expectation.py) (plus `@torch.no_grad()` `local_inverse_step`).
+- **CPU verification (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off`):**
+  - Integrated `main` (`2f3fc9e668`) merge sweep across overlapping Claude/Codex suites: `281 passed, 1 failed` in `303.08s` (`test_scalar_views_do_not_rewrite_a_words_existing_member_collection` pre-existing mismatch from `b6ee83f84e` concept-minting retirement; `test_ltm_deferred_writes_and_zero_host_reads` `4/4`, `test_memory_cache` `10/10`, `test_brick_host_boundary` `13/13`, `test_device_brick` `7/7`, `test_item10_host_reads` `18/18`, `test_item10_sentence_bricks` `30/30`, `test_identity_threading` `47/47`, `test_doc_links` `130/130`).
+  - Feature branch suite: `test/test_viterbi_sigmapi.py` `5/5`, `test/test_brick_host_boundary.py` `13/13`, `test/test_item10_sentence_bricks.py` `30/30`, `test/test_doc_links.py` `130/130`; `test/test_inverse_sigma_pi.py` `14/15` (`test_projection_collects_local_credit_without_optimizer_ownership` hit one unseeded near-zero random draw and passed `1/1` in `5.04s` on immediate rerun).
+- **MPS `bf16` eager `B=4` comparison (`data/BasicModel_dev4096.xml`, `math_chain`, `seed=1`, 1 warmup + 1 measured brick):**
+
+| Config | Conflicts | Steady (`sent/s`) | Measured brick (`s`) | `Attends.run` (`s`) | `GradientProjection.backward` (`s`) | Alloc / Driver (`MiB`) | `input_reconstruction` |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Baseline (`viterbiCredit=false`, `sigmaPiPredictors=false`) | 0 | 0.076 (`52.96s`) | 52.212 (`0.077`) | 30.017 | 16.879 | 877.3 / 3,119.6 | `0.658434 -> 0.379815` |
+| `viterbiCredit=true`, `sigmaPiPredictors=false` | 0 | **0.080 (`49.79s`)** | **49.352 (`0.081`)** | **28.433** | **15.811** | 878.4 / **2,687.6** | `0.658434 -> 0.379815` |
+| `viterbiCredit=true`, `sigmaPiPredictors=true` | 0 | 0.071 (`56.20s`) | 55.609 (`0.072`) | 32.821 | 17.087 | 881.0 / 2,855.6 | `0.658434 -> 0.379815` |
+
+- **Diagnosis:** Cutting cross-round grammar/pool carries (`viterbiCredit=true`) lowered steady brick time by `6.0%` (`52.96s -> 49.79s`), active gradient-receiving tensors (`69 -> 63`), and MPS driver footprint by `13.8%` (`3,119.6 -> 2,687.6 MiB`) with exact reconstruction parity. `~15.8s` of backward still remains inside the 52 rounds' per-round autograd (`_checkpointed_narrow` recomputation, `LookForecast`, and `ActivationPredictor`), and `SigmaPi4Stack` `SequentialHouseholder`/SVD layers cost `+6.1%` while still differentiated through autograd. Phase 2 should route per-round `ActivationPredictor` (`local_inverse_step`) and `LookForecast`/graph updates onto `@torch.no_grad()` local inverse updates so the per-round backward tape collapses too.
+
