@@ -147,10 +147,12 @@ class _Inverse(torch.autograd.Function):
     def backward(ctx, g):
         w, m = ctx.saved_tensors
         with torch.autocast(w.device.type, enabled=False):
-            gm = g.float() @ m.T
+            g = g.float()
+            gm = g @ m.T
             a = g.T @ m
-            return (-m.T @ gm + (a - (w @ m) @ a) @ m.T
-                    + m.T @ (gm.T - (gm.T @ m) @ w)), None
+            grad_w = (-m.T @ gm + (a - (w @ m) @ a) @ m.T
+                      + m.T @ (gm.T - (gm.T @ m) @ w))
+            return grad_w.to(w), None
 
 
 class Operator:

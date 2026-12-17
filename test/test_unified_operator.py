@@ -148,3 +148,15 @@ def test_conflicting_candidate_cannot_revise_an_established_percept():
     torch.testing.assert_close(result, torch.tensor([[.5, .5], [0., .5]]))
     grad, = torch.autograd.grad(result[1].sum(), sums)
     torch.testing.assert_close(grad[..., 0], torch.tensor([[-2., -2.], [4., 4.]]))
+
+
+def test_inverse_backward_accepts_bfloat16_cotangent():
+    from SigmaPiOperator import _Inverse, inverse_matrix, factors
+    w = torch.randn(4, 3, requires_grad=True)
+    m = inverse_matrix(factors(w.detach()))
+    cotangent = torch.randn_like(m)
+    out_fp32 = _Inverse.apply(w, m)
+    expected, = torch.autograd.grad(out_fp32, w, cotangent)
+    out_bf16 = _Inverse.apply(w, m)
+    actual, = torch.autograd.grad(out_bf16, w, cotangent.bfloat16())
+    torch.testing.assert_close(actual, expected, atol=2e-2, rtol=2e-2)
