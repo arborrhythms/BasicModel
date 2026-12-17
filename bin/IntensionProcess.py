@@ -302,6 +302,11 @@ def extend(owner, current, *, stm=None, quantize_unidentified=True):
         field = torch.where(empty, seed.to(field).expand_as(field), field)
     up = process(owner, field, present_only=True, include_wholes=True, include_parts=False)
     down = process(owner, field, present_only=True, include_wholes=False, include_parts=True, transpose=True)
+    return merge_extension(owner, field, up, down)
+
+
+def merge_extension(owner, field, up, down):
+    """Combine the two directions only at established structural seats."""
     # An unassigned candidate can respond to every seed at random.
     # It is not a structural witness. Preserve explicit seed evidence.
     from FieldProjection import seated_names
@@ -378,6 +383,11 @@ def intend(owner, current):
     field = _as_field(current)
     up = process(owner, field, present_only=True, include_wholes=True, include_parts=False)
     down = process(owner, field, present_only=True, include_wholes=False, include_parts=True, transpose=True)
+    return peak(field, up, down)
+
+
+def peak(field, up, down):
+    """Select the triangulated peak on already traversed fields."""
     extended = torch.maximum(up, down)
     up_for_gain = (up[..., 0] - field[..., 0]).clamp_min(0.0)
     down_for_gain = (down[..., 0] - field[..., 0]).clamp_min(0.0)

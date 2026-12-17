@@ -721,6 +721,8 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         code[..., -ps.subspace.nWhen:] = when[:, :span].to(code)
     recovered = sub.carrier_like()
     recovered._radix_activity = NativeActivity(selected, strength, code, amounts)
+    if getattr(model, "single_pump", False) and not is_motor and not is_held:
+        recovered._pump_bottom = held.detach()
     return recovered
 
 

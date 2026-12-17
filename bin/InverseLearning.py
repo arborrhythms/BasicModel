@@ -832,6 +832,9 @@ class InverseConceptualOrderTrainer:
         stated = torch.ones_like(cols, dtype=torch.bool)
         lo = 0
         for layer, field in zip((p for p in self.store.field_pi if p.nOutput), pools):
+            if field is None:
+                lo += layer.nOutput
+                continue
             inside = (cols >= lo) & (cols < lo + layer.nOutput)
             r = cols[inside] - lo
             coords = layer.coordinates[r]
@@ -869,7 +872,7 @@ class InverseConceptualOrderTrainer:
 
     @torch.no_grad()
     def apply_receipt(self, order, receipt):
-        """Consume the actual opening descent once, after the optimizer succeeds."""
+        """Consume one matched descent, after the optimizer succeeds."""
         if order == 0:
             self._percepts(*receipt)
             return

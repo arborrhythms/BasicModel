@@ -37,7 +37,8 @@ def measure(invoke, *, synchronize=None):
             return
         if code is body:
             scheduled = sys._getframe(1).f_locals['loop_state'][0]
-            masks.append((scheduled[3], scheduled[10], scheduled[7]))
+            if len(scheduled) > 2:
+                masks.append((scheduled[3], scheduled[10], scheduled[7]))
         if code in descents:
             purpose = stack[-1][0] if stack else "outside rounds"
             caller = sys._getframe(2).f_code
@@ -52,6 +53,9 @@ def measure(invoke, *, synchronize=None):
     def leave(code, offset, result):
         if synchronize is not None and code in stages:
             synchronize()
+        if code is Attends._choose_round.__code__ and result is not None:
+            if getattr(sys._getframe(1).f_locals['self'].model, 'single_pump', False):
+                masks.append((result[3], result[10], result[7]))
         if code is completed:
             owner = sys._getframe(1).f_locals['self']
             count = owner._decision_count
@@ -119,16 +123,24 @@ def measure_work(invoke, synchronize):
         if code is body:
             frame = sys._getframe(1).f_locals
             scheduled = frame['loop_state'][0]
-            masks.append((scheduled[3], scheduled[4], scheduled[5], scheduled[6],
-                          scheduled[7], scheduled[8], scheduled[10]))
+            if len(scheduled) > 2:
+                record(scheduled)
         else:
             synchronize()
             splits.append([perf_counter()])
 
+    def record(scheduled):
+        masks.append(tuple(scheduled[i] for i in (3, 4, 5, 6, 7, 8, 10)))
+
     def leave(code, offset, result):
+        if code is choice:
+            if result is not None and getattr(sys._getframe(1).f_locals['self'].model, 'single_pump', False):
+                record(result)
+            return
         synchronize()
         splits[-1].append(perf_counter())
 
+    choice = Attends._choose_round.__code__
     backward = GradientProjection.backward.__code__
     events = monitor.events
     monitor.use_tool_id(tool, 'brick work')
@@ -136,13 +148,14 @@ def measure_work(invoke, synchronize):
         monitor.register_callback(tool, events.PY_START, enter)
         monitor.register_callback(tool, events.PY_RETURN, leave)
         monitor.set_local_events(tool, body, events.PY_START)
+        monitor.set_local_events(tool, choice, events.PY_RETURN)
         monitor.set_local_events(tool, backward, events.PY_START | events.PY_RETURN)
         start = perf_counter()
         result = invoke()
         synchronize()
         stop = perf_counter()
     finally:
-        for code in (body, backward):
+        for code in (body, choice, backward):
             monitor.set_local_events(tool, code, 0)
         for event in (events.PY_START, events.PY_RETURN):
             monitor.register_callback(tool, event, None)

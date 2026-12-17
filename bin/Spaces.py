@@ -17209,8 +17209,10 @@ class ConceptualSpace(Space):
                 continue
             # A candidate-only Sigma masks every other current order.
             # Keep the physical offsets and the independent bias/delay
-            # suffix. Learning and indexed readers need all lower orders.
+            # suffix. Keep the physical position in the learning receipt.
             if source_range is not None and hi <= source_range[0]:
+                if pools is not None:
+                    pools.append(None)
                 results.append(columns[lo:hi])
                 lo = hi
                 continue
