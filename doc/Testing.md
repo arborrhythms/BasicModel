@@ -5816,3 +5816,80 @@ both revisions. Eight involve missing `answers_intensity` on the test
 model, one repeats `exist`, and one concerns occurrence provenance.
 
 All 130 documentation link checks passed with the WikiOracle parent docs available.
+
+## Item 2 accelerator boundary follow-up, 2026-12-16
+
+**The exit gate remains open.** The starting counts come from the development
+samples recorded at `29ce2b267e`. The new probes ran on `6d80973d7`. Each triplet counts reads before,
+at and after the packet. Any nonzero pre-packet count fails the command.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin
+.venv/bin/python test/probe_brick_host_boundary.py --model data/BasicModel_dev4096.xml --data math_chain --batch-size 8 --warmup-bricks 1 --measure-bricks 1 --seed 1
+```
+
+For the two rollover runs add `--sentences-per-brick 2` and use the batch
+size in the table. No run enables CPU shortcuts. The one measured brick
+follows a single warmup. The CPU benchmark uses `bin/bench_sentence_speed.py`
+with the same arguments plus `--mode steady --output <receipt.json>`.
+Measure speed separately because the census tracks tensor provenance.
+The seed belongs to this repeatable measurement only.
+
+| S | B | Starting reads | Observed reads | CPU steady sent/s | Input reconstruction |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 8 | 681 / 1 / 0 | 351 / 1 / 0 | 0.739 | 0.5167574882507324 |
+| 2 | 4 | 588 / 1 / 0 | 294 / 1 / 0 | 0.543 | 0.6203904151916504 |
+| 2 | 8 | 102 / 1 / 0 | 85 / 1 / 0 | 0.567 | 0.5408159494400024 |
+
+All three probes exited 1. The S=1 reconstruction matches the starting
+revision exactly. The separate speed samples completed 8, 5 and 9 sentences
+respectively. These are single-brick observations on a shared machine.
+Earlier attempts exceeded the 8 GiB worker limit. After replaying large
+intermediates during backward, the S=2 B=8 census peaked at 7,475,072 KiB
+sampled RSS.
+
+The first S=1 census after the role, root and ledger changes gave
+477 / 1 / 0 with exact reconstruction. A trace of the measured sentence
+showed an episode taking `exist` repeatedly until cutoff. This operation
+can read a timeline or LTM. Treating every still-open field as concluded
+would discard those reads. The remaining serial path builds candidates,
+decodes selections and publishes results. The variable-length reference
+preview still reads a packed batch of seats. Percept staging and clause
+construction also need further work.
+
+Of the 351 pre-packet reads in S=1, 36 came from `ReferenceLedger.token_of`.
+Candidate construction, action selection, STM enumeration and serialization
+accounted for 135 more. The S=2 B=8 sample did not exercise that serial
+episode and still made 85 reads, including eight in `role_mask_flags`.
+The two B=8 samples respectively cover 123 and 66 distinct pre-packet
+read sites across 41 and 25 source files.
+
+The local gate now covers the whole of `SentenceAttends`, `StreamBrick`
+and automatic root execution during the two rollover checks. The device
+menu checks rule availability, exact STM timestamps, occupied roles and
+remaining work. Request slab overflow invalidates the packet. Training
+breaks compact historical rows to pending references and preserve logical
+handles through checkpoint restore.
+
+The combined CPU rerun passed 115 checks across the host-read, brick,
+packet, ledger, reference, controller, STM, occupation and existence tests.
+Pytest filtered four existing `mtm_reidentification` cases for a missing
+phase artifact. Calling the four cases directly failed their identity
+assertions on both the starting revision and this branch. Separate runs
+passed all 40 sentence brick and root tests, the retirement tests and all
+six full-graph cases with `RUN_SLOW=1 RUN_SLOW_FRACTION=1`. The full-graph
+run preceded the last eager joint look replay change. All 130 documentation
+link checks passed with the WikiOracle parent documentation available.
+A further 61 reference and operation catalog tests passed after updating
+the stale intuition capability fixture to check the operand and return the
+prediction and write flag together. The unified controller and retirement
+tests needed no changes in this follow-up.
+
+**Antigravity handoff.** Recheck MPS bf16 eager and Inductor for B=4 and
+B=8 at S=1 and S=2 using the same workload. Keep the standard memory limit.
+Report compile and steady times separately, peak allocated and driver memory,
+reconstruction, and any first failing operator. Compare the shared symbol
+distance calculation and replay of the predictor, masked evidence and joint
+look credit against the original forward and backward results. This follow-up
+has no new MPS measurement.
