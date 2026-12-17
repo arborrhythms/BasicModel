@@ -26,10 +26,10 @@ def test_signed_containment(op):
     assert out['witnesses']
 
 
-def test_exist_reads_the_named_extension():
+def test_exist_reads_the_named_extension(existence_grammar):
     from test_item6_2_thinking import world
     from Memory import LTM0
-    model, registry, _, (a, _, _) = world()
+    model, registry, _, (a, _, _) = world(grammar_file=existence_grammar)
     width = model.conceptualSpace.outputShape[-1]
     store = LTM0(width, capacity=8, percept_width=width, episodic_concepts=4)
     store._concept_owner = lambda: model.conceptualSpace

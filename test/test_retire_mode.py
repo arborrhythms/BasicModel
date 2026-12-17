@@ -243,12 +243,12 @@ def test_public_open_field_uses_the_same_controller(monkeypatch):
 
 @pytest.mark.parametrize('operation', ['recall', 'exist'])
 @pytest.mark.parametrize('budget', [0, 8])
-def test_chooser_opened_read_reuses_unchanged_chain_and_stamp(monkeypatch, budget, operation):
+def test_chooser_opened_read_reuses_unchanged_chain_and_stamp(monkeypatch, budget, operation, existence_grammar):
     from ClauseRow import attach_clause_index
     from Memory import LTM0
     from meaning_fixtures import replay_thought_plan
     from test_normal_thought_controller import _catalog_world
-    model, registry, memory, part, whole = _catalog_world()
+    model, registry, memory, part, whole = _catalog_world(grammar_file=existence_grammar)
     store = LTM0(16, capacity=8)
     attach_clause_index(model, store, model.conceptualSpace)
     model.symbolSpace.ltm_store = store

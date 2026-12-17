@@ -105,7 +105,9 @@
       <rule>O1 = not(I1)</rule>
       <rule>O1 = non(I1)</rule>
       <rule>O1 = bind(I1)</rule>
-      <rule>O1 = exist(I1)</rule>
+      <!-- <rule>O1 = exist(I1)</rule> -->
+      <!-- conclude records a stop, like done. Only act and attend
+           produce output. There is no separate conclude rule. -->
       <rule predicate="operation:is-a">O1 = is-a(I1, I2)</rule>
       <rule predicate="operation:has-a">O1 = has-a(I1, I2)</rule>
       <rule predicate="operation:define">O1 = define(I1, I2)</rule>

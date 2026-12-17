@@ -203,3 +203,14 @@ def _external_corpus_is_offline(monkeypatch):
             pytest.skip(str(error))
 
     monkeypatch.setattr(data, 'download_shard', local_shard)
+
+
+@pytest.fixture
+def existence_grammar(tmp_path):
+    """Exercise the optional unary face without enabling it in training."""
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / 'data' / 'complete.grammar'
+    rule = '<rule>O1 = exist(I1)</rule>'
+    grammar = tmp_path / 'with-existence.grammar'
+    grammar.write_text(source.read_text().replace(f'<!-- {rule} -->', rule))
+    return grammar

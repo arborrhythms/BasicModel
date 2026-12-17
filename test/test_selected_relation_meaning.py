@@ -13,9 +13,10 @@ from Understanding import Reading
 from test_query_vp_boundaries import _world
 
 
-def _program_owner(monkeypatch, *, face="part", interrogative=False, order_limit=None):
+def _program_owner(monkeypatch, *, face="part", interrogative=False, order_limit=None,
+                   grammar_file='complete.grammar'):
     cs, grammar, _legacy_registry, a, b, _context = _world(
-        capacity=160, order_limit=order_limit, reserve_grammar=True)
+        capacity=160, order_limit=order_limit, reserve_grammar=True, grammar_file=grammar_file)
     with torch.no_grad():
         cs.similarity_codebook.W.copy_(cs.similarity_codebook.W.sigmoid())
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
@@ -211,9 +212,9 @@ def test_unreduced_lexical_converse_uses_its_anchored_grammar_form(
     assert owner.program_meaning(legacy, registry) is None
 
 
-def test_selected_unary_thought_keeps_its_live_leaf_and_question_mode(monkeypatch):
+def test_selected_unary_thought_keeps_its_live_leaf_and_question_mode(monkeypatch, existence_grammar):
     """A thought-only unary has its own native VP without a compose no-op."""
-    _cs, _grammar, registry, owner, leaves, _program, _a, _b = _program_owner(monkeypatch)
+    _cs, _grammar, registry, owner, leaves, _program, _a, _b = _program_owner(monkeypatch, grammar_file=existence_grammar)
     assert all(rule.method_name != 'quantize' for rule in owner._compose_unary_rules)
     leaf = leaves[:1].detach().clone().requires_grad_()
     meaning = registry.form('exist', leaf[0])

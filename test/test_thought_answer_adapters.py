@@ -33,9 +33,9 @@ def test_bound_answer_preserves_the_three_roles_in_their_supplied_order():
     assert not language[10].any()
 
 
-def test_code_answer_uses_the_checked_atom_and_keeps_its_reference():
+def test_code_answer_uses_the_checked_atom_and_keeps_its_reference(existence_grammar):
     from Output import thought_answer_meanings
-    model, registry, memory, part, _whole = _catalog_world()
+    model, registry, memory, part, _whole = _catalog_world(grammar_file=existence_grammar)
     # A code-answer adapter consumes a placed atom, not an unplaced class.
     with torch.no_grad():
         model.conceptualSpace.similarity_codebook.W[model.conceptualSpace._concept_row_of(part[1])].fill_(.5)
@@ -136,10 +136,10 @@ def test_subgoal_carries_the_typed_child_result_into_the_answer(monkeypatch):
     memory.end_what_episode()
 
 
-def test_missing_code_is_incomplete_rather_than_a_zero_or_request_answer():
+def test_missing_code_is_incomplete_rather_than_a_zero_or_request_answer(existence_grammar):
     from Output import thought_answer_meanings
     from types import MappingProxyType, SimpleNamespace
-    model, registry, _memory, part, _whole = _catalog_world()
+    model, registry, _memory, part, _whole = _catalog_world(grammar_file=existence_grammar)
     query = registry.form("exist", registry._payload(part))
     checked = ThoughtResult(
         "exist", "conceptual-presence", "concept", "conceptual-presence",
@@ -150,12 +150,12 @@ def test_missing_code_is_incomplete_rather_than_a_zero_or_request_answer():
 
 
 @pytest.mark.parametrize('kind', ['set', 'concept', 'subgoal'])
-def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch, kind):
+def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch, kind, existence_grammar):
     from contextlib import nullcontext
     from types import SimpleNamespace
     from Understanding import Reading, Understanding
     from What import What
-    model, registry, memory, part, whole = _catalog_world()
+    model, registry, memory, part, whole = _catalog_world(grammar_file=existence_grammar)
     width = model.conceptualSpace.nDim  # the world's concept width (_D)
     query = registry.form('part', part, whole)
     if kind == 'set':

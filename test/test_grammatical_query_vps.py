@@ -16,10 +16,10 @@ from test_cs_symbol_table import _cs
 from test_query_vp_boundaries import _context
 
 
-def _world():
+def _world(grammar_file='complete.grammar'):
     cs = _cs()
     grammar = Grammar()
-    grammar.load_from_grammar_file('complete.grammar')
+    grammar.load_from_grammar_file(grammar_file)
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     base = cs.new_concept()
     force_order(cs, base, 0)
@@ -123,8 +123,8 @@ def test_unary_end_read_keeps_full_description_through_an_existing_occurrence():
     assert result['value'].scope == description.scope
 
 
-def test_missing_vp_binding_fails_without_lazy_reinstallation():
-    cs, registry, a, b, context = _world()
+def test_missing_vp_binding_fails_without_lazy_reinstallation(existence_grammar):
+    cs, registry, a, b, context = _world(grammar_file=existence_grammar)
     question = registry.form('exist', a)
     # Simulate a missing native record in an incomplete structural restore.
     del cs._concept_allocator.concepts[question.role_refs[1][1]]

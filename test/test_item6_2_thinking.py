@@ -18,12 +18,12 @@ from meaning_fixtures import unsupported as question
 from test_cs_symbol_table import _cs
 
 
-def world():
+def world(grammar_file='complete.grammar'):
     cs = _cs()
     with torch.no_grad():
         cs.similarity_codebook.W.copy_(cs.similarity_codebook.W.sigmoid())
     grammar = Grammar()
-    grammar.load_from_grammar_file('complete.grammar')
+    grammar.load_from_grammar_file(grammar_file)
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     refs = tuple(('sym', cs.new_concept()) for _ in range(3))
     for ref in refs:
@@ -172,7 +172,7 @@ def test_not_exchanges_both_poles_and_preserves_content():
 def test_operations_all_declare_pairs_and_ast_never_returns_scalar():
     # Check both the installed grammar and all compatibility descriptors.
     _, registry, _, _ = world()
-    active = {'ask', 'bind', 'recall', 'not', 'exist', 'part', 'infer', 'intuit', 'implies',
+    active = {'ask', 'bind', 'recall', 'not', 'part', 'infer', 'intuit', 'implies',
               'non', 'define', 'act', 'measure', 'is-a', 'has-a', 'boundary', 'internalIdentity',
               'externalIdentity', 'referentialIdentity'}
     assert set(registry.executable_operation_ids) == active

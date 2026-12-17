@@ -28,13 +28,13 @@ def _world():
     return _catalog_world()
 
 
-def _catalog_world():
+def _catalog_world(grammar_file='complete.grammar'):
     """A normal-controller fixture with only the grammar-owned registry."""
     cs = _cs()
     with torch.no_grad():
         cs.similarity_codebook.W.copy_(cs.similarity_codebook.W.sigmoid())
     grammar = Grammar()
-    grammar.load_from_grammar_file("complete.grammar")
+    grammar.load_from_grammar_file(grammar_file)
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     base = cs.new_concept()
     force_order(cs, base, 0)
@@ -333,7 +333,7 @@ def test_completed_compose_program_enters_normal_controller_before_legacy_thinki
 
 
 def test_completed_unary_concept_program_enters_the_normal_controller(
-        monkeypatch):
+        monkeypatch, existence_grammar):
     """A grammar-selected unary concept tool reaches its typed executor.
 
     The normal bridge must not assume every selected program is a binary
@@ -346,7 +346,7 @@ def test_completed_unary_concept_program_enters_the_normal_controller(
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, leaves, _program, _part, _whole = (
-        _program_owner(monkeypatch))
+        _program_owner(monkeypatch, grammar_file=existence_grammar))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []
