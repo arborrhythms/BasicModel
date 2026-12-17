@@ -26,8 +26,10 @@ def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, m
     read = owner.cs_read_bank
     def memberships(*args, **kwargs):
         field = read(*args, **kwargs)
-        # The order-zero concepts read their columns of the order-zero Sigma.
-        opened.append(owner.order_zero.value)
+        # The order-zero concepts read their columns of the order-zero Sigma:
+        # its four routes when two channels are read (7a23c593db).
+        sigma = owner.order_zero
+        opened.append(sigma.value if sigma.four_routes is None else sigma.four_routes)
         return field
     monkeypatch.setattr(owner, 'cs_read_bank', memberships)
     original = model._sentence_path_cost
