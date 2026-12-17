@@ -1659,7 +1659,7 @@ class Attends:
 
             def body(*tensors):
                 step = unpack(tensors)
-                if not sync and not capturing and getattr(self.model, 'project_on_demand', False):
+                if not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
                     look, stroke, fields = _projection_demand(step[0], self.model.languageSpace.TREE_OPERATORS)
                     return pack(_body_step(step, has_look=look, has_stroke=stroke, fields=fields))
                 return pack(_body_step(step))
@@ -2178,14 +2178,20 @@ class Attends:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             if capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
-            elif not sync and not capturing and getattr(self.model, 'project_on_demand', False):
+            elif not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
                 tree_names = self.model.languageSpace.TREE_OPERATORS
-                for _ in range(budget):
+                for tick in range(budget):
                     step = unpack(result)
                     pending = _pending_mask(step)
                     (has_pending, has_look, has_push, has_rule,
                      has_tree, has_reverse, has_stroke, fields) = _execution_demand(step[0], tree_names, pending)
                     if not has_pending:
+                        # Fixed schedules sample even an empty occurrence
+                        # for every padded turn, including evaluation ties.
+                        if self.supplied is None and walk.known.shape[1]:
+                            dummy = torch.ones_like(walk.known, dtype=torch.float32)
+                            for _ in range(tick, budget):
+                                torch.multinomial(dummy, 1)
                         break
                     result = pack(_body_step(
                         step, has_look=has_look, has_push=has_push, has_rule=has_rule,

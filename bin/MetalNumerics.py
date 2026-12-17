@@ -40,3 +40,28 @@ def activity_update(current: torch.Tensor, increments: torch.Tensor) -> torch.Te
 @activity_update.register_fake
 def _(current, increments):
     return torch.empty_like(current, memory_format=torch.contiguous_format)
+
+
+@torch.library.custom_op('basicmodel::occupied_match', mutates_args=(), device_types='mps')
+def occupied_match(keys: torch.Tensor, values: torch.Tensor, occupied: torch.Tensor,
+                   names: torch.Tensor, bank: torch.Tensor, orders: torch.Tensor,
+                   source_orders: torch.Tensor) -> torch.Tensor:
+    """Distances for detached observations against a single shared bank."""
+    if (keys.ndim != 2 or values.ndim != 3 or keys.size(1) != values.size(2)
+            or occupied.shape != values.shape[:2] or bank.shape != keys.shape[:1]
+            or orders.shape != keys.shape[:1]):
+        raise ValueError("occupied_match requires aligned STM slots and bank coordinates")
+    names = names.expand_as(occupied)
+    source_orders = source_orders.expand_as(occupied)
+    result = values.new_empty((*occupied.shape, len(keys)), dtype=torch.float32)
+    if result.numel():
+        shader('occupied_match').occupied_match(
+            result, keys.float().contiguous(), values.float().contiguous(), occupied.bool().contiguous(),
+            names.long().contiguous(), bank.long().contiguous(), orders.long().contiguous(),
+            source_orders.long().contiguous(), values.size(-1), threads=[len(keys), occupied.numel()])
+    return result
+
+
+@occupied_match.register_fake
+def _(keys, values, occupied, names, bank, orders, source_orders):
+    return values.new_empty((*occupied.shape, len(keys)), dtype=torch.float32)

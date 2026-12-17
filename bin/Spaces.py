@@ -16825,6 +16825,12 @@ class ConceptualSpace(Space):
                             proprio=None, return_pooled=False):
         """One Sigma step over the given percept rows and their evidence
         lanes, and over proprioception's rows where ``proprio`` gives them."""
+        # The opt-in synchronous path gathers each stream's own row
+        # addresses from one Sigma layout. The legacy path preserves the
+        # original accumulation order for shared LDU parameter gradients.
+        model = getattr(self, '_model', None)
+        batched = (getattr(model, 'project_on_demand', False)
+                   and getattr(model, 'synchronous_rounds', False))
         own = proprio is not None and bool(self.proprioceptive_rows)
         if row_filter is not None and self.open_state_attention:
             from BasicPercepts import attended_presence
@@ -16837,7 +16843,7 @@ class ConceptualSpace(Space):
                 values = filtered
             if own:
                 values, inputs = self._with_proprioception(values, inputs, proprio, filtered=True)
-            if torch.is_grad_enabled() and values.shape[1] > 1:
+            if not batched and torch.is_grad_enabled() and values.shape[1] > 1:
                 out = torch.cat([self._order_zero_filtered(values[:, b:b+1], inputs,
                                    rows[:, b] if rows.ndim == 2 else rows)
                                    for b in range(values.shape[1])], 1)
@@ -16851,7 +16857,7 @@ class ConceptualSpace(Space):
         pooled_extra = bool(return_pooled and values.shape[2] > 1)
         if pooled_extra:
             values = torch.cat((values, values.detach().amax(2, keepdim=True)), dim=2)
-        if torch.is_grad_enabled() and values.shape[1] > 1:
+        if not batched and torch.is_grad_enabled() and values.shape[1] > 1:
             # The shared LDU weights accumulate gradients in stream order.
             # A single batched reduction changes optimizer momentum by roundoff.
             field = torch.cat([self.order_zero_field(values[:, b:b+1], inputs,
@@ -17214,7 +17220,8 @@ class ConceptualSpace(Space):
                 names[b, :len(row)] = torch.tensor(row, device=pair.device)
         return out, names
 
-    def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None, pools=None):
+    def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None, pools=None,
+                          *, source_range=None):
         """Pool selected seats per source order, independently for each stream.
 
         Full and indexed products share the symbol columns. The bias and
@@ -17254,6 +17261,13 @@ class ConceptualSpace(Space):
                 break
             hi = lo + layer.nOutput
             if hi == lo:
+                continue
+            # A candidate-only Sigma masks every other current order.
+            # Keep the physical offsets and the independent bias/delay
+            # suffix. Learning and indexed readers need all lower orders.
+            if source_range is not None and hi <= source_range[0]:
+                results.append(columns[lo:hi])
+                lo = hi
                 continue
             if pending is not None:
                 lanes, pooled = pending

@@ -25,6 +25,19 @@ def current():
     return _open.get()
 
 
+@contextmanager
+def replay(packet, transaction):
+    """Forward saved checks from an autograd worker to the originating brick."""
+    if packet is None or transaction is None or packet._transaction is not transaction or current() is not None:
+        yield
+        return
+    token = _open.set(packet)
+    try:
+        yield
+    finally:
+        _open.reset(token)
+
+
 def _code(message, error):
     return _codes.setdefault((message, error), len(_codes))
 
@@ -32,6 +45,7 @@ def _code(message, error):
 class BreakPacket:
     def __init__(self, *, eager=False):
         self.eager = eager
+        self._transaction = None
         self.reads = 0
         self.streams, self.device = 0, None
         self._pending, self._flags, self._failed = [], [], None
@@ -66,6 +80,7 @@ class BreakPacket:
             return
         self.streams, self.device = int(streams), torch.device(device)
         self._pending, self._late, self._was_read = self._late, [], False
+        self._transaction = object()
         token = _open.set(self)
         try:
             try:
@@ -83,6 +98,7 @@ class BreakPacket:
             self._late = [(code, condition.all()) for code, condition in self._pending]
         finally:
             _open.reset(token)
+            self._transaction = None
             self._pending, self._flags, self._failed = [], [], None
             self._reports.clear()
             self._identities.clear()

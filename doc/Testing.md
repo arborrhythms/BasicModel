@@ -6199,3 +6199,188 @@ Single measured brick after 1 warmup brick on `data/BasicModel_dev4096.xml` (`ma
 
 Note: enabling `answer_line=True` + `<rulesAvailable>look enqueue act done</rulesAvailable>` directly on smaller `data/BasicModel_dev4096.xml` hit `OverflowError: FieldPi active row capacity exceeded` during `math_chain` long-sentence batches; `data/MM_early.xml` (`include_act=True`) exercised live `act()` stroke painting cleanly (`motor_output=True`, `painted_count=1`, `0 / 1 / 0` host reads).
 
+## Sparse brick and seven switches on ArborStudio (2026-12-16)
+
+Starting at `134e95fd51`, the default S=1 B=8 brick went from the earlier
+22.272 s eager and 22.814 s compiled to 18.264 s and 17.174 s respectively.
+Both kept `input_reconstruction=0.6839040517807007`. The 10 sent/s target
+remains open. At B=8 that would require 0.8 s for the entire S=1 brick.
+
+### What occupied the forward pass
+
+A separate instrumented control on the base commit synchronized at stage
+boundaries. Times below are seconds. The four inner regions partition the
+measured round body. Setup and finalization are also part of `Attends.run`.
+
+| S=1 B=8 default | Attends.run | Sensation | Cognition | Attention | Action | GradientProjection.backward |
+|---|---:|---:|---:|---:|---:|---:|
+| Eager | 16.379 | 9.178 | 5.607 | 0.653 | 0 | 7.902 |
+| Inductor max-autotune | 15.398 | 8.756 | 5.026 | 0.671 | 0 | 6.835 |
+
+The walk issued 13 looks, 32 rules and 3 pushes over 52 turns and 416
+lane-turns. Attention ran 53 times including the opening. Sensation still
+evaluated the forecast on every turn. The extra forward and backward
+traversals matter more than the cost of making a choice.
+
+In a more intrusive eager trace, inclusive times for 52 calls to
+`_step_round`, `OccurrenceCredit.forecast` and `_enqueue` were 11.943,
+4.413 and 1.629 s. Across the brick including replay, 1,264 calls to
+`_field_pi_columns` took 6.401 s, 261 calls to `Salience.above` took
+5.429 s and 220 calls to `_concept_rung_presence` took 2.689 s.
+These overlap. A one-round PyTorch profiler sample ranked `linear`
+(7.157 ms), `copy_` (6.602), `mul` (4.365), `bmm` (4.131) and `where`
+(3.513) by self CPU time on the MPS submission thread. These figures
+measure dispatch. The synchronized regions above include GPU execution.
+The previous 0.542 s Inductor disadvantage did not reproduce consistently.
+In the final default sample Inductor saved 0.923 s in forward and 0.170 s
+in backward. The initial gap was small relative to variation between runs.
+Both modes still pay for the same fixed schedule and native MPS regions.
+
+### Work removed
+
+* The field uses the admitted product rows until their coordinates change.
+  Candidate-only descent omits earlier orders masked by the Sigma. Without
+  a delayed return it projects the residual to Pi output slots (168 slots
+  for 16,211 input columns in the inspected layout). Indexed and learning
+  reads keep the full route set.
+* Anticipation and the immediate read share one observed membership map,
+  including zero evidence and evidence against. This removes four snapshot
+  clones and a second bank match. Arrival observes the changed STM.
+* With both `projectOnDemand` and `synchronousRounds`, a single order-zero
+  Sigma read gathers the streams' own rows. On Metal, inactive slots skip
+  coordinate reads, native identities use address equality, and anonymous
+  matches can stop once the squared distance exceeds the match radius.
+  Equal anonymous distances prefer the first bank row. The usual matcher
+  remains available for other layouts. Batched gradient summation can change
+  rounding, so these changes remain opt-in.
+* All scheduled turns still execute. Idle slots avoid matching work, but
+  masked predictor and operator dispatch still costs time. A failed command
+  can affect credit, RNG progression and subsequent decisions. Treating a
+  turn without an issued command as the end of a stream would lose that state.
+
+### Steady measurements
+
+ArborStudio.local, direct MPS bf16, `BASIC_AUTOLOAD=0`, one OMP and MKL
+worker, `PYTORCH_ENABLE_MPS_FALLBACK=1`, MPS high/low watermark ratios
+0.35/0.30 (allocator limit about 9.83 GiB on this machine). Allocated and
+driver MiB are end-of-brick snapshots. Peak protection came from the
+allocator limit. Each row measures
+one brick after one warmup with a shared cut cache. Small differences between
+single samples should be treated as noise.
+
+Use `test/probe_brick_host_boundary.py --aten-census --mode work` with
+`--model data/BasicModel_dev4096.xml --data math_chain --seed 1 --warmup-bricks 1 --measure-bricks 1`
+and the indicated `--sentences-per-brick` and `--batch-size`.
+Use `MODEL_COMPILE=none` for E and `MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune`
+for I. For the stack, use a temporary copy of the same XML with
+`viterbiCredit`, `projectOnDemand`, `synchronousRounds`, `sensoryField` and
+`sigmaPiPredictors` true under architecture, plus `inverseSigmaPi` and
+`localBoundaryCut` true under its training element. Repository defaults are unchanged.
+
+Work mode brackets backward with device synchronization and reads command
+masks after timing. Wall includes the packet and optimizer tail. Turns and
+lane-turns count slots with at least one command over evaluated slots.
+Simultaneous commands count once. Graphs/breaks are steady Dynamo deltas.
+The MPS probe uses the benchmark's work mode and a native ATen observer
+in the same run. Its overhead is included. The observer requires Xcode
+command line tools and a release build of PyTorch. It checks CPU copies
+from MPS, scalar extraction and operators with data-dependent sizes. Events
+may nest, so multiple events can describe a single stall. The probe sees runtime ATen calls outside
+fused shaders and makes no claim about driver-internal synchronization.
+
+The Python host-read mode changed Dynamo guards and failed while tracing
+the compiled journal. An initial attempt with a dispatch mode interfered
+with the pyramid VJP. The native observer leaves dispatch and guards
+alone. It exposed 91 pre-packet events on the first compiled stack at
+S=1 B=8 despite the eager Python gate passing. Inductor had lowered
+placement's strip loop into Python conditions on device scalars. The
+opening now computes that observation with the native MPS strip schedule
+before the compiled priming step. Form staging keeps the bounded hit mask,
+case staging uses padded seats where no MTM events append, and priming
+accepts its negative padding directly. Region compilation also avoids
+constructing a duplicate reference bank for whole-graph capture.
+
+On the default path the same observer exposed 416 scalar reads in each
+mode, all in validation during Salience checkpoint replay. Autograd worker
+threads lacked the originating packet's context. The capacity and cached
+code checks now rejoin that packet for the lifetime of its transaction.
+A fresh context regression checks repeated replay, failure reporting and
+isolation from a subsequent brick. Default S=1 B=8 fell to 0/1/0 in both
+modes with bit-exact reconstruction.
+
+| Setup S B mode | Completed | Wall s | sent/s | Forward s | Backward s | Turns | Lane-turns | Reconstruction | Reads | Graphs/breaks | Alloc/driver MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Default 1 8 E | 8 | 18.264 | 0.438 | 14.216 | 3.795 | 28/52 | 48/416 | 0.6839040517807007 | 0/1/0 | 0/0 | 1065/5943 |
+| Default 1 8 I | 8 | 17.174 | 0.466 | 13.293 | 3.625 | 28/52 | 48/416 | 0.6839040517807007 | 0/1/0 | 0/0 | 1070/7031 |
+| Stack 1 4 E | 4 | 12.423 | 0.322 | 10.829 | 1.309 | 34/52 | 50/208 | 0.6610407829284668 | 0/1/0 | 0/0 | 837/3256 |
+| Stack 1 4 I | 4 | 12.072 | 0.331 | 10.507 | 1.341 | 34/52 | 50/208 | 0.661040723323822 | 0/1/0 | 0/0 | 839/4224 |
+| Stack 1 8 E | 8 | 14.716 | 0.544 | 12.740 | 1.729 | 34/52 | 62/416 | 0.746961772441864 | 0/1/0 | 0/0 | 995/5486 |
+| Stack 1 8 I | 8 | 14.290 | 0.560 | 12.317 | 1.719 | 34/52 | 62/416 | 0.7469615936279297 | 0/1/0 | 0/0 | 1000/5422 |
+| Stack 2 4 E | 5 | 23.995 | 0.208 | 21.070 | 2.663 | 54/104 | 113/416 | 0.5964311957359314 | 0/1/0 | 0/0 | 848/5318 |
+| Stack 2 4 I | 5 | 23.038 | 0.217 | 20.093 | 2.670 | 54/104 | 113/416 | 0.5964311957359314 | 0/1/0 | 0/0 | 853/5182 |
+| Stack 2 8 E | 9 | 27.924 | 0.322 | 24.181 | 3.378 | 59/108 | 147/864 | 0.6683933138847351 | 0/1/0 | 0/0 | 1027/9130 |
+| Stack 2 8 I | 9 | 27.235 | 0.330 | 23.547 | 3.373 | 59/108 | 147/864 | 0.6683933734893799 | 0/1/0 | 0/0 | 1027/8922 |
+
+The additional default eager rollover probes with `--aten-census --mode steady`
+both exited 0 at 0/1/0. S=2 B=4 used 6,279 driver MiB at the break and
+reconstructed at 0.6133583784103394. S=2 B=8 used 9,307 MiB and reconstructed
+at 0.5187808275222778. Both values match the earlier direct MPS defaults.
+No unsupported-operator CPU fallback warnings appeared in the final matrix.
+
+At S=2 the batch can finish fewer than twice B sentences. Throughput uses
+actual completions. The seven switches change the objective and the walk.
+Compare reconstruction within a configuration. Before these edits S=1 B=8
+with all switches took 16.997 s eager and 16.409 s compiled, with the same
+respective reconstruction values as in the table. The slight difference
+between those two values already existed.
+
+The first S=2 B=4 Inductor run created one new graph. With
+`TORCH_LOGS=recompiles`, Dynamo reported a guard on the parse order width
+(108 in warmup, 104 on the next brick). Letting the order and paired record
+tables vary along that axis removed the steady compile. The CPU regression
+compares both widths with eager parsing and requires one graph in total.
+Moving observation outside the compiled opening later exposed another
+guard on `observation.when` as the text width changed from 23 to 22.
+Joined observation tensors now carry the dynamic reading dimension across
+the boundary. The initial change from detached to differentiable occurrence and request
+inputs still specializes during warmup.
+
+### Stage 4
+
+Keep the pre-write prediction and post-write observation distinct. Reuse
+the anticipation snapshot for any remaining same-state expectation reads,
+then compare both evidence lanes, gradients and omission targets before
+removing their old producers. Move the remaining close-time dispatch into
+the same focused choice and credit history before retiring serial training
+fallbacks. Keep typed decoding for inspection. Verify mixed silent, partial,
+failed and completed streams and supervised answers first. Conclude stops
+the episode. Act and Attend deliver the response.
+
+The signed order-zero test assumed reduction while its fixture carried
+two piles. It now requests reduced evidence explicitly, and a separate
+test checks the independent sums with the same literals. Typed parse
+inspection converts device transient grants to integer keys in one
+snapshot without changing resident grants during training.
+
+### Verification
+
+With bounded CPU workers and slow tests enabled, the host boundary,
+sentence bricks and fullgraph group passed 72 cases. The separate fullgraph,
+sparse, unified controller and retire-mode run passed 60. The ledger, close,
+packet, device, host reads, conceptual selection and order-zero group including
+the first six sparse tests passed 100. Four existing reference-close cases
+were gated by the missing `mtm_reidentification` artifact. Its registry has
+no producing lesson. No marker or tolerance was changed to bypass the gate.
+The STM parse suite passed 7, the extra reverse-gradient, product, parse
+and compact salience parity checks passed 4, and doc links passed 130.
+After the native census changes the packet tests passed 12, the case and
+event checks passed 30 and the steady guard suite passed 3. The rerun of
+steady guards, host boundary, sparse and fullgraph tests passed 52. The
+final checkpoint-context regression group (host boundary, packet, device,
+host reads, steady guards and sparse) passed 88.
+These groups overlap.
+
+On ArborStudio the direct sparse matcher agreed with the portable read for
+native, absent, anonymous, wrong-order and inactive slots. Separate checks
+exercised B=1, 4 and 8 and banks of 2 and 129 keys.
+

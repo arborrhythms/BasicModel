@@ -53,17 +53,24 @@ class _ReplayRules:
     """A checkpoint can be replayed by several gradient requests."""
 
     def __init__(self):
+        from BreakPacket import current
+        self.packet = current()
+        self.transaction = getattr(self.packet, '_transaction', None)
         self.rules = _accelerator_rules
         self.previous = []
 
     def __enter__(self):
         global _accelerator_rules
-        self.previous.append(_accelerator_rules)
+        from BreakPacket import replay
+        scope = replay(self.packet, self.transaction)
+        scope.__enter__()
+        self.previous.append((_accelerator_rules, scope))
         _accelerator_rules = self.rules
 
     def __exit__(self, *exc):
         global _accelerator_rules
-        _accelerator_rules = self.previous.pop()
+        _accelerator_rules, scope = self.previous.pop()
+        scope.__exit__(*exc)
 
 
 def checkpoint_context():

@@ -7313,9 +7313,14 @@ class BasicModel(BaseModel):
         registered[:len(seen), :seen.shape[1]].copy_(torch.where(present[:, None], seen, -1))
         # The public priming surface takes a compact common width, with
         # one padding seat for a batch whose pages are all empty.
-        occupied_columns = (seen >= 0).any(0)
-        occupied_columns[:1] = True
-        heat = owner.prime_seen(seen[:, occupied_columns], active_rows=present)
+        from HostReads import free
+        if free(seen):
+            occupied_columns = (seen >= 0).any(0)
+            occupied_columns[:1] = True
+            seen = seen[:, occupied_columns]
+        # prime_seen masks negative seats before scatter. Preserve the
+        # static chart on device rather than sizing a boolean gather.
+        heat = owner.prime_seen(seen, active_rows=present)
         if heat is None:
             raise RuntimeError('a reconstruction bank requires its concept priming surface')
         limit = int(self.reconstruction_basis_limit)
@@ -14428,8 +14433,9 @@ class BasicModel(BaseModel):
         pool = None if concept_owner is None else concept_owner.mtm
         transient_replacements = None
         if pool is not None:
+            from ReferenceLedger import typed_transients
             transient_replacements = {}
-            for key, entry in pool.entries.items():
+            for key, entry in typed_transients(pool.entries):
                 # Binding an occurrence ends pending status, but an
                 # unpromoted token still names its observed concept.
                 if (entry.transient is not None
@@ -15809,6 +15815,10 @@ class BasicModel(BaseModel):
         proprio = getattr(self.conceptualSpace.stm, 'proprioception', None)
         if proprio is not None and streams is not None:
             proprio.reserve_heads(streams, streams)
+        alloc = getattr(self._concept_owner(), '_concept_allocator', None)
+        if alloc is not None:
+            for layer in getattr(alloc.layer(0), 'field_pi', ()):
+                layer.prepare_routes()
         # Resolve membership topology before retaining the first field.
         # The brick only selects active witnesses from this device table.
         if call['train']:
@@ -22570,6 +22580,11 @@ class BasicModel(BaseModel):
         sentence_meters = getattr(self, '_attention_meters', ())
         self.__dict__['_compiled_attention_spent'] = torch.tensor(
             [m.spent for m in sentence_meters], device=input_data.device, dtype=torch.long)
+        if getattr(self, '_compiled_sentence_regions', None):
+            # Only whole-sentence capture consumes these typed snapshots.
+            # Region compilation constructs the reference bank in the walk.
+            self._compiled_ref_banks = self._compiled_ref_types_host = None
+            return
         sources = self._word_symbol_concept_ids()
         words = word_view(self.inputSpace, 'concept_rows')
         like = torch.empty(
@@ -22799,8 +22814,12 @@ class BasicModel(BaseModel):
             required = self._word_symbol_concept_ids()
             if types is not None:
                 required = torch.cat((required, types.identities.flatten(1)), 1)
-            cases = stage_case_bank(self._concept_owner(), required, limit=self.reconstruction_basis_limit)
-            if self.languageSpace.verb_action() is not None and components is not None:
+            # Event inspection appends existing MTM entries into the free
+            # tail. Only the plain training bank can reserve padding there.
+            events = self.languageSpace.verb_action() is not None and components is not None
+            cases = stage_case_bank(self._concept_owner(), required, limit=self.reconstruction_basis_limit,
+                                    padded=getattr(self, '_sentence_training', False) and not events)
+            if events:
                 from CaseSelection import stage_event_cases
                 frames = [() if not active_streams[b] else
                           tuple(disc.situation_references(b))[-window:] for b in range(B)]
@@ -23076,6 +23095,7 @@ class BasicModel(BaseModel):
                     self._sentence_field = field
                     from SymbolField import SymbolField
                     symbol_field = SymbolField(getattr(self.symbolSpace, 'expectation', None),
+                        sparse=self.project_on_demand and self.synchronous_rounds,
                         strength=self.word_expectation_gain, epsilon=self.expectation_epsilon,
                         saturation=self.expectation_saturation,
                         _regions=getattr(self, '_compiled_sentence_regions', None))
@@ -23119,7 +23139,8 @@ class BasicModel(BaseModel):
                         payload = self._attention_sentence_payload(payload, index, reading=reading)
                     payload = (*payload[:9], *latches[0], payload[11], *payload[12:])
                     observe_compounds(current_stm, payload[7].reshape(B), field, compound_field)
-                    symbol_field.anticipate(current_stm, language=self.languageSpace)
+                    symbol_field.anticipate(current_stm, language=self.languageSpace,
+                                            command_rows=payload[7].reshape(B))
                     symbol_read = symbol_field.read(
                         incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
                         incoming_lanes=raw_lanes, incoming_rows=payload[8].reshape(B))
@@ -23163,21 +23184,21 @@ class BasicModel(BaseModel):
                             round_compounds.words = self._sentence_primed_bank.codes.detach()
                             round_compounds.word_valid = self._sentence_primed_bank.terminal_valid
                             round_symbols = SymbolField(symbol_field.owner, strength=symbol_field.strength,
-                                epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions)
+                                epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions, sparse=symbol_field.sparse)
                             scratch_cache[0], scratch_cache[1] = round_compounds, round_symbols
                         round_compounds.codes, round_compounds.valid = compounds
                         round_symbols.losses.clear()
                         round_symbols.loss_turns.clear()
                         round_symbols.reports.clear()
                         round_symbols.pending = None
-                        round_symbols.before = None
+                        round_symbols.known = None
                     else:
                         round_compounds = object.__new__(LiveConstituents)
                         round_compounds.words = self._sentence_primed_bank.codes.detach()
                         round_compounds.word_valid = self._sentence_primed_bank.terminal_valid
                         round_compounds.codes, round_compounds.valid = (value.clone() for value in compounds)
                         round_symbols = SymbolField(symbol_field.owner, strength=symbol_field.strength,
-                            epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions)
+                            epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions, sparse=symbol_field.sparse)
                     round_symbols.opening = symbol_field.opening
                     round_symbols.source_lanes = symbol_state
                     return use_scratch, round_compounds, round_symbols

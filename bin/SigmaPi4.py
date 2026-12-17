@@ -1739,15 +1739,22 @@ class SparseSigma4(SelectedSigma):
             out = out + projected.to(out)
         return out
 
-    def back_lanes(self, sums, active_rows, known=None, *, full_routes=None):
+    def back_lanes(self, sums, active_rows, known=None, *, full_routes=None, products=None):
         cols, result = super().back_lanes(sums, active_rows, known)
         if not hasattr(self, 'source_range'):
             return cols, result
         # The same squared-row-normalized transpose as SelectedSigma using
         # strictly non-negative (w⁺, w⁻) with lane-swap symmetry.
         lo, hi = self.source_range
-        ids = torch.cat((index_range(hi, sums.device, lo),
-                         index_range(self.nInput, sums.device, self._bias_column + 1)))
+        if products is None:
+            ids = torch.cat((index_range(hi, sums.device, lo),
+                             index_range(self.nInput, sums.device, self._bias_column + 1)))
+        else:
+            # Candidate-only transpose: the caller consumes only columns
+            # attached to a Pi output. Missing slots are masked by Pi.
+            if len(cols) or known is not None:
+                raise ValueError('indexed and supplied columns require the complete transpose')
+            ids = products.clamp_min(0)
         if full_routes is None:
             w_pos, w_neg = self._full_weights_lanes(ids)
         else:
@@ -1766,6 +1773,8 @@ class SparseSigma4(SelectedSigma):
         projected = projected + F.linear(dense.flip(-1).movedim(0, -1), w_neg.T)
         col_norm = (w_pos.sum(0) + w_neg.sum(0)).clamp_min(1.0)
         projected = projected / col_norm.reshape(*([1] * (projected.ndim - 1)), -1)
+        if products is not None:
+            return products, projected.movedim(-1, 0).to(sums)
         out = sums.new_zeros(self.nInput, *sums.shape[1:]).index_add(0, cols, result.to(sums))
         return index_range(self.nInput, device=sums.device), out.index_add(0, ids, projected.movedim(-1, 0).to(sums))
 

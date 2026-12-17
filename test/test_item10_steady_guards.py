@@ -74,7 +74,15 @@ def test_charge_before_first_form_shares_the_bucketed_graph(monkeypatch):
     cover = torch.randint(0, 2, (2, 12, 3))
     found = torch.tensor([True, False, True])
     inventories += [empty, (torch.tensor([10, 11, 12]), spellings, found, cover)]
-    prepared = [SentenceField.prepare_charge_forms(model, None, hidden=False)[1] for _ in range(2)]
+    from HostReads import HostReads, accelerator_rules
+    with accelerator_rules(), HostReads() as census:
+        prepared = [SentenceField.prepare_charge_forms(model, None, hidden=False)[1] for _ in range(2)]
+    census.assert_boundary()
+    ids, words, live, coverage = prepared[1]
+    assert ids[live].tolist() == [10, 12]
+    assert torch.equal(words[live, :3], spellings[found])
+    assert torch.equal(coverage[..., live], cover[..., found])
+    assert (words[~live] == -1).all() and not coverage[..., ~live].any()
     assert [tuple(t.shape) for t in prepared[0]] == [tuple(t.shape) for t in prepared[1]]
     assert not prepared[0][2].any() and not prepared[0][3].any()
 

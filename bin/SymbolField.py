@@ -5,7 +5,7 @@ from Expectation import ActivationPredictor, gain_field, symbol_activations, Sym
 
 
 def _anticipate_core(owner, source_lanes, values, orders, identities,
-                     bank_keys=None, bank_addresses=None, bank_orders=None):
+                     bank_keys=None, bank_addresses=None, bank_orders=None, sparse=False, command_rows=None):
     """Predict next-step bank activations without mutating host trial state."""
     if bank_keys is None:
         bank_keys = owner._bank_keys
@@ -15,8 +15,12 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
         bank_orders = owner._bank_orders
     keys = bank_keys.to(values)[None].expand(len(values), -1, -1)
     occupied = values.ne(0).any(-1)
+    if sparse and command_rows is not None:
+        # The scheduled word or rule is the only consumer. Keep failed
+        # attempts in policy history without searching their STM slots.
+        occupied = occupied & command_rows[:, None]
     context = ActivationPredictor.context_by_order(values, occupied, orders, owner._bank_order_count)
-    source = symbol_activations(keys, values, occupied, source_lanes,
+    source, known = symbol_activations(keys, values, occupied, source_lanes, with_known=True, sparse=sparse,
         identities=identities, bank_ids=bank_addresses,
         key_orders=bank_orders, value_orders=orders)
     inputs = owner._prediction_inputs((keys, context, source), orders=bank_orders)
@@ -31,15 +35,15 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
                             preserve_rng_state=False)
     else:
         logits = owner._inter_predictor(*inputs)
-    return keys, logits, context, source, occupied
+    return keys, logits, context, source, known
 
 
 def _arrive_core(keys, logits, values, orders, identities, rows, lanes,
-                 bank_addresses, bank_orders, strength, epsilon, saturation, opening="everything"):
+                 bank_addresses, bank_orders, strength, epsilon, saturation, opening="everything", sparse=False):
     """Score observed arrivals against anticipated logits as pure tensors."""
     present = values.ne(0).any(-1)
     occupied = present & rows[:, None]
-    observed = symbol_activations(keys, values, occupied, lanes,
+    observed = symbol_activations(keys, values, occupied, lanes, sparse=sparse,
         identities=identities, bank_ids=bank_addresses,
         key_orders=bank_orders, value_orders=orders)
     source_lanes = (torch.stack((present.to(values), torch.zeros_like(present).to(values)), -1)
@@ -57,12 +61,8 @@ def _arrive_core(keys, logits, values, orders, identities, rows, lanes,
     return source_lanes, loss, observed, reported, field.excess, field.omission, field.content, field.gain
 
 
-def _read_core(keys, logits, source, values, occupied, ids, orders,
-               addresses, bank_orders, incoming_ids, incoming_lanes, incoming_rows):
-    """Compute factual activation masks and gain inputs as pure tensors."""
-    known = symbol_activations(keys, values, occupied,
-        identities=ids, bank_ids=addresses,
-        key_orders=bank_orders, value_orders=orders)[..., 0] > 0
+def _read_core(logits, source, known, addresses, incoming_ids, incoming_lanes, incoming_rows):
+    """Use the same identity resolution that supplied anticipation."""
     actual = source.detach().clone()
     if incoming_ids is not None:
         matches = (incoming_ids[:, None] == addresses[None]) & (addresses[None] >= 0)
@@ -86,7 +86,8 @@ class SymbolField:
     higher orders, are scored on the same bank and receive scalar activation
     gains. Trial losses are consumed at the sentence boundary exactly once.
     """
-    def __init__(self, owner, *, strength, epsilon, saturation, _regions=None):
+    def __init__(self, owner, *, strength, epsilon, saturation, _regions=None, sparse=False):
+        self.sparse = sparse
         self.owner = owner
         self.strength, self.epsilon, self.saturation = strength, epsilon, saturation
         self._regions = _regions
@@ -94,7 +95,7 @@ class SymbolField:
         self.loss_turns = []
         self.pending = None
         self.source_lanes = None
-        self.before = None
+        self.known = None
         self.everything()
 
     def everything(self):
@@ -119,7 +120,7 @@ class SymbolField:
                       orders=orders, content=evidence, gain=evidence[..., 0])
         return [loss], [report]
 
-    def anticipate(self, state, *, language=None):
+    def anticipate(self, state, *, language=None, command_rows=None):
         if self.owner is None or not self.owner.expectation_enabled or not len(self.owner._bank_keys):
             self.pending = None
             return
@@ -130,8 +131,9 @@ class SymbolField:
             logits = torch.full_like(source, torch.finfo(values.dtype).min)
             context = values.new_zeros(len(values), self.owner._bank_order_count, 2 * values.shape[-1])
             self.pending = keys, logits, context, source
-            self.before = (values.detach().clone(), values.ne(0).any(-1),
-                           state[4].detach().clone(), orders.detach().clone())
+            self.known = symbol_activations(keys, values, values.ne(0).any(-1),
+                identities=state[4], bank_ids=self.owner._bank_addresses,
+                key_orders=self.owner._bank_orders, value_orders=orders, sparse=self.sparse)[..., 0] > 0
             return
         lanes = self.source_lanes
         if lanes is None:
@@ -146,11 +148,9 @@ class SymbolField:
                 if torch.is_tensor(_t) and _t.ndim >= 1 and _t.shape[0] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, 0)
         fn = regions['symbol_field_anticipate'] if regions else _anticipate_core
-        keys, logits, context, source, occupied = fn(
-            self.owner, lanes, values, orders, state[4], bk, ba, bo)
+        keys, logits, context, source, self.known = fn(
+            self.owner, lanes, values, orders, state[4], bk, ba, bo, self.sparse, command_rows if self.sparse else None)
         self.pending = keys, logits, context, source
-        self.before = (values.detach().clone(), occupied.detach().clone(),
-                       state[4].detach().clone(), orders.detach().clone())
 
     def arrive(self, state, rows, *, lanes=None):
         if self.pending is None:
@@ -172,7 +172,7 @@ class SymbolField:
         source_lanes, loss, observed, expected, excess, omission, content, gain = fn(
             keys, logits, values, orders, identities, rows, lanes,
             ba, bo,
-            self.strength, self.epsilon, self.saturation, self.opening)
+            self.strength, self.epsilon, self.saturation, self.opening, self.sparse)
         self.source_lanes = source_lanes
         self.record_costs([loss], rows)
         # Content is read through SymbolRead at the consumer. The STM holds
@@ -188,19 +188,15 @@ class SymbolField:
         if self.pending is None:
             return None
         keys, logits, _, source = self.pending
-        values, occupied, ids, orders = self.before
-        addresses = self.owner._bank_addresses
+        addresses = self.owner._bank_addresses.detach()
         regions = None if torch.compiler.is_compiling() else self._regions
-        ba = addresses.detach()
-        bo = self.owner._bank_orders.detach()
         if regions:
-            for _t, _d in ((keys, 1), (logits, 1), (source, 1), (ba, 0), (bo, 0)):
-                if torch.is_tensor(_t) and _t.ndim > _d and _t.shape[_d] >= 2:
-                    torch._dynamo.maybe_mark_dynamic(_t, _d)
+            for tensor, dim in ((logits, 1), (source, 1), (self.known, 1), (addresses, 0)):
+                if tensor.shape[dim] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(tensor, dim)
         fn = regions['symbol_field_read'] if regions else _read_core
-        expected, actual, known = fn(
-            keys, logits, source, values, occupied, ids, orders,
-            ba, bo, incoming_ids, incoming_lanes, incoming_rows)
+        expected, actual, known = fn(logits, source, self.known, addresses,
+                                     incoming_ids, incoming_lanes, incoming_rows)
         eligibility = None
         if self.opening == 'nothing':
             eligibility = False

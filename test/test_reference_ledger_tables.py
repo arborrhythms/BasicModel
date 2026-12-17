@@ -275,3 +275,20 @@ def test_batched_reference_resolution_retains_alias_and_event_precedence():
     own, other = map(ledger._codes.lookup, (first, later))
     assert codes.tolist() == [own, own, other, other, _NONE, _NONE, own]
     assert ledger.tokens_for(refs) == [first, first, later, later, None, None, first]
+
+
+def test_typed_transient_key_is_numeric_inside_training_scope():
+    from BreakPacket import BreakPacket
+    from ReferenceLedger import typed_transients
+    mtm = _mtm()
+    ledger = mtm.reference_ledger
+    with BreakPacket().training_brick(1, ledger.entry_live.device):
+        key = _open(mtm, 0)
+        grant = mtm.entries[key].transient
+        assert torch.is_tensor(grant) and grant.ndim == 0
+        entries = dict(typed_transients(mtm.entries))
+        assert type(entries[key].transient) is int
+        by_id = {entries[key].transient: key}
+        assert by_id[int(grant.clone())] == key
+        assert mtm.entries[key].transient is grant
+    assert by_id[mtm.entries[key].transient] == key

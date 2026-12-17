@@ -511,7 +511,7 @@ def main():
     ap.add_argument("--calibrate-only", action="store_true")
     ap.add_argument(
         "--mode",
-        choices=("all", "rounds", "steady", "cprofile", "host_reads", "torch_profiler", "graph_breaks"),
+        choices=("all", "work", "rounds", "steady", "cprofile", "host_reads", "torch_profiler", "graph_breaks"),
         default="all",
     )
     ap.add_argument("--echo-menu", action="store_true",
@@ -640,6 +640,7 @@ def main():
 
         idx = len(brick_records)
         before_graphs = dict(counters["stats"])
+        before_breaks = sum(counters["graph_break"].values())
         timers = ("_compile.compile_inner", "backward._backward_impl")
         offsets = [len(compilation_time_metrics.get(name, ())) for name in timers]
 
@@ -665,7 +666,10 @@ def main():
         _sync(device)
         t0 = time.perf_counter()
         round_profile = None
-        if current_profiler_mode == "rounds":
+        if current_profiler_mode == "work":
+            from RoundProfile import measure_work, work_report
+            res, measured = measure_work(invoke, functools.partial(_sync, device))
+        elif current_profiler_mode == "rounds":
             from RoundProfile import measure
             barrier = None if device.type == "cpu" else functools.partial(_sync, device)
             res, round_profile = measure(invoke, synchronize=barrier)
@@ -737,10 +741,13 @@ def main():
             "sentences": sentences,
             "sentences_per_second": sentences / max(elapsed, 1e-9),
             "graphs": int(new_graphs),
+            "graph_breaks": sum(counters["graph_break"].values()) - before_breaks,
             "compiler_seconds": float(compile_s),
             "primary_costs": costs,
             "memory": mem,
         }
+        if current_profiler_mode == "work":
+            rec["work"] = work_report(measured)
         if round_profile is not None:
             rec["round_profile"] = round_profile
         brick_records.append(rec)
@@ -775,7 +782,7 @@ def main():
                            max_batches=args.warmup_bricks * brick_multiplier)
             _clear_device_cache(device)
 
-        if args.mode in ("rounds", "cprofile", "host_reads", "torch_profiler"):
+        if args.mode in ("work", "rounds", "cprofile", "host_reads", "torch_profiler"):
             phase_tag = args.mode
             if brick_multiplier > 1 and args.mode in ("cprofile", "host_reads"):
                 start_idx = len(brick_records)
