@@ -104,7 +104,8 @@ def test_math_review_keeps_delayed_targets_out_of_the_supervised_table(monkeypat
 
     student = SimpleNamespace(
         inputSpace=SimpleNamespace(scene_shape=(4, 4, 1), reads_text=True, reads_intensity=True),
-        answers_text=True, answers_intensity=True, getOptimizer=object)
+        answers_text=True, answers_intensity=True, getOptimizer=object,
+        age=torch.zeros((), dtype=torch.long))
     calls = []
     monkeypatch.setattr(SyntheticMath, 'prepare_echo', lambda *a, **kw: [dict(status='passed')])
     monkeypatch.setattr(Assessment, 'assess_math_examples', lambda *a: [dict(correct=False)])

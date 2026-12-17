@@ -223,9 +223,10 @@ def test_compose_bind_locations_share_the_operation_chooser_and_zero_dummy(compi
     bank=ReferenceBank(valid=torch.zeros(1,0,dtype=torch.bool),ids=torch.zeros(1,0,dtype=torch.long),
         values=torch.zeros(1,0,2),relations=None,query=None,predicted=None)
     def run(mention,antecedent):
-        state=chunks.empty(1,8,2)
+        # A node's order is read from its seat: row 1 is the first of order one.
+        state=chunks.empty(1,8,2,order_caps=(1,1))
         for index in range(2):
-            state,_=chunks.deposit(state,antecedent[:,index],torch.tensor([True]),identity=100+index,order=1,named=True)
+            state,_=chunks.deposit(state,antecedent[:,index],torch.tensor([True]),identity=100+index,row=1,named=True)
         ids=torch.full((1,2),-1,dtype=torch.long)
         active=torch.tensor([[True,False]])
         data=prepare_operands(mention,ids,ids*0,ids*0,orders=ids+2,
@@ -269,8 +270,8 @@ def test_compose_menu_uses_the_resolvers_observed_exclusions():
         for _ in range(8):
             store.append_meaning(idea)
     exclusions=torch.tensor(resolver.exclusion_pairs()).reshape(-1,3)
-    state=chunks.empty(1,8,12)
-    state,_=chunks.deposit(state,atoms[:1],torch.tensor([True]),identity=101,order=1,named=True)
+    state=chunks.empty(1,8,12,order_caps=(1,1))
+    state,_=chunks.deposit(state,atoms[:1],torch.tensor([True]),identity=101,row=1,named=True)
     for own in (atoms[1],atoms[0],atoms[0]+atoms[1],atoms[1]*0):
         *_,available=chunks.bind_menu(state,own.reshape(1,1,-1),orders=torch.tensor([[1]]),exclusions=exclusions)
         assert available[0,0,0]

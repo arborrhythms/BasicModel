@@ -143,6 +143,19 @@ class BindSymbolLinks(nn.Module):
     @staticmethod
     def reachable(children, starts):
         """Follow ordered edges downwards, even when a child has many parents."""
+        from HostReads import free
+        if free(children):
+            # The dense closure is cubic in the seats. Where a predicate costs
+            # nothing, walk only the levels that are there.
+            B, N = children.shape[:2]
+            target = torch.where(children >= 0, children, N).flatten(1)
+            seen = frontier = starts.bool()
+            while frontier.any():  # free(children)
+                take = frontier.repeat_interleave(children.shape[2], 1)
+                hits = seen.new_zeros(B, N + 1).scatter_reduce(1, target, take, reduce='amax')[:, :N]
+                frontier = hits & ~seen
+                seen = seen | frontier
+            return seen
         return BindSymbolLinks.below(BindSymbolLinks.closure(children), starts)
 
     def __init__(

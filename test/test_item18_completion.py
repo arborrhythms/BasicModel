@@ -129,8 +129,9 @@ def test_thought_records_accept_each_native_executors_evidence_kind():
 
 def test_thought_faces_have_exact_ltm_method_grants():
     from Queries import THOUGHT_EXECUTORS
-    expected = dict(bind=('bind_reference',), isPart=('relation_evidence',),
-        isEqual=('relation_evidence',), implies=('relation_evidence',), infer=('relation_evidence','implication_rules'),
+    # A stated part edge is read from LTM and bounded by geometry.
+    expected = dict(exist=('existence_evidence','end_evidence'), bind=('bind_reference',), part=('relation_evidence',), isPart=('relation_evidence',),
+        isEqual=('relation_evidence',), **{'is-a': ('relation_evidence',), 'has-a': ('relation_evidence',)}, implies=('relation_evidence',), infer=('relation_evidence','implication_rules'),
         intuit=(), isTrue=('end_evidence','truth_evidence','resolve_description'),
         recall=('recall','resolve_description'), ask=('recall','resolve_description'))
     for name, descriptor in THOUGHT_EXECUTORS.items():

@@ -47,10 +47,10 @@ NARROW = frozenset(('intersection', 'compound', 'marker',
                     'conjunction', 'pi', 'min'))
 JOIN = frozenset(('union', 'disjunction', 'sigma', 'max'))
 DETERMINERS = frozenset(('definite', 'definite_unary', 'lower', 'lower_unary', 'universal', 'some'))
-CONTENT = frozenset(('pending', 'preposition_unary', 'surface', 'surface_unary', 'sign',
+CONTENT = frozenset(('pending', 'preposition', 'preposition_unary', 'surface', 'surface_unary', 'sign',
     'symbolize', 'interpret', 'bind', 'lift', 'swap', 'generic', 'ask', 'equal',
     'implies', 'focus', 'add', 'subtract', 'multiply', 'divide',
-    'sum', 'product', 'synthesize', 'assertPart', 'verb', 'modifier'))
+    'sum', 'product', 'synthesize', 'assertPart', 'change', 'verb', 'modifier'))
 
 
 def scope_evidence(source, operation):

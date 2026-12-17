@@ -21,7 +21,7 @@ def with_definitions(cs):
     cs._fixture_basic_percepts = basic
     object.__setattr__(cs, '_basic_percepts', basic)
     if not hasattr(cs, '_model'):
-        object.__setattr__(cs, '_model', SimpleNamespace())
+        object.__setattr__(cs, '_model', SimpleNamespace(environment=SimpleNamespace(word_observation_serial=0)))
     from clock_fixtures import install
     if not hasattr(cs._model, 'when_time'):
         install(cs._model)

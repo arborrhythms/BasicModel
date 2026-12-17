@@ -497,7 +497,7 @@ def test_word_unit_fraction_is_one_on_plain_text(taught_ladder):
     m.reset_word_unit_stats()
     _stage(m, ["the quick brown fox", "jumps over it"])
     assert m.word_unit_fraction() == 1.0
-    assert m.__dict__["_word_unit_stats"] == [7, 7, 7, 7]
+    assert m.__dict__["_word_unit_stats"] == (7, 7, 7, 7)
     units = m.perceptualSpace._forward_input["word_texts"][0]
     assert [u for u in units if u.strip()] == ["the", "quick", "brown", "fox"]
 

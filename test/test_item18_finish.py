@@ -289,13 +289,8 @@ def test_relation_write_updates_reference_indexes_without_rebuild(monkeypatch):
     first = bank.add(20, 30, truth_plus=.6)
     assert bank.find(20, 30) == first
     rebuilds = []
-    original = bank._index
-    def index():
-        version = bank._topology_revision
-        if bank._index_version != version:
-            rebuilds.append(version)
-        return original()
-    monkeypatch.setattr(bank, '_index', index)
+    original = bank.rebuild_caches
+    monkeypatch.setattr(bank, 'rebuild_caches', lambda: (rebuilds.append(1), original())[1])
     second = bank.add(30, 40, truth_plus=.8)
     assert bank.find(30, 40) == second
     assert bank.parts(40) == (30,)

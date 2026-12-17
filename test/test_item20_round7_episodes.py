@@ -135,16 +135,18 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
     committed = {}
     written_times = {}
     written_bands = {}
-    write = store.write_clause
-    def recorded(clause, **kwargs):
-        tick = model.present()
-        row = write(clause, **kwargs)
-        if isinstance(row, int) and kwargs.get('stream', -1) >= 0:
-            committed[kwargs['stream']] = row
-            written_times[kwargs['stream']] = tick
-            written_bands[row] = store.entry_time(row).clone()
-        return row
-    monkeypatch.setattr(store, 'write_clause', recorded)
+    from reading_fixtures import wrap_ltm_method
+    def record(write, target):
+        def recorded(clause, **kwargs):
+            tick = model.present()
+            row = write(clause, **kwargs)
+            if isinstance(row, int) and kwargs.get('stream', -1) >= 0:
+                committed[kwargs['stream']] = row
+                written_times[kwargs['stream']] = tick
+                written_bands[row] = target.entry_time(row).clone()
+            return row
+        return recorded
+    wrap_ltm_method(store, 'write_clause', record, monkeypatch)
     commit = model._commit_sentence
     def after_thought(*args, **kwargs):
         model._advance_when_time()

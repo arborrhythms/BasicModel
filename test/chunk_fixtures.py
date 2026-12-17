@@ -142,13 +142,16 @@ class Walk:
     def __init__(self, binary, unary, *, capacity=64, first_id=512):
         self.binary,self.unary = binary,unary
         self.journal = ChunkJournal(binary,unary)
+        self.seated = False
         self.scope = ClauseScope(binary,unary)
         self.free = torch.arange(first_id,first_id+capacity)
         self.journal.trial_base = first_id+capacity
         self.journal.trial_limit = first_id+capacity+2*capacity
 
     def empty(self, like, columns, *, state=None):
-        state = chunks.empty(len(like),_capacity(),like.shape[-1],device=like.device,dtype=like.dtype,nodes=_nodes()) if state is None else state
+        self.seated = state is None
+        state = chunks.empty(len(like),_capacity(),like.shape[-1],device=like.device,dtype=like.dtype,nodes=_nodes(),
+                             order_caps=(1,1,1)) if state is None else state
         # Two references, six transaction fields, four timeline fields and
         # two twelve-column provenance records per declared action.
         records = torch.full((len(like),columns,RECORD_WIDTH),-1,dtype=torch.long,device=like.device)
@@ -159,6 +162,9 @@ class Walk:
         active = torch.ones(len(value),dtype=torch.bool,device=value.device)
         word = torch.as_tensor(word,device=value.device).expand(len(value))
         # STM keeps no order: a leaf's order is read from its seat (``row``).
+        # A walk with no inventory seats one concept to an order.
+        if row is None and self.seated:
+            row = order
         stm,_ = chunks.deposit(stm,value,active,order=order,grammar_order=0,row=row)
         scope = self.scope.push(scope,active,word)
         stm,scope = push(stm,scope,active,word=word,index=torch.as_tensor(index,device=value.device),

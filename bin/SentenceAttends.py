@@ -1060,11 +1060,8 @@ class Attends:
                 mag / total_mass.clamp_min(1e-6),
             )
             best_idea = weights.to(w0) @ w0
-        self._enqueue_attended_concept = (best_row, best_act, best_idea)
-        try:
-            advanced, receipt = arrive(word, pushing, state, fragment, *grammar)
-        finally:
-            self._enqueue_attended_concept = None
+        # Passed, not held on the path: a compiled loop admits no side effect.
+        advanced, receipt = arrive(word, pushing, state, fragment, (best_row, best_act, best_idea), *grammar)
         active = pushing.any()
         grammar = _advance_where(active, grammar, advanced)
         stm, lang, feedback = grammar[2]
@@ -2710,9 +2707,9 @@ class Attends:
         # Later lookup_rows calls can republish derived rows before the
         # motor pullback. A detached view still shares the version counter.
         # Staged readers also need a stable enqueue/remember decoder in
-        # inference. Take one snapshot at the opening, never per stage.
-        staged = getattr(getattr(model, 'attention_network', None), 'idle_head', None) is not None
-        if codebook_w is not None and (torch.is_grad_enabled() or staged):
+        # inference, and a captured loop refuses two inputs of one storage.
+        # Take one snapshot at the opening, never per stage.
+        if codebook_w is not None:
             codebook_w = codebook_w.clone()
         mtm_store = getattr(owner, 'mtm', None)
         bind_links = getattr(mtm_store, 'bind_links', None)

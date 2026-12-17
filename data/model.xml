@@ -43,6 +43,9 @@
          the least power of two above MAX_O × C(O), MAX_O read from the
          attention, word and generate budgets (Language.operator_ceiling). -->
     <operatorCost>1</operatorCost>
+    <!-- Weight of the entropy term that keeps the chooser from settling on
+         one operation before the answers have taught it; 0 disables. -->
+    <chooserEntropyWeight>0.02</chooserEntropyWeight>
     <!-- k >= 0: an answer of n units of its output buffer's N pays
          operatorCost (exp(k n/N) - 1) / (exp(k) - 1); 0 charges nothing.
          k = 8, N = 64: a dozen words about 0.001, 48 words about 0.13. -->

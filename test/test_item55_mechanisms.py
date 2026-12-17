@@ -33,21 +33,24 @@ def _serial_read(tmp_path, clock=0, offset=0):
     omission_rows, forecast_rows = [], []
     import ThoughtStream
     patches = pytest.MonkeyPatch()
-    native_write, native_append = ThoughtStream.write, store.append_meaning
+    native_write = ThoughtStream.write
     def thought_write(host, meaning, **options):
-        start=len(store)
+        start=len(model.symbolSpace.ltm_store)  # the store in use
         result=native_write(host,meaning,**options)
         if '_omitted_symbol' in dict(meaning.bindings):
-            omission_rows.extend(range(start,len(store)))
+            omission_rows.extend(range(start,len(model.symbolSpace.ltm_store)))
         return result
-    def append(value, **options):
-        start=len(store)
-        result=native_append(value,**options)
-        if options.get('surprise',-1.) >= 0:
-            forecast_rows.extend(range(start,len(store)))
-        return result
+    def observe(write, target):
+        def append(value, **options):
+            start=len(target)
+            result=write(value,**options)
+            if options.get('surprise',-1.) >= 0:
+                forecast_rows.extend(range(start,len(target)))
+            return result
+        return append
     patches.setattr(ThoughtStream,'write',thought_write)
-    patches.setattr(store,'append_meaning',append)
+    from reading_fixtures import wrap_ltm_method
+    wrap_ltm_method(store,'append_meaning',observe,patches)
     # The loop forces no push: the reading is supplied here, each push and
     # the first offered rule, so that the certificate has a kept reading.
     from reading_fixtures import take_offered_rules
@@ -487,16 +490,19 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 if not paired:
                     programs=observed[0]['observed_entries']
                     assert int((programs[0].actions[:,0]==3).sum())==1
-                    torch.testing.assert_close(programs[0].end_state,programs[1].end_state,rtol=0,atol=0)
-                    assert not torch.equal(programs[0].end_state,programs[2].end_state)
+                    # A concept holds its percepts' places, and the two texts
+                    # put the same words in different places: the swap makes
+                    # their content the same, and only that.
+                    from architecture import WHERE_WIRES
+                    content = model.symbolSpace.ltm_store.when_start - WHERE_WIRES
+                    same = lambda i, j: torch.equal(programs[i].end_state[..., :content],
+                                                    programs[j].end_state[..., :content])
+                    assert same(0, 1) and not same(0, 2)
                     live=model.symbolSpace.ltm_store
                     roots = [live.location(field.row_id) for field in model._sentence_fields[0]]
-                    # Native occurrence times now distinguish the two reads;
-                    # their content coordinates must still be identical.
-                    coordinates = torch.ones(live.slots.shape[-1], dtype=torch.bool)
-                    if live.when_start is not None:
-                        coordinates[live.when_start:live.when_start+4] = False
-                    torch.testing.assert_close(live.slots[roots[0],coordinates],live.slots[roots[1],coordinates],rtol=0,atol=0)
+                    # Their places and times distinguish the two reads; their
+                    # content coordinates must still be identical.
+                    torch.testing.assert_close(live.slots[roots[0],:content],live.slots[roots[1],:content],rtol=0,atol=0)
                     for program in programs:
                         reference_requests(language,program.actions,leaf_orders=program.leaf_orders)
                     from DerivationReconstruction import reconstruct

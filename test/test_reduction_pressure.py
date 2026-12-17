@@ -212,12 +212,14 @@ def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, m
         store = model.symbolSpace.ltm_store
         before = len(store) + len(store.parts)
         completed = []
-        write = store.write_clause
-        def observed_write(*args, **kwargs):
-            row = write(*args, **kwargs)
-            completed.append(row)
-            return row
-        monkeypatch.setattr(store, 'write_clause', observed_write)
+        from reading_fixtures import wrap_ltm_method
+        def observe(write, _target):
+            def observed_write(*args, **kwargs):
+                row = write(*args, **kwargs)
+                completed.append(row)
+                return row
+            return observed_write
+        wrap_ltm_method(store, 'write_clause', observe, monkeypatch)
         from nomination_fixtures import nominated_forms
         nominated_forms(model, ['1 plus 2', '3 plus 4'])
         from types import SimpleNamespace

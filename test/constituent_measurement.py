@@ -67,7 +67,6 @@ def observe(model):
     records, leaves = {}, {}
     original = model._sentence_observation
     store = model.symbolSpace.ltm_store
-    write = store.write_clause
     current_sid = [None]
     model._reference_close_audit = {}
 
@@ -97,7 +96,7 @@ def observe(model):
             records[int(sid), b] = report
         return value
 
-    def writing(clause, *args, **kwargs):
+    def writing(write, target, clause, *args, **kwargs):
         row = write(clause, *args, **kwargs)
         key = current_sid[0], kwargs.get('stream', -1)
         if key not in records:
@@ -115,17 +114,23 @@ def observe(model):
             child = node.children[head[1]] if isinstance(head, tuple) else None
             owns_head = child is not None and child.order == 1 and child.subject_word_id == node.subject_word_id
             if index is not None and node.order == 1 and not owns_head:
-                records[key]['individual_writes'].append(store.row_name(index))
+                records[key]['individual_writes'].append(target.row_name(index))
             for child in (*node.children, *node.companions):
                 visit(child)
         visit(clause)
         return row
 
-    model._sentence_observation, store.write_clause = observation, writing
+    import pytest
+    from functools import partial
+    from reading_fixtures import wrap_ltm_method
+    patches = pytest.MonkeyPatch()
+    model._sentence_observation = observation
+    wrap_ltm_method(store, 'write_clause', lambda write, target: partial(writing, write, target), patches)
     try:
         yield records
     finally:
-        model._sentence_observation, store.write_clause = original, write
+        model._sentence_observation = original
+        patches.undo()
         for key, audit in model._reference_close_audit.items():
             if key not in records:
                 continue

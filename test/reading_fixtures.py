@@ -421,6 +421,22 @@ def use_eager_reading(monkeypatch):
     monkeypatch.setattr(torch, "while_loop", eager_while)
 
 
+def wrap_ltm_method(store, name, wrap, patch=None):
+    """Replace a method of one model's long-term memory, for LTM itself and for
+    the resident rows a brick writes (:mod:`MemoryCache`). ``wrap(write, store)``
+    returns the replacement; ``write`` is the method bound to the store in use."""
+    from functools import partial
+    kind, owner = type(store), store.__dict__['_concept_owner']
+    original = getattr(kind, name)
+    def method(self, *args, **kwargs):
+        bound = partial(original, self)
+        own = self.__dict__.get('_concept_owner')
+        if own is not None and own() is owner() is not None:
+            bound = wrap(bound, self)
+        return bound(*args, **kwargs)
+    (setattr if patch is None else patch.setattr)(kind, name, method)
+
+
 def supply_object(owner, word):
     """Supply a native object and state that the word names it (the two
     read each other); merely reading a form cannot do so."""

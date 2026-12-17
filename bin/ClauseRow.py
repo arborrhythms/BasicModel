@@ -218,9 +218,6 @@ def attach_clause_index(model, store, space):
                 and getattr(current, '_sentence_training', False)):
             components.reference_close.resolved(row, role, reference, current.errors)
     object.__setattr__(store, '_reference_resolved', reference_resolved)
-    from ConceptIndex import rebuild_ltm_taxonomy
-    object.__setattr__(store, '_rebuild_taxonomy',
-        lambda: rebuild_ltm_taxonomy(space_ref(), store))
 
 
 class ClauseRows:
