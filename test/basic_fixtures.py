@@ -1,4 +1,5 @@
 """Explicit basic-level occurrences for isolated native-literal fixtures."""
+import math
 import torch
 
 
@@ -46,7 +47,7 @@ def order_zero_expected(owner, row, presence):
         values = presence.get(percept)
         if values is not None:
             total += weight * float(values[0])
-    y = float(torch.tanh(torch.tensor(total, dtype=torch.float64)))
+    y = math.tanh(total)
     return y, signed_lanes(torch.tensor(y))
 
 
