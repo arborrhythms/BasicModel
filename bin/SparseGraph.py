@@ -71,7 +71,7 @@ class _WindowRead(torch.autograd.Function):
         with torch.autocast(current.device.type, enabled=False):
             y = paired(bank.current_weight, current.float()) + paired(bank.suffix_weight, suffix.float())
         y = y.to(current)
-        if op.samples is not None:
+        if op.samples is not None and not torch.compiler.is_compiling():
             # Oja still sees the full input including masked source orders.
             mean = current.flatten(1, 2).mean(1)
             sample = mean.new_zeros(bank.layer.nInput, 2)

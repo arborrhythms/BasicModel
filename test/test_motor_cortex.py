@@ -26,7 +26,7 @@ from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 from test_item18_expect import lesson  # noqa: E402
 
 
-def _small_model(tmp_path, monkeypatch, *, rules="look done enqueue act remember dequeue apply"):
+def _small_model(tmp_path, monkeypatch, *, architecture=None, rules="look done enqueue act remember dequeue apply"):
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(
@@ -36,6 +36,7 @@ def _small_model(tmp_path, monkeypatch, *, rules="look done enqueue act remember
         concept_rows=64,
         dimension=16,
         ltm_capacity=32,
+        architecture_overrides=architecture,
         language_overrides={"rulesAvailable": rules},
     )
     monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
@@ -67,7 +68,8 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
     from BasicPercepts import WHERE_WIRES
     from test_item17_places import nominate
 
-    model = _small_model(tmp_path, monkeypatch)
+    # This test exercises the dense motor stages, not SparseMotor.
+    model = _small_model(tmp_path, monkeypatch, architecture={'singlePump': False, 'synchronousRounds': False})
     # training.localBoundaryCut, read when nominate's getOptimizer starts
     # the inverse session: with the cut, a stack's local learner keeps the
     # error and nothing reaches what enters only through the stack's input.
@@ -315,7 +317,7 @@ def test_motor_layers_read_cognition_once_per_stage(tmp_path, monkeypatch, depth
 
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, architecture_overrides={
-        "motorLayers": depth, "ramsifiedOrders": depth == 1})
+        "motorLayers": depth, "ramsifiedOrders": depth == 1, "singlePump": False, "synchronousRounds": False})
     try:
         motor = model.outputSpace.motor_network
         assert TheXMLConfig.get("architecture.ramsifiedOrders") is (depth == 1)

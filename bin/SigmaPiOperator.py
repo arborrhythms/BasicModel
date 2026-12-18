@@ -107,6 +107,17 @@ def inverse_matrix(triple):
         return (v * reciprocal) @ u.T
 
 
+@torch.library.custom_op("basicmodel::published_inverse", mutates_args=())
+def _published_inverse(w: torch.Tensor) -> torch.Tensor:
+    """Keep the fixed Jacobi sweeps out of Dynamo's unrolled backward graph."""
+    return inverse_matrix(factors(w))
+
+
+@_published_inverse.register_fake
+def _inverse_shape(w):
+    return w.new_empty((w.size(1), w.size(0)), dtype=torch.float32)
+
+
 def paired(w, x):
     """Split signed edges, never evidence. x is [source, ..., 2]."""
     if not w.size(1):
@@ -171,7 +182,7 @@ class Operator:
             raise ValueError('invalid operator rank or chart')
         self.samples = [] if record else None
         self.weight = weights.float()
-        self._triple = self._inverse = self.free_inverse = None
+        self._triple = self._inverse = self._absolute_inverse = self.free_inverse = None
         if not lazy or held is not None or narrow or rank is not None:
             self.refresh(weights)
 
@@ -196,7 +207,8 @@ class Operator:
     @property
     def M(self):
         if self._inverse is None:
-            self._inverse = inverse_matrix(self.triple)
+            self._inverse = (_published_inverse(self.weight.detach()) if torch.compiler.is_compiling()
+                             else inverse_matrix(self.triple))
         return self._inverse
 
     def _map(self, conditional=False, support=None):
@@ -231,6 +243,7 @@ class Operator:
                 boundary = boundary | (self.weight.abs() == 1)
             self.weight = torch.where(boundary, self.weight, rebuilt)
         self._inverse = inverse_matrix(self.triple)
+        self._absolute_inverse = None
         self.free_inverse = None
         if self.held is not None:
             free = self.weight.clone()
@@ -278,11 +291,23 @@ class Operator:
             y = paired(self.weight[self.narrow:], x)
             if self.narrow:
                 y = torch.cat((gather_dot(self.indices, self.weights, x), y))
-        if self.samples is not None:
+        if self.samples is not None and not torch.compiler.is_compiling():
             # Keep a matched summary for each pole, never a full activation tape.
             self.samples.append((x.detach().reshape(len(x), -1, 2).mean(1),
                                  y.detach().reshape(len(y), -1, 2).mean(1)))
         return y
+
+    def reverse_product(self, logs):
+        """Diagonalize the paired log map in pole sum and difference coordinates."""
+        if self._absolute_inverse is None:
+            self._absolute_inverse = (_published_inverse(self.weight.detach().abs())
+                                      if torch.compiler.is_compiling() else inverse_matrix(factors(self.weight.abs())))
+        with torch.autocast(logs.device.type, enabled=False):
+            a, b = logs.float().reshape(len(logs), -1, 2).unbind(-1)
+            total = self._absolute_inverse @ (a + b)
+            net = self.M @ (a - b)
+            out = torch.stack((total + net, total - net), -1) * .5
+        return out.reshape(self.weight.size(1), *logs.shape[1:]).to(logs)
 
     def product(self, logs, x):
         """Exit the log chart, preserving absent inputs and mandatory zeroes."""
@@ -345,6 +370,7 @@ class Operator:
             self.weight = w
             self._triple = (u, sigma, v)
             self._inverse = inverse_matrix(self.triple)
+            self._absolute_inverse = None
             if self.held is not None:
                 free = w.clone()
                 free[:, self.held] = 0

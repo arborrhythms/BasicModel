@@ -374,8 +374,8 @@ def _published(layer, parameter, chart):
     """Publish one operator per weight version. Never retain a differentiable graph."""
     def build():
         return Operator(layer.coefficients(), chart=chart, lazy=True)
-    if (torch.compiler.is_compiling() or torch.is_inference_mode_enabled()
-            or parameter.requires_grad or parameter.is_inference()):
+    if (torch.compiler.is_compiling() or parameter.is_inference()
+            or (torch.is_grad_enabled() and parameter.requires_grad)):
         return build()
     noise = getattr(layer, "noise", None)
     key = (id(parameter), parameter._version, parameter.device, parameter.dtype, layer.training,
@@ -462,7 +462,7 @@ class Pi4(Layer):
         op = self.operator()
         # A null inverse row must stay absent, not become exp(0) == 1.
         # Only a log correction (as in InverseLearning) can omit this mask.
-        chart = op.reverse(logs).clamp_max(0)
+        chart = op.reverse_product(logs).clamp_max(0)
         routes = op.M.sign()
         present = paired(routes, (observed > 0).float())
         mandatory = torch.where(op.M.abs() >= 1., routes, 0.)
