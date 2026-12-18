@@ -10,7 +10,13 @@ def test_reset_replays_the_matching_opening_across_bricks(batch, monkeypatch):
     from test_refine_raise import field_case
     from test_concept_memberships import binary_features
     from Models import BasicModel
-    cs, _, _ = field_case([49, 48])
+    # Only a stalled definition is witnessed at a boundary (9a43f3007f):
+    # the definition's history is observed over two earlier steps, and each
+    # brick follows one more completed optimizer step.
+    cs, _, history = field_case([49, 48], patience=1)
+    for step in range(2):
+        cs._model.environment.training_step_count = step
+        cs.refine_over_collected(field=history, collect_requests=False)
     ws = SimpleNamespace(subspace=SimpleNamespace(what=cs.similarity_codebook))
     ps = torch.nn.Module()
     ps._forward_input = dict(indices=torch.full((batch, 1), -1),
@@ -31,7 +37,8 @@ def test_reset_replays_the_matching_opening_across_bricks(batch, monkeypatch):
     model = SimpleNamespace(spaces=[cs], inputSpace=SimpleNamespace(_end_of_stream=[], look_network=None),
                             outputSpace=SimpleNamespace(motor_network=None),
                             _clear_recall_history=lambda rows: None)
-    for length in (2, 3):
+    for step, length in enumerate((2, 3), 2):
+        cs._model.environment.training_step_count = step
         raw = torch.tensor([[49, 48, 49][:length]] * batch)
         native, spans = binary_features(cs, raw, property_rows=())
         ws._staged_analysis_spans = spans
