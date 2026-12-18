@@ -341,6 +341,12 @@ def test_c4_put_back(model, monkeypatch):
 def test_c5_charged(model, monkeypatch):
     import ImagePercepts
     from Layers import Error
+    # The image's term reaches order zero's Sigma by its gradient. Under
+    # ``training.inverseSigmaPi`` that Sigma is no optimizer's and learns
+    # only from the receipts the field's own way back records, which this
+    # term does not enter: the case reads its charge with that learning off.
+    assert not hasattr(model, '_inverse_session')
+    model.inverse_sigma_pi = False
     rows, _, _ = category(2)[0]
     row = dict(text='', scene=rows[0]['scene'])
     owner = model._concept_owner()

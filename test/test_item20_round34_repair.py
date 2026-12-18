@@ -50,8 +50,16 @@ def test_sentence_boundary_cuts_prior_writes_and_retains_perception(tmp_path, mo
     from reading_fixtures import force_absolute_reading
     from What import What
     import SentenceTraining
+    # The certificate needs the first sentence's choices to hold a graph for
+    # the boundary to cut, and order zero's Sigma to take the second
+    # sentence's gradient. Under Sigma/Pi predictors, Viterbi credit or local
+    # inverse Sigma/Pi learning (each a default) the journaled choice
+    # values hold no graph, and under the last order zero is no optimizer's;
+    # so the case reads with all three off, its full autograd configuration.
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
-        concept_rows=256, part_rows=128)
+        concept_rows=256, part_rows=128,
+        architecture_overrides={'sigmaPiPredictors': False, 'viterbiCredit': False},
+        training_overrides={'inverseSigmaPi': False})
     model._tensor_peer_while_eager = True
     model.reconstruction_placement = 'eager'
     model._chart_compose_per_word = lambda: None

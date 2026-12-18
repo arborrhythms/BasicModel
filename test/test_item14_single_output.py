@@ -137,15 +137,25 @@ def test_a_generate_rule_alone_cannot_produce_a_spoken_answer(tmp_path, monkeypa
         model.End()
 
 
-def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, eager_reading):
-    """A supplied read and act carry answer loss to the attention request."""
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, eager_reading, sigma_pi):
+    """A supplied read and act carry answer loss to the attention request.
+    A Sigma/Pi look network learns locally: its credit is the error its
+    stages' inverse receipts take (``chooser_fixtures.learned_credit``).
+    Under ``viterbiCredit`` the ascent is detached (``_pump_up``) and the
+    look takes one-step Bellman credit instead, so answer loss reaches the
+    request only with that credit off."""
+    from chooser_fixtures import learned_credit
     import SentenceAttends
     import SentencePath
     from test_item17_echo import echo
     from test_item17_places import nominate
     from test_item14_tree_operators import supplied
-    model = running(tmp_path, monkeypatch, 'look enqueue act done', architecture={'attendedPercepts': 8})
+    model = running(tmp_path, monkeypatch, 'look enqueue act done',
+                    architecture={'attendedPercepts': 8, 'sigmaPiPredictors': sigma_pi,
+                                  'viterbiCredit': False})
     try:
+        assert model.inputSpace.look_network.use_sigma_pi is sigma_pi
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         supervise(model, monkeypatch, ['Felix'])
         supplied(model, monkeypatch, ['act'])
@@ -158,19 +168,16 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
             return request
         monkeypatch.setattr(model.inputSpace.look_network, 'look', kept_request)
         cost = SentencePath.answer_cost
-        named = dict(model.inputSpace.look_network.named_parameters())
         gradients = []
 
         def differentiated(model_, construction, *args, **kwargs):
             value = cost(model_, construction, *args, **kwargs)
             live = [request for request in requests if request.requires_grad]
-            grads = torch.autograd.grad(value.sum(), (*named.values(), *live),
-                                        retain_graph=True, allow_unused=True)
+            grads = torch.autograd.grad(value.sum(), live, retain_graph=True, allow_unused=True) if live else ()
             rows = model_.inputSpace.look_network.rows
             on_request = [(0. if g is None else float(g[:rows].norm()), 0. if g is None else float(g[rows:].norm()))
-                          for g in grads[len(named):]]
-            gradients.append(({name: 0. if g is None else float(g.norm())
-                               for name, g in zip(named, grads[:len(named)])}, on_request))
+                          for g in grads]
+            gradients.append((learned_credit(model_.inputSpace.look_network, value.sum()), on_request))
             requests.clear()
             return value
         monkeypatch.setattr(SentencePath, 'answer_cost', differentiated)

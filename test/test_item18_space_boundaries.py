@@ -30,7 +30,7 @@ def test_word_loop_priming_score_is_invariant_to_other_order_rotation():
     keys = torch.eye(3)[:2].clone()
     prediction = NS(symbol_keys=keys, symbol_orders=torch.tensor([0, 1]),
         expected_activation=torch.tensor([[1., 0.], [1., 0.]]))
-    model = NS(expectation_prime_enabled=True,
+    model = NS(expectation_prime_enabled=True, single_pump=False,
         symbolSpace=NS(expectation=NS(_inter_last_meaning=[NS(prediction=prediction)])))
     # The scored candidate is an order-zero point and is held fixed. Only
     # the order-one bank row rotates, preserving that order's geometry.

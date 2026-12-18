@@ -29,7 +29,22 @@ def _cognize_round(owner, prior_opening):
 
 
 def test_exchange_order_one_after_b_swaps_the_exit_from_a(tmp_path, monkeypatch):
+    # The case shapes order zero, the order-one Sigma and the predictor by
+    # gradient descent before it exchanges anything. Under
+    # ``training.inverseSigmaPi`` those modules are no optimizer's and take
+    # no gradient, so the case builds its model with that local learning
+    # off, and with the linear predictor its Adam replay was written for.
+    import test_compiled_word_chunk as built
+    tiny = built._tiny_canonical_model
+
+    def autograd(*args, **kwargs):
+        kwargs['training_overrides'] = dict(kwargs.get('training_overrides') or {}, inverseSigmaPi=False)
+        kwargs['architecture_overrides'] = dict(kwargs.get('architecture_overrides') or {}, sigmaPiPredictors=False)
+        return tiny(*args, **kwargs)
+    monkeypatch.setattr(built, '_tiny_canonical_model', autograd)
     model = naming_model(tmp_path, monkeypatch, concept_rows=96, concept_meaning_width=8)
+    assert not model.inverse_sigma_pi
+    assert not model.symbolSpace.expectation.word_predictor.use_sigma_pi
     use_eager_reading(monkeypatch)
     owner = model._concept_owner()
     paths = ('pbac', 'qbad')

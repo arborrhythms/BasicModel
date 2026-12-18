@@ -1,5 +1,6 @@
 """The forecast at a look depends on observations outside its extent."""
 from dataclasses import replace
+import pytest
 import torch
 
 
@@ -78,14 +79,17 @@ def test_glance_predicts_each_stream_in_one_batch(tmp_path, monkeypatch):
         model.symbolSpace.soft_reset()
 
 
-def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch):
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch, sigma_pi):
     from LookForecast import LookForecast
     from PerceptField import PerceptField
     from test_item18_expect import lesson, read
+    from chooser_fixtures import learned_credit
     import ConceptSpread
 
-    model = lesson(tmp_path, monkeypatch)
+    model = lesson(tmp_path, monkeypatch, architecture_overrides={'sigmaPiPredictors': sigma_pi})
     try:
+        assert model._concept_owner().concept_expectation.predictor.use_sigma_pi is sigma_pi
         read(model, 'alpha gamma')
         owner = model._concept_owner()
         opened = model._sentence_open_fields[0]
@@ -110,6 +114,9 @@ def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch)
         monkeypatch.setattr(owner.concept_expectation, 'loss_concepts', capture_loss)
         monkeypatch.setattr(ConceptSpread, '_flow', forbid_flow)
 
+        # A read stages these costs only while training, where a Sigma/Pi
+        # stage keeps its inverse receipt.
+        owner.concept_expectation.train()
         first = forecast.stage_costs(field, percept, extent)
         changed = replace(field, evidence=torch.cat((field.evidence[:, :, :1],
                                                      1 - field.evidence[:, :, 1:]), dim=2))
@@ -118,12 +125,10 @@ def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch)
         torch.testing.assert_close(concept_targets[0], concept_targets[1], rtol=0, atol=0)
         for earlier, later in zip(first, second, strict=True):
             torch.testing.assert_close(earlier, later, rtol=0, atol=0)
-        grads = torch.autograd.grad(
-            first[0].sum(),
-            list(owner.concept_expectation.parameters()),
-            allow_unused=True,
-        )
-        assert any(g is not None and g.abs().sum() > 0 for g in grads)
+        # The concept cost reaches the expectation's learners: a linear
+        # predictor's weights, or a Sigma/Pi predictor's inverse receipts.
+        credit = learned_credit(owner.concept_expectation, first[0].sum())
+        assert any(value > 0 for value in credit.values()), credit
     finally:
         model.End()
         model.symbolSpace.soft_reset()

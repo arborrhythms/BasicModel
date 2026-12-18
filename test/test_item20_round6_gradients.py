@@ -37,14 +37,31 @@ def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, m
         result = original(*args, **kwargs)
         errors = model._sentence_cost_registry
         owner = model._concept_owner()
-        parameters = (opened[-1],
+        # Under ``training.inverseSigmaPi`` order zero's Sigma and a Sigma/Pi
+        # generate projection are no optimizer's. Order zero then learns
+        # from the receipt the input reconstruction records on its way back;
+        # a Sigma/Pi stage from the output error its inverse receipt takes.
+        from SigmaPi4 import SigmaPi4Layer
+        routes = opened[-1]
+        generate = tuple(model.languageSpace.generate_parameters())
+        chooser = model.languageSpace.language_layer.operation_layer.chooser
+        local = {id(p) for p in generate if not p.requires_grad}
+        stages = [stage for stage in chooser.modules() if isinstance(stage, SigmaPi4Layer)
+                  and any(id(p) in local for p in stage.parameters())]
+        assert {id(p) for stage in stages for p in stage.parameters()} >= local
+        parameters = (*((routes,) if routes.requires_grad else ()),
             model.wholeSpace.subspace.what.primitive_properties.members,
             model.perceptualSpace.subspace.what.W,
-            *tuple(model.languageSpace.generate_parameters()))
+            *(p for p in generate if p.requires_grad),
+            *(stage._inverse_receipt for stage in stages))
         terms = [errors._value(term).sum() for name, term in errors._terms.items()
                  if name.startswith('reconstruction_order_zero.')]
         gradients = torch.autograd.grad(sum(terms), parameters, retain_graph=True, allow_unused=True)
-        assert all(g is not None and torch.isfinite(g).all() for g in gradients[:2]), [
+        if not routes.requires_grad:
+            gradients = (None, *gradients)
+            session = model._inverse_session
+            assert any(learner is owner and order == 0 for learner, order, _ in session.receipts)
+        assert all(g is not None and torch.isfinite(g).all() for g in gradients[int(not routes.requires_grad):2]), [
             None if g is None else (tuple(g.shape), bool(torch.isfinite(g).all())) for g in gradients[:3]]
         assert gradients[2] is not None
         assert all(g is None for g in gradients[3:])

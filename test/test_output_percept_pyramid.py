@@ -29,6 +29,12 @@ def _variant_answer(template, text):
 def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch, eager_reading):
     from Understanding import MotorCortex
     model = echo_model(tmp_path, monkeypatch, rules=SPOKEN)
+    # The answer reaches order zero's Sigma by its gradient. Under
+    # ``training.inverseSigmaPi`` that Sigma is no optimizer's and learns
+    # only from the receipts the field's own way back records, which the
+    # answer's cost does not enter: the case reads it with that learning off.
+    assert not hasattr(model, '_inverse_session')
+    model.inverse_sigma_pi = False
     # The echo returns the words read: the loop forces no enqueue (572b84e38b)
     # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
     # not voluntary chosen, no action happens"), so the test supplies the

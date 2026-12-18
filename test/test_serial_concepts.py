@@ -21,7 +21,7 @@ def fixture():
     spans = torch.tensor([[[0, 1], [2, 3], [4, 5], [6, 7]]])
     native = dict(indices=torch.tensor([[x, c, y, c]]), part_spans=spans)
     from Environment import Environment
-    model = SimpleNamespace(training=True, _concept_owner=lambda: cs, environment=Environment(),
+    model = SimpleNamespace(training=True, _sentence_training=False, _concept_owner=lambda: cs, environment=Environment(),
         conceptualSpace=cs, conceptualSpaces=[cs], _sentence_open_fields={},
         symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(episodic_capacity=4, episodic_orders=len(cs._order_caps()))),
         _sentence_episodes={},
