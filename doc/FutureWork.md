@@ -9,6 +9,40 @@ where the learning measurements named below are taken. Section-local future-work
 [SymbolFirewall](SymbolFirewall.md#future-work-out-of-scope-for-this-pass))
 stay where they are.
 
+## Continuous GPU brick loop with streaming input
+
+Keep the model and its learning state resident while the host feeds characters
+and drains output asynchronously. A brick still defines a transaction. The
+device should be able to begin the next one without asking Python which input
+to deliver or whether the previous update succeeded. A pump still requires an
+explicit Attention command.
+
+The [device packet queue](Testing.md#device-packet-queue) overlaps a copy
+with sentence cleanup. Today [the host](../bin/Models.py) still stages bytes,
+uses completion counts to rewind each stream, and resets lanes at document
+boundaries. [BreakPacket](../bin/BreakPacket.py) still runs callbacks before
+local weights and new memory addresses become visible.
+
+1. Feed bounded per-lane input rings with bytes, sequence numbers and document
+   boundaries. Keep unread input, partial units, cursor advancement, resets
+   and the active sentence window on device. Pause a starved lane without
+   generating a synthetic command. Never overwrite unread input.
+2. Commit validated updates, memory identities and percept addresses on
+   device. Preserve per-stream checks and the shared weight-update barrier.
+   A failed transaction must block dependent work and retain its diagnostic
+   until acknowledged. Keep ordinary reports independent of commit.
+3. Carry state through a bounded device loop across multiple bricks. Support
+   backpressure on output, stop, checkpoint and restart at a committed
+   boundary. Measure GPU submission separately from device-to-host reads.
+
+First test two preloaded bricks in one submission with unequal lane lengths
+and no host decision between them. Compare consumed bytes, emitted strokes,
+memory and learned parameters with two ordinary bricks. Inject an invalid
+first brick and verify that the next one cannot consume its rejected state.
+Then test continuous refill, ring wraparound, a slow consumer and restart.
+Measure throughput and idle time before choosing a persistent kernel or
+repeated bounded submissions.
+
 ## Learned identity components: the gates still owed
 
 The mechanism is built: gradient sparse coding for the change columns, with
