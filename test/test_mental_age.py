@@ -23,7 +23,7 @@ def test_a_higher_pass_cannot_bridge_one_missing_measure_at_the_same_age():
 
 def test_chart_uses_the_committed_echo_and_all_measured_rows():
     rows = chart()
-    assert len(rows) == 27
+    assert len(rows) == 28
     assert [row[0] for row in rows] == sorted(row[0] for row in rows)
     _, name, cases = next(row for row in rows if row[0] == 1.)
     assert name == 'test_echo_a_word_with_its_own_look'
@@ -31,7 +31,7 @@ def test_chart_uses_the_committed_echo_and_all_measured_rows():
     assert all(case.answer == case.text and case.prompt is None for case in cases)
     from test_item17_places import minimal
     _, two, sentences = minimal()
-    by_name = {name: tuple(case.text for case in cases) for _, name, cases in rows}
+    by_name = {name: tuple(case.text for case in cases) for _, name, cases in rows if name != "spatial construction"}
     assert by_name['test_echo_a_sentence_of_two_words'] == two
     assert by_name['three-word lesson sentences'] == sentences
     assert len(by_name['four-word lesson sentences']) == 4
@@ -116,7 +116,8 @@ def test_xor_assessment_uses_the_same_models_four_returned_answers():
     model, _, _ = _fresh_model()
     try:
         report = assess_age(model)
-        xor = report['rows'][-1]
+        assert report["rows"][-1]["status"] == "unavailable"
+        xor = report["rows"][-2]
         assert xor['measure'] == 'exclusive or'
         actual = torch.tensor(xor['returned']).reshape(-1)
         assert actual.numel() == 4

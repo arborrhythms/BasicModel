@@ -750,6 +750,25 @@ def _decode_answer(returned):
     return bytes(returned.detach().reshape(-1).tolist()).rstrip(b'\0').decode('latin1')
 
 
+def assess_spatial(model, cases=None):
+    """Grade complete constructions. Only assess_age awards the cumulative age."""
+    import SpatialConstruction
+    if not SpatialConstruction.compatible(model):
+        return dict(status='unavailable', reason='requires 28×28 images and ten numeric outputs')
+    if cases is None:
+        cases = SpatialConstruction.assemblies('heldout')
+    with preserved(model):
+        actual = SpatialConstruction.present(model, cases, train=False)
+    if actual is None or actual.numel() != len(cases) * 10:
+        return dict(status='failed', passed=0, total=len(cases), returned=None)
+    actual = actual.cpu().reshape(len(cases), 2, 5)
+    expected = torch.tensor([case.answer for case in cases])
+    match = torch.isfinite(actual) & ((actual >= .5) == expected)
+    correct = int(match.flatten(1).all(1).sum())
+    return dict(status='passed' if correct == len(cases) else 'failed',
+                passed=correct, total=len(cases), returned=actual.tolist())
+
+
 def _xor_result(model, pairs=None):
     """Use the standing gate's four inputs and its MSE bar on these weights."""
     from AgeChart import xor_mse_bar
@@ -899,6 +918,7 @@ def assess_age(model, *, all_rows=True, synthetic_seed=None, sustained_speed=Fal
     age awarded is identical for the same observations of that prefix.
     """
     from itertools import groupby
+    import SpatialConstruction
     from AgeChart import chart, synthetic_chart
     text_model = model.inputSpace.model_type == 'embedding'
     xor_model = (not text_model and tuple(model.inputSpace.inputShape) == (2, 1)
@@ -908,7 +928,9 @@ def assess_age(model, *, all_rows=True, synthetic_seed=None, sustained_speed=Fal
     for years, group in groupby(presentations, key=lambda row: row[0]):
         first = len(rows)
         for _, name, cases in group:
-            if name == 'exclusive or':
+            if name == SpatialConstruction.MEASURE:
+                result = assess_spatial(model, cases)
+            elif name == 'exclusive or':
                 result = (_xor_result(model, cases) if xor_model else
                           dict(status='unavailable', reason='requires the two-input XOR presentation'))
             elif cases and text_model:

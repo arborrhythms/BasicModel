@@ -336,6 +336,8 @@ def practice():
         for other in (False,True):
             for op,result in [('and',value and other),('or',value or other)]:
                 add('and and or',f'{word} {op} {str(other).lower()}.',str(result).lower())
+    import SpatialConstruction
+    rows[SpatialConstruction.MEASURE] = SpatialConstruction.assemblies('train')
     return rows
 
 

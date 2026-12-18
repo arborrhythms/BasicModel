@@ -14,7 +14,8 @@ measure.
 ## How to read the chart
 
 Each row is a task with the age at which it is counted as learned. The ages
-follow the age at which a child learns the same thing. A model's age is the
+generally follow estimates of when a child learns the same thing. The spatial
+stage at 18 is an arbitrary curriculum marker. A model's age is the
 greatest measured age with every measured row at or below it passed.
 
 A model here takes the words of a sentence in order and says them back. That
@@ -131,6 +132,43 @@ cover. Their ages are estimates.
 | 3.00 | "And" and "or" over two properties | estimate | the same certificates |
 | 6.00 | One or the other but not both (exclusive or) | estimate: a rule over two features at once is late in children | `test/test_mm_xor.py`, the standing gate |
 
+### Spatial thought and the syntax of objects
+
+**18.00 is provisional.** It marks a proposed change in how the model can
+form a thought after vocal rehearsal and verbal composition. In a mind
+mixed with space, an insight can crystallize as a shape. The placement of
+parts, their orientation and where they meet give the thought its syntax.
+
+The extension of the thought is a particular, specifically characterized
+entity or event. Here it is *this arrangement of these pieces*. Forming it
+need not wait for a higher-order intension under which to collect such
+arrangements, or for a word to name one. Those are separate achievements.
+A wordless response alone cannot tell us whether the model used either
+internally.
+
+In [spatial construction](../bin/SpatialConstruction.py), two pieces appear
+side by side. Their facing columns form a single joint. For example, with
+filled cells shown as `#`, the model must produce the whole on the right.
+
+```text
+###    ##.       ####.
+#..    .##       #..##
+```
+
+Teacher presents eight pairings. Assessment reserves the other eight,
+using every piece with two different partners in each split. The input is
+a 28 × 28 image. Ten numeric outputs give the cells of a 2 × 5 surface in
+row order. A finite value of 0.5 or above fills a cell. Every cell must
+be correct on every held-out shape. No name, class label or description
+is requested.
+
+With an image student such as [MM_image.xml](../data/MM_image.xml), use
+`Teacher.teach_stage(model, Teacher.practice()['spatial construction'], optimizer)`
+and `Assessment.assess_spatial(model)` for the isolated lesson. This measures
+one construction skill. Only `assess_age` can award 18.00, and all preceding
+rows must pass on the same student. A student lacking the image interface
+reports this row as unavailable.
+
 ## Metal Baby's age today
 
 Assessed age tracks the highest row in [age-chart.json](../data/lessons/age-chart.json) with all lower measured rows passing (default target for `Teacher` + `Assessment` Stage 1 is advancing from `0.70` to `2.00`).
@@ -143,6 +181,7 @@ Assessed age tracks the highest row in [age-chart.json](../data/lessons/age-char
 | `1.50` (reciprocal naming: word ↔ intensity/pixel) | **Open** | Activation-only basic Π + L1-ball budget + non-negative Σ eliminate Order-1/2 saturation; matched vs. unmatched pair separation still improving |
 | `1.75–5.00` (reading order / grammar) | **Partial** | `test_reading_pretraining.py` passes with held-out reading order; sentence-level `act()` emission remains open |
 | `6.00` (exclusive or) | **Pass** | Standing XOR gate ([test_mm_xor.py](../test/test_mm_xor.py)) |
+| `18.00` (spatial construction) | **Open** | Provisional wordless assembly task |
 
 ## Age admission
 
@@ -179,6 +218,7 @@ pretraining. With no age or reading mode, the CLI runs the full curriculum.
 1. **Echo & naming (`1.00–1.50`):** say single words back and bind word ↔ sensory intensity/pixel symmetrically.
 2. **Sequences & reading (`1.50–3.00`):** hold word order, read sentences, answer simple *what/where/who* questions, and stop at sentence end.
 3. **Counting & relations (`2.75–5.00`):** count words once, compare magnitudes, and apply mereological/logical operators.
+4. **Spatial construction (18.00, provisional)** combines familiar pieces into a new whole by their spatial relation.
 
 Each passed row unlocks its declared `opens` operators (`enqueue`, `act`, `surface` at `1.00`; `symbolize`, `interpret` at `1.50`; `bind`, `noun`, `verb`, `swap`, `compound` at `1.75`; `ask`, `not`, `recall`, `imagine` at `2.00`; `part`, `whole` at `2.50`; `add`, lattice/graph ops, `dequeue`, `remember`, `apply`, `cognize` at `2.75`). Reading and counting share one weights/delimiter mechanism where every non-padding byte is a candidate unit ([ModelLoop](ModelLoop.md#attention)).
 

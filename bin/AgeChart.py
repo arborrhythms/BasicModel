@@ -1,6 +1,7 @@
 """Externally observable presentations for the measured rows in ModelAge.md."""
 from dataclasses import dataclass
 import json
+import SpatialConstruction
 from pathlib import Path
 
 
@@ -72,6 +73,9 @@ def chart():
     early = early_lessons('heldout')
     rows = []
     for row in measured_rows():
+        if row['measure'] == SpatialConstruction.MEASURE:
+            rows.append((row['age'], row['measure'], SpatialConstruction.assemblies('heldout')))
+            continue
         if 'early_lesson' in row:
             rows.append((row['age'], row['measure'], early[row['early_lesson']]))
             continue
@@ -111,6 +115,9 @@ def synthetic_chart(seed):
         return re.sub(r'\b\w+\b', lambda match: cast.get(match[0], match[0]), text)
 
     for age, measure, cases in chart():
+        if measure == SpatialConstruction.MEASURE:
+            yield age, measure, tuple(rng.sample(cases, len(cases)))
+            continue
         if measure == 'exclusive or':
             pairs = [(a, b) for a in (0, 1) for b in (0, 1)]
             rng.shuffle(pairs)

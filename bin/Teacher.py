@@ -250,7 +250,11 @@ class Teacher:
         # Temporal lessons are questions about the preceding observation.
         # The model's explicit past request supplies answer supervision
         # without a parallel text-answer table.
+        import SpatialConstruction
         cases = tuple(cases)
+        if cases and isinstance(cases[0], SpatialConstruction.Assembly):
+            model.train()
+            return SpatialConstruction.present(model, cases, train=True, optimizer=optimizer)
         data = model.inputSpace.data
         previous = data.train_input, data.text_answers, data.has_supervised_outputs, data.source_addresses
         try:
