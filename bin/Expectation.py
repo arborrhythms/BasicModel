@@ -316,6 +316,11 @@ class ActivationPredictor(nn.Module):
         held = state_dict.get(first)
         if held is not None and held.shape[-1] == 4 * self.width + 4:
             state_dict[first] = held[..., :4 * self.width]
+        if self.use_sigma_pi:
+            # The dense layers of an earlier checkpoint are not read by the
+            # stacks, which start as built.
+            from LookNetwork import drop_retired_keys
+            drop_retired_keys(self, state_dict, prefix)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
