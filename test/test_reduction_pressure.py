@@ -97,26 +97,35 @@ def test_the_load_left_is_a_path_cost_linear_in_what_is_left():
     assert not any('pressure' in name for name, _ in unary_first().named_parameters())
 
 
-def test_the_chooser_reads_the_rounds_left_as_a_sinusoid_and_can_learn_the_cost():
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_the_chooser_reads_the_rounds_left_as_a_sinusoid_and_can_learn_the_cost(sigma_pi):
     """Rule 75: the chooser is shown how much is left of the budget in hand,
     in the measure of .where; its reader starts at zero and the gradient of
     a score reaches it."""
     from Language import budget_code, budget_encoding, OperationSelectionLayer
+    from chooser_fixtures import head_weight, module_weights, randomize_head, step_reached
     code = budget_code(budget_encoding(), torch.tensor([3, 2, 1, 0]), 4, device='cpu', dtype=torch.float32)
     assert code.shape == (4, 4) and bool((code >= 0).all() and (code <= 1).all())
     assert len({tuple(row) for row in code.tolist()}) == 4
-    step = OperationSelectionLayer(d_model=2, ops=[Add()])
+    step = OperationSelectionLayer(d_model=2, ops=[Add()], sigma_pi=sigma_pi)
     x = torch.ones(1, 3, 2)
     _, _, early = step(x, slots=3, allowance=3, rounds_left=3)
     _, _, late = step(x, slots=3, allowance=3, rounds_left=1)
     torch.testing.assert_close(early['logits'], late['logits'])
-    with torch.no_grad():
-        step.chooser.budget_projection.weight.normal_()
+    if sigma_pi:
+        # The Sigma/Pi chooser's head also starts at zero: the cost reaches
+        # its top, and one step on it moves it.
+        early['probability'].sum().backward()
+        head = head_weight(step.chooser)
+        assert head.grad is not None and bool(head.grad.ne(0).any())
+        step_reached(step)
+    randomize_head(step.chooser.budget_projection)
     _, _, early = step(x, slots=3, allowance=3, rounds_left=3)
     _, _, late = step(x, slots=3, allowance=3, rounds_left=1)
     assert not torch.equal(early['logits'], late['logits'])
     early['probability'].sum().backward()
-    assert step.chooser.budget_projection.weight.grad.abs().sum() > 0
+    grads = [p.grad for p in module_weights(step.chooser.budget_projection) if p.grad is not None]
+    assert grads and sum(float(g.abs().sum()) for g in grads) > 0
 
 
 def test_temperature_does_not_enter_credit():

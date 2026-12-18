@@ -68,12 +68,14 @@ def test_same_candidate_values_do_not_erase_operand_order():
 
 
 def test_legacy_grammar_weights_keep_predictions_and_new_order_weights_start_zero():
+    # The legacy layout and its zero extension are the linear chooser's
+    # (sigmaPiPredictors false); a Sigma/Pi chooser drops retired keys.
     before = torch.random.get_rng_state()
-    legacy = MLPTransformChooser(d_model=4, n_copy=1, n_op=2)
+    legacy = MLPTransformChooser(d_model=4, n_copy=1, n_op=2, sigma_pi=False)
     rng_after = torch.random.get_rng_state().clone()
     torch.random.set_rng_state(before)
     current = MLPTransformChooser(
-        d_model=4, n_copy=1, n_op=2, ordered_binary=True)
+        d_model=4, n_copy=1, n_op=2, ordered_binary=True, sigma_pi=False)
     assert torch.equal(torch.random.get_rng_state(), rng_after)
     with torch.no_grad():
         current.operand_order.weight.fill_(9.)
@@ -93,15 +95,18 @@ def test_legacy_grammar_weights_keep_predictions_and_new_order_weights_start_zer
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="requires MPS")
 def test_order_projection_does_not_advance_the_default_device_rng():
+    # The zero-filled order projection is the linear chooser's
+    # (sigmaPiPredictors false).
     cpu_rng, mps_rng = torch.random.get_rng_state(), torch.mps.get_rng_state()
     try:
         with torch.device("mps"):
-            torch.manual_seed(941)
-            MLPTransformChooser(d_model=4, n_copy=1, n_op=2)
+            MLPTransformChooser(d_model=4, n_copy=1, n_op=2, sigma_pi=False)
             expected = torch.mps.get_rng_state()
-            torch.manual_seed(941)
+            # The same draws again from the same start.
+            torch.random.set_rng_state(cpu_rng)
+            torch.mps.set_rng_state(mps_rng)
             chooser = MLPTransformChooser(
-                d_model=4, n_copy=1, n_op=2, ordered_binary=True)
+                d_model=4, n_copy=1, n_op=2, ordered_binary=True, sigma_pi=False)
             assert chooser.operand_order.weight.device.type == "mps"
             assert torch.equal(torch.mps.get_rng_state(), expected)
     finally:
@@ -112,7 +117,9 @@ def test_order_projection_does_not_advance_the_default_device_rng():
 def test_order_projection_compiles_and_restores_with_its_optimizer_moments():
     from checkpoint_migrations import build_optimizer_param_manifest, remap_optimizer_state_by_name
 
-    kwargs = dict(d_model=4, n_copy=1, n_op=2)
+    # The legacy layout and its optimizer moments are the linear chooser's
+    # (sigmaPiPredictors false).
+    kwargs = dict(d_model=4, n_copy=1, n_op=2, sigma_pi=False)
     legacy = MLPTransformChooser(**kwargs)
     old_optimizer = torch.optim.Adam(legacy.parameters(), lr=.001)
     sum(p.square().sum() for p in legacy.parameters()).backward()

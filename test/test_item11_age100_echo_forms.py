@@ -365,9 +365,16 @@ def test_unread_text_requires_push_and_allows_single_look_echo():
 
 
 @pytest.mark.usefixtures('eager_reading')
-def test_ephemeral_promotion_transfers_and_resets_recycled_order_zero_column(tmp_path_factory):
+def test_ephemeral_promotion_transfers_and_resets_recycled_order_zero_column(tmp_path_factory, monkeypatch):
     from test_word_store import _build
+    from util import TheXMLConfig
 
+    # The case moves the optimizer's moments of the order-zero candidates:
+    # they have moments only when the candidates learn by autograd
+    # (inverseSigmaPi false). Learning locally, they are not the optimizer's.
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        False if key == 'architecture.training.inverseSigmaPi' else get(key, *args, **kwargs)))
     model = _build(tmp_path_factory)
     try:
         owner = model._concept_owner()
@@ -517,10 +524,16 @@ def test_salience_above_preserves_sub_eps_order_zero_values_and_gradients(tmp_pa
 
 
 @pytest.mark.usefixtures('eager_reading')
-def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradient(tmp_path_factory):
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradient(tmp_path_factory, monkeypatch,
+                                                                                   sigma_pi):
     from CognitiveState import CognitiveState
     from test_word_store import _build
+    from util import TheXMLConfig
 
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        sigma_pi if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
     model = _build(tmp_path_factory)
     try:
         owner = model._concept_owner()
@@ -533,23 +546,44 @@ def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradie
         prev[0, 1, 0] = 0.9
         cog = CognitiveState.from_open(sym)._replace(previous=prev)
         encoded = model.shared_encoding(cog)
-        q, _ = mnet._query(encoded)
-        with torch.no_grad():
-            mnet.pressure.copy_(-0.05 * q.detach().sign().expand_as(mnet.pressure))
+        assert mnet.use_sigma_pi == sigma_pi
+        if mnet.use_sigma_pi:
+            # The Sigma/Pi pressure head's own weights cannot be written by
+            # hand: it is taught by gradient to silence this state.
+            weights = list(mnet.pressure_sp.parameters())
+            mnet.eval()
+            teacher = torch.optim.Adam(weights, lr=.01)
+            for _ in range(1000):
+                teacher.zero_grad()
+                _, _, taught = mnet(cog, encoded=encoded, return_pressure=True)
+                if float(taught.detach().item()) == 0.0:
+                    break
+                taught.sum().backward()
+                teacher.step()
+            mnet.zero_grad()
+        else:
+            weights = [mnet.pressure]
+            q, _ = mnet._query(encoded)
+            with torch.no_grad():
+                mnet.pressure.copy_(-0.05 * q.detach().sign().expand_as(mnet.pressure))
+
+        def recovery():
+            grads = [w.grad for w in weights if w.grad is not None]
+            assert grads and all(torch.isfinite(g).all() for g in grads)
+            assert max(float(g.abs().max()) for g in grads) > 0.0
+
         mnet.eval()
         _, _, pressure_eval = mnet(cog, encoded=encoded, return_pressure=True)
         assert float(pressure_eval.detach().item()) == 0.0
         pressure_eval.sum().backward()
-        assert mnet.pressure.grad is not None and torch.isfinite(mnet.pressure.grad).all()
-        assert float(mnet.pressure.grad.abs().max()) > 0.0
+        recovery()
 
         mnet.zero_grad()
         mnet.train()
         _, _, pressure_train = mnet(cog, encoded=encoded, return_pressure=True)
         assert float(pressure_train.detach().item()) == pytest.approx(1e-4)
         pressure_train.sum().backward()
-        assert mnet.pressure.grad is not None and torch.isfinite(mnet.pressure.grad).all()
-        assert float(mnet.pressure.grad.abs().max()) > 0.0
+        recovery()
     finally:
         model.End()
 

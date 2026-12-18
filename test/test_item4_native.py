@@ -25,7 +25,15 @@ def case(omitted=False, relation=False):
             bank = clause.meaning.roles
             ids = torch.tensor([value if type(value) is int else value.identity for value in clause.refs])
         width = fixture.cs.nDim
-        head = SymbolExpectation(8, 8, width, concept_dim=width)
+        # The case hand-sets a saturated prior through the linear local
+        # head's bias; a Sigma/Pi head reads out in [-1, 1] and cannot
+        # saturate.
+        from util import TheXMLConfig
+        with pytest.MonkeyPatch.context() as linear:
+            get = TheXMLConfig.get
+            linear.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+                False if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
+            head = SymbolExpectation(8, 8, width, concept_dim=width)
         head.set_symbol_bank(bank, identities=ids, orders=torch.ones(len(ids), dtype=torch.long))
         with torch.no_grad():
             for parameter in head._inter_predictor.parameters():

@@ -78,13 +78,18 @@ def test_55c_a_reader_is_given_the_whole_idea_and_no_age_of_it():
     torch.testing.assert_close(stored, value, rtol=0, atol=0)
 
 
-def test_55c_the_expectation_predictor_is_given_whole_keys_and_no_time_beside_them():
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_55c_the_expectation_predictor_is_given_whole_keys_and_no_time_beside_them(monkeypatch, sigma_pi):
     """The predictor's keys and context reach it as they are held, whatever
     the present, and it has no input of time beside them. A checkpoint
     that had four such inputs loads without them."""
     from Layers import SymbolExpectation
     from Memory import LTM0
     from architecture import WHERE_WIRES, WHEN_WIRES
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        sigma_pi if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
     clock = _model(0)[1]
     percept = 4 + WHERE_WIRES + WHEN_WIRES
     width = percept + 4
@@ -105,6 +110,11 @@ def test_55c_the_expectation_predictor_is_given_whole_keys_and_no_time_beside_th
             torch.testing.assert_close(value, held, rtol=0, atol=0)
         scores.append(predictor.word_predictor(*given).detach())
     torch.testing.assert_close(scores[0], scores[1], rtol=0, atol=0)
+    assert predictor.word_predictor.use_sigma_pi == sigma_pi
+    if sigma_pi:
+        assert predictor.word_predictor.context.inputs == 4 * width
+        # The checkpoint with four more inputs is the linear layer's.
+        return
     first = predictor.word_predictor.context[0]
     assert first.in_features == 4 * width
     old = predictor.state_dict()

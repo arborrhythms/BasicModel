@@ -1,6 +1,7 @@
 """The conceptual generate decoder is shared, reconstruction-owned and journal-free."""
 from dataclasses import fields
 from DecompositionChooser import DecompositionChooser
+from chooser_fixtures import module_weights
 from generation_fixtures import undeclared_arguments
 from types import SimpleNamespace, MethodType
 
@@ -37,7 +38,8 @@ def test_generate_chooser_belongs_to_output():
     # The generate walk's choices are rows of the one chooser.
     chooser = MLPTransformChooser(d_model=2, n_copy=1, n_op=2)
     chooser.extend(1, 3)
-    policy = SimpleNamespace(parameters=lambda: (chooser.generate_embedding, chooser.feature_projection.weight))
+    policy = SimpleNamespace(parameters=lambda: (chooser.generate_embedding,
+                                                 *module_weights(chooser.feature_projection)))
     reader = torch.nn.Linear(2, 1)
     reader.motor_network = None
     language = SimpleNamespace(generate_parameters=policy.parameters)

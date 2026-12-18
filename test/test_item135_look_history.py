@@ -1,4 +1,5 @@
 """The occurrence history used by the compose reader can be a tensor loop carry."""
+import pytest
 import torch
 
 from Attention import LookHistory
@@ -184,17 +185,21 @@ def test_a_tensor_loop_reads_two_fixations_at_their_own_concept_rows(tmp_path, m
         model.End()
 
 
-def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_path, monkeypatch, taught_models):
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_path, monkeypatch, taught_models,
+                                                                         sigma_pi):
+    import math
     import Models
     import ReadingMemory
     from test_item17_one_reconstruction import _grammar_free_text_model
     from test_item17_places import nominate
     from test_item18_expect import read
+    from test_reading_pretraining import request_credit
 
     from reading_fixtures import use_eager_reading
     native_loop = torch.while_loop
     use_eager_reading(monkeypatch)
-    model = _grammar_free_text_model(tmp_path, monkeypatch)
+    model = _grammar_free_text_model(tmp_path, monkeypatch, architecture_overrides={'sigmaPiPredictors': sigma_pi})
     try:
         nominate(model, ('cat', 'dog', 'cat dog'))
         assert model.wholeSpace.unit_spans_of_bytes(b'cat dog') == [(0, 3), (3, 4), (4, 7)]
@@ -222,8 +227,10 @@ def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_pat
             if args[-1] is not None and torch.is_grad_enabled():
                 errors = result[1][5]
                 first = errors[0].sum()
-                gradient, = torch.autograd.grad(first, model.inputSpace.look_network.ask.weight, retain_graph=True)
-                assert gradient.isfinite().all() and gradient.abs().sum() > 0
+                # The sought head's weights, or what reaches its Sigma/Pi
+                # stages' local learners.
+                sought = request_credit(model.inputSpace.look_network, first)[0]
+                assert math.isfinite(sought) and sought > 0
             captured.append((result, args[3].detach().clone()))
             return result
 

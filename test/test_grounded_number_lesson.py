@@ -1,6 +1,7 @@
 """Explicit naming supplies premises at close. The exam supplies only a cue."""
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from ScalarPercepts import observed_atom
@@ -60,23 +61,33 @@ def test_explicit_grounding_survives_sleep_and_reload(tmp_path):
         model.End()
 
 
-def test_review_migrates_the_legacy_aperture_once_without_tying_parameters():
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_review_migrates_the_legacy_aperture_once_without_tying_parameters(sigma_pi):
     from LookNetwork import LookNetwork
+    from chooser_fixtures import module_weights
     from pretrain_to_age import begin_review
-    reader = LookNetwork(rows=4, width=4, concept_dim=0, stack=(0, 0))
+    reader = LookNetwork(rows=4, width=4, concept_dim=0, stack=(0, 0), sigma_pi=sigma_pi)
+
+    def top(head):
+        # The linear head's weight, or the singular values of the Sigma/Pi
+        # head's zero-start last stage.
+        return head.stages[-1].sigma.svd.raw_sigma if sigma_pi else head.weight
+
     model = SimpleNamespace(inputSpace=SimpleNamespace(look_network=reader), _legacy_state_gate=True)
     opt = torch.optim.Adam(reader.parameters())
     with torch.no_grad():
-        reader.ask.weight.fill_(.5)
-    opt.state[reader.ask_against.weight]['step'] = torch.tensor(1.)
+        top(reader.ask).fill_(.5)
+    for weight in module_weights(reader.ask_against):
+        opt.state[weight]['step'] = torch.tensor(1.)
     begin_review(model, opt)
     assert not model._legacy_state_gate
-    assert torch.equal(reader.ask_against.weight, reader.ask.weight)
-    assert reader.ask_against.weight not in opt.state
+    for against, sought in zip(module_weights(reader.ask_against), module_weights(reader.ask), strict=True):
+        assert torch.equal(against, sought)
+        assert against not in opt.state
     with torch.no_grad():
-        reader.ask_against.weight.zero_()
+        top(reader.ask_against).zero_()
     begin_review(model, opt)
-    assert not reader.ask_against.weight.any() and reader.ask.weight.all()
+    assert not top(reader.ask_against).any() and top(reader.ask).all()
 
 
 def test_lexical_review_preserves_reader_momentum_and_releases_hook():

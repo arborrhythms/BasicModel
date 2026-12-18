@@ -112,8 +112,14 @@ def test_non_mark_blocks_prime_and_gain_without_erasing_retained_modifier():
 
 
 
-def test_symbol_gain_keeps_native_identity_and_inactive_row_context():
+def test_symbol_gain_keeps_native_identity_and_inactive_row_context(monkeypatch):
     from SymbolField import SymbolField
+    from util import TheXMLConfig
+    # The case hand-sets a saturated prediction through the linear local
+    # head's bias; a Sigma/Pi head reads out in [-1, 1] and cannot saturate.
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        False if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
     head = owner()
     # Force a perfectly predicted positive lane for every symbol.
     with torch.no_grad():

@@ -2,6 +2,17 @@
 import torch
 import pytest
 
+
+@pytest.fixture
+def linear_look(monkeypatch):
+    """The look network's linear first layer and heads
+    (``sigmaPiPredictors`` false): their weights and Adam moments are what
+    a checkpoint carries here. Sigma/Pi stacks learn locally and hold none."""
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        False if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
+
 def test_answer_boundary_credits_only_admission_parameters():
     from AttentionCredit import fixed_input
     attention = torch.nn.Linear(1, 1, bias=False)
@@ -30,7 +41,7 @@ def test_admission_reader_boundary_compiles_without_opening_the_state_cut():
     torch.testing.assert_close(attention.bias.grad, torch.tensor([1.]))
 
 
-def test_native_attention_checkpoint_and_missing_legacy_parameters(tmp_path):
+def test_native_attention_checkpoint_and_missing_legacy_parameters(tmp_path, linear_look):
     from test_grounded_xor import grounded_model
     model, _ = grounded_model(tmp_path)
     optimizer = model.getOptimizer()
@@ -91,7 +102,7 @@ def test_native_attention_checkpoint_and_missing_legacy_parameters(tmp_path):
 
 
 
-def test_resume_attention_from_a_checkpoint_with_word_feedback(tmp_path):
+def test_resume_attention_from_a_checkpoint_with_word_feedback(tmp_path, linear_look):
     from test_grounded_xor import grounded_model
     from torch import nn
 
