@@ -7990,3 +7990,43 @@ Compare both bricks, including run and commit times, memory, held-out
 reconstruction and answers, against the specified `9f87fae7e1` control without
 the new switches. Require the native 0 / 1 / 0 census, 0 / 0 / 0 solves and
 zero steady graphs. Keep the flag off until all Stage 4 gates pass.
+
+## Incremental candidate rows
+
+On the shared [operator](../bin/SigmaPiOperator.py), `append_candidates`
+adds output seats to an already published frame. Each row of the new block
+L has one random signed coefficient of magnitude between 1/512 and 3/512
+on a retained singular mode. This keeps LᵀL diagonal. For each mode j,
+divide the extended U column by sqrt(1 + sumᵢ Lᵢⱼ²) and multiply its gain
+by the same number. V stays fixed. The old weights stay bit-identical,
+and the new weights are in their row space. An all-zero matrix has no
+active direction to recruit this way and needs initial capacity with
+nonzero gain. This operation does not increase rank.
+
+The held-column inverse admits the same dependent rows after its known
+inputs are masked. The update uses the existing free inverse and one
+scalar denominator per new row. The signed Pi absolute-value map is a
+separate cache and is invalidated on growth. Arbitrary support changes
+still require reconciliation.
+
+[CPU regression tests](../test/test_sparse_graph.py) block factorization
+during repeated insertions and compare both inverses with small references.
+Ordinary [sparse admission](../bin/SparseGraph.py) recycles a candidate
+in an already allocated bank. It shares the random mode initializer,
+retains Pi's initial exponent mass and still publishes the changed support.
+No automatic increase to the model's seat budget is enabled.
+
+The initial frame now measures each direction after removing its projection
+onto earlier directions. In the six-row regression with five free inputs,
+the old normalization gave a maximum orthogonality error of 0.75. Both
+the initial and extended conditional inverses now pass the reference check.
+An exploratory 36-matrix fp32 comparison against double precision found a
+largest observed absolute discrepancy of about 1.28e-5 in a held inverse,
+unchanged to three significant digits by growth.
+
+CPU verification with AMP and compilation off passed 67 tests across
+`test_sparse_graph.py`, `test_unified_operator.py`, `test_inverse_sigma_pi.py`,
+`test_no_backprop_everywhere.py` and `test_sigma_pi_everywhere.py`. All 135
+documentation link checks passed in the parent-doc mirror. The local default
+device failure of `test_math_chain_local_brick` also reproduced at the
+unchanged base 207d93bbae. No ArborStudio performance claim is made here.

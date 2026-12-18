@@ -259,6 +259,12 @@ def narrow_pool(layer, weights, active, shrink):
     return shrunk, indices, values, layer.rf_stability >= 2
 
 
+def _source_mask(layer, w):
+    lo, hi = layer.source_range
+    cols = torch.arange(layer.nInput, device=w.device)
+    return ((cols >= lo) & (cols < hi)) | (cols >= layer._bias_column)
+
+
 @torch.no_grad()
 def adopt(banks, shrink, *, updates=None):
     """Sigma and its Pi share the same concept seat and move together."""
@@ -315,9 +321,7 @@ def adopt(banks, shrink, *, updates=None):
         if isinstance(b, Pi):
             w = w.clamp_min(0)
         if hasattr(layer, 'source_range'):
-            lo, hi = layer.source_range
-            cols = torch.arange(layer.nInput, device=w.device)
-            w = w * (((cols >= lo) & (cols < hi)) | (cols >= layer._bias_column))
+            w = w * _source_mask(layer, w)
         plans.append(narrow_pool(layer, w, active, shrink))
     eligible = torch.stack([p[-1] for p in plans]).all(0)
     free = ~first.rf_live
@@ -334,11 +338,22 @@ def adopt(banks, shrink, *, updates=None):
         layer.rf_previous.masked_fill_(take[:, None], -1)
         layer.candidate_gain.masked_fill_(take, 0.)
         layer._candidate_activity.masked_fill_(take, 0.)
-        fresh = torch.randn_like(w)
+        # Promotion consumes a reserved seat. Reuse the same small random
+        # mode initialization as row growth, without extending U twice.
+        # The bank applies its own support and exponent constraints before
+        # publishing the simultaneously pruned and updated weights.
+        _, amplitude, fresh = b.op.candidate_rows(len(w))
+        if isinstance(b, Pi):
+            from architecture import WHERE_WIRES, WHEN_WIRES
+            if layer.nInput >= WHERE_WIRES + WHEN_WIRES:
+                fresh[:, -WHEN_WIRES:] = 0.
+        elif hasattr(layer, 'source_range'):
+            fresh = fresh * _source_mask(layer, w)
+        # A chosen mode can live entirely outside the admitted domain.
+        # The just-promoted row already has nonempty legal support.
+        fresh = torch.where(fresh.abs().amax(1, keepdim=True) > 0, fresh, amplitude * w)
         if isinstance(b, Pi):
             fresh = F.normalize(fresh.abs(), p=1, dim=1) * .25
-        else:
-            fresh *= layer._candidate_init_scale()
         w = torch.where(take[:, None], fresh, w)
         layer.candidate_weight.copy_(w.relu())
         if isinstance(b, Sigma):

@@ -259,3 +259,112 @@ def test_stream_bound_includes_overlapping_runs_crossing_both_edges():
     overlaps = sum(i < 54 and i + len(p) > 50 for p in patterns
                    for i in range(len(surface) - len(p) + 1))
     assert overlaps <= window_capacity(patterns, len(surface), 4) < run_capacity(patterns, len(surface))
+
+
+def test_candidate_growth_extends_published_frame_without_refactor(monkeypatch):
+    import SigmaPiOperator as maps
+    w = torch.tensor([[2., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 0., 0.]])
+    op = Operator(w, torch.tensor([5, 9, 11]), narrow=1, held=slice(1, 2))
+    old_v = op.V
+    original = op.weight.clone()
+    monkeypatch.setattr(maps, 'factors', forbidden)
+    with accelerator_rules(), HostReads() as census:
+        op.append_candidates(torch.tensor([17, 21]))
+        op.append_candidates(torch.tensor([30]))
+        inverse = op.M
+    census.assert_boundary()
+    assert op.rows.tolist() == [5, 9, 11, 17, 21, 30]
+    assert op.V is old_v and op.rank == 3
+    assert torch.equal(op.weight[:3], original)
+    assert op.weight[3:].abs().sum(1).gt(0).all()
+    assert op.U[3:].abs().amax() <= .01
+    torch.testing.assert_close(op.U.T @ op.U, torch.eye(op.rank))
+    torch.testing.assert_close((op.U * op.sigma) @ op.V.T, op.weight)
+    torch.testing.assert_close(inverse, torch.linalg.pinv(op.weight))
+    free = op.weight.clone()
+    free[:, 1] = 0
+    torch.testing.assert_close(op.free_inverse, torch.linalg.pinv(free))
+    x = torch.rand(4, 8)
+    torch.testing.assert_close(op.apply(x), op.weight @ x)
+
+
+def test_new_candidate_learns_in_old_subspace(monkeypatch):
+    import SigmaPiOperator as maps
+    op = Operator(torch.eye(3, 6))
+    monkeypatch.setattr(maps, 'factors', forbidden)
+    with accelerator_rules(), HostReads() as census:
+        op.append_candidates(2)
+        before = op.weight.clone()
+        x = torch.eye(6)
+        y = op.apply(x)
+        y[-1, :3] += .25
+        op.oja(x, y, .05)
+    census.assert_boundary()
+    assert not torch.equal(before[-1], op.weight[-1])
+    torch.testing.assert_close(op.U.T @ op.U, torch.eye(3))
+    torch.testing.assert_close(op.M @ op.weight, op.V @ op.V.T)
+
+
+def test_promoted_slot_recruits_from_existing_frame_without_changing_other_slots():
+    from SigmaPi4 import SparseSigma4
+    from SparseGraph import reserve, adopt
+    layer = SparseSigma4(8, 3, 2, n_candidates=2)
+    layer.negation.scale = 0.
+    layer.seat_candidates(0, 0)
+    layer.full_start = 0
+    reserve(layer, 2, 1)
+    with torch.no_grad():
+        layer.candidate_weight.zero_()
+        layer.candidate_against.zero_()
+        layer.candidate_weight[0, 3] = 1.
+        layer.rf_previous[0, -1] = 3
+        layer.rf_stability[0] = 1
+    bank = Sigma(layer)
+    bank.op.record_sample(torch.zeros(8, 1), torch.tensor([[0.], [1.], [0.]]))
+    with accelerator_rules(), HostReads() as census:
+        adopt([bank], .1)
+    census.assert_boundary()
+    assert layer.rf_live[0]
+    signed = layer.candidate_weight - layer.candidate_against
+    assert 0 < signed[0, 3].abs() < .01
+    assert torch.count_nonzero(signed) == 1
+
+
+def test_recycled_pi_keeps_initial_exponent_mass():
+    from Layers import OrderFieldPi
+    from SparseGraph import reserve, adopt
+    layer = OrderFieldPi(8, 2, 1)
+    layer.seat_candidates(0, 0)
+    layer.full_start = 0
+    reserve(layer, 1, 1)
+    with torch.no_grad():
+        layer.candidate_weight.zero_()
+        layer.candidate_weight[0, 1] = .5
+        layer.rf_previous[0, -1] = 1
+        layer.rf_stability[0] = 1
+    bank = Pi(layer)
+    bank.op.record_sample(torch.zeros(8, 1), torch.tensor([[0.], [1.]]))
+    with accelerator_rules(), HostReads() as census:
+        adopt([bank], .1)
+    census.assert_boundary()
+    assert layer.rf_live[0]
+    assert (layer.candidate_weight >= 0).all()
+    torch.testing.assert_close(layer.candidate_weight.sum(), torch.tensor(.25))
+
+
+def test_held_rank_loss_does_not_corrupt_frame_before_or_after_growth(monkeypatch):
+    import SigmaPiOperator as maps
+    # Six rows but only five free columns. A numerical remnant of the
+    # sixth direction must not be normalized into a duplicate column.
+    w = torch.arange(48.).reshape(6, 8).sin() + torch.eye(6, 8)
+    op = Operator(w, held=slice(1, 4))
+    free = op.weight.clone()
+    free[:, 1:4] = 0
+    _, _, v = maps.factors(free)
+    torch.testing.assert_close(v.T @ v, torch.eye(6))
+    torch.testing.assert_close(op.free_inverse, torch.linalg.pinv(free))
+    monkeypatch.setattr(maps, 'factors', forbidden)
+    op.append_candidates(3)
+    free = op.weight.clone()
+    free[:, 1:4] = 0
+    torch.testing.assert_close(op.free_inverse, torch.linalg.pinv(free))

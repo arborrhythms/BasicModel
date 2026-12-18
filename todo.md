@@ -116,11 +116,12 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
+- **Item 1.0 local training.** With default device settings on ArborBook, `test_math_chain_local_brick` left the action head unchanged on 207d93bbae. Recheck on MPS after the Stage 4 branch lands. The explicit CPU run passed.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
   Measure held-out learning, promotion frequency and conditioning over
   long runs before changing defaults. Each order reserves up to eight
-  destinations. Design growth once these fill. The paired inverse still
+  destinations. [Incremental candidate rows](doc/Testing.md#incremental-candidate-rows) preserve the operator frame. Model-wide seat allocation once reserved destinations fill and updates after support changes remain open. The paired inverse still
   keeps a dense inverse over connected seats. Test larger promoted
   populations and Inductor capture. Named symbol and filtered percept
   reads keep their specialized paths.

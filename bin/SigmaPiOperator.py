@@ -76,24 +76,26 @@ def _factors(w):
     u, v = u[:, at], v[:, at]
     # Only the reciprocal is regularized. Retain small forward gains.
     cutoff = (s.amax() * torch.finfo(s.dtype).eps).clamp_min(torch.finfo(s.dtype).tiny)
-    live = s > cutoff
-    v = v / s.clamp_min(cutoff)
-    # Complete null directions with a projected coordinate. Only the
-    # supported directions contribute to the reciprocal.
-    cols = []
+    # Measure gain after projection. A null mode can have a nonzero
+    # raw norm from rounding along earlier modes. Normalizing that residue
+    # would feed duplicate columns to the Newton–Schulz retraction.
+    cols, gains = [], []
     for i in range(len(s)):
         vec = v[:, i]
         if i:
             prior = torch.stack(cols, 1)
+            vec = vec - prior @ (prior.T @ vec)
             index = prior.square().sum(1).argmin().view(1)
             unit = torch.zeros_like(vec).scatter(0, index, 1.)
-            vec = torch.where(live[i], vec, unit)
-            vec = vec - prior @ (prior.T @ vec)
+            unit = unit - prior @ prior.index_select(0, index).flatten()
         else:
-            vec = torch.where(live[i], vec, torch.zeros_like(vec).index_fill(0, at.new_zeros(1), 1.))
-        cols.append(F.normalize(vec, dim=0))
+            unit = torch.zeros_like(vec).index_fill(0, at.new_zeros(1), 1.)
+        gain = vec.norm()
+        live = gain > cutoff
+        gains.append(torch.where(live, gain, 0.))
+        cols.append(F.normalize(torch.where(live, vec, unit), dim=0, eps=torch.finfo(v.dtype).tiny))
     v = orthogonalize(torch.stack(cols, 1))
-    s = torch.where(live, s, 0.)
+    s = torch.stack(gains)
     return (v, s, u) if transposed else (u, s, v)
 
 
@@ -255,6 +257,72 @@ class Operator:
         else:
             self.indices = self.weight.new_empty((self.narrow, 0), dtype=torch.long)
             self.weights = self.weight.new_empty((self.narrow, 0))
+
+    @torch.no_grad()
+    def candidate_rows(self, count):
+        """One small random loading per row keeps the added Gram diagonal."""
+        # Sanger updates need not leave the gains sorted. Sample only modes
+        # with usable gain, including after a rank-deficient initialization.
+        s = self.sigma
+        cutoff = (s.amax() * 2.**-12).clamp_min(2.**-20)
+        draw = torch.rand(count, self.rank, device=s.device)
+        modes = draw.masked_fill(s <= cutoff, -1.).argmax(1, keepdim=True)
+        amplitude = torch.rand(count, 1, device=s.device)
+        amplitude = (amplitude + .5) * (1. / 256)
+        amplitude = torch.where(torch.rand_like(amplitude) < .5, -amplitude, amplitude)
+        # Exactly one mode per new row. No need to materialize a dense
+        # product with the entire right frame.
+        idx = modes.flatten()
+        added = amplitude * s.index_select(0, idx)[:, None] * self.V.index_select(1, idx).T
+        return modes, amplitude, added
+
+    @torch.no_grad()
+    def append_candidates(self, rows):
+        """Grow a published output frame at consolidation, without changing rank.
+
+        Supply seat IDs for addressed operators and a count otherwise.
+        Existing edges, including structural zeroes, stay bit-identical.
+        """
+        if self._triple is None or not self.rank:
+            raise ValueError("candidate growth requires a published, nonempty frame")
+        if self.samples:
+            raise ValueError("consolidate recorded samples before growing a frame")
+        if self.rows is None:
+            if not isinstance(rows, int) or rows < 0:
+                raise ValueError("expected a nonnegative candidate count")
+            count = rows
+        else:
+            if not isinstance(rows, torch.Tensor) or rows.ndim != 1 or rows.dtype != self.rows.dtype:
+                raise ValueError("expected a vector of candidate seat IDs")
+            count = len(rows)
+        if not count:
+            return
+        with torch.autocast(self.weight.device.type, enabled=False):
+            modes, amplitude, added = self.candidate_rows(count)
+            loading = self.U.new_zeros(count, self.rank).scatter_(1, modes, amplitude)
+            # [U; L]^T [U; L] = I + diag(sum_rows(L**2)). Absorb the
+            # column norms into s so retraction cannot move old weights.
+            norms = (1. + loading.square().sum(0)).sqrt()
+            u = torch.cat((self.U, loading)) / norms
+            triple = u, self.sigma * norms, self.V
+            free = self.free_inverse
+            if free is not None:
+                # Each new row is in the old row space even after masking
+                # held inputs. Greville's dependent-row update uses only
+                # matrix products and a scalar denominator per addition.
+                restricted = added.clone()
+                restricted[:, self.held] = 0
+                for row in restricted.unbind():
+                    d = row @ free
+                    col = (free @ d) / (1. + d.square().sum())
+                    free = torch.cat((free - col[:, None] * d, col[:, None]), 1)
+            if self.rows is not None:
+                self.rows = torch.cat((self.rows, rows))
+            self.weight = torch.cat((self.weight, added))
+            self._triple = triple
+            self._inverse = inverse_matrix(triple)
+            self._absolute_inverse = None
+            self.free_inverse = free
 
     def apply(self, x):
         with torch.autocast(x.device.type, enabled=False):
