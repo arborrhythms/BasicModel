@@ -181,15 +181,17 @@ class Operator:
     """One signed map, two execution layouts and one joint pseudoinverse."""
 
     def __init__(self, weights, rows=None, *, held=None, narrow=0, record=False,
-                 chart='sigma', rank=None, lazy=False):
+                 chart='sigma', rank=None, lazy=False, nonneg=False):
         self.rows, self.held, self.narrow = rows, held, narrow
         self.chart = chart
+        self.nonneg = bool(nonneg)
         self.rank = min(weights.shape) if rank is None else rank
         if not 0 <= self.rank <= min(weights.shape) or chart not in ('sigma', 'pi'):
             raise ValueError('invalid operator rank or chart')
         self.samples = [] if record else None
         self.weight = _work(weights)
         self._triple = self._inverse = self._absolute_inverse = self.free_inverse = None
+        self._pool_sign = self._pool_mandatory = None
         if not lazy or held is not None or narrow or rank is not None:
             self.refresh(weights)
 
@@ -249,6 +251,8 @@ class Operator:
             if self.chart == 'pi':
                 boundary = boundary | (self.weight.abs() == 1)
             self.weight = torch.where(boundary, self.weight, rebuilt)
+        if self.nonneg:
+            self.weight = self.weight.clamp_min(0)
         self._inverse = inverse_matrix(self.triple)
         self._absolute_inverse = None
         self.free_inverse = None
@@ -262,6 +266,12 @@ class Operator:
         else:
             self.indices = self.weight.new_empty((self.narrow, 0), dtype=torch.long)
             self.weights = self.weight.new_empty((self.narrow, 0))
+        if self.chart == 'pi':
+            pool = self.weight[self.narrow:]
+            self._pool_sign = pool.sign()
+            self._pool_mandatory = torch.where(pool.abs() >= 1., self._pool_sign, 0.)
+        else:
+            self._pool_sign = self._pool_mandatory = None
 
     def apply(self, x):
         with torch.autocast(x.device.type, enabled=False):
@@ -394,10 +404,14 @@ class Operator:
         if self.narrow:
             self.refresh(w)
         else:
-            self.weight = w
+            self.weight = w.clamp_min(0) if self.nonneg else w
             self._triple = (u, sigma, v)
             self._inverse = inverse_matrix(self.triple)
             self._absolute_inverse = None
+            if self.chart == 'pi':
+                pool = self.weight[self.narrow:]
+                self._pool_sign = pool.sign()
+                self._pool_mandatory = torch.where(pool.abs() >= 1., self._pool_sign, 0.)
             if self.held is not None:
                 free = w.clone()
                 free[:, self.held] = 0

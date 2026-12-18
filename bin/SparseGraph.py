@@ -26,7 +26,7 @@ def _seats(layer, established):
     return torch.cat((established, promoted, pool))
 
 
-def _bank(layer, rows, fixed, pool, delay):
+def _bank(layer, rows, fixed, pool, delay, *, nonneg=False):
     if getattr(layer, 'rf_capacity', 0):
         admitted = fixed.new_zeros(layer.rf_capacity, layer.nInput)
         admitted.scatter_add_(1, layer.rf_indices.clamp_min(0), layer.rf_weights)
@@ -51,9 +51,61 @@ def _bank(layer, rows, fixed, pool, delay):
         op.samples = [] if record else None
         return op
     op = Operator(w, rows, held=held, narrow=narrow, record=record,
-                  chart='pi' if hasattr(layer, 'coordinates') else 'sigma')
+                  chart='pi' if hasattr(layer, 'coordinates') else 'sigma', nonneg=nonneg)
     layer._rf_operator = stamp, op
     return op
+
+
+def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_mandatory, chart, record):
+    from Layers import membership_log
+    work_dtype = w_wide.dtype
+    x = field.movedim(-1, 0).to(work_dtype)
+    n = indices.size(0)
+    m = w_wide.size(0)
+    y_parts = []
+    hard_parts = []
+    pres_parts = []
+    if n:
+        lanes = x[indices.clamp_min(0)]
+        w = weights_narrow.masked_fill(indices < 0, 0.).view(*weights_narrow.shape, *([1] * (x.ndim - 1)))
+        w_sign = w.sign()
+        exact_lanes = torch.where(lanes > 0, lanes, 1.).log()
+        y_parts.append((w * exact_lanes).sum(1))
+        hard_parts.append((w_sign * (lanes <= 0).to(work_dtype)).sum(1))
+        pres_parts.append((w_sign * (lanes > 0).to(work_dtype)).sum(1))
+    logs = None
+    if m:
+        logs = membership_log(x) if chart is None else chart.movedim(-1, 0).to(work_dtype)
+        with torch.autocast(x.device.type, enabled=False):
+            y_w = (w_wide @ logs.flatten(1)).reshape(m, *x.shape[1:])
+            hard_w = (w_wide_mandatory @ (x <= 0).to(work_dtype).flatten(1)).reshape(m, *x.shape[1:])
+            pres_w = (w_wide_sign @ (x > 0).to(work_dtype).flatten(1)).reshape(m, *x.shape[1:])
+        y_parts.append(y_w)
+        hard_parts.append(hard_w)
+        pres_parts.append(pres_w)
+    y = y_parts[0] if len(y_parts) == 1 else torch.cat(y_parts, 0)
+    hard = hard_parts[0] if len(hard_parts) == 1 else torch.cat(hard_parts, 0)
+    pres = pres_parts[0] if len(pres_parts) == 1 else torch.cat(pres_parts, 0)
+    out = torch.where((pres > 0) & (hard == 0), y, -torch.inf).exp().to(field.dtype)
+    if record:
+        if logs is None:
+            logs = membership_log(x) if chart is None else chart.movedim(-1, 0).to(work_dtype)
+        return out, logs.reshape(len(logs), -1, 2).mean(1), y.reshape(len(y), -1, 2).mean(1)
+    return out, None, None
+
+
+def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask):
+    padded = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, 1))
+    if gain is not None:
+        n = y.size(0) - gain.size(0)
+        dense = torch.lerp(y[n:], padded.index_select(0, replace[n:]), gain[:, None, None, None])
+        y = torch.cat((y[:n], dense))
+    current = torch.cat((padded.index_fill(0, replace, 0.)[:-1], y))
+    with torch.autocast(current.device.type, enabled=False):
+        total = paired(current_weight, current.float()) + paired(suffix_weight, suffix.float())
+    selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
+    selected = selected * valid_mask.view(*valid_mask.shape, *([1] * (selected.ndim - valid_mask.ndim)))
+    return selected.to(stated), current.flatten(1, 2).mean(1), total.flatten(1, 2).mean(1)
 
 
 def _stamp(layer, delay):
@@ -130,22 +182,42 @@ class Sigma:
         self.current_weight = self.op.weight.index_select(1, self.ids)
         self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
 
-    def window(self, store, source, addresses, delay, products, pooled, rows):
+    def window(self, store, source, addresses, delay, products, pooled, rows, *, pi_core=None, window_core=None):
         stated = store._gather_field_rows(source, addresses, self.principal.clamp_min(0), store._room)
         stated = stated * (self.principal >= 0)[:, None, None, None]
+        y = products.evaluate(pooled, stated, core_fn=pi_core)
+        suffix = source.new_zeros(self.suffix_weight.size(1), source.size(1), 1, 2)
+        suffix[0, ..., 0] = 1.
+        if delay is not None and store.__dict__.get('_delayed_columns'):
+            size = min(len(suffix)-1, len(delay))
+            suffix[1:1+size, :, 0] = delay[:size]
+        if not torch.is_grad_enabled():
+            gain = products.layer.candidate_gain.detach().clamp(0, 1).to(y) if products.candidates else None
+            row_ids = torch.as_tensor(rows, device=stated.device, dtype=torch.long)
+            slots = self.slot[row_ids.clamp(0, self.layer.nOutput - 1)]
+            valid = (row_ids >= 0) & (row_ids < self.layer.nOutput) & (slots >= 0)
+            fn = window_core if window_core is not None else _window_core
+            if window_core is not None:
+                if stated.size(2) >= 2:
+                    torch._dynamo.maybe_mark_dynamic(stated, 2)
+                if y.size(2) >= 2:
+                    torch._dynamo.maybe_mark_dynamic(y, 2)
+            selected, mean, y_mean = fn(
+                stated, y, self.replace, gain, self.current_weight, self.suffix_weight,
+                suffix, slots.clamp_min(0), valid)
+            if self.op.samples is not None and not torch.compiler.is_compiling():
+                sample = mean.new_zeros(self.layer.nInput, 2)
+                sample.index_add_(0, self.ids, mean)
+                sample[self.layer._bias_column:] = suffix.mean((1, 2))
+                self.op.record_sample(sample, y_mean)
+            return self.layer.negation.from_sums(selected, nonlinear=self.layer.nonlinear)
         padded = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, 1))
-        y = products.evaluate(pooled, stated)
         n = products.op.narrow
         if products.candidates:
             gain = products.layer.candidate_gain.detach().clamp(0, 1).to(y)
             dense = torch.lerp(y[n:], padded.index_select(0, self.replace[n:]), gain[:, None, None, None])
             y = torch.cat((y[:n], dense))
         current = torch.cat((padded.index_fill(0, self.replace, 0.)[:-1], y))
-        suffix = source.new_zeros(self.suffix_weight.size(1), source.size(1), 1, 2)
-        suffix[0, ..., 0] = 1.
-        if delay is not None and store.__dict__.get('_delayed_columns'):
-            size = min(len(suffix)-1, len(delay))
-            suffix[1:1+size, :, 0] = delay[:size]
         total = _WindowRead.apply(current, suffix, self)
         return self.layer.negation.from_sums(self.select(total, rows, True), nonlinear=self.layer.nonlinear)
 
@@ -214,12 +286,26 @@ class Pi:
         power = layer.exponents[rows].clamp_min(0).masked_fill(coord < 0, 0)
         fixed = power.new_zeros(len(rows), layer.nInput).scatter_add_(1, coord.clamp_min(0), power)
         pool = layer.receptive_weights().clamp_min(0) if layer.n_candidates else fixed[:0]
-        self.op = _bank(layer, _seats(layer, rows), fixed, pool, None)
+        self.op = _bank(layer, _seats(layer, rows), fixed, pool, None, nonneg=True)
         self.rows = self.op.rows[:self.op.narrow]
         self.candidates = len(pool)
         self.inverse_local = getattr(layer, '_inverse_local', False)
 
-    def evaluate(self, field, stated, *, chart=None):
+    def evaluate(self, field, stated, *, chart=None, core_fn=None):
+        if not torch.is_grad_enabled() or (not field.requires_grad and not self.inverse_local):
+            op = self.op
+            if op._pool_sign is None:
+                pool = op.weight[op.narrow:]
+                op._pool_sign = pool.sign()
+                op._pool_mandatory = torch.where(pool.abs() >= 1., op._pool_sign, 0.)
+            record = op.samples is not None and not torch.compiler.is_compiling()
+            fn = core_fn if core_fn is not None else _pi_eval_core
+            out, x_mean, y_mean = fn(
+                field, op.weight[op.narrow:], op.indices, op.weights,
+                op._pool_sign, op._pool_mandatory, chart, record)
+            if record:
+                op.record_sample(x_mean, y_mean)
+            return out.to(stated)
         from Layers import membership_log
         x = field.movedim(-1, 0).float()
         logs = membership_log(x) if chart is None else chart.movedim(-1, 0)
@@ -232,8 +318,8 @@ class Pi:
             y = torch.cat((y[:n, 0], y[n:, 1]))
         return self.op.product(y, x).to(stated)
 
-    def forward(self, field, stated, *, chart=None):
-        y = self.evaluate(field, stated, chart=chart)
+    def forward(self, field, stated, *, chart=None, core_fn=None):
+        y = self.evaluate(field, stated, chart=chart, core_fn=core_fn)
         n = self.op.narrow
         return stated.index_copy(0, self.rows, y[:n]), y[n:] if self.candidates else None
 

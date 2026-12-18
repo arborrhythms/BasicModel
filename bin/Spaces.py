@@ -17322,7 +17322,14 @@ class ConceptualSpace(Space):
                 else:
                     # Mux below needs the original lane count for the
                     # gradient of a tied maximum at a silent reading.
-                    pooled = FieldPi.field(codes, lanes if source_seats is None else lanes[source_seats])
+                    lanes_in = lanes if source_seats is None else lanes[source_seats]
+                    if lanes_in.ndim >= 3 and lanes_in.size(2) >= 2:
+                        pool_fn = getattr(self, '_compiled_field_pool_up', None)
+                        if pool_fn is not None:
+                            torch._dynamo.maybe_mark_dynamic(lanes_in, 2)
+                    else:
+                        pool_fn = getattr(self, '_compiled_field_pool_down', None)
+                    pooled = FieldPi.field(codes, lanes_in, pool=pool_fn)
             if bands is not None:
                 from ConceptEvidence import mux
                 pooled = mux(pooled, lanes, bands, self.basic_percepts.width, sensory=order == 0)
@@ -17335,7 +17342,14 @@ class ConceptualSpace(Space):
                     stated_cols = simultaneous(stated_cols, support)
             if window is not None:
                 matrix, seats = window
-                return matrix.window(store, source, addresses, delayed, layer._graph_matrix, pooled, seats)
+                pi_core = getattr(self, '_compiled_sparse_pi_up', None)
+                window_core = getattr(self, '_compiled_sparse_window', None)
+                if pi_core is not None and pooled.size(1) >= 2:
+                    torch._dynamo.maybe_mark_dynamic(pooled, 1)
+                if window_core is not None and source.size(2) >= 2:
+                    torch._dynamo.maybe_mark_dynamic(source, 2)
+                return matrix.window(store, source, addresses, delayed, layer._graph_matrix, pooled, seats,
+                                     pi_core=pi_core, window_core=window_core)
             matrix = getattr(layer, '_graph_matrix', None)
             if (pools is not None and prior is None and matrix is not None
                     and not torch.compiler.is_compiling() and getattr(matrix.op, 'bounded_samples', False)):
@@ -17344,7 +17358,8 @@ class ConceptualSpace(Space):
                 from Layers import membership_log
                 chart = membership_log(pooled.float())
                 pools.append((pooled.detach(), chart.detach()))
-                fixed, dense = matrix.forward(pooled, stated_cols, chart=chart)
+                fixed, dense = matrix.forward(pooled, stated_cols, chart=chart,
+                                              core_fn=getattr(self, '_compiled_sparse_pi_down', None))
                 symbols = layer.merge_candidates(fixed, dense, stated_cols)
             elif prior is None:
                 if pools is not None:

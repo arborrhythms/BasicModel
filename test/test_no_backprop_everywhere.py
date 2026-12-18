@@ -617,6 +617,97 @@ def test_bounded_record_sample_running_mean_and_dtype():
         torch.testing.assert_close(my1, ys[0])
 
 
+
+@torch.no_grad()
+def test_field_pool_nograd_and_core_match_reference():
+    from Symbols import FieldPi, _field_pool_core
+
+    torch.manual_seed(0)
+    # Large enough width/activity to exercise tiling in _pool_field_nograd.
+    codes = torch.rand(16, 4, 256)
+    lanes = torch.rand(16, 4, 20, 2)
+    ref = 1 - (1 - lanes.clamp(0, 1).unsqueeze(-1) * codes.clamp(0, 1)[:, :, None, None, :]).prod(0)
+    torch.testing.assert_close(_field_pool_core(codes, lanes), ref, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(FieldPi.field(codes, lanes), ref, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(FieldPi.field(codes, lanes, pool=_field_pool_core), ref, rtol=1e-5, atol=1e-5)
+
+
+@torch.no_grad()
+def test_sparse_pi_eval_core_matches_operator_forward_product():
+    from Layers import membership_log
+    from SigmaPiOperator import Operator
+    from SparseGraph import _pi_eval_core
+
+    torch.manual_seed(1)
+    # Mix of zeros, fractional, and mandatory (>= 1.0) nonnegative exponents.
+    fixed = torch.zeros(4, 12)
+    fixed[0, [0, 3]] = torch.tensor([1.0, 0.5])
+    fixed[1, [1, 5, 7]] = torch.tensor([1.0, 1.0, 0.25])
+    fixed[2, [2, 4]] = torch.tensor([0.75, 0.5])
+    fixed[3, [6, 9]] = torch.tensor([1.0, 0.3])
+    pool = (torch.rand(3, 12) * 1.3).masked_fill(torch.rand(3, 12) < 0.4, 0.0)
+    op = Operator(torch.cat((fixed, pool)), torch.arange(7), narrow=4, record=True, chart='pi', nonneg=True)
+    field = torch.rand(2, 5, 2, 12).masked_fill(torch.rand(2, 5, 2, 12) < 0.2, 0.0)
+
+    x = field.movedim(-1, 0).float()
+    logs_base = membership_log(x)
+    exact = torch.where(x > 0, x, 1.).log()
+    logs_pair = torch.stack((exact, logs_base), 1)
+    y_ref = op.forward(logs_pair)
+    y_ref = torch.cat((y_ref[:4, 0], y_ref[4:, 1]))
+    ref = op.product(y_ref, x).to(field.dtype)
+
+    for chart in (None, membership_log(field.float())):
+        out, xm, ym = _pi_eval_core(
+            field, op.weight[op.narrow:], op.indices, op.weights,
+            op._pool_sign, op._pool_mandatory, chart, True)
+        torch.testing.assert_close(out, ref, rtol=1e-5, atol=1e-5)
+        assert xm is not None and ym is not None and xm.shape == (12, 2) and ym.shape == (7, 2)
+
+    # Wide-only (narrow == 0) and narrow-only (wide == 0) edge cases.
+    out_w, _, _ = _pi_eval_core(
+        field, op.weight[op.narrow:], op.indices[:0], op.weights[:0],
+        op._pool_sign, op._pool_mandatory, None, False)
+    torch.testing.assert_close(out_w, ref[4:], rtol=1e-5, atol=1e-5)
+    out_n, _, _ = _pi_eval_core(
+        field, op.weight[:0], op.indices, op.weights,
+        op._pool_sign[:0], op._pool_mandatory[:0], None, False)
+    torch.testing.assert_close(out_n, ref[:4], rtol=1e-5, atol=1e-5)
+
+
+@torch.no_grad()
+def test_sparse_window_core_matches_reference():
+    import torch.nn.functional as F
+    from SigmaPiOperator import paired
+    from SparseGraph import _window_core
+
+    torch.manual_seed(2)
+    P, B, L, N, S = 6, 3, 5, 4, 3
+    stated = torch.rand(P, B, L, 2)
+    y = torch.rand(N, B, L, 2)
+    replace = torch.tensor([0, 2, 6, 6], dtype=torch.long)
+    gain = torch.tensor([0.3, 0.7], dtype=torch.float32)
+    current_weight = torch.randn(5, P + N)
+    suffix_weight = torch.randn(5, S)
+    suffix = torch.rand(S, B, 1, 2)
+    slot_idx = torch.tensor([[0, 1, 2], [2, 3, 4], [4, 0, 1], [1, 2, 0]], dtype=torch.long)
+    valid = torch.tensor([[True, True, False], [True, False, True], [True, True, True], [False, True, True]])
+
+    padded = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, 1))
+    n = y.size(0) - gain.size(0)
+    dense = torch.lerp(y[n:], padded.index_select(0, replace[n:]), gain[:, None, None, None])
+    y_mix = torch.cat((y[:n], dense))
+    current = torch.cat((padded.index_fill(0, replace, 0.)[:-1], y_mix))
+    total = paired(current_weight, current.float()) + paired(suffix_weight, suffix.float())
+    ref = total[slot_idx, torch.arange(B)[None]] * valid[..., None, None]
+
+    got, mean, y_mean = _window_core(
+        stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid)
+    torch.testing.assert_close(got, ref.to(stated), rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(mean, current.flatten(1, 2).mean(1), rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(y_mean, total.flatten(1, 2).mean(1), rtol=1e-5, atol=1e-5)
+
+
 if __name__ == '__main__':
     # Optional offline lowering check on hosts with the ExecuTorch toolchain.
     from executorch import exir

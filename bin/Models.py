@@ -8755,6 +8755,13 @@ class BasicModel(BaseModel):
                 _tbl = _alloc.symbol_table()
                 _tbl.pi.to(device_type)
             _cs._compiled_cs_read_bank = _compile_region(type(_cs)._cs_read_bank_impl)
+            import Symbols
+            import SparseGraph
+            _cs._compiled_field_pool_up = _compile_region(Symbols._field_pool_core)
+            _cs._compiled_field_pool_down = _compile_region(Symbols._field_pool_core)
+            _cs._compiled_sparse_pi_up = _compile_region(SparseGraph._pi_eval_core)
+            _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
+            _cs._compiled_sparse_window = _compile_region(SparseGraph._window_core)
         # Native widths are independent of profiling wrappers around narrow.
         self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {

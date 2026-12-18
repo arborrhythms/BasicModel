@@ -277,6 +277,31 @@ class SymbolTable:
 # Keep the tile boundary opaque in both AOT graphs. Horizontal fusion
 # across all coordinate tiles would retain the full seat-by-place volume.
 _POOL_VOLUME_LIMIT = 1 << 20
+_POOL_NOGRAD_VOLUME_LIMIT = 16 << 20
+
+
+def _field_pool_core(codes: torch.Tensor, lanes: torch.Tensor) -> torch.Tensor:
+    coordinates = codes.to(lanes).clamp(0, 1).reshape(
+        *codes.shape[:-1], *([1] * (lanes.ndim - codes.ndim + 1)), codes.size(-1))
+    activity = lanes.clamp(0, 1).unsqueeze(-1)
+    return 1 - (1 - activity * coordinates).prod(0)
+
+
+def _pool_field_nograd(a: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
+    width = c.size(-1)
+    tile = max(1, min(width, _POOL_NOGRAD_VOLUME_LIMIT // max(1, a.numel())))
+    if tile >= width:
+        return 1 - (1 - a * c).prod(0)
+    workspace = a.new_empty(a.numel() * tile)
+    one = a.new_ones(())
+    parts = []
+    for part in c.split(tile, -1):
+        w = part.size(-1)
+        factors = workspace[:a.numel() * w].view(*a.shape[:-1], w)
+        torch.mul(a, part, out=factors)
+        torch.sub(one, factors, out=factors)
+        parts.append(1 - factors.prod(0))
+    return torch.cat(parts, -1)
 
 
 def _pool_tile(a):
@@ -455,11 +480,18 @@ class FieldPi(torch.nn.Module):
         self.field_exponents = torch.nn.Parameter(exponents.detach().clone())
 
     @staticmethod
-    def field(codes, lanes):
+    def field(codes, lanes, *, pool=None):
         """Pool shared or per-stream coordinates into [..., 2, width]."""
         if (codes.ndim not in (2, 3) or lanes.ndim < codes.ndim or lanes.size(-1) != 2
                 or codes.shape[:-1] != lanes.shape[:codes.ndim-1]):
             raise ValueError("expected matching concept rows and two activity lanes")
+        if not torch.is_grad_enabled() or (not codes.requires_grad and not lanes.requires_grad):
+            if pool is not None:
+                return pool(codes, lanes)
+            coordinates = codes.to(lanes).clamp(0, 1).reshape(
+                *codes.shape[:-1], *([1] * (lanes.ndim - codes.ndim + 1)), codes.size(-1))
+            activity = lanes.clamp(0, 1).unsqueeze(-1)
+            return _pool_field_nograd(activity, coordinates)
         coordinates = codes.to(lanes).clamp(0, 1).reshape(
             *codes.shape[:-1], *([1] * (lanes.ndim - codes.ndim + 1)), codes.size(-1))
         activity = lanes.clamp(0, 1).unsqueeze(-1)
