@@ -29,6 +29,8 @@ class PerceptField:
     row_tensor: torch.Tensor | None = None
     codes: torch.Tensor | None = None  # native [percept, what], aligned with values
 
+    shared_instant: bool = False
+
     def active_what(self):
         """Sum the activity-scaled native products of alternative percepts."""
         if self.codes is None:

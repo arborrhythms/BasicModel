@@ -161,7 +161,7 @@ def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tm
     # draw can finish without a single look. Leave its request and every
     # occurrence choice free while supplying the look/enqueue mechanism.
     model = model_for(tmp_path, monkeypatch, rules='look enqueue',
-                      architecture_overrides={'sigmaPiPredictors': sigma_pi})
+                      architecture_overrides={'sigmaPiPredictors': sigma_pi, 'singlePump': False})
     assert model.inputSpace.look_network.use_sigma_pi is sigma_pi
     from reading_fixtures import take_binary_rules
     take_binary_rules(model, monkeypatch)

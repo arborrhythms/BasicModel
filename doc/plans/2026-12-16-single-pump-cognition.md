@@ -13,8 +13,7 @@ revealed. Its choices cannot change the evidence that just came up.**
 
 ## Implementation status
 
-Enable `<singlePump>true</singlePump>` under `<architecture>`. It defaults
-to false. It selects the synchronous layout internally and is incompatible
+The default is `<singlePump>true</singlePump>` under `<architecture>`. It selects the synchronous layout internally and is incompatible
 with `laggedRounds`. The other experiments remain independent.
 
 The focused loop in [SentenceAttends](../../bin/SentenceAttends.py) reuses
@@ -23,14 +22,14 @@ keeps physical expectations separate from raw observations. The ascent
 reuses the occurrence bank. Ordinary activity illuminates sensory cortex.
 There is no separate look choice or pending word in this schedule. Union and intersection combine
 the resident operand directly. Extension and intension consume the two
-directions already available. Motor proposals use the same bottom rows,
+directions already available. Attention commits directly to motor cortex
 with a pressure gate and a separate cursor per stream. An accepted stroke
 feeds its position, strongest address and strength into the following pump.
 
 With `viterbiCredit`, the policy learns from the commands actually issued.
 With `inverseSigmaPi`, the traversal stages sparse local learning records
 for the existing batch commit. `localBoundaryCut` remains separately selectable.
-The default loop and its trained heads remain available. The [measurements](../Testing.md#single-pump-cognition)
+The legacy loop and its trained heads remain available with `singlePump=false`. The [measurements](../Testing.md#single-pump-cognition)
 cover the focused schedule. Incremental recomputation of only changed
 orders, quality equivalence and retirement of the old heads remain open.
 
@@ -39,18 +38,14 @@ orders, quality equivalence and retirement of the old heads remain open.
 ```text
        live concepts + symbols + STM
                    │
-             Attention
-          ┌────────┼────────┐
-       attend() operator() act()       one decision, compatible effects
-          └────────┼────────┘
-                   │
-  cognize() ↑      │      ↓ imagine()
-   each order             each order
-       ↑                       ↓
-  gated evidence          sensory expectation ──→ next encounter
-  proprioception          motor junctions ──────→ output()
-       ↑                                             │
-       └──── next pump: action, cursor, clock ────────┘
+               Attention ── act() ──→ motor cortex ──→ output()
+                   │                                      │
+           attend(), operator()                     accepted stroke
+                   │                                      │
+  cognize() ↑      │      ↓ imagine()                     │
+       ↑                       ↓                          │
+  gated evidence ←── next sensory expectation              │
+  proprioception ←── next pump: action, cursor, clock ─────┘
 ```
 
 Apex means the decision point after the ascent. Attention can address a
@@ -69,10 +64,11 @@ a turn or keep the grammar head idle.
 |---|---|---|
 | Admit | Current external occurrence, eligible held percepts, prior expectation and proprioception | The encounter and its provenance |
 | `cognize()` | Encounter, graph weights and eligible unit-delay edges | Activations by order, with the addresses used to compute them |
-| Attention | These activations, committed STM, legal choices, current budget and cursor | One choice with optional emphasis, one grammar operation and optional motor intent |
-| Apply | The choice and its named operands on the same snapshot | Updated live field, staged STM edits, focus and motor drive |
-| `imagine()` | The resulting field with the matching graph addresses and weights | Downward values by order, next sensory expectation and motor junction activity |
-| `output()` and commit | Motor junctions, available capacity and stream status | Accepted strokes, feedback, next field, clock and receipts |
+| Attention | These activations, committed STM, legal choices, current budget and cursor | One choice with optional emphasis, one grammar operation and optional motor command |
+| `act()` and `output()` | Graph state and STM before sibling edits, pressure, cursor and capacity | Accepted stroke and feedback for the next ascent |
+| Apply | The choice and its named operands on the same snapshot | Updated live field, staged STM edits and focus |
+| `imagine()` | The resulting field with the matching graph addresses and weights | Downward values by order, next sensory expectation |
+| Commit | Staged edits, prediction and feedback | Next field, clock and receipts |
 
 All effects of a choice read the same operands. A binding may change the
 field that descends immediately. A sibling action cannot read a newly
@@ -125,9 +121,9 @@ supply the trace for the following pump. The shared Attention encoding,
 motor head and opening observation remain available.
 
 The old occurrence sampler, fragment request, pending unit, look policy
-credit and lexical arrival forecasts belong to the default schedule.
+credit and lexical arrival forecasts belong to the legacy schedule.
 Switching to direct enqueue changes those learning objectives. Keep the
-default available for comparison. Supervised pressure on unread input
+legacy loop available for comparison. Supervised pressure on unread input
 now targets enqueue directly. A deliberate `attend()` highlight remains
 a separate design question. The old look head is never invoked to provide it.
 
@@ -187,9 +183,13 @@ the lane exchange through a negative imaginative route.
 
 ## Motor output on every pump
 
-Motor junctions are bottom-level rows of the proprioceptive modality.
-`act()` sets the motor drive at the apex. The shared descent realizes it
-at the junctions. Only these rows authorize `output()` to write. Ordinary
+Attention issues `act()` on the graph snapshot that selected it. The
+[motor network](../../bin/MotorCortex.py) reads the addressed STM percepts
+and the learned present, delayed or lexical source. It commits one stroke
+to the canvas before any sibling edit. The next `model.forward()` reads
+the accepted location, strongest motor address and strength through
+proprioceptive input neurons. Sensory `model.reverse()` reads only the
+observed bank and cannot authorize a stroke. Ordinary
 imagined speech with closed motor pressure must remain silent.
 
 For the first implementation use an explicit pressure junction. For each
@@ -250,9 +250,9 @@ for tick in bounded_schedule:
     encounter = sense(bank, incoming_expectation, feedback, live)
     up = cognize(encounter, entry_delay, live)
     choice = Attention(up, stm, cursor, live)       # OA uses identity
-    field, edits = apply(up, stm, choice)          # attend, operator, act
+    accepted = output(act(up, stm, choice), canvas, cursor, live)
+    field, edits = apply(up, stm, choice)          # attend, operator
     down = imagine(field, up.routes, live)
-    accepted = output(down.motor, canvas, cursor, live)
     stage_credit(up, down, choice, accepted, segment)
     commit(edits, down.sensory, accepted, choice, live)
     # Refresh live status and admit a new segment only at the barrier.
@@ -285,12 +285,9 @@ and `localBoundaryCut`.
    in `Salience.imagine`. The base, focused and motor requests differ in
    delay, gradient ownership and purpose. Inventory those differences.
 2. Build a one-stream reference and compare the batched pump against it.
-   Use the existing opt-ins as independent controls. All seven remain
-   false by default in [the schema](../../data/model.xsd). Enabling them
-   together does not select this new schedule. Require a separate opt-in
-   for experimental behavior until the migration is accepted.
+   Keep the other controls independent in [the schema](../../data/model.xsd).
 3. Compare the direct sensory route with the legacy look and arrival
-   objectives on held-out skills before changing the default.
+   objectives on held-out skills.
    Audit [all six expectation mechanisms](../ExpectationRetention.md#which-expectation-is-being-tested)
    for concealed input, omission, priors, arrival, root and Sleep semantics.
 4. Replace the independent motor descent after matching cursor, articulation,

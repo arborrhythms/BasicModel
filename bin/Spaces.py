@@ -16479,6 +16479,7 @@ class ConceptualSpace(Space):
         # A fixture model may have no input space: it delivers no bounds.
         isp = getattr(model, 'inputSpace', None)
         bank = basic.lookup(percepts, extents, rows,
+            shared_instant=True,
             stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
             interval_capacity=getattr(isp, '_interval_capacity', None),
@@ -17202,7 +17203,7 @@ class ConceptualSpace(Space):
         return out, names
 
     def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None, pools=None,
-                          *, source_range=None, prior=None, source_seats=None):
+                          *, source_range=None, prior=None, source_seats=None, window=None):
         """Pool selected seats per source order, independently for each stream.
 
         Full and indexed products share the symbol columns. The bias and
@@ -17225,7 +17226,8 @@ class ConceptualSpace(Space):
                 zero = addresses < store.field_pi[0].nOutput
                 source = torch.where(zero[..., None, None], simultaneous(field, support), field)
                 packed_time = True
-        columns = store.full_column_lanes_at(source, addresses, delayed)
+        if window is None:
+            columns = store.full_column_lanes_at(source, addresses, delayed)
         # A packed ascent has already partitioned its seats by order.
         # If exactly one order is new, load only its coordinates. Keep
         # the complete page above for named and delayed symbol columns.
@@ -17267,7 +17269,10 @@ class ConceptualSpace(Space):
                 if prior is not None and order >= len(prior):
                     products.append(None)
                 continue
-            stated_cols = columns[lo:hi]
+            if window is not None and order < limit - 1:
+                lo = hi
+                continue
+            stated_cols = columns[lo:hi] if window is None else None
             if prior is not None and order < len(prior):
                 if source_range is not None and hi <= source_range[0]:
                     # The current Sigma masks these columns. Keep their
@@ -17318,8 +17323,11 @@ class ConceptualSpace(Space):
                 # Pool coincident readings at each instant before OrderFieldPi so
                 # cross-modal (word + pixel) coordinates meet in one monotone Pi.
                 pooled = simultaneous(pooled.permute(3, 0, 1, 2), support).permute(1, 2, 3, 0)
-                if not packed_time:
+                if not packed_time and window is None:
                     stated_cols = simultaneous(stated_cols, support)
+            if window is not None:
+                matrix, seats = window
+                return matrix.window(store, source, addresses, delayed, layer._graph_matrix, pooled, seats)
             if pools is not None:
                 pools.append(pooled.detach())
             if prior is None:
@@ -17388,6 +17396,17 @@ class ConceptualSpace(Space):
                     reader = per_order[0][0]
                     if hasattr(reader, 'full_start') and reader._observer is None:
                         source_range = getattr(reader, 'source_range', None)
+                if (not compiling and source_range is not None and source_seats is not None
+                        and hasattr(getattr(reader, '_graph_matrix', None), 'current_weight')
+                        and not store.symbol_table.covered and field.size(0) < store.field_pi[0].nOutput):
+                    # All readers in this brick are restricted to the immediately
+                    # preceding order. No subsequent reader needs a dense prefix.
+                    result = self._field_pi_columns(
+                        store, field, addresses, _get_delayed(), target_order, bands, support,
+                        prior=prior, source_range=source_range, source_seats=source_seats,
+                        window=(reader._graph_matrix, per_order[0][1]))
+                    ascent.append(None)
+                    return result
                 if (not compiling and torch.is_grad_enabled() and field.requires_grad
                         and field.numel() > 1 << 23):
                     # A multi-sentence opening is much wider than a focused
@@ -17598,7 +17617,13 @@ class ConceptualSpace(Space):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
         bands = placement(self, reading, a_0)
-        support = (coincidence(reading.when) if reading is not None and reading.when is not None else None)
+        support = None
+        if reading is not None and reading.when is not None:
+            if getattr(reading, 'shared_instant', False):
+                start, stop = reading.when.unbind(-1)
+                support = ((start >= 0) & (stop > start)).unsqueeze(-1)
+            else:
+                support = coincidence(reading.when)
         ly = _concept_alloc_of(self).layer(0)
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
         n0 = int(a_0.shape[0])

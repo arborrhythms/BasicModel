@@ -1221,7 +1221,7 @@ class Teacher:
                   blocks=epochs, report_path=output/'cut.json')
 
     @classmethod
-    def practice_recall(cls, model, optimizer, attempt):
+    def practice_recall(cls, model, optimizer, attempt, prepared_gate=False):
         """Locate the first unmet prerequisite using only the teaching cast."""
         lessons = early_lessons('train')
         recall = lessons['one word']
@@ -1232,8 +1232,16 @@ class Teacher:
         forms = [q for q in lessons['recognise a form'] if q.context[0] in selected]
         fixed = [q for q in recall if q.text == recall[0].text and q.answer in selected]
         record = {}
-        for skill, cases in [('immediate echo', echo), ('form recognition', forms),
-                             ('fixed-question recall', fixed)]:
+        # A fresh admission run just taught the entire cast both immediate
+        # echo and delayed recall. Complete the prerequisites in one batch
+        # instead of probing the training cast between optimizer steps.
+        admission = attempt == 1 and prepared_gate
+        prerequisites = [('immediate echo', echo), ('form recognition', forms),
+                         ('fixed-question recall', fixed)]
+        if admission:
+            cls.teach(model, forms, optimizer)
+            record['form recognition'] = dict(practiced=len(forms))
+        for skill, cases in (() if admission else prerequisites):
             before = cls.score(model, cases)
             record[skill] = dict(before=before)
             if before['status'] != 'passed':
@@ -1249,8 +1257,9 @@ class Teacher:
             text = f'Was it {first.answer} or {second.answer}?'
             choices.extend(Question(text, q.answer, context=q.context) for q in (first, second))
         cls.teach(model, choices, optimizer)
-        record['paired choices'] = cls.score(model, choices)
-        record['uncued recall'] = cls.score(model, fixed)
+        if not admission:
+            record['paired choices'] = cls.score(model, choices)
+            record['uncued recall'] = cls.score(model, fixed)
         return record
 
     @classmethod
@@ -1448,7 +1457,11 @@ class Teacher:
                         cls.save_checkpoint(model, output/'working.ckpt')
                 if name == 'one word' and guide_recall:
                     attempt = attempts.get(name, 0) + 1
-                    guided = (cls.practice_recall if guide_recall is True else guide_recall)(model, optimizer, attempt)
+                    if guide_recall is True:
+                        prepared_gate = gate and single_pump and prepare is True and not attempts
+                        guided = cls.practice_recall(model, optimizer, attempt, prepared_gate)
+                    else:
+                        guided = guide_recall(model, optimizer, attempt)
                     report.setdefault('recall_practice', []).append(dict(attempt=attempt, skills=guided))
                 if review:
                     cls.rehearse(model, lessons, name, optimizer)

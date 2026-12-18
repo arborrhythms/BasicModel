@@ -8744,6 +8744,8 @@ class BasicModel(BaseModel):
                 _tbl = _alloc.symbol_table()
                 _tbl.pi.to(device_type)
             _cs._compiled_cs_read_bank = _compile_region(type(_cs)._cs_read_bank_impl)
+        # Native widths are independent of profiling wrappers around narrow.
+        self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {
             'narrow': _compile_region(SentenceAttends.narrow),
             'look_and_spread': _compile_region(SentenceAttends.Attends._look_and_spread_core),
@@ -18119,7 +18121,7 @@ class BasicModel(BaseModel):
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
-        self.single_pump = TheXMLConfig.get("architecture.singlePump", default=False)
+        self.single_pump = TheXMLConfig.get("architecture.singlePump", default=True)
         self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=False)
         self.candidate_shrink = float(TheXMLConfig.get("architecture.candidateShrink", default=.01))
         self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
@@ -23011,7 +23013,10 @@ class BasicModel(BaseModel):
                     _md(_raw, 2)
                     _md(_hidden, 1)
                     _rows_of, _spellings, _found, _cover = _prepared_forms[1]
-                    _md(_cover, 1)
+                    # Promotion grows the same form axis in all four tensors.
+                    for form in (_rows_of, _spellings, _found):
+                        _md(form, 0)
+                    _md(_cover, 1, 2)
                     self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
                         _carrier, opened, present, hidden=False,
                         prepared_forms=_prepared_forms,
@@ -24303,9 +24308,9 @@ class BasicModel(BaseModel):
                 id_cursor=id_cursor, free_count=getattr(language, '_free_transient_count', None),
                 _regions=_compiled_regions)
             final_stm = STMParse.push(resolved, index.clamp(0, width - 1), commit.reshape(B))
-            word_events = STMChunks.write(current_cs_lang[28], index.reshape(-1).expand(B),
-                torch.stack((current_cs_lang[27].amax(-1) + 1,
-                    (current_cs_lang[28][..., 0] >= 0).sum(-1), final_stm[STMChunks.DEPTH]), -1), commit.reshape(B))
+            word_events = STMParse.record_arrival(
+                current_cs_lang[28], index.reshape(-1).expand(B).clamp(0, width - 1),
+                current_cs_lang[27], final_stm[STMChunks.DEPTH], commit.reshape(B))
             current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
             case_state = current_cs_lang[case_start:] if case_enabled else ()
             if case_enabled and sentence_transactions:

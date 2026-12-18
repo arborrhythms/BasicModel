@@ -42,7 +42,7 @@ def test_encounter_keeps_raw_sources_and_delayed_modality():
     assert raw.values.sum() == 2
 
 
-def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
+def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, monkeypatch):
     import Attention
     import Salience
     import SentenceAttends
@@ -51,8 +51,9 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
     from test_item18_expect import lesson
     from test_item17_places import nominate
 
-    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done', dict(singlePump=True))
+    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done')
     try:
+        assert model.single_pump
         begin_echo_lesson(model, include_act=True)
         model.eval()
         nominate(model, ('alpha',))
@@ -97,7 +98,18 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         monkeypatch.setattr(model, '_attention_sentence_payload', forbidden)
         monkeypatch.setattr(type(model.inputSpace.look_network), 'look_intension', forbidden)
         monkeypatch.setattr(SentenceAttends, 'word_activity', forbidden)
-        committed = []
+        monkeypatch.setattr(model.outputSpace.motor_network, 'propose', forbidden)
+        monkeypatch.setattr(model.outputSpace.motor_network, 'express', forbidden)
+        with torch.no_grad():
+            model.outputSpace.motor_network.temporal_selection[:, 0].fill_(.01)
+        committed, feedback, received = [], [], []
+        register = GraphPump.register
+        def registered(reader, rounds, state, inputs, buffer, outgoing, *args):
+            from Proprioception import width
+            start = width(rounds.history.logits.size(-1))
+            feedback.append((start, outgoing.feedback.detach().clone()))
+            return register(reader, rounds, state, inputs, buffer, outgoing, *args)
+        monkeypatch.setattr(GraphPump, 'register', registered)
         publish = GraphPump.enqueue
         def check(reader, ascent, peak, pushing, grammar, callback):
             result, written = publish(reader, ascent, peak, pushing, grammar, callback)
@@ -118,6 +130,8 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
             def call(x, *args, **kw):
                 if isinstance(x, kind):
                     path.append(label)
+                    if label == 'M':
+                        received.append(x.proprio.detach().clone())
                 return original(x, *args, **kw)
             monkeypatch.setattr(space, method, call)
         for space, label in ((model, 'M'), (model.perceptualSpace, 'PS'),
@@ -130,9 +144,13 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         from RoundProfile import measure
         _, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['alpha'])),
                              single_pump=True)
-        assert events == ['up','choose','down','output'] * 3
+        assert events == ['up','choose','output','down'] * 3
         assert path == ['M', 'PS', 'CS', 'SS', '-M', '-SS', '-CS', '-PS'] * 3
         assert torch.stack(committed).sum() == 1
+        offset, stroke = feedback[1]
+        assert stroke[0, -1] > 0
+        assert not received[1][:, offset:offset+2].any()
+        torch.testing.assert_close(received[2][:, offset:offset+2], stroke[:, -2:])
         for stage in ('Ascent', 'Attention', 'Descent', 'Feedback'):
             assert profile['networks'][stage]['calls'] == 3
     finally:
@@ -672,3 +690,56 @@ def test_reverse_uses_only_addressed_junctions_and_maps_back_to_physical_rows():
     assert local.percepts.tolist() == [[[1, 3], [3, -1]]]
     assert image.field.img_count.sum() == 3
     assert image.field.img_count[0, 0, [1, 5, 7]].eq(1).all()
+
+
+def test_revisiting_a_position_does_not_redirect_an_earlier_operand():
+    from types import SimpleNamespace as NS
+    from Memory import OCCURRENCE, SYMBOL, RELATION
+    from ParseForest import ParseForest
+
+    language = NS(_compose_binary_rules=(), _compose_unary_rules=(NS(method_name='not'),),
+                  parts_of_speech=NS(seats={'not': NS(concept=7)}))
+    leaf = (OCCURRENCE, 3)
+    parse = ParseForest(None, [(0, 0, 0), (2, 0, 0), (0, 0, 1)], [3, 3],
+                        [None, ((SYMBOL, 7), leaf)], [(RELATION, 1), leaf],
+                        [0, 0, 0], language)
+    assert parse.operands[1] == (0,)
+    assert parse.roots == (1, 2)
+    assert parse.parents == [1, None, None]
+
+
+def test_multiple_percepts_at_one_position_keep_the_first_arrival_before_its_operator():
+    from STMParse import program, record_arrival
+    events = torch.full((2, 3, 3), -1, dtype=torch.long)
+    order = torch.full((2, 1), -1, dtype=torch.long)
+    position = torch.tensor([2, 2])
+    depth = torch.ones(2, dtype=torch.long)
+    with accelerator_rules(), HostReads() as census:
+        events = record_arrival(events, position, order, depth, torch.tensor([True, False]))
+        order = torch.tensor([[0], [-1]])
+        events = record_arrival(events, position, order, depth + 1, torch.tensor([True, True]))
+        positions, actions, _, _ = program(events, order, torch.full_like(order, 2),
+            torch.zeros_like(order), torch.zeros_like(order), torch.zeros_like(events[..., 0]),
+            torch.zeros_like(order), 0, 1, 2, 4)
+    census.assert_boundary()
+    assert events[:, 2].tolist() == [[0, 0, 1], [0, 0, 2]]
+    assert positions.tolist() == [[2, -1, -1], [2, -1, -1]]
+    assert actions[..., 0].tolist() == [[0, 2, -1, -1], [0, -1, -1, -1]]
+
+
+def test_extension_uses_the_parse_addresses_even_when_a_lexical_filter_omits_a_leaf():
+    from types import SimpleNamespace as NS
+    from Extension import reading
+    from ParseForest import ParseForest
+
+    language = NS(_compose_binary_rules=(), _compose_unary_rules=(), _tree_layer=lambda n: None)
+    model = NS(languageSpace=language, _concept_owner=lambda: None)
+    from Memory import OCCURRENCE
+    positions = [2, 0, 1]
+    index = ParseForest(None, [(0, -1, i) for i in range(3)], positions,
+                        [], [(OCCURRENCE, i) for i in positions], [], language)
+    program = NS(action_index=index, parse_words=torch.tensor(positions),
+                 concept_ids=[1, 2, 3], interpret_forced=False)
+    field = NS(concept_ids=torch.tensor([4]), evidence=torch.arange(6.).view(1, 1, 3, 2))
+    roots = reading(model, program, field, 0, torch.tensor([0, 1]))
+    assert torch.equal(torch.cat([r.field.values for r in roots]), field.evidence[0, 0, positions])

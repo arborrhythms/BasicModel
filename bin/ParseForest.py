@@ -41,13 +41,16 @@ class ParseForest:
         self.operands = [()] * len(self.steps)
         self.parents = [None] * len(self.steps)
         self.visits = tuple(at for at, (kind, _, _) in enumerate(self.steps) if kind in (0, 1, 2))
-        sites = {(OCCURRENCE, words[word]): at for word, at in self.word_actions.items()}
+        # A later fixation can revisit a source position. Resolve a pair
+        # against the occurrence available when its operator was written.
+        sites = {}
         if len(self.word_actions) != len(words):
             raise ValueError('a parse must contain every read occurrence exactly once')
         catalogs = {1: language._compose_binary_rules, 2: language._compose_unary_rules}
         for at in self.visits:
-            kind, local, _ = self.steps[at]
+            kind, local, word = self.steps[at]
             if kind == 0:
+                sites[OCCURRENCE, words[word]] = at
                 continue
             column = self.columns[at]
             parent = pairs[2 * column + 1]

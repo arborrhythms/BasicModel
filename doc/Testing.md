@@ -7698,6 +7698,146 @@ chart speed 0.19 (8 in 43.22 s). At `c9102e5656`, after the age-chart
 change: 0.34 (4 in 11.67 s), age 0.0, chart speed 0.19 (8 in 42.98 s).
 Both match the baseline (0.34, 0.0, and 0.19 in 43.23 s).
 
+## Single pump and sparse brick costs
+
+ArborStudio.local, MPS bf16, base `4a4fb38ca9`. The default is now
+`architecture.singlePump=true`. Attention commits to the motor canvas before
+the simultaneous tree writes. The next ascent receives the accepted stroke
+through proprioception. Sensory reverse only visits the bank's requested rows.
+The live three-round test checks this order and the next round's address and
+strength. The separate fixation request test selects the legacy reader
+explicitly. Its two Sigma heads start with equal weak diagonals (1/64), giving
+both requests a retained direction for credit. The inverse cutoff is unchanged.
+
+### Sparse training
+
+Run from the model root with the virtualenv active. Use the same environment
+for the admission checks below.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0
+export PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35
+export PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin
+python test/bench_tree_pump.py --seed 1 --sparse-graph --profile --batch-size 8
+python test/bench_tree_pump.py --seed 1 --sparse-graph --profile --batch-size 16 --sentences-per-brick 4
+python test/probe_brick_host_boundary.py --aten-census --solve-audit --seed 1 --batch-size 8 --model data/BasicModel_dev4096.xml --data math_chain --warmup-bricks 1 --measure-bricks 1
+python test/probe_brick_host_boundary.py --aten-census --solve-audit --seed 1 --batch-size 8 --tree-pump --sparse-graph --no-branch-on-choice
+```
+
+The supplied steady eager baselines were 6.570 s for 8 sentences and
+108.597 s for 53. The latter had taken 24.256 s in brick 0. The profiled
+runs below use space cuts and count completed sentences. Times are seconds,
+memory is end-of-brick allocated/driver MiB, and graphs count new captures
+during brick 1. Phase samples are separate from these end readings.
+
+| S × B | Backend | Brick 0 | Brick 1 | Complete | sent/s | Attends.run | Gradients | Alloc/driver | Graphs | Reconstruction |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 × 8 | eager | 6.489 | 5.063 | 8 | 1.580 | 2.736 | 0.296 | 970/3604 | 0 | 0.56897 |
+| 4 × 16 | eager | 19.940 | 25.210 | 53 | 2.102 | 17.606 | 3.065 | 1482/8278 | 0 | 0.55413 |
+| 1 × 8 | Inductor | 9.800 | 5.100 | 8 | 1.569 | 2.853 | 0.292 | 984/3644 | 0 | 0.56897 |
+| 4 × 16 | Inductor | 23.064 | 19.841 | 53 | 2.671 | 13.624 | 2.142 | 1452/9044 | 0 | 0.55413 |
+
+For these last two rows repeat the benchmark commands with
+`MODEL_COMPILE=inductor TORCH_LOGS=recompiles` (max-autotune). The form
+bucket grew from 64 to 128. Marking its common axis dynamic in all four
+charge inputs eliminated the S=4 recompile. A second issue affected profiling
+itself. Wrapping `narrow` after setup defeated an identity check, so native
+Metal ascent used padded compiled capacities. At B=8 the instrumented
+upward field alone rose from 0.506 s eager to 3.033 s compiled. Using the
+compile decision recorded at setup cut profiled steady wall from 7.470 to
+5.100 s and from 45.886 to 19.841 s respectively. This correction does
+not imply the same gain on an uninstrumented run. The 10 sent/s goal remains
+open.
+
+The B=8 field grew from 41 to 77 positions even as prepared wide rows fell
+from 6,212 to 1,562. In a separate fenced profile, Pi column work rose from
+0.933 to 1.877 s while preparation fell from 1.623 to 0.672 s. Repeating
+16,209 input columns at every position and comparing every pair of time
+intervals for simultaneous text magnified the cost. Candidate-only Sigma now
+reads occupied principal and product rows and broadcasts the bias and delay
+result. Indexed routes retain the general implementation. Simultaneous text
+uses one masked reduction with the same tie gradient. Other intervals still
+use the general comparison.
+
+At S=4 B=16, bounding the active sentence and packing Sigma brought brick 1
+to 50.392 s. Sharing the simultaneous reduction brought it to 25.242 s.
+The 6,428 MiB was already live on entry to sentence cost. Avoiding a tape
+for focused observations whose consumers already detach under local credit
+brought this to 5,350 MiB (25.264 s). A two-brick CPU comparison at B=2
+matched all 720 parameter records. With direct motor commitment the cost and
+gradient entries sampled 5,344 and 5,333 MiB allocated, both 7,247 MiB driver.
+The post-step drop supports transient pressure. These samples neither establish
+a persistent leak nor demonstrate that paging caused the original slowdown.
+
+Both B=8 probes in eager and Inductor each reported **0 / 1 / 0** reads and zero new steady graphs.
+Both warmup and steady batches had **0 / 0 / 0** direct solves, iterative
+solves and legacy SVD calls through admission. Default reconstruction was
+0.60975182 then 0.82709461 (steady wall 5.222 s). Before changing the pump
+default the steady value was 0.82701552. Removing the candidate inverse
+contribution experimentally worsened it to 0.88536441. Restricting requests
+to observed rows reproduced 0.82701552. In further one-variable
+checks with the new default, using the published weights reproduced
+0.82709461. Two Ruiz scaling passes before the device inverse gave
+0.80840015. Using the two independent pre-unification candidate lanes
+for scalar presence gave 0.76715773. Combining both gave 0.80663937.
+These probes isolate sensitivity to the candidate representation, but
+using independent lanes on reverse would violate the shared signed
+contract. No experimental inverse shipped. The historical 0.74721366
+remains unrecovered. The space-cut result uses a
+different input segmentation and cannot establish parity.
+
+### Age admission with direct motor commitment
+
+The supplied admission time was 359.23 s. A fresh instrumented baseline
+took 145.05 s including 14.72 s preparation, 38.25 s guided practice
+(25.58 s in five training-cast checks), 16.61 s delayed training, 29.58 s
+assessment and 27.16 s checkpoint and reload checks. On the first prepared
+admission attempt, Teacher batches form practice between the prepared echo
+and recall exercises and paired choices. Later attempts retain adaptive
+checks. Assessment batches MPS equality checks before restoring changed
+tensors. Both chart passes and the 1.00 threshold remain in force.
+
+On an intermediate certified student before direct commitment, scaling
+`Temporal.menu` to zero produced 0/8 recall. Half strength preserved recall
+and recognition but scored 16/19 echo (age 0.75). Full strength cleared
+age 1.00. Keep the bias until an independently trained chooser passes without
+it. This ablation does not predict performance after longer training.
+
+Five fresh `make age_gate` runs during the direct motor work reload-certified
+**1.00** in 107.79, 107.71, 106.51, 108.33 and 107.91 s. The last, with the parse
+address fix, reported 1.031 sentences/s and 3.169 chart cases/s, with recall 8/8, form recognition 8/8, echo 19/19 and
+Felix 10/11. In the remote archive, make used `-o requirements.txt` to
+reuse the installed environment without updating shared dependencies.
+Separately, `python bin/Assessment.py --model data/BasicModel_dev4096.xml --age`
+on the fresh untrained model reported age 0.00, 1.47 sentences/s and 0.71
+chart cases/s (eight in 11.30 s). This measures a different student.
+
+### CPU regression checks for the default pump
+
+Used single-thread CPU workers, `MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`
+and `RUN_SLOW=1 RUN_SLOW_FRACTION=1`. A focused run passed 68 cases across
+located ascent, Teacher gate, temporal articulation, unified operator, sparse
+graph, single pump, the Metal region registration test and all three
+fixation variants including `sigma_pi-uncut`. An overlapping run of single
+pump and X15 repairs passed 42 after the final extension change.
+
+The reading course exposed two errors in the cold typed traversal. Repeated
+attention to one source position could date a concept leaf after a consumer
+of its first arrival. The device journal now preserves that first stamp.
+Extension also used a lexically filtered list of addresses which could be
+shorter than the selected tree. It now reads the parse's own addresses.
+The new regression cases exercise both failures. The separate unlabeled
+batch test passed on the final run.
+
+The full reading file did **not** pass the worker deadline. Three cases
+passed before the 1,800 s cap interrupted
+`test_checkpoint_certifies_sampled_and_evaluation_reading` during training.
+The earlier indexing exceptions did not recur before the cutoff. There is
+no sampled/evaluation checkpoint certificate from this run. The missing-age
+case and the three fixation cases also passed in a separate four-case run.
+All 133 documentation checks passed in a temporary checkout with the parent
+documentation linked into its normal location.
+
 ## Clean slate baseline, 2026-12-18
 
 Branch `claude/clean-slate-baseline` from `4a4fb38ca9`, on ArborStudio (CPU, `test/test_report.py`: 3 workers, 8 GiB each, 1,800 s per worker), from a git clone.

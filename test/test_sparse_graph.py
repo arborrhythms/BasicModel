@@ -213,3 +213,49 @@ def test_l1_shrinks_stable_active_candidate_and_recycles_only_its_slot():
     assert promoted.op.rows[0] == 2
     assert promoted.op.weights.size(1) == K
     assert promoted.op.forward(torch.ones(32, 1, 2))[0].gt(0).all()
+
+
+def test_window_sigma_matches_full_read_and_inverse_with_shared_delay():
+    from types import SimpleNamespace
+    from SparseGraph import _WindowRead
+    from SigmaPiOperator import paired
+    op = Operator(torch.randn(4, 11), record=True)
+    ids = torch.tensor([3, 1, 5])
+    bank = SimpleNamespace(op=op, ids=ids, layer=SimpleNamespace(nInput=11, _bias_column=6),
+                           current_weight=op.weight[:, ids], suffix_weight=op.weight[:, 6:])
+    x = torch.rand(3, 2, 5, 2, requires_grad=True)
+    delay = torch.rand(5, 2, 1, 2, requires_grad=True)
+    dense = torch.zeros(11, 2, 5, 2)
+    dense[ids] = x.detach()
+    dense[6:] = delay.detach()
+    expected = op.forward(dense)
+    error = torch.randn_like(expected)
+    with accelerator_rules(), HostReads() as census:
+        actual = _WindowRead.apply(x, delay, bank)
+        dx, dd = torch.autograd.grad(actual, (x, delay), error)
+    census.assert_boundary()
+    torch.testing.assert_close(actual, expected)
+    for a, b in zip(*op.samples):
+        torch.testing.assert_close(a, b)
+    inverse = paired(op.M, error)
+    torch.testing.assert_close(dx, inverse[ids])
+    torch.testing.assert_close(dd, inverse[6:].sum(2, keepdim=True))
+
+
+def test_shared_instant_matches_interval_union_including_empty_lanes_and_ties():
+    from ConceptEvidence import coincidence, simultaneous
+    when = torch.tensor([[[3, 4], [0, 0], [3, 4]], [[0, 0]] * 3])
+    x = torch.ones(2, 2, 3, 2, requires_grad=True)
+    full = simultaneous(x, coincidence(when))
+    actual = simultaneous(x, (when[..., 1:] > when[..., :1]))
+    torch.testing.assert_close(actual, full)
+    torch.testing.assert_close(torch.autograd.grad(actual.sum(), x), torch.autograd.grad(full.sum(), x))
+
+
+def test_stream_bound_includes_overlapping_runs_crossing_both_edges():
+    from BasicPercepts import window_capacity, run_capacity
+    patterns = (b'aa', b'aaa')
+    surface = b'a' * 100
+    overlaps = sum(i < 54 and i + len(p) > 50 for p in patterns
+                   for i in range(len(surface) - len(p) + 1))
+    assert overlaps <= window_capacity(patterns, len(surface), 4) < run_capacity(patterns, len(surface))

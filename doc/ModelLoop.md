@@ -8,7 +8,7 @@ so the source of each observation matters.
 
 This document defines the loop the model runs on an input, the attention network that drives the loop, and the operators the loop can choose.
 
-With `architecture.singlePump=true`, each focused decision uses [One graph pump per unit of cognition](plans/2026-12-16-single-pump-cognition.md). It places Attention between the ascent and the descent and reads motor junctions every pump.
+By default (`architecture.singlePump=true`), each focused decision uses [One graph pump per unit of cognition](plans/2026-12-16-single-pump-cognition.md). Attention issues a stroke directly to motor cortex from the graph and STM that it just read. Only an accepted stroke reaches the next ascent as proprioception. The descent computes sensory expectation independently. Set `singlePump=false` to run the legacy request loop.
 
 ## Terms
 
@@ -153,10 +153,43 @@ commands and previously committed Attention memory. See
 
 ### `look` and `act`
 
+With the default single pump, Attention issues a stroke from the current tree
+and encoding before any simultaneous tree writes. Motor cortex commits it to
+the canvas. The next ascent reads its address and strength through
+proprioception. Only the sensory prediction descends through the graph.
+
+With `singlePump=false` the separate networks work as follows.
+
 - **`look`** — Reads the shared encoding (last look's place via proprioception) and emits only the two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` over conceptual space (no separate `.where`/`.when` heads), which `Salience` inverts through cognition to illuminate `.what`, `.where`, `.when`, and `.state`. Formed only for streams choosing `look` or a fragment.
 - **`act`** — Reads the shared encoding (last stroke's place via proprioception) and weighs live symbols of the cognitive state via one or two Sigma-Pi layers to write strokes onto motor cortex, dispatched at close.
 
 ## State
+
+### Attention as a four-valued question
+
+At a concept, read the two lanes of the selecting `.state` prospectively.
+They express how much the mind seeks evidence for and against the concept.
+The returned evidence answers a different question. Each lane varies
+independently between zero and one.
+
+| Lanes | Question directed to the field | Evidence returned by an encounter |
+|---|---|---|
+| (0, 0) | Neither pole requested | Neither supported nor opposed |
+| (1, 0) | Seek support | Supported |
+| (0, 1) | Seek counterevidence | Opposed |
+| (1, 1) | Look either way | Disputed |
+
+Openness to both poles does not assert a contradiction. Conversely,
+conflicting observations need not cancel. The single pump descends from
+the activated field, including any highlight from `attend`. The sensory
+mix scales each observed lane by `(1 - b) + b * expected`, leaving room
+for unexpected input when `b < 1`. The strongest-concept read ranks
+eligible concept and location pairs by the sum of their two evidence
+lanes and preserves the winning pair. Thus a disputed event can be highly
+salient even when the difference of its two lanes is zero. The STM leaf
+holds the selected concept and retains its sensory support.
+
+### Encoding and legacy look requests
 
 `.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept meets the observer, that is at `look`. `look` attends to `.state` as it does to `.where` and `.when`.
 

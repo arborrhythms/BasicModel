@@ -167,7 +167,7 @@ class MotorNetwork(nn.Module):
         inputs = self.fields_width + 8 + encoding.proprio_width + encoding.stm_width
         self.four_lane = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4
         self.sparse = (SparseMotor(self.fields_width, encoding.proprio_width, self.query_width + WHERE_WIRES)
-                       if (TheXMLConfig.get('architecture.singlePump', default=False) or
+                       if (TheXMLConfig.get('architecture.singlePump', default=True) or
                            TheXMLConfig.get('architecture.synchronousRounds', default=False)) else None)
         for i in range(depth if self.sparse is None else 0):
             last = i == depth - 1
@@ -189,7 +189,7 @@ class MotorNetwork(nn.Module):
         self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
         self.selection = nn.Parameter(torch.zeros(self.rows, 2))
         self.temporal_selection = (nn.Parameter(torch.zeros(8, 2))
-                                   if TheXMLConfig.get('architecture.singlePump', default=False) else None)
+                                   if TheXMLConfig.get('architecture.singlePump', default=True) else None)
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
         # Temporal contrast across opening/delayed frames on unit-normalized coordinates.
@@ -289,6 +289,63 @@ class MotorNetwork(nn.Module):
                 lanes = value.clamp(0., 1.) if self.four_lane else torch.stack(
                     (value, -value), dim=-2).clamp_min(0.)
         return value.split((self.query_width, WHERE_WIRES), dim=-1)
+
+    def _cursor(self, displacement, grid, count, capacity):
+        B, dev, net_dtype = len(displacement), displacement.device, self.select_bias.dtype
+        if grid is not None:
+            if count is None:
+                c_idx = torch.zeros((B,), dtype=torch.long, device=dev)
+            else:
+                stride = max(1, min(4, int(grid.shape[0]) // max(1, int(capacity))))
+                c_idx = (count.reshape(-1)[:B].to(device=dev, dtype=torch.long) * stride).clamp(0, grid.shape[0] - 1)
+            grid_fallback = grid.index_select(0, c_idx)
+        else:
+            grid_fallback = torch.zeros((B, WHERE_WIRES), device=dev, dtype=net_dtype)
+        offset = displacement * self.where_scale + self.where_bias
+        if grid is not None and grid.shape[0] > 1:
+            # Express a learned displacement in address steps. Ladder wire
+            # pitch varies with the capacity of the address registry.
+            pitch = (grid[1] - grid[0]).float().norm() / math.sqrt(WHERE_WIRES)
+            offset = offset.to(grid_fallback) * pitch
+        stroke_where = grid_fallback + offset
+        return stroke_where
+
+    def junctions(self, encoded, tree, canvas, acting, articulation, grid, capacity):
+        """Read the graph's native addresses at issue time, before imagination."""
+        from Articulation import Temporal
+        from GraphPump import bottom_rows
+        from Memory import STMChunks as C
+        from Proprioception import MotorJunctions
+        from SentenceAttends import strongest
+
+        query, displacement = self._query(encoded)
+        cursor = self._cursor(displacement, grid, canvas[3], canvas[0].size(1))
+        slot = C.at(tree)
+        at = slot.clamp_min(0)
+        code = C.gather(tree[C.BUFFER], at)
+        width = min(query.size(1), code.size(1))
+        alignment = F.cosine_similarity(query[:, :width].float(), code[:, :width].float(), dim=1)
+        pressure = acting * torch.sigmoid(self.select_bias + alignment)
+        if isinstance(articulation, Temporal):
+            # Delayed recall owns the cursor. A present leaf owns its place.
+            articulation, where = articulation.from_tree(tree, cursor)
+            rows, _, local = bottom_rows(slot[:0], articulation, capacity)
+            activity = local.activity(query.new_zeros(len(rows), len(slot)))
+            ids, power = strongest(rows, activity)
+        else:
+            ids = C.gather(tree[C.PERCEPTS], at)
+            power = C.gather(tree[C.PERCEPT_ACTIVITY], at)
+            power = torch.where((slot >= 0)[:, None] & (ids >= 0), power, 0.)
+            where = C.gather(tree[C.WHERE], at)
+            if articulation is not None:
+                rows, _, local = bottom_rows(slot[:0], articulation, capacity)
+                activity = local.activity(power.new_zeros(len(rows), len(slot)))
+                spoken, strength = strongest(rows, activity)
+                lexical = strength.gt(0).any(-1, keepdim=True)
+                ids = torch.where(lexical, spoken, ids)
+                power = torch.where(lexical, strength, power)
+                where = torch.where(lexical, cursor, where)
+        return MotorJunctions(ids, power, where, pressure)
 
     def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None,
                          native_unit=None, return_pressure=False):
@@ -408,22 +465,7 @@ class MotorNetwork(nn.Module):
             novel = proposed.masked_fill(~new_upper[..., None], 0.)
             motor_concepts = torch.stack((current, novel), dim=2)
 
-        if grid is not None:
-            if count is None:
-                c_idx = torch.zeros((B,), dtype=torch.long, device=dev)
-            else:
-                stride = max(1, min(4, int(grid.shape[0]) // max(1, int(capacity))))
-                c_idx = (count.reshape(-1)[:B].to(device=dev, dtype=torch.long) * stride).clamp(0, grid.shape[0] - 1)
-            grid_fallback = grid.index_select(0, c_idx)
-        else:
-            grid_fallback = torch.zeros((B, WHERE_WIRES), device=dev, dtype=net_dtype)
-        offset = displacement * self.where_scale + self.where_bias
-        if grid is not None and grid.shape[0] > 1:
-            # Express a learned displacement in address steps. Ladder wire
-            # pitch varies with the capacity of the address registry.
-            pitch = (grid[1] - grid[0]).float().norm() / math.sqrt(WHERE_WIRES)
-            offset = offset.to(grid_fallback) * pitch
-        stroke_where = grid_fallback + offset
+        stroke_where = self._cursor(displacement, grid, count, capacity)
         pressure = q.new_ones(B, 1)
         if profile is not None:
             if self.use_sigma_pi:

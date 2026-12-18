@@ -176,6 +176,8 @@ class PerceptBank:
     # start in a unified sentence+image bank ``(O_text, K_text, R_text)``.
     image_rows: tuple = ()
     image_offset: tuple = None
+    # Set only by the text bank built from a single sentence clock.
+    shared_instant: bool = field(default=False, init=False, repr=False, compare=False)
     stream_occurrences: int = field(default=0, init=False, repr=False, compare=False)
     # Derived from this table’s spans. Replacing its geometry starts a fresh scope.
     scope: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
@@ -480,6 +482,16 @@ def least_of_greater(x, c, chunk=1 << 24):
     taken = x.reshape(-1)[base[None] + least]
     kept = c.gather(1, least.reshape(R, -1)).reshape(R, B, A)
     return torch.maximum(taken, kept)
+
+
+def window_capacity(patterns, width, extent):
+    """Bound runs touching the window, including those crossing either edge.
+
+    A match of length at most L which intersects [a,b) is contained in
+    [a-L+1,b+L-1). The backing bank still covers the entire delivery.
+    """
+    radius = max((len(p) - 1 for p in patterns if len(p) <= width), default=0)
+    return run_capacity(patterns, min(width, extent + 2 * radius))
 
 
 def run_capacity(patterns, width):
@@ -2708,7 +2720,10 @@ class BasicPercepts(nn.Module):
                 if options.get('delivered') is not None:
                     limit = min(limit, options['delivered'])
                 if plan is not None and plan.max_packed > 1 and getattr(plan, 'max_occurrences', 0):
-                    stream_occurrences = min(seats, plan.max_occurrences + extras)
+                    extent = plan.max_occurrences
+                    stream_occurrences = min(seats, extent +
+                        window_capacity(patterns, part_ids.shape[1], extent) +
+                        window_capacity(candidates, width, extent))
                 require_sentence_tensor(spans[..., 1] <= limit, 'percept outside delivered bytes',
                                         OverflowError, streams=True)
             if options.get('shared_encoding'):
@@ -2822,6 +2837,7 @@ class BasicPercepts(nn.Module):
         if stream_occurrences:
             repeats = spans.shape[1] // max(1, seats)
             object.__setattr__(bank, 'stream_occurrences', stream_occurrences * repeats)
+        object.__setattr__(bank, 'shared_instant', options.get('shared_instant', False))
         object.__setattr__(bank, 'scope', holds | containing)
         object.__setattr__(bank, 'part_support', support)
         return bank
@@ -2903,7 +2919,7 @@ class BasicPercepts(nn.Module):
         native = (bank.native_width[:, None, None] == extent[None]) & (extent > 0)[None]
         support = events * native[..., None]
         wires = where_of(bank.table, bank.width)[..., 0]
-        field = replace(field, values=events, events=support)
+        field = replace(field, values=events, events=support, shared_instant=bank.shared_instant)
         return tick._replace(percepts=field, wires=wires)
 
     def read_bank(self, bank, activity=None, look=None, *, fixation=None, located=False):
