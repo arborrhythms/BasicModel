@@ -11,6 +11,31 @@ stay where they are.
 
 ## Continuous GPU brick loop with streaming input
 
+**Deferred.** Prioritize reducing the work per cognitive pump. In one
+ArborStudio M4 Max run (MPS bf16 eager, S=1 B=8), the steady brick took
+3.57 s at 2.24 sentences/s. Device-wide GPU utilization averaged about 80%
+across 31 samples **during** the brick. If the remaining 20% were entirely
+removable idle time, the same work would run about 1.25× faster. These
+samples exclude the gap between bricks and cannot attribute idle time to
+Python or kernel submission. The speedup from a continuous loop is unknown.
+
+Keep data residency independent of scheduling. Reuse the graph, factors,
+STM, LTM and working buffers across submissions where practical. Apple
+Silicon shares physical memory, but repeatedly allocating buffers, copying
+tensors or rebuilding sparse layouts still costs time and bandwidth. The
+host can supply input, consume reports and submit the next compiled brick
+while that state stays resident.
+
+Revisit a device loop if a sustained trace shows significant stalls between
+bricks. Time the gap from the last GPU operation of one brick to the first
+of the next. Separate input starvation, allocation, synchronization and
+Python dispatch from GPU compute and memory traffic. Compare repeated
+submissions with two-brick replay at matched inputs, learning and memory
+limits. Use end-to-end sentences/s and input-to-output latency to decide
+whether a longer loop is worth the extra control logic.
+
+### Design if resumed
+
 Keep the model and its learning state resident while the host feeds characters
 and drains output asynchronously. A brick still defines a transaction. The
 device should be able to begin the next one without asking Python which input
