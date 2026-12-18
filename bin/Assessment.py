@@ -316,8 +316,22 @@ class _State:
     def restore(self):
         import random
         import numpy as np
+        # A probe touches a small fraction of the snapshot. Comparing each
+        # unchanged MPS tensor with torch.equal would wait for the driver
+        # thousands of times. Read one equality vector, then recheck changes
+        # in restoration order (a base copy can also restore its views).
+        checks = [(id(t), (t == v).all()) for kind, t, v in self.saved
+                  if kind == 'tensor' and t.device.type == 'mps' and t.device == v.device
+                  and t.shape == v.shape and t.layout == v.layout == torch.strided
+                  and t.dtype == v.dtype and not t.is_complex()]
+        unchanged = set()
+        if checks:
+            keys, flags = zip(*checks)
+            unchanged = {k for k, same in zip(keys, torch.stack(flags).tolist()) if same}
         for kind, target, value in self.saved:
             if kind == 'tensor':
+                if id(target) in unchanged:
+                    continue
                 same = target.shape == value.shape and target.layout == value.layout
                 if same and target.layout == torch.strided:
                     same = torch.equal(target, value)

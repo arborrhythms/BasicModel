@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import torch
 from torch.nn import functional as F
 
-from SigmaPiOperator import DelayedColumns, K, Operator
+from SigmaPiOperator import DelayedColumns, K, Operator, paired
 
 
 def reserve(layer, start, count):
@@ -62,6 +62,34 @@ def _stamp(layer, delay):
         (id(t), t.device, t.dtype, t._version) for t in tensors if not t.is_inference()))
 
 
+class _WindowRead(torch.autograd.Function):
+    """Sigma on occupied symbols and a single shared bias/delay column page."""
+    @staticmethod
+    def forward(ctx, current, suffix, bank):
+        ctx.bank = bank
+        op = bank.op
+        with torch.autocast(current.device.type, enabled=False):
+            y = paired(bank.current_weight, current.float()) + paired(bank.suffix_weight, suffix.float())
+        y = y.to(current)
+        if op.samples is not None:
+            # Oja still sees the full input including masked source orders.
+            mean = current.flatten(1, 2).mean(1)
+            sample = mean.new_zeros(bank.layer.nInput, 2)
+            sample.index_add_(0, bank.ids, mean)
+            sample[bank.layer._bias_column:] = suffix.mean((1, 2))
+            op.samples.append((sample, y.flatten(1, 2).mean(1)))
+        return y
+
+    @staticmethod
+    def backward(ctx, error):
+        bank = ctx.bank
+        m = bank.op.M
+        dx = paired(m.index_select(0, bank.ids), error) if ctx.needs_input_grad[0] else None
+        delay = (paired(m[bank.layer._bias_column:], error.sum(2, keepdim=True))
+                 if ctx.needs_input_grad[1] else None)
+        return dx, delay, None
+
+
 class Sigma:
     @torch.no_grad()
     def __init__(self, layer, delay=None):
@@ -87,6 +115,40 @@ class Sigma:
             pool = pos - neg
         self.op = _bank(layer, rows, w, pool, delay)
 
+    def prepare_window(self, store, products):
+        # Principal symbols have one occupied slot each. Give each Pi output
+        # a position too, suppressing any principal it replaces exactly once.
+        pi = store.symbol_table.pi
+        principal = pi.slot_output[:pi._slots]
+        rows = products.op.rows + self.layer.source_range[0]
+        inverse = principal.new_full((store.nInput,), len(principal))
+        at = torch.arange(len(principal), device=principal.device)
+        inverse.scatter_(0, principal.clamp_min(0), at)
+        self.replace = inverse[rows]
+        self.principal = principal
+        self.ids = torch.cat((principal.clamp_min(0), rows))
+        self.current_weight = self.op.weight.index_select(1, self.ids)
+        self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
+
+    def window(self, store, source, addresses, delay, products, pooled, rows):
+        stated = store._gather_field_rows(source, addresses, self.principal.clamp_min(0), store._room)
+        stated = stated * (self.principal >= 0)[:, None, None, None]
+        padded = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, 1))
+        y = products.evaluate(pooled, stated)
+        n = products.op.narrow
+        if products.candidates:
+            gain = products.layer.candidate_gain.detach().clamp(0, 1).to(y)
+            dense = torch.lerp(y[n:], padded.index_select(0, self.replace[n:]), gain[:, None, None, None])
+            y = torch.cat((y[:n], dense))
+        current = torch.cat((padded.index_fill(0, self.replace, 0.)[:-1], y))
+        suffix = source.new_zeros(self.suffix_weight.size(1), source.size(1), 1, 2)
+        suffix[0, ..., 0] = 1.
+        if delay is not None and store.__dict__.get('_delayed_columns'):
+            size = min(len(suffix)-1, len(delay))
+            suffix[1:1+size, :, 0] = delay[:size]
+        total = _WindowRead.apply(current, suffix, self)
+        return self.layer.negation.from_sums(self.select(total, rows, True), nonlinear=self.layer.nonlinear)
+
     def forward(self, values, inputs, rows, stream_rows, *, filtered=False):
         from RoundTensors import index_range
         layer = self.layer
@@ -97,10 +159,15 @@ class Sigma:
             place, valid = layer._input_places(ids, index_range(layer.nInput, values.device))
             values = values.index_select(0, place) * valid.view(-1, *([1] * (values.ndim - 1)))
         total = self.op.forward(values, filtered=filtered)
-        rows = torch.as_tensor(rows, device=values.device, dtype=torch.long)
+        return self.select(total, rows, stream_rows)
+
+    def select(self, total, rows, stream_rows):
+        from RoundTensors import index_range
+        layer = self.layer
+        rows = torch.as_tensor(rows, device=total.device, dtype=torch.long)
         slots = self.slot[rows.clamp(0, layer.nOutput - 1)]
         valid = (rows >= 0) & (rows < layer.nOutput) & (slots >= 0)
-        selected = (total[slots.clamp_min(0), index_range(values.size(1), values.device)[None]]
+        selected = (total[slots.clamp_min(0), index_range(total.size(1), total.device)[None]]
                     if stream_rows else total[slots.clamp_min(0)])
         return selected * valid.view(*valid.shape, *([1] * (selected.ndim - valid.ndim)))
 
@@ -152,7 +219,7 @@ class Pi:
         self.candidates = len(pool)
         self.inverse_local = getattr(layer, '_inverse_local', False)
 
-    def forward(self, field, stated):
+    def evaluate(self, field, stated):
         from Layers import membership_log
         x = field.movedim(-1, 0).float()
         logs = membership_log(x)
@@ -163,7 +230,11 @@ class Pi:
         y = _LogRead.apply(logs, self.op) if self.inverse_local else self.op.forward(logs)
         if n and self.candidates:
             y = torch.cat((y[:n, 0], y[n:, 1]))
-        y = self.op.product(y, x).to(stated)
+        return self.op.product(y, x).to(stated)
+
+    def forward(self, field, stated):
+        y = self.evaluate(field, stated)
+        n = self.op.narrow
         return stated.index_copy(0, self.rows, y[:n]), y[n:] if self.candidates else None
 
 
@@ -278,6 +349,12 @@ def prepared(model):
                         continue
                     layer._graph_matrix = Pi(layer)
                 installed.append(layer)
+        if model.sparse_graph and not store.symbol_table.covered and all(
+                hasattr(s, '_graph_matrix') and not s.nnz and hasattr(s, 'source_range')
+                and s._observer is None and hasattr(store.field_pi[k-1], '_graph_matrix')
+                for k, s in zip(store._order_of_sigma, store.orders)):
+            for k, s in zip(store._order_of_sigma, store.orders):
+                s._graph_matrix.prepare_window(store, store.field_pi[k-1]._graph_matrix)
         yield
     finally:
         for layer in installed:

@@ -3524,11 +3524,19 @@ class Attends:
         seats = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
         # The shared descent supplies the next encounter.
         modality = carry.focus.detach()
-        ascent = self._ascend(state, modality, inputs.own, s.concepts,
-                              live & ~state.accepted & active[:, None],
-                              inputs.current.transpose(0, 1).unsqueeze(2),
-                              None if inputs.observed is None else inputs.observed.transpose(0, 1),
-                              seats, None, (carry.expected.detach(), modality, *attachment), sent_idx, modality)
+        # With local predictor boundaries and Viterbi, the focused ascent
+        # supplies observations. The choices and the STM carry detach them
+        # below. Keep the opening, motor, critic and matched inverse updates
+        # live, but do not checkpoint a second copy of cognition per tick.
+        session = getattr(self.model, '_inverse_session', None)
+        local = (s.attention_network.viterbi_credit and s.attention_network.use_sigma_pi
+                 and session is not None and session.cut_upstream)
+        with torch.set_grad_enabled(torch.is_grad_enabled() and not local):
+            ascent = self._ascend(state, modality, inputs.own, s.concepts,
+                                  live & ~state.accepted & active[:, None],
+                                  inputs.current.transpose(0, 1).unsqueeze(2),
+                                  None if inputs.observed is None else inputs.observed.transpose(0, 1),
+                                  seats, None, (carry.expected.detach(), modality, *attachment), sent_idx, modality)
         fresh = at_rows(ascent[6], ascent[0], s.owner.nVectors, len(active),
                         detach=s.attention_network.viterbi_credit)
         symbols = torch.where(active[:, None, None], fresh, inputs.current)

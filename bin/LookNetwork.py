@@ -608,6 +608,12 @@ class LookNetwork(_CodebookBank, nn.Module):
         ask_hidden = min(self.width, max(32, min(out_dim, 64)))
         self.ask = sigma_pi_stack(self.width, out_dim, ask_hidden, device=device)
         self.ask_against = sigma_pi_stack(self.width, out_dim, ask_hidden, device=device)
+        # Start both poles with the same weak partial isometry. The initial
+        # request stays balanced, while the uncut inverse has a well-defined
+        # route to the encoder before the first learned Sigma update.
+        with torch.no_grad():
+            for head in (self.ask, self.ask_against):
+                head.stages[-1].sigma.weight.diagonal().fill_(1 / 64)
         bias = 1 if self.concept_dim > 0 else out_dim
         self.ask_bias = nn.Parameter(torch.zeros(bias, device=device))
         self.ask_against_bias = nn.Parameter(torch.zeros(bias, device=device))

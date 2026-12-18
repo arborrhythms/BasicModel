@@ -95,6 +95,12 @@ def simultaneous(values, support):
         return values
     if values.shape[2] == 1:
         return values * support[..., :1]
+    if support.size(-1) == 1:
+        # Every valid reading has the same time. Reduce once, retaining
+        # amax tie gradients, then publish at each valid location.
+        mask = support[None]
+        best = values.masked_fill(~mask, -torch.inf).amax(2, keepdim=True)
+        return torch.where(mask, best, 0.)
     # Bound the temporary for wide inventories.
     tile = max(1, (1 << 20) // max(1, values.numel()))
     pieces = []
