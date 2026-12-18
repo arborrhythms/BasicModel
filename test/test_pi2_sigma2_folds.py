@@ -31,8 +31,8 @@ _BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin')
 if _BIN not in sys.path:
     sys.path.insert(0, _BIN)
 
-from Layers import (PiLayer2, SigmaLayer2, ContractiveInvertibleLinearLayer,
-                    Ops, EPS_LOG)
+from Layers import ContractiveInvertibleLinearLayer, Ops, EPS_LOG
+from Legacy import PiLayer2, SigmaLayer2
 
 SLACK = 1e-6   # fp slack on the exact order theorems
 D = 4

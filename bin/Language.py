@@ -3172,8 +3172,8 @@ def _make_lex_gate(n_in, rank, seed, bias=1.4722):
     untrained edit is ``tanh(0) ~= 0`` -- the residual barely perturbs the
     sigma fold until training shapes it.
     """
-    # skip_init defaults to CPU even when the operator is built on an accelerator.
-    lex = torch.nn.utils.skip_init(nn.Linear, int(n_in), int(rank), device=torch.empty(0).device)
+    from SigmaPiOperator import SignedSigmaMap
+    lex = torch.nn.utils.skip_init(SignedSigmaMap, int(n_in), int(rank), device=torch.empty(0).device)
     # Seeded draw on CPU (device-agnostic bytes); .copy_ moves it to lex.weight's device.
     gen = torch.Generator(device="cpu")
     gen.manual_seed(int(seed))

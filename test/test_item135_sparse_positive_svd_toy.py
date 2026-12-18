@@ -30,7 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "bin") not in sys.path:
     sys.path.insert(0, str(ROOT / "bin"))
 
-from SigmaPi4 import OrthogonalSVDLinear, cgls_solve_free
+from SigmaPi4 import cgls_solve_free
+from Legacy import OrthogonalSVDLinear
 
 
 EPS = 2.0 ** -20

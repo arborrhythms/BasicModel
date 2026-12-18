@@ -90,7 +90,7 @@ def test_15_down_a_word_found_raises_its_absent_object_through_both_columns():
     assert float(value[1, 0, 0]) == pytest.approx(1 - .75 ** 2)
     # The exact way back returns the inputs as they were: the object, absent,
     # receives nothing from it.
-    from Layers import SigmaLayer3
+    from Legacy import SigmaLayer3
     sigma = SigmaLayer3(2, 2, scale=0.)
     with torch.no_grad():
         sigma.weight.copy_(torch.tensor([[.8, .1], [.8, -.3]]))

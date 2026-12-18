@@ -44,7 +44,7 @@ def test_79_stack_learns_the_four_disjoint_word_combinations():
 
 
 def test_79_stages_are_fused_pi_and_sigma_pairs():
-    from Layers import PiLayer3, SigmaLayer3, SigmaPiLayer
+    from Legacy import PiLayer3, SigmaLayer3, SigmaPiLayer
     from SigmaPiStack import SigmaPiStack
     stack = SigmaPiStack(2, 2, hidden=2, pairs=1)
     assert len(stack.stages) == 1 and isinstance(stack.stages[0], SigmaPiLayer)

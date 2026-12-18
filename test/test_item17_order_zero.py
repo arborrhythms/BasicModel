@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from Layers import EPS_LOG, PiLayer3, SelectedSigma
+from Layers import EPS_LOG, SelectedSigma
+from Legacy import PiLayer3
 from symbol_fixtures import write_place
 from OrderZero import SparsePositivePi, read_word
 

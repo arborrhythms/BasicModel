@@ -177,7 +177,7 @@ class MotorNetwork(nn.Module):
                 layer = SigmaPi4Layer(inputs, self.width, outputs, reduce_output=last,
                                       ergodic=ergodic, certainty=certainty)
             else:
-                from Layers import SigmaPiLayer
+                from Legacy import SigmaPiLayer
                 layer = SigmaPiLayer(inputs, self.width, outputs)
             self.stages.append(layer)
             inputs = outputs

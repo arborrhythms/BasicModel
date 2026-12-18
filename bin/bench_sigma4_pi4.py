@@ -117,8 +117,9 @@ def _zero_grads(*params):
 
 
 def bench_dense_sigma(device: torch.device, compile_mode: bool) -> list[dict]:
-    from Layers import SigmaLayer, SigmaLayer3
+    from Layers import SigmaLayer
     from SigmaPi4 import Sigma4
+    from Legacy import SigmaLayer3
 
     rows = []
     configs = [
@@ -208,8 +209,8 @@ def bench_dense_sigma(device: torch.device, compile_mode: bool) -> list[dict]:
 
 
 def bench_dense_pi(device: torch.device, compile_mode: bool) -> list[dict]:
-    from Layers import PiLayer3
     from SigmaPi4 import Pi4
+    from Legacy import PiLayer3
 
     rows = []
     for n, batch, label in ((64, 16, "sq-64"), (256, 16, "sq-256"), (512, 8, "sq-512")):

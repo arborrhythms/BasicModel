@@ -22,6 +22,8 @@ import util
 from util import TheXMLConfig, TheDevice
 
 from Layers import (
+    ContractiveInvertibleLinearLayer,
+    EPS_LOG,
     GrammarLayer,
     Layer,
     LinearLayer,
@@ -29,6 +31,8 @@ from Layers import (
     area_op,
     isa_part_op,
     luminosity_op,
+    membership_log,
+    signed_lanes,
 )
 
 
@@ -589,6 +593,600 @@ class QKVAttentionLayer(Layer):
 from Layers import T5_BINARY_ELISION  # noqa: E402
 CopyLayer.surface_schema = T5_BINARY_ELISION
 SwapLayer.surface_schema = T5_BINARY_ELISION
+
+
+class SequentialHouseholder(nn.Module):
+    """Orthogonal map ``Q = H_0 ... H_{k-1}`` using sequential rank-1 reflectors.
+
+    Best for small/medium subspaces (``dim <= 512``) on CPU and MPS Inductor
+    (avoids the Inductor kernel blowup of blocked WY matrices while staying
+    orthogonal to ~4e-7 in fp32).
+    """
+
+    def __init__(self, dim: int, n_reflections: int = 32):
+        super().__init__()
+        self.dim = int(dim)
+        self.k = min(int(n_reflections), self.dim) if self.dim > 0 else 0
+        if self.k > 0:
+            v = F.normalize(torch.randn(self.k, self.dim), dim=-1)
+        else:
+            v = torch.empty(0, self.dim)
+        self.vs = nn.Parameter(v)
+
+    def _coeffs(self, mask: torch.Tensor | None = None):
+        v = self.vs
+        if mask is not None:
+            v = v * mask.to(dtype=v.dtype, device=v.device)
+        norms2 = (v * v).sum(dim=-1)
+        coeffs = torch.where(norms2 > 1e-12, 2.0 / norms2.clamp_min(1e-12), torch.zeros_like(norms2))
+        return v, coeffs
+
+    def forward(self, x: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
+        """Apply ``x @ Q`` along the last axis."""
+        if self.k == 0:
+            return x
+        v, coeffs = self._coeffs(mask)
+        y = x
+        for i in range(self.k):
+            vi = v[i]
+            proj = (y @ vi).unsqueeze(-1)
+            y = y - (coeffs[i] * proj) * vi
+        return y
+
+    def reverse(self, y: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
+        """Apply ``y @ Q^T`` along the last axis."""
+        if self.k == 0:
+            return y
+        v, coeffs = self._coeffs(mask)
+        x = y
+        for i in range(self.k - 1, -1, -1):
+            vi = v[i]
+            proj = (x @ vi).unsqueeze(-1)
+            x = x - (coeffs[i] * proj) * vi
+        return x
+
+
+class GivensButterflyOrthogonal(nn.Module):
+    """``O(N log N)`` Givens butterfly orthogonal factor with pad-lane identity guard.
+
+    Best for high dimensions (``dim > 512``) and structured wiring: pads
+    non-power-of-two widths to ``M = 2^ceil(log2(dim))`` while holding any pair
+    touching a pad slot at ``theta = 0`` so the real restriction is strictly
+    orthogonal with exact transpose inverse.
+    """
+
+    def __init__(self, dim: int, n_sweeps: int = 1, init_scale: float = 0.25):
+        super().__init__()
+        self.dim = int(dim)
+        M = 1
+        while M < max(1, self.dim):
+            M *= 2
+        self.M = M
+        self.n_levels = max(1, int(math.log2(M))) if M > 1 else 0
+        self.n_sweeps = int(n_sweeps)
+        self.pair_count = M // 2
+        if self.n_levels > 0 and self.pair_count > 0:
+            self.theta = nn.Parameter(
+                torch.randn(self.n_sweeps, self.n_levels, self.pair_count) * float(init_scale))
+            perms = torch.empty((self.n_levels, M), dtype=torch.long)
+            inv_perms = torch.empty((self.n_levels, M), dtype=torch.long)
+            valid_pairs = torch.ones((self.n_levels, self.pair_count), dtype=torch.bool)
+            base = torch.arange(M, dtype=torch.long)
+            for k in range(self.n_levels):
+                stride = 1 << k
+                block = stride << 1
+                p = base.reshape(M // block, 2, stride).transpose(1, 2).reshape(M)
+                inv = torch.empty_like(p)
+                inv[p] = base
+                perms[k] = p
+                inv_perms[k] = inv
+                valid_pairs[k] = (p[0::2] < self.dim) & (p[1::2] < self.dim)
+            self.register_buffer("perms", perms)
+            self.register_buffer("inv_perms", inv_perms)
+            self.register_buffer("valid_pairs", valid_pairs)
+        else:
+            self.theta = nn.Parameter(torch.zeros(0))
+
+    def _run_butterfly(self, x: torch.Tensor, reverse: bool = False,
+                       mask: torch.Tensor | None = None) -> torch.Tensor:
+        if self.n_levels == 0 or self.pair_count == 0:
+            return x
+        orig_shape = x.shape
+        x_flat = x.reshape(-1, self.dim)
+        if self.M > self.dim:
+            x_flat = F.pad(x_flat, (0, self.M - self.dim))
+        if mask is not None:
+            m_full = mask.to(dtype=torch.bool, device=x.device)
+            if self.M > self.dim:
+                m_full = F.pad(m_full, (0, self.M - self.dim), value=False)
+        else:
+            m_full = None
+
+        sweeps = range(self.n_sweeps - 1, -1, -1) if reverse else range(self.n_sweeps)
+        levels = range(self.n_levels - 1, -1, -1) if reverse else range(self.n_levels)
+
+        y = x_flat
+        for sw in sweeps:
+            c_all = torch.cos(self.theta[sw])
+            s_all = torch.sin(self.theta[sw])
+            for k in levels:
+                p = self.perms[k]
+                inv_p = self.inv_perms[k]
+                vp = self.valid_pairs[k]
+                cr = torch.where(vp, c_all[k], torch.ones_like(c_all[k]))
+                sr = torch.where(vp, s_all[k], torch.zeros_like(s_all[k]))
+                if m_full is not None:
+                    mp = m_full.index_select(0, p).reshape(self.pair_count, 2)
+                    both_active = mp[:, 0] & mp[:, 1]
+                    cr = torch.where(both_active, cr, torch.ones_like(cr))
+                    sr = torch.where(both_active, sr, torch.zeros_like(sr))
+                pairs = y.index_select(1, p).reshape(y.shape[0], self.pair_count, 2)
+                x0, x1 = pairs[..., 0], pairs[..., 1]
+                if reverse:
+                    n0 = cr * x0 + sr * x1
+                    n1 = -sr * x0 + cr * x1
+                else:
+                    n0 = cr * x0 - sr * x1
+                    n1 = sr * x0 + cr * x1
+                out_pairs = torch.stack((n0, n1), dim=-1).reshape(y.shape[0], self.M)
+                y = out_pairs.index_select(1, inv_p)
+        if self.M > self.dim:
+            y = y[:, :self.dim]
+        return y.reshape(*orig_shape[:-1], self.dim)
+
+    def forward(self, x: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
+        return self._run_butterfly(x, reverse=False, mask=mask)
+
+    def reverse(self, y: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
+        return self._run_butterfly(y, reverse=True, mask=mask)
+
+
+def _make_orthogonal(dim: int, mode: str, n_reflections: int, n_sweeps: int) -> nn.Module:
+    key = str(mode).strip().lower()
+    if key == "auto":
+        key = "givens" if dim > 512 else "householder"
+    if key == "householder":
+        return SequentialHouseholder(dim, n_reflections=n_reflections)
+    if key in ("givens", "butterfly"):
+        return GivensButterflyOrthogonal(dim, n_sweeps=n_sweeps)
+    raise ValueError(f"Unknown orthogonal mode {mode!r}; expected auto|householder|givens|butterfly")
+
+
+class OrthogonalSVDLinear(nn.Module):
+    """Rectangular SVD linear operator ``W = Q_in @ Sigma @ Q_out^T``.
+
+    Forward computes ``x @ Q_in @ Sigma_embed @ Q_out^T`` with zero dense matrix
+    materialization; non-naive reverse computes the exact Moore-Penrose
+    pseudoinverse ``y @ Q_out @ Sigma^+ @ Q_in^T`` in one solve-free pass.
+    Setting ``zero=True`` starts singular values at zero (for untaught residual
+    stacks) while leaving orthogonal factors active so gradients flow immediately.
+    """
+
+    def __init__(self, n_in: int, n_out: int, *, mode: str = "auto",
+                 n_reflections: int = 16, n_sweeps: int = 1,
+                 s_min: float = 1e-2, s_max: float | None = None,
+                 zero: bool = False, damp: float = 1e-6, naive: bool = False):
+        super().__init__()
+        self.n_in = int(n_in)
+        self.n_out = int(n_out)
+        self.rank = min(self.n_in, self.n_out)
+        self.mode = str(mode)
+        self.s_min = float(s_min)
+        self.s_max = None if s_max is None else float(s_max)
+        self.zero = bool(zero)
+        self.damp = float(damp)
+        self.naive = bool(naive)
+
+        resolved_mode = self.mode
+        if resolved_mode.strip().lower() == "auto":
+            resolved_mode = (
+                "givens"
+                if (min(self.n_in, self.n_out) > 256 and max(self.n_in, self.n_out) > 512)
+                else "householder"
+            )
+        self.q_in = _make_orthogonal(self.n_in, resolved_mode, n_reflections, n_sweeps)
+        self.q_out = _make_orthogonal(self.n_out, resolved_mode, n_reflections, n_sweeps)
+        if self.zero:
+            self.raw_sigma = nn.Parameter(torch.zeros(self.rank))
+        else:
+            # Initialize softplus(raw) + s_min near 1.0.
+            target = max(1e-3, 1.0 - self.s_min)
+            init_val = math.log(math.expm1(target)) if target < 20.0 else target
+            self.raw_sigma = nn.Parameter(torch.full((self.rank,), init_val))
+
+    def singular_values(self) -> torch.Tensor:
+        raw = self.noise(self.raw_sigma) if hasattr(self, 'noise') else self.raw_sigma
+        if self.zero:
+            s = raw.clamp(-self.s_max, self.s_max) if self.s_max is not None else raw
+        else:
+            s = self.s_min + F.softplus(raw)
+            if self.s_max is not None:
+                s = s.clamp_max(self.s_max)
+        return s
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.q_in.forward(x)
+        sigma = self.singular_values()
+        if self.n_in <= self.n_out:
+            s = h * sigma
+            if self.n_out > self.n_in:
+                s = F.pad(s, (0, self.n_out - self.n_in))
+        else:
+            s = h[..., :self.rank] * sigma
+        return self.q_out.reverse(s)
+
+    def dense_weight(self) -> torch.Tensor:
+        eye = torch.eye(self.n_in, dtype=self.raw_sigma.dtype, device=self.raw_sigma.device)
+        return self.forward(eye)
+
+    def reverse(self, y: torch.Tensor) -> torch.Tensor:
+        if self.naive:
+            return y @ torch.linalg.pinv(self.dense_weight())
+        h = self.q_out.forward(y)
+        sigma = self.singular_values()
+        nonzero = sigma.abs() > 1e-6
+        sigma_inv = torch.where(nonzero, sigma / (sigma * sigma + self.damp * self.damp), torch.zeros_like(sigma))
+        if self.n_in <= self.n_out:
+            s = h[..., :self.rank] * sigma_inv
+        else:
+            s = F.pad(h * sigma_inv, (0, self.n_in - self.rank))
+        return self.q_in.reverse(s)
+
+
+class PiLayer2(Layer):
+    r"""Membership-domain analysis fold (MeronomySpec §4; MeronomyPlan
+    Stage 2): the part-maker / intersection.
+
+    A NEW class beside the legacy :class:`PiLayer`, which stays untouched
+    for non-meronymic consumers. Runs on MEMBERSHIPS ``m in [0, 1]^D``
+    (the meronomy chart) -- ground content natively; epistemic scalars
+    enter only through the evaluation chart ``Ops.eval_chart`` (§3).
+    NO odds transforms anywhere in this class: the legacy odds embedding
+    ``(1+x)/(1-x)`` -- the ``p+n=1`` zero-ignorance slice, Bayesian
+    sharpening rather than contraction -- is retired from the meronymic
+    path.
+
+        forward:  z = exp(W · log(clamp(m, EPS_LOG, 1)) + b)
+        reverse:  m = exp(W^-1 · (log z − b))           (exact LDU solve)
+
+    The inner :class:`ContractiveInvertibleLinearLayer` enforces
+    ``diag(W) >= 1`` (per operand block for binary folds),
+    ``offdiag(W) >= 0``, ``b <= 0`` by construction, so CONTRACTION IS A
+    THEOREM: ``pi(m) <= m`` for all m, and for the binary ``2D -> D``
+    form (``blocks=2``) the acceptance bound ``pi <= min(operands)``
+    holds elementwise -- operand mixing is safe because off-diagonal
+    terms add negative log-mass (they can only deepen the part).
+
+    Identities / absorbers (§4): ``1`` is the pi-identity (intersecting
+    with everything is a no-op -- exact at near-identity init, to eps in
+    general) and ``0`` is the pi-absorber (a single zero witness
+    annihilates; exclusion propagates -- a THEOREM for all admissible
+    weights, since ``diag >= 1`` forces ``z <= EPS_LOG`` there).
+
+    The forward floors m at ``EPS_LOG`` (the §4 eps-floor near m = 0)
+    and ceils at 1 (log m <= 0 is what makes the contraction theorem
+    bite); NaN/Inf inputs propagate through the clamp and fail loud.
+    The binary reverse stays recommender-shaped as today
+    (``Ops.intersectionReverse`` -- codebook search; the layer's own
+    ``reverse`` is the exact unary inverse / canonical binary preimage).
+    """
+
+    def __init__(self, nInput, nOutput, naive=False, ergodic=False,
+                 hasBias=True, stable=True, blocks=1, d_max=None):
+        """Initialize PiLayer2; see class docstring for the kernel law.
+
+        ``stable=True`` (default) bounds the diagonal in
+        ``[1, d_max]`` -- bounded amplification of negative log-mass.
+        ``blocks=2`` declares the binary ``2D -> D`` fold form.
+        """
+        super().__init__(nInput, nOutput)
+        self.blocks = int(blocks)
+        self.layer = ContractiveInvertibleLinearLayer(
+            nInput, nOutput, naive=naive, ergodic=ergodic,
+            hasBias=hasBias, stable=stable, blocks=blocks, d_max=d_max)
+        self.layers.append(self.layer)
+
+    @staticmethod
+    def _clamp_membership(m):
+        """Membership-chart domain guard: floor EPS_LOG, ceil 1.
+
+        The floor keeps ``log`` finite at the ``m -> 0`` corner (and is
+        what the corner round-trips recover); the ceil keeps
+        ``log m <= 0`` so the §4 contraction theorem holds. NaN/Inf
+        propagate (the clamp rescues finite out-of-domain values only).
+        """
+        return m.clamp(EPS_LOG, 1.0)
+
+    def forward(self, m, gate=None):
+        """pi(m) = exp(W · log(clamp(m, EPS_LOG, 1)) + b).
+
+        Memberships in, memberships out (``z in (0, 1]`` is automatic:
+        every log-domain term is <= 0 under the weight law).
+        ``gate`` flows to the inner LDU diagonal as in the legacy folds.
+        """
+        m = m.to(self.layer.d.device)
+        l = torch.log(self._clamp_membership(m))
+        wl = (self.layer.forward(l, gate=gate) if gate is not None
+              else self.layer.forward(l))
+        return torch.exp(wl)
+
+    def reverse(self, z, gate=None):
+        """m = exp(W^-1 · (log z − b)) -- the exact §4 inverse.
+
+        ``z`` is floored at the dtype's tiny (NOT at EPS_LOG: a fold of
+        EPS_LOG-floored operands lands far below EPS_LOG, and the corner
+        round-trip must recover the floor exactly) and ceiled at 1.
+        Output is clamped back to the membership chart ``[0, 1]``.
+        """
+        z = z.to(self.layer.d.device)
+        z = z.clamp(torch.finfo(z.dtype).tiny, 1.0)
+        lz = torch.log(z)
+        lx = (self.layer.reverse(lz, gate=gate) if gate is not None
+              else self.layer.reverse(lz))
+        return torch.exp(lx).clamp(0.0, 1.0)
+
+    def compose(self, left, right, gate=None):
+        """Binary AND fold on memberships: requires ``blocks == 2``.
+
+        Concatenates the operands along the feature axis and runs the
+        2D -> D forward; ``pi(left, right) <= min(left, right)``
+        elementwise is the §10.1 acceptance bound.
+        """
+        if self.blocks != 2:
+            raise RuntimeError(
+                "PiLayer2.compose requires the binary form "
+                f"(blocks=2); this layer has blocks={self.blocks}")
+        return self.forward(torch.cat([left, right], dim=-1), gate=gate)
+
+
+class SigmaLayer2(Layer):
+    r"""Membership-domain synthesis fold (MeronomySpec §4; MeronomyPlan
+    Stage 2): the whole-maker / union, as the De Morgan wrap of a pi
+    kernel:
+
+        sigma(m) = 1 − pi_kernel(1 − m)        (probabilistic-sum family)
+
+    ONE FOLD KERNEL PLUS ONE INVOLUTION implements both operators: this
+    class owns no weights of its own -- ``self.kernel`` is a
+    :class:`PiLayer2` (constructed here, or passed in to share an
+    existing kernel object), and extension ``sigma(m) >= m`` (binary:
+    ``sigma >= max(operands)``, §10.1) is the mirrored theorem under the
+    same weight law. No separate sigma constraint surface exists.
+
+    Identities / absorbers mirror pi's: ``0`` is the sigma-identity and
+    ``1`` the sigma-absorber (everything absorbs -- a theorem for all
+    admissible weights). Single-lump doctrine (§4): no adjacency exists
+    over witness dims, so every sigma extent is a single lump; no
+    abstraction classifier is implemented here or anywhere.
+
+    Legacy :class:`SigmaLayer` (tanh/atanh additive fold) stays untouched
+    for non-meronymic consumers.
+    """
+
+    def __init__(self, nInput=None, nOutput=None, kernel=None, **kw):
+        """Initialize SigmaLayer2 around a pi kernel.
+
+        Either pass ``nInput`` / ``nOutput`` (+ PiLayer2 kwargs) to
+        construct a fresh kernel, or pass ``kernel=`` an existing
+        :class:`PiLayer2` to share its object (the §10.4 De Morgan
+        exactness setup: one shared kernel, two operators).
+        """
+        if kernel is None:
+            if nInput is None or nOutput is None:
+                raise ValueError(
+                    "SigmaLayer2: pass nInput/nOutput or kernel=")
+            kernel = PiLayer2(nInput, nOutput, **kw)
+        elif kw:
+            raise ValueError(
+                "SigmaLayer2: kernel= and PiLayer2 kwargs are exclusive")
+        super().__init__(kernel.nInput, kernel.nOutput)
+        self.kernel = kernel
+        self.layers.append(kernel)
+        self.blocks = kernel.blocks
+
+    def forward(self, m, gate=None):
+        """sigma(m) = 1 − pi(1 − m); memberships in, memberships out."""
+        return 1.0 - self.kernel.forward(1.0 - m, gate=gate)
+
+    def reverse(self, z, gate=None):
+        """Exact inverse through the involution: 1 − pi.reverse(1 − z)."""
+        return 1.0 - self.kernel.reverse(1.0 - z, gate=gate)
+
+    def compose(self, left, right, gate=None):
+        """Binary OR fold on memberships: requires ``blocks == 2``.
+
+        ``sigma(left, right) >= max(left, right)`` elementwise is the
+        mirrored §10.1 bound. The binary reverse stays recommender-shaped
+        (``Ops.unionReverse``) as today.
+        """
+        return 1.0 - self.kernel.compose(1.0 - left, 1.0 - right, gate=gate)
+
+
+class PiLayer3(Layer):
+    r"""A Pi of unsigned rows on two lanes.
+
+    The input and the output hold the lanes on the second last axis,
+    ``[..., lane, i]``: lane 0 is for, lane 1 against. A row of a lane has
+    weight only on the rows of its own lane:
+
+        z_k = exp(W_k · log(clamp(m_k, EPS_LOG, 1)) + b_k)
+
+    Square (the default): each ``W_k`` is :class:`PiLayer2`'s contractive
+    LDU (diagonal at one or more, the rest at zero or more, bias at zero or
+    less), so a row requires the members it has weight on, never exceeds
+    its own reading, and ``reverse`` is the exact LDU solve. On
+    :class:`PiLayer2`'s domain each lane gives :class:`PiLayer2`'s values
+    for the same weights; the derivative passes wherever the membership
+    lies above the floor and at most one, one included.
+
+    ``free=True``: each ``W_k`` is any non-negative ``nInput x nOutput``
+    matrix, the magnitude of its raw parameter, with no diagonal law and no
+    bias; ``reverse`` solves the log-domain least-squares preimage via
+    solve-free :func:`SigmaPi4.cgls_solve_free` (retaining ``pinv`` strictly
+    under ``naive=True``). Square mode uses :class:`ContractiveInvertibleLinearLayer`
+    with solve-free :func:`unit_triangular_inverse`. A row with no weight reads
+    one, the empty product.
+    """
+
+    def __init__(self, nInput, nOutput, *, lanes=2, free=False, scale=None,
+                 naive=False, stable=True, d_max=None):
+        super().__init__(nInput, nOutput)
+        self.lanes, self.free, self.naive = int(lanes), bool(free), bool(naive)
+        if self.free:
+            scale = 1.0 / nInput if scale is None else float(scale)
+            self.raw = nn.Parameter(
+                torch.rand(self.lanes, nInput, nOutput) * scale)
+            self.lane_layers = nn.ModuleList()
+        else:
+            if nInput != nOutput:
+                raise ValueError('PiLayer3 is square unless it is free')
+            self.lane_layers = nn.ModuleList(
+                ContractiveInvertibleLinearLayer(
+                    nInput, nOutput, naive=naive, hasBias=True,
+                    stable=stable, d_max=d_max)
+                for _ in range(self.lanes))
+            self.layers.extend(self.lane_layers)
+
+    def weights(self):
+        """The effective weights, ``[lane, nInput, nOutput]``."""
+        if self.free:
+            return self.raw.abs()
+        return torch.stack([layer.compute_W() for layer in self.lane_layers])
+
+    def forward(self, m):
+        """Each lane's rows over that lane's memberships."""
+        logs = membership_log(m)
+        if self.free:
+            return torch.exp(torch.einsum('...ki,kio->...ko', logs,
+                                          self.weights()))
+        return torch.exp(torch.stack(
+            [layer.forward(logs[..., k, :])
+             for k, layer in enumerate(self.lane_layers)], -2))
+
+    @staticmethod
+    def symbols(rows):
+        """Each row pair as one signed input, for less against."""
+        return rows[..., 0, :] - rows[..., 1, :]
+
+    def reverse(self, z):
+        """Log-domain inverse / pseudoinverse of each lane without ``torch.linalg`` solves."""
+        z = z.clamp(torch.finfo(z.dtype).tiny, 1.0)
+        logs = torch.log(z)
+        if self.free:
+            W = self.raw.abs()
+            if getattr(self, 'naive', False):
+                x_lanes = torch.stack(
+                    [logs[..., k, :] @ torch.linalg.pinv(W[k]) for k in range(self.lanes)],
+                    dim=-2,
+                )
+            else:
+                from SigmaPi4 import cgls_solve_free
+                x_lanes = cgls_solve_free(
+                    lambda v: torch.einsum('...ki,kio->...ko', v, W),
+                    lambda u: torch.einsum('...ko,kio->...ki', u, W),
+                    logs,
+                    steps=min(128, max(32, 2 * min(self.nInput, self.nOutput))),
+                )
+            return torch.exp(x_lanes).clamp(0.0, 1.0)
+        return torch.stack(
+            [torch.exp(layer.reverse(logs[..., k, :])).clamp(0.0, 1.0)
+             for k, layer in enumerate(self.lane_layers)], -2)
+
+
+class SigmaLayer3(Layer):
+    r"""A Sigma of signed concepts: ``y = tanh(x U)``, one number in
+    ``[-1, 1]`` for each concept.
+
+    Each input has one signed weight. Its positive part is the input's for
+    entry and its negative part its Not entry, so an entry is never both.
+    The weights start at zero or above (``scale`` 0 starts them at zero),
+    so there is no Not entry until teaching makes one. There is no bias.
+    A concept's value is held as two unsigned lanes (:func:`signed_lanes`).
+    """
+
+    def __init__(self, nInput, nOutput, *, scale=None):
+        super().__init__(nInput, nOutput)
+        scale = 2.0 / nInput if scale is None else float(scale)
+        self.weight = nn.Parameter(torch.rand(nInput, nOutput) * scale)
+
+    def for_entries(self):
+        return self.weight.clamp(min=0)
+
+    def not_entries(self):
+        return (-self.weight).clamp(min=0)
+
+    def forward(self, x):
+        """The concepts of a signed input."""
+        return torch.tanh(x @ self.weight)
+
+    @staticmethod
+    def lanes(y):
+        """A reading's two lanes, ``[..., lane, concept]``."""
+        return signed_lanes(y, dim=-2)
+
+    def reverse(self, y):
+        """The input by least squares, as its two lanes ``[..., lane, i]``.
+
+        Only where there are enough concepts (``nOutput >= nInput``); the
+        signed input is split into its unsigned parts before it is returned.
+        """
+        if self.nOutput < self.nInput:
+            raise ValueError('too few concepts to return the input')
+        bound = 1.0 - EPS_LOG
+        a = torch.atanh(y.clamp(-bound, bound))
+        if getattr(self, 'naive', False):
+            return signed_lanes(a @ torch.linalg.pinv(self.weight), dim=-2)
+        from SigmaPi4 import cgls_solve_free
+        W = self.weight
+        WT = W.T
+        x = cgls_solve_free(
+            lambda v: v @ W,
+            lambda r: r @ WT,
+            a,
+            steps=min(128, max(32, 2 * self.nInput)),
+        )
+        return signed_lanes(x, dim=-2)
+
+
+class SigmaPiLayer(Layer):
+    r"""A Pi and then a Sigma, fused, with no way back.
+
+    The input is lanes, ``[..., lane, i]``; a signed input ``x`` is read as
+    ``torch.stack((x, -x), -2)``, whose floor at zero gives its two unsigned
+    parts. The Pi is a free :class:`PiLayer3`: for each symbol a for row
+    over the input's for lanes and an against row over its against lanes,
+    weights at zero or more, no diagonal law and no bias.
+    Each symbol's pair, for less against, is read by a
+    :class:`SigmaLayer3`, whose entries are for or Not:
+
+        y = tanh((exp(log f · P_for) − exp(log g · P_against)) · U)
+
+    One expression, with no copy of the activation and no choice on a
+    tensor, so a row of these is captured as one graph. ``zero=True``
+    starts the Sigma at zero.
+
+    To be removed (Alec, 2026-12-07): members are to be admitted by a
+    trust-weighted consolidation pass over LTM after the sentence, with no
+    wiring space (``doc/Architecture.md``, "Decided in direction: members
+    are admitted by consolidation").
+    """
+
+    def __init__(self, nInput, nHidden, nOutput, *, zero=False):
+        super().__init__(nInput, nOutput)
+        self.nHidden = nHidden
+        self.pi = PiLayer3(nInput, nHidden, free=True)
+        self.sigma = SigmaLayer3(nHidden, nOutput,
+                                 scale=0.0 if zero else None)
+        self.layers.extend((self.pi, self.sigma))
+
+    def forward(self, lanes):
+        """One signed number for each concept, from the input's lanes."""
+        rows = torch.exp(torch.einsum('...ki,kio->...ko', membership_log(lanes),
+                                      self.pi.raw.abs()))
+        return torch.tanh((rows[..., 0, :] - rows[..., 1, :]) @ self.sigma.weight)
+
+    def reverse(self, y):
+        raise RuntimeError('a SigmaPiLayer has no way back')
 
 
 if __name__ == "__main__":

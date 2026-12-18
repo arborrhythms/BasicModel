@@ -23,7 +23,8 @@ if _BIN not in sys.path:
     sys.path.insert(0, _BIN)
 
 from References import symbol_code
-from Layers import PiLayer2, SigmaLayer2, Ops
+from Layers import Ops
+from Legacy import PiLayer2, SigmaLayer2
 
 D = 4
 

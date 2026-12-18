@@ -21,7 +21,8 @@ _BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin')
 if _BIN not in sys.path:
     sys.path.insert(0, _BIN)
 
-from Layers import PiLayer2, SigmaLayer2, Ops
+from Layers import Ops
+from Legacy import PiLayer2, SigmaLayer2
 from Spaces import registration_loss, asserted_dominance_loss
 
 D = 4

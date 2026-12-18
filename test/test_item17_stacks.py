@@ -19,7 +19,7 @@ def _signed(*shape):
 # Certificate 7: the stacks.
 
 def test_a_fused_pair_equals_its_two_layers():
-    from Layers import PiLayer3, SigmaPiLayer
+    from Legacy import PiLayer3, SigmaPiLayer
     torch.manual_seed(0)
     layer = SigmaPiLayer(6, 9, 4)
     with torch.no_grad():

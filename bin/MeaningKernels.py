@@ -434,7 +434,8 @@ class HouseholderTemporalVerb(nn.Module):
         self.v_out = nn.Parameter(v_out)
         self.gains = nn.Parameter(torch.full((self.dim,), float(init_gain)))
         if verb_dim is not None:
-            self.verb_readout = nn.Linear(int(verb_dim), self.dim)
+            from SigmaPiOperator import SignedSigmaMap
+            self.verb_readout = SignedSigmaMap(int(verb_dim), self.dim)
             with torch.no_grad():
                 self.verb_readout.weight.zero_()
                 self.verb_readout.bias.zero_()

@@ -54,6 +54,7 @@ def test_the_old_classes_have_the_same_source(before):
     text, _ = before
     old = _class_sources(text)
     new = _class_sources((ROOT/'bin/Layers.py').read_text())
+    new.update(_class_sources((ROOT/'bin/Legacy.py').read_text()))
     assert set(old) == set(OLD_CLASSES)
     # One line differs by design: no rate is written in the source since
     # `cf27ac04e3`, so the self-test of an old class reads its rate from
@@ -73,6 +74,7 @@ def test_the_old_classes_have_the_same_source(before):
 @pytest.mark.parametrize("backend", ["solve", "inverse"])
 def test_the_old_classes_give_the_same_values(before, name, build, domain, backend, monkeypatch):
     import Layers
+    import Legacy
     _, old_module = before
     # Hold the numerical backend constant when comparing the layer
     # definitions. The historical inverse used triangular solves, now
@@ -82,7 +84,7 @@ def test_the_old_classes_give_the_same_values(before, name, build, domain, backe
                             Layers.ContractiveInvertibleLinearLayer)
     with torch.random.fork_rng():
         old = build(old_module)
-    new = build(Layers)
+    new = build(Legacy if hasattr(Legacy, name) else Layers)
     if backend == "solve":
         # Use the original triangular solver without also switching the
         # public forward path to a materialized dense product.
@@ -112,7 +114,7 @@ def test_the_old_classes_give_the_same_values(before, name, build, domain, backe
 # Certificate 2: the Pi.
 
 def _pi(n=5, scale=None):
-    from Layers import PiLayer3
+    from Legacy import PiLayer3
     pi = PiLayer3(n, n)
     if scale is not None:
         with torch.no_grad():
@@ -123,7 +125,7 @@ def _pi(n=5, scale=None):
 
 
 def test_pi_gives_pi2_values_on_its_domain():
-    from Layers import PiLayer2
+    from Legacy import PiLayer2
     torch.manual_seed(1)
     pi = _pi(6, scale=2.)
     m = _unit_range(40, 2, 6)
@@ -160,7 +162,8 @@ def test_a_row_requires_its_members():
 
 @pytest.mark.parametrize('scale', [0., 3., 30.])
 def test_the_pi_is_bounded_over_the_whole_range(scale):
-    from Layers import PiLayer3, EPS_LOG
+    from Layers import EPS_LOG
+    from Legacy import PiLayer3
     torch.manual_seed(2)
     pi = _pi(8, scale=scale)
     m = _unit_range(64, 2, 8)
@@ -191,7 +194,7 @@ def test_the_pi_has_an_exact_way_back():
 
 
 def test_a_row_has_no_weight_outside_its_own_lane():
-    from Layers import PiLayer3
+    from Legacy import PiLayer3
     torch.manual_seed(4)
     for pi in (_pi(5, scale=2.), PiLayer3(5, 4, free=True)):
         m = torch.rand(3, 2, 5, requires_grad=True)
@@ -207,7 +210,7 @@ def test_a_row_has_no_weight_outside_its_own_lane():
 
 
 def test_a_membership_of_one_passes_its_derivative_and_one_below_the_floor_none():
-    from Layers import PiLayer2, PiLayer3
+    from Legacy import PiLayer2, PiLayer3
     for pi in (_pi(4), PiLayer3(4, 4, free=True)):
         m = torch.tensor([[[1., 1e-8, .5, 1.], [.3, 1., 1e-9, .7]]], requires_grad=True)
         grad, = torch.autograd.grad(pi(m).sum(), m)
@@ -222,7 +225,7 @@ def test_a_membership_of_one_passes_its_derivative_and_one_below_the_floor_none(
 # Certificate 3: the Sigma.
 
 def test_a_concept_is_one_signed_number_and_its_lanes_are_its_parts():
-    from Layers import SigmaLayer3
+    from Legacy import SigmaLayer3
     lanes = SigmaLayer3.lanes(torch.tensor([.5, -.5, 0.]))
     torch.testing.assert_close(lanes, torch.tensor([[.5, 0., 0.], [0., .5, 0.]]))
     torch.manual_seed(5)
@@ -238,7 +241,7 @@ def test_a_concept_is_one_signed_number_and_its_lanes_are_its_parts():
 
 
 def test_on_the_way_back_minus_half_reaches_the_against_lane():
-    from Layers import SigmaLayer3
+    from Legacy import SigmaLayer3
     torch.manual_seed(6)
     sigma = SigmaLayer3(4, 6)
     x = torch.tensor([[-.5, .3, 0., .8], [.5, -.2, -.9, 0.]])
@@ -255,7 +258,7 @@ def test_on_the_way_back_minus_half_reaches_the_against_lane():
 
 @pytest.mark.parametrize('scale', [1., 100., 1e4])
 def test_the_sigma_is_bounded_over_the_whole_range(scale):
-    from Layers import SigmaLayer3
+    from Legacy import SigmaLayer3
     torch.manual_seed(7)
     sigma = SigmaLayer3(8, 5)
     with torch.no_grad():
@@ -265,7 +268,7 @@ def test_the_sigma_is_bounded_over_the_whole_range(scale):
 
 
 def test_the_sigma_has_no_bias_and_an_entry_is_for_or_not():
-    from Layers import SigmaLayer3
+    from Legacy import SigmaLayer3
     torch.manual_seed(8)
     sigma = SigmaLayer3(6, 4)
     assert [name for name, _ in sigma.named_parameters()] == ['weight']

@@ -29,7 +29,8 @@ from torch.nn import functional as F
 
 from ConceptSpread import Structure, spread, union as spread_union
 from FieldLogic import reduce as field_reduce
-from Layers import NotLayer, PiLayer3, SigmaLayer3, cube_chart, cube_unchart
+from Layers import NotLayer, cube_chart, cube_unchart
+from Legacy import PiLayer3, SigmaLayer3
 from MeaningKernels import householder_action
 
 

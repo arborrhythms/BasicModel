@@ -135,7 +135,8 @@ def test_weight_law_holds_under_arbitrary_gates():
     huge), the contractive clamp bounds the gated diagonal to
     [1, d_max], pi keeps memberships in (0, 1], and the gated
     forward/reverse round-trip is exact."""
-    from Layers import PiLayer2, meronomy_d_max_stable
+    from Layers import meronomy_d_max_stable
+    from Legacy import PiLayer2
     torch.manual_seed(23)
     pi = PiLayer2(_D, _D)
     d_max = float(meronomy_d_max_stable())

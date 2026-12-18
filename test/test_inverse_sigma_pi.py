@@ -20,11 +20,11 @@ from InverseLearning import (
 )
 from Layers import OrderFieldPi
 from OrderZero import SparsePositivePi
-from SigmaPi4 import (
+from SigmaPi4 import SigmaPi4Stack
+from Legacy import (
     GivensButterflyOrthogonal,
     OrthogonalSVDLinear,
     SequentialHouseholder,
-    SigmaPi4Stack,
 )
 
 

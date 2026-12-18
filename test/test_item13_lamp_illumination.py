@@ -3,7 +3,7 @@ import itertools
 import pytest
 import torch
 from torch import nn
-from Layers import PiLayer3, SigmaLayer3
+from Legacy import PiLayer3, SigmaLayer3
 from test_cs_sparse_weights import _cs
 
 

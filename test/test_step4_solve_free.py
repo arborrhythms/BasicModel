@@ -276,7 +276,7 @@ def test_layers_language_ic_pe_spaces_extend_solve_free(monkeypatch):
     from ExtendPrototype import RoleSubspaces
     from IndependentComponents import SparseDictionary
     from Language import SurfaceLayer, SynthesizeLayer
-    from Layers import SigmaLayer3
+    from Legacy import SigmaLayer3
     import PositiveEvidence
     from Spaces import Codebook
 
@@ -435,7 +435,7 @@ def test_pi4_and_sigma4_exact_triangular_ldu_inverse(monkeypatch):
 
 
 def test_pi_layer_family_and_projection_basis_solve_free(monkeypatch):
-    from Layers import PiLayer2, PiLayer3, SigmaLayer2
+    from Legacy import PiLayer2, PiLayer3, SigmaLayer2
     from Spaces import ProjectionBasis
 
     torch.manual_seed(47)

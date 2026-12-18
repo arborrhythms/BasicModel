@@ -11,10 +11,8 @@ if _BIN not in sys.path:
 
 import Layers
 from Layers import (
-    GivensButterflyOrthogonal,
     Pi4,
     SelectedSigma,
-    SequentialHouseholder,
     Sigma4,
     SigmaPi4Layer,
     SigmaPi4Stack,
@@ -22,6 +20,7 @@ from Layers import (
     SparsePiLDU,
     SparseSigma4,
 )
+from Legacy import GivensButterflyOrthogonal, SequentialHouseholder
 from MeaningKernels import MeaningAction
 
 

@@ -1,7 +1,9 @@
 """Shared signed Sigma/Pi maps. Axes are [destination, source] and [source, ..., pole]."""
+import math
 from typing import NamedTuple
 
 import torch
+from torch import nn
 from torch.nn import functional as F
 
 K = 16
@@ -110,11 +112,13 @@ def paired(w, x):
     if not w.size(1):
         return x.new_zeros(len(w), *x.shape[1:])
     flat = x.flatten(1, -2) if x.ndim > 2 else x[:, None]
+    work_dtype = torch.float64 if (w.dtype == torch.float64 or x.dtype == torch.float64) else torch.float32
     with torch.autocast(x.device.type, enabled=False):
-        flat = flat.float()
+        w_work = w.to(work_dtype)
+        flat = flat.to(work_dtype)
         # Select a right derivative at zero so a silent head can learn.
-        pos = torch.where(w >= 0, w, 0.)
-        y = pos @ flat.flatten(1) + (-w).relu() @ flat.flip(-1).flatten(1)
+        pos = torch.where(w_work >= 0, w_work, 0.)
+        y = pos @ flat.flatten(1) + (-w_work).relu() @ flat.flip(-1).flatten(1)
     return y.reshape(len(w), *x.shape[1:]).to(x)
 
 
@@ -345,3 +349,35 @@ class Operator:
                 free = w.clone()
                 free[:, self.held] = 0
                 self.free_inverse = inverse_matrix(factors(free))
+
+
+class SignedSigmaMap(nn.Module):
+    """Single-``W`` signed Sigma map over paired positive/negative input poles."""
+
+    def __init__(self, in_features: int, out_features: int, *, bias: bool = True,
+                 device=None, dtype=None):
+        super().__init__()
+        self.in_features = int(in_features)
+        self.out_features = int(out_features)
+        factory = {'device': device, 'dtype': dtype}
+        self.weight = nn.Parameter(torch.empty((self.out_features, self.in_features), **factory))
+        if bias:
+            self.bias = nn.Parameter(torch.empty(self.out_features, **factory))
+        else:
+            self.register_parameter('bias', None)
+        self.reset_parameters()
+
+    def reset_parameters(self) -> None:
+        nn.init.kaiming_uniform_(self.weight, a=math.sqrt(5))
+        if self.bias is not None:
+            bound = 1.0 / math.sqrt(self.in_features) if self.in_features > 0 else 0.0
+            nn.init.uniform_(self.bias, -bound, bound)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x_in = x.to(self.weight)
+        lanes = torch.stack((x_in.relu(), (-x_in).relu()), -1)
+        out = paired(self.weight, lanes.movedim(-2, 0)).movedim(0, -2)
+        y = out[..., 0] - out[..., 1]
+        if self.bias is not None:
+            y = y + self.bias
+        return y.to(x.dtype)

@@ -20,7 +20,7 @@ if _BIN not in sys.path:
 if _TEST not in sys.path:
     sys.path.insert(0, _TEST)
 
-from Layers import SigmaLayer2
+from Legacy import SigmaLayer2
 
 D = 4
 CAP = 8

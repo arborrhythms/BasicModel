@@ -145,7 +145,8 @@ def test_retired_names_remain_absent():
         for name in names:
             assert not hasattr(owner, name), (type(owner).__name__, name)
     assert hasattr(instances[-1][0], 'merges')
-    for cls in (Layers.PiLayer2, Layers.SigmaLayer2):
+    import Legacy
+    for cls in (Legacy.PiLayer2, Legacy.SigmaLayer2):
         instance = cls(4, 4)
         for name in ('_to_mult', '_from_mult'):
             assert name not in cls.__dict__

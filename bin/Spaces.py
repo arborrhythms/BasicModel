@@ -13292,10 +13292,6 @@ class ConceptualSpace(Space):
         self.layers = nn.ModuleList([])
         from IntuitionLayer import IntuitionLayer
         self.intuition = IntuitionLayer(int(TheXMLConfig.get('architecture.intuitionCapacity', default=4096)))
-        from SigmaPiStack import SigmaPiStack
-        # intuit's own map, outside the architecture: a free Pi, the Not and
-        # a Sigma from the observed concepts of order zero to the same
-        # concepts. Each of its rows starts on a few concepts.
         intuit_hidden = int(TheXMLConfig.space(section, 'intuitHidden'))
         intuit_pairs = int(TheXMLConfig.space(section, 'intuitLayers'))
         _sp_ver = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4))
@@ -13304,6 +13300,7 @@ class ConceptualSpace(Space):
             from SigmaPi4 import SigmaPi4Stack
             _stack_cls = lambda inp, out, **kw: SigmaPi4Stack(inp, out, reduce_output=True, naive=_naive, **kw)
         else:
+            from SigmaPiStack import SigmaPiStack
             _stack_cls = SigmaPiStack
         self.intuit_map = (_stack_cls(self._order_caps()[0], self._order_caps()[0],
             hidden=intuit_hidden, pairs=intuit_pairs, few=self.INTUIT_ROW_START)
@@ -22508,16 +22505,39 @@ class WholeSpace(Space):
         return result
 
 
-class FieldReadout(nn.Linear):
-    """One linear readout with a separately checkpointed anonymous tail."""
+class FieldReadout(nn.Module):
+    """Paired-pole Sigma readout with a separately checkpointed anonymous tail."""
     def __init__(self, capacity, width, candidates):
-        super().__init__(2 * capacity, width)
-        self.anonymous = nn.Parameter(self.weight.new_zeros(width, 2 * candidates))
+        super().__init__()
+        self.capacity = int(capacity)
+        self.candidates = int(candidates)
+        self.in_features = 2 * self.capacity
+        self.out_features = int(width)
+        self.weight = nn.Parameter(torch.zeros(self.out_features, self.in_features))
+        self.bias = nn.Parameter(torch.zeros(self.out_features))
+        self.anonymous = nn.Parameter(torch.zeros(self.out_features, 2 * self.candidates))
 
     def forward(self, x):
-        if x.shape[-1] == self.in_features:
-            return super().forward(x)
-        return F.linear(x, torch.cat((self.weight, self.anonymous), 1), self.bias)
+        from SigmaPiOperator import paired
+        if x.ndim >= 2 and x.shape[-1] == 2 and x.shape[-2] in (self.capacity, self.capacity + self.candidates):
+            x_flat = x.flatten(-2)
+        else:
+            x_flat = x
+        n2 = x_flat.shape[-1]
+        if n2 == self.in_features:
+            w = self.weight
+        elif n2 == self.in_features + 2 * self.candidates:
+            w = torch.cat((self.weight, self.anonymous), 1)
+        else:
+            raise ValueError(
+                f'FieldReadout expected {self.in_features} or '
+                f'{self.in_features + 2 * self.candidates} features, got {n2}'
+            )
+        x_in = x_flat.to(w)
+        lanes = torch.stack((x_in.relu(), (-x_in).relu()), -1)
+        out = paired(w, lanes.movedim(-2, 0)).movedim(0, -2)
+        y = out[..., 0] - out[..., 1] + self.bias.to(w)
+        return y.to(x.dtype)
 
     def _load_from_state_dict(self, state_dict, prefix, *args):
         state_dict.setdefault(prefix + 'anonymous', torch.zeros_like(self.anonymous))
@@ -22869,7 +22889,7 @@ class OutputSpace(Space):
     @torch.no_grad()
     def retire_field_row(self, row):
         if self.field_readout is not None:
-            self.field_readout.weight[:,2*row:2*row+2].zero_()
+            self.field_readout.weight[:, 2*row:2*row+2].zero_()
 
     def reverse(self, subspace):
         """Being acted upon: map output back to symbolic space.

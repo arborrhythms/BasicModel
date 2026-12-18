@@ -2,7 +2,7 @@
 import torch
 from torch import nn
 
-from Layers import SigmaPiLayer
+from Legacy import SigmaPiLayer
 
 
 class SigmaPiStack(nn.Module):

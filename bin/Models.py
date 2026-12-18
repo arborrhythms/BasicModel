@@ -10322,11 +10322,12 @@ class BasicModel(BaseModel):
         module = getattr(self, "ltm_attention", None)
         if (module is None or int(module["query"].in_features) != int(width)
                 or int(module["key"].in_features) != int(key_width)):
+            from SigmaPiOperator import SignedSigmaMap
             module = nn.ModuleDict({
-                "query": nn.Linear(int(width), int(width), bias=False),
-                "key": nn.Linear(int(key_width), int(width), bias=False),
-                "value": nn.Linear(int(key_width), int(width), bias=False),
-                "out": nn.Linear(int(width), int(width), bias=False),
+                "query": SignedSigmaMap(int(width), int(width), bias=False),
+                "key": SignedSigmaMap(int(key_width), int(width), bias=False),
+                "value": SignedSigmaMap(int(key_width), int(width), bias=False),
+                "out": SignedSigmaMap(int(width), int(width), bias=False),
             })
             nn.init.zeros_(module["out"].weight)
             module = module.to(device=device, dtype=dtype)
@@ -10544,8 +10545,9 @@ class BasicModel(BaseModel):
                               "WHAT_CONTEXT_DIM", 0) or 0)
         if module is None:
             from Language import MLPTransformChooser
+            from SigmaPiOperator import SignedSigmaMap
             in_dim = ctx_dim or MLPTransformChooser.WHAT_CONTEXT_DIM
-            module = nn.Linear(in_dim, int(width), bias=False)
+            module = SignedSigmaMap(in_dim, int(width), bias=False)
             nn.init.zeros_(module.weight)
             module = module.to(device=device, dtype=dtype)
             table[key] = module
@@ -10831,7 +10833,8 @@ class BasicModel(BaseModel):
                 out_dim, in_dim = (int(v) for v in weight.shape)
                 if (width not in table
                         or tuple(table[width].weight.shape) != tuple(weight.shape)):
-                    module = nn.Linear(in_dim, out_dim, bias=False)
+                    from SigmaPiOperator import SignedSigmaMap
+                    module = SignedSigmaMap(in_dim, out_dim, bias=False)
                     nn.init.zeros_(module.weight)
                     table[width] = module.to(device=device, dtype=dtype)
                     built += 1
