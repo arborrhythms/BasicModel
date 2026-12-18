@@ -144,7 +144,7 @@ def test_identity_unary_cannot_exhaust_free_numeric_decoder(monkeypatch):
     model.languageSpace._generate_binary_ops = (SimpleNamespace(meaning_layout=None, compose=lambda left,right: left+right),)
     model.languageSpace._generate_unary_ops = (SimpleNamespace(meaning_layout=None, compose=lambda value:value),)
     model.languageSpace.generate_unary_step = lambda parent, *a, **k: (
-        parent, torch.zeros(parent.shape[0], dtype=torch.bool))
+        parent, torch.zeros(parent.shape[0], dtype=torch.bool, device=parent.device))
     with torch.no_grad():
         policy.bias.copy_(torch.tensor([-1., 10., 2.]))
     event = torch.tensor([[[1., 2.], [0., 0.]]])

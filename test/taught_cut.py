@@ -186,6 +186,9 @@ def _teach_cut():
     from reading_fixtures import use_eager_reading
     from test_item18_expect import lesson
     saved = {name: deepcopy(getattr(TheXMLConfig, name)) for name in ('_data', '_sources', '_requirements')}
+    # The lesson's model is built on the host (``_tiny_canonical_model``);
+    # the test that asked for the cut runs on the run's device.
+    device = str(util.TheDevice.get())
     with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory() as tmp:
         use_eager_reading(patch)
         patch.setattr(util, 'TheCompileBackend', 'none')
@@ -198,6 +201,7 @@ def _teach_cut():
             model.End()
             for name, value in saved.items():
                 setattr(TheXMLConfig, name, value)
+            util.init_device(device)
             Language.TheGrammar._configured = False
             # The lesson's model is released before the test builds its own.
             ws = model = None

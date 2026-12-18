@@ -195,11 +195,14 @@ def old_counts(byte_ids, spans, observed=None):
 def test_byte_counts_keep_values_and_observation_gradients(length):
     ids = torch.arange(2 * length).reshape(2, length) % 258 - 1
     spans = torch.tensor([[[0, length], [1, 4], [4, 4], [-2, length + 7]]] * 2)
-    observed = torch.rand(2, length, requires_grad=True)
+    # Values and weights on a dyadic grid: every prefix sum and its
+    # difference is exact in float32, so the two scans agree bit for bit in
+    # any order of accumulation (a device's parallel scan as the host's).
+    observed = (torch.randint(0, 257, (2, length)) / 256).requires_grad_()
     expected = old_counts(ids, spans, observed)
     actual = counts_in_spans(ids, spans, observed)
     assert torch.equal(expected, actual)
-    weight = torch.randn_like(expected)
+    weight = torch.randint(-16, 17, expected.shape).to(expected) / 16
     assert torch.equal(torch.autograd.grad((expected * weight).sum(), observed)[0],
                        torch.autograd.grad((actual * weight).sum(), observed)[0])
 
@@ -339,9 +342,18 @@ def test_sparse_host_index_reads_once_and_tracks_pending_additions(monkeypatch):
         index.add(int(keys[entry]), entry, keys)
     reads = []
     original = torch.Tensor.tolist
+    inside = []
     def read(tensor):
+        # A default-device mode (a non-CPU run) dispatches the same read
+        # through this attribute again: count the outer call only.
+        if inside:
+            return original(tensor)
         reads.append(tensor.shape)
-        return original(tensor)
+        inside.append(True)
+        try:
+            return original(tensor)
+        finally:
+            inside.pop()
     monkeypatch.setattr(torch.Tensor, 'tolist', read)
     for _ in range(3):
         for key in range(7):
@@ -761,7 +773,7 @@ def test_reading_property_intersections_follow_the_native_text_chart():
     raw = b"  A\xe9 B\t\xff  "
     surface = torch.tensor([list(raw)], dtype=torch.uint8)
     spans = torch.tensor([[(a, b) for a in range(len(raw) + 1) for b in range(a, len(raw) + 1)]])
-    lookup = torch.randint(0, 1 << 48, (256,), generator=torch.Generator().manual_seed(15))
+    lookup = torch.randint(0, 1 << 48, (256,), generator=torch.Generator(torch.get_default_device()).manual_seed(15))
     lookup |= 1 << 62
     discard = 5
     wanted = []

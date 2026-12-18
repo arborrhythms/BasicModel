@@ -31,7 +31,7 @@ def test_different_positions_in_one_extent_supply_the_two_symbols():
         for part in (48, 49):
             slot = field.keys.index(('bp', basic.index[((part,), (0,))]))
             presence = float((raw[start:end] == part).any())
-            torch.testing.assert_close(field.values[slot, 0, reading].detach().cpu(), presence * at[part])
+            torch.testing.assert_close(field.values[slot, 0, reading].detach(), presence * at[part])
         # The concept is one number on one lane: nothing tells against a
         # concept of order zero, so it is never both.
         _, lanes = order_zero_expected(cs, 0, published_presence(cs, 0, reading))
