@@ -9938,9 +9938,17 @@ class OrderFieldPi(Layer):
     def _init_candidate_lanes(self):
         # Bound initial log attenuation independently of the code width.
         # Only initialization is normalized. Learning may grow a strict product.
+        # A concept is no time: over a percept field (its ``.where`` then
+        # its ``.when`` wires last, CoordinateCheckpoint.point) a fresh
+        # candidate reads none of the ``.when`` wires, so that its product
+        # is the same at every clock.
+        from architecture import WHERE_WIRES, WHEN_WIRES
         weight = self.candidate_weight
-        positive = weight.clamp_min(0)
-        positive = torch.where(positive.any(-1, keepdim=True), positive, 1.)
+        start = torch.ones_like(weight)
+        if self.nInput >= WHERE_WIRES + WHEN_WIRES:
+            start[:, -WHEN_WIRES:] = 0
+        positive = weight.clamp_min(0) * start
+        positive = torch.where(positive.any(-1, keepdim=True), positive, start)
         weight.copy_(.25 * positive / positive.sum(-1, keepdim=True))
 
     def _existing_candidate_inputs(self, row):

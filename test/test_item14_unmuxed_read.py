@@ -10,16 +10,19 @@ the slots alone. The slow measurement (test 8) is
 import torch
 
 
-def model_with(tmp_path, monkeypatch, texts, *, words=8, width=32, cut=None, rules='look'):
+def model_with(tmp_path, monkeypatch, texts, *, words=8, width=32, cut=None, rules='look',
+               architecture=None):
     """The small model of the looks' tests with ``look`` and ``done``
     running (``rules``, the operators that run), each of ``texts`` read as
     often as nominates its forms; ``cut``, a cut taught by the lesson of
-    words first (``taught_cut``)."""
+    words first (``taught_cut``); ``architecture``, keys of
+    ``architecture`` set for it."""
     from test_item14_single_output import running
     from Assessment import begin_echo_lesson
     from test_item17_places import nominate
     from taught_cut import install
-    model = running(tmp_path, monkeypatch, rules, words=words, width=width)
+    model = running(tmp_path, monkeypatch, rules, words=words, width=width,
+                    architecture=architecture)
     if cut is not None:
         install(model, cut)
     begin_echo_lesson(model)
@@ -344,7 +347,10 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
     requires an act emission, a6802ab33b; Alec, 2026-12-07: "if act() is not
     voluntary chosen, no action happens"), each look's request that word's
     symbol (taken as a leaf and made small, in the test only), the gradient
-    of the answer's cost reaches a request."""
+    of the answer's cost reaches a request. Under ``viterbiCredit`` the
+    ascent is detached (``_pump_up``) and the look takes one-step Bellman
+    credit instead, so answer loss reaches the request only with that
+    credit off (as in ``test_item14_single_output``'s test c)."""
     import SentenceAttends
     import SentencePath
     from AttentionLesson import supplied_reading
@@ -353,8 +359,9 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
     text = 'This is Felix'
     from taught_cut import taught_cut
     model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text), cut=taught_cut(),
-                       rules='look enqueue act done')
+                       rules='look enqueue act done', architecture={'viterbiCredit': False})
     try:
+        assert not model.attention_network.viterbi_credit
         supervise(model, monkeypatch, [text])
         # The looks, the push of each unit, act, then done, forced
         # in the test only.

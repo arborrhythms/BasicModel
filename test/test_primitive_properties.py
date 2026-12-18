@@ -197,9 +197,15 @@ def test_grounded_read_has_one_owner_and_checkpoint_keeps_native_events(tmp_path
     optimizer = model.getOptimizer(lr=.001)
     # The order-zero member is the concept's entry in the order-zero Sigma,
     # which is what learns; the sidecar's round trip leaves the entries as
-    # they are.
+    # they are. Under training.inverseSigmaPi one local trainer owns it and
+    # no optimizer group does; otherwise the optimizer does, once.
     parameter = cs.order_zero.value
-    assert sum(p is parameter for g in optimizer.param_groups for p in g['params']) == 1
+    held = sum(p is parameter for g in optimizer.param_groups for p in g['params'])
+    if model.inverse_sigma_pi:
+        assert held == 0
+        assert len([t for t in model._inverse_session.sparse if t.cs is cs]) == 1
+    else:
+        assert held == 1
     members = order_zero_reads(cs)
     assert members
     evidence = carrier._concept_activations.clone()

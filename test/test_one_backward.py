@@ -247,6 +247,12 @@ def test_thought_and_generate_features_stay_detached_when_compose_is_live():
     assert semantic.grad is None
     assert any(p.grad is not None and p.grad.abs().sum()>0 for p in layer.parameters())
     features=torch.ones(1,2,8,requires_grad=True)
+    if layer.chooser.use_sigma_pi:
+        # A row reaches its score through the chooser's ``tool_to_hidden``,
+        # whose Sigma/Pi last stage starts at zero (the dense first layer
+        # starts drawn): a taught chooser has a taught map too.
+        from chooser_fixtures import randomize_head
+        randomize_head(layer.chooser.tool_to_hidden)
     layer.zero_grad(set_to_none=True)
     layer.generate_logits(semantic[None],features).square().sum().backward()
     assert semantic.grad is None and features.grad is None
