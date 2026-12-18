@@ -206,7 +206,6 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
     request: nothing is masked (``CognitiveState.everything`` is the open
     look). ``opening``: the sentence's first read. The final result holds
     the reading at its inventory rows."""
-    from Salience import salience
     owner = model._concept_owner()
     basic = getattr(owner, 'basic_percepts', None) if owner is not None else None
     open_state = bool(getattr(owner, 'open_state_attention', False)) if owner is not None else False
@@ -221,6 +220,21 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
             attended = _lit_state(state, activity) if open_state else own.new_zeros((len(own), 2))
             return reading[0], activity, lit_rows(reading[1]), reading, attended
         return reading[0], activity, lit_rows(reading[1]), reading
+    if projected is not None and getattr(model, 'single_pump', False):
+        from GraphPump import Ascent
+        expected, focus = projected[:2]
+        reading = model.forward(Ascent(owner, bank, own, previous, field_caps, proprio,
+                                       expected, model.expectation_beta, projected[2:] or None,
+                                       focus=focus))
+        sensed = reading[1]
+        state = sensed.attention
+        if state is None:
+            state = sensed.events.amax(0) if sensed.events.size(0) else own.new_zeros(*own.shape, 2)
+        result = (reading[0], own, lit_rows(sensed), reading)
+        if return_state:
+            result += ((state, expected),)
+        return result + (None,) if return_band else result
+    from Salience import salience
     sync = getattr(model, 'synchronous_rounds', False)
     sal = salience(owner, bank, request, field=field, previous=previous,
                    intension=intension, activity=own, modality=sync, projected=None if projected is None else projected[:2])
@@ -231,15 +245,9 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
         bank = stamp_bank_state(bank, sal.state, basic=basic, for_read=True)
     row_filter = sal.row_lanes if open_state and not sync else None
     pump = getattr(model, 'single_pump', False)
-    if pump and projected is not None:
-        from GraphPump import Ascent
-        reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
-                                       sal.row_lanes, model.expectation_beta, projected[2:] or None,
-                                       location=sal.where_when))
-    else:
-        reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
-                            row_filter=row_filter, proprio=proprio, expectation=sal.row_lanes if pump else None,
-                            beta=model.expectation_beta if pump else None)
+    reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
+                        row_filter=row_filter, proprio=proprio, expectation=sal.row_lanes if pump else None,
+                        beta=model.expectation_beta if pump else None)
     if return_state and return_band:
         stamp = (sal.state, sal.row_lanes) if sync else _attended_state(sal, activity)
         return reading[0], activity, lit_rows(reading[1]), reading, stamp, sal.where_when
@@ -330,16 +338,15 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
         field, activity, lit, reading, sal_band = mapped_look(
             model, bank, request[:rows], own, field, return_band=True, **options)
         look_state = None
+    if pump:
+        # Selection reads the field after restoring the stream window.
+        return field, eligible, own.new_zeros(eligible.shape), activity, lit, reading[1], reading[2][1], look_state
     direction = (request[rows:, :, 0].T if has_tail
                  else (sal_band[..., 0] - sal_band[..., 1] if (intension is not None and sal_band is not None) else None))
     general = has_tail or direction is not None
     width = concepts.shape[1]
-    held = extent_of(bank, activity, width if pump else field.evidence.shape[2])
+    held = extent_of(bank, activity, field.evidence.shape[2])
     extent = held[:, :width] & eligible.any(-1, keepdim=True)
-    if pump:
-        # No word policy or spatial reranking. The winner is selected on
-        # the full field after restoring the sentence window.
-        return field, extent, own.new_zeros(eligible.shape), activity, lit, reading[1], reading[2][1], look_state
     evidence = word_activity(field, concepts, known, extent, own, bank, general, eligible)
     if general:
         from LookNetwork import spatial_match
@@ -1737,7 +1744,7 @@ class Attends:
                 active = self.present & ~incoming.closed
                 import GraphTree
                 place = torch.where(active & (carry.node >= 0), slots[0], -1)
-                if s.bank.native_width is not None:
+                if s.bank.projection is not None:
                     # Attach the response where its operand was acquired.
                     match = (s.bank.span == inputs.where[:, None]).all(-1)
                     match = match & (s.bank.token == place[:, None]) & (place >= 0)[:, None]
@@ -1751,7 +1758,7 @@ class Attends:
                 if self.supplied is not None:
                     eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
                 peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
-                                              located=s.bank.native_width is not None)
+                                              located=s.bank.projection is not None)
                 scheduled = self._choose_round(state, incoming, inputs, grammar[2][0], slots, grammar,
                     buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
                     concept_ready=peak.row >= 0)
@@ -1829,8 +1836,8 @@ class Attends:
                     inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
                     inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
                 else:
-                    from BasicPercepts import consume
-                    own, covered = consume(s.bank, inputs.own, peak.occurrence, pushing)
+                    from BasicPercepts import release
+                    own, covered = release(s.bank, inputs.own, peak.occurrence, pushing)
                     state.record(word.clamp_min(0), covered)
                     inputs = inputs.with_own(own)._replace(
                         where=torch.where(pushing[:, None], peak.span, inputs.where))
@@ -2870,7 +2877,7 @@ class Attends:
         forecasts = self.open_forecast
         if (bank is not None and getattr(model, 'single_pump', False)
                 and bank.values is None and bank.image_offset is None):
-            owner.basic_percepts.prepare_locations(bank)
+            owner.basic_percepts.prepare_projection(bank, getattr(owner, 'event_sigma', None))
         own = bank.activity.clone() if bank is not None else None
         clock = model.conceptualSpace.stm.model_state
         observation = model.conceptualSpace.stm.proprioception
@@ -2890,7 +2897,8 @@ class Attends:
         if not torch.compiler.is_compiling():
             from ConceptGeometry import prepare_geometry
             prepare_geometry(model, owner)
-        prepare_place_axes(bank)
+        if not getattr(model, 'single_pump', False):
+            prepare_place_axes(bank)
         from Attention import ComposeRounds
         # A round of the one loop chooses among look, done, each fragment,
         # where the loop applies them the compose rules, push, and the
@@ -3484,7 +3492,7 @@ class Attends:
             known_arg = state.known.gather(1, w_idx) & w_valid
             unread_arg = unread.gather(1, w_idx) & w_valid
             if projected is not None and len(projected) > 2:
-                idx, valid = (o_idx, o_valid) if bank.native_width is not None else (w_idx, w_valid)
+                idx, valid = (o_idx, o_valid) if bank.projection is not None else (w_idx, w_valid)
                 match = (idx == projected[3][:, None]) & valid
                 projected = (*projected[:3], torch.where(match.any(1), match.long().argmax(1), -1))
         else:
@@ -3523,12 +3531,13 @@ class Attends:
         s = self._walk_state
         seats = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
         # The shared descent supplies the next encounter.
-        modality = carry.focus.detach()
-        ascent = self._ascend(state, modality, inputs.own, s.concepts,
+        expected = carry.expected.detach()
+        focus = None if carry.sensory is None else tuple(x.detach() for x in carry.sensory)
+        ascent = self._ascend(state, expected, inputs.own, s.concepts,
                               live & ~state.accepted & active[:, None],
                               inputs.current.transpose(0, 1).unsqueeze(2),
                               None if inputs.observed is None else inputs.observed.transpose(0, 1),
-                              seats, None, (carry.expected.detach(), modality, *attachment), sent_idx, modality)
+                              seats, None, (expected, focus, *attachment), sent_idx, expected)
         fresh = at_rows(ascent[6], ascent[0], s.owner.nVectors, len(active),
                         detach=s.attention_network.viterbi_credit)
         symbols = torch.where(active[:, None, None], fresh, inputs.current)

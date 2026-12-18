@@ -7650,3 +7650,52 @@ and actuator now resolve the same unsaturated drives, retaining the
 established source on ties. The same saved student then recovered from
 4/8 to 8/8 on form recognition without further training. The full
 `make submit` gate requires a separate fresh reload at 1.00.
+
+### Order-zero mux and inverse
+
+[Order-zero event space](plans/2026-12-17-order-zero-event-space.md)
+defines the shared layout for the single-pump text path. The live-walk
+test checks the stored event against the selected ascent column, verifies
+that the attention coordinates were zero during scoring and confirms
+that the STM leaf carries no separate percept IDs or percept activities.
+The test fails if the reader invokes a separate salience pass or spatial
+scorer. The event tests exercise an off-diagonal Sigma weight, inverse
+demux on both evidence lanes, swapped locations, valid zero coordinates,
+silence and a full-width idea-store round trip.
+
+On ArborStudio MPS bf16 eager, the [first-sight probe](../test/probe_first_sight_echo.py)
+returned 16/16 familiar names and both “three” and “there” exactly with
+“Ash” on both answer channels. Both streams accepted offsets 4, 3, 2, 1, 0.
+The selected events supplied their own positions after inverse demux.
+This checks binding for individual characters. It does not measure
+syllable acquisition.
+
+CPU verification passed 78 tests covering order-zero events, located
+ascent, the single pump, temporal and lexical articulation, percept
+compaction, sensory fields, conceptual access and the one-packet
+single-pump checks at S=1 and S=2.
+
+The fresh ArborStudio run used `bin/Teacher.py --gate --model data/MM_early.xml
+--min-age 1 --epochs 2 --single-pump` with MPS bf16, eager execution, no
+autoload, fallback enabled, high/low watermarks 0.35/0.30 and one OMP/MKL
+thread. After reload the gate certified **age 1.00** with recall 8/8,
+form recognition 8/8 and immediate echo 19/19. Felix remained 10/11.
+The run took 160.95 s, with 0.641 comprehension sentences/s and 2.569
+chart cases/s. Sampling the MPS driver every 0.2 s gave a peak of
+6989 MiB. The checkpoint's 144 × 144 event weight remained at identity.
+This run verifies retention, without demonstrating learned mixing of the
+modal coordinates. The CPU tests check an explicit off-diagonal matrix
+and gradient propagation across modalities.
+
+A separate MPS control set two off-diagonal coefficients immediately
+before first sight, after the familiar-name check. With `w` the content
+width, the control set `weight[0, w] = .25` and `weight[w, 1] = .125`.
+Both “three” and “there” were again exact with five independent enqueues
+per stream in reverse spatial order. The control left the certified
+checkpoint unchanged.
+
+The legacy look tests `test_item17_looks.py::test_32a_untaught_a_request_for_a_short_word_lights_the_longer_run`
+and `test_item14_unmuxed_read.py::test_7_the_answers_charge_reaches_the_request_of_a_look`
+failed in separate CPU runs on this branch and a clean archive of its
+parent `03d392a0b`. The longer occurrence received negative infinity and
+the three supplied requests all received zero gradient on both versions.

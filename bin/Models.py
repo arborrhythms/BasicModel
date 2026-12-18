@@ -2159,6 +2159,12 @@ class BaseModel(Mereology, nn.Module):
             # cycle/state-dict aliases).
             object.__setattr__(_cs, "_model", self)
         _derived = getattr(self._concept_owner().similarity_codebook, 'mereology', None)
+        if getattr(self, 'single_pump', False) and _derived is not None:
+            from OrderZero import EventSigma
+            from architecture import STATE_WIRES
+            owner = self._concept_owner()
+            event_width = max(owner.nDim, _derived.percept_event_width + STATE_WIRES)
+            owner.event_sigma = EventSigma(_derived.percept_width, event_width).to(owner.similarity_codebook.W.device)
         self._readback_percept_width = None if _derived is None else _derived.percept_width
         self._image_form_width = None if _derived is None else _derived.percept_event_width
         store = getattr(self.symbolSpace,"ltm_store",None)
@@ -24317,10 +24323,16 @@ class BasicModel(BaseModel):
                     return torch.zeros_like(current_stm[field][:, 0])
                 return _gather_word(source, index).reshape(B, -1)
             where = band('symbol_where', STMChunks.WHERE) if peak.where is None else peak.where
-            when = band('symbol_when', STMChunks.WHEN)
-            codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
+            if peak.event is not None:
+                # Sigma has already muxed the event. Never overwrite a
+                # coordinate with a reading index or a prototype band.
+                codes, when, start = peak.event, peak.when, None
+            else:
+                when = band('symbol_when', STMChunks.WHEN)
+                codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
+                start = self.symbolSpace.ltm_store.when_start
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
-                                 self.symbolSpace.ltm_store.when_start, percepts, activity, stamp)
+                                 start, percepts, activity, stamp)
             committed = slot >= 0
             tree, lang, clause, cases = register_leaf(
                 tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None)

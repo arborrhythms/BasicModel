@@ -12236,7 +12236,7 @@ class PartSpace(Space):
         """
         import GraphPump
         if isinstance(subspace, GraphPump.Descent):
-            return GraphPump.manifest(subspace)
+            return subspace.reader._walk_state.owner.basic_percepts.reverse(subspace)
         activity = getattr(subspace, '_radix_activity', None)
         if activity is not None:
             event = self.percept_store.decode_activity(activity)[:, None]
@@ -12722,7 +12722,7 @@ class ModalSpace(Space):
         """
         import GraphPump
         if isinstance(subspace, GraphPump.Descent):
-            return GraphPump.manifest(subspace)
+            return subspace.reader._walk_state.owner.basic_percepts.reverse(subspace)
         if subspace.is_empty():
             return subspace
         self._adopt_reverse_carrier(subspace)
@@ -16780,7 +16780,8 @@ class ConceptualSpace(Space):
                            proprio=None, return_pooled=False):
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
-        return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep,
+        values = perception.values
+        return self._read_percept_lanes(values, inputs, rows, publish=publish, keep=keep,
                                         present_only=present_only, row_filter=row_filter, proprio=proprio,
                                         return_pooled=return_pooled)
 
@@ -17083,6 +17084,7 @@ class ConceptualSpace(Space):
         base = list(self.params)
         seen = {id(p) for p in base}
         for parameter in (*self.components.parameters(),
+                          *(() if not hasattr(self, 'event_sigma') else self.event_sigma.parameters()),
                           *(() if self.intuit_map is None else self.intuit_map.parameters()),
                           *(() if self.idea_stack is None else self.idea_stack.parameters()),
                           *(() if self.concept_expectation is None else self.concept_expectation.parameters()),
@@ -17573,8 +17575,23 @@ class ConceptualSpace(Space):
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
                                  replay=True, learning=learning)
-        return tick._replace(down=down, learning=learning)
-
+        from GraphPump import bottom_rows
+        bank = reader._walk_state.bank
+        rows, valid, articulation = bottom_rows(bank.row_ids, tick.articulation, self.basic_percepts.capacity)
+        known = Salience.past(self, down[..., 0])
+        bottom = Salience.rows_asked_lanes(self.order_zero, rows, down, charted=True, known=known).squeeze(2)
+        if valid is not None:
+            bottom = bottom * valid[:, None, None]
+        expected = bottom[:len(bank.row_ids)]
+        if learning is not None:
+            # Match the upward encounter with its own downward target at the
+            # same physical rows. No second inverse or speculative witness.
+            raw = tick.observed.values.detach().amax(2, keepdim=True)
+            raw = torch.where(tick.active[None, :, None, None], raw, 0.)
+            decoded = (expected[..., 0] - expected[..., 1]).detach().unsqueeze(2)
+            ids = bank.row_ids
+            learning.append((self, 0, (ids, raw, ids, decoded, down[:self.order_zero.nOutput].detach())))
+        return tick._replace(down=down, articulation=articulation, bottom=(rows, valid, bottom))
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
                       proprio=None, attachment=None):
@@ -20649,8 +20666,19 @@ class ConceptualSpace(Space):
         """
         import GraphPump
         if isinstance(subspace, GraphPump.Ascent):
-            return subspace._replace(composition=self.bound_content(
-                subspace.percepts, subspace.previous, subspace.caps,
+            perception = subspace.percepts
+            if subspace.bank.event_map is not None:
+                from dataclasses import replace
+                sigma = self.event_sigma
+                what = perception.active_what()
+                what = what / what.amax(-1, keepdim=True).clamp_min(1.)
+                query = sigma.mux(what, subspace.wires, perception.when_band)
+                event = sigma.encode(query, subspace.bank.event_map)
+                score = sigma.recognize(event, subspace.bank.addresses)
+                perception = replace(perception, event=event,
+                                     values=perception.values * score[..., None].to(perception.values))
+            return subspace._replace(percepts=perception, composition=self.bound_content(
+                perception, subspace.previous, subspace.caps,
                 proprio=subspace.proprio, attachment=subspace.attachment))
         # The serial per-word caller stages a transient row gate on the space
         # so the public two-argument Space contract remains unchanged. Direct

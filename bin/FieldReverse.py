@@ -482,6 +482,14 @@ def drawn(score, *, noise=None):
     return (tied * draws).argmax(-1)
 
 
+def form_codes(codes, kept, wholes, parts, valid=None):
+    """An activated whole contributes its own code and its admitted parts."""
+    values = kept.index_select(0, parts)
+    if valid is not None:
+        values = values * valid[:, None]
+    return codes.index_add(0, wholes, values)
+
+
 def spelling_scores(held, kept, inventory):
     """Cosine match for a percept on its own or together with its native parts."""
     spelled, (wholes, parts) = inventory
@@ -504,7 +512,7 @@ def spelling_scores(held, kept, inventory):
         # A negative part is inert padding for the compiled inventory.
         valid = parts >= 0
         parts = parts.clamp_min(0)
-        complete = codes.index_add(0, wholes, kept.index_select(0, parts) * valid[:, None])
+        complete = form_codes(codes, kept, wholes, parts, valid)
         # An isolated percept can be written directly by act. A reading
         # of a whole also lights its nested occurrences. Score both ways
         # the same native spelling can reach the decoder.

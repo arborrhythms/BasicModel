@@ -64,17 +64,22 @@ def test_motor_and_lexical_candidates_share_addresses_without_cross_lane_writes(
 def test_temporal_motor_uses_one_accepted_leaf_and_preserves_delayed_address():
     from Memory import STMChunks as C
 
-    tree = C.empty(3, 1, 4, percepts=2)
+    from OrderZero import EventSigma
+    from architecture import WHERE_WIRES, WHEN_WIRES, STATE_WIRES
+    sigma = EventSigma(3, 3 + WHERE_WIRES + WHEN_WIRES + STATE_WIRES)
+    projection = sigma.operator()
+    tree = C.empty(3, 1, sigma.width, percepts=2)
     origin = torch.ones_like(tree[C.WHERE][:, 0])
     where = torch.zeros_like(origin)
     accepted = torch.tensor([True, True, False])
-    tree, at = C.deposit(tree, torch.ones(3, 4), accepted, where=origin)
-    tree, _ = C.hold(tree, torch.tensor([[4, 2], [5, 3], [6, 7]]),
-                     torch.ones(3, 2), accepted, at)
+    event = sigma.encode(sigma.mux(torch.eye(3), origin, torch.zeros(3, WHEN_WIRES)), projection)
+    tree, at = C.deposit(tree, event, accepted)
+    assert (tree[C.PERCEPTS] == -1).all() and not tree[C.WHERE].any()
     path = Temporal(torch.tensor([[[10], [11]], [[12], [13]], [[14], [15]]]),
                     torch.tensor([[3., 1.], [1., 3.], [3., 1.]]),
                     torch.tensor([[True, True], [True, True], [True, False]]))
-    spoken, place = path.from_tree(tree, where)
+    path = path._replace(vocabulary=(torch.tensor([4, 5, 6]), torch.eye(3)))
+    spoken, place = path.from_tree(tree, where, sigma, projection)
     assert spoken.live.tolist() == [[True, False], [False, True], [False, False]]
     assert spoken.percepts[spoken.live].flatten().tolist() == [4, 13]
     assert torch.equal(place[0], origin[0])

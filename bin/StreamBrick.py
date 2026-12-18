@@ -379,6 +379,8 @@ def slice_stream_bank(window: StreamBankWindow, bank, sent_idx: torch.Tensor, ow
     win_bank = object.__new__(type(bank))
     for name in _PERCEPT_BANK_FIELDS:
         object.__setattr__(win_bank, name, getattr(bank, name))
+    if bank.nominated is not None:
+        object.__setattr__(win_bank, 'nominated', bank.nominated.gather(1, o_idx) & o_valid)
     object.__setattr__(win_bank, 'span', span)
     object.__setattr__(win_bank, 'token', o_tok)
     object.__setattr__(win_bank, 'time', time)
@@ -461,13 +463,15 @@ def unpad_stream_narrow(window: StreamBankWindow, bank, owner,
                         look_field, extent: torch.Tensor, words: torch.Tensor,
                         looked: torch.Tensor, perceived, look_state, focus):
     """Restore full-brick tensor shapes from a windowed ``narrow_field`` call."""
-    if bank.native_width is not None:
+    if bank.projection is not None:
         def scatter(x, dim):
             return _scatter_dim(x, o_idx, o_valid, window.O_full, dim=dim)
         full_field = replace(look_field, evidence=scatter(look_field.evidence, 2),
                              where=bank.span, when=scatter(look_field.when, 1),
                              wires=scatter(look_field.wires, 1))
         full_perceived = replace(perceived, values=scatter(perceived.values, 2),
+                                 event=None if perceived.event is None else scatter(perceived.event, 1),
+                                 attention=None if perceived.attention is None else scatter(perceived.attention, 1),
                                  events=scatter(perceived.events, 2), reading=bank.token,
                                  spans=bank.span, where=bank.span, when=full_field.when,
                                  when_band=scatter(perceived.when_band, 1),

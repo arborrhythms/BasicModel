@@ -281,3 +281,131 @@ def read_word(evidence, mask, value):
     absent = (held & (lanes <= EPS_LOG)).any(-1) | ~held.any(-1)
     presence = torch.where(absent, 0., torch.exp(logs))
     return torch.tanh(value[..., 0].to(presence) * presence)
+
+
+class PerceptPi(nn.Module):
+    """Separable sensory product on the current bank, shared by both directions.
+
+    Rows are physical percepts. Content coordinates are part and whole
+    memberships. Spatial coordinates are the two bounds of each where wire.
+    These bounds are distinct from the final two evidence lanes.
+    """
+
+    def __init__(self, content, places):
+        from SigmaPiOperator import Operator
+        super().__init__()
+        self.content = Operator(content, chart='pi', lazy=True)
+        self.places = Operator(places, chart='pi', lazy=True)
+        # Structural support belongs to the bank and is shared across ticks.
+        self.what_rows = content.ne(0).any(1)[:, None, None]
+        self.where_rows = places.ne(0).any(1)[:, None, None]
+        self.where_wires = places.ne(0).any(0)[:, None, None]
+
+    @staticmethod
+    def _back(op, activity):
+        # The two poles are independent log memberships. An inverse exponent
+        # divides factors on its own pole, never subtracts opposing evidence.
+        if not len(activity):
+            return activity.new_zeros(op.weight.size(1), *activity.shape[1:])
+        logs = op.inverse(membership_log(activity.float()))
+        present = op.M.abs() @ (activity > 0).float().flatten(1)
+        return torch.where(present.reshape_as(logs) > 0, logs.clamp_max(0).exp(), 0.)
+
+    def reverse(self, what, where=None):
+        # In PS both axes are aligned to the same physical inventory.
+        if where is None:
+            where = what
+        content = self._back(self.content, what)
+        place = self._back(self.places, where)
+        # An unspecified modality imposes no restriction. A wire outside
+        # the requested place's receptive field has neutral membership.
+        directed = ((where > 0) & self.where_rows).any(0, keepdim=True)
+        specified = ((what > 0) & self.what_rows).any(0, keepdim=True)
+        return (torch.where(directed & ~specified, 1., content),
+                torch.where(directed & self.where_wires, place, 1.))
+
+    def forward(self, events, wires, focus, beta, *, return_attention=False):
+        from SensoryField import encounter
+        content, place = focus
+        logs = self.content.forward(membership_log(content))
+        what = torch.where(self.what_rows, self.content.product(logs, content), 1.)
+        # Each occurrence reads its own spatial receptive field. Keep the
+        # log product factored until the two axes meet at the sensory input.
+        spatial = torch.bmm(wires.float(), membership_log(place).transpose(0, 1))
+        missing = torch.bmm((wires > 0).float(), (place <= 0).float().transpose(0, 1))
+        where = spatial.masked_fill(missing > 0, -torch.inf).exp()
+        expected = (what[:, :, None] * where[None]).to(events)
+        experience = encounter(events, expected, beta).experience
+        if not return_attention:
+            return experience
+        # Select the incoming attention at the encountered coordinates.
+        # Neither observed intensity nor the mixed activity is the stamp.
+        attention = (expected.masked_fill(~events.any(-1, keepdim=True), 0.).amax(0)
+                     if len(events) else where.new_zeros(where.shape))
+        return experience, attention
+
+
+class EventSigma(nn.Module):
+    """Order-zero event coordinates. The final state block is an identity path.
+
+    One column per occurrence survives the entire map. The mutable state
+    belongs to the occurrence, never to the shared concept dictionary.
+    """
+    def __init__(self, what, width):
+        super().__init__()
+        from architecture import WHERE_WIRES, WHEN_WIRES, STATE_WIRES
+        self.what = what
+        self.form = what + WHERE_WIRES + WHEN_WIRES
+        self.width = width
+        self.layout = (what, WHERE_WIRES, WHEN_WIRES, STATE_WIRES)
+        if width < sum(self.layout):
+            raise ValueError('conceptual space has no room for the event state')
+        self.weight = nn.Parameter(torch.eye(self.form))
+
+    def operator(self):
+        from SigmaPiOperator import Operator
+        return Operator(self.weight, lazy=True)
+
+    def addresses(self, codes, where, when):
+        """Project event coordinates onto the named inputs of sparse Sigma."""
+        from SigmaPiOperator import Operator
+        basis = self.mux(codes, where, when)
+        return Operator(torch.nn.functional.normalize(basis.float(), dim=1), lazy=True)
+
+    def recognize(self, event, addresses):
+        unit = torch.nn.functional.normalize(event.float(), dim=-1)
+        return addresses.apply(unit.movedim(-1, 0)).clamp(0, 1)
+
+    def reconstruct(self, activity, projection, addresses):
+        """Read both poles through the same inverse, preserving the event axis."""
+        event = addresses.reverse(activity).movedim(0, -1)
+        return self.demux(self.decode(event, projection))
+
+    def mux(self, what, where, when):
+        value = torch.cat((what, where, when), -1)
+        if value.size(-1) != self.form:
+            raise ValueError('incompatible event geometry')
+        return torch.nn.functional.pad(value, (0, self.width - self.form))
+
+    def stamp(self, event, state):
+        return torch.cat((event[..., :self.form], state.to(event),
+                          event[..., sum(self.layout):]), -1)
+
+    def demux(self, value):
+        return value[..., :sum(self.layout)].split(self.layout, dim=-1)
+
+    def at(self, tree, slots):
+        """Read the full event, including the reserved wires on form-only stores."""
+        from Memory import STMChunks as C
+        value = C.gather(tree[C.BUFFER], slots)
+        if value.size(-1) == self.form:
+            value = torch.cat((value, C.gather(tree[C.STATE], slots)), -1)
+        return value
+
+    def encode(self, query, projection):
+        x = projection.apply(query[..., :self.form].movedim(-1, 0))
+        return torch.cat((x.movedim(0, -1), query[..., self.form:]), -1)
+
+    def decode(self, event, projection):
+        x = projection.inverse(event[..., :self.form].movedim(-1, 0))
+        return torch.cat((x.movedim(0, -1).clamp(0, 1), event[..., self.form:]), -1)

@@ -159,6 +159,7 @@ class Temporal(NamedTuple):
     scores: torch.Tensor
     live: torch.Tensor
     lexical: Articulation | None = None
+    vocabulary: tuple | None = None
 
     @classmethod
     def project(cls, weights, current, previous, rows, live, containment=None):
@@ -191,15 +192,18 @@ class Temporal(NamedTuple):
         now, prior = self.scores.detach().unbind(1)
         return self.live[:, 0] & (now > 0) & (~self.live[:, 1] | (now > prior))
 
-    def from_tree(self, tree, where):
-        """The last accepted concept supplies both the percept and its address."""
+    def from_tree(self, tree, where, sigma, projection):
+        """Demux the accepted concept. The native codebook quantizes only .what."""
         from Memory import STMChunks as C
         slot = C.at(tree)
-        at = slot.clamp_min(0)
-        row = C.gather(tree[C.PERCEPTS], at)[:, 0]
-        power = C.gather(tree[C.PERCEPT_ACTIVITY], at)[:, 0]
-        source = C.gather(tree[C.WHERE], at)
-        ready = (slot >= 0) & (row >= 0) & (power > 0)
+        event = sigma.at(tree, slot.clamp_min(0))
+        what, source, _, _ = sigma.demux(sigma.decode(event, projection))
+        ids, codes = self.vocabulary
+        with torch.autocast(what.device.type, enabled=False):
+            scores = F.linear(F.normalize(what.float(), dim=-1), codes)
+        power, best = scores.max(-1)
+        row = ids[best]
+        ready = (slot >= 0) & (power > 0)
         # Coincident sources must not paint the entire prior stimulus over
         # every current constituent. Arbitrate the two learned drives once.
         now = self.current_drive() & ready
@@ -264,7 +268,7 @@ def temporal(model, live, lexical):
     owner = model._concept_owner()
     weights = model.outputSpace.motor_network.temporal_selection
     now, prior = owner._percept_delay_current, owner._percept_delay_previous
-    if weights is None or now is None or prior is None or now.size(1) != len(live):
+    if getattr(owner, "event_sigma", None) is None or weights is None or now is None or prior is None or now.size(1) != len(live):
         return lexical
     rows, table, pull = _spelling_inventory(owner.basic_percepts)
     if not rows:
@@ -272,4 +276,10 @@ def temporal(model, live, lexical):
     ids = table.new_tensor(rows)
     def read(values):
         return values.index_select(0, ids).amax(-1).T
-    return Temporal.project(weights, read(now), read(prior), ids, live, (*pull, len(now)))._replace(lexical=lexical)
+    from FieldReverse import form_codes
+    kept = owner.basic_percepts.bank_codes(rows).detach().float()
+    positions = ids.new_zeros(len(now)).scatter(0, ids, torch.arange(len(ids), device=ids.device))
+    complete = form_codes(kept, kept, pull[0], positions[pull[1]])
+    vocabulary = (torch.cat((ids, ids)), F.normalize(torch.cat((kept, complete)), dim=1))
+    return Temporal.project(weights, read(now), read(prior), ids, live, (*pull, len(now)))._replace(
+        lexical=lexical, vocabulary=vocabulary)

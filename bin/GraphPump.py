@@ -8,19 +8,21 @@ import torch
 class Pump(NamedTuple):
     # Physical rows, streams, evidence lanes. These describe the *next* encounter.
     expected: torch.Tensor
-    focus: torch.Tensor
     feedback: torch.Tensor
     completed: tuple | None = None
     node: torch.Tensor | None = None
     seed: torch.Tensor | None = None
+    sensory: tuple | None = None
 
     def reset(self, mask, opening):
         return Pump(torch.where(mask[None, :, None], opening.expected, self.expected),
-                    torch.where(mask[None, :, None], opening.focus, self.focus),
                     torch.where(mask[:, None], 0., self.feedback),
                     self.completed,
                     None if self.node is None else torch.where(mask, -1, self.node),
-                    None if self.seed is None else torch.where(mask[:, None, None], 0., self.seed))
+                    None if self.seed is None else torch.where(mask[:, None, None], 0., self.seed),
+                    None if self.sensory is None else tuple(
+                        torch.where(mask[None, :, None], fresh, old)
+                        for fresh, old in zip(opening.sensory, self.sensory)))
 
 
 def opening(model, walk, inputs, live):
@@ -37,10 +39,11 @@ def opening(model, walk, inputs, live):
         if live is not None and signed.shape[-1] == live.shape[-1]:
             signed = torch.where(live[None], signed, 0.)
         expected = torch.stack((signed.relu().amax(2), (-signed).relu().amax(2)), -1).clamp_max(1)
-    focus = current.transpose(0, 1).detach().contiguous()
-    return Pump(expected.to(current), focus,
+    pi = getattr(walk.bank, 'projection', None)
+    return Pump(expected.to(current),
                 current.new_zeros(len(current), WHERE_WIRES + 2),
-                node=current.new_full((len(current),), -1, dtype=torch.long), seed=torch.zeros_like(current))
+                node=current.new_full((len(current),), -1, dtype=torch.long), seed=torch.zeros_like(current),
+                sensory=None if pi is None else pi.reverse(expected))
 
 
 def gate(percepts, expected, beta):
@@ -58,6 +61,8 @@ class Peak(NamedTuple):
     occurrence: torch.Tensor | None = None
     where: torch.Tensor | None = None
     span: torch.Tensor | None = None
+    event: torch.Tensor | None = None
+    when: torch.Tensor | None = None
 
 
 def attend(current, emphasis, selected, *, owner=None, combine="add"):
@@ -101,7 +106,7 @@ class Ascent(NamedTuple):
     percepts: object = None
     composition: object = None
 
-    location: torch.Tensor | None = None
+    focus: tuple | None = None
     wires: torch.Tensor | None = None
 
 
@@ -124,7 +129,7 @@ class Descent(NamedTuple):
     brush: object = None
     articulation: object = None
     down: object = None
-    learning: object = None
+    bottom: object = None
 
 
 def intent(tick):
@@ -155,7 +160,7 @@ def intent(tick):
                                                  encoded=encoded, cur_live=live, propose=True)
         from Articulation import Temporal
         if isinstance(articulation, Temporal) and previous_stm is not None:
-            articulation, place = articulation.from_tree(previous_stm, brush[0])
+            articulation, place = articulation.from_tree(previous_stm, brush[0], owner.event_sigma, s.bank.event_map)
             brush = place, brush[1]
         source = (source + motor * acting[None, :, None, None]).clamp(0., 1.)
     source = torch.where(active[None, :, None, None], source, 0.)
@@ -192,30 +197,16 @@ def bottom_rows(bank, articulation, capacity):
     return addresses.masked_fill(~unique, 0), unique, projected
 
 
-def manifest(tick):
-    """PS exposes the sensory expectation and emits from the same junctions."""
-    import Salience
+def commit(tick, expected, sensory):
+    """Publish motor junctions, apply operator effects and advance the delay."""
     from SentenceAttends import strongest
     (reader, inputs, before, _, buffer, active, tree, _, acting, _, _, enabled, observed,
-     source, seed, brush, articulation, down, learning) = tick
+     source, seed, brush, articulation, down, projected) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
     canvas = buffer.painted
-    rows, valid, articulation = bottom_rows(s.bank.row_ids, articulation, owner.basic_percepts.capacity)
-    known = Salience.past(owner, down[..., 0])
-    bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True, known=known).squeeze(2)
-    if valid is not None:
-        bottom = bottom * valid[:, None, None]
-    expected = bottom[:len(s.bank.row_ids)]
-    if learning is not None:
-        # Match the upward encounter with its own downward target at the
-        # same physical rows. No second inverse or speculative witness.
-        raw = observed.values.detach().amax(2, keepdim=True)
-        raw = torch.where(active[None, :, None, None], raw, 0.)
-        decoded = (expected[..., 0] - expected[..., 1]).detach().unsqueeze(2)
-        ids = s.bank.row_ids
-        learning.append((owner, 0, (ids, raw, ids, decoded, down[:owner.order_zero.nOutput].detach())))
+    rows, valid, bottom = projected
     activity = (bottom[..., 0] - bottom[..., 1]).relu()
     if brush is not None:
         where, pressure = brush
@@ -268,9 +259,7 @@ def manifest(tick):
         st = st._replace(observed=torch.where(live, up, st.observed),
                          previous=torch.where(live, st.observed, st.previous))
     inputs = inputs._replace(state=st._replace(primed=primed))
-    if s.attention_network.viterbi_credit:
-        expected = expected.detach()
-    return inputs, buffer, Pump(expected, field.detach().contiguous(), feedback)
+    return inputs, buffer, Pump(expected, feedback, sensory=sensory)
 
 
 def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn):
@@ -332,7 +321,8 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
     import torch.nn.functional as F
 
     width = tree[STMChunks.BUFFER].size(-1)
-    value = F.pad(codes, (0, width - codes.size(-1)))
+    # Form-only checkpoints carry the last two wires in STMChunks.STATE.
+    value = codes[..., :width] if peak.event is not None else F.pad(codes, (0, width - codes.size(-1)))
     if when_start is not None:
         value[:, when_start:when_start + 4] = when.to(value)
         if when_start >= WHERE_WIRES:
@@ -341,7 +331,8 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
         tree, value, rows & (peak.row >= 0), row=peak.row,
         activation=peak.evidence.sum(-1), truth=peak.evidence,
         where=where, when=when, chunk_state=stamp, replace_lowest_recency=True)
-    tree, _ = STMChunks.hold(tree, percepts, activity, rows, slot)
+    if percepts is not None:
+        tree, _ = STMChunks.hold(tree, percepts, activity, rows, slot)
     return tree, slot
 
 
@@ -351,8 +342,13 @@ def enqueue(reader, ascent, peak, pushing, grammar, publish):
     s = reader._walk_state
     place = (peak.place if peak.occurrence is None else peak.occurrence).clamp_min(0)
     values = ascent[5].values if peak.occurrence is None else ascent[5].events
-    sensory = values[:, s.stream, place]
-    ids, activity = strongest(s.bank.row_ids, sensory)
+    if ascent[5].event is not None:
+        sigma = s.owner.event_sigma
+        stamp = ascent[5].attention[s.stream, place]
+        event = sigma.stamp(ascent[5].event[s.stream, place], stamp)
+        when = ascent[5].when_band[s.stream, place]
+        return publish(peak._replace(event=event, when=when), pushing, None, None, stamp, grammar)
+    ids, activity = strongest(s.bank.row_ids, values[:, s.stream, place])
     stamp = None
     if ascent[7] is not None:
         stamps, _ = ascent[7]

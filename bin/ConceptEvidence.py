@@ -137,6 +137,8 @@ def placement(owner, reading, like):
     registry = getattr(owner, 'where_registry', None)
     if reading is None or registry is None or reading.where is None or reading.when is None:
         return None
+    if getattr(reading, 'event', None) is not None:
+        return reading.event
     from RowTime import encoder
     start, end = reading.where.unbind(-1)
     valid = (start >= 0) & (start < registry.capacity) & (end > start)
@@ -160,6 +162,15 @@ def mux(pooled, lanes, bands, width, *, sensory=False):
     """
     if bands is None or not lanes.shape[0]:
         return pooled
+    if torch.is_tensor(bands):
+        # The event is already muxed. Preserve the meaning of the concept
+        # beyond its native form instead of adding its content a second time.
+        from architecture import WHERE_WIRES, WHEN_WIRES
+        end = width + WHERE_WIRES + WHEN_WIRES
+        start = 0 if sensory else width
+        strength = lanes.amax(0).clamp(0, 1).unsqueeze(-1)
+        form = strength * bands[..., start:end].to(pooled).unsqueeze(-2)
+        return torch.cat((pooled[..., :start], form, pooled[..., end:]), -1)
     native, bands = bands
     if width + bands.shape[-1] > pooled.shape[-1]:
         return pooled

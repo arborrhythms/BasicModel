@@ -52,24 +52,23 @@ def form_geometry(basic, row):
     return 0 if run is None else len(run), run, None
 
 
-def occurrence_gate(events, expected, location, beta):
-    """Combine .what and .where at the same occurrence before any reduction."""
-    from SensoryField import encounter
-    prediction = expected[:, :, None].to(events)
-    if location is not None:
-        prediction = prediction * location[None].to(events)
-    return encounter(events, prediction, beta).experience
+def present_at(source, spans):
+    """Mandatory sensory factors. A missing source makes its product absent."""
+    seen = F.pad(source.long().cumsum(-1), (1, 0))
+    ends = spans.clamp(0, source.size(1))
+    count = seen.gather(1, ends[..., 1]) - seen.gather(1, ends[..., 0])
+    return count == spans[..., 1] - spans[..., 0]
 
 
-def consume(bank, own, index, pushed):
-    """Suppress competing covers of the selected interval, never a disjoint repeat."""
+def release(bank, own, index, pushed):
+    """Release the acquired sensory inputs. Reuse the opening's Pi presence rule."""
     batch = torch.arange(len(index), device=index.device)
     at = index.clamp_min(0)
     lo, hi = bank.span[batch, at].unbind(-1)
-    start, end = bank.span.unbind(-1)
-    overlap = (start < hi[:, None]) & (end > lo[:, None])
     taken = pushed & (index >= 0)
-    own = own.masked_fill(taken[:, None] & overlap, 0.)
+    points = torch.arange(bank.surface_width, device=index.device)
+    available = (points < lo[:, None]) | (points >= hi[:, None])
+    own = own.masked_fill(taken[:, None] & ~present_at(available, bank.span), 0.)
     same = bank.token == bank.token[batch, at, None]
     return own, taken & ~(same & (own > 0)).any(-1)
 
@@ -188,7 +187,10 @@ class PerceptBank:
     row_keys: tuple = field(default=(), init=False, repr=False, compare=False)
     row_ids: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     where_meta: tuple = field(default=None, init=False, repr=False, compare=False)
-    native_width: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
+    addresses: object = field(default=None, init=False, repr=False, compare=False)
+    event_map: object = field(default=None, init=False, repr=False, compare=False)
+    projection: object = field(default=None, init=False, repr=False, compare=False)
+    nominated: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     rows_read_meta: tuple = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -2768,9 +2770,7 @@ class BasicPercepts(nn.Module):
         # An occurrence is present where every byte it spans is observed: a
         # missing byte supplies nothing to any row read there.
         text = raw[:, 0] if raw.ndim == 3 else raw
-        seen = F.pad((text != 0).long().cumsum(-1), (1, 0))
-        ends = spans.clamp(0, text.shape[-1])
-        observed = (seen.gather(1, ends[..., 1]) - seen.gather(1, ends[..., 0])) == spans[..., 1] - spans[..., 0]
+        observed = present_at(text != 0, spans)
         if state_opt is None and not parallel_state:
             table = muxed(what * real[..., None], torch.cat((lanes(wires), lanes(ticks)), -2))
         else:
@@ -2818,6 +2818,10 @@ class BasicPercepts(nn.Module):
         bank = PerceptBank(rows, self.bank_codes(rows).to(device), spans, token, time, table.to(dtype),
                            activity, brackets.clone(), when.clone(), self.width, self.identity_width,
                            when_band, registry, surface_width=surface.shape[-1])
+        nominated = _own[:, :seats]
+        if nominated.size(1) != spans.size(1):
+            nominated = nominated.repeat_interleave(spans.size(1) // seats, dim=1)
+        object.__setattr__(bank, 'nominated', nominated)
         if stream_occurrences:
             repeats = spans.shape[1] // max(1, seats)
             object.__setattr__(bank, 'stream_occurrences', stream_occurrences * repeats)
@@ -2873,37 +2877,64 @@ class BasicPercepts(nn.Module):
         located = (self.place_mask | self.where_mask).index_select(0, ids)
         return bank.codes.masked_fill(located[:, None], 0.)
 
-    def prepare_locations(self, bank):
-        """Align native Pi rows to their own extent, once at the sensory opening."""
-        widths = [0 if row in self.place_rows or row in self.conjunctions
-                  or row in self._retired_ephemeral_rows or self.is_value(row)
-                  else form_geometry(self, row)[0] for row in bank.rows]
-        object.__setattr__(bank, 'native_width', bank.row_ids.new_tensor(widths))
+    def prepare_projection(self, bank, sigma=None):
+        """Publish both first-Pi axes from the same entries used by held_at and place_factor."""
+        from OrderZero import PerceptPi
+        iw = bank.identity_width
+        codes = bank.codes
+        what = torch.cat((codes[:, :iw], 1 - codes[:, iw:]), -1).clamp(0, 1)
+        where, when = self._entries(bank.row_ids, bank.table)
+        if sigma is not None:
+            object.__setattr__(bank, 'event_map', sigma.operator())
+            addresses = sigma.addresses(self._content_codes(bank), where[..., 0], when[..., 0])
+            object.__setattr__(bank, 'addresses', addresses)
+        projection = PerceptPi(F.normalize(what.float(), p=1, dim=1),
+                               F.normalize(where.flatten(1).float(), p=1, dim=1))
+        object.__setattr__(bank, 'projection', projection)
+
+    def reverse(self, tick):
+        """PS.reverse exposes the first Pi factors for the next encounter."""
+        from GraphPump import commit
+        walk = tick.reader._walk_state
+        bank = walk.bank
+        expected = tick.bottom[2][:len(bank.row_ids)]
+        if walk.attention_network.viterbi_credit:
+            expected = expected.detach()
+        if bank.event_map is not None and len(expected):
+            sigma = walk.owner.event_sigma
+            what, where, when, _ = sigma.reconstruct(expected, bank.event_map, bank.addresses)
+            # Each Pi reads its own coordinates of the same reconstruction.
+            content, place, time, _ = sigma.demux(bank.addresses.weight)
+            with torch.autocast(expected.device.type, enabled=False):
+                requested = F.linear(what.float(), content).movedim(-1, 0).clamp(0, 1)
+                located = (F.linear(where.float(), place) + F.linear(when.float(), time))
+                located = located.movedim(-1, 0).clamp(0, 1)
+            focus = bank.projection.reverse(requested, located)
+        else:
+            focus = None if bank.projection is None else bank.projection.reverse(expected)
+        return commit(tick, expected, focus)
 
     def perceive(self, tick):
-        """PS.forward for a cached encounter. Keep each Pi witness at its own location."""
-        from LookNetwork import spatial_match
+        """PS.forward applies the preceding PS.reverse to the live bank."""
         bank = tick.bank
-        located = bank.native_width is not None
-        field = self.read_bank(bank, tick.activity, located=located)
-        if not located:
+        field = self.read_bank(bank, tick.activity, located=bank.projection is not None)
+        if bank.projection is None:
             from GraphPump import gate
             return tick._replace(percepts=gate(field, tick.expectation, tick.beta),
                                  wires=tick.owner._reading_wires(bank, None))
-        direction = tick.location
-        location = None
-        if direction is not None:
-            match = [spatial_match(bank, lane, activity=tick.activity) for lane in direction.unbind(-1)]
-            location = 2 * torch.sigmoid(torch.stack(match, -1))
-        events = occurrence_gate(field.events, tick.expectation, location, tick.beta)
-        # Containment alone must not turn a union of parts into a new identity.
-        # Only a witnessed row of this extent can be a native motor address.
-        extent = bank.span[..., 1] - bank.span[..., 0]
-        native = (bank.native_width[:, None, None] == extent[None]) & (extent > 0)[None]
-        support = events * native[..., None]
-        wires = where_of(bank.table, bank.width)[..., 0]
-        field = replace(field, values=events, events=support)
-        return tick._replace(percepts=field, wires=wires)
+        wires = where_of(bank.table, bank.width)
+        location = F.normalize(wires.flatten(2).float(), p=1, dim=-1)
+        events, attention = bank.projection(field.events, location, tick.focus, tick.beta,
+                                            return_attention=True)
+        # Only sensory nominations are independent witnesses. Context
+        # apertures can carry evidence but cannot manufacture an STM leaf.
+        observed = events
+        if bank.nominated is not None:
+            observed = observed * bank.nominated[None, ..., None]
+        content = ~(self.place_mask | self.where_mask).index_select(0, bank.row_ids)
+        observed = observed * content[:, None, None, None]
+        return tick._replace(percepts=replace(field, values=events, events=observed, attention=attention),
+                             wires=wires[..., 0])
 
     def read_bank(self, bank, activity=None, look=None, *, fixation=None, located=False):
         """The basic percepts of a bank's readings over a look's table

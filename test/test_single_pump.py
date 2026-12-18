@@ -91,6 +91,9 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
         from Memory import STMChunks
         for name in ('_read_round', '_step_round', '_enqueue'):
             monkeypatch.setattr(SentenceAttends.Attends, name, forbidden)
+        import LookNetwork
+        monkeypatch.setattr(Salience, 'salience', forbidden)
+        monkeypatch.setattr(LookNetwork, 'spatial_match', forbidden)
         monkeypatch.setattr(Attention, 'select_occurrence', forbidden)
         monkeypatch.setattr(OccurrenceCredit, 'forecast', forbidden)
         monkeypatch.setattr(ModelAttention, 'forecast_percept', forbidden)
@@ -107,6 +110,15 @@ def test_live_walk_has_one_ascent_and_one_joint_descent(tmp_path, monkeypatch):
                 slot = STMChunks.at(tree)
                 assert torch.equal(tree[STMChunks.ROWS][0, slot[0]], peak.row[0])
                 assert torch.equal(tree[STMChunks.TRUTH][0, slot[0]], peak.evidence[0])
+                sigma = model._concept_owner().event_sigma
+                field = ascent[5]
+                event = field.event[0, peak.occurrence[0]]
+                stamp = field.attention[0, peak.occurrence[0]]
+                assert not event[sigma.form:].any()
+                stored = sigma.at(tree, slot)[0]
+                assert torch.equal(stored, sigma.stamp(event, stamp))
+                assert (tree[STMChunks.PERCEPTS][0, slot[0]] == -1).all()
+                assert not tree[STMChunks.PERCEPT_ACTIVITY][0, slot[0]].any()
             committed.append(written)
             return result, written
         monkeypatch.setattr(GraphPump, 'enqueue', check)
@@ -171,6 +183,8 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, spars
         monkeypatch.setattr(data, 'data_loader', lambda *a, **kw: SimpleNamespace(dataset=ds))
         opt = model.getOptimizer()
         session = model._inverse_session
+        weight = model._concept_owner().event_sigma.weight
+        assert any(p is weight for group in opt.param_groups for p in group["params"])
         import ViterbiCredit
         backup = ViterbiCredit.bellman_trace_backup
         credits = []
