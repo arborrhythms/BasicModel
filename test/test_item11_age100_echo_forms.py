@@ -214,50 +214,38 @@ def test_order_zero_proprioception_candidates_start_silent_for_reverse(tmp_path_
 
 
 @pytest.mark.usefixtures('eager_reading')
-def test_unsupervised_order_zero_backward_bounds_gradients_and_keeps_unseen_gate_alive(tmp_path_factory):
+@pytest.mark.parametrize('inverse', [False, True], ids=['optimizer', 'inverse'])
+def test_unsupervised_order_zero_backward_bounds_gradients_and_keeps_unseen_gate_alive(tmp_path_factory, monkeypatch, inverse):
     from Assessment import present_context
     from test_word_store import _build
+    from util import TheXMLConfig
 
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        inverse if key == 'architecture.training.inverseSigmaPi' else get(key, *args, **kwargs)))
     model = _build(tmp_path_factory)
     try:
         owner = model._concept_owner()
         sigma = owner.install_order_zero()
         model.inputSpace.data.has_supervised_outputs = False
 
-        # Synthetic extreme inverse gradient on order_zero and higher-order candidate Sigmas is clamped even without supervised outputs.
         opt = model.getOptimizer()
         opt.zero_grad()
         alloc = getattr(owner, '_concept_allocator', None)
         layer0 = None if alloc is None else alloc.layer(0)
         higher_sigmas = [s for s in getattr(layer0, 'orders', ()) if hasattr(s, 'bound_motor_gradients')]
         all_sigmas = [sigma, *higher_sigmas]
-        probe = sum(
-            s.candidate_weight.sum()
-            + (s.candidate_against.sum() if getattr(s, 'candidate_against', None) is not None else 0.0)
-            for s in all_sigmas
-        )
-        prev_state = (
-            getattr(model, '_sentence_backward', False),
-            getattr(model, '_sentence_optimizer', None),
-            getattr(model, '_sentence_cost_registry', None),
-            getattr(model, '_single_sentence_objectives', None),
-        )
-        try:
-            model._sentence_backward = True
-            model._sentence_optimizer = opt
-            model._sentence_cost_registry = model.errors
-            model._single_sentence_objectives = {'probe': probe * 1e6}
-            model._backward_training_loss(probe * 1e6, optimizer=opt)
-        finally:
-            (model._sentence_backward, model._sentence_optimizer,
-             model._sentence_cost_registry, model._single_sentence_objectives) = prev_state
-        for cand_sigma in all_sigmas:
-            limit = cand_sigma._candidate_init_scale()
-            assert cand_sigma.candidate_weight.grad is not None
-            assert float(cand_sigma.candidate_weight.grad.abs().max()) <= limit + 1e-9
-            if getattr(cand_sigma, 'candidate_against', None) is not None:
-                assert cand_sigma.candidate_against.grad is not None
-                assert float(cand_sigma.candidate_against.grad.abs().max()) <= limit + 1e-9
+        if inverse:
+            # Learning locally, the candidates are not autograd's: no
+            # gradient reaches them for bound_motor_gradients to bound, and
+            # the local learner bounds its own steps.
+            for cand_sigma in all_sigmas:
+                assert not cand_sigma.candidate_weight.requires_grad
+                assert cand_sigma.candidate_weight.grad is None
+                assert all(cand_sigma.candidate_weight is not p
+                           for group in opt.param_groups for p in group['params'])
+        else:
+            _assert_candidate_gradients_bounded(model, opt, all_sigmas)
 
         # Multiple unsupervised presentations must not blind cross_weight_gate on unseen percept columns.
         opt.zero_grad()
@@ -272,6 +260,38 @@ def test_unsupervised_order_zero_backward_bounds_gradients_and_keeps_unseen_gate
         assert int((gate[:, unseen_col] > 0.5).sum()) > 0
     finally:
         model.End()
+
+
+def _assert_candidate_gradients_bounded(model, opt, all_sigmas):
+    """A synthetic extreme gradient on order zero's and the higher orders'
+    candidates is clamped even without supervised outputs."""
+    probe = sum(
+        s.candidate_weight.sum()
+        + (s.candidate_against.sum() if getattr(s, 'candidate_against', None) is not None else 0.0)
+        for s in all_sigmas
+    )
+    prev_state = (
+        getattr(model, '_sentence_backward', False),
+        getattr(model, '_sentence_optimizer', None),
+        getattr(model, '_sentence_cost_registry', None),
+        getattr(model, '_single_sentence_objectives', None),
+    )
+    try:
+        model._sentence_backward = True
+        model._sentence_optimizer = opt
+        model._sentence_cost_registry = model.errors
+        model._single_sentence_objectives = {'probe': probe * 1e6}
+        model._backward_training_loss(probe * 1e6, optimizer=opt)
+    finally:
+        (model._sentence_backward, model._sentence_optimizer,
+         model._sentence_cost_registry, model._single_sentence_objectives) = prev_state
+    for cand_sigma in all_sigmas:
+        limit = cand_sigma._candidate_init_scale()
+        assert cand_sigma.candidate_weight.grad is not None
+        assert float(cand_sigma.candidate_weight.grad.abs().max()) <= limit + 1e-9
+        if getattr(cand_sigma, 'candidate_against', None) is not None:
+            assert cand_sigma.candidate_against.grad is not None
+            assert float(cand_sigma.candidate_against.grad.abs().max()) <= limit + 1e-9
 
 
 def test_sparse_sigma4_back_rows_lanes_scale_invariant_at_small_init():
