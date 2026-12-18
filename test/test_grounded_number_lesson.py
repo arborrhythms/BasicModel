@@ -69,9 +69,9 @@ def test_review_migrates_the_legacy_aperture_once_without_tying_parameters(sigma
     reader = LookNetwork(rows=4, width=4, concept_dim=0, stack=(0, 0), sigma_pi=sigma_pi)
 
     def top(head):
-        # The linear head's weight, or the singular values of the Sigma/Pi
+        # The linear head's weight, or the Sigma weight of the Sigma/Pi
         # head's zero-start last stage.
-        return head.stages[-1].sigma.svd.raw_sigma if sigma_pi else head.weight
+        return head.stages[-1].sigma.weight if sigma_pi else head.weight
 
     model = SimpleNamespace(inputSpace=SimpleNamespace(look_network=reader), _legacy_state_gate=True)
     opt = torch.optim.Adam(reader.parameters())

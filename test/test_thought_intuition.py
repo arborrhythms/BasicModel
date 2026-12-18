@@ -194,7 +194,7 @@ def test_firing_metadata_reaches_chooser_and_choice_loss_reaches_its_parameters(
     with torch.no_grad():
         if chooser.chooser.use_sigma_pi:
             # The trunk starts live; the head's last stage starts at zero.
-            chooser.chooser.sp_head.stages[-1].sigma.svd.raw_sigma.fill_(1.)
+            chooser.chooser.sp_head.stages[-1].sigma.weight.fill_(1.)
         else:
             first, last = chooser.chooser.mlp[0], chooser.chooser.mlp[-1]
             first.weight.zero_(); first.bias.fill_(1.)

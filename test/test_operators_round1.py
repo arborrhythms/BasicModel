@@ -7,38 +7,53 @@ import pytest
 import torch
 
 
-def test_look_gives_a_request_over_concepts_on_two_lanes():
+@pytest.mark.parametrize('sigma_pi', [False, True], ids=['linear', 'sigma_pi'])
+def test_look_gives_a_request_over_concepts_on_two_lanes(sigma_pi):
     """``look``'s request is expressed solely through a two-lane intension
     (``LookNetwork.ask`` / ``ask_against``): no separate bypass ``.where`` or
     ``.when`` heads exist on ``LookNetwork``."""
     from LookNetwork import LookNetwork
+    from chooser_fixtures import randomize_head
     rows, streams = 3, 2
-    read = LookNetwork(rows, 4)
+    read = LookNetwork(rows, 4, sigma_pi=sigma_pi)
     assert not hasattr(read, 'where')
     assert not hasattr(read, 'where_end')
     assert not hasattr(read, 'when')
+
+    def lane(head, units):
+        """A head's logits: the linear layer's, or the Sigma/Pi stack's read
+        plus its own bias."""
+        if not sigma_pi:
+            return head(units)
+        bias = read.ask_bias if head is read.ask else read.ask_against_bias
+        return read._ask(head, units) + bias.to(units)
+
     x = read.encoding.of(read.given(torch.rand(streams, rows, 2), torch.rand(streams, rows, 2)))
     units = read.units(x)
     request = read.look(x)
     assert request.shape == (rows, streams, 2)
     # The tops start at nothing: every concept is asked for by one half.
     torch.testing.assert_close(request[:, :, 0], torch.full_like(request[:, :, 0], .5))
-    torch.testing.assert_close(request[:, :, 1], torch.sigmoid(read.ask_against(units)).T)
+    torch.testing.assert_close(request[:, :, 1], torch.sigmoid(lane(read.ask_against, units)).T)
     # A read with weights asks by the logistic of its read, and the request's
     # gradient reaches the read's own weights.
     with torch.no_grad():
-        # Keep a hidden unit above the ReLU threshold for the gradient check.
-        read.first.weight[0].zero_()
-        read.first.bias[0] = 1.
-        read.ask.weight.normal_()
-        read.ask.bias.normal_()
+        if sigma_pi:
+            randomize_head(read.ask)
+        else:
+            # Keep a hidden unit above the ReLU threshold for the gradient check.
+            read.first.weight[0].zero_()
+            read.first.bias[0] = 1.
+            read.ask.weight.normal_()
+            read.ask.bias.normal_()
     units = read.units(x)
     request = read(units)
-    torch.testing.assert_close(request[:, :, 0], torch.sigmoid(read.ask(units)).transpose(0, 1))
-    torch.testing.assert_close(request[:, :, 1], torch.sigmoid(read.ask_against(units)).T)
+    torch.testing.assert_close(request[:, :, 0], torch.sigmoid(lane(read.ask, units)).transpose(0, 1))
+    torch.testing.assert_close(request[:, :, 1], torch.sigmoid(lane(read.ask_against, units)).T)
     request[..., 0].sum().backward()
-    assert bool(read.ask.weight.grad.abs().sum() > 0)
-    assert bool(read.first.weight.grad.abs().sum() > 0)
+    head, encoder = (read.ask, read.encoder) if sigma_pi else (read.ask, read.first)
+    assert sum(float(p.grad.abs().sum()) for p in head.parameters() if p.grad is not None) > 0
+    assert sum(float(p.grad.abs().sum()) for p in encoder.parameters() if p.grad is not None) > 0
 
 
 def test_saved_review22_roots_recover_multisets_and_recompose_exactly():

@@ -64,7 +64,7 @@ def test_owns_params_and_scores_are_differentiable(sigma_pi):
     if sigma_pi:
         # The head's last stage starts at zero: the first cost reaches that
         # top alone. One step on it, and the next reaches the tool rows.
-        assert ch.sp_head.stages[-1].sigma.svd.raw_sigma.grad is not None
+        assert ch.sp_head.stages[-1].sigma.weight.grad is not None
         step_reached(ch)
         cs, rs = ch.score_binary(x, reduced)
         (cs.sum() + rs.sum()).backward()
