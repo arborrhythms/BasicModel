@@ -144,8 +144,9 @@ def filtered_pair(w, x):
     if not w.size(1):
         return x.new_zeros(len(w), *x.shape[1:])
     with torch.autocast(x.device.type, enabled=False):
-        pos = w.relu() @ x[..., 0].reshape(w.size(1), -1).float()
-        neg = (-w).relu() @ x[..., 1].reshape(w.size(1), -1).float()
+        w = _work(w)
+        pos = w.relu() @ x[..., 0].reshape(w.size(1), -1).to(w.dtype)
+        neg = (-w).relu() @ x[..., 1].reshape(w.size(1), -1).to(w.dtype)
     return torch.stack((pos, neg), -1).reshape(len(w), *x.shape[1:]).to(x)
 
 
@@ -264,7 +265,7 @@ class Operator:
 
     def apply(self, x):
         with torch.autocast(x.device.type, enabled=False):
-            y = self.weight @ x.reshape(len(x), -1).float()
+            y = self.weight @ x.reshape(len(x), -1).to(self.weight.dtype)
         return y.reshape(len(self.weight), *x.shape[1:]).to(x)
 
     def restricted_inverse(self, y, support):
@@ -279,7 +280,7 @@ class Operator:
             m = torch.vmap(lambda a: inverse_matrix(factors(a)))(w)
             if w.requires_grad and torch.is_grad_enabled():
                 m = _Inverse.apply(w, m)
-            x = torch.bmm(m, y.float().flatten(1).T.unsqueeze(-1))
+            x = torch.bmm(m, y.to(m.dtype).flatten(1).T.unsqueeze(-1))
         return x.squeeze(-1).T.reshape(self.weight.size(1), *y.shape[1:]).to(y)
 
     def inverse(self, y, *, conditional=False, columns=None):
@@ -287,7 +288,7 @@ class Operator:
         if columns is not None:
             m = m.index_select(0, columns)
         with torch.autocast(y.device.type, enabled=False):
-            x = m @ y.reshape(len(y), -1).float()
+            x = m @ y.reshape(len(y), -1).to(m.dtype)
         return x.reshape(len(m), *y.shape[1:]).to(y)
 
     def record_sample(self, x, y):
@@ -364,7 +365,7 @@ class Operator:
     @torch.no_grad()
     def oja(self, x, y, rate, *, defer_refresh=False):
         """Matched input/output columns. Sanger updates and diagonal regression."""
-        x, y = x.float().flatten(1), y.float().flatten(1)
+        x, y = x.to(self.weight.dtype).flatten(1), y.to(self.weight.dtype).flatten(1)
         if not x.size(1) or not self.weight.numel():
             return self.weight if defer_refresh else None
         scale = torch.maximum(x.norm(dim=0), y.norm(dim=0)).clamp_min(1.)
