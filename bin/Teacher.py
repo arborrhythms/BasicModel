@@ -1125,11 +1125,15 @@ class Teacher:
             cls.teach(model, lessons[name], optimizer, previous_input=name == stages[0])
             return
         earlier = stages[:stages.index(name)]
-        # Work in small groups so that the learner does not see a long block
-        # of current-input answers before the next delayed retrieval.
-        for start in range(0, len(lessons[name]), 4):
-            cls.teach(model, lessons[name][start:start+4], optimizer)
-            cls.review_batch(model, lessons, earlier, optimizer, start)
+        # Each independent lane gets one presentation before the review.
+        # Rotate the review by its own width, even with a larger training
+        # batch, so repeated reviews don't revisit just the first names.
+        width = 4
+        if getattr(model, 'no_backprop', False) and model.single_pump:
+            width = max(width, getattr(model, '_lesson_batch_size', 1))
+        for group, start in enumerate(range(0, len(lessons[name]), width)):
+            cls.teach(model, lessons[name][start:start+width], optimizer)
+            cls.review_batch(model, lessons, earlier, optimizer, group * 4)
 
     @staticmethod
     def recall_diagnostics(model):
@@ -1245,6 +1249,10 @@ class Teacher:
         if admission:
             cls.teach(model, forms, optimizer)
             record['form recognition'] = dict(practiced=len(forms))
+            if getattr(model, 'no_backprop', False):
+                # The full delayed-question lesson immediately follows.
+                # Both phrasings use the same delayed source.
+                return record
         for skill, cases in (() if admission else prerequisites):
             before = cls.score(model, cases)
             record[skill] = dict(before=before)
@@ -1267,7 +1275,7 @@ class Teacher:
         return record
 
     @classmethod
-    def prepare_early(cls, model, optimizer, output, epochs):
+    def prepare_early(cls, model, optimizer, output, epochs, *, recall_follows=False):
         cut = cls.train_cut(model, output, epochs)
         if cut['status'] != 'passed':
             return False
@@ -1278,7 +1286,8 @@ class Teacher:
             present_contexts(model, [Question('', None, context=(word,)) for word in group])
             model.dispatch_per_row_reset([True] * len(group))
         cls.teach(model,[Question(name,name) for name in names],optimizer)
-        cls.teach(model, [q for q in recall if q.text == recall[0].text], optimizer, previous_input=True)
+        if not recall_follows:
+            cls.teach(model, [q for q in recall if q.text == recall[0].text], optimizer, previous_input=True)
 
     @classmethod
     def reinforce(cls, model, optimizer, task, attempt, youngest, counts):
@@ -1455,7 +1464,11 @@ class Teacher:
                 if name in (echo, 'one word', 'recognise a form'):
                     cls.begin_echo_lesson(model, include_act=True)
                 if prepare and resume is None and not attempts:
-                    ready = (cls.prepare_early(model, optimizer, output, epochs)
+                    # The next lesson already covers every delayed question.
+                    delayed_lesson = (gate and single_pump and name == 'one word'
+                                      and getattr(model, 'no_backprop', False) and guide_recall is True)
+                    options = {'recall_follows': True} if delayed_lesson else {}
+                    ready = (cls.prepare_early(model, optimizer, output, epochs, **options)
                              if prepare is True else prepare(model, optimizer))
                     if ready is False:
                         report['first_unmet'] = 'held-out cut'

@@ -7990,3 +7990,98 @@ Compare both bricks, including run and commit times, memory, held-out
 reconstruction and answers, against the specified `9f87fae7e1` control without
 the new switches. Require the native 0 / 1 / 0 census, 0 / 0 / 0 solves and
 zero steady graphs. Keep the flag off until all Stage 4 gates pass.
+
+## No-backprop Stage 4 fixes, December 18
+
+Base `207d93bbae`. The local learner remains opt-in. All measurements below
+were taken on CPU with one thread per worker, eager execution, AMP off and
+autoload disabled. They do not establish MPS performance.
+
+### Why echo lost letters
+
+On a failing age-0.75 checkpoint, eight chart words produced only one exact
+echo. Restoring the same checkpoint between interventions isolated the cause.
+
+| Intervention on that checkpoint | Exact echoes in the sample |
+| --- | ---: |
+| Unchanged | 1/8 |
+| Zero cursor offsets only | 1/8 |
+| Zero idle phase table only | 1/8 |
+| Zero operator phase table only | 8/8 |
+
+The selector must acquire and emit each current constituent at the right time.
+Lost emissions leave holes or a short tail. The largest raw phase weight was
+0.1373. The old Bellman writer multiplied the mean error by the mean stage
+indicator and added it to the stored weight. The reader applies a cubic and
+then an inverse hyperbolic sine to that weight. A small cost correction could
+therefore overwhelm the next decision. The new writer uses the normalized
+per-decision correlations and applies the **inverse of the score chart** once
+at publication. No inverse of enqueue, act or a grammar rule is needed.
+
+The first admission lesson now teaches each delayed question in the regular
+batch instead of repeating the fixed question in preparation. A miss formerly
+triggered two earlier lesson reviews for every four echo presentations. The
+fallback now reviews once per independent training batch, rotating the earlier
+examples. Memory protection, chart cases and scoring are unchanged.
+
+A selector-only diagnostic reached 1.00. The subsequent CPU gate kept **all
+local writers** enabled and reloaded at 1.00 with 8/8 recall, 8/8 form,
+19/19 echo and 10/11 Felix. The first attempt retained 119 LTM entries, 74
+protected. There was no echo fallback. The gate reported 130.49 s, 1.658
+sent/s and 1.380 chart cases/s while a large probe was also running. The
+109 s ArborStudio target still requires hardware verification.
+
+### Why the second brick was more expensive
+
+The benchmark's `wide_rows` counts rows in newly constructed operators.
+Cache hits explain why 6,011 fell to 422 while the work grew. In a direct
+B=8 S=1 round profile both bricks made 216 window reads over 48,384 total
+columns. The first brick had no multibyte candidates. The second reserved
+10 extra native runs and 26 spelling matches per lane in the worst case.
+These nominations can refer to the same extent. The old bound reserved
+space for many more overlapping matches than the delivered bytes allowed.
+
+The delivery now counts adjacent bytes before the packet. At a given start,
+each distinct candidate length with that prefix can contribute at most one
+interval. The device still selects the matches, preserves overlaps and checks
+capacity. The conservative inventory bound remains available for other inputs.
+On the second brick the cumulative number of elements passed to the window
+Pi products fell from 267,970,560 to 164,136,960. Direct profiled wall time
+went from 16.35 to 15.01 s across those two runs with identical reconstruction.
+These are individual observations under shared CPU load.
+
+The local learner scatters into private fp32 accumulators, reuses the ascent
+addresses and matched Pi chart, and batches motor credit in groups of up to
+16 rounds using the original motor predictions. Silent lanes supply zero
+credit. The compiled Bellman region includes the terminal drain. The CPU
+fullgraph test compares it to eager through mixed rollovers. Offline
+ExecuTorch lowering of the 247-node functional smoke still produced one MLX
+delegate, three tuple element reads and a 16,772-byte program.
+
+### CPU verification and remaining gates
+
+Ran `test/probe_brick_host_boundary.py --tree-pump --sparse-graph --no-branch-on-choice --no-backprop --seed 1 --profile` with the indicated batch and sentence counts, one warmup and one measured brick. Both probes exited 0.
+
+| B | S | Complete | Steady s | sent/s | run exclusive s | Reconstruction | Reads | Eager graphs |
+|---|---|---|---|---|---|---|---|---|
+| 8 | 1 | 8 | 27.577 | 0.290 | 21.427 | 0.5009148120880127 | 0/1/0 | 0 |
+| 16 | 4 | 53 | 156.078 | 0.340 | 139.205 | 0.33038297295570374 | 0/1/0 | 0 |
+
+B=16 S=4 still processes 1,788,067,840 window elements after warmup
+versus 945,817,600 in brick 0. The second brick remains slower on CPU.
+The host census adds instrumentation overhead to these timings.
+
+184 CPU tests passed across no-backprop, Sigma/Pi, sparse graph, Teacher
+gate, progress score ordering and documentation links. The isolated worktree
+used a temporary mirror with the parent WikiOracle docs for link checks.
+
+After tightening the capacity bound, a fresh CPU rerun of
+`make -o .venv/.installed-bin age_gate AGE_GATE_ARGS=--no-backprop`
+using the installed environment exited 0. Reload age was 1.00 with 8/8,
+8/8, 19/19 and 10/11 respectively. It took 132.31 s at 1.647 sent/s and
+1.361 chart cases/s. The last LTM check reported 122 entries, 80 protected.
+
+On ArborStudio repeat three fresh MPS bf16 admissions against 109 s, compare
+brick 1 against the matched control in eager and Inductor, and rerun the
+native ATen and solve audits. Require 0/1/0 reads, 0/0/0 solves and zero
+steady compilations. The eager CPU graph count cannot certify Inductor.

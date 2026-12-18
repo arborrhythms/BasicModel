@@ -484,6 +484,50 @@ def least_of_greater(x, c, chunk=1 << 24):
     return torch.maximum(taken, kept)
 
 
+def delivery_capacity(surfaces, byte_rows):
+    """Count adjacent bytes in the existing delivery, before opening a packet.
+
+    This is a size bound only. The native device lookup remains responsible
+    for every match, including overlapping forms. No extents are staged.
+    """
+    from collections import Counter
+    if byte_rows is None:
+        return None
+    counts = []
+    for surface in surfaces:
+        raw = surface.encode('utf-8', 'surrogateescape')
+        counts.append(Counter(zip(raw, raw[1:])))
+    reverse = {}
+    for byte, row in enumerate(byte_rows):
+        if row >= 0:
+            if row in reverse:
+                return None
+            reverse[row] = byte
+    return reverse, counts
+
+
+def extra_capacity(delivery, patterns, candidates):
+    """Every additional interval has a two-byte prefix and a length.
+
+    Count each (prefix, length) once even when a native run and a spelling
+    nominate the same span. Masking can only remove non-NUL matches.
+    """
+    reverse, counts = delivery
+    lengths = {}
+    for form in candidates:
+        if 0 in form:
+            return None
+        if len(form) > 1:
+            lengths.setdefault((form[0], form[1]), set()).add(len(form))
+    for run in patterns:
+        # Element input consists exclusively of one native row per byte.
+        if run[0] in reverse and run[1] in reverse:
+            key = reverse[run[0]], reverse[run[1]]
+            lengths.setdefault(key, set()).add(len(run))
+    return max((sum(len(lengths.get(key, ())) * n for key, n in lane.items())
+                for lane in counts), default=0)
+
+
 def window_capacity(patterns, width, extent):
     """Bound runs touching the window, including those crossing either edge.
 
@@ -2716,14 +2760,19 @@ class BasicPercepts(nn.Module):
             if options.get('element_input') and bound is not None:
                 extras = (run_capacity(patterns, part_ids.shape[1]) +
                           run_capacity(candidates, width))
+                delivery = options.get('delivery_capacity')
+                if delivery is not None:
+                    proposed = extra_capacity(delivery, patterns, candidates)
+                    if proposed is not None:
+                        extras = min(extras, proposed)
                 seats = min(seats, max(1, bound + extras))
                 if options.get('delivered') is not None:
                     limit = min(limit, options['delivered'])
                 if plan is not None and plan.max_packed > 1 and getattr(plan, 'max_occurrences', 0):
                     extent = plan.max_occurrences
-                    stream_occurrences = min(seats, extent +
-                        window_capacity(patterns, part_ids.shape[1], extent) +
-                        window_capacity(candidates, width, extent))
+                    window_extras = (window_capacity(patterns, part_ids.shape[1], extent) +
+                                     window_capacity(candidates, width, extent))
+                    stream_occurrences = min(seats, extent + min(extras, window_extras))
                 require_sentence_tensor(spans[..., 1] <= limit, 'percept outside delivered bytes',
                                         OverflowError, streams=True)
             if options.get('shared_encoding'):

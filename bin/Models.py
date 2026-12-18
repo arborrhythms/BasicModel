@@ -8773,6 +8773,9 @@ class BasicModel(BaseModel):
             'chunk_journal_push': _compile_region(ChunkJournal._push_core),
             'stm_parse_apply': _compile_region(STMParse._apply_core),
         }
+        if getattr(self, 'no_backprop', False):
+            from ViterbiCredit import pump_transition
+            self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition)
         _lang = getattr(self, "languageSpace", None)
         if _lang is not None and hasattr(_lang, "sync_enabled_tree_ops"):
             _lang.sync_enabled_tree_ops()
@@ -9347,7 +9350,10 @@ class BasicModel(BaseModel):
         delivery = self.inputSpace._staged_delivery
         seat = getattr(getattr(self, 'perceptualSpace', None), 'seat_bytes', None)
         if delivery is not None and seat is not None:
-            seat(delivery[1])
+            byte_rows = seat(delivery[1])
+            if getattr(self, 'single_pump', False) and getattr(self, 'no_backprop', False):
+                from BasicPercepts import delivery_capacity
+                self.inputSpace._staged_capacity = delivery_capacity(delivery[1], byte_rows)
             self._delivery_seated = delivery[0]
             ws = getattr(self, 'wholeSpace', None)
             # Property declaration changes the grouping used by the cut.

@@ -93,6 +93,8 @@ def main():
                         if name in ('_field_pi_columns', 'occupied_products', '_field_codes',
                                     'order_field_pi_sparse', 'order_field_pi_dense', 'field', 'order_fields'):
                             key = ('down.' if 'descend' in regions else 'up.') + name
+                        if name == 'field' and 'descend' not in regions:
+                            calls['pool_elements'] += a[0].shape[-1] * a[1].numel()
                         if name == 'read_bank':
                             bank = a[1]
                             look = a[3] if len(a) > 3 else kw.get('look')
@@ -113,7 +115,19 @@ def main():
                 return measure
             if args.profile:
                 if args.sparse_graph:
-                    from SparseGraph import Operator
+                    from SparseGraph import Operator, Sigma
+                    # Matrix construction counts include cold predictor
+                    # caches. Count actual graph work independently.
+                    window = Sigma.window
+                    def count_window(bank, *a, **kw):
+                        calls['window_reads'] += 1
+                        calls['window_columns'] += len(bank.ids)
+                        source, pooled = a[1], a[5]
+                        calls['window_readings'] += source.shape[2]
+                        calls['window_sources'] += source.shape[0]
+                        calls['window_products'] += pooled.numel()
+                        return window(bank, *a, **kw)
+                    patch.setattr(Sigma, 'window', count_window)
                     prepare = timed(Operator.__init__)
                     def matrix(op, *a, **kw):
                         prepare(op, *a, **kw)
@@ -135,6 +149,7 @@ def main():
                         patch.setattr(cls, name, timed(getattr(cls, name)))
             if args.profile_rounds:
                 import GraphPump
+                import ViterbiCredit
                 import GraphTree
                 import Salience
                 from BasicPercepts import BasicPercepts
@@ -149,7 +164,9 @@ def main():
                     (SharedEncoding, ('stm', 'given')),
                     (AttentionNetwork, ('units', 'scores', '_pending', 'percepts', 'predict_value')),
                     (ComposeRounds, ('choose',)),
-                    (GraphPump, ('enqueue', 'register', 'output')),
+                    (GraphPump, ('enqueue', 'register', 'output', 'act')),
+                    (LocalLearningSession, ('append', 'coordinates', 'record_stroke', 'flush_strokes')),
+                    (ViterbiCredit, ('pump_transition',)),
                     (Salience, ('imagine', 'visualize')),
                     (BasicPercepts, ('read_bank',)),
                     (ConceptualSpace, ('descend', '_field_codes', '_active_order_zero_rows',
