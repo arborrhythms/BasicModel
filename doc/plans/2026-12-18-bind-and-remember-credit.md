@@ -1,4 +1,4 @@
-# Coupled Credit Assignment for `bind()` and `remember()`
+# Coupled Credit Assignment for `bind()`, `remember()`, and Inner Reader Hooks
 
 **Next-round implementation spec (Item 1.0 / post-cleanup), 2026-12-18.**
 Builds directly on [2026-12-18-pre-gpu-lock-cleanup.md](2026-12-18-pre-gpu-lock-cleanup.md)
@@ -10,118 +10,94 @@ Execute **after** §§1–5 of the pre-GPU-lock cleanup round land and verify.
 
 ---
 
-## 1. The Current Gap in `ReferenceClose.py`
+## 1. Core Insight: "Bind Everywhere" Into Soft Normalized Identity Subtrees
 
-`remember()` takes **no arguments**: once the outer chooser calls `remember()`, there is
-no second choice to make, so outer chooser credit (`OperatorCritic['remember']`) is all it
-needs.
+Decision (Alec, 2026-12-18): borrow credit assignment directly from the **normalized
+graph's edge masses** over the temporal-identity subtrees `bind()` creates, instead of
+treating `bind()` as a hard discrete outer + inner RL choice.
 
-`bind()` makes **two separate decisions**:
-1. **Outer decision (when to call `bind()`):** handled by `OperatorCritic['bind']` in
-   [AttentionNetwork.py](../../bin/AttentionNetwork.py).
-2. **Inner decision (which referent $c \in \{\text{fresh}, I_1, \dots, I_K\}$ to bind to):**
-   handled by `ReferenceClose` in [ReferenceClose.py](../../bin/ReferenceClose.py).
+### The gap in `ReferenceClose.py` today
 
-### What `ReferenceClose.py` actually does today
+- `remember()` takes **no arguments**, so outer chooser credit (`OperatorCritic['remember']`)
+  plus its LTM birth-witness rebate is all it needs.
+- `bind()` decides *which* accessible referent $c \in \{\text{fresh}, I_1, \dots, I_K\}$
+  in MTM/LTM explains a mention.
+- Today [ReferenceClose.py](../../bin/ReferenceClose.py) scores candidates with a flat
+  linear dot product `features.detach() @ self.policy` (`FEATURES = 14`), and under
+  `noBackprop=true` (lines 791–794) updates `self.policy` **only** against the immediate
+  hard-coded proxy `cost = (1 - f[1]) - f[2]` — ignoring the other 12 features, skipping
+  `selected == 0` (`fresh`), and receiving **zero** downstream graph/query credit.
 
-- Scores each candidate referent with a flat linear dot product
-  `features.detach() @ self.policy` over **`FEATURES = 14`** features:
-  `candidate_coverage`, `request_coverage`, `prediction`, `prime`, `form`,
-  candidate/request `role`, `where` overlap, 4-wire `gap`, `difference` from last member,
-  and `in_stm`.
-- Under `noBackprop=true` ([ReferenceClose.py](../../bin/ReferenceClose.py), lines 791–794),
-  `choose()` performs **only** this local update:
-  ```python
-  if session is not None and selected > 0:
-      f = features[selected - 1]
-      cost = (1 - f[1]).clamp_min(0) - f[2]
-      session.q(self.policy, (-cost - menu[selected]) * f / (1.e-6 + f.square().sum()))
-  ```
-- **Four gaps in that rule:**
-  1. It optimizes against a **hard-coded immediate proxy** (`request_coverage` and
-     `prediction` — indices 1 and 2) rather than actual downstream query outcomes.
-  2. It ignores the other 12 features (`where` overlap, 4-wire recency `gap`, `difference`,
-     `role`, `form`, `prime`, `in_stm`) except as incidental gradient noise.
-  3. It skips `selected == 0` (choosing a **fresh** temporal-identity hub), so it never
-     learns when allocating a new referent beats merging.
-  4. It receives **zero** feedback from the normalized graph or from later queries that
-     route through the temporal-identity hub `I_k`.
+### Why "bind everywhere" beats hard discrete RL
+
+| Approach | Outer `OperatorCritic['bind']` bottleneck | Split-identity / missing-bind blind spot | How `BindTargetCritic` learns |
+|---|---|---|---|
+| Hard discrete RL (pick 1 candidate or skip) | Must explore *whether* to call `bind()` | Skipping hides candidate merges; bad merge hides `fresh` | Delayed RL over one sampled guess per episode |
+| **Bind everywhere (soft normalized subtrees)** | **Removed** — candidate links + `fresh` residual mass $u$ attach softly up front | **Eliminated** — `fresh` and all eligible hubs $I_k$ compete in parallel in one normalized graph pump | **Direct local distillation** of the graph's settled edge masses over the created identity subtrees |
+
+Because the graph uses Option 2 column-normalized Σ, edge weights over a mention's
+identity subtree are already real shares of probability/evidence mass in $[0, 1]$ — and
+downstream `mass × outcome` credit runs inside the exact same pump infrastructure.
 
 ---
 
-## 2. Inner Target Critic: `BindTargetCritic` (Option 2 Invertible Σ/Π)
-
-Gate behind opt-in `architecture.bindTargetCritic` in `data/model.xsd` (default `false`
-until Stage 5 acceptance passes).
-
-- Replaces `features @ self.policy` with a small **invertible Option 2 Σ/Π cost
-  predictor** over the 14 candidate features $\phi(c)$ encoded on complementary two-pole
-  lanes (`[14, 2]`, normalized to $[0, 1]$):
-  - **Π layer:** `H = 8` partition-of-unity conjunctions ($\sum_h p_h \le 1$, keeping
-    `log`/`exp` inside Π).
-  - **Σ layer:** column-normalized linear Σ with residual edge-mass $u$ and two-pole
-    output $Q_{\text{bind}}(c) = y^+ - y^- \in [-1, +1]$ — **zero** `tanh`, **zero**
-    `bounded_atanh`, **zero** `F.softplus`.
-- **Decision rule (cost-minimizing, matching `OperatorCritic`):**
-  - The `fresh` / dummy referent baseline sits at fixed cost **`0.0`**.
-  - A candidate $I_k$ is preferred for merging when $Q_{\text{bind}}(I_k) < 0.0$.
-  - Otherwise (`min Q >= 0.0`), `bind()` allocates a fresh temporal-identity hub.
-- Because the Π layer forms conjunctions across the 14 features, `BindTargetCritic` can
-  learn rules a linear dot product cannot — e.g., *(recent + matching role + low property
-  difference → merge)* vs *(matching word + incompatible property / disputed channel →
-  fresh)*.
-- Runs its inverse update (`Sigma` analytic inverse + `Pi` Newton–Schulz inverse) inside
-  `torch.autocast(..., enabled=False)` (fp32).
-
----
-
-## 3. Per-Link `[B, Kb, M]` Birth-Witness Buffers & LTM Row Slab
+## 2. Per-Link `[B, Kb, M]` Buffers & LTM Row Slab
 
 Zero Python dicts, fixed shape, checkpoint-serializable, atomically rolled back on a
 rejected `BreakPacket`.
 
 ### On `BindSymbolLinks` ([TemporaryPools.py](../../bin/TemporaryPools.py)) — per link `(b, k, m)`
 
-Extend along the existing `[B, Kb, M]` member axis (alongside `sigma_weight`,
-`sigma_occ`, `sigma_intension`, `sigma_evidence`):
+Extend along the existing `[B, Kb, M]` member axis (alongside normalized
+`sigma_weight`, `sigma_occ`, `sigma_intension`, `sigma_evidence`):
 
 | Buffer | Shape / Dtype | Meaning |
 |---|---|---|
-| `link_choose_witness` | `[B, Kb, M, D_choose]`, `bf16` | Outer chooser state `z_choose` when link $(b, k, m)$ was written |
-| `link_target_features` | `[B, Kb, M, 14]`, `bf16` | Candidate features $\phi(c^*)$ of the chosen referent (or highest-scored rejected candidate when `link_is_fresh=True`) |
-| `link_is_fresh` | `[B, Kb, M]`, `bool` | `True` when this link opened a new hub instead of merging |
+| `link_target_features` | `[B, Kb, M, 14]`, `bf16` | Candidate features $\phi(c)$ of the attached link (or best rejected candidate when `link_is_fresh=True`) |
+| `link_is_fresh` | `[B, Kb, M]`, `bool` | `True` for the `fresh` residual-mass link on a mention's identity subtree |
 | `link_settled` | `[B, Kb, M]`, `bool` | `True` once settled at least once (prevents double-charging `+c_op`) |
 | `link_mass_accum` | `[B, Kb, M]`, `fp32` | Cumulative normalized mass routed through link $(b, k, m)$ |
 
-*(When `link_is_fresh=True`, updating `BindTargetCritic` at the best rejected candidate's
-features teaches the merge/fresh boundary directly: a good fresh allocation lowers the
-incentive to force-merge into that wrong candidate; a missed merge raises it.)*
+*(Optional `link_choose_witness [B, Kb, M, D_choose]` is only needed when explicit
+chooser-gated `bind()` is enabled; under soft bind-everywhere mode, no outer
+`OperatorCritic['bind']` witness is required.)*
 
 ### On LTM (for `remember()`) — per idea row
 
 | Buffer | Shape / Dtype | Meaning |
 |---|---|---|
-| `ltm_choose_witness` | `[N_ltm, D_choose]`, `bf16` | Outer chooser state `z_write` when row was stored by `remember()` |
+| `ltm_choose_witness` | `[N_ltm, D_choose]`, `bf16` | Outer chooser state `z_write` when the row was stored by `remember()` |
 | `ltm_settled` | `[N_ltm]`, `bool` | `True` once settled on recall or unused eviction |
+
+### Inner scorer: `BindTargetCritic` (Option 2 Invertible Σ/Π)
+
+Opt-in behind `architecture.bindTargetCritic` in `data/model.xsd` (default `false`).
+Replaces `features @ self.policy` with a small invertible Option 2 Σ/Π predictor over
+the 14 candidate features $\phi(c)$ encoded on complementary two-pole lanes (`[14, 2]`):
+- `H = 8` partition-of-unity Π conjunctions (keeping `log`/`exp` inside Π),
+- Column-normalized linear Σ with residual edge-mass $u$ (**zero** `tanh`, `bounded_atanh`,
+  or `F.softplus`), producing prior soft link masses $\tilde{w}_0(c) \in [0, 1]$ (with
+  `fresh` absorbing the residual mass $u$).
 
 ---
 
-## 4. Coupled Normalized `mass × outcome` Credit Flow
+## 3. Coupled Normalized `mass × outcome` Update Over Identity Subtrees
 
-**Prerequisite:** Option 2 column-normalized Σ ([2026-12-18-pre-gpu-lock-cleanup.md](2026-12-18-pre-gpu-lock-cleanup.md) §2),
-so every edge weight in the graph is a real share of probability/evidence mass in $[0, 1]$.
+**Prerequisite:** Option 2 column-normalized Σ ([2026-12-18-pre-gpu-lock-cleanup.md](2026-12-18-pre-gpu-lock-cleanup.md) §2).
 
-### Per-link routed mass $\mu_{k, m}$
+### Step 1 — Soft attach ("bind everywhere")
+When a mention opens a binding site, attach soft normalized candidate links into the
+eligible temporal-identity hubs $I_1, \dots, I_K$ **plus** a `fresh` residual-mass slot,
+initialized from `BindTargetCritic`'s prior $\tilde{w}_0(c)$ (renormalized to sum $\le 1$
+with residual $u$ on `fresh`).
 
-When a later query or descent step routes mass $M_k \in [0, 1]$ through temporal-identity
-hub `I_k`'s pass-through symbol seat, each member link $m$ receives its normalized share:
+### Step 2 — Per-link routed mass $\mu_{k, m}$
+When a later query or descent step routes mass $M_k \in [0, 1]$ through hub `I_k`'s
+pass-through symbol seat, member link $m$ receives its exact share:
 $$\mu_{k, m} = M_k \cdot \tilde{w}_{k, m} \in [0, 1], \qquad
   \tilde{w}_{k, m} = \frac{\text{sigma\_weight}[b, k, m]}{\sum_{m'} \text{sigma\_weight}[b, k, m'] + \varepsilon}$$
 
-### Signed outcome $v \in [-1, +1]$ (no missing-write penalty!)
-
-Do **not** charge `+c_op` immediately at write time (avoids cold-start extinction before
-the paired query arrives). Settle only on one of four events:
+### Step 3 — Signed outcome $v \in [-1, +1]$ (no missing-write penalty!)
 
 | Event | Trigger | Signed outcome $v$ |
 |---|---|---|
@@ -130,73 +106,60 @@ the paired query arrives). Settle only on one of four events:
 | **Harmful use (bad merge)** | Downstream query routes through `I_k` with high answer/reconstruction error | $v = +(c_{\text{op}} + \alpha \cdot \text{err}) > 0$ |
 | **Unused eviction** | `sigma_scheduled_delete` / refcount → 0 / LTM forgetting / document rollover while `settled == False` | $v = +c_{\text{op}} > 0$ (ordinary step cost only) |
 
-Because helpful uses produce negative net cost $c_{\text{op}} - R < 0$, any write whose
-expected benefit exceeds $c_{\text{op}}$ strictly beats skipping (`0`), and unused writes
-pay $+c_{\text{op}}$ and self-extinguish — **no missing-`bind()` or missing-`remember()`
-penalty is required.**
-
-### One shared scalar, three coupled updates
-
-For each active `(b, k, m)` link on a query/settlement event, compute the single credit
-signal $\delta_{k, m} = \mu_{k, m} \cdot v$ (submitted inside [LocalLearning.py](../../bin/LocalLearning.py)
-and committed atomically on a sound `BreakPacket`):
-
+### Step 4 — Graph update + local distillation (inside `LocalLearning.py`, fp32, no autocast)
 1. **Graph link weight (`sigma_weight[b, k, m]`):**
-   Subtract $\eta_g \cdot \delta_{k, m}$ (clamped $\ge 0$ and renormalized across hub `I_k`),
-   strengthening links that carry correct answers and pruning contradicting/harmful links.
-2. **Inner target critic (`BindTargetCritic`):**
-   Update at `link_target_features[b, k, m]` toward target cost $v$ weighted by $\mu_{k, m}$
-   (analytic Σ inverse + batched Newton–Schulz Π inverse, fp32 without autocast).
-3. **Outer chooser (`OperatorCritic['bind']` / `OperatorCritic['remember']`):**
-   Update at `link_choose_witness[b, k, m]` (for `bind()`) or `ltm_choose_witness[row]`
-   (for `remember()`) toward target cost $v$ weighted by $\mu_{k, m}$ (or `1.0` for LTM
-   recalls/evictions).
+   Update with $\delta_{k, m} = \mu_{k, m} \cdot v$ (subtract $\eta_g \delta_{k, m}$, clamp
+   $\ge 0$, renormalize over the mention's subtree) — strengthening helpful links and
+   draining contradicting/harmful links while leaving earlier good links on `I_k` intact.
+2. **Distill `BindTargetCritic` from settled edge masses:**
+   Once a subtree settles (or at brick commit for settled links), train `BindTargetCritic`
+   via local analytic Σ inverse + batched Newton–Schulz Π inverse at
+   `link_target_features[b, k, m]` to match the settled normalized edge-mass share
+   $\tilde{w}^*_{k, m}$. Over time, the prior sharpens so hopeless candidates start near
+   zero mass and can be pruned cleanly before writing links.
+3. **`remember()` outer rebate:**
+   On LTM recall or unused eviction, settle `OperatorCritic['remember']` at
+   `ltm_choose_witness[row]` with signed target $v$ (allowing $c_{\text{op}} - R < 0$).
 
-*(Note: remove the hard `0.0` lower clamp in `CostTape` / settlement paths for these
-rebate targets so $c_{\text{op}} - R < 0$ is preserved cleanly inside two-pole linear Σ.)*
-
----
-
-## 5. Plain-English Walkthrough
-
+### Plain-English walkthrough
 Input: *"A cat walked in. Felix barked. It jumped."* → Query: *"What jumped?"* (`cat`).
 
-1. **Two hubs exist:** `I_cat` (`cat`, `walked in`) and `I_Felix` (`Felix`, `barked`).
-2. **On `"It"`:** Outer chooser calls `bind()`. Inner `BindTargetCritic` scores both
-   `I_cat` and `I_Felix` (plus `fresh` at cost `0.0`), records `z_choose` and the chosen
-   candidate's 14 features $\phi(c^*)$ in the new link slot `(b, k, m)`.
-3. **If `bind()` wrongly merges `"It" → I_Felix`:**
-   - Normalized mass routes heavily through the `"It"` link ($\mu \approx 0.6$) when
-     *"What jumped?"* reads `I_Felix` and answers `Felix` instead of `cat` (high error).
-   - Also, if `I_Felix` carries incompatible properties (`barked` vs `cat`), the disputed
-     channel $\Delta d$ fires immediately on that link.
-   - All three learners receive $\mu \cdot (+v) > 0$:
-     - Graph weakens the `"It" → I_Felix` link weight.
-     - `BindTargetCritic` raises predicted cost of merging `phi(It, I_Felix)` above `0.0`.
-     - `OperatorCritic['bind']` raises cost of calling `bind()` in that ambiguous state.
-4. **If `bind()` merges `"It" → I_cat`:**
-   - Mass routes through `"It" → I_cat` ($\mu \approx 0.6$) into the correct answer `cat`
-     (low error → rebate $v = c_{\text{op}} - R < 0$).
-   - All three learners receive $\mu \cdot (-|v|) < 0$:
-     - Graph reinforces `"It" → I_cat`.
-     - `BindTargetCritic` pushes `Q_bind(phi(It, I_cat))` further below `0.0`.
-     - `OperatorCritic['bind']` reinforces calling `bind()` in that state (strictly
-       cheaper than skipping `0.0`).
-5. **If `"It"` is never queried and expires on rollover:**
-   - `settled == False` triggers ordinary step cost $+c_{\text{op}} > 0$ — no extra
-     missing-write or wasted-slot heuristic.
+1. On *"It"*, **bind everywhere** writes soft normalized links in parallel to `I_cat`,
+   `I_Felix`, and `fresh` (using `BindTargetCritic`'s prior $\tilde{w}_0$).
+2. *"It"* → `I_Felix` immediately sees incompatible properties (`barked` vs `cat`) →
+   disputed channel $\Delta d > 0$ drains mass from `I_Felix` toward `I_cat` / `fresh`.
+3. *"What jumped?"* routes mass through the remaining identity subtree and gets the
+   right answer `cat` (`v = c_op - R < 0`), concentrating edge mass further on `I_cat`
+   without blaming `I_Felix`'s earlier `"Felix barked"` link.
+4. At commit, `BindTargetCritic` distills directly from those settled masses — learning
+   that *recent + compatible properties + matching role* gets high initial mass and
+   *contradicting properties* goes near zero.
 
 ---
 
-## 6. Staged Implementation Plan & Verification Gates
+## 4. Audit of `compound`, `interpret`, `symbolize`, `reference_choice`, and `PrimedSymbolReader`
+
+Direct code inspection (2026-12-18) separates the genuinely **starved** hooks from the
+operators that need **no** inner critic:
+
+| Component | Location | Finding | Action |
+|---|---|---|---|
+| **`CompoundLayer`** | [Language.py](../../bin/Language.py) (lines 3584–3665) | Deterministic `meet_ratios` / `fold_cases` forward + `CaseSelection.search_cases` / `decompose_pair` reverse. Ungrounded fallback uses `meaning_kernel` (already covered by `LocalLearning.lane_target`). | **No separate inner critic needed.** |
+| **`SymbolizeLayer` / `InterpretLayer`** | [Language.py](../../bin/Language.py) (lines 4713–4765) | Delegates directly to conceptual space maps (already taught by graph local learning + outer chooser). | **No separate inner critic needed.** |
+| **`MLPTransformChooser.reference_choice`** (plus `budget_projection`, `operand_order`) | [Language.py](../../bin/Language.py) (lines 6550, 6845) | **NOT a separate operator** — additive context projections inside `_score()`. Currently **starved under `noBackprop=true`** because `LocalLearning.choice_target` ([LocalLearning.py](../../bin/LocalLearning.py), lines 124–149) sends `dh` only into `sp_trunk`. | **3-line fix:** pass `reference_ctx` / `budget` / `order_ctx` into `choice_target` when present and call `real_target(...)` with `dh` on each projection. |
+| **`PrimedSymbolReader`** | [Attention.py](../../bin/Attention.py) (lines 483–665) | Only **7 parameters total**: `space_bias [6]` + `consume_gate [1]` (legacy `answer_attention` path). Currently has **no** local rule under `noBackprop=true`. | **2-line fix:** reuse its already-normalized `alpha` distribution to apply `mass × outcome` (`space_mass[s] * v` on `space_bias[s]` and `consume_gate`). |
+
+---
+
+## 5. Staged Implementation Plan & Verification Gates
 
 | Stage | Scope | Required Tests |
 |---|---|---|
-| 1 | `BindSymbolLinks` `[B, Kb, M]` witness slab + LTM `ltm_choose_witness` / `ltm_settled` slab (§3) | Allocation, `resize_streams`, checkpoint save/reload identity, atomic rollback on rejected `BreakPacket` |
-| 2 | Opt-in `BindTargetCritic` (Option 2 Σ/Π, `H=8`, zero `tanh`/`atanh`/`softplus`) (§2) | Exact `[−1, +1]` bounds, analytic+NS inverse tests under `bf16` autocast disabled, `selected == 0` (`fresh`) boundary test |
-| 3 | Coupled `mass × outcome` settlement for `bind()` and `remember()` (§4) | Unit tests: (a) `remember()` used rebate `< 0` vs unused eviction `+c_op`; (b) `bind()` good coref lowers `Q_bind < 0` and `Q_op < 0`; (c) bad merge raises `Q_bind > 0` and weakens only the bad link `m` (leaving earlier good links on `I_k` intact!); (d) contradiction spike blames only offending link `m`; (e) unused link pays `+c_op` on rollover |
-| 4 | Integration & held-out anaphora check | Determiner cue (`a` → fresh vs `the`/pronoun → merge) vs shuffled-determiner control; `test_no_backprop_everywhere.py` green |
-| 5 | ArborStudio `MPS bf16` acceptance (Antigravity) | `0/1/0` reads, `0/0/0` solves, `0` steady graphs, driver `< 10.66 GiB`, `3× age_gate` reload `1.00` in `<= 109 s` |
+| 1 | `BindSymbolLinks` `[B, Kb, M]` witness slab + LTM `ltm_choose_witness` / `ltm_settled` slab (§2) | Allocation, `resize_streams`, checkpoint save/reload identity, atomic rollback on rejected `BreakPacket` |
+| 2 | Opt-in `BindTargetCritic` (Option 2 Σ/Π, `H=8`, zero `tanh`/`atanh`/`softplus`) (§2) | Exact bounds, analytic+NS inverse under `autocast(enabled=False)`, `fresh` residual-mass test |
+| 3 | Soft bind-everywhere attach + coupled `mass × outcome` subtree settlement + `BindTargetCritic` distillation + `remember()` rebate (§3) | Unit tests: (a) `remember()` used rebate `< 0` vs unused eviction `+c_op`; (b) parallel `I_cat` / `I_Felix` / `fresh` subtree shifts mass onto `I_cat` without blaming earlier `I_Felix` links; (c) contradiction spike drains offending link `m`; (d) `BindTargetCritic` distills settled edge masses; (e) unused link pays `+c_op` on rollover |
+| 4 | Wire the 3-line `choice_target` → `reference_choice`/`budget_projection`/`operand_order` fix and 2-line `PrimedSymbolReader` `mass × outcome` rule (§4) | Unit tests verifying all 3 context projections and `PrimedSymbolReader.space_bias`/`consume_gate` change cleanly under `noBackprop=true` (zero autograd) |
+| 5 | Integration, held-out anaphora / determiner-cue check & ArborStudio `MPS bf16` acceptance (Antigravity) | `0/1/0` reads, `0/0/0` solves, `0` steady graphs, driver `< 10.66 GiB`, `3× age_gate` reload `1.00` in `<= 109 s` |
 
 ### Non-negotiable constraints
 - Keep `architecture.bindTargetCritic` default `false` until Stage 5 passes.
