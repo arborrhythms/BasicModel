@@ -26,5 +26,25 @@
   {"age": 4.5, "measure": "count to nine", "opens": ["implies", "multiply", "divide", "infer", "intuit"], "cases": [{"text": "This is Felix and that is Ciao here.", "answer": "1 2 3 4 5 6 7 8 9"}]},
   {"age": 5.0, "measure": "reading_four", "cases": ["red blue green gold", "gold green blue red", "blue gold red green", "green red gold blue"]},
   {"age": 6.0, "measure": "exclusive or", "maximum_mse": 0.20},
-  {"age": 18.0, "measure": "spatial construction", "provisional": true}
+  {"age": 18.0, "measure": "spatial construction", "provisional": true},
+  {
+    "age": 22.0, "measure": "One-pointedness", "status": "proposed",
+    "practice": "Hold attention on a chosen object as other events compete for it.",
+    "observation": "Can the model keep the object in view when a compelling event would ordinarily capture attention?"
+  },
+  {
+    "age": 23.0, "measure": "Simplicity", "status": "proposed",
+    "practice": "Sustain continuity of mind through a heterogeneous field without splitting it into opposing terms.",
+    "observation": "Can different aspects of one event remain present together through a change of perspective?"
+  },
+  {
+    "age": 24.0, "measure": "One Taste", "status": "proposed",
+    "practice": "Extend appreciation to all things, including what evokes aversion.",
+    "observation": "Can the model recognize harm and respond appropriately without hatred or rejection of the being involved?"
+  },
+  {
+    "age": 25.0, "measure": "Non-meditation", "status": "proposed",
+    "practice": "Allow māras and distracting stimuli to arise without excluding them or maintaining a chosen focus by effort.",
+    "observation": "Can a distraction enter awareness, be understood and pass without disrupting continuity or requiring a return to an anchor?"
+  }
 ]

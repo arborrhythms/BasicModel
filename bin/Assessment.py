@@ -919,7 +919,7 @@ def assess_age(model, *, all_rows=True, synthetic_seed=None, sustained_speed=Fal
     """
     from itertools import groupby
     import SpatialConstruction
-    from AgeChart import chart, synthetic_chart
+    from AgeChart import chart, synthetic_chart, proposed_stages
     text_model = model.inputSpace.model_type == 'embedding'
     xor_model = (not text_model and tuple(model.inputSpace.inputShape) == (2, 1)
                  and tuple(model.outputSpace.outputShape) == (1, 1))
@@ -959,6 +959,8 @@ def assess_age(model, *, all_rows=True, synthetic_seed=None, sustained_speed=Fal
         else None
     )
     report = dict(age=earned, rows=rows, operators_raised=(), unlocked_operators=unlocked, speed=speed)
+    if all_rows:
+        report['proposed_stages'] = proposed_stages()
     if sustained_speed and text_model:
         report['sustained_speed'] = measure_sustained_speed(
             model,

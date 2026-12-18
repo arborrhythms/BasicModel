@@ -64,3 +64,19 @@ def test_wordless_assembly_is_scored_on_every_returned_cell(monkeypatch):
     row = assess_age(model)['rows'][-1]
     assert row['status'] == 'failed' and row['passed'] == 7
     assert seen == [True, False, False]
+
+
+def test_mahamudra_stages_are_visible_but_cannot_award_age():
+    from AgeChart import measured_rows
+    stages = Teacher.proposed_stages()
+    assert [(row['age'], row['measure']) for row in stages] == [
+        (22, 'One-pointedness'), (23, 'Simplicity'),
+        (24, 'One Taste'), (25, 'Non-meditation')]
+    assert all(row['practice'] and row['observation'] for row in stages)
+    assert all(row['age'] <= 18 for row in measured_rows())
+    model = SimpleNamespace(inputSpace=SimpleNamespace(model_type='numeric', inputShape=(1,)),
+                            age=torch.tensor(0.))
+    report = assess_age(model)
+    assert report['proposed_stages'] == stages
+    assert report['age'] == 0
+    assert all(row['age'] <= 18 for row in report['rows'])

@@ -16,8 +16,17 @@ class Question:
 DATA = Path(__file__).resolve().parents[1] / 'data'
 
 
-def measured_rows():
+def _rows():
     return json.loads((DATA / 'lessons/age-chart.json').read_text())
+
+
+def measured_rows():
+    return [row for row in _rows() if row.get('status') != 'proposed']
+
+
+def proposed_stages():
+    """Curriculum intentions without a validated presentation or scoring rule."""
+    return tuple(row for row in _rows() if row.get('status') == 'proposed')
 
 
 def xor_mse_bar():

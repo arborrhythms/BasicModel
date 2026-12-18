@@ -169,6 +169,45 @@ one construction skill. Only `assess_age` can award 18.00, and all preceding
 rows must pass on the same student. A student lacking the image interface
 reports this row as unavailable.
 
+### From events to events
+
+At 18 the proposed transition is that verbal rehearsal can fall silent
+while thought continues. One event can give rise to another in a language
+of thought. Consider the instant at which two pieces fit. Their contact
+can change the orientation of the whole and disclose a gap elsewhere.
+The gap can call forth the next movement before a sentence describes it.
+
+A **parallel grammar in System 1** is a hypothesis about that transition.
+Several relations among objects could constrain the next event together.
+Here a concept of an event, with its content, place, time and state, can
+become a node of the STM tree. Sensory evidence contributes to that concept.
+The assembly task above tests the resulting shape. It cannot establish the
+parallelism of the underlying process or the cessation of inner speech.
+
+### Four proposed stages of Mahāmudrā
+
+These ages are curriculum markers in this model. The descriptions express
+the capacities we want to investigate. They make no claim about human
+development or a model's spiritual attainment.
+
+| Age | Stage | What changes |
+|---|---|---|
+| 22 | One-pointedness | An event that ordinarily captures attention occurs. The chosen object remains in focus. |
+| 23 | Simplicity | Continuity survives the differences within experience. Cognitive dualisms can break that continuity. A heterogeneous understanding would hold differing aspects together in one encounter. Repeated samples alone would leave that question open. |
+| 24 | One Taste | Appreciation extends to everything. In Erasmus terms a mind can recognize danger and act against harm without hatred. Evidence against a proposition still has its place. |
+| 25 | Non-meditation | Māras and distractions are welcome to arise. Continuity no longer depends on effortfully maintaining a chosen object or driving competing events away. |
+
+One contrast matters for assessment. At 22 a sudden sound can leave the
+object of attention undisturbed. At 25 the sound can itself be heard and
+understood. A system that simply blocks the sound could look successful on
+the first task. It would tell us very little about the last one.
+
+The [chart](../data/lessons/age-chart.json) pairs a proposed practice with an
+observation question for each stage. `Teacher.proposed_stages()` and the
+`proposed_stages` field of a full `Assessment.assess_age` report expose them.
+They have no scoring rule yet. They cannot advance measured age, open
+operators or change the admission gate.
+
 ## Metal Baby's age today
 
 Assessed age tracks the highest row in [age-chart.json](../data/lessons/age-chart.json) with all lower measured rows passing (default target for `Teacher` + `Assessment` Stage 1 is advancing from `0.70` to `2.00`).

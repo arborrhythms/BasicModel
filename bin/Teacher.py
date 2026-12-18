@@ -32,7 +32,7 @@ import torch
 
 from Layers import ModelLoss, Error, TheError
 from What import What
-from AgeChart import Question, chart, early_lessons, echo_lesson
+from AgeChart import Question, chart, early_lessons, echo_lesson, proposed_stages
 from Assessment import assess_age, begin_echo_lesson, measure_speed, present_context, present_contexts, _text_row
 from TeachingMaterials import (ROOT, LESSON, batches, checked_rows, cohorts, completed_stages, graded_cohorts,
                                load_lesson, load_speech, measure, practice, qualifies, staged_input, words)
@@ -1160,6 +1160,7 @@ class Teacher:
     load_speech = staticmethod(load_speech)
     cohorts = staticmethod(cohorts)
     practice = staticmethod(practice)
+    proposed_stages = staticmethod(proposed_stages)
 
     @staticmethod
     def final_transfer(config, checkpoint, output):
