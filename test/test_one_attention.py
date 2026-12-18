@@ -69,9 +69,20 @@ def test_word_expectation_is_a_trained_distribution_with_one_gain():
     assert layer.enabled_levels == ('word','field')
 
 
+def opened(layer):
+    """A Sigma/Pi predictor's zero-start top gives one forecast for every
+    context (sigmoid of nothing); open it to a random map, as training
+    would, so what the forecast reads can show. A dense one is open."""
+    predictor = layer.word_predictor
+    if getattr(predictor, 'use_sigma_pi', False):
+        with torch.no_grad():
+            predictor.local.stages[-1].sigma.svd.raw_sigma.normal_()
+    return layer
+
+
 def test_word_expectation_only_reads_earlier_observations():
     from Layers import SymbolExpectation
-    layer=SymbolExpectation(n_symbols=4,max_depth=4,n_dim=4,concept_dim=4)
+    layer=opened(SymbolExpectation(n_symbols=4,max_depth=4,n_dim=4,concept_dim=4))
     layer.set_symbol_bank(torch.eye(layer.concept_dim))
     bank=torch.eye(4)[None];valid=torch.ones(1,4,dtype=torch.bool)
     a=layer.expect('word',bank[:,[0,1,2]],bank,valid,torch.tensor([[0,1,2]]))
@@ -86,7 +97,7 @@ def test_word_expectation_only_reads_earlier_observations():
 
 def test_word_forecast_conditions_on_observed_prefix_without_reading_future():
     from Layers import SymbolExpectation
-    layer=SymbolExpectation(n_symbols=4,max_depth=4,n_dim=4,concept_dim=4)
+    layer=opened(SymbolExpectation(n_symbols=4,max_depth=4,n_dim=4,concept_dim=4))
     layer.set_symbol_bank(torch.eye(layer.concept_dim))
     bank=torch.eye(4)[None];valid=torch.ones(1,4,dtype=torch.bool)
     prefix=torch.tensor([[True,True,False]])

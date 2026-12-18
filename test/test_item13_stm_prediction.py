@@ -13,9 +13,9 @@ def test_plain_mlp_symbol_field_anticipates_and_compiles_fullgraph():
     from test_basicmodel import _populate_test_config
     import torch._dynamo
     _populate_test_config()
-    with torch.random.fork_rng(devices=[]):
-        torch.manual_seed(19)
-        owner = SymbolExpectation(4, 4, 4, hidden_dim=16)
+    from test_one_attention import opened
+    # A Sigma/Pi predictor starts with one forecast for every context.
+    owner = opened(SymbolExpectation(4, 4, 4, hidden_dim=16))
     owner.set_symbol_bank(torch.eye(4), orders=torch.tensor([0, 0, 1, 1]))
     # Two symbols at each order: an entry's order is read from its seat.
     tree = Tree.empty(2, 4, 4, percepts=1, order_caps=(2, 2))
@@ -30,8 +30,14 @@ def test_plain_mlp_symbol_field_anticipates_and_compiles_fullgraph():
     logits = field.pending[1]
     assert (logits[0] - logits[1]).abs().max() > 1e-6
     logits.sum().backward()
-    assert owner.word_predictor.context[0].weight.grad.abs().sum() > 0
-    assert owner.word_predictor.local.weight.grad.abs().sum() > 0
+    predictor = owner.word_predictor
+    if predictor.use_sigma_pi:
+        # Both stacks, the context's from its input stage.
+        for stack in (predictor.context.stages[0], predictor.local):
+            assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in stack.parameters())
+    else:
+        assert predictor.context[0].weight.grad.abs().sum() > 0
+        assert predictor.local.weight.grad.abs().sum() > 0
 
     compiled = torch.compile(_anticipate_core, backend="eager", fullgraph=True)
     torch._dynamo.reset()
