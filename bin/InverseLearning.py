@@ -323,11 +323,14 @@ def givens_local_step(
 
 def _paired_change(w, x, error):
     """Per-edge local correlation in the active polarity, [destination, source]."""
-    x = x.reshape(-1, 2, w.shape[1])
-    e = error.reshape(-1, 2, w.shape[0])
-    same = e.flatten(0, 1).T @ x.flatten(0, 1)
-    cross = e.flatten(0, 1).T @ x.flip(1).flatten(0, 1)
-    return torch.where(w >= 0, same, -cross) / max(len(x), 1)
+    work_dtype = torch.float64 if torch.float64 in (w.dtype, x.dtype, error.dtype) else torch.float32
+    with torch.autocast(x.device.type, enabled=False):
+        w = w.to(work_dtype)
+        x = x.to(work_dtype).reshape(-1, 2, w.shape[1])
+        e = error.to(work_dtype).reshape(-1, 2, w.shape[0])
+        same = e.flatten(0, 1).T @ x.flatten(0, 1)
+        cross = e.flatten(0, 1).T @ x.flip(1).flatten(0, 1)
+        return torch.where(w >= 0, same, -cross) / max(len(x), 1)
 
 
 def _frame_change(op, inputs, outputs, rate):

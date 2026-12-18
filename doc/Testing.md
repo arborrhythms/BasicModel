@@ -8154,3 +8154,49 @@ peak below 10.66 GiB. Compare steady time and reconstruction against the
 same `bench_tree_pump.py` control. Run three fresh admissions, each within
 109 s with reload age 1.00, recall 8/8, form 8/8, echo 19/19 and Felix
 at least 10/11.
+
+### ArborStudio MPS bf16 verification
+
+Fast-forward merged `origin/codex/attention-sigma-pi-critic` (`f0aecbc69b`) onto `main`.
+Fixed a `bf16` autocast cancellation bug caught by `test_math_chain_local_brick[False]`
+under default CPU `bf16` autocast: wrapped `InverseLearning._paired_change`,
+`LocalLearning.delta`, and `LocalLearning.stage_target` in `torch.autocast(..., enabled=False)`
+(matching `LocalLearning.cost_proposals`). Focused CPU regression + doc suite then passed:
+`229 passed, 1 warning in 71.06s` (`test_no_backprop_everywhere.py`, `test_sparse_graph.py`,
+`test_step4_solve_free.py`, `test_teacher_gate.py`, `test_sigma4_pi4.py`,
+`test_concept_movement.py`, `test_doc_links.py`, `test_document_covers.py`).
+
+All ArborStudio runs used `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0`
+(`PYTORCH_ENABLE_MPS_FALLBACK=1`, watermarks `0.35/0.30`, `OMP_NUM_THREADS=1`,
+`MKL_NUM_THREADS=1`) strictly sequentially.
+
+**ATen census & solve audit (`MODEL_COMPILE=inductor`, `max-autotune`, `--sigma-pi-cost-critic`):**
+
+| Shape | Reads (before/at/after) | Solves (direct/iter/SVD) | Warmup / Steady graphs | Brick 1 wall s | sent/s | Input reconstruction | Alloc / Driver MiB |
+|---|---|---|---:|---:|---:|---:|---:|
+| B=8 S=1 | 0 / 1 / 0 | 0 / 0 / 0 | 14 / 0 | 3.558 | 2.249 | 0.48129 | 941.9 / 2349.7 |
+| B=16 S=4 | 0 / 1 / 0 | 0 / 0 / 0 | 14 / 0 | 12.925 | 4.101 | 0.33544 | 1412.9 / 5483.7 |
+
+**Matched Control vs Critic (`bench_tree_pump.py --sparse-graph --no-backprop`, B=16 S=4, seed 1):**
+
+| Mode | Config | Brick 0 s (graphs) | Brick 1 s (graphs) | Brick 1 sent/s | words/s | Input reconstruction | Alloc / Driver MiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Eager | Control | 14.581 (0) | 15.582 (0) | 3.401 | 16.94 | 0.33544 | 1426.6 / 4459.7 |
+| Eager | Critic | 13.839 (0) | 14.905 (0) | 3.556 | 17.71 | 0.33544 | 1402.6 / 4459.7 |
+| Inductor | Control | 18.209 (15) | 12.609 (0) | 4.203 | 20.94 | 0.33544 | 1433.6 / 5492.0 |
+| Inductor | Critic | 17.123 (14) | 11.824 (0) | 4.482 | 22.33 | 0.33544 | 1410.4 / 5483.7 |
+
+**3× fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
+
+| Run | Reload age | one word | recognise a form | echo | Felix | Wall s (real s) | speed / chart_speed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 76.26 (78.15) | 1.14 / 3.16 |
+| 2 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 71.03 (72.90) | 1.17 / 3.31 |
+| 3 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 70.18 (71.80) | 1.17 / 3.27 |
+
+**`Assessment.py --age --no-backprop --sigma-pi-cost-critic` (`MODEL_COMPILE=none`, dev4096):**
+`speed: 1.30 sentences/s (4 sentences in 3.07s)`, `age: 0.0`, `chart_speed: 0.65 sentences/s (8 sentences in 12.33s)`.
+
+All acceptance gates passed (0/1/0 reads, 0/0/0 solves, 0 steady graphs, driver < 10.66 GiB,
+3× reload age 1.00 under 109 s, faster and leaner than control in both eager and Inductor).
+Defaults remain `false` pending the pre-GPU-lock round and held-out learning check.
