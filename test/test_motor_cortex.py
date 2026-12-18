@@ -203,7 +203,10 @@ def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_st
     from reading_fixtures import push_action, pushing
     from test_item17_places import nominate
 
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue remember act")
+    # act strokes through Attends._act on the dense motor stages; singlePump
+    # commits strokes directly.
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue remember act",
+                         architecture={'singlePump': False, 'synchronousRounds': False})
     try:
         nominate(model, ("alpha", "beta"))
         rows = _known_rows(model)
