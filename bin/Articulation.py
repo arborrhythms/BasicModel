@@ -24,10 +24,11 @@ class Articulation(NamedTuple):
     scores: torch.Tensor
     live: torch.Tensor
     sensory: torch.Tensor
+    seats: torch.Tensor | None = None
 
     def with_reading(self, accepted):
         return Articulation(self.symbols, self.percepts, self.scores,
-                            self.live & (accepted | self.sensory), self.sensory)
+                            self.live & (accepted | self.sensory), self.sensory, self.seats)
 
     def pressure(self, painted):
         # A realized stroke spends evidence for its own addresses only.
@@ -86,6 +87,14 @@ class Articulation(NamedTuple):
         labels = self.symbols.new_tensor(wanted)
         positive = self.symbols == labels[:, None]
         mask = self.live & ((positive & self.live).any(-1) | labels.eq(-1))[:, None]
+        if self.seats is not None and getattr(model, 'no_backprop', False) and model.training:
+            weight = model.outputSpace.motor_network.selection
+            err = (positive.float() - self.scores.sigmoid()) * mask
+            peers = (self.live.sum(1, keepdim=True) - 1).clamp_min(1)
+            context = (err.sum(1, keepdim=True) - err) * self.live / peers
+            change = torch.stack((err, context), -1).flatten(0, 1)
+            model._inverse_session.answer(weight, torch.zeros_like(weight).index_add(
+                0, self.seats.flatten(), change.to(weight)))
         loss = F.binary_cross_entropy_with_logits(self.scores.float(), positive.float(), reduction='none')
         return (loss * mask).sum(-1) / mask.sum(-1).clamp_min(1)
 
@@ -145,7 +154,7 @@ def opening(model, concepts, live):
     context = context * valid
     peers = (valid.sum(-1, keepdim=True) - 1).clamp_min(1)
     scores = direct + (context.sum(-1, keepdim=True) - context) / peers
-    return Articulation(selected[..., 0], selected[..., 2:], scores / SELECTION_SCALE, valid, sensory)
+    return Articulation(selected[..., 0], selected[..., 2:], scores / SELECTION_SCALE, valid, sensory, selected[..., 1])
 
 
 class Temporal(NamedTuple):
@@ -159,6 +168,7 @@ class Temporal(NamedTuple):
     scores: torch.Tensor
     live: torch.Tensor
     lexical: Articulation | None = None
+    context: torch.Tensor | None = None
 
     @classmethod
     def project(cls, weights, current, previous, rows, live, containment=None):
@@ -176,7 +186,7 @@ class Temporal(NamedTuple):
         changed = ((current > 0) != (previous > 0)).any(-1)
         context = (live.sum(-1) > 1).long() * 4 + valid[:, 1].long() * 2 + changed.long()
         scores = weights[context] / SELECTION_SCALE
-        return cls(rows[at].masked_fill(~valid, -1).unsqueeze(-1), scores, valid)
+        return cls(rows[at].masked_fill(~valid, -1).unsqueeze(-1), scores, valid, context=context)
 
     def with_reading(self, accepted):
         lexical = None if self.lexical is None else self.lexical.with_reading(accepted)
@@ -255,7 +265,14 @@ class Temporal(NamedTuple):
         index[table.new_tensor(rows)] = torch.arange(len(rows), device=table.device)
         slots = index[self.percepts.squeeze(-1).clamp_min(0)]
         positive = (slots >= 0) & (table[slots.clamp_min(0)] == wanted[:, None]).all(-1)
-        loss = self.credit(positive, self.live.new_tensor([w == '' for w in words]))
+        silence = self.live.new_tensor([w == '' for w in words])
+        if self.context is not None and getattr(model, 'no_backprop', False) and model.training:
+            weight = model.outputSpace.motor_network.temporal_selection
+            mask = self.live & ((positive & self.live).any(-1) | silence)[:, None]
+            err = (positive.float() - self.scores.sigmoid()) * mask
+            model._inverse_session.answer(weight, torch.zeros_like(weight).index_add(
+                0, self.context, err.to(weight)))
+        loss = self.credit(positive, silence)
         return loss if self.lexical is None else loss + self.lexical.loss(model)
 
 

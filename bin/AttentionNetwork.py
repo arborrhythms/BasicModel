@@ -132,6 +132,10 @@ class AttentionNetwork(nn.Module):
         # A direct, initially indifferent connection from unit_pending.
         self.pending_gain = nn.Parameter(torch.zeros(()))
         self.progress_menu = nn.Parameter(torch.zeros(3, menu_size))
+        if TheXMLConfig.training('noBackprop', False):
+            # Last row is the pipeline's explicit idle action.
+            self.register_buffer('local_cost', torch.zeros(menu_size + 1, self.width + 1))
+            self.register_buffer('action_coverage', torch.zeros(menu_size + 1))
         if self.synchronous_rounds and own is None:
             own = TheXMLConfig.get('architecture.synchronousAttentionPercepts', default=64)
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
@@ -237,6 +241,9 @@ class AttentionNetwork(nn.Module):
         unexpected_keys,
         error_msgs,
     ):
+        if not hasattr(self, 'local_cost'):
+            for name in ('local_cost', 'action_coverage'):
+                state_dict.pop(prefix + name, None)
         # A menu of another size: the rows it does not give start as built.
         current = self.state_dict()
         # Blink is appended to the named menu. Restore the entire learned
@@ -398,7 +405,18 @@ class AttentionNetwork(nn.Module):
         """Score a shared committed encoding without running the encoder twice."""
         h = self.units(encoded)
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
-        return AttentionRound(self.scores(h, stm), self.percepts(h), encoded, idle, self.predict_value(h))
+        scores = self.scores(h, stm)
+        if hasattr(self, 'local_cost'):
+            features = F.pad(h.float(), (0, 1), value=1.)
+            cost = features @ self.local_cost.T
+            scores = scores - cost[:, :scores.size(1)]
+            if idle is not None:
+                idle = idle - cost[:, -1:] * idle.new_tensor([0., 1., 0.])
+            raw = [encoded.fields, encoded.tail, encoded.proprio]
+            if self.has_stm:
+                raw.append(encoded.stm)
+            return AttentionRound(scores, self.percepts(h), encoded, idle, torch.cat([features, *raw], 1))
+        return AttentionRound(scores, self.percepts(h), encoded, idle, self.predict_value(h))
 
 
 def install(model):

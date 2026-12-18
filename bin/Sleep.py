@@ -19,6 +19,17 @@ def _rehearse_transitions(predictor, ltm, steps: int, batch_size: int, optimizer
     if not getattr(predictor, "expectation_enabled", True) or not len(getattr(predictor, "_bank_keys", ())):
         return 0
 
+    if (getattr(getattr(predictor, 'word_predictor', None), '_local_session', None) is not None
+            or getattr(getattr(optimizer, 'model', None), 'no_backprop', False)):
+        from LocalLearning import LocalTrainingStep
+        with torch.no_grad():
+            for i in range(int(steps)):
+                step = LocalTrainingStep(.01)
+                if replay_transitions(predictor, ltm, int(batch_size), step=step) is None:
+                    return i
+                step.publish_offline()
+        return int(steps)
+
     own_opt = optimizer is None
     if own_opt:
         params = [p for p in predictor.parameters() if p.requires_grad]
@@ -61,8 +72,21 @@ def _rehearse_temporal_verbs(model, cs, steps: int, optimizer=None) -> int:
             before, after = rec[0], rec[1]
             verb = rec[2] if len(rec) > 2 else None
             mask = rec[3] if len(rec) > 3 else None
-            with torch.enable_grad():
-                observe_temporal_verb(verb_model, before, after, verb=verb, mask=mask, optimizer=optimizer)
+            if getattr(model, 'no_backprop', False):
+                from LocalLearning import LocalTrainingStep, affine_target
+                with torch.no_grad():
+                    step = LocalTrainingStep(.01)
+                    x = verb_model._apply_q(before, verb_model.v_in, transpose=True, mask=mask)
+                    target = verb_model._apply_q(after, verb_model.v_out, transpose=True, mask=mask)
+                    residual = target - x * verb_model.diagonal(verb=verb, mask=mask)
+                    direction = residual * x / (1.e-6 + x.square())
+                    step.expectation(verb_model.gains, direction.reshape(-1, verb_model.dim).mean(0))
+                    if verb is not None and verb_model.verb_readout is not None:
+                        affine_target(verb_model.verb_readout, verb, direction, step.expectation)
+                    step.publish_offline()
+            else:
+                with torch.enable_grad():
+                    observe_temporal_verb(verb_model, before, after, verb=verb, mask=mask, optimizer=optimizer)
             replayed += 1
     return replayed
 

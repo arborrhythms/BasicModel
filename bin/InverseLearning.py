@@ -1335,6 +1335,13 @@ class InverseSession:
                 layer.register_buffer('_inverse_receipt', layer.pi.raw.new_zeros(size, requires_grad=True),
                                       persistent=False)
                 self.dense.append(trainer)
+        # The tool embeddings belong to the chooser. Its cut is at the
+        # incoming observation, before concatenating these local coordinates.
+        for chooser in model.modules():
+            if type(chooser).__name__ == 'MLPTransformChooser' and chooser.use_sigma_pi:
+                chooser._cut_observation = self.cut_upstream
+                for stack in (chooser.sp_head, chooser.sp_trunk, chooser.tool_to_hidden):
+                    stack.stages[0]._cut_upstream = False
         for cs in getattr(model, 'conceptualSpaces', ()):
             if getattr(cs, 'order_zero', None) is not None:
                 self.sparse.append(InverseConceptualOrderTrainer(

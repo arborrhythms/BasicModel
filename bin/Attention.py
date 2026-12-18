@@ -714,6 +714,15 @@ class PrimedSymbolReader(nn.Module):
                 content = content + torch.einsum('bm,bmd->bd', a_s, keys)
             off += M
         sel = selected.clamp_max(alpha.shape[-1]-1)
+        from LocalLearning import local
+        session = local(self)
+        if session is not None and (cq is not None or sq is not None):
+            query = cq if cq is not None else sq
+            match = F.cosine_similarity(query, content, dim=-1)
+            err = torch.where(live, match - alpha.gather(1, sel[:, None])[:, 0], 0.)
+            session.q(self.space_bias, torch.zeros_like(self.space_bias).index_add(
+                0, space_of[sel], err.to(self.space_bias)) / live.sum().clamp_min(1))
+            session.q(self.consume_gate, (err * match).mean().reshape_as(self.consume_gate))
         space_id = torch.where(live,space_of.to(dev)[sel],-1)
         where_sel = torch.where(live[:,None],where_all[torch.arange(B, device=dev), sel],0.)
         if work is not None and isinstance(work, AttentionWork):

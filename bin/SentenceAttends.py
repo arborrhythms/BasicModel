@@ -1633,6 +1633,16 @@ class Attends:
              inputs.current.new_zeros((budget + 1, B_init)))
             if viterbi_enabled else None
         )
+        local_costs = pump and hasattr(s.attention_network, 'local_cost') and self.model.training
+        self._local_decisions = None
+        if local_costs:
+            from ViterbiCredit import Bellman
+            from Language import round_cost
+            immediate = round_cost()
+            segments = stream_plan.max_packed if stream_plan is not None else 1
+            viterbi_carry = Bellman.empty(inputs.current, B_init, segments,
+                len(s.attention_network.local_cost),
+                s.attention_network.local_cost.size(1) + s.attention_network.encoder.stages[0].pi.nInput + 7)
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
@@ -1769,7 +1779,13 @@ class Attends:
                 rounds, inputs, grammar, slots, buffer, stream_carry, cur_live = rollover(
                     rounds, inputs, grammar, slots, buffer, stream_carry)
             turn = state.taken.reshape(1)
-            if viterbi_carry is not None:
+            if local_costs:
+                q, legal, chosen, features = scheduled[11]
+                episode = stream_carry[0] if stream_carry is not None else chosen.new_zeros(len(chosen))
+                cost = immediate + step_failed.float() * self.model.languageSpace.illegal_operator_cost
+                viterbi_carry = viterbi_carry.observe(q, legal, chosen, episode, active, cost, features)
+                viterbi_carry = viterbi_carry.drain(rounds.closed)
+            elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry
                 if rounds.value is not None:
                     v_values = _write_receipt(turn, v_values, rounds.value)
@@ -2321,6 +2337,9 @@ class Attends:
             if checkpoint is not None:
                 checkpoint.finish()
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
+        if local_costs:
+            self._local_decisions = final_viterbi_carry
+            final_viterbi_carry = None
         if final_viterbi_carry is not None:
             final_v_values, final_v_costs = final_viterbi_carry
             if scheduled[0].value is not None:
@@ -3380,11 +3399,35 @@ class Attends:
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec, **options)
         rounds, operator, rows, rule, push, tree = rounds
-        if getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
+        if not hasattr(s.attention_network, 'local_cost') and getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
             rounds = rounds._replace(value=attention.value)
         scheduled = (rounds, left, operator['fragment'], rows, rule, push, tree,
                 operator.get('penalties', operator['failed']), operator['reverse'], encoded, operator.get('acting'))
         if concept_ready is not None:
+            if hasattr(s.attention_network, 'local_cost') and self.model.training:
+                # Read the actual masked draw, including the idle action. Map
+                # compact executable columns back to the permanent menu rows.
+                stages = operator['stages']
+                logits = stages.logits[:, 1]
+                columns = torch.cat((chooser._look_menu_columns,
+                    chooser._rule_menu_columns if rules is not None else chooser._rule_menu_columns[:0],
+                    chooser._push_menu_column,
+                    chooser._tree_menu_columns if tree_open is not None else chooser._tree_menu_columns[:0],
+                    chooser._reverse_menu_columns if reverse_open is not None else chooser._reverse_menu_columns[:0],
+                    scores.new_full((1,), len(s.attention_network.local_cost)-1, dtype=torch.long)))
+                chosen = columns[stages.actions[:, 1]]
+                q = scores.new_full((len(scores), len(s.attention_network.local_cost)), torch.inf,
+                                    dtype=torch.float32)
+                q = q.scatter(1, columns.expand_as(logits), -logits.float())
+                progress = q.new_zeros(len(q), 7)
+                if s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
+                    unseen = words_left & ~(live & state.accepted).any(-1)
+                    pending = buffer.unit >= 0
+                    painted = buffer.painted[3] > 0
+                    empty = unseen & ~pending & ~painted
+                    progress = torch.stack((empty, ~unseen & ~pending & ~painted, painted,
+                                            empty, unseen & pending & ~painted, ~unseen & ~painted, painted), 1)
+                return (*scheduled, (q, torch.isfinite(q), chosen, torch.cat((attention.value, progress), 1)))
             return scheduled
         if getattr(s.attention_network, 'synchronous_rounds', False):
             focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)
@@ -3707,6 +3750,17 @@ class Attends:
             # The fixed walk carries the same history schema on every tick.
             measurements.update(error=own.new_zeros(rows.shape), mass=own.new_zeros(rows.shape),
                                 scored=torch.zeros_like(rows))
+        if intension is not None and getattr(model, 'no_backprop', False):
+            from LocalLearning import local, fixation_target
+            session = local(read)
+            if session is not None:
+                codes, _ = read._codebook_weights_and_inv_norm(intension.device, intension.dtype)
+                width = min(len(codes), next_field.size(1))
+                evidence = next_field[:, :width].float()
+                desired = torch.einsum('bnl,nd->bdl', evidence, codes[:width].float())
+                desired /= evidence.sum(1, keepdim=True).clamp_min(1.e-6)
+                fixation_target(read, encoded, torch.where((found & rows)[:, None, None],
+                                desired, intension), session.expectation)
         if anticipated is not None:
             term = self.look_credit.measure(
                 anticipated, torch.where(found[:, None], where, -1),

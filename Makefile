@@ -125,7 +125,7 @@ age_gate : $(VENV_STAMP)
 	PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
 		PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
 		BASIC_AUTOLOAD=0 MODEL_COMPILE=none $(PYTHON) bin/Teacher.py --gate \
-		--model data/MM_early.xml --single-pump --epochs 2 --min-age 1.00
+		--model data/MM_early.xml --single-pump --epochs 2 --min-age 1.00 $(AGE_GATE_ARGS)
 
 # The integration. It pushes the current branch only if the last complete
 # `make test` is logged, ended, and tested this source, and every case that

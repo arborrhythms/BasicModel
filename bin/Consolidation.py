@@ -249,7 +249,10 @@ class Consolidation:
                 steps += 1
                 stats["replayed"] += 1
                 loss = F.relu(trust - ratio)
-                (grad_raw,) = torch.autograd.grad(loss, [layer.raw_values])
+                if not layer.raw_values.requires_grad:
+                    grad_raw = torch.ones_like(layer.raw_values) * loss * (1 if mode == 'pi' else -1)
+                else:
+                    (grad_raw,) = torch.autograd.grad(loss, [layer.raw_values])
                 lr = self._SIGMA_LR if mode == "sigma" else self._PI_LR
                 with torch.no_grad():
                     for row, slot in slots:
@@ -404,7 +407,7 @@ class Consolidation:
                     continue
                 stats['admitted'] += 1
             sigma, row, col, place = entry
-            if not sigma.value.requires_grad:
+            if not sigma.value.requires_grad and not getattr(getattr(optimizer, 'model', None), 'no_backprop', False):
                 continue
             # A diagonal is a positive pivot. Preserve it and compensate
             # on the independent not-value read when evidence is negative.
@@ -444,7 +447,7 @@ class Consolidation:
                 sigma.four_routes[place, 0, 1] = minus
 
     @staticmethod
-    def _presentation_loss(cs, source, destination, lanes, layers):
+    def _presentation_loss(cs, source, destination, lanes, layers, step=None):
         """Present held coordinates through the seated Pi/Sigma ladder.
 
         An LTM point is already a conceptual code. Start at field Pi zero,
@@ -476,6 +479,13 @@ class Consolidation:
                     # predecessor's representation is the teaching signal.
                     desired = torch.where(codes.any(-1)[:, None, None], desired, previous_target)
                 loss = loss + F.mse_loss(response, desired)
+                if step is not None:
+                    from LocalLearning import delta
+                    for w, evidence in ((sigma.candidate_weight, values),
+                                        (sigma.candidate_against, values.flip(-1))):
+                        if w is not None:
+                            correction = delta(evidence.flatten(1).T, (desired-response).flatten(1).T)
+                            step.expectation(w, torch.zeros_like(w).index_add(1, columns, correction.to(w)))
                 if not pi.n_candidates:
                     break
                 field = FieldPi.field(codes, response)
@@ -483,6 +493,11 @@ class Consolidation:
             symbols, _ = pi(field, stated)
             values = symbols.index_select(0, pi.candidate_indices() + pi.full_start)
             loss = loss + F.mse_loss(values, desired)
+            if step is not None:
+                from LocalLearning import delta
+                from Layers import membership_log
+                step.expectation(pi.candidate_weight, delta(membership_log(field),
+                    (desired-values).movedim(0, -1)))
             previous = seats, values
             previous_target = desired
         return loss
@@ -504,6 +519,12 @@ class Consolidation:
                 or reader.width != ltm.slots.shape[-1]):
             return counts
         params = [p for p in reader.parameters() if p.requires_grad]
+        # A trainable base rate says nothing about ownership of the
+        # seated candidate banks. Replay the Sigma/Pi stack locally even
+        # when a legacy optimizer still owns the predictor's bias.
+        local = reader.predictor.use_sigma_pi
+        if local:
+            params = list(reader.parameters())
         if not params:
             return counts
         if batch_size < 1:
@@ -560,16 +581,29 @@ class Consolidation:
             # The queried key is withheld, so its value cannot answer itself.
             context = torch.cat((x, x), -1)
             target = x.new_tensor(lanes)[:, None]
-            with torch.enable_grad():
-                loss = reader.loss_concepts(keys, torch.zeros_like(target), target, context=context).mean()
+            if local:
+                from LocalLearning import LocalTrainingStep
+                step = LocalTrainingStep(.01)
+                reader.score_concepts(keys, torch.zeros_like(target), context=context,
+                                      credit=(target, step.expectation))
                 if layers:
-                    loss = loss + Consolidation._presentation_loss(cs, x, keys[:, 0], target[:, 0], layers)
-                gradients = torch.autograd.grad(loss, params)
-            if not bool(torch.isfinite(loss)) or not all(bool(g.isfinite().all()) for g in gradients):
-                raise FloatingPointError('non-finite offline idea replay')
-            # A local SGD step keeps the live optimizer and its gradients intact.
-            for parameter, gradient in zip(params, gradients, strict=True):
-                parameter.add_(gradient, alpha=-.01)
+                    Consolidation._presentation_loss(cs, x, keys[:, 0], target[:, 0], layers, step)
+                updates = step.resolve()
+                if not torch.stack([t.isfinite().all() for t in updates.values()]).all():
+                    raise FloatingPointError('non-finite offline idea replay')
+                for parameter, value in updates.items():
+                    parameter.copy_(value)
+            else:
+                with torch.enable_grad():
+                    loss = reader.loss_concepts(keys, torch.zeros_like(target), target, context=context).mean()
+                    if layers:
+                        loss = loss + Consolidation._presentation_loss(cs, x, keys[:, 0], target[:, 0], layers)
+                    gradients = torch.autograd.grad(loss, params)
+                if not bool(torch.isfinite(loss)) or not all(bool(g.isfinite().all()) for g in gradients):
+                    raise FloatingPointError('non-finite offline idea replay')
+                # A local SGD step keeps the live optimizer and its gradients intact.
+                for parameter, gradient in zip(params, gradients, strict=True):
+                    parameter.add_(gradient, alpha=-.01)
             import CandidateBudget
             for sigma, pi in layers:
                 if pi.n_candidates and getattr(pi, 'candidate_weight', None) is not None:
@@ -691,7 +725,12 @@ class Consolidation:
                 sigma, _local, _col, place = entry
                 if bool(sigma.place_negated[place]):
                     sigma.twin(place, optimizer)
-                if not getattr(sigma.value, "requires_grad", False):
+                if not sigma.value.requires_grad:
+                    with torch.no_grad():
+                        current = float(sigma.w()[place])
+                        if current < trust and limit:
+                            sigma.set_w(place, min(trust, current + self._SIGMA_LR * limit), bounded=True)
+                            stats["replayed"] += 1
                     continue
                 floor = 1.0 if int(sigma.place_kind[place]) == sigma.DIAGONAL else 0.0
                 with torch.enable_grad():
@@ -721,7 +760,13 @@ class Consolidation:
                         stats["rejected"] += 1
                         continue
                     stats["admitted"] += 1
-                if not getattr(table.pi.value, "requires_grad", False):
+                if not table.pi.value.requires_grad:
+                    with torch.no_grad():
+                        import math
+                        exponent = table.pi.w(occupied_only=True)[entry]
+                        gap = (exponent - (1 - math.log2(max(trust, 1.e-12)))).clamp_min(0.)
+                        table.pi.value[entry].sub_(gap.clamp_max(limit * self._PI_LR)).clamp_(min=1.)
+                        stats["replayed"] += int(gap > 0 and limit > 0)
                     continue
                 with torch.enable_grad():
                     for _ in range(limit):

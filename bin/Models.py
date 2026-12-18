@@ -2719,6 +2719,8 @@ class BaseModel(Mereology, nn.Module):
         # stays callable explicitly (tests / serve) after data is loaded.
         self._ltm_provisioned = False
 
+        if getattr(self, "no_backprop", False):
+            self.requires_grad_(False)
         return cfg
 
     def create(self, **kwargs):
@@ -2990,6 +2992,15 @@ class BaseModel(Mereology, nn.Module):
         """
         if lr is None:
             lr = float(self.cfg["architecture"]["training"]["learningRate"])
+        if getattr(self, 'no_backprop', False):
+            from LocalLearning import LocalLearningSession
+            session = LocalLearningSession(self, lr)
+            self._inverse_session = session
+            pending = getattr(self, '_pending_optimizer_state', None)
+            if pending is not None:
+                session.load_state_dict(pending)
+                self._pending_optimizer_state = self._pending_optimizer_manifest = None
+            return session
         if getattr(self, "inverse_sigma_pi", False):
             from InverseLearning import InverseSession
             self._inverse_session = InverseSession(
@@ -8822,7 +8833,8 @@ class BasicModel(BaseModel):
         if hasattr(self, "languageSpace") and hasattr(self.languageSpace, "sync_enabled_tree_ops"):
             self.languageSpace.sync_enabled_tree_ops()
         self.to(str(TheDevice.get()))
-        _ensure_grad_anchors(TheDevice.get())      # before any compiled loop
+        if not getattr(self, 'no_backprop', False):
+            _ensure_grad_anchors(TheDevice.get())      # before any compiled loop
         # The strict gate holds where the forward traces end to end. A
         # FULL-ROUTER grammar (anything beyond the default-only
         # pi/sigma rules) routes through the host-side chart fires
@@ -15659,6 +15671,27 @@ class BasicModel(BaseModel):
 
     def runBatch(self, *args, **kwargs):
         with util.suspend_default_device():
+            if getattr(self, 'no_backprop', False):
+                with torch.no_grad():
+                    coordinates = []
+                    try:
+                        # Admission can extend coordinates during the read, before
+                        # the packet validates the learning proposals.
+                        coordinates = [(p, p.clone()) for name, p in self.named_parameters()
+                                       if name.endswith(('_owned_bases.what.W', 'byte_codebook',
+                                                         'primitive_properties.members', 'atom_level',
+                                                         'where_entries', 'when_entries', 'state_entries',
+                                                         'basic.pi.raw_values', 'basic.value_pi.raw_values'))]
+                        return self._run_sentence_batch(*args, **kwargs)
+                    except Exception:
+                        for p, old in coordinates:
+                            p.copy_(old)
+                        raise
+                    finally:
+                        self.requires_grad_(False)
+                        session = getattr(self, '_inverse_session', None)
+                        if session is not None:
+                            session.active = False
             return self._run_sentence_batch(*args, **kwargs)
 
     def _compose_completed_rows(self):
@@ -15699,6 +15732,7 @@ class BasicModel(BaseModel):
         language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
         from GrammarLessons import ComposeLessonStates
         annotations = getattr(self.inputSpace.data, 'grammar_lessons', {}).get(split, ())
+        self._late_grammar_targets = bool(training and self.grammar_lesson_weight > 0 and any(annotations))
         self.languageSpace._compose_lesson_states = (ComposeLessonStates()
             if training and trial_mode != 'predict' and self.grammar_lesson_weight > 0
             and any(lesson and lesson.get('waits', False) for lesson in annotations) else None)
@@ -15899,7 +15933,8 @@ class BasicModel(BaseModel):
         if language is not None:
             language._last_derivation = None
         self.train(bool(train))
-        _ensure_grad_anchors(TheDevice.get())
+        if not self.no_backprop:
+            _ensure_grad_anchors(TheDevice.get())
         _disc = getattr(getattr(self, "symbolSpace", None), "expectation", None)
         if _disc is not None:
             _disc.detach_context()
@@ -15999,7 +16034,7 @@ class BasicModel(BaseModel):
 
         if train and (not getattr(self, '_brick_grad_accum', False) or getattr(self, '_brick_grad_first', True)):
             optimizer.zero_grad()
-        with torch.set_grad_enabled(bool(train)):
+        with torch.set_grad_enabled(bool(train) and not self.no_backprop):
             self._stage_attention_meters(training=bool(train))
             if getattr(self, '_active_stream_plan', None) is not None and source_rows is not None:
                 # The cursor already owns the exact packed source list.
@@ -16032,9 +16067,9 @@ class BasicModel(BaseModel):
         # MODEL_AMP env var (hydrated from XML <architecture><amp> in
         # ModelFactory.run). bf16 returns scaler=None; fp16+CUDA returns
         # the process-wide GradScaler used in the backward path below.
-        amp_cm, amp_scaler = amp_context()
+        amp_cm, amp_scaler = amp_context(scaler=False) if self.no_backprop else amp_context()
         self._sentence_amp_scaler = amp_scaler
-        with torch.set_grad_enabled(bool(train)), amp_cm:
+        with torch.set_grad_enabled(bool(train) and not self.no_backprop), amp_cm:
             # Forward pass returns a 4-tuple.  IR-only contract:
             # ``predictions`` is ``[B, N, predDim]`` (one head emission
             # per P-slot) and ``forwardInput`` is the inputSpace event
@@ -16323,6 +16358,9 @@ class BasicModel(BaseModel):
                 supervised_only=bool(train and getattr(self, "answer_synthesis", False)))
             self._last_answer_target = _answer_target
             self._last_answer_mask = _answer_mask
+            if (train and self.no_backprop and not self.answer_synthesis
+                    and _answer_target is not None and optimizer.active):
+                optimizer.numeric_target(_answer_target, _answer_mask)
             _answer_authority = _answer_target is not None
             _scored_target = _answer_target if _answer_authority else (
                 None if _answer_mask is not None else outputTensor)
@@ -16715,7 +16753,9 @@ class BasicModel(BaseModel):
             if (_every > 0 and self.environment.training_step_count % _every == 0):
                 self._sample_gradient_diagnostics(gradient_objectives, optimizer)
             step_before = {}
-            if not totalLoss.requires_grad:
+            if self.no_backprop:
+                _fineweb_step_performed = not getattr(self, '_preflight_active', False)
+            elif not totalLoss.requires_grad:
                 # An input-only batch already trained at its sentence endings.
                 # With no batch-end teacher term there is no third backward.
                 _fineweb_step_performed = bool(self._sentence_path_costs)
@@ -16762,14 +16802,19 @@ class BasicModel(BaseModel):
                 # zero and must not move them either.
                 if (_fineweb_step_performed and hasattr(self, '_inverse_session')
                         and not getattr(self, '_preflight_active', False)):
-                    self._inverse_session.commit()
+                    if self.no_backprop:
+                        if self._inverse_session.active:
+                            self._inverse_session.commit(self.environment.packet, totalLoss)
+                    else:
+                        self._inverse_session.commit()
                 self._project_sentence_parameters(optimizer)
                 if _fineweb_step_performed and getattr(self, '_placement_openings', None):
                     self._place_observations()
                 # The next batch opens its own; none is held between them.
                 self._placement_openings = self._paired_openings = ()
                 from ActionLearning import record as record_steps
-                record_steps(self, step_before)
+                if not self.no_backprop:
+                    record_steps(self, step_before)
                 self._assert_finite_train_state("after optimizer.step")
             # The episode credit boundary (spec 8.2): durable LTM detaches
             # here, after the one optimizer step of the episode.
@@ -17407,6 +17452,9 @@ class BasicModel(BaseModel):
 
         Returns (output_loss, reconstruction_loss, all_predictions, last_reconstruction).
         """
+        if getattr(self, 'no_backprop', False) and torch.is_grad_enabled():
+            with torch.no_grad():
+                return self.runEpoch(optimizer, batchSize, split, max_batches)
         training = optimizer is not None
 
         if (training and not getattr(self, "_preflight_active", False)
@@ -18116,6 +18164,7 @@ class BasicModel(BaseModel):
         # (lexing is analytic cutting); IS-side <lexer> rejected loudly.
         from Spaces import resolve_lexer as _resolve_lexer
         self.lexer = _resolve_lexer()
+        self.no_backprop = TheXMLConfig.training("noBackprop", False)
         self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", True)
         self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", True)
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
@@ -21515,6 +21564,19 @@ class BasicModel(BaseModel):
     def _sentence_train_step(self, loss):
         """Train one derivation; public time/episode accounting stays at batch end."""
         optimizer = self._sentence_optimizer
+        if self.no_backprop:
+            # Match the training transaction used by the gradient trainer.
+            # Typed answer inspection follows publication. Teacher batches
+            # with late labels instead publish after those targets arrive.
+            if (getattr(self, '_brick_grad_last', True) and not self._has_answer_supervision()
+                    and not getattr(self, '_late_grammar_targets', False)
+                    and not getattr(self, '_preflight_active', False) and optimizer.active):
+                losses = [v.float().sum() for v in self._single_sentence_objectives.values()
+                          if torch.is_tensor(v)]
+                optimizer.commit(self.environment.packet, sum(losses) if losses else None)
+                self._advance_codebook_parameter_versions()
+            self._sentence_backward_done = True
+            return
         if optimizer is None:
             raise RuntimeError('sentence training requires the live optimizer')
         accum = getattr(self, '_brick_grad_accum', False)
@@ -22915,7 +22977,8 @@ class BasicModel(BaseModel):
         trust = incoming_trust
         # Raw forward enters here without runBatch's eager setup. Compiled
         # reconstruction must find its autograd anchors already allocated.
-        _ensure_grad_anchors(words.device)
+        if not self.no_backprop:
+            _ensure_grad_anchors(words.device)
         B, W = active.shape
         self._last_sentence_field = None
         self._last_field_cost = None
@@ -23037,7 +23100,7 @@ class BasicModel(BaseModel):
             lang = (*lang[:30], zero_cursor)
             before = self._snapshot_sentence_state((stm, lang, feedback))
             from SentenceTraining import strength, combine
-            single = self._sentence_training and torch.is_grad_enabled()
+            single = self._sentence_training and (torch.is_grad_enabled() or self.no_backprop)
             self._sentence_reconstruction_strength = (strength(self, words)
                 if self._sentence_training and torch.is_grad_enabled() else words.new_ones(()))
             single_costs = {}
@@ -23482,7 +23545,14 @@ class BasicModel(BaseModel):
                     looks.keep()
                 if forecast is not None:
                     forecast.keep(self, B)
-                if self._sentence_training and self.training and looks is not None:
+                if (self._sentence_training and self.training and looks is not None
+                        and getattr(self, 'no_backprop', False)):
+                    if (path.construction is not None and getattr(self, '_sentence_answer_questions', None)
+                            and getattr(looks, 'articulation', None) is not None):
+                        looks.articulation.loss(self)
+                    if looks._local_decisions is not None and self._inverse_session.active:
+                        self._inverse_session.attention(self.attention_network, looks._local_decisions, parts)
+                elif self._sentence_training and self.training and looks is not None:
                     # The reading's choices are each credited by the clause
                     # its rounds led to.
                     from Language import configured_chooser_entropy_weight, round_cost
@@ -23721,14 +23791,16 @@ class BasicModel(BaseModel):
                     self._single_sentence_objectives = single_costs
                     self._sentence_cost_registry = close_errors
                     from SentenceTraining import surrogate
-                    sentence_loss = surrogate(single_costs, self._sentence_reconstruction_strength)
-                    if torch.compiler.is_compiling():
+                    sentence_loss = (None if self.no_backprop else
+                                     surrogate(single_costs, self._sentence_reconstruction_strength))
+                    if torch.compiler.is_compiling() and not self.no_backprop:
                         self.__dict__.setdefault('_deferred_sentence_losses', []).append(sentence_loss)
                     else:
                         self._sentence_train_step(sentence_loss)
                         self._single_sentence_steps += 1
                         if not getattr(self, '_brick_grad_accum', False) or getattr(self, '_brick_grad_last', True):
-                            self._place_observations()
+                            if not self.no_backprop:
+                                self._place_observations()
                         if looks is not None:
                             looks.release_training_path()
                     self._single_sentence_objectives = None

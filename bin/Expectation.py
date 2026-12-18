@@ -263,6 +263,9 @@ class ActivationPredictor(nn.Module):
             self.local = SigmaPi4Stack(
                 4, 2, hidden=max(8, hidden // 4), pairs=1,
                 mode='householder', n_reflections=4, reduce_output=True)
+            # A balanced pair has exactly zero net polarity for every W.
+            # Learn the two base rates even when context is entirely absent.
+            self.base_rate = nn.Parameter(torch.zeros(2))
         else:
             self.context = nn.Sequential(nn.Linear(4 * self.width, hidden), nn.Tanh(),
                                          nn.Linear(hidden, 2 * self.width))
@@ -283,6 +286,11 @@ class ActivationPredictor(nn.Module):
         from SigmaPi4 import smooth_lanes
         return smooth_lanes(tensor)
 
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if self.use_sigma_pi:
+            state_dict.setdefault(prefix + 'base_rate', torch.zeros_like(self.base_rate))
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
     def _run_context(self, ctx_in):
         if not self.use_sigma_pi:
             return self.context(ctx_in)
@@ -293,7 +301,7 @@ class ActivationPredictor(nn.Module):
         if not self.use_sigma_pi:
             return self.local(loc_in)
         w = self.local.stages[0].pi.raw
-        return self.local(self._to_lanes(loc_in).to(device=w.device, dtype=w.dtype)).to(loc_in)
+        return self.local(self._to_lanes(loc_in).to(device=w.device, dtype=w.dtype)).to(loc_in) + self.base_rate.to(loc_in)
 
     @torch.no_grad()
     def local_inverse_step(self, ctx_in, target_query, *, lr=0.01):
@@ -329,7 +337,7 @@ class ActivationPredictor(nn.Module):
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
-    def forward(self, keys, context, activation=None, key_orders=None):
+    def forward(self, keys, context, activation=None, key_orders=None, *, credit=None):
         """``keys`` are the bank as it is held, made once a sentence, and
         each is read as the whole intension it is, normalized."""
         keys, context = keys.detach(), context.detach()
@@ -367,7 +375,8 @@ class ActivationPredictor(nn.Module):
         # Weak observations still locate a centroid. Clipping the sum
         # to one instead makes low-activity contexts almost identical.
         field = field / torch.where(mass > 0, mass, 1.)[..., None]
-        query = self._run_context(torch.cat((context, field.flatten(-2)), -1))
+        features = torch.cat((context, field.flatten(-2)), -1)
+        query = self._run_context(features)
         query = query.reshape(keys.shape[0], count, 2, self.width)
         if keys.shape[1] <= 1024:
             if keys.shape[1] == 0:
@@ -376,7 +385,11 @@ class ActivationPredictor(nn.Module):
             every = every / norm[:, :, None, None]
             similarity = every[:, index_range(keys.shape[1], device=key_orders.device), key_orders.clamp(0, count - 1)]
             similarity = similarity * ((key_orders >= 0) & (key_orders < count))[None, :, None]
-            return self._run_local(torch.cat((activation, similarity), -1))
+            inputs = torch.cat((activation, similarity), -1)
+            logits = self._run_local(inputs)
+            if credit is not None:
+                self._credit(credit, features, inputs, logits, bank, key_orders)
+            return logits
         scores = []
         for start in range(0, keys.shape[1], 1024):
             key = bank[:, start:start + 1024]
@@ -388,8 +401,29 @@ class ActivationPredictor(nn.Module):
             every = every / norm[:, start:start + 1024, None, None]
             similarity = every[:, index_range(len(orders), device=orders.device), orders.clamp(0, count-1)]
             similarity = similarity * ((orders >= 0) & (orders < count))[None, :, None]
-            scores.append(self._run_local(torch.cat((activation[:, start:start + 1024], similarity), -1)))
+            inputs = torch.cat((activation[:, start:start + 1024], similarity), -1)
+            scores.append(self._run_local(inputs))
+            if credit is not None:
+                target, *rest = credit
+                self._credit((target[:, start:start+1024], *rest), features, inputs, scores[-1], key, orders)
         return torch.cat(scores, 1) if scores else keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
+
+    @torch.no_grad()
+    def _credit(self, credit, features, inputs, logits, bank, orders):
+        from LocalLearning import real_target
+        target, submit, *mask = credit
+        valid = (orders >= 0) & (orders < features.size(1))
+        error = torch.where(valid[None, :, None] & bank.ne(0).any(-1, keepdim=True),
+                            target.to(logits) - logits.sigmoid(), 0.)
+        if mask:
+            error = error * mask[0][:, None, None]
+        submit(self.base_rate, error.flatten(0, -2).mean(0))
+        change = real_target(self.local, inputs, error, submit)[..., 2:]
+        directions = F.normalize(bank.float(), dim=-1)
+        query = features.new_zeros(*features.shape[:-1], 2, self.width)
+        query.index_add_(1, orders.clamp(0, features.size(1)-1),
+                         (directions[:, :, None] * change[..., None]).to(query))
+        real_target(self.context, features, query.flatten(-2), submit)
 
     @staticmethod
     def context_by_order(values, occupied, orders, count):
@@ -506,7 +540,7 @@ class ConceptExpectation(ExpectationBase):
             recent = keys.new_zeros(B, count, D)
         return torch.cat((mean, recent), -1)
 
-    def score_concepts(self, keys, activation, *, key_orders=None, context=None):
+    def score_concepts(self, keys, activation, *, key_orders=None, context=None, credit=None):
         B, M, _ = activation.shape
         pred_dtype = self.predictor.dtype
         if keys.ndim == 2:
@@ -527,6 +561,8 @@ class ConceptExpectation(ExpectationBase):
             context = self._context_from_activations(keys_b, act, ko, count)
         else:
             context = context.detach().to(device=keys_b.device, dtype=pred_dtype)
+        if credit is not None:
+            return self.predictor(keys_b, context, act, ko, credit=credit)
         return self.score_activations(keys_b, context, activation=act, key_orders=ko)
 
     @staticmethod
@@ -543,7 +579,10 @@ class ConceptExpectation(ExpectationBase):
         return torch.where(has_outside[:, None, None] & has_key[..., None], probs, 0.)
 
     def loss_concepts(self, keys, activation, target, *, key_orders=None, context=None, omitted=False):
-        logits = self.score_concepts(keys, activation, key_orders=key_orders, context=context)
+        from LocalLearning import local
+        session = local(self.predictor)
+        credit = (target, session.expectation) if session is not None else None
+        logits = self.score_concepts(keys, activation, key_orders=key_orders, context=context, credit=credit)
         if logits.shape[1] == 0:
             return activation.new_zeros(activation.shape[0], dtype=logits.dtype) + logits.sum() * 0.
         bce = F.binary_cross_entropy_with_logits(

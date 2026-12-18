@@ -914,6 +914,7 @@
       <!-- DataLoader prefetch workers. 0 means synchronous in-process
            batch assembly. -->
       <xs:element name="numWorkers" type="xs:nonNegativeInteger" minOccurs="0"/>
+      <xs:element name="noBackprop" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="learningRate" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="connectiveLearningRate" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="connectiveFitSteps" type="xs:positiveInteger" minOccurs="0"/>
