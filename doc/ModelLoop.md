@@ -165,6 +165,32 @@ With `singlePump=false` the separate networks work as follows.
 
 ## State
 
+### Attention as a four-valued question
+
+At a concept, read the two lanes of the selecting `.state` prospectively.
+They express how much the mind seeks evidence for and against the concept.
+The returned evidence answers a different question. Each lane varies
+independently between zero and one.
+
+| Lanes | Question directed to the field | Evidence returned by an encounter |
+|---|---|---|
+| (0, 0) | Neither pole requested | Neither supported nor opposed |
+| (1, 0) | Seek support | Supported |
+| (0, 1) | Seek counterevidence | Opposed |
+| (1, 1) | Look either way | Disputed |
+
+Openness to both poles does not assert a contradiction. Conversely,
+conflicting observations need not cancel. The single pump descends from
+the activated field, including any highlight from `attend`. The sensory
+mix scales each observed lane by `(1 - b) + b * expected`, leaving room
+for unexpected input when `b < 1`. The strongest-concept read ranks
+eligible concept and location pairs by the sum of their two evidence
+lanes and preserves the winning pair. Thus a disputed event can be highly
+salient even when the difference of its two lanes is zero. The STM leaf
+holds the selected concept and retains its sensory support.
+
+### Encoding and legacy look requests
+
 `.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept meets the observer, that is at `look`. `look` attends to `.state` as it does to `.where` and `.when`.
 
 - **Presence** — Unsigned scalar on each percept, both bottom-up and top-down.

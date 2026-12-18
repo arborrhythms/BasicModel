@@ -566,7 +566,11 @@ def reading(model, program, field, row, positions, *, install=True, evaluation=N
         values = field.evidence[valid,row]
     # Leaves read the observed field in fixation order. Keep its addresses
     # on the device across the entire grammatical traversal.
-    positions = torch.as_tensor(positions, dtype=torch.long, device=values.device)
+    # Native leaf numbers index the parse's own fixation order. The
+    # lexical mask can omit a position that supplied a concept to STM.
+    addresses = getattr(program, 'parse_words', None)
+    positions = torch.as_tensor(positions if addresses is None else addresses,
+                                dtype=torch.long, device=values.device)
     leaf_values = values[:, positions[:len(program.concept_ids)]]
     if program.interpret_forced and len(program.concept_ids):
         ids, leaf_values = _interpreted_values(owner, ids, leaf_values, row)
@@ -656,8 +660,9 @@ def understand(model, record, programs, *, trust=1.):
             continue
         evaluation = Evaluation(model, program, row, trust=trust, control=controls[row])
         try:
-            roots = reading(model, program, record.open_field, row,
-                            model._sentence_leaf_positions(record, row), evaluation=evaluation)
+            positions = (model._sentence_leaf_positions(record, row)
+                         if getattr(program, 'parse_words', None) is None else None)
+            roots = reading(model, program, record.open_field, row, positions, evaluation=evaluation)
         except IncompleteClause:
             # A novice pump can stop with independent pushes. Preserve
             # the partial program for credit, without publishing a relation.

@@ -725,3 +725,21 @@ def test_multiple_percepts_at_one_position_keep_the_first_arrival_before_its_ope
     assert events[:, 2].tolist() == [[0, 0, 1], [0, 0, 2]]
     assert positions.tolist() == [[2, -1, -1], [2, -1, -1]]
     assert actions[..., 0].tolist() == [[0, 2, -1, -1], [0, -1, -1, -1]]
+
+
+def test_extension_uses_the_parse_addresses_even_when_a_lexical_filter_omits_a_leaf():
+    from types import SimpleNamespace as NS
+    from Extension import reading
+    from ParseForest import ParseForest
+
+    language = NS(_compose_binary_rules=(), _compose_unary_rules=(), _tree_layer=lambda n: None)
+    model = NS(languageSpace=language, _concept_owner=lambda: None)
+    from Memory import OCCURRENCE
+    positions = [2, 0, 1]
+    index = ParseForest(None, [(0, -1, i) for i in range(3)], positions,
+                        [], [(OCCURRENCE, i) for i in positions], [], language)
+    program = NS(action_index=index, parse_words=torch.tensor(positions),
+                 concept_ids=[1, 2, 3], interpret_forced=False)
+    field = NS(concept_ids=torch.tensor([4]), evidence=torch.arange(6.).view(1, 1, 3, 2))
+    roots = reading(model, program, field, 0, torch.tensor([0, 1]))
+    assert torch.equal(torch.cat([r.field.values for r in roots]), field.evidence[0, 0, positions])
