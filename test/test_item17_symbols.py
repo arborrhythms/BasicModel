@@ -532,9 +532,12 @@ def test_the_order_zero_word_read_passes_its_gradient_to_the_wholes_content():
     from types import SimpleNamespace
     from Spaces import ConceptualSpace
     owner = SimpleNamespace(outputShape=(3,), matched_code_evidence=ConceptualSpace.matched_code_evidence)
-    parts = torch.rand(1, 3, 6, requires_grad=True)
-    wholes = torch.rand(1, 3, 6, requires_grad=True)
     references = torch.rand(1, 2, 6)
+    # Each event near its own role's code (part 0, whole 1): the signed match
+    # is then inside its bounds, where it has a gradient. A far event is
+    # held at -1, where it has none.
+    parts = (references[:, :1] * (1 + .1 * torch.rand(1, 3, 6))).requires_grad_()
+    wholes = (references[:, 1:] * (1 + .1 * torch.rand(1, 3, 6))).requires_grad_()
     roles = torch.tensor([[0, 1]])
     evidence, mask = ConceptualSpace.percept_code_evidence(
         owner, parts, wholes, references, references, roles, torch.tensor([True]),
