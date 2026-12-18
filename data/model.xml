@@ -437,6 +437,7 @@
     </data>
 
     <training>
+      <noBackprop>false</noBackprop>
       <sentencesPerBrick>1</sentencesPerBrick>
       <!-- Order-one sparse components; admission requires four witnesses. -->
       <independenceWeight>0.1</independenceWeight>

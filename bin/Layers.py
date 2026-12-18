@@ -15193,7 +15193,7 @@ class SymbolExpectation(Layer, ExpectationBase):
             result.append(source)
         return torch.stack(result, 1)
 
-    def sequence_logits(self, source, *, fallback=None, previous=None):
+    def sequence_logits(self, source, *, fallback=None, previous=None, credit=None):
         """Predict both next-observation lanes from each order's current field."""
         keys = self._bank_keys.to(source).expand(len(source), -1, -1)
         orders = self._bank_orders.to(source.device)
@@ -15222,7 +15222,10 @@ class SymbolExpectation(Layer, ExpectationBase):
             mean = torch.where(mass > 0, (prior + point) * .5, point)
         # Same mean/recent layout as STM, here over two successive openings.
         context = torch.cat((mean, point), -1)
-        return self.word_predictor(*self._prediction_inputs((keys, context, source), orders=orders))
+        args = self._prediction_inputs((keys, context, source), orders=orders)
+        if credit is not None:
+            return self.word_predictor(*args, credit=credit)
+        return self.word_predictor(*args)
 
     def expect(self, level, *args, **kwargs):
         if level not in self.levels or level not in self.enabled_levels:
@@ -15284,7 +15287,8 @@ class SymbolExpectation(Layer, ExpectationBase):
         old = [key for key in state_dict if key.startswith(prefix + 'predictor.')
                or key.startswith(prefix + 'word_predictor.')
                or key.startswith(prefix + 'cast.')
-               or (key.startswith(head) and not key.startswith((head+'context.', head+'local.')))]
+               or (key.startswith(head) and key != head+'base_rate'
+                   and not key.startswith((head+'context.', head+'local.')))]
         if not old:
             return False
         for key in old:

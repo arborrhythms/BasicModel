@@ -77,7 +77,7 @@ class _WindowRead(torch.autograd.Function):
             sample = mean.new_zeros(bank.layer.nInput, 2)
             sample.index_add_(0, bank.ids, mean)
             sample[bank.layer._bias_column:] = suffix.mean((1, 2))
-            op.samples.append((sample, y.flatten(1, 2).mean(1)))
+            op.record_sample(sample, y.flatten(1, 2).mean(1))
         return y
 
     @staticmethod
@@ -260,8 +260,34 @@ def narrow_pool(layer, weights, active, shrink):
 
 
 @torch.no_grad()
-def adopt(banks, shrink):
+def adopt(banks, shrink, *, updates=None):
     """Sigma and its Pi share the same concept seat and move together."""
+    if updates is not None:
+        # Admission touches topology as well as candidate values. Build a
+        # private version so the packet can reject the entire publication.
+        import copy
+        staged = []
+        for bank in banks:
+            shadow = copy.copy(bank)
+            layer = shadow.layer = copy.copy(bank.layer)
+            layer._parameters = layer._parameters.copy()
+            layer._buffers = layer._buffers.copy()
+            for name in ('candidate_weight', 'candidate_against', 'candidate_gain',
+                         'rf_weights', 'rf_indices', 'rf_live', 'rf_stability',
+                         'rf_previous', '_candidate_activity'):
+                p = getattr(bank.layer, name, None)
+                if p is None:
+                    continue
+                value = updates.get(p, p).clone()
+                updates[p] = value
+                if name in layer._parameters:
+                    layer._parameters[name] = value
+                elif name in layer._buffers:
+                    layer._buffers[name] = value
+                else:
+                    setattr(layer, name, value)
+            staged.append(shadow)
+        banks = staged
     layers = [b.layer for b in banks]
     first = layers[0]
     if any(not b.op.samples for b in banks):
@@ -320,6 +346,8 @@ def adopt(banks, shrink):
         # Rebuild from the committed parameters (including gate, legal
         # columns and fresh slots). The next brick can reuse these factors.
         b.op.samples.clear()
+        if updates is not None:
+            continue
         if isinstance(b, Sigma):
             Sigma(layer, b.op.held.start if b.op.held else None)
         else:
@@ -348,6 +376,8 @@ def prepared(model):
                     if not layer.n_candidates and not layer._product_rows[2].numel():
                         continue
                     layer._graph_matrix = Pi(layer)
+                if getattr(model, 'no_backprop', False):
+                    layer._graph_matrix.op.bounded_samples = True
                 installed.append(layer)
         if model.sparse_graph and not store.symbol_table.covered and all(
                 hasattr(s, '_graph_matrix') and not s.nnz and hasattr(s, 'source_range')

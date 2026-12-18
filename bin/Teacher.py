@@ -247,6 +247,10 @@ class Teacher:
         """Train one lesson stage while cleanly scoping Data inputs/targets and contexts."""
         from What import What
 
+        if getattr(model, 'no_backprop', False) and torch.is_grad_enabled():
+            with torch.no_grad():
+                return Teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
+
         # Temporal lessons are questions about the preceding observation.
         # The model's explicit past request supplies answer supervision
         # without a parallel text-answer table.
@@ -1326,7 +1330,8 @@ class Teacher:
     @classmethod
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
-                       review=True, batch_size=16, gate=False, reinforcement=None, single_pump=False):
+                       review=True, batch_size=16, gate=False, reinforcement=None, single_pump=False,
+                       no_backprop=False):
         """Train the first unmet lesson, then certify advances on fresh students."""
         config, output = Path(config), Path(output)
         if batch_size < 1 or (gate and (resume or prior_attempts)):
@@ -1336,11 +1341,14 @@ class Teacher:
         if target not in {age for age, _, _ in chart()} or epochs < 1:
             raise ValueError('choose a measured target age and a positive epoch limit')
         output.mkdir(parents=True, exist_ok=False)
-        if single_pump or batch_size > 1:
+        if no_backprop or single_pump or batch_size > 1:
             # The saved recipe is used again for certification. Leave the user's XML untouched.
             from xml.etree import ElementTree
             xml = ElementTree.parse(config)
             arch = xml.find('architecture')
+            if no_backprop:
+                from LocalLearning import enable_local_learning
+                enable_local_learning(arch)
             if single_pump:
                 element = arch.find('singlePump')
                 if element is None:
@@ -1831,6 +1839,7 @@ def main(argv=None):
     parser.add_argument('--model', '--config', type=Path)
     parser.add_argument('--output',type=Path)
     parser.add_argument('--local-root', type=Path, help='Include the frozen speech and counting reinforcement course')
+    parser.add_argument('--no-backprop', action='store_true', help='Local learning during age training and reload')
     parser.add_argument('--single-pump', action='store_true', help='Opt in to single-pump execution for age training and reload')
     parser.add_argument('--epochs', type=int)
     parser.add_argument('--target', type=float)
@@ -1848,8 +1857,8 @@ def main(argv=None):
     mode.add_argument('--gate', action='store_true')
     args = parser.parse_args(argv)
     age_run = args.gate or args.target is not None
-    if args.single_pump and not age_run:
-        parser.error('--single-pump requires an age target or gate')
+    if (args.single_pump or args.no_backprop) and not age_run:
+        parser.error('--single-pump and --no-backprop require an age target or gate')
     if args.gate != (args.min_age is not None):
         parser.error('--gate requires --min-age and vice versa')
     if age_run and (args.resume_course or args.reading or args.cut_only or args.smoke or
@@ -1881,9 +1890,11 @@ def main(argv=None):
             speech = Teacher.load_speech(args.local_root)
             _, counts = next(graded_cohorts('exercises.jsonl', ['cardinality']))
             reinforcement = speech[0], counts
-        report = Teacher.educate_to_age(args.model, output, target, args.epochs, review=args.review,
-                                        batch_size=args.batch_size, gate=args.gate, resume=args.resume_early,
-                                        single_pump=args.single_pump, reinforcement=reinforcement)
+        with torch.set_grad_enabled(torch.is_grad_enabled() and not args.no_backprop):
+            report = Teacher.educate_to_age(
+                args.model, output, target, args.epochs, review=args.review, no_backprop=args.no_backprop,
+                batch_size=args.batch_size, gate=args.gate, resume=args.resume_early,
+                single_pump=args.single_pump, reinforcement=reinforcement)
         if not args.gate:
             print(report['status'], report.get('first_unmet', ''))
             return int(report['status'] != 'passed')

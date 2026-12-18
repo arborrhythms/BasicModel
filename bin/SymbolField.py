@@ -261,7 +261,7 @@ def opening_transition_loss(predictor, previous, current, present, *, prior=None
     return (loss * valid[None, :, None]).sum((1, 2)) / (2 * valid.sum().clamp_min(1)), active
 
 
-def replay_transitions(owner, store, batch_size):
+def replay_transitions(owner, store, batch_size, *, step=None):
     """Teach next-symbol expectation from explicitly linked retained M0s.
 
     A retained extension can light several symbols and both lanes of one
@@ -312,11 +312,14 @@ def replay_transitions(owner, store, batch_size):
     prior_rows = before.new_tensor(predecessors)
     previous = reading(prior_rows.clamp_min(0)) * (prior_rows >= 0).to(bank.device)[:, None, None]
     point = store.slots[before].detach().to(bank)
-    forecast = owner.predict_sequence(source, 1,
-        fallback=point if point.shape[-1] == owner.concept_dim else None,
-        previous=previous)[:, 0]
+    fallback = point if point.shape[-1] == owner.concept_dim else None
     valid = target.ne(0).any(dim=(1, 2))
     if point.shape[-1] != owner.concept_dim:
         valid = valid & source.ne(0).any(dim=(1, 2))
+    if step is None:
+        forecast = owner.predict_sequence(source, 1, fallback=fallback, previous=previous)[:, 0]
+    else:
+        forecast = owner.sequence_logits(source, fallback=fallback, previous=previous,
+            credit=(target, step.expectation, valid)).sigmoid()
     error = (forecast - target).square().mean(dim=(1, 2))
     return (error * valid).sum() / valid.sum().clamp_min(1)

@@ -6513,7 +6513,8 @@ class MLPTransformChooser(nn.Module):
             from LookNetwork import sigma_pi_stack
             proj_hidden = min(self.hidden, 32)
             self.sp_trunk = sigma_pi_stack(in_dim, self.hidden, self.hidden, live=True)
-            self.sp_head = sigma_pi_stack(self.hidden, 1, proj_hidden)
+            # A null readout has no inverse path to the tool coordinates.
+            self.sp_head = sigma_pi_stack(self.hidden, 1, proj_hidden, live=True)
             self.tool_to_hidden = sigma_pi_stack(self.embed_dim, self.hidden, proj_hidden)
             self.mlp = None
             if binding_choices:
@@ -6689,6 +6690,8 @@ class MLPTransformChooser(nn.Module):
             return read.new_zeros(B, 0)
         if self.use_sigma_pi:
             from LookNetwork import sigma_pi_read
+            if getattr(self, '_cut_observation', False):
+                read = read.detach()
             zero_tool = read.new_zeros(B, self.embed_dim)
             pos = self._pos_emb(1, read.device, read.dtype).expand(B, -1)
             h = F.relu(sigma_pi_read(self.sp_trunk, torch.cat((read, read, zero_tool, pos), -1)))
@@ -6822,6 +6825,8 @@ class MLPTransformChooser(nn.Module):
             return slot.new_zeros(B, Npos, R)
         if self.use_sigma_pi:
             from LookNetwork import sigma_pi_read
+            if getattr(self, '_cut_observation', False):
+                slot, cand = slot.detach(), cand.detach()
             slots = slot.unsqueeze(2).expand(B, Npos, R, -1)
             values = cand if cand.dim() == 4 else cand.unsqueeze(2).expand_as(slots)
             tools = tool_rows.view(1, 1, R, -1).expand(B, Npos, R, -1)

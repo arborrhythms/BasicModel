@@ -49,17 +49,25 @@ def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, back
         parameters.extend((sigma.candidate_weight, sigma.candidate_gain))
     if getattr(sigma, 'candidate_against', None) is not None:
         parameters.append(sigma.candidate_against)
-    optimizer = torch.optim.Adam(parameters, lr=2.**-6)
+    local = getattr(model, 'no_backprop', False)
+    optimizer = model.getOptimizer(lr=1.) if local else torch.optim.Adam(parameters, lr=2.**-6)
     evaluations = 0
     while evaluations < steps:
-        optimizer.zero_grad()
+        if local:
+            optimizer.clear()
+        else:
+            optimizer.zero_grad()
         owner.clear_delay()
         prediction = model.forward(values)[2].reshape(-1)
         if float((prediction-target).abs().max().detach()) < 2.**-22:
             break
         error = (prediction-target).square().mean()
-        error.backward() if backward is None else backward(model,optimizer,error)
-        optimizer.step()
+        if local:
+            optimizer.numeric_target(target)
+            optimizer.commit()
+        else:
+            error.backward() if backward is None else backward(model,optimizer,error)
+            optimizer.step()
         evaluations += 1
         if evaluations % period == 0:
             sigma.select_stated(optimizer=optimizer)

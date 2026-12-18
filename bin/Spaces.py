@@ -17584,7 +17584,8 @@ class ConceptualSpace(Space):
         reader, before, source = tick.reader, tick.before, tick.source
         prior = before.observed
         session = getattr(reader.model, '_inverse_session', None)
-        local = session is not None and reader.model.training and torch.is_grad_enabled()
+        local = session is not None and reader.model.training and (
+            torch.is_grad_enabled() or (getattr(reader.model, "no_backprop", False) and session.active and not torch.compiler.is_compiling()))
         learning = session.receipts if local else None
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
@@ -22562,6 +22563,10 @@ class FieldReadout(nn.Module):
         lanes = torch.stack((x_in.relu(), (-x_in).relu()), -1)
         out = paired(w, lanes.movedim(-2, 0)).movedim(0, -2)
         y = out[..., 0] - out[..., 1] + self.bias.to(w)
+        from LocalLearning import local
+        learner = local(self)
+        if learner is not None:
+            learner.numeric = self, x_in, y
         return y.to(x.dtype)
 
     def _load_from_state_dict(self, state_dict, prefix, *args):

@@ -284,6 +284,18 @@ class Operator:
             x = m @ y.reshape(len(y), -1).float()
         return x.reshape(len(m), *y.shape[1:]).to(y)
 
+    def record_sample(self, x, y):
+        if not getattr(self, 'bounded_samples', False):
+            self.samples.append((x, y))
+        elif self.samples:
+            u, v = self.samples[0]
+            self.sample_count += 1
+            u.lerp_(x.float(), 1 / self.sample_count)
+            v.lerp_(y.float(), 1 / self.sample_count)
+        else:
+            self.sample_count = 1
+            self.samples = [(x.float().clone(), y.float().clone())]
+
     def forward(self, x, *, filtered=False):
         if filtered:
             y = filtered_pair(self.weight, x)
@@ -293,8 +305,8 @@ class Operator:
                 y = torch.cat((gather_dot(self.indices, self.weights, x), y))
         if self.samples is not None and not torch.compiler.is_compiling():
             # Keep a matched summary for each pole, never a full activation tape.
-            self.samples.append((x.detach().reshape(len(x), -1, 2).mean(1),
-                                 y.detach().reshape(len(y), -1, 2).mean(1)))
+            self.record_sample(x.detach().reshape(len(x), -1, 2).mean(1),
+                               y.detach().reshape(len(y), -1, 2).mean(1))
         return y
 
     def reverse_product(self, logs):

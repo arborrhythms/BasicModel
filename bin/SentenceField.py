@@ -385,7 +385,8 @@ def reconstruction(model, field):
         field = replace(field, said=said)
     session = getattr(model, '_inverse_session', None)
     carrier = model.conceptualSpace.subspace.carrier_like()
-    if session is None or not model.training or not torch.is_grad_enabled():
+    if session is None or not model.training or not (
+            torch.is_grad_enabled() or (getattr(model, "no_backprop", False) and session.active and not torch.compiler.is_compiling())):
         return model.reverse(carrier, field=field)
     session.recording = True
     try:

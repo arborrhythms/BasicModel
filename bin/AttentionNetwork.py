@@ -241,6 +241,9 @@ class AttentionNetwork(nn.Module):
         unexpected_keys,
         error_msgs,
     ):
+        if not hasattr(self, 'local_cost'):
+            for name in ('local_cost', 'action_coverage'):
+                state_dict.pop(prefix + name, None)
         # A menu of another size: the rows it does not give start as built.
         current = self.state_dict()
         # Blink is appended to the named menu. Restore the entire learned
@@ -409,7 +412,10 @@ class AttentionNetwork(nn.Module):
             scores = scores - cost[:, :scores.size(1)]
             if idle is not None:
                 idle = idle - cost[:, -1:] * idle.new_tensor([0., 1., 0.])
-            return AttentionRound(scores, self.percepts(h), encoded, idle, features)
+            raw = [encoded.fields, encoded.tail, encoded.proprio]
+            if self.has_stm:
+                raw.append(encoded.stm)
+            return AttentionRound(scores, self.percepts(h), encoded, idle, torch.cat([features, *raw], 1))
         return AttentionRound(scores, self.percepts(h), encoded, idle, self.predict_value(h))
 
 

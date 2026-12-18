@@ -1641,7 +1641,8 @@ class Attends:
             immediate = round_cost()
             segments = stream_plan.max_packed if stream_plan is not None else 1
             viterbi_carry = Bellman.empty(inputs.current, B_init, segments,
-                *s.attention_network.local_cost.shape)
+                len(s.attention_network.local_cost),
+                s.attention_network.local_cost.size(1) + s.attention_network.encoder.stages[0].pi.nInput + 7)
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
@@ -3418,7 +3419,15 @@ class Attends:
                 q = scores.new_full((len(scores), len(s.attention_network.local_cost)), torch.inf,
                                     dtype=torch.float32)
                 q = q.scatter(1, columns.expand_as(logits), -logits.float())
-                return (*scheduled, (q, torch.isfinite(q), chosen, attention.value))
+                progress = q.new_zeros(len(q), 7)
+                if s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
+                    unseen = words_left & ~(live & state.accepted).any(-1)
+                    pending = buffer.unit >= 0
+                    painted = buffer.painted[3] > 0
+                    empty = unseen & ~pending & ~painted
+                    progress = torch.stack((empty, ~unseen & ~pending & ~painted, painted,
+                                            empty, unseen & pending & ~painted, ~unseen & ~painted, painted), 1)
+                return (*scheduled, (q, torch.isfinite(q), chosen, torch.cat((attention.value, progress), 1)))
             return scheduled
         if getattr(s.attention_network, 'synchronous_rounds', False):
             focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)
@@ -3741,6 +3750,17 @@ class Attends:
             # The fixed walk carries the same history schema on every tick.
             measurements.update(error=own.new_zeros(rows.shape), mass=own.new_zeros(rows.shape),
                                 scored=torch.zeros_like(rows))
+        if intension is not None and getattr(model, 'no_backprop', False):
+            from LocalLearning import local, fixation_target
+            session = local(read)
+            if session is not None:
+                codes, _ = read._codebook_weights_and_inv_norm(intension.device, intension.dtype)
+                width = min(len(codes), next_field.size(1))
+                evidence = next_field[:, :width].float()
+                desired = torch.einsum('bnl,nd->bdl', evidence, codes[:width].float())
+                desired /= evidence.sum(1, keepdim=True).clamp_min(1.e-6)
+                fixation_target(read, encoded, torch.where((found & rows)[:, None, None],
+                                desired, intension), session.expectation)
         if anticipated is not None:
             term = self.look_credit.measure(
                 anticipated, torch.where(found[:, None], where, -1),

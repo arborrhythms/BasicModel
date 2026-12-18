@@ -380,6 +380,15 @@ def lexical_practice(model, optimizer):
     Keep the regular teacher, objectives and optimizer. Suppressing gradients
     at step time also prevents momentum drift on the established reader.
     """
+    if getattr(model, 'no_backprop', False):
+        previous = optimizer.only
+        optimizer.only = model.outputSpace.motor_network.selection
+        try:
+            yield
+        finally:
+            optimizer.only = previous
+        return
+
     def select(opt, args, kwargs):
         for group in opt.param_groups:
             for parameter in group['params']:

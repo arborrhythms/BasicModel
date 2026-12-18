@@ -379,7 +379,7 @@ def _published(layer, parameter, chart):
         return build()
     noise = getattr(layer, "noise", None)
     key = (id(parameter), parameter._version, parameter.device, parameter.dtype, layer.training,
-           None if noise is None else noise.offset._version)
+           torch.is_inference_mode_enabled(), None if noise is None else noise.offset._version)
     previous = layer.__dict__.get("_published")
     if previous is None or previous[0] != key:
         previous = key, Operator(layer.coefficients(), chart=chart)

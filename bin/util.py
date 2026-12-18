@@ -1790,7 +1790,7 @@ def autocast_compute_dtype(device, fallback=None):
     return fallback
 
 
-def amp_context():
+def amp_context(*, scaler=True):
     """Return ``(autocast_cm, scaler)`` for the current MODEL_AMP setting.
 
     The context manager is a fresh instance each call (autocast CMs are
@@ -1822,7 +1822,7 @@ def amp_context():
     if not _AMP_FIRST_LOGGED:
         print(f"[AMP] {mode} active on {dev} (autocast dtype={dtype})")
         _AMP_FIRST_LOGGED = True
-    if mode == "fp16" and dev in ("cuda", "mps"):
+    if scaler and mode == "fp16" and dev in ("cuda", "mps"):
         if TheAmpScaler is None:
             TheAmpScaler = torch.amp.GradScaler(dev)
         return cm, TheAmpScaler

@@ -132,6 +132,12 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
     junctions = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
                                           articulation, s.motor_text_grid, capacity)
     canvas, feedback = output(buffer.painted, junctions, capacity)
+    from LocalLearning import local, stroke_target
+    session = local(s.motor_network)
+    if session is not None:
+        from Memory import STMChunks as C
+        code = C.gather(tree[C.BUFFER], C.at(tree).clamp_min(0))
+        stroke_target(s.motor_network, encoded, code, feedback, session.answer)
     return buffer._replace(painted=canvas), feedback
 
 
@@ -207,6 +213,9 @@ def manifest(tick):
         raw = torch.where(active[None, :, None, None], raw, 0.)
         decoded = (expected[..., 0] - expected[..., 1]).detach().unsqueeze(2)
         ids = s.bank.row_ids
+        if hasattr(learning, 'coordinates'):
+            learning.coordinates(owner.basic_percepts, s.bank, observed,
+                                 raw[..., 0, 0] - decoded[..., 0], active)
         learning.append((owner, 0, (ids, raw, ids, decoded, down[:owner.order_zero.nOutput].detach())))
     if 'imagine' in enabled and buffer.surface is not None:
         image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'), rows=rows)

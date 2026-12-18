@@ -2,9 +2,21 @@
 import torch
 
 
+def enable_local_learning(architecture):
+    """Select local learning in a private training or assessment recipe."""
+    from xml.etree import ElementTree as ET
+    training = architecture.find('training')
+    if training is None:
+        training = ET.SubElement(architecture, 'training')
+    flag = training.find('noBackprop')
+    if flag is None:
+        flag = ET.SubElement(training, 'noBackprop')
+    flag.text = 'true'
+
+
 def delta(x, error, eps=1.e-6):
     """Normalized per-example correction, averaged over active examples."""
-    x, error = x.float().flatten(0, -2), error.float().flatten(0, -2)
+    x, error = x.float().reshape(-1, x.size(-1)), error.float().reshape(-1, error.size(-1))
     active = x.ne(0).any(-1) & error.ne(0).any(-1)
     scale = active.float() / (eps + x.square().sum(-1))
     return (error * scale[:, None]).T @ x / active.sum().clamp_min(1)
@@ -59,6 +71,47 @@ def real_target(stack, source, error, submit):
     return correction[..., 0, :] - correction[..., 1, :]
 
 
+def affine_target(layer, x, error, submit):
+    """Same witnessed delta for signed maps and the transposed LinearLayer layout."""
+    correction = delta(x, error)
+    if hasattr(layer, 'weight'):
+        w, bias = layer.weight, layer.bias
+        submit(w, correction)
+    else:
+        w = layer.W.T
+        bias = getattr(layer, 'biasWeight', None)
+        submit(layer.W, correction.T)
+    if bias is not None:
+        submit(bias, error.reshape(-1, w.size(0)).mean(0).reshape_as(bias))
+    return error.float() @ w.float()
+
+
+def lane_target(kernel, head, other, target, submit):
+    """Fit a witnessed composition in the two independent cube charts."""
+    from Layers import cube_chart
+    x = cube_chart(head.unflatten(-1, (2, -1))).flatten(0, -2)
+    observed = kernel(head, other)
+    def chart(v):
+        return cube_chart(v.unflatten(-1, (2, -1))).reshape_as(x)
+    error = chart(target) - chart(observed)
+    submit(kernel.bias, error.mean(0))
+    submit(kernel.log_scale, (x*error).sum(0) / x.square().sum(0).clamp_min(1.e-6))
+    if other is not None:
+        submit(kernel.context, delta(chart(other), error))
+
+
+def row_target(table, rows, observed, decoded, submit):
+    """Pool repeated addresses and leave every unwitnessed coordinate unchanged."""
+    ids = rows.flatten()
+    valid = (ids >= 0) & (ids < len(table))
+    at = ids.clamp(0, len(table)-1)
+    error = (observed-decoded).reshape(len(ids), -1)
+    mask = valid & observed.reshape_as(error).ne(0).any(-1)
+    count = table.new_zeros(len(table)).index_add(0, at, mask.to(table))
+    shift = torch.zeros_like(table).index_add(0, at, (error * mask[:, None]).to(table))
+    submit(table, shift / count.clamp_min(1)[:, None])
+
+
 def choice_target(chooser, source, rows, errors, submit, *, generation=False):
     """Teach witnessed tool or generation choices using their own local features."""
     from LookNetwork import sigma_pi_read
@@ -105,6 +158,45 @@ def fixation_target(look, encoded, desired, submit):
         dh += real_target(head, h, error[..., k], submit)
         submit(bias, error[..., k].mean().expand_as(bias))
     return real_target(look.encoder, x, dh, submit)
+
+
+@torch.no_grad()
+def stroke_target(motor, encoded, code, feedback, submit):
+    """Bind the committed stroke to its STM address. Silence has no target."""
+    import torch.nn.functional as F
+    query, place = motor._query(encoded)
+    accepted = feedback[:, -1:] > 0
+    target = F.pad(code.float(), (0, max(0, query.size(1)-code.size(1))))[:, :query.size(1)]
+    err = (F.normalize(target, dim=1) - query) * accepted
+    residual = (feedback[:, :-2] - place * motor.where_scale - motor.where_bias) * accepted
+    submit(motor.where_bias, residual.mean(0))
+    submit(motor.where_scale, (residual * place).mean(0))
+    submit(motor.select_bias, ((1-feedback[:, -1:])*accepted).mean().expand_as(motor.select_bias))
+    error = torch.cat((err, residual), 1)
+    sparse = getattr(motor, 'sparse', None)
+    if sparse is not None:
+        x = encoded.fields.to(sparse.pi).sigmoid()[:, sparse.field]
+        p = encoded.proprio.to(sparse.pi).clamp(0, 1)[:, sparse.seat]
+        lack = 1 - torch.stack((x, p), -1)
+        product = (1 - sparse.pi.sigmoid() * lack).prod(-1)
+        corr = (error[..., None] * product / (1.e-6 + product.square().sum(-1, keepdim=True))).mean(0)
+        submit(sparse.sigma, torch.stack((corr, -corr), -1) * .5)
+        signed = sparse.sigma[..., 0] - sparse.sigma[..., 1]
+        submit(sparse.pi, -(error[..., None, None] * signed[..., None] * lack).mean(0))
+        submit(sparse.tonic, error.mean(0))
+    elif motor.four_lane:
+        scales = (motor.tail_scale, motor.proprio_scale, motor.stm_scale)
+        readings = (encoded.tail, encoded.proprio, encoded.stm)
+        z = torch.cat([encoded.fields, *(x*w for x, w in zip(readings, scales))], -1)
+        lanes = torch.stack((z, -z), -2).sigmoid()
+        for i in reversed(range(len(motor.stages))):
+            source = lanes
+            for previous in motor.stages[:i]:
+                source = previous(source).clamp(0, 1)
+            error = stage_target(motor.stages[i], source, error, submit)
+        dx = (error[:, 0] - error[:, 1])[:, encoded.fields.size(1):]
+        for x, w, e in zip(readings, scales, dx.split([len(w) for w in scales], 1)):
+            submit(w, (x * e).mean(0))
 
 
 def local(module):
@@ -157,16 +249,32 @@ class LocalTrainingStep:
                 state.final.action.size(1), device=last.device))
         result = state.finish(terminal)
         counts = result.coverage.clamp_min(1)
-        self.q(network.local_cost, result.change / counts[:, None])
+        width = network.local_cost.size(1)
+        self.q(network.local_cost, result.change[:, :width] / counts[:, None])
         self.stats.setdefault(network.action_coverage, torch.zeros_like(counts)).add_(result.coverage)
         # Grammar/idle rows are disjoint. A lower cost is a higher logit.
-        features = result.witnesses[:, :-1] / counts[:, None]
+        features = result.witnesses[:, :width-1] / counts[:, None]
         error = -result.errors / counts
         self.q(network.idle_head, torch.stack((features[-1]*0, error[-1]*features[-1], features[-1]*0)))
         self.q(network.idle_bias, error[-1] * error.new_tensor([0., 1., 0.]))
         h = features[:-1]
         signal = torch.diag(error[:-1] / network.SIGMA_PI_LOGIT_SCALE)
-        real_target(network.op_head, h, signal, self.q)
+        dh = real_target(network.op_head, h, signal, self.q)
+        progress = result.witnesses[:, -7:] / counts[:, None]
+        self.q(network.progress_menu, progress[:-1, :3].T * error[:-1])
+        self.q(network.progress_idle, progress[-1, 3:, None] * error[-1] * error.new_tensor([0., 1., 0.]))
+        raw = result.witnesses[:, width:-7] / counts[:, None]
+        idle = error[-1] * network.idle_head[1]
+        real_target(network.encoder, raw, torch.cat((dh, idle[None])), self.q)
+
+    @torch.no_grad()
+    def publish_offline(self):
+        updates = self.resolve()
+        if updates and not torch.stack([v.isfinite().all() for v in updates.values()]).all():
+            raise FloatingPointError('non-finite offline learning proposal')
+        for p, value in updates.items():
+            p.copy_(value)
+        self.clear()
 
     def resolve(self):
         # Orthogonalize opposing components per output row, protecting
@@ -189,3 +297,240 @@ class LocalTrainingStep:
         for p, change in self.stats.items():
             updates[p] = p + change
         return updates
+
+
+class LocalLearningSession(LocalTrainingStep):
+    """Optimizer-free owner of the proposals for a training brick."""
+    cut_upstream = True
+    recording = False
+
+    def __init__(self, model, lr):
+        self.param_groups = [dict(params=[], lr=lr)]
+        self.state = {}
+        super().__init__(lr)
+        self.model = model
+        self.only = None
+        self.active = False
+        model.requires_grad_(False)
+        self.bind(model)
+
+    def bind(self, model):
+        """Include late-built readers when the batch's answer heads are materialized."""
+        for module in model.modules():
+            if type(module).__name__ in {
+                'MLPTransformChooser', 'ReferenceClose', 'PrimedSymbolReader',
+                'FieldReadout', 'ActivationPredictor', 'MotorNetwork', 'LookNetwork'
+            }:
+                object.__setattr__(module, '_local_session', self)
+            if type(module).__name__ in {'SparseSigma4', 'SparsePi4', 'OrderFieldPi'}:
+                module._inverse_local = True
+
+    def clear(self):
+        super().clear()
+        self.numeric = None
+        self.lr = self.param_groups[0]['lr']
+        self.constraints = {}
+
+    def add_param_group(self, group):
+        self.bind(self.model)
+        for p in group['params']:
+            p.requires_grad_(False)
+
+    def zero_grad(self, **kwargs):
+        # Compatibility with calibration and Teacher. Clearing observations
+        # here would discard the first sentence in a packed training brick.
+        pass
+
+    def state_dict(self):
+        return {'local_learning': 1, 'lr': self.lr}
+
+    def load_state_dict(self, state):
+        if state.get('local_learning') == 1:
+            self.param_groups[0]['lr'] = self.lr = state['lr']
+        else:
+            from util import TheMessage
+            TheMessage('noBackprop: ignoring legacy optimizer state, retaining model weights')
+
+    @property
+    def receipts(self):
+        return self
+
+    def _positive(self, p, change):
+        self.reconstruct(p, change)
+        self.constraints[p] = lambda t: t.clamp_min(0)
+
+    @torch.no_grad()
+    def append(self, receipt):
+        """Reduce a matched descent immediately. Retain no per-pump tensors."""
+        from Layers import signed_lanes, membership_log
+        owner, order, args = receipt
+        store = owner._concept_allocator.layer(0)
+        if order == 0:
+            ids, obs, decoded, held, down = args
+            sigma = owner.order_zero
+            if not len(decoded) or not hasattr(sigma, 'full_start'):
+                return
+            index = decoded.argsort()
+            loc = index[torch.searchsorted(decoded[index], ids.contiguous()).clamp_max(len(index)-1)]
+            valid = (ids >= 0) & (decoded[loc] == ids)
+            diff = signed_lanes(held[loc]) - obs
+            inputs = torch.where(valid[:, None, None, None] & obs.ne(0).any(-1, keepdim=True), diff, 0.)
+            rows = sigma.candidate_indices() + sigma.full_start
+            error = down.index_select(0, rows)
+            for name in ('pi', 'value_pi'):
+                bank = getattr(owner.basic_percepts, name, None)
+                if bank is None:
+                    continue
+                w = bank.raw_values
+                at = ids.clamp(0, len(w)-1)
+                seen = obs[..., 0]
+                corr = (membership_log(seen) * inputs[..., 0] * (seen > 0)).flatten(1).mean(1)
+                corr = corr * (ids < len(w))
+                change = (w[at] * bank.mask[at]) * corr[:, None]
+                self._positive(w, torch.zeros_like(w).index_add(0, at, change.to(w)))
+        else:
+            rows, error, ids, inputs, cols, logs, _, pools = args
+            sigma = store.orders[store._order_of_sigma.index(order)]
+            if isinstance(inputs, tuple):
+                main, delay = inputs
+                inputs = torch.cat((main, delay.expand(-1, -1, main.size(2), -1)))
+            offset = 0
+            for pi, field in zip((layer for layer in store.field_pi if layer.nOutput), pools):
+                if field is not None and pi.n_candidates:
+                    w = pi.candidate_weight
+                    seat = cols - offset - pi.full_start
+                    live = (seat >= 0) & (seat < len(w))
+                    err = w.new_zeros(len(w), logs.flatten(1).size(1)).index_add(
+                        0, seat.clamp(0, len(w)-1), (logs.flatten(1)*live[:, None]).to(w))
+                    x = field.flatten(0, -2)
+                    complete = (pi.receptive_weights() >= 1).float() @ (x <= 0).float().T == 0
+                    self._positive(w, delta(membership_log(x), (err * complete).T))
+                offset += pi.nOutput
+        if not getattr(sigma, 'n_candidates', 0):
+            return
+        seat = rows - sigma.full_start
+        live = (seat >= 0) & (seat < sigma.n_candidates)
+        valid = (ids >= 0) & (ids < sigma.nInput)
+        if hasattr(sigma, 'source_range'):
+            lo, hi = sigma.source_range
+            valid &= ((ids >= lo) & (ids < hi)) | (ids >= sigma._bias_column)
+        x = inputs.float().flatten(1, -2) * valid[:, None, None]
+        y = error.float().flatten(1) * live[:, None]
+        for w, values in ((sigma.candidate_weight, x), (sigma.candidate_against, x.flip(-1))):
+            if w is not None:
+                change = delta(values.flatten(1).T, y.T)
+                block = change.new_zeros(len(w), len(ids)).index_add(0, seat.clamp(0, len(w)-1), change)
+                self._positive(w, torch.zeros_like(w).index_add(1, ids.clamp(0, w.size(1)-1), block.to(w)))
+
+    def coordinates(self, basic, bank, field, residual, active):
+        """Match locations to the very same attended events that supplied the content."""
+        from BasicPercepts import where_of, when_of, state_of, has_state
+        if field.index is None or field.events is None:
+            return
+        index = field.index.clamp_min(0)
+        table = bank.table.gather(1, index[..., None].expand(-1, -1, bank.table.size(-1)))
+        ids = bank.row_ids.clamp(0, len(basic.where_entries)-1)
+        live = active[:, None] & (field.index >= 0)
+        observed = field.events[..., 0] * live
+        weight = observed * residual[..., None].clamp(-1, 1)
+        for name, read in (('where', where_of), ('when', when_of), ('state', state_of)):
+            p = getattr(basic, name+'_entries', None)
+            if p is None or (name == 'state' and not has_state(table, bank.width)):
+                continue
+            values = read(table, bank.width).transpose(-1, -2).flatten(-2)
+            change = weight.flatten(1).float() @ values.flatten(0, 1).float()
+            change /= observed.flatten(1).sum(1, keepdim=True).clamp_min(1)
+            change *= (basic.place_mask[ids] & (bank.row_ids >= 0))[:, None]
+            self.reconstruct(p, torch.zeros_like(p).index_add(0, ids, change.to(p)))
+            self.constraints[p] = lambda t: t.clamp(0., 1.)
+
+    def numeric_target(self, target, mask=None):
+        if self.numeric is None:
+            return
+        layer, x, y = self.numeric
+        err = target.reshape_as(y).to(y) - y
+        if mask is not None:
+            err = err * mask.reshape(-1, 1)
+        weight = layer.weight
+        if x.size(1) > layer.in_features:
+            weight = torch.cat((weight, layer.anonymous), 1)
+        dx = err @ weight
+        # Sequential normalized delta within a small presentation. The
+        # correction remains private until commit. This avoids cancellation
+        # between similar exposures when the row weights are large.
+        proposal = torch.zeros(y.size(-1), x.size(-1), device=x.device)
+        # Balance the feature chart so that low-amplitude witnesses
+        # receive as much credit as frequently occupied columns.
+        scale = x.abs().amax(0).float().clamp_min(1.e-5)
+        chart = x.float() / scale
+        for i in range(len(x)):
+            residual = err[i].float() - self.lr * (proposal @ x[i].float())
+            proposal = proposal + residual[:, None] * chart[i] / (chart[i].square().sum() + 1.e-12) / scale
+        self.answer(layer.weight, proposal[:, :layer.in_features])
+        if proposal.size(1) > layer.in_features:
+            self.answer(layer.anonymous, proposal[:, layer.in_features:])
+        # The intercept learns the null reading separately. On active
+        # features a shared offset would move every absent coordinate.
+        absent = ~x.ne(0).any(1)
+        self.answer(layer.bias, (err * absent[:, None]).sum(0) / absent.sum().clamp_min(1))
+        owner = self.model._concept_owner()
+        field = getattr(owner, '_percept_field', None)
+        sigma = getattr(owner, 'order_zero', None)
+        if field is not None and hasattr(sigma, 'full_start'):
+            ids = field.row_tensor
+            source = field.values[..., 0].amax(2).T.float()
+            a = sigma.full_start
+            n = sigma.n_candidates
+            # The native field decodes a signed row into two exclusive
+            # lanes. Pull the local residual through its witnessed pole.
+            read = x.reshape(len(x), -1, 2)[:, a:a+n]
+            scale = weight.square().sum().clamp_min(1)
+            mismatch = dx.reshape(len(x), -1, 2)[:, a:a+n] / scale
+            signed = (mismatch * read.gt(0)).diff(dim=-1).squeeze(-1).neg()
+            raw = delta(source, signed) * .01
+            for w, direction in ((sigma.candidate_weight, 1), (sigma.candidate_against, -1)):
+                if w is not None:
+                    self.answer(w, torch.zeros_like(w).index_add(1, ids, raw.to(w) * direction))
+                    self.constraints[w] = lambda t: t.clamp_min(0)
+        return dx
+
+    @torch.no_grad()
+    def commit(self, packet=None, loss=None):
+        updates = self.resolve()
+        for parameter, constrain in self.constraints.items():
+            if parameter in updates:
+                updates[parameter] = constrain(updates[parameter])
+        if self.only is not None:
+            updates = {p: v for p, v in updates.items() if p is self.only}
+        elif getattr(self.model, 'sparse_graph', False):
+            from SparseGraph import adopt
+            owner = self.model._concept_owner()
+            store = owner._concept_allocator.layer(0)
+            for sigma in (owner.order_zero, *store.orders):
+                if not hasattr(sigma, 'rf_live') or not hasattr(sigma, '_graph_matrix'):
+                    continue
+                banks = [sigma._graph_matrix]
+                pi = store.field_pi[sigma.candidate_order]
+                if hasattr(pi, 'rf_live'):
+                    banks.append(pi._graph_matrix)
+                adopt(banks, self.model.candidate_shrink, updates=updates)
+        checks = [value.isfinite().all() for value in updates.values() if value.is_floating_point()]
+        if loss is not None:
+            checks.append(loss.isfinite().all())
+        if checks:
+            valid = torch.stack(checks).all()
+            if packet is not None and packet.device is not None:
+                packet.require(valid, 'non-finite local proposal', FloatingPointError)
+            elif not bool(valid):
+                raise FloatingPointError('non-finite local proposal')
+        if packet is not None:
+            packet.before_step()
+            if packet.device is not None:
+                sound = packet.sound().all()
+                updates = {p: torch.where(sound, value, p) for p, value in updates.items()}
+        for parameter, value in updates.items():
+            parameter.copy_(value)
+        self.active = False
+        self.changes.clear()
+        self.stats.clear()
+        self.numeric = None
