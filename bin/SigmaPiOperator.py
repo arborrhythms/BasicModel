@@ -297,11 +297,19 @@ class Operator:
         elif self.samples:
             u, v = self.samples[0]
             self.sample_count += 1
-            u.lerp_(x.float(), 1 / self.sample_count)
-            v.lerp_(y.float(), 1 / self.sample_count)
+            u.add_(x)
+            v.add_(y)
         else:
             self.sample_count = 1
-            self.samples = [(x.float().clone(), y.float().clone())]
+            dtype = self.weight.dtype
+            self.samples = [(x.to(dtype).clone(), y.to(dtype).clone())]
+
+    def sample_matrices(self):
+        if getattr(self, 'bounded_samples', False) and getattr(self, 'sample_count', 0) > 1:
+            u, v = self.samples[0]
+            inv = 1.0 / self.sample_count
+            return u * inv, v * inv
+        return tuple(torch.cat(parts, 1) for parts in zip(*self.samples))
 
     def forward(self, x, *, filtered=False):
         if filtered:

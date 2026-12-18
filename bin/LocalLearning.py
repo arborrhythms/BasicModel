@@ -322,6 +322,10 @@ def _nonnegative(t):
     return t.clamp_min(0)
 
 
+def _unit_interval(t):
+    return t.clamp(0., 1.)
+
+
 class LocalLearningSession(LocalTrainingStep):
     """Optimizer-free owner of the proposals for a training brick."""
     cut_upstream = True
@@ -492,7 +496,7 @@ class LocalLearningSession(LocalTrainingStep):
             values = read(table, bank.width).transpose(-1, -2).flatten(-2)
             change = weight @ values.flatten(0, 1).float()
             self.accumulator(p, 'R').index_add_(0, ids, change.float() * scale.float())
-            self.constraints[p] = lambda t: t.clamp(0., 1.)
+            self.constraints[p] = _unit_interval
 
     def record_stroke(self, motor, encoded, code, feedback, query, displacement):
         """Bound temporary space to 16 rounds and use the actual forward read."""

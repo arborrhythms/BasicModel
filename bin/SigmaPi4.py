@@ -382,7 +382,7 @@ def _published(layer, parameter, chart):
            torch.is_inference_mode_enabled(), None if noise is None else noise.offset._version)
     previous = layer.__dict__.get("_published")
     if previous is None or previous[0] != key:
-        previous = key, Operator(layer.coefficients(), chart=chart)
+        previous = key, Operator(layer.coefficients().detach().clone(), chart=chart, lazy=True)
         layer._published = previous
     return previous[1]
 
@@ -539,7 +539,8 @@ class Sigma4(Layer):
         a = self._source(bounded_atanh(y, EPS_LOG) if self.nonlinear else y)
         if self.bias is not None:
             a = a - self.bias.view(self.nOutput, *([1] * (a.ndim - 2)), 2)
-        return self._restore(self.operator().reverse(a))
+        op = self.operator()
+        return self._restore(op.inverse(a) if self.nonneg else op.reverse(a))
 
     @staticmethod
     def negate(pair: torch.Tensor, lane_dim: int = -1) -> torch.Tensor:

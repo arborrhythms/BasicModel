@@ -565,6 +565,58 @@ def test_compiled_pump_transition_matches_lane_rollover():
         torch.testing.assert_close(actual, state)
 
 
+
+@torch.no_grad()
+def test_published_operator_defers_factors_until_reverse(monkeypatch):
+    import SigmaPiOperator
+    from SigmaPi4 import Pi4, Sigma4
+
+    calls = 0
+    orig = SigmaPiOperator.factors
+
+    def counted(w):
+        nonlocal calls
+        calls += 1
+        return orig(w)
+
+    monkeypatch.setattr(SigmaPiOperator, 'factors', counted)
+    for layer, x in (
+        (Pi4(4, 3, free=True), torch.rand(2, 2, 4) * 0.5 + 0.2),
+        (Sigma4(4, 3, nonlinear=False, hasBias=True), torch.randn(2, 4, 2)),
+    ):
+        calls = 0
+        y = layer(x)
+        assert calls == 0, f'{type(layer).__name__}.forward should not eagerly factor'
+        _ = layer.reverse(y)
+        after_first = calls
+        assert after_first > 0
+        _ = layer.reverse(y)
+        assert calls == after_first, f'{type(layer).__name__}.reverse should reuse cached factors'
+
+
+@torch.no_grad()
+def test_bounded_record_sample_running_mean_and_dtype():
+    from SigmaPiOperator import Operator
+
+    for dtype in (torch.float32, torch.float64):
+        op = Operator(torch.eye(3, dtype=dtype), record=True)
+        op.bounded_samples = True
+        xs = [torch.randn(3, 2, dtype=dtype) for _ in range(5)]
+        ys = [torch.randn(3, 2, dtype=dtype) for _ in range(5)]
+        for x, y in zip(xs, ys):
+            op.record_sample(x, y)
+        mx, my = op.sample_matrices()
+        assert mx.dtype == dtype and my.dtype == dtype
+        torch.testing.assert_close(mx, torch.stack(xs).mean(0))
+        torch.testing.assert_close(my, torch.stack(ys).mean(0))
+        op.samples.clear()
+        op.sample_count = 0
+        op.record_sample(xs[0], ys[0])
+        mx1, my1 = op.sample_matrices()
+        torch.testing.assert_close(mx1, xs[0])
+        torch.testing.assert_close(my1, ys[0])
+
+
 if __name__ == '__main__':
     # Optional offline lowering check on hosts with the ExecuTorch toolchain.
     from executorch import exir

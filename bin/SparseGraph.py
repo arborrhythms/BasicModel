@@ -295,7 +295,7 @@ def adopt(banks, shrink, *, updates=None):
     plans = []
     for b in banks:
         layer, op = b.layer, b.op
-        x, y = (torch.cat(parts, 1) for parts in zip(*op.samples))
+        x, y = op.sample_matrices()
         active = y[op.narrow:].ne(0).any(1)
         old = op.weight
         proposed = op.oja(x, y, .01, defer_refresh=True)
@@ -346,6 +346,7 @@ def adopt(banks, shrink, *, updates=None):
         # Rebuild from the committed parameters (including gate, legal
         # columns and fresh slots). The next brick can reuse these factors.
         b.op.samples.clear()
+        b.op.sample_count = 0
         if updates is not None:
             continue
         if isinstance(b, Sigma):
