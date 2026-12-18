@@ -87,6 +87,8 @@ class SentenceField:
         start = self.model.where_registry.decode(where).long()
         extent = torch.where(where.ne(0).any(-1, keepdim=True),
                              torch.stack((start, start + 1), -1), -1)
+        if peak.span is not None:
+            extent = torch.stack((start, start + peak.span[:, 1] - peak.span[:, 0]), -1)
         at = (self.positions[None] == peak.place[:, None]) & rows[:, None]
         support = torch.nn.functional.pad(peak.evidence[:, None].to(self.support),
                                           (0, 0, self.support.shape[2] - 1, 0))

@@ -11181,6 +11181,14 @@ class PartSpace(Space):
                 if prev_key is None and will_recycle and owners:
                     with torch.no_grad():
                         for oz_owner in owners:
+                            # A reused address must not inherit the previous form's
+                            # activation in any stream. Witnessed columns are
+                            # installed below, after the whole inventory is stable.
+                            for key in ('_percept_delay_current', '_percept_delay_previous',
+                                        '_percept_pair_current', '_percept_pair_previous'):
+                                delay = oz_owner._percept_delay_buf(key)
+                                if delay is not None:
+                                    delay[row].zero_()
                             oz = _oz_module(oz_owner)
                             if oz is None:
                                 continue
@@ -12072,7 +12080,7 @@ class PartSpace(Space):
         """
         import GraphPump
         if isinstance(in_sub, GraphPump.Ascent):
-            return in_sub.perceive()
+            return in_sub.owner.basic_percepts.perceive(in_sub)
         x_subspace = in_sub
         if isinstance(x_subspace, SubSpaceView):
             word_local_parts = bool(
@@ -12657,7 +12665,7 @@ class ModalSpace(Space):
         """
         import GraphPump
         if isinstance(subspace, GraphPump.Ascent):
-            return subspace.perceive()
+            return subspace.owner.basic_percepts.perceive(subspace)
         if subspace.is_empty():
             return subspace
         self.subspace.copy_context(subspace)
@@ -14669,7 +14677,7 @@ class ConceptualSpace(Space):
                     whole_space=ws, rejected_spans=rejected_spans,
                     rejected_intervals=rejected_intervals)
             self.resolve_identities()
-            self.refine_over_collected()
+            self.refine_over_collected(collect_requests=False)
 
 
     def _maybe_autobind_words(self, pid_2d, vec_tensor, word_groups=None,
@@ -17505,6 +17513,90 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_level_rows', list(selected))
         object.__setattr__(self, '_cs_wave_qe', None)
 
+    @staticmethod
+    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None):
+        """One actual concept/reading pair per stream, across all orders.
+
+        Rank by total For + Against activity. Keep both lanes of the same
+        witness and prefer the earlier location on an exact tie.
+        """
+        from GraphPump import Peak
+        seats, batch, width, _ = evidence.shape
+        if not seats or not width:
+            none = live.new_full((batch,), -1, dtype=torch.long)
+            return Peak(none, none, none, evidence.new_zeros(batch, 2))
+        rows = rows[:, None].expand(-1, batch) if rows.ndim == 1 else rows
+        ids = ids[:, None].expand(-1, batch) if ids.ndim == 1 else ids
+        valid = (rows >= 0) & (rows < capacity)
+        score = evidence.detach().clamp_min(0).sum(-1)
+        strength, seat = score.masked_fill(~valid[..., None], 0.).max(0)
+        eligible = strength.masked_fill(~live, 0.)
+        power, place = eligible.max(1)
+        if support is not None:
+            # Saturated concepts often tie. Resolve the tie by the joint
+            # sensory support at the same location, never by a word label.
+            best = live & (eligible == power[:, None])
+            place = support.detach().masked_fill(~best, -1.).argmax(1)
+        stream = torch.arange(batch, device=place.device)
+        at = seat[stream, place]
+        ok = power > 0
+        return Peak(torch.where(ok, rows[at, stream], -1),
+                    torch.where(ok, ids[at, stream], -1),
+                    torch.where(ok, place, -1),
+                    torch.where(ok[:, None], evidence[at, stream, place], 0.))
+
+
+    def select_concept(self, field, inventory, sensory, live, *, located):
+        """Select on concept × occurrence. Map to a grammar slot only after selection."""
+        if not located:
+            mask = torch.nn.functional.pad(live, (0, field.evidence.size(2) - live.size(1)))
+            return self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors)
+        parent = sensory.reading
+        observed = sensory.events.amax((0, 3)) > 0
+        mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
+        peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
+                                      support=sensory.values.sum((0, 3)))
+        batch = torch.arange(len(parent), device=parent.device)
+        position = peak.place.clamp_min(0)
+        return peak._replace(occurrence=peak.place, span=field.where[batch, position],
+                             where=field.wires[batch, position],
+                             place=torch.where(peak.row >= 0, parent[batch, position], -1))
+
+    def descend(self, tick):
+        """CS inverts all conceptual orders once for the shared intent."""
+        import Salience
+        reader, before, source = tick.reader, tick.before, tick.source
+        prior = before.observed
+        session = getattr(reader.model, '_inverse_session', None)
+        local = session is not None and reader.model.training and torch.is_grad_enabled()
+        learning = session.receipts if local else None
+        down, = Salience.imagine(self, (source,),
+                                 previous=(None if prior is None else prior.transpose(0, 1),),
+                                 replay=True, learning=learning)
+        return tick._replace(down=down, learning=learning)
+
+
+    def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
+                      proprio=None, attachment=None):
+        """Read the conceptual field from the percepts at this look's inventory rows.
+        ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
+        Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
+        rows, active = self._active_order_zero_rows(percepts)
+        if attachment is not None:
+            seed, place = attachment
+            rows = torch.cat((rows, torch.arange(seed.size(1), device=rows.device)))
+            active = torch.cat((active, seed.detach().ne(0).any(-1).T))
+        binding = self._bind_attended_concepts(active, rows, opening=opening, previous=previous, live_caps=field_caps)
+        caps, inventory, _ = binding
+        zero = self._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False,
+                                        present_only=opening, row_filter=row_filter, proprio=proprio)
+        if opening and self.percept_delay:
+            previous = zero.new_zeros(self.nVectors, zero.shape[1], 2)
+        knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts,
+                                                       **({} if attachment is None else dict(attachment=attachment)))
+        return knowing, binding, zero.detach(), acts, selected
+
+
     def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
@@ -18021,7 +18113,7 @@ class ConceptualSpace(Space):
         return row is not None and any(r == row for r, _ in store._index)
 
     @torch.no_grad()
-    def refine_over_collected(self, *, field=None):
+    def refine_over_collected(self, *, field=None, collect_requests=True):
         """Route a both reading by its retained support after learning updates.
 
         ``field`` is the refinement field (:meth:`refinement_field`): an
@@ -18072,7 +18164,27 @@ class ConceptualSpace(Space):
         requests = []
         # The way back is asked of what the concepts read, their own field:
         # the refinement field is a measure, at nothing at order zero.
-        for slot, batch, extent in (both > 0).nonzero().tolist():
+        candidates = both > 0
+        if not collect_requests:
+            # Readiness is the only consumer at a normal sentence boundary.
+            # Update every history above, but only stalled definitions can
+            # raise. A witness must reach an admitted order-zero edge.
+            eligible = stale >= self.mereology_refine_patience
+            reads = self.order_zero_reads()
+            if not reads:
+                object.__setattr__(self, '_refinement_both', current)
+                object.__setattr__(self, '_refinement_raise_ready', ready)
+                return []
+            # CodeProjection.lower can route a request only from its own
+            # seat or a structural target. Bound by the union, including
+            # candidate columns that later acquired a definition.
+            sources = {row for row, _, _ in reads}
+            sources.update(row for row, column in store._index)
+            possible = torch.zeros(store.nOutput + 1, dtype=torch.bool, device=field.device)
+            possible[seats.new_tensor(sorted(sources))] = True
+            possible[:-1] &= eligible.to(field.device)
+            candidates = candidates & possible[seats][..., None]
+        for slot, batch, extent in candidates.nonzero().tolist():
             bound = addresses[:, batch] if addresses.ndim == 2 else addresses
             row = int(bound[slot])
             if row < 0 or spans.shape[1] == 0:
@@ -18105,6 +18217,8 @@ class ConceptualSpace(Space):
             stalled = int(store.refinement_stale[row]) >= self.mereology_refine_patience
             can_raise = runs > 1 and stalled
             ready[row, batch] |= can_raise
+            if not collect_requests:
+                continue
             cid = self.concept_id_at_row(row)
             requests.append(dict(sym=cid, op='raise' if can_raise else 'refine',
                                  batch=batch, extent=extent, runs=runs))
@@ -20535,7 +20649,9 @@ class ConceptualSpace(Space):
         """
         import GraphPump
         if isinstance(subspace, GraphPump.Ascent):
-            return subspace.cognize(self)
+            return subspace._replace(composition=self.bound_content(
+                subspace.percepts, subspace.previous, subspace.caps,
+                proprio=subspace.proprio, attachment=subspace.attachment))
         # The serial per-word caller stages a transient row gate on the space
         # so the public two-argument Space contract remains unchanged. Direct
         # and parallel callers have no staged gate and retain prior behavior.
@@ -20894,7 +21010,7 @@ class ConceptualSpace(Space):
         """
         import GraphPump
         if isinstance(subspace, GraphPump.Descent):
-            return GraphPump.descend(self, subspace)
+            return self.descend(subspace)
         if subspace.is_empty():
             return subspace
         target = self._adopt_reverse_carrier(subspace)

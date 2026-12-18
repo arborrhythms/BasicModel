@@ -160,3 +160,18 @@ def test_inverse_backward_accepts_bfloat16_cotangent():
     out_bf16 = _Inverse.apply(w, m)
     actual, = torch.autograd.grad(out_bf16, w, cotangent.bfloat16())
     torch.testing.assert_close(actual, expected, atol=2e-2, rtol=2e-2)
+
+
+def test_numeric_support_varies_by_lane_and_extent():
+    w = torch.tensor([[1., .5, .25], [.25, 1., .5]], requires_grad=True)
+    support = torch.tensor([[[True, True, False], [False, True, False]],
+                            [[True, False, True], [False, False, False]]])
+    y = torch.rand(2, 2, 2)
+    with accelerator_rules(), HostReads() as reads:
+        actual = Operator(w, lazy=True).restricted_inverse(y, support)
+    reads.assert_boundary()
+    reference = torch.linalg.pinv(w.detach() * support.unsqueeze(-2))
+    expected = (reference @ y.movedim(0, -1).unsqueeze(-1)).squeeze(-1)
+    torch.testing.assert_close(actual.movedim(0, -1), expected)
+    actual.sum().backward()
+    assert torch.isfinite(w.grad).all()

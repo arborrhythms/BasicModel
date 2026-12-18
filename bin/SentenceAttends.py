@@ -126,27 +126,6 @@ def intuit_sensory(owner, buffer, current=None):
     return dict(row=best_row, activation=best_act, value=vec, valid=valid, field=zero_field)
 
 
-def bound_content(owner, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
-                  proprio=None, attachment=None):
-    """Read the conceptual field from the percepts at this look's inventory rows.
-    ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
-    Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
-    rows, active = owner._active_order_zero_rows(percepts)
-    if attachment is not None:
-        seed, place = attachment
-        rows = torch.cat((rows, torch.arange(seed.size(1), device=rows.device)))
-        active = torch.cat((active, seed.detach().ne(0).any(-1).T))
-    binding = owner._bind_attended_concepts(active, rows, opening=opening, previous=previous, live_caps=field_caps)
-    caps, inventory, _ = binding
-    zero = owner._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False,
-                                    present_only=opening, row_filter=row_filter, proprio=proprio)
-    if opening and owner.percept_delay:
-        previous = zero.new_zeros(owner.nVectors, zero.shape[1], 2)
-    knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts,
-                                                   **({} if attachment is None else dict(attachment=attachment)))
-    return knowing, binding, zero.detach(), acts, selected
-
-
 def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=None, *, opening=False, row_filter=None,
               proprio=None, expectation=None, beta=None, attachment=None):
     """Read the percepts and concepts of this fixation at its own inventory seats."""
@@ -156,8 +135,8 @@ def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=No
     if expectation is not None:
         from GraphPump import gate
         reading = gate(percepts, expectation, beta)
-    knowing, binding, zero, acts, selected = bound_content(
-        owner, reading, previous, field_caps, opening=opening, row_filter=row_filter, proprio=proprio,
+    knowing, binding, zero, acts, selected = owner.bound_content(
+        reading, previous, field_caps, opening=opening, row_filter=row_filter, proprio=proprio,
         attachment=attachment)
     names = binding[2]
     wires = owner._reading_wires(bank, fixation)
@@ -255,7 +234,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
     if pump and projected is not None:
         from GraphPump import Ascent
         reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
-                                       sal.row_lanes, model.expectation_beta, projected[2:] or None))
+                                       sal.row_lanes, model.expectation_beta, projected[2:] or None,
+                                       location=sal.where_when))
     else:
         reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
                             row_filter=row_filter, proprio=proprio, expectation=sal.row_lanes if pump else None,
@@ -354,7 +334,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
                  else (sal_band[..., 0] - sal_band[..., 1] if (intension is not None and sal_band is not None) else None))
     general = has_tail or direction is not None
     width = concepts.shape[1]
-    held = extent_of(bank, activity, field.evidence.shape[2])
+    held = extent_of(bank, activity, width if pump else field.evidence.shape[2])
     extent = held[:, :width] & eligible.any(-1, keepdim=True)
     if pump:
         # No word policy or spatial reranking. The winner is selected on
@@ -1757,6 +1737,11 @@ class Attends:
                 active = self.present & ~incoming.closed
                 import GraphTree
                 place = torch.where(active & (carry.node >= 0), slots[0], -1)
+                if s.bank.native_width is not None:
+                    # Attach the response where its operand was acquired.
+                    match = (s.bank.span == inputs.where[:, None]).all(-1)
+                    match = match & (s.bank.token == place[:, None]) & (place >= 0)[:, None]
+                    place = torch.where(match.any(1), match.long().argmax(1), -1)
                 inputs, ascent = self._pump_up(state, incoming, inputs, carry, cur_live,
                     None if stream_carry is None else stream_carry[0], active,
                     (carry.seed, place))
@@ -1765,10 +1750,8 @@ class Attends:
                 eligible = cur_live & ~state.accepted & active[:, None]
                 if self.supplied is not None:
                     eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
-                width = field.evidence.size(2)
-                eligible = F.pad(eligible, (0, width - eligible.size(1)))
-                peak = GraphPump.strongest_concept(field.evidence, ascent[6], field.concept_ids,
-                                                   eligible, s.owner.nVectors)
+                peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
+                                              located=s.bank.native_width is not None)
                 scheduled = self._choose_round(state, incoming, inputs, grammar[2][0], slots, grammar,
                     buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
                     concept_ready=peak.row >= 0)
@@ -1841,11 +1824,23 @@ class Attends:
                 pushed = {}
                 grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
                 word = torch.where(pushing, peak.place, -1)
-                state.record(word.clamp_min(0), pushing)
-                inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
-                inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
+                if peak.occurrence is None:
+                    state.record(word.clamp_min(0), pushing)
+                    inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
+                    inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
+                else:
+                    from BasicPercepts import consume
+                    own, covered = consume(s.bank, inputs.own, peak.occurrence, pushing)
+                    state.record(word.clamp_min(0), covered)
+                    inputs = inputs.with_own(own)._replace(
+                        where=torch.where(pushing[:, None], peak.span, inputs.where))
                 if buffer.surface is not None:
-                    surface = buffer.surface.observe(s.bank.row_ids, ascent[5].values.detach(),
+                    observed = ascent[5].values.detach()
+                    if peak.occurrence is not None:
+                        # The optional sensory archive alone is indexed by page.
+                        from BasicPercepts import scoped_max
+                        observed = scoped_max(observed, reading_scope(s.bank, eligible.size(1)))
+                    surface = buffer.surface.observe(s.bank.row_ids, observed,
                                                      eligible, word, expected=carry.expected.detach())
                     buffer = buffer._replace(surface=surface)
                 column = (rounds.turn - 1).expand_as(rule)
@@ -2873,6 +2868,9 @@ class Attends:
         if opened is not None:
             self.open_forecast = LookForecast(owner, opened, state.spans)
         forecasts = self.open_forecast
+        if (bank is not None and getattr(model, 'single_pump', False)
+                and bank.values is None and bank.image_offset is None):
+            owner.basic_percepts.prepare_locations(bank)
         own = bank.activity.clone() if bank is not None else None
         clock = model.conceptualSpace.stm.model_state
         observation = model.conceptualSpace.stm.proprioception
@@ -2973,6 +2971,11 @@ class Attends:
                              and model.outputSpace.motor_network is not None else None)
         word_slots = torch.arange(W, device=own.device)[None]
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
+        if (getattr(model, 'single_pump', False) and has_act and model.answers_text
+                and model.outputSpace.motor_network is not None and raw_stream_plan is None
+                and bank.image_offset is None):
+            from Articulation import temporal
+            self.articulation = temporal(model, live, self.articulation)
         if raw_stream_plan is not None:
             from StreamBrick import (
                 stream_active_live, stream_active_own, build_stream_window,
@@ -3324,18 +3327,25 @@ class Attends:
             if reserved is None:
                 encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         scores = attention.scores
-        if concept_ready is None and s.has_act and chooser._push_menu_column.numel():
-            scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
+        if s.has_act and chooser._push_menu_column.numel():
+            if concept_ready is None:
+                scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
             if buffer.painted is not None:
                 unseen = words_left & ~(live & state.accepted).any(-1)
                 scores = s.attention_network.progress_scores(
                     scores, unseen & (buffer.unit < 0), ~unseen & (buffer.unit < 0), buffer.painted[3] > 0)
         if self.articulation is not None and buffer.painted is not None:
-            scores = self.articulation.menu(chooser, scores, buffer.painted, left, pending_unit)
+            from Articulation import Temporal
+            if isinstance(self.articulation, Temporal):
+                scores = self.articulation.menu(
+                    chooser, scores, buffer.painted, left, pending_unit,
+                    pushes=inputs.history.decisions['pushed'].long().sum(0), available=concept_ready)
+            else:
+                scores = self.articulation.menu(chooser, scores, buffer.painted, left, pending_unit)
         options = {}
         if rounds.stages is not None:
             idle = attention.idle
-            if concept_ready is None and s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
+            if s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
                 unseen = words_left & ~(live & state.accepted).any(-1)
                 pending_buf = buffer.unit >= 0
                 painted = buffer.painted[3] > 0
@@ -3474,7 +3484,8 @@ class Attends:
             known_arg = state.known.gather(1, w_idx) & w_valid
             unread_arg = unread.gather(1, w_idx) & w_valid
             if projected is not None and len(projected) > 2:
-                match = (w_idx == projected[3][:, None]) & w_valid
+                idx, valid = (o_idx, o_valid) if bank.native_width is not None else (w_idx, w_valid)
+                match = (idx == projected[3][:, None]) & valid
                 projected = (*projected[:3], torch.where(match.any(1), match.long().argmax(1), -1))
         else:
             bank_arg, own_arg, concepts_arg, known_arg, unread_arg = (
@@ -4112,7 +4123,7 @@ def slot_readings(model, percepts, activity, wires, *, motor=False):
     perception = PerceptField(tuple(('bp', row) for row in range(R)), values, values, where, where, when,
                               None, band, None, None, token, torch.arange(C, device=filled.device)[None].expand(B, -1))
     owner._open_read()
-    knowing, binding, _, _, _ = bound_content(owner, perception)
+    knowing, binding, _, _, _ = owner.bound_content(perception)
     args = binding[2], knowing, where, when, None, wires * filled[..., None]
     if motor:
         from Understanding import MotorCortex

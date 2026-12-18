@@ -128,7 +128,10 @@ def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tm
     # This measures the gradient on a fixation. A completely free operator
     # draw can finish without a single look. Leave its request and every
     # occurrence choice free while supplying the look/enqueue mechanism.
-    model = model_for(tmp_path, monkeypatch, rules='look enqueue')
+    # This gradient contract belongs to the three linear request maps.
+    # Inverse-owned Sigma/Pi stacks have no optimizer-owned head weights.
+    model = model_for(tmp_path, monkeypatch, rules='look enqueue',
+                      architecture_overrides={'sigmaPiPredictors': 'false'})
     from reading_fixtures import take_binary_rules
     take_binary_rules(model, monkeypatch)
     try:

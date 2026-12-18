@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import math
 
 import torch
+from BasicPercepts import form_geometry
 from torch import nn
 from torch.nn import functional as F
 
@@ -127,32 +128,6 @@ def concatenate_parts(parts, width):
     return result.scatter_reduce(1, target, parts.flatten(1), 'amax')[:, :width]
 
 
-def _spelling_definition(basic, row):
-    root = basic.form_root(row)
-    if root in getattr(basic.native, 'part_groups', {}):
-        children, end = [], 0
-        for leaf in basic._leaves()(root):
-            element = basic._part_text(leaf)
-            if element is None:
-                raise ValueError('a spelling element has no character translation')
-            children.append((element, end))
-            end += len(element)
-        return end, None, children
-    raw = basic.form_of(row)
-    if raw is not None:
-        identity = getattr(basic.native, 'identity', None)
-        children = () if identity is None else identity.nested.get(raw, ())
-        if not children:
-            return len(raw), raw, None
-        return len(raw), None, tuple((part, lo) for part, lo, hi in children
-                                     if part != raw and 0 <= lo < hi <= len(raw) and hi - lo == len(part))
-    run = basic.runs.get(int(row))
-    if run is None:
-        texts = [basic._part_text(part) for part in basic.occurrences[int(row)][0]]
-        run = None if not texts or any(text is None for text in texts) else b''.join(texts)
-    return 0 if run is None else len(run), run, None
-
-
 def _assemble_definitions(definitions, width, device):
     occurrences = max(map(len, definitions))
     length = max((len(part) for group in definitions for part, _ in group), default=0)
@@ -175,7 +150,7 @@ def _assemble_definitions(definitions, width, device):
 
 def spelling(basic, row):
     """Host inspection of the bytes reconstructed from a basic percept's definition."""
-    width, raw, children = _spelling_definition(basic, row)
+    width, raw, children = form_geometry(basic, row)
     if children is None:
         return raw
     result = _assemble_definitions([children], width, 'cpu')[0]
@@ -214,7 +189,7 @@ def _spelling_inventory(basic):
     for row in range(len(basic.index)):
         if row in basic.place_rows or row in basic.conjunctions or row in retired or basic.is_value(row):
             continue
-        width, raw, children = _spelling_definition(basic, row)
+        width, raw, children = form_geometry(basic, row)
         if width:
             rows.append(row)
             definitions.append((width, raw, children))

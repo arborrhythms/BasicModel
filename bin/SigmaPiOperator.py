@@ -148,10 +148,10 @@ class _Inverse(torch.autograd.Function):
         w, m = ctx.saved_tensors
         with torch.autocast(w.device.type, enabled=False):
             g = g.float()
-            gm = g @ m.T
-            a = g.T @ m
-            grad_w = (-m.T @ gm + (a - (w @ m) @ a) @ m.T
-                      + m.T @ (gm.T - (gm.T @ m) @ w))
+            gm = g @ m.mT
+            a = g.mT @ m
+            grad_w = (-m.mT @ gm + (a - (w @ m) @ a) @ m.mT
+                      + m.mT @ (gm.mT - (gm.mT @ m) @ w))
             return grad_w.to(w), None
 
 
@@ -243,6 +243,21 @@ class Operator:
         with torch.autocast(x.device.type, enabled=False):
             y = self.weight @ x.reshape(len(x), -1).float()
         return y.reshape(len(self.weight), *x.shape[1:]).to(x)
+
+    def restricted_inverse(self, y, support):
+        """Reconstruct each observation on its own admissible source columns."""
+        if support.ndim == 1:
+            return Operator(self.weight * support, lazy=True).inverse(y)
+        # Numeric percepts have a different bracket per stream and extent.
+        # Factor each restricted map before projection, including empty masks.
+        masks = support.expand(*y.shape[1:], self.weight.size(1)).flatten(0, -2)
+        with torch.autocast(y.device.type, enabled=False):
+            w = self.weight * masks[:, None, :]
+            m = torch.vmap(lambda a: inverse_matrix(factors(a)))(w)
+            if w.requires_grad and torch.is_grad_enabled():
+                m = _Inverse.apply(w, m)
+            x = torch.bmm(m, y.float().flatten(1).T.unsqueeze(-1))
+        return x.squeeze(-1).T.reshape(self.weight.size(1), *y.shape[1:]).to(y)
 
     def inverse(self, y, *, conditional=False, columns=None):
         m = self._map(conditional)

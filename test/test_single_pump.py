@@ -422,7 +422,7 @@ def test_deposit_reinitializes_recycled_leaf_and_preserves_other_streams():
 
 
 def test_winner_is_one_live_concept_at_one_place_across_orders():
-    from GraphPump import strongest_concept
+    from Spaces import ConceptualSpace
 
     # The first concept has stronger evidence if two occurrences are
     # incorrectly pooled together. The last seat is unassigned.
@@ -433,8 +433,8 @@ def test_winner_is_one_live_concept_at_one_place_across_orders():
     ids = torch.tensor([5, 500, -1])
     live = torch.tensor([[True, True, False]])
     with accelerator_rules(), HostReads() as census:
-        peak = strongest_concept(field, rows, ids, live, 64)
-        quiet = strongest_concept(field * 0., rows, ids, live, 64)
+        peak = ConceptualSpace.strongest_concept(field, rows, ids, live, 64)
+        quiet = ConceptualSpace.strongest_concept(field * 0., rows, ids, live, 64)
     census.assert_boundary()
     assert peak.row.item() == 37 and peak.identity.item() == 500 and peak.place.item() == 0
     assert torch.equal(peak.evidence, field[1, :, 0])

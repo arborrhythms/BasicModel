@@ -15177,7 +15177,12 @@ class SymbolSpace(Space):
         """Expose the pump's symbolic field or compose a legacy grammar snapshot."""
         import GraphPump
         if isinstance(snap, GraphPump.Ascent):
-            return snap.symbols()
+            from Understanding import ConceptualField
+            knowing, binding, zero, acts, selected = snap.composition
+            observed = snap.percepts
+            field = ConceptualField.from_composition(binding[2], knowing, observed.where,
+                                                     observed.when, snap.wires)
+            return field, observed, binding, zero, acts, selected
         if snap is None:
             return
         if getattr(self, '_grammar_is_default_only', True):

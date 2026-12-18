@@ -146,3 +146,130 @@ def opening(model, concepts, live):
     peers = (valid.sum(-1, keepdim=True) - 1).clamp_min(1)
     scores = direct + (context.sum(-1, keepdim=True) - context) / peers
     return Articulation(selected[..., 0], selected[..., 2:], scores / SELECTION_SCALE, valid, sensory)
+
+
+class Temporal(NamedTuple):
+    """Two motor candidates from the current and unit-delayed percept fields.
+
+    The projection is tied across identities. Context is population size,
+    presence of a prior observation and change in the active support.
+    The empty projection leaves the ordinary motor inverse unchanged.
+    """
+    percepts: torch.Tensor
+    scores: torch.Tensor
+    live: torch.Tensor
+    lexical: Articulation | None = None
+
+    @classmethod
+    def project(cls, weights, current, previous, rows, live, containment=None):
+        support = torch.stack((current, previous), 1)
+        # Inhibit a part only by its own active wholes. Neither the source
+        # projection nor motor expression ranks identities by string length.
+        if containment is not None:
+            wholes, parts, capacity = containment
+            covered = support.new_zeros(*support.shape[:2], capacity)
+            covered.scatter_reduce_(2, parts.expand(*support.shape[:2], -1),
+                                    support.index_select(2, wholes), 'amax')
+            support = (support - covered.index_select(2, rows)).relu()
+        mass, at = support.max(-1)
+        valid = (mass > 0) & live.any(-1, keepdim=True)
+        changed = ((current > 0) != (previous > 0)).any(-1)
+        context = (live.sum(-1) > 1).long() * 4 + valid[:, 1].long() * 2 + changed.long()
+        scores = weights[context] / SELECTION_SCALE
+        return cls(rows[at].masked_fill(~valid, -1).unsqueeze(-1), scores, valid)
+
+    def with_reading(self, accepted):
+        lexical = None if self.lexical is None else self.lexical.with_reading(accepted)
+        return self._replace(live=self.live & accepted.any(-1, keepdim=True), lexical=lexical)
+
+    def current_drive(self):
+        """Keep the established source until a stronger present drive displaces it.
+
+        The command menu and the motor must agree on which source is
+        being serviced. Equal drives retain the unit-delayed percept.
+        """
+        now, prior = self.scores.detach().unbind(1)
+        return self.live[:, 0] & (now > 0) & (~self.live[:, 1] | (now > prior))
+
+    def from_tree(self, tree, where):
+        """The last accepted concept supplies both the percept and its address."""
+        from Memory import STMChunks as C
+        slot = C.at(tree)
+        at = slot.clamp_min(0)
+        row = C.gather(tree[C.PERCEPTS], at)[:, 0]
+        power = C.gather(tree[C.PERCEPT_ACTIVITY], at)[:, 0]
+        source = C.gather(tree[C.WHERE], at)
+        ready = (slot >= 0) & (row >= 0) & (power > 0)
+        # Coincident sources must not paint the entire prior stimulus over
+        # every current constituent. Arbitrate the two learned drives once.
+        now = self.current_drive() & ready
+        valid = torch.stack((now, self.live[:, 1] & ~now), -1)
+        ids = torch.stack((row, self.percepts[:, 1, 0]), 1)
+        return self._replace(percepts=ids[..., None], live=valid), torch.where(now[:, None], source.to(where), where)
+
+    def activity(self, broad):
+        if self.lexical is not None:
+            broad = self.lexical.activity(broad)
+        return Articulation.activity(self, broad)
+
+    def menu(self, chooser, menu, painted, left, pending, *, pushes, available):
+        if self.lexical is not None:
+            menu = self.lexical.menu(chooser, menu, painted, left, pending)
+        evidence = self.scores.detach().tanh().masked_fill(~self.live, -1.)
+        drive = torch.where(self.live.any(-1), evidence.amax(-1), 0.)
+        # A synchronous motor can retire the preceding STM leaf while
+        # attention acquires another one. The delayed field needs one cue.
+        current = self.current_drive()
+        backlog = pushes > painted[3]
+        seek = (pushes == 0) | (current & available)
+        speak = backlog & (current | (painted[3] == 0))
+        strength = drive.relu()
+        stop = torch.where(seek | speak, (-drive).relu(), drive.abs())
+        acquire = strength * seek
+        emit = strength * speak
+        delta = torch.stack((stop - acquire - emit,
+                             acquire + torch.where(seek, emit, -emit) - stop,
+                             emit - acquire * ~speak - stop), -1)
+        columns = torch.cat((chooser._look_menu_columns[1:2], chooser._push_menu_column,
+                             chooser._tree_menu_columns[:1]))
+        return menu.index_add(1, columns, delta.to(menu) * (2 * math.log(menu.size(1))))
+
+    def credit(self, positive, silence):
+        supported = (positive & self.live).any(-1) | silence
+        mask = self.live & supported[:, None]
+        loss = F.binary_cross_entropy_with_logits(self.scores.float(), positive.float(), reduction='none')
+        return (loss * mask).sum(-1) / mask.sum(-1).clamp_min(1)
+
+    def loss(self, model):
+        # Compare native addresses only after the policy has committed.
+        from FieldReverse import codebook
+        basic = model._concept_owner().basic_percepts
+        rows, table = codebook(basic)
+        answers = [model.inputSpace.data.what(q) for q in model._sentence_answer_questions]
+        words = [a.what if a.available and isinstance(a.what, str) else None for a in answers]
+        width = table.size(1)
+        targets = [list(w.encode('utf-8')) if w else [] for w in words]
+        wanted = table.new_tensor([t + [-1] * (width - len(t)) if 0 < len(t) <= width
+                                   else [-2] * width for t in targets])
+        index = table.new_full((basic.capacity,), -1)
+        index[table.new_tensor(rows)] = torch.arange(len(rows), device=table.device)
+        slots = index[self.percepts.squeeze(-1).clamp_min(0)]
+        positive = (slots >= 0) & (table[slots.clamp_min(0)] == wanted[:, None]).all(-1)
+        loss = self.credit(positive, self.live.new_tensor([w == '' for w in words]))
+        return loss if self.lexical is None else loss + self.lexical.loss(model)
+
+
+def temporal(model, live, lexical):
+    from FieldReverse import _spelling_inventory
+    owner = model._concept_owner()
+    weights = model.outputSpace.motor_network.temporal_selection
+    now, prior = owner._percept_delay_current, owner._percept_delay_previous
+    if weights is None or now is None or prior is None or now.size(1) != len(live):
+        return lexical
+    rows, table, pull = _spelling_inventory(owner.basic_percepts)
+    if not rows:
+        return lexical
+    ids = table.new_tensor(rows)
+    def read(values):
+        return values.index_select(0, ids).amax(-1).T
+    return Temporal.project(weights, read(now), read(prior), ids, live, (*pull, len(now)))._replace(lexical=lexical)

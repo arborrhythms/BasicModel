@@ -1467,7 +1467,7 @@ class SparseSigma4(SelectedSigma):
 
     def back_rows(self, a, inputs, known=None, *, checkpointed=False, support=None):
         matrix = getattr(self, '_graph_matrix', None)
-        if matrix is not None:
+        if matrix is not None and (support is None or support.ndim == 1):
             ids = as_index(inputs, matrix.op.weight.device)
             both = matrix.reverse(signed_lanes(a, dim=-1), index_range(self.nOutput, ids.device), ids, known, support)
             return both[..., 0] - both[..., 1]
@@ -1618,7 +1618,7 @@ class SparseSigma4(SelectedSigma):
                 target = target - F.linear(given.float().movedim(0, -1), equations(held)).movedim(-1, 0)
             w = equations(ids)
             residual = target - F.linear(base.float().movedim(0, -1), w).movedim(-1, 0)
-            delta = Operator(w * allowed, lazy=True).inverse(residual)
+            delta = Operator(w, lazy=True).restricted_inverse(residual, allowed)
             return base + delta.to(base)
 
         with torch.autocast(a.device.type, enabled=False):

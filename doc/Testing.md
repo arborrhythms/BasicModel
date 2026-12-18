@@ -7405,3 +7405,248 @@ test and checkpoint, motor and tiny-weight checks.
 The 61 additional host-boundary, host-read and log-chart cases passed,
 as did 133 documentation links and the separate ArborStudio MPS Inductor
 fullgraph layer test.
+
+## Teacher age admission on ArborStudio, 2026-12-17
+
+The pinned minimum is **1.00**, the historical CPU certification of
+`MM_early.xml`. The [age gate](ModelAge.md#age-admission) starts fresh,
+teaches the first unmet task and loads the candidate into another
+student. The [assessor](../bin/Assessment.py) scores the same chart
+prefix after reload. The three early bars remain 8/8 delayed recall,
+8/8 form recognition and 19/19 echo. A miss on delayed recall leaves
+the later rows untested. A zero score does not lower the pin.
+
+All ArborStudio runs used this environment. Peak driver MiB below are
+samples taken every 200 ms, not allocator high-water statistics.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0
+export PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35
+export PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 PYTHONPATH=bin OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+.venv/bin/python bin/Assessment.py --model data/BasicModel_dev4096.xml --age
+.venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --epochs 2 --single-pump
+```
+
+The bundled age lesson starts with training-name pairs to exercise each
+delimiter within the boundary learner's recurrence window. It uses the
+`MM_education.xml` rate for those pairs only, restores the student's
+rate, then runs the full frozen cut and retained probes. It practices
+familiar names, echo, delayed retrieval, alternatives and uncued recall.
+The standard and single-pump comparisons use bundled material only.
+The additional reinforcement run uses the frozen AO-CHILDES assembly
+and counted scenes via `--local-root` with the corpus checkout.
+Each parallel delayed question reads its own preceding observation via
+`What.past` with no answer table. Each batch shares one optimizer step.
+
+The pre-integration pilot at `dc368b4f3` with the new Teacher and 16 lanes
+took 528.59 s without single pump. The restored student scored 0/8 on
+one word, age 0.00, with 0.224 comprehension sentences/s, 0.814 chart
+cases/s and 6985 MiB sampled driver peak. The branch was then advanced
+to `41a7550e1` to include the integrated signed operator and fp32 gradient
+fix. Timings across those revisions do not isolate a single change.
+
+An eight-lane MPS profile on the integrated model showed 12,212 percept
+attributions in the first delayed practice batch. The two profiled batches
+took 24.61 and 22.55 s. Retaining patience updates, restricting witness
+search to stalled definitions with possible support, and collecting
+active MTM rows together reduced those times to 6.96 and 3.58 s. These
+are separate fresh runs under cProfile, including the preceding context.
+
+| Integrated model | Age | One word | Speed (sent/s) | Chart (cases/s) | Wall seconds | Sampled peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Fresh dev4096, Assessment only | 0.00 | Failed | 0.35 | 0.19 | 62.35 | 2456 |
+| MM_early, 16 lanes, standard, two epochs, reload | 0.00 | 0/8 | 0.187 | 0.677 | 404.06 | 6976 |
+| MM_early, 16 lanes, single pump, two epochs, reload | 0.00 | 0/8 | 1.291 | 3.144 | 114.93 | 4786 |
+| MM_early, same plus speech and counting, reload | 0.00 | 0/8 | 1.303 | 2.388 | 165.77 | 4822 |
+| MM_early, final saved 16-lane XML, single pump, reload | 0.00 | 0/8 | 1.256 | 3.020 | 119.75 | 4779 |
+
+**The timed gates returned 1 as required.** All eight delayed answers were
+empty on reload in all three runs. The two reinforcement blocks also
+scored 0/8 each on speech and 0/8 each on counted scenes. Single-pump throughput reached the two-minute window for
+detecting this failure. There is no current 1.00 certification or timing
+for a successful run. The gate is available separately as `make age_gate`.
+The existing submit target remains unchanged.
+
+
+The [first two rows](../data/lessons/early-age.json) reserve Aster,
+Beryl, Linden and Sorrel. The first row presents each name, then asks
+one of two questions. The second tests matches and near misses. Neither
+uses math words. The [echo row](../bin/AgeChart.py) draws 13 words from
+the first corpus lesson and adds digits 1 through 6. During the second
+practice block the standard learner echoed 4/4 familiar names immediately
+but answered 0/4 delayed questions correctly. Single pump scored 0/4
+on both. Practice scores never award age.
+
+**Familiar-word controls after reload.** These use the same text scorer,
+outside the chart. Present one word by itself for immediate echo. For
+delayed recall present that word and then “What was there?” with
+`previous_input=True`. The two sets are the eight distinct training
+answers from the cardinality exercises (one through eight) and the first
+eight early training names (Ash through Flint).
+
+| Restored student | Names immediate | Names delayed | Counts immediate | Counts delayed |
+|---|---:|---:|---:|---:|
+| Standard | 4/8 | 0/8 | 0/8 | 0/8 |
+| Single pump | 0/8 | 0/8 | 0/8 | 0/8 |
+| Single pump with speech and counting | 0/8 | 0/8 | 0/8 | 0/8 |
+
+Only the last run explicitly practiced the counted scenes. It returned
+silence even on individual presentations of “one” and “Ash”, immediately
+and after the question. All three restored students had look, enqueue,
+act and done enabled. The failures extend to practiced words. These
+observations do not distinguish a failure to select act from a failure to
+produce output after selection.
+
+The checkpoint stores stream-shaped expectations and delays. A one-lane
+XML failed strict loading of a 16-lane checkpoint. Using the correct
+width restored it. The gate now saves that width in `student.xml` and
+constructs both students directly from the saved recipe.
+
+
+**CPU verification.** Separate bounded runs with overlapping coverage
+included 114 passes and one existing “not qualified at that age” result
+for assessment, early education, Teacher, graded lessons, familiar words
+and single pump. The final gate, pretraining-to-age and graded lesson
+recheck passed 25/25. Document links passed 133/133. Numeric XOR exposed
+an existing shape error on the integrated base. Per-observation inverse
+support now passes XOR and the independent projection reference.
+
+All 15 synthetic math cases and five reading pretraining cases passed
+across focused runs. The fixation test assumed linear weights on the
+now inverse-owned Sigma/Pi stacks and failed on clean main. Its fixture
+now requests the linear predictor whose three weight gradients it tests.
+All gradient and displacement assertions are unchanged. The combined
+initial synthetic math and reading run reached its 1800-second limit
+during `test_checkpoint_certifies_sampled_and_evaluation_reading`.
+That certification remains unverified.
+
+## Tracing voluntary speech on ArborStudio, 2026-12-17
+
+On the 16-lane single-pump student above, the first active round chose
+`done` for both Ash and Aster. The motor score tied at zero against an
+idle score of about 0.012. No motor command reached the junctions and
+the canvas stayed empty. On the original standard student these probes
+repeated `look`. The following changes target single-pump text.
+
+1. Record the action heads, pressure and canvas count at
+   `Attends._choose_round`, `GraphPump.output` and `Attends.run`. Single
+   pump had dropped the learned progress scores along with the obsolete
+   pending-look state. Restoring progress alone produced strokes, but
+   still scored 0/8. The delayed question elicited “What” for both names.
+2. The [motor projection](../bin/Articulation.py) now scores two sources
+   from device-resident percept activity, current and one step back.
+   It ranks candidates by activity times native span. Sixteen initially
+   zero weights are shared across words. They encode preferences for each
+   source given single or multiple readings, prior presence and change in
+   active support. Training grades their native forms after the response.
+   Unrepresentable targets give no credit. An explicit empty answer
+   supplies negative credit. No question text, target or chart row enters
+   the forward projection.
+3. Learned pressure biases the shared menu toward acquiring a cue,
+   emitting and stopping after a stroke. The per-round mask requires
+   an enqueued cue for delayed evidence and all live units for pooled
+   current evidence. The selected activity goes through the existing
+   motor junctions, canvas and spelling decoder. This projection is
+   limited to single-pump text without a packed stream plan. Its two
+   candidates do not establish general multiword production.
+4. The first traced student reached 8/8 recall and 8/8 forms but only
+   8/19 immediate echoes before the echo lesson. After the lesson the
+   form score dropped to 6/8. The delayed field for Linden included
+   unrelated Aster, Beryl and Sorrel activity at about 0.204 each.
+   Reassigning an ephemeral address had retained the old occupant's
+   activation. Clearing current and previous traces, including paired
+   evidence, before installing new witnesses restored 8/8 forms on that
+   very checkpoint. A separate echo diagnostic scored 19/19.
+
+**Fresh student on ArborStudio, code `e8bc50a2a`.** The following commands
+use the MPS bf16 environment and sampling interval above. Use a new
+directory for the first command. The second command opens the saved
+student in a separate process, presenting one case at a time.
+
+```sh
+.venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --epochs 2 --single-pump --output restoreC
+.venv/bin/python bin/Assessment.py --model restoreC/student.xml --checkpoint restoreC/age-1.00.ckpt --age
+```
+
+| Reloaded row | Score |
+|---|---:|
+| One word, delayed | 8/8 |
+| Recognise a form | 8/8 |
+| Echo a word | 19/19 |
+| Felix | 10/11 |
+
+Teacher exited 0 at **age 1.00**. One delayed-recall block, including
+guided practice, and one echo block with interleaved review sufficed.
+The gate took 359.23 s, measured 1.059 comprehension sentences/s and
+2.608 chart cases/s, and peaked at 5987 MiB sampled driver memory.
+The earlier two-minute failure detection time excluded the later lessons.
+This successful run exceeds the 1–2 minute submit budget. It establishes
+one fresh certification, without a reliability estimate across starts.
+
+Checkpoint SHA-256
+`03c139ba7db80a5a6c436ff019f76f813802fea27a13d8b86a43307f766006ce`.
+
+CPU verification passed 102 tests covering single pump, articulation,
+opening credit, Teacher, early training, brick packet counts and four
+focused age regressions. The recycled-seat test uses an explicit Adam
+fixture for its optimizer-state assertions because the default inverse
+learner owns those weights. It now also checks both delay slots and
+both paired traces in a second stream.
+
+The independent serial assessment reproduced **age 1.00** at 1.11
+comprehension sentences/s and 0.54 chart cases/s (46 cases in 85.27 s).
+Total wall time was 111.77 s and sampled driver peak was 2437 MiB.
+
+**Output control.** With the restored weights unchanged, overriding
+only the pressure passed to `GraphPump.output` with zeros produced
+empty answers on all eight recall and all nineteen echo cases. In a
+separate unmuted check outside the chart, the written number words
+“one” through “eight” scored 8/8 after a question but 0/8 immediately
+(single letters). This student had no extra counting reinforcement.
+A delayed presentation allows admission of the whole form before the
+question. First-sight production of unadmitted forms remains open.
+
+### Located concept selection and first-sight echo
+
+With `singlePump=true`, PS keeps the native text occurrences separate during
+ascent. Each Pi witness gets the joint content and location gate before CS
+ranks concept–occurrence pairs. CS uses joint sensory support to break equal
+activation scores. An STM write takes a single winner with its own address.
+Consuming that interval leaves disjoint repeats available, including the
+second “e” in “three”. The grammar still records the containing reading.
+Current speech takes its address from the accepted STM leaf. Delayed recall
+retains its own motor address.
+
+The regular curriculum exposes “three” in boundary practice and “there” in
+a recall question. To isolate first sight, run a separate student on
+ArborStudio with MPS bf16, eager execution, no autoload and the same MPS
+watermarks as the age gate.
+
+```sh
+PYTHONPATH=bin BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none \
+  BASIC_AUTOLOAD=0 PYTORCH_ENABLE_MPS_FALLBACK=1 \
+  PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
+  .venv/bin/python test/probe_first_sight_echo.py
+```
+
+The [probe](../test/probe_first_sight_echo.py) teaches immediate echo using
+only the 16 names in the training split. It checks the persistent and
+ephemeral percept inventories before presenting both strings together.
+The two ordinary scoring runs each returned 16/16 familiar names and both
+unfamiliar words exactly. The probe also checks that the individual
+accepted intervals cover each input once.
+
+With “Ash” supplied as the unrelated answer on both lanes, the final
+ArborStudio run again scored 16/16 familiar and 2/2 unfamiliar. Each
+lane accepted offsets 1, 0, 2, 3, 4 separately. The two strings have the
+same letter counts. Correct output despite out-of-order selection tests
+both occurrence identity and placement. This covers five single-character
+percepts per lane. It does not establish learned syllable segmentation.
+
+**Age control.** An intermediate fresh gate stopped at 0.70. Its trace
+showed equal current and delayed drives taking the current route until
+the round limit, leaving gaps at the beginning of the canvas. The menu
+and actuator now resolve the same unsaturated drives, retaining the
+established source on ties. The same saved student then recovered from
+4/8 to 8/8 on form recognition without further training. The full
+`make submit` gate requires a separate fresh reload at 1.00.

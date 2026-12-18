@@ -375,20 +375,29 @@ def observe_field(owner, field=None, *, active_streams=None):
         active_streams = torch.ones(B, dtype=torch.bool)
     if tuple(active_streams.shape) != (B,):
         raise ValueError('open field activity differs from its streams')
-    owner.refine_over_collected()
+    owner.refine_over_collected(collect_requests=False)
     addresses = owner._field_inventory_rows(field.device)
     readings = symbols(field).detach()
     activated = {}
     witnessed = set(owner._witnessed_rows())
-    for batch in range(B):
-        if not bool(active_streams[batch]):
+    # This boundary writes host MTM records. Transfer the compact active
+    # inventory once instead of reading addresses and poles one by one.
+    if addresses.ndim == 1:
+        addresses = addresses[:, None].expand(-1, B)
+    selected = (addresses >= 0) & (readings.amax(-1) > 0) & active_streams.to(readings.device)[None]
+    positions = selected.T.nonzero()
+    stream, slot = positions.unbind(1)
+    keys = torch.stack((stream, addresses[slot, stream]), 1).tolist()
+    by_stream = [{} for _ in range(B)]
+    for (batch, row), pair in zip(keys, readings[slot, stream].tolist(), strict=True):
+        by_stream[batch][row] = pair
+    for batch, active in enumerate(active_streams.tolist()):
+        if not active:
             continue
-        rows = addresses[:, batch] if addresses.ndim == 2 else addresses
-        paired = {int(row): readings[slot, batch] for slot, row in enumerate(rows)
-                  if int(row) >= 0 and float(readings[slot, batch].amax()) > 0}
-        activated[batch] = tuple(row for row, pair in paired.items() if float(pair[0]) > 0)
-        used = {row: float(pair.amax()) for row, pair in paired.items()
-                if row in witnessed and float(pair.amax()) > owner.concept_use_floor}
+        paired = by_stream[batch]
+        activated[batch] = tuple(row for row, pair in paired.items() if pair[0] > 0)
+        used = {row: max(pair) for row, pair in paired.items()
+                if row in witnessed and max(pair) > owner.concept_use_floor}
         # A place's concept is read at one wherever its place is, so its
         # co-occurrence tells nothing of what stands there: it is neither a
         # focal row nor a context of a conjunction by co-occurrence.

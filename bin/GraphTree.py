@@ -138,14 +138,14 @@ def result_peak(field, inventory, seed, place):
     responses would simply copy the command on every sub-unit response.
     If no new seat responded, retain the strongest original witness.
     """
-    from GraphPump import strongest_concept
+    from Spaces import ConceptualSpace
     batch = torch.arange(len(place), device=place.device)
     rows = inventory[:, None] if inventory.ndim == 1 else inventory
     values = field.evidence[:, batch, place.clamp_min(0)]
     lit = seed[batch, rows.clamp_min(0)].ne(0).any(-1)
     response = (rows >= 0) & ~lit & values.detach().gt(0).any(-1)
     keep = response | ~response.any(0)
-    return strongest_concept(torch.where(keep[..., None], values, 0.).unsqueeze(2),
+    return ConceptualSpace.strongest_concept(torch.where(keep[..., None], values, 0.).unsqueeze(2),
                              inventory, field.concept_ids, (place >= 0)[:, None], seed.size(1))
 
 

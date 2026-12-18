@@ -13,6 +13,10 @@ from ClauseRow import Clause, Composition, ClausePredicate, predicate_point, pre
 from Meaning import ConceptualMeaning
 
 
+class IncompleteClause(ValueError):
+    """The walk stopped with a forest that cannot close as a clause."""
+
+
 def word_columns(program, refs, orders):
     """Read the fixed word addresses once for this formula's two consumers."""
     columns = (refs, program.concept_ids, program.word_ids,
@@ -465,7 +469,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         stack = [nodes[root] for root in parse.roots]
     yield None
     if len(stack) not in (1, 3):
-        raise ValueError('a completed field must have one or three slots')
+        raise IncompleteClause('a completed field must have one or three slots')
 
     def subject_word_id(node):
         leaf = head(node)['leaves'][0]
@@ -1216,7 +1220,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 except ValueError:
                     pass
         if operation not in relative:
-            raise ValueError('three slots have no selected relative clause')
+            raise IncompleteClause('three slots have no selected relative clause')
         meaning = ConceptualMeaning(torch.stack(roles), (True, True, True),
                                     polarity=True if meaning is None else meaning.polarity, sentence_kind="relation")
         if operation == 'whole':

@@ -382,8 +382,9 @@ def test_ephemeral_promotion_transfers_and_resets_recycled_order_zero_column(tmp
         assert b'Bay' in basic._ephemeral_runs
         r_ephem = basic._ephemeral_runs[b'Bay']
 
-        # Attach Adam state and write a distinct marker into the ephemeral order_zero column.
-        opt = model.getOptimizer()
+        # Exercise Adam's recycled-column state explicitly. The default
+        # inverse learner now owns this parameter outside the optimizer.
+        opt = torch.optim.Adam([oz.candidate_weight.requires_grad_(True)])
         model._optimizer = opt
         marker = oz.candidate_weight.new_full((oz.n_candidates,), 0.0123)
         with torch.no_grad():
@@ -413,11 +414,22 @@ def test_ephemeral_promotion_transfers_and_resets_recycled_order_zero_column(tmp
         assert float(oz.candidate_weight[:, r_ephem].abs().max()) == 0.0
         assert float(opt.state[oz.candidate_weight][state_key][:, r_ephem].abs().max()) == 0.0
 
+        # A recycled seat must lose its old activation even in a different stream.
+        owner._make_delay('percept', basic.capacity, 2, oz.candidate_weight.device)
+        traces = [owner._percept_delay_buf(key) for key in
+                  ('_percept_delay_current', '_percept_delay_previous',
+                   '_percept_pair_current', '_percept_pair_previous')]
+        for trace in traces:
+            trace[r_ephem, 1].fill_(1)
+            trace[dur_row, 1].fill_(1)
         # A new unseen word b'Bayx' recycles r_ephem with fresh initialization and zeroed moments.
         with torch.no_grad():
             model._lex_embed_stem(model.inputSpace.prepInput(['Bayx']))
         model._flush_partspace_promotions()
         assert basic._ephemeral_runs.get(b'Bayx') == r_ephem
+        for trace in traces:
+            assert not trace[r_ephem, 1].any()
+            assert trace[dur_row, 1].all()
         recycled_col = oz.candidate_weight[:, r_ephem]
         assert float(recycled_col.min()) >= 0.0
         assert float(recycled_col.max()) > 0.0

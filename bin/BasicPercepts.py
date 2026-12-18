@@ -25,6 +25,55 @@ def extent_members(spans, apertures):
     return live & (start >= lo) & (end <= hi), live & (start <= lo) & (end >= hi)
 
 
+def form_geometry(basic, row):
+    """Native extent and ordered constituents, shared by perception and expression."""
+    root = basic.form_root(row)
+    if root in getattr(basic.native, 'part_groups', {}):
+        children, end = [], 0
+        for leaf in basic._leaves()(root):
+            element = basic._part_text(leaf)
+            if element is None:
+                raise ValueError('a spelling element has no character translation')
+            children.append((element, end))
+            end += len(element)
+        return end, None, children
+    raw = basic.form_of(row)
+    if raw is not None:
+        identity = getattr(basic.native, 'identity', None)
+        children = () if identity is None else identity.nested.get(raw, ())
+        if not children:
+            return len(raw), raw, None
+        return len(raw), None, tuple((part, lo) for part, lo, hi in children
+                                     if part != raw and 0 <= lo < hi <= len(raw) and hi - lo == len(part))
+    run = basic.runs.get(int(row))
+    if run is None:
+        texts = [basic._part_text(part) for part in basic.occurrences[int(row)][0]]
+        run = None if not texts or any(text is None for text in texts) else b''.join(texts)
+    return 0 if run is None else len(run), run, None
+
+
+def occurrence_gate(events, expected, location, beta):
+    """Combine .what and .where at the same occurrence before any reduction."""
+    from SensoryField import encounter
+    prediction = expected[:, :, None].to(events)
+    if location is not None:
+        prediction = prediction * location[None].to(events)
+    return encounter(events, prediction, beta).experience
+
+
+def consume(bank, own, index, pushed):
+    """Suppress competing covers of the selected interval, never a disjoint repeat."""
+    batch = torch.arange(len(index), device=index.device)
+    at = index.clamp_min(0)
+    lo, hi = bank.span[batch, at].unbind(-1)
+    start, end = bank.span.unbind(-1)
+    overlap = (start < hi[:, None]) & (end > lo[:, None])
+    taken = pushed & (index >= 0)
+    own = own.masked_fill(taken[:, None] & overlap, 0.)
+    same = bank.token == bank.token[batch, at, None]
+    return own, taken & ~(same & (own > 0)).any(-1)
+
+
 def fixation_aperture(bank, look, fixation):
     """Locate a fixation in the common occurrence table and select the extents it contains or lies in."""
     pages = torch.arange(len(fixation), device=fixation.device)
@@ -139,6 +188,7 @@ class PerceptBank:
     row_keys: tuple = field(default=(), init=False, repr=False, compare=False)
     row_ids: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     where_meta: tuple = field(default=None, init=False, repr=False, compare=False)
+    native_width: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     rows_read_meta: tuple = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -2823,7 +2873,39 @@ class BasicPercepts(nn.Module):
         located = (self.place_mask | self.where_mask).index_select(0, ids)
         return bank.codes.masked_fill(located[:, None], 0.)
 
-    def read_bank(self, bank, activity=None, look=None, *, fixation=None):
+    def prepare_locations(self, bank):
+        """Align native Pi rows to their own extent, once at the sensory opening."""
+        widths = [0 if row in self.place_rows or row in self.conjunctions
+                  or row in self._retired_ephemeral_rows or self.is_value(row)
+                  else form_geometry(self, row)[0] for row in bank.rows]
+        object.__setattr__(bank, 'native_width', bank.row_ids.new_tensor(widths))
+
+    def perceive(self, tick):
+        """PS.forward for a cached encounter. Keep each Pi witness at its own location."""
+        from LookNetwork import spatial_match
+        bank = tick.bank
+        located = bank.native_width is not None
+        field = self.read_bank(bank, tick.activity, located=located)
+        if not located:
+            from GraphPump import gate
+            return tick._replace(percepts=gate(field, tick.expectation, tick.beta),
+                                 wires=tick.owner._reading_wires(bank, None))
+        direction = tick.location
+        location = None
+        if direction is not None:
+            match = [spatial_match(bank, lane, activity=tick.activity) for lane in direction.unbind(-1)]
+            location = 2 * torch.sigmoid(torch.stack(match, -1))
+        events = occurrence_gate(field.events, tick.expectation, location, tick.beta)
+        # Containment alone must not turn a union of parts into a new identity.
+        # Only a witnessed row of this extent can be a native motor address.
+        extent = bank.span[..., 1] - bank.span[..., 0]
+        native = (bank.native_width[:, None, None] == extent[None]) & (extent > 0)[None]
+        support = events * native[..., None]
+        wires = where_of(bank.table, bank.width)[..., 0]
+        field = replace(field, values=events, events=support)
+        return tick._replace(percepts=field, wires=wires)
+
+    def read_bank(self, bank, activity=None, look=None, *, fixation=None, located=False):
         """The basic percepts of a bank's readings over a look's table
         (``look``, or every occurrence, :func:`attended`), each occurrence
         present to the degree of ``activity`` ``[B, occurrences]`` (its own
@@ -2960,7 +3042,14 @@ class BasicPercepts(nn.Module):
         own = bank.activity if activity is None else activity
         presence = own.to(look.table).gather(1, look.index) * look.filled                  # [B, A]
         rows = bank.rows
-        if fixation is None:
+        if located:
+            token = look.token
+            where = look.span
+            when = bank.when.gather(1, token.clamp_min(0)[..., None].expand(-1, -1, 2))
+            when = when.masked_fill((token < 0)[..., None], 0)
+            band = when_of(look.table, bank.width)[..., 0]
+            scope = None
+        elif fixation is None:
             where, when, band = bank.where, bank.when, bank.when_band
             token = look.token
             scope = None if activity is None else reading_scope(bank, where.shape[1]).gather(
@@ -3001,15 +3090,6 @@ class BasicPercepts(nn.Module):
                         for n in non_place:
                             lanes[n] = self.pi(torch.stack(lanes), (rows[n],), members)[0]
                         events = torch.stack(lanes)
-                values = self.read_where(by_reading(events), rows, where_meta=where_meta)
-                if self.conjunctions:
-                    non_place = [n for n, r in enumerate(rows) if r in self.conjunctions and r not in self.place_rows]
-                    if non_place:
-                        lanes = list(values)
-                        members = [('bp', r) for r in rows]
-                        for n in non_place:
-                            lanes[n] = self.pi(torch.stack(lanes), (rows[n],), members)[0]
-                        values = torch.stack(lanes)
             else:
                 if not self.conjunctions:
                     events = own
@@ -3021,6 +3101,21 @@ class BasicPercepts(nn.Module):
                         if row in self.conjunctions:
                             lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
                     events = torch.stack(lanes)
+            if located:
+                return PerceptField(bank.row_keys, events, events, look.span, where, when,
+                                    when_band=band, reading=token, index=look.index,
+                                    row_tensor=bank.row_ids, codes=self._content_codes(bank))
+            if self.full:
+                values = self.read_where(by_reading(events), rows, where_meta=where_meta)
+                if self.conjunctions:
+                    non_place = [n for n, r in enumerate(rows) if r in self.conjunctions and r not in self.place_rows]
+                    if non_place:
+                        lanes = list(values)
+                        members = [('bp', r) for r in rows]
+                        for n in non_place:
+                            lanes[n] = self.pi(torch.stack(lanes), (rows[n],), members)[0]
+                        values = torch.stack(lanes)
+            else:
                 values = by_reading(events)
             boundaries = torch.stack((by_reading(torch.stack((part * at, torch.zeros_like(at)), -1)),
                                       by_reading(torch.stack((part * whole * at, torch.zeros_like(at)), -1))))
