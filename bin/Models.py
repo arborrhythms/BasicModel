@@ -4802,6 +4802,15 @@ class BaseModel(Mereology, nn.Module):
                         if isinstance(entry, dict):
                             entry['name'] = moved_key(str(entry.get('name', '')))
 
+        # Declare the learned frames before reader migration compares
+        # module state keys. Legacy checkpoints import dense weights once.
+        from SigmaPiOperator import prepare_frame_load
+        for name, layer in self.named_modules(remove_duplicate=False):
+            if name + '._local_s' in state or hasattr(layer, '_local_s'):
+                prepare_frame_load(layer, state, name + '.')
+                if getattr(self, 'no_backprop', False):
+                    layer._factor_learning = True
+
         retired_readers = [key for key in state if key.startswith('comparison_reader.')]
         for key in retired_readers:
             state.pop(key)

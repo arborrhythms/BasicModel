@@ -27,7 +27,8 @@ def _rehearse_transitions(predictor, ltm, steps: int, batch_size: int, optimizer
                 step = LocalTrainingStep(.01)
                 if replay_transitions(predictor, ltm, int(batch_size), step=step) is None:
                     return i
-                step.publish_offline()
+                step.publish_offline(getattr(getattr(predictor, 'word_predictor', None),
+                                             '_local_session', optimizer))
         return int(steps)
 
     own_opt = optimizer is None

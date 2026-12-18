@@ -150,9 +150,13 @@ def test_math_chain_local_brick(monkeypatch, tmp_path):
         monkeypatch.setattr(model, '_commit_sentence', reject)
         frozen = {k: v.clone() for k, v in model.named_parameters()}
         coverage = model.attention_network.action_coverage.clone()
+        frames = {b: b.clone() for name, b in model.named_buffers()
+                  if name.endswith(('._local_u', '._local_s', '._local_v'))}
+        assert frames
         with pytest.raises(ValueError, match='injected'), accelerator_rules(), torch.no_grad():
             model.runEpoch(optimizer=opt, batchSize=2, max_batches=1)
         assert torch.equal(coverage, model.attention_network.action_coverage)
+        assert all(torch.equal(b, old) for b, old in frames.items())
         changed = [k for k, v in model.named_parameters() if not torch.equal(frozen[k], v)]
         assert not changed, ', '.join(changed)
         assert not any(p.requires_grad or p.grad is not None for p in model.parameters())
@@ -407,7 +411,11 @@ def test_local_reciprocal_sleep(tmp_path, monkeypatch):
         layers = model._concept_owner()._concept_allocator.layer(0)
         frozen = {p: p.clone() for layer in (*layers.orders, *layers.field_pi)
                   if layer.n_candidates for p in [layer.candidate_weight]}
-        report = sleep(model, optimizer=session, transition_steps=16, batch_size=len(store.parts))
+        def no_import(*args, **kwargs):
+            raise AssertionError("sleep reconstructed an SVD")
+        with monkeypatch.context() as guard:
+            guard.setattr("SigmaPiOperator._basis", no_import)
+            report = sleep(model, optimizer=session, transition_steps=16, batch_size=len(store.parts))
         assert report['presented']['s0'] > 0
         assert any(not torch.equal(p, x) for p, x in frozen.items())
         assert report['transitions_replayed'] == 16
@@ -475,3 +483,121 @@ if __name__ == '__main__':
     assert delegates == 1
     assert all('getitem' in op for op in remaining)
     print('Serialized program bytes', len(edge.to_executorch().buffer))
+
+
+def test_persistent_predictor_frames_train_reload_and_replay_without_decomposition(monkeypatch):
+    import SigmaPiOperator as maps
+    from SigmaPi4 import SigmaPi4Layer
+    from LocalLearning import LocalLearningSession, LocalTrainingStep
+    from HostReads import HostReads, accelerator_rules
+
+    layer = SigmaPi4Layer(4, 4, 3, ergodic=False)
+    session = LocalLearningSession(layer, .02)
+    forbid(monkeypatch)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unexpected decomposition after import")
+    monkeypatch.setattr(maps, 'factors', forbidden)
+    x = torch.rand(5, 2, 4).clamp_min(.1)
+    initial = layer(x).clone()
+    for _ in range(3):
+        session.clear()
+        with accelerator_rules(), HostReads() as census:
+            teach(layer, x, torch.full_like(initial, .02), session.q)
+        census.assert_boundary()
+        session.commit()
+    assert not torch.equal(initial, layer(x))
+    for child in (layer.pi, layer.sigma):
+        u, s, v = maps.frame_of(child)
+        torch.testing.assert_close(u.T @ u, torch.eye(len(s)))
+        torch.testing.assert_close(v.T @ v, torch.eye(len(s)))
+        torch.testing.assert_close(child.coefficients(), (u * s) @ v.T)
+    # A restored frame survives another binding. Replay updates the
+    # actual frame as well as its dense checkpoint compatibility view.
+    restored = SigmaPi4Layer(4, 4, 3, ergodic=False)
+    restored.load_state_dict(layer.state_dict())
+    session = LocalLearningSession(restored, .02)
+    torch.testing.assert_close(restored(x), layer(x))
+    step = LocalTrainingStep(.01)
+    teach(restored, x, torch.full_like(initial, .03), step.expectation)
+    step.publish_offline(session)
+    assert not torch.equal(restored(x), layer(x))
+    before = restored(x).clone()
+    restored.sigma.weight.zero_()
+    restored.sigma.__dict__.pop('_published', None)
+    torch.testing.assert_close(restored(x), before)
+
+
+def test_projected_row_inverse_matches_small_references():
+    from SigmaPiOperator import row_inverse
+    from HostReads import HostReads, accelerator_rules
+    for w in (torch.tensor([[1., 2., 0., 0.], [2., 4., 0., 0.], [0., 1., 3., 0.]]),
+              torch.tensor([[1., 0.], [0., 0.], [1., 1.]]),
+              torch.zeros(3, 6), torch.diag(torch.tensor([1., 2.**-18]))):
+        with accelerator_rules(), HostReads() as census:
+            actual = row_inverse(w)
+        census.assert_boundary()
+        torch.testing.assert_close(actual, torch.linalg.pinv(w, rtol=2.**-12, atol=2.**-20))
+
+
+def test_audit_rejects_jacobi_between_batches(monkeypatch):
+    import pytest
+    from Models import BasicModel
+    from SigmaPiOperator import factors
+    from probe_brick_host_boundary import decomposition_audit
+    monkeypatch.setattr(BasicModel, 'runBatch', lambda model: None)
+    with pytest.raises(AssertionError, match="1 Jacobi"):
+        with decomposition_audit():
+            factors(torch.eye(2))
+            BasicModel.runBatch(None)
+            factors(torch.eye(2))
+            BasicModel.runBatch(None)
+
+
+def test_zero_gain_off_diagonal_credit_rotates_without_a_solve():
+    from SigmaPiOperator import advance_frame, materialize
+    frame = (torch.eye(2), torch.zeros(2), torch.eye(2))
+    change = torch.tensor([[0., .1], [.1, 0.]])
+    after = advance_frame(frame, change)
+    assert (materialize(after) - change).norm() < change.norm()
+    for q in (after[0], after[2]):
+        torch.testing.assert_close(q.T @ q, torch.eye(2))
+
+
+def test_local_admission_rotates_reserved_rows_and_is_transactional(monkeypatch):
+    import SigmaPiOperator as maps
+    from LocalLearning import LocalLearningSession
+    from SigmaPi4 import SparseSigma4
+    from SparseGraph import Sigma, reserve, adopt
+    layer = SparseSigma4(8, 3, 2, n_candidates=2)
+    layer.negation.scale = 0.
+    layer.seat_candidates(0, 0)
+    layer.full_start = 0
+    reserve(layer, 2, 1)
+    with torch.no_grad():
+        layer.candidate_weight.zero_()
+        layer.candidate_against.zero_()
+        layer.candidate_weight[0, 3] = 1.
+        layer.rf_previous[0, -1] = 3
+        layer.rf_stability[0] = 1
+    LocalLearningSession(layer, .01)
+    frozen = [p.clone() for p in maps.frame_of(layer)]
+    def forbidden(*args, **kwargs):
+        raise AssertionError("admission refactored the bank")
+    monkeypatch.setattr(maps, 'factors', forbidden)
+    bank = Sigma(layer)
+    bank.op.record_sample(torch.zeros(8, 1), torch.tensor([[0.], [1.], [0.]]))
+    staged = {}
+    adopt([bank], .1, updates=staged)
+    assert not layer.rf_live.any()
+    assert staged[layer.rf_live].all()
+    for current, before in zip(maps.frame_of(layer), frozen):
+        assert torch.equal(current, before)
+    u, s, v = (staged[p] for p in maps.frame_of(layer))
+    torch.testing.assert_close(u.T @ u, torch.eye(len(s)))
+    assert u[0].abs().sum() > 0
+    assert 0 < u[1].abs().sum() < .01
+    for p, value in staged.items():
+        p.copy_(value)
+    bank = Sigma(layer)
+    assert bank.op.weight[0, 3] > 0
+    torch.testing.assert_close(bank.op.M, torch.linalg.pinv(bank.op.weight))

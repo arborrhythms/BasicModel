@@ -8030,3 +8030,66 @@ CPU verification with AMP and compilation off passed 67 tests across
 documentation link checks passed in the parent-doc mirror. The local default
 device failure of `test_math_chain_local_brick` also reproduced at the
 unchanged base 207d93bbae. No ArborStudio performance claim is made here.
+
+## Persistent Sigma/Pi frames in local learning
+
+Built on `3c156f734`, with `training.noBackprop` still opt-in. During
+initialization the learner imports the existing coefficient matrices into
+fp32 U, s and V buffers. Checkpoints store those buffers. A local correction
+changes the gain and rotates the two frames, with a bounded tangent step
+and Newton–Schulz retraction. Oja consumes the same frozen observations as
+the candidate update. Admission moves a candidate into a reserved U row by
+a rotation. Factor buffers participate in the same finite checks and packet
+decision as the published weights. The Bellman rule is unchanged.
+
+The [operator](../bin/SigmaPiOperator.py) produces the dense predictor
+coefficients from the frame. [Sparse banks](../bin/SparseGraph.py) publish
+a constrained view, including fixed routes, legal columns, shrinkage,
+nonnegative Pi powers and promoted support. Those constraints can change
+the row space. For such a view, the absolute-value Pi chart and changing
+presence masks, the inverse is built by Greville row updates. These are
+explicit pseudoinverse computations. They use products and scalar
+reciprocals, with a local dependence test. For ill-conditioned views,
+this test need not agree with a global singular-value cutoff. The
+unprojected inverse retains its original singular-value cutoff.
+
+### Decomposition audit
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 \
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test \
+.venv/bin/python test/probe_brick_host_boundary.py --tree-pump --sparse-graph \
+  --no-branch-on-choice --no-backprop --seed 1 --batch-size 8 \
+  --sentences-per-brick 1 --solve-audit --decomposition-audit
+```
+
+The [probe](../test/probe_brick_host_boundary.py) counts Jacobi calls from
+the first runBatch through benchmark teardown, including admission and
+between-batch work. The native observer checks direct solves and native
+factorizations and monitors the legacy iterative routines. The Python
+decomposition check also runs automatically with `--solve-audit` on a
+local-learning model. Add `--aten-census` for the MPS native host-read
+observer. The row-inverse counter is informational and separate from
+these gates. Counts refer to Python invocations in eager mode.
+
+CPU eager, math_chain, S=1, seed 1. B=2 on the parent failed the new
+check with 32 calls in warmup and 18 in steady training. This includes
+one scalar entry that returns immediately. Initialization on the new
+path made 101 calls before the first batch. Each new run passed with
+zero native direct solves, iterative solver calls and native decompositions
+in both batches, and nine row-inverse calls per batch.
+
+| Path | B | Warmup / steady Jacobi | Steady host reads | Steady complete | Steady s | Input reconstruction |
+|---|---:|---:|---:|---:|---:|---:|
+| Parent | 2 | 32 / 18 | 0 / 1 / 0 | 2 | 8.188 | 0.7390825152397156 |
+| Local frames | 2 | 0 / 0 | 0 / 1 / 0 | 2 | 6.117 | 0.7439748644828796 |
+| Local frames | 8 | 0 / 0 | 0 / 1 / 0 | 8 | 20.300 | 0.495758056640625 |
+
+These are instrumented runs with concurrent CPU work. The learning rule
+changes reconstruction. Repeat on ArborStudio before drawing performance
+or age conclusions. The broad CPU run passed 136 tests. After final
+changes to factor updates and coverage, 72 tests passed across sparse
+graph, unified operator, inverse Sigma/Pi, no-backprop and Sigma/Pi coverage.
+The offline functional pump still lowered to one MLX delegate (247 FX nodes,
+16,772 bytes). The no-backprop tests include a blocked Jacobi routine
+during sleep, a rejected packet, strict reload and a deliberate audit failure.

@@ -99,6 +99,122 @@ def _factors(w):
     return (v, s, u) if transposed else (u, s, v)
 
 
+FRAME_NAMES = ('_local_u', '_local_s', '_local_v')
+
+
+def prepare_frame_load(layer, state, prefix):
+    """Declare optional frame buffers for both checkpoint and strict torch loads."""
+    keys = [prefix + name for name in FRAME_NAMES]
+    if not any(k in state for k in keys):
+        if hasattr(layer, '_local_s'):
+            for name in FRAME_NAMES:
+                delattr(layer, name)
+        return
+    if hasattr(layer, 'candidate_weight'):
+        ref = layer.candidate_weight
+        m, n = ref.shape
+        extra = getattr(layer, 'rf_capacity', 0)
+    else:
+        ref = next(layer.parameters(recurse=False))
+        m, n, extra = layer.nOutput, layer.nInput, 0
+    r = min(m, n)
+    for k, size in zip(keys, ((m + extra, r), (r,), (n, r)), strict=True):
+        if k not in state or state[k].shape != size:
+            raise ValueError(f'incomplete or incompatible factor frame: {k}')
+    for name, k in zip(FRAME_NAMES, keys, strict=True):
+        if not hasattr(layer, name):
+            layer.register_buffer(name, torch.empty_like(state[k], dtype=torch.float32, device=ref.device))
+
+
+def frame_of(layer):
+    return layer._local_u, layer._local_s, layer._local_v
+
+
+@torch.no_grad()
+def initialize_frame(layer, weights, reserve=0):
+    """One import from a legacy dense snapshot. Subsequent writes target buffers."""
+    if hasattr(layer, '_local_s'):
+        return
+    u, s, v = factors(weights)
+    if reserve:
+        u = F.pad(u, (0, 0, reserve, 0))
+    for name, tensor in zip(FRAME_NAMES, (u, s, v), strict=True):
+        layer.register_buffer(name, tensor.contiguous())
+
+
+def stage_frame(layer, triple, updates):
+    for current, proposed in zip(frame_of(layer), triple, strict=True):
+        updates[current] = proposed
+
+
+def row_inverse(weight):
+    """Greville row extensions for transient views without a singular frame.
+
+    A support mask or an absolute value changes the row space. Extend the
+    inverse itself, never form singular vectors or an inverse Gram matrix.
+    Use the shorter axis. The dependence test is local to the added row.
+    """
+    with torch.autocast(weight.device.type, enabled=False):
+        if weight.size(0) > weight.size(1):
+            return row_inverse(weight.T).T
+        w = weight.float()
+        inverse = w.new_empty(w.size(1), 0)
+        if not w.numel():
+            return inverse
+        floor = (w.square().sum(1).amax() * 2.**-24).clamp_min(2.**-40)
+        for i, row in enumerate(w.unbind()):
+            if i:
+                d = row @ inverse
+                residual = row - d @ w[:i]
+                # Reproject to limit cancellation for nearly dependent rows.
+                correction = residual @ inverse
+                residual = residual - correction @ w[:i]
+                d = d + correction
+                dependent = inverse @ d / (1. + d.square().sum())
+            else:
+                residual = row
+                dependent = torch.zeros_like(row)
+            gain = residual.square().sum()
+            col = torch.where(gain > floor, residual / gain.clamp_min(floor), dependent)
+            if i:
+                inverse = inverse - col[:, None] * d
+            inverse = torch.cat((inverse, col[:, None]), 1)
+        return inverse
+
+
+def advance_frame(triple, change):
+    """Apply a local coefficient correction to a frozen thin frame.
+
+    Diagonal correlations teach gain. The tangent components rotate the
+    two bases. Bound their Frobenius norm before Newton–Schulz, including
+    when a gain is zero. No division by a gap between singular values.
+    """
+    u, s, v = triple
+    with torch.autocast(u.device.type, enabled=False):
+        change = change.float()
+        def move(q, drive, *, ordered=False):
+            cross = q.T @ drive
+            # Break the symmetry of repeated (especially zero) gains.
+            # Sanger's ordered projection on one side retains off-diagonal
+            # signals that symmetric projection on both sides would erase.
+            normal = (cross.triu() + cross.T.triu(1) if ordered else (cross + cross.T) * .5)
+            tangent = drive - q @ normal
+            length = tangent.norm()
+            step = tangent / torch.maximum(length * 4., s.norm().clamp_min(1.e-6))
+            moved = orthogonalize(orthogonalize(orthogonalize(q + step)))
+            return torch.where(length > 0, moved, q)
+        left = move(u, change @ v, ordered=True)
+        right = move(v, change.T @ u)
+        gain = s + (left * (change @ right)).sum(0)
+        return torch.where(gain < 0, -left, left), gain.abs(), right
+
+
+def materialize(triple):
+    u, s, v = triple
+    with torch.autocast(u.device.type, enabled=False):
+        return (u * s) @ v.T
+
+
 def inverse_matrix(triple):
     u, s, v = triple
     if not s.numel():
@@ -176,7 +292,7 @@ class Operator:
     """One signed map, two execution layouts and one joint pseudoinverse."""
 
     def __init__(self, weights, rows=None, *, held=None, narrow=0, record=False,
-                 chart='sigma', rank=None, lazy=False):
+                 chart='sigma', rank=None, lazy=False, frame=None, projected=False):
         self.rows, self.held, self.narrow = rows, held, narrow
         self.chart = chart
         self.rank = min(weights.shape) if rank is None else rank
@@ -185,7 +301,13 @@ class Operator:
         self.samples = [] if record else None
         self.weight = weights.float()
         self._triple = self._inverse = self._absolute_inverse = self.free_inverse = None
-        if not lazy or held is not None or narrow or rank is not None:
+        self.projected = projected
+        if frame is not None or projected:
+            self._triple = frame
+            if frame is not None:
+                self.rank = len(frame[1])
+            self._layout()
+        elif not lazy or held is not None or narrow or rank is not None:
             self.refresh(weights)
 
     @property
@@ -208,6 +330,10 @@ class Operator:
 
     @property
     def M(self):
+        if self._inverse is None and self.projected:
+            self._inverse = row_inverse(self.weight)
+        if self._inverse is None and self._triple is not None:
+            self._inverse = inverse_matrix(self.triple)
         if self._inverse is None:
             self._inverse = (_published_inverse(self.weight.detach()) if torch.compiler.is_compiling()
                              else inverse_matrix(self.triple))
@@ -215,6 +341,10 @@ class Operator:
 
     def _map(self, conditional=False, support=None):
         w = self.weight
+        if conditional and self.free_inverse is None and self.projected and self.held is not None:
+            free = self.weight.clone()
+            free[:, self.held] = 0
+            self.free_inverse = row_inverse(free)
         if conditional and self.free_inverse is None:
             raise ValueError("no held layout published for this operator")
         if conditional and (support is not None or w.requires_grad):
@@ -222,7 +352,7 @@ class Operator:
             w[:, self.held] = 0
         if support is not None:
             w = w * support.to(w)
-            m = inverse_matrix(factors(w))
+            m = row_inverse(w) if self.projected else inverse_matrix(factors(w))
         else:
             m = self.free_inverse if conditional else self.M
         return _Inverse.apply(w, m) if w.requires_grad and torch.is_grad_enabled() else m
@@ -251,6 +381,9 @@ class Operator:
             free = self.weight.clone()
             free[:, self.held] = 0
             self.free_inverse = inverse_matrix(factors(free))
+        self._layout()
+
+    def _layout(self):
         if self.narrow and self.weight.size(1):
             self.indices = self.weight[:self.narrow].abs().topk(min(K, self.weight.size(1)), 1).indices
             self.weights = self.weight[:self.narrow].gather(1, self.indices)
@@ -379,6 +512,8 @@ class Operator:
 
     def reverse_product(self, logs):
         """Diagonalize the paired log map in pole sum and difference coordinates."""
+        if self._absolute_inverse is None and getattr(self, 'local_frame', False):
+            self._absolute_inverse = row_inverse(self.weight.abs())
         if self._absolute_inverse is None:
             self._absolute_inverse = (_published_inverse(self.weight.detach().abs())
                                       if torch.compiler.is_compiling() else inverse_matrix(factors(self.weight.abs())))
@@ -424,11 +559,11 @@ class Operator:
         return read(m if columns is None else m.index_select(0, columns), y)
 
     @torch.no_grad()
-    def oja(self, x, y, rate, *, defer_refresh=False):
+    def oja_frame(self, x, y, rate):
         """Matched input/output columns. Sanger updates and diagonal regression."""
         x, y = x.float().flatten(1), y.float().flatten(1)
         if not x.size(1) or not self.weight.numel():
-            return self.weight if defer_refresh else None
+            return self.triple
         scale = torch.maximum(x.norm(dim=0), y.norm(dim=0)).clamp_min(1.)
         x, y = x / scale, y / scale
         a, b = self.V.T @ x, self.U.T @ y
@@ -437,7 +572,12 @@ class Operator:
             return orthogonalize(orthogonalize(q + (rate / x.size(1)) * update))
         v, u = step(self.V, x, a), step(self.U, y, b)
         sigma = (self.sigma + rate * ((b - self.sigma[:, None]*a)*a).mean(1)).clamp_min(0)
-        w = (u * sigma) @ v.T
+        return u, sigma, v
+
+    @torch.no_grad()
+    def oja(self, x, y, rate, *, defer_refresh=False):
+        u, sigma, v = self.oja_frame(x, y, rate)
+        w = materialize((u, sigma, v))
         if self.narrow:
             old = self.weight[:self.narrow]
             w[:self.narrow] = w[:self.narrow].masked_fill(old == 0, 0.)
