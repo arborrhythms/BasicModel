@@ -1729,7 +1729,8 @@ class Teacher:
                     data.has_supervised_outputs = supervised
                     model.End()
                     model.dispatch_per_row_reset([True] * len(batch))
-            results = measure(model, spec['validation'], size)
+            results = measure(model, spec['validation'], size,
+                              threshold=spec['minimum_accuracy'] if epoch < spec['epochs'] else None)
             history.append(results)
             print('epoch', epoch, {name: (r['correct'], r['total']) for name, r in results.items()}, flush=True)
             if qualifies(results, (), spec['minimum_accuracy']):

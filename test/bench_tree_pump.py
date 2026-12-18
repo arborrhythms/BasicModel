@@ -36,6 +36,8 @@ def main():
     parser.add_argument('--inverse', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
+    parser.add_argument('--column-normalized-sigma-pi', action='store_true')
+    parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     args = parser.parse_args()
     args.profile |= args.profile_rounds
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
@@ -43,6 +45,10 @@ def main():
     if args.occurrence_capacity is not None:
         config = config.replace('<occurrenceCapacity>64</occurrenceCapacity>',
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
+    if args.column_normalized_sigma_pi:
+        config = config.replace('<architecture>', '<architecture><columnNormalizedSigmaPi>true</columnNormalizedSigmaPi>')
+    if args.inverse_chain_weight:
+        config = config.replace('<architecture>', f'<architecture><inverseChainWeight>{args.inverse_chain_weight}</inverseChainWeight>')
     if args.no_backprop:
         config = config.replace('<training>', '<training><noBackprop>true</noBackprop>')
     if args.sigma_pi_cost_critic:
@@ -152,6 +158,7 @@ def main():
                     for name in names:
                         patch.setattr(cls, name, timed(getattr(cls, name)))
             if args.profile_rounds:
+                import SparseGraph
                 import GraphPump
                 import ViterbiCredit
                 import GraphTree
@@ -168,6 +175,8 @@ def main():
                     (SharedEncoding, ('stm', 'given')),
                     (AttentionNetwork, ('units', 'scores', '_pending', 'percepts', 'predict_value')),
                     (ComposeRounds, ('choose',)),
+                    (SparseGraph.Pi, ('evaluate', 'adjust')),
+                    (SparseGraph.Sigma, ('forward', 'window', 'refresh')),
                     (GraphPump, ('enqueue', 'register', 'output', 'act')),
                     (LocalLearningSession, ('append', 'coordinates', 'record_stroke', 'flush_strokes')),
                     (ViterbiCredit, ('pump_transition',)),

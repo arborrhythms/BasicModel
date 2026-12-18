@@ -594,6 +594,15 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     # through the chart (tanh); a place row gives back no .what.
     presence = (torch.tanh((held * whats[:, None, None]).amax(0)) if has_rows
                 else value.new_zeros(B, E))
+    said = getattr(field, 'said', None)
+    if said is not None and not is_motor and not is_held:
+        # A standalone delimiter belongs to the explicit percept below.
+        # An inverse spelling at its location would otherwise write a
+        # second, possibly longer, percept beyond the delimiter.
+        start, end = field.where.unbind(-1)
+        direct = ((said[..., 0] >= 0)[:, None] &
+                  (said[:, None, :, 1] == start[..., None])).any(-1)
+        presence = presence.masked_fill(direct & (end == start + 1), 0.)
     value = value[..., 0]
     # The .what against the percept codebook: each leaf's graded amount of
     # each byte at each offset of the percept it recreates.
@@ -657,7 +666,6 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
                 when = when.index_add(1, paste_idx.flatten(), when_all.reshape(B, L * A, when.shape[-1]).to(when.dtype))
     # A percept said with no concept row (a delimiter held between two
     # readings) is pasted whole at its own start: each byte of its spelling.
-    said = getattr(field, 'said', None)
     if said is not None:
         rows, starts = said[..., 0], said[..., 1]
         C = decoder.spellings.shape[1]

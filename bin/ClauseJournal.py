@@ -717,29 +717,6 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         return max(0, int(item['order']))
 
     def recover(root, *, top=False):
-        # Ask belongs to the kept head, including the lexical early returns.
-        # An ask inside an operand does not erase its enclosing assertion.
-        current, asked = root, False
-        while True:
-            rule = current['rule']
-            asked = asked or getattr(rule, 'method_name', None) == 'ask'
-            if not current['children'] or getattr(rule, 'clause_form', None) == 'S' or getattr(rule, 'relation_kind', None) is not None:
-                break
-            role = getattr(rule, 'head_role', 0)
-            if not role and len(current['children']) == 1:
-                role = 1
-            if not role:
-                break
-            current = current['children'][role - 1]
-        result = recover_content(root, top=top)
-        if asked:
-            from ThoughtReferences import bindings, with_slots
-            result = replace(result, evidence=(0., 0.), meaning=with_slots(result.meaning,
-                bindings(result.meaning).get('_open_references', ()), pair=(0., 0.),
-                source_evidence=(0., 0.)))
-        return result
-
-    def recover_content(root, *, top=False):
         # Syntactic assertion polarity is a grammar property. Identification
         # evidence remains a pair, including both and neither, through storage.
         polarity = True

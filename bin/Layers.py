@@ -5664,11 +5664,13 @@ class NotLayer(Layer):
         if self.scale:
             value = sums[..., 0] - sums[..., 1]
             return signed_lanes(torch.tanh(value) if nonlinear else clamp_activation(value, -1., 1.))
-        return torch.tanh(sums)
+        return sums if getattr(self, "column_normalized", False) else torch.tanh(sums)
 
     def unchart(self, lanes, *, nonlinear=True):
         """Recover the signed sum for the inverse LDU from charted evidence."""
         if not self.scale:
+            if getattr(self, "column_normalized", False):
+                return lanes[..., 0] - lanes[..., 1]
             lanes = bounded_atanh(lanes, EPS_LOG)
             return lanes[..., 0] - lanes[..., 1]
         value = lanes[..., 0] - lanes[..., 1]
@@ -8540,16 +8542,18 @@ class SelectedSigma(Layer):
         return not self.negation.scale or getattr(self, 'four_routes', None) is not None
 
     def back_targets(self, lanes_sub, cols, act_rows, target_act, active_act, *,
-                     charted, transpose, log_dtype, with_error=False, products=None):
+                     charted, transpose, log_dtype, with_error=False, products=None, held_sums=None):
         """Read the active targets and project the masked residual to input columns."""
         full = hasattr(self, 'full_start')
         if self.uses_lane_routes():
             reuse = full and getattr(self, 'sums_with_routes', None) is not None
-            if reuse:
+            if held_sums is not None:
+                stand, routes = held_sums, None
+            elif reuse:
                 stand, routes = self.sums_with_routes(lanes_sub, cols, act_rows)
             else:
                 stand = self.sums(lanes_sub, cols, act_rows, piles=True)
-            target = bounded_atanh(target_act.to(log_dtype), EPS_LOG) if charted else target_act.to(log_dtype)
+            target = bounded_atanh(target_act.to(log_dtype), EPS_LOG) if charted and not getattr(self, "normalized", False) else target_act.to(log_dtype)
             residual = torch.where(active_act[..., None], target - stand.to(log_dtype), 0.).to(lanes_sub.dtype)
             result = (self.back_lanes(residual, act_rows, full_routes=routes, products=products) if reuse
                       else self.back_lanes(residual, act_rows))

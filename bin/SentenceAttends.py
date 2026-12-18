@@ -339,7 +339,8 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     if pump:
         # No word policy or spatial reranking. The winner is selected on
         # the full field after restoring the sentence window.
-        return field, extent, own.new_zeros(eligible.shape), activity, lit, reading[1], reading[2][1], look_state
+        result = field, extent, own.new_zeros(eligible.shape), activity, lit, reading[1], reading[2][1], look_state
+        return (*result, reading[6]) if len(reading) > 6 and reading[6] else result
     evidence = word_activity(field, concepts, known, extent, own, bank, general, eligible)
     if general:
         from LookNetwork import spatial_match
@@ -887,7 +888,14 @@ class Attends:
         return tuple([word for word in row if word >= 0] for row in arrivals.tolist())
 
     def reading(self):
-        return self.walk.reading()
+        reading = self.walk.reading()
+        if getattr(self.model, 'single_pump', False) and self._decision_count:
+            # There is no separate sampled look in a pump. Publish actual
+            # enqueues for the lesson assessor, with no extra policy credit.
+            actions = torch.where(self.decision_column('pushed'), self.decision_column('word'), -1)
+            actions = F.pad(actions, (0, reading.actions.size(1) - actions.size(1)), value=-1)
+            reading = reading._replace(actions=actions)
+        return reading
 
     def _supplied_order(self, state):
         """Resolve the lesson against this sentence once at its opening."""
@@ -1242,8 +1250,17 @@ class Attends:
         index = torch.where(seats >= 0, seats, V)[:, :, None, None].expand_as(evidence)
         concepts = evidence.new_zeros(V + 1, B, C, 2).scatter_reduce(0, index, evidence, 'amax')[:V]
         rows = range(len(owner.basic_percepts.index))
-        down, = imagine(owner, (concepts,))
-        return rows, visualize(owner, down, rows, signed=True)
+        # A retained entry is a complete observation. It has no column
+        # from whichever live sentence happens to be on the unit delay.
+        down, = imagine(owner, (concepts,), present_only=(True,))
+        # The retained addresses define the domain of this conditional
+        # inverse. A free candidate outside an entry is not one of its
+        # operands. Recover all strengths from the concept field.
+        decoded = visualize(owner, down, rows, present_only=True, signed=True)
+        support = torch.zeros(len(rows) + 1, B, C, dtype=torch.bool, device=decoded.device)
+        ids = percepts.permute(2, 0, 1)
+        support.scatter_(0, torch.where(ids >= 0, ids, len(rows)), True)
+        return rows, decoded.clamp(0., 1.).masked_fill(~support[:-1], 0.)
 
     def _visualize_entry(self, readings):
         """Visualize an STM entry: the top-down half of cognition. What the entry
@@ -1653,6 +1670,21 @@ class Attends:
                 cap = max(1, self.model.attention_budget) + 1
                 viterbi_carry = CostTape.empty(inputs.current, cap, B_init * segments,
                                                s.attention_network.critic.inputs)
+                if getattr(self.model, 'inverse_chain_weight', 0.):
+                    from ViterbiCredit import ClosedChain
+                    # Ordered exactly like the reducer columns. Missing rules
+                    # (including blink and decay) use the terminal sentinel.
+                    language = self.model.languageSpace
+                    layers = (*language._tree_layer(2).ops, *language._tree_layer(1).unary_ops)
+                    ops = [getattr(layer, "gl", layer) for layer in layers]
+                    reversible = [getattr(op, "invertible", False) and not getattr(op, "lossy", False)
+                                  for op in ops]
+                    flips = [getattr(op, "polarity_effect", None) == "invert" for op in ops]
+                    inverse_flags = torch.tensor([reversible + [False], flips + [False]],
+                                                 dtype=torch.bool, device=inputs.current.device)
+                    chain = ClosedChain.empty(inputs.current, cap, B_init * segments,
+                                              inputs.current.size(1), grammar[2][0][STMChunks.ROWS].size(1))
+                    viterbi_carry = viterbi_carry._replace(chain=chain)
             else:
                 viterbi_carry = Bellman.empty(inputs.current, B_init, segments,
                     len(s.attention_network.local_cost),
@@ -2241,8 +2273,16 @@ class Attends:
                 slots = (word_at, closed, failed_ops)
             if pump:
                 command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
-                                            issuing, tree, enabled_tree, ascent[5])
+                                            issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else ())
                 inputs, buffer, expected, focus = self.model.reverse(command, field=None)
+                if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
+                    # Explicit replay inspects the committed entry with its
+                    # original sensory support, including out-of-window rows.
+                    inspect = (scheduled[11] >= 0) & (tree == names.index('visualize'))
+                    if free(inspect) and inspect.any():
+                        ids, powers = self._visualize_entry(STMChunks.act(previous_stm, inspect))
+                        buffer = buffer._replace(percepts=torch.where(inspect[:, None], ids, buffer.percepts),
+                                                 activity=torch.where(inspect[:, None], powers, buffer.activity))
                 outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach())
             elif sync:
                 # read_look already composed the full hierarchy and spread
@@ -2273,6 +2313,11 @@ class Attends:
                     surface=detach_carry(buffer.surface),
                 )
             if pump:
+                if local_costs and critic and viterbi_carry.chain is not None:
+                    chain = viterbi_carry.chain.observe(
+                        cursor, episode, active, rounds.closed, committed_inputs.current, grammar[2][0],
+                        torch.where(inverse_flags[0, rule], node, -1), inverse_flags[1, rule])
+                    viterbi_carry = viterbi_carry._replace(chain=chain)
                 canvas = buffer.painted
                 rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
                     rounds, inputs, grammar, slots, buffer, stream_carry)
@@ -3352,6 +3397,12 @@ class Attends:
                     rule_exec = free[:, None] & executable
                     if not learned:
                         rules = rules & rule_exec
+                        # The mandatory interpreter already supplied these
+                        # leaf operations. GraphTree.attach rejects repeats.
+                        if getattr(s.owner.interpret, "mandatory", True):
+                            unary = language.clause_scope.unary_interpret
+                            allowed = F.pad(unary == 0, (chooser.r_reduce, 0), value=True)
+                            rules = rules & allowed[None]
         elif self._rule_columns(chooser):
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)
@@ -3460,7 +3511,7 @@ class Attends:
                     progress = torch.stack((empty, ~unseen & ~pending & ~painted, painted,
                                             empty, unseen & pending & ~painted, ~unseen & ~painted, painted), 1)
                 return (*scheduled, (q, torch.isfinite(q), chosen, torch.cat((attention.value, progress), 1)))
-            return scheduled
+            return (*scheduled, operator.get('replay'))
         if getattr(s.attention_network, 'synchronous_rounds', False):
             focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)
                      if committed is None else committed[1])
@@ -3582,6 +3633,7 @@ class Attends:
                 if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, 1)
         narrow_field = s.narrow_fn
+        held = ()
         if use_ckpt:
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = (
                 self._checkpointed_narrow(
@@ -3589,12 +3641,15 @@ class Attends:
                     field_caps=self._native_field_caps, previous=previous,
                     proprio=own_rows, intension=intension, projected=projected, window=window))
         else:
-            look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
+            result = narrow_field(
                 model, bank_arg, request, own_arg, concepts_arg, known_arg, unread_arg, current,
                 field_caps=self._native_field_caps, return_state=True, projected=projected,
                 **({} if previous is None else dict(previous=previous)),
                 **({} if own_rows is None else dict(proprio=own_rows)),
                 **({} if intension is None else dict(intension=intension)))
+            look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = result[:8]
+            if len(result) > 8:
+                held = result[8]
         if use_window:
             look_field, extent, words, looked, perceived, look_state = unpad_stream_narrow(
                 stream_win, bank, owner, w_idx, w_valid, o_idx, o_valid,
@@ -3602,7 +3657,8 @@ class Attends:
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)
-        return look_field, extent, words, looked, lit, perceived, inventory_rows, look_state
+        result = look_field, extent, words, looked, lit, perceived, inventory_rows, look_state
+        return (*result, held) if held else result
 
     def _pump_up(self, state, rounds, inputs, carry, live, sent_idx, active, attachment=()):
         """Sensory and proprioceptive ascent precedes the current decision."""
@@ -4013,7 +4069,7 @@ class Attends:
         self.done_field = None
         if s is not None and self._stack is not None:
             self._held = STMChunks.held_percepts(self._stack())
-        return self.walk.reading()
+        return self.reading()
 
     def _opening_primed(self, model, owner, B, held):
         """This sentence's look zero, ``(observed, trace)``, each ``[B, V,
@@ -4228,7 +4284,7 @@ def slot_readings(model, percepts, activity, wires, *, motor=False):
     perception = PerceptField(tuple(('bp', row) for row in range(R)), values, values, where, where, when,
                               None, band, None, None, token, torch.arange(C, device=filled.device)[None].expand(B, -1))
     owner._open_read()
-    knowing, binding, _, _, _ = owner.bound_content(perception)
+    knowing, binding, _, _, _ = owner.bound_content(perception, opening=True)
     args = binding[2], knowing, where, when, None, wires * filled[..., None]
     if motor:
         from Understanding import MotorCortex

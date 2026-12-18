@@ -212,7 +212,8 @@ def householder_local_step(
         states.append(cur)
         vi = v[idx]
         ci = coeffs[idx]
-        proj = (cur @ vi).unsqueeze(-1)
+        with torch.autocast(cur.device.type, enabled=False):
+            proj = (cur @ vi).unsqueeze(-1)
         cur = cur - (ci * proj) * vi
 
     # Reverse the dependent signal in order, but evaluate every norm
@@ -224,8 +225,9 @@ def householder_local_step(
         xi = states[pos]
         vi = v[idx]
         ci = coeffs[idx]
-        p = (xi @ vi).unsqueeze(-1)
-        q = (g @ vi).unsqueeze(-1)
+        with torch.autocast(xi.device.type, enabled=False):
+            p = (xi @ vi).unsqueeze(-1)
+            q = (g @ vi).unsqueeze(-1)
         dv_raw = -ci * ((p * g + q * xi - (ci * p * q) * vi).sum(dim=0))
         if mask is not None:
             dv_raw = dv_raw * mask[idx].to(dtype=dv_raw.dtype, device=dv_raw.device)
@@ -396,7 +398,8 @@ class InverseSigmaPiStackTrainer:
         if sigma.four_routes is not None:
             routes = sigma.four_routes.view(sigma.nOutput, sigma.K, 2, 2).clamp_min(0.0).to(device)
             a_k = a_sum.to(device).unsqueeze(1).expand(-1, sigma.K, *([-1] * (a_sum.ndim - 1)))
-            contrib = torch.einsum("ok...j,okij->ok...i", a_k, routes)
+            with torch.autocast(routes.device.type, enabled=False):
+                contrib = torch.einsum("ok...j,okij->ok...i", a_k, routes)
         else:
             w = torch.where(live, sigma.value.to(device).clamp_min(0.0).view(sigma.nOutput, sigma.K), 0.0)
             a_k = a_sum.to(device).unsqueeze(1).expand(-1, sigma.K, *([-1] * (a_sum.ndim - 1)))
@@ -695,7 +698,8 @@ class InverseConceptualOrderTrainer:
             rate = lr / x.size(1) / (table >= 0).sum(1)[i].clamp_min(1)
             if sigma.four_routes is not None:
                 w = sigma.four_routes.view(sigma.nOutput, sigma.K, 2, 2)
-                step = (src.transpose(1, 2) @ err) * rate[:, None, None]
+                with torch.autocast(src.device.type, enabled=False):
+                    step = (src.transpose(1, 2) @ err) * rate[:, None, None]
                 axes = (1, 2)
             else:
                 w = sigma.value.view(sigma.nOutput, sigma.K)
@@ -714,7 +718,8 @@ class InverseConceptualOrderTrainer:
             blocks = []
             for w, v in ((pos, x), (neg, x.flip(-1))):
                 block = w[seats]
-                step = (err @ v.flatten(1).T) * (lr / err.size(1) / len(ids))
+                with torch.autocast(err.device.type, enabled=False):
+                    step = (err @ v.flatten(1).T) * (lr / err.size(1) / len(ids))
                 block.index_add_(1, ids, step.to(w))
                 blocks.append(block.clamp_min_(0))
             if cap is not None:
@@ -749,7 +754,8 @@ class InverseConceptualOrderTrainer:
             rate = lr / d.size(2) / counts.clamp_min(1)
             blocks = []
             for w, v in ((pos, x), (neg, x.flip(-1))):
-                step = d.bmm(v.flatten(2).transpose(1, 2)) * rate[:, None, None]
+                with torch.autocast(d.device.type, enabled=False):
+                    step = d.bmm(v.flatten(2).transpose(1, 2)) * rate[:, None, None]
                 block = w[seats]
                 block.scatter_add_(2, columns[:, None].expand_as(step), step.to(w))
                 blocks.append(block.clamp_min_(0))
@@ -839,9 +845,11 @@ class InverseConceptualOrderTrainer:
                     w = layer.candidate_weight
                     chart = membership_log(x.to(err))
                     required = layer.receptive_weights()[rows] >= 1
-                    missing = required.to(err) @ (x <= 0).to(err).T
+                    with torch.autocast(required.device.type, enabled=False):
+                        missing = required.to(err) @ (x <= 0).to(err).T
                     valid = x.any(-1) & (missing == 0)
-                    change = (err * valid) @ chart / x.size(0)
+                    with torch.autocast(err.device.type, enabled=False):
+                        change = (err * valid) @ chart / x.size(0)
                     self._propose(layer, 'candidate_weight', rows, (w[rows] + lr * change.to(w)).clamp_min(0))
             lo += layer.nOutput
         pi = self.store.symbol_table.pi
@@ -970,7 +978,8 @@ class InverseConceptualOrderTrainer:
         mask_k = in_live[:, :, None, None]
         if sigma.four_routes is not None:
             # Separate updates for all 4 unsigned pathways (for/against -> for/against).
-            hebb = torch.einsum("okbi,okbj->okij", x_flat, d_flat) / denom_t
+            with torch.autocast(x_flat.device.type, enabled=False):
+                hebb = torch.einsum("okbi,okbj->okij", x_flat, d_flat) / denom_t
             hebb = torch.where(mask_k, hebb, torch.zeros_like(hebb)).reshape(-1, 2, 2)
             cur = sigma.four_routes.view(-1, 2, 2)
             upd = lr * hebb - (lr * weight_decay) * torch.where(live.reshape(-1, 1, 1), cur, 0.0)
@@ -995,7 +1004,8 @@ class InverseConceptualOrderTrainer:
         if sigma.four_routes is not None:
             routes = sigma.four_routes.view(sigma.nOutput, sigma.K, 2, 2).clamp_min(0.0).to(device)
             a_k = a_sum.to(device).unsqueeze(1).expand(-1, sigma.K, *([-1] * (a_sum.ndim - 1)))
-            contrib = torch.einsum("ok...j,okij->ok...i", a_k, routes)
+            with torch.autocast(routes.device.type, enabled=False):
+                contrib = torch.einsum("ok...j,okij->ok...i", a_k, routes)
         else:
             w = torch.where(live, sigma.value.to(device).clamp_min(0.0).view(sigma.nOutput, sigma.K), 0.0)
             a_k = a_sum.to(device).unsqueeze(1).expand(-1, sigma.K, *([-1] * (a_sum.ndim - 1)))
@@ -1112,7 +1122,8 @@ class InverseConceptualOrderTrainer:
                 if hasattr(layer, 'source_range'):
                     lo, hi = layer.source_range
                     valid &= ((ids >= lo) & (ids < hi)) | (ids >= layer._bias_column)
-                change = (error @ inputs.flatten(1).T) * (rate / count)
+                with torch.autocast(error.device.type, enabled=False):
+                    change = (error @ inputs.flatten(1).T) * (rate / count)
                 step = torch.zeros_like(weights)
                 step.index_add_(1, ids.clamp(0, weights.shape[1]-1), (change * valid).to(step))
                 updates.append((weights, step))

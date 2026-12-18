@@ -91,7 +91,42 @@ def _lower_rows(values, lo, capacity=512):
     return torch.where(active[:, None, None, None], lower, 0.), ids
 
 
-def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None, percept_field=..., compact_learning=False):
+def _refresh_window(owner, store, order, sigma, cached, original, values):
+    """Update a frozen window with operand highlights on its own source order.
+
+    Field pooling uses a product of complements. For additions only the
+    changed factors enter the ratio. A removal may undo a saturated factor,
+    so recompute that lane from its surviving seats instead of dividing by
+    zero. The bounded device chart includes padding even on quiet rounds.
+    """
+    a, b = sigma.source_range
+    old = original[:, a:b].transpose(0, 1).unsqueeze(2)
+    new = values[a:b]
+    dirty = (old != new).any((0, 2, 3))
+    if free(values) and not dirty.any():
+        return cached
+    reset = (new < old).any(0, keepdim=True)
+    prior = torch.where(reset, 0., old)
+    width = owner.similarity_codebook.W.shape[-1]
+    cap = min(256, 1 << (max(1, (1 << 20) // width).bit_length() - 1))
+    changed, idx = _lower_rows((new - prior).clamp_min(0), b-a, cap)
+    addresses = idx + a
+    codes = owner._field_codes(rows=addresses).to(new).clamp(0, 1)
+    geometry = getattr(owner.similarity_codebook, 'mereology', None)
+    if geometry is not None and geometry.meaning_pairs:
+        start = geometry.percept_event_width
+        tail = geometry.structural_codes(addresses).to(new)
+        codes = torch.cat((codes[..., :start], tail, codes[..., start + geometry.meaning_pairs:]), -1)
+    codes = codes[:, None, None, None, :].float()
+    denominator = 1. - codes * prior.index_select(0, idx).float().unsqueeze(-1)
+    ratio = (changed.float().unsqueeze(-1) * codes / denominator.clamp_min(1.e-30)).clamp(0., 1.)
+    base = torch.where(reset[0].unsqueeze(-1), 0., cached.pooled.float())
+    pool = base + (1. - base) * (1. - (1. - ratio).prod(0))
+    pi = store.field_pi[order - 1]._graph_matrix
+    return sigma._graph_matrix.refresh(cached, values, pool.to(new), pi, dirty)
+
+
+def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None, percept_field=..., compact_learning=False, held=(), original=None):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -208,7 +243,15 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         def descend():
             pools = [] if learning is not None else None
             next_values, next_trace = values, delayed_trace
-            if full and has_field_pi:
+            cached = None
+            if (held and source_range is not None and geometry is None and queries == 1
+                    and not compiling and not torch.is_grad_enabled() and bands is None):
+                cached = _refresh_window(owner, store, order, sigma, held[order - 1], original, values)
+            if cached is not None:
+                lanes_sub = cached.lanes
+                if pools is not None:
+                    pools = [None] * (order - 1) + [cached.pooled]
+            elif full and has_field_pi:
                 if geometry is not None:
                     addr = geometry.rows.to(device)[:, None].expand(-1, B)
                     lanes_sub, _ = owner._field_pi_columns(
@@ -246,7 +289,8 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             projected = sigma.back_targets(
                 lanes_sub, cols, act_rows, target_act, active_act,
                 charted=charted, transpose=transpose_path, log_dtype=log_dtype,
-                with_error=learning is not None, products=products)
+                with_error=learning is not None, products=products,
+                **({} if cached is None else dict(held_sums=cached.sums)))
             changed_cols, changed_vals = projected[:2]
             if next_trace is not None and has_delayed:
                 d_src = changed_cols - room - 1
@@ -267,9 +311,15 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             else:
                 held_sub = columns(c_cols, None)
             def log_change(held, delta, valid):
-                given = (held + delta).clamp_min(0.)
-                return torch.where(valid, torch.log(given.to(log_dtype).clamp_min(tiny))
-                                   - torch.log(held.to(log_dtype).clamp_min(tiny)), 0.)
+                given = (held + delta).to(log_dtype).clamp_min(0.)
+                have = held.to(log_dtype) > tiny
+                # A missing factor has no log ratio. Route the absolute
+                # request and its presence separately (log(1) is zero).
+                relative = torch.where(valid & have,
+                    given.clamp_min(tiny).log() - held.to(log_dtype).clamp_min(tiny).log(), 0.)
+                direct = valid & ~have & (given > 0)
+                target = torch.where(direct, given.clamp(tiny, 1.).log(), 0.)
+                return torch.cat((relative, target, direct.to(log_dtype)), 2)
 
             # Recreate the two clamped log arguments for backward. The
             # inputs keep their original routes and accumulation order.
@@ -285,23 +335,28 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 logs_sub,
                 transpose=transpose_path,
             )
+            logs_sub = logs_sub[:, :, :values.size(2)]
             if in_rows.shape[0]:
+                def updated_lanes(own, routed):
+                    shift, absolute, present = routed.to(log_dtype).chunk(3, 2)
+                    relative = (own.to(log_dtype).clamp_min(tiny).log() + shift).clamp(-88., 12.).exp()
+                    relative = torch.where(shift == 0, own, relative.to(own))
+                    direct = torch.where(present != 0, absolute.clamp(-88., 0.).exp(), 0.)
+                    return torch.maximum(relative, direct.to(own))
+
                 if compiling or geometry is not None:
                     valid = (in_rows >= 0) & (in_rows < room)
                     width = room if geometry is None else V
                     local = (in_rows if geometry is None else
                              geometry.inverse.index_select(0, in_rows.clamp(0, N - 1)))
-                    moved_full = values.new_zeros(width + 1, *values.shape[1:], dtype=log_dtype).index_add(
+                    moved_full = values.new_zeros(width + 1, *moved_sub.shape[1:], dtype=log_dtype).index_add(
                         0, torch.where(valid, local, width), moved_sub.to(log_dtype))[:width]
                     own = values[:width]
-                    updated = torch.exp((torch.log(own.to(log_dtype).clamp_min(tiny)) + moved_full).clamp(-88.0, 12.0)).to(own.dtype)
-                    updated = torch.where(moved_full == 0, own, updated)
+                    updated = updated_lanes(own, moved_full)
                     next_values = updated if geometry is not None else torch.cat((updated, values[room:]))
                 else:
                     own_sub = values.index_select(0, in_rows)
-                    moved_log = moved_sub.to(log_dtype)
-                    upd_sub = torch.exp((torch.log(own_sub.to(log_dtype).clamp_min(tiny)) + moved_log).clamp(-88.0, 12.0)).to(own_sub.dtype)
-                    upd_sub = torch.where(moved_log == 0, own_sub, upd_sub)
+                    upd_sub = updated_lanes(own_sub, moved_sub)
                     next_values = values.index_put((in_rows,), upd_sub)
             result = (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
             if learning is not None:
@@ -397,10 +452,11 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None, checkpointed
     if not sigma.negation.scale:
         from Layers import bounded_atanh, EPS_LOG
         sums = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:])
-        sums[:n] = bounded_atanh(concepts[:n], EPS_LOG) if charted else concepts[:n]
+        linear = getattr(sigma, "normalized", False)
+        sums[:n] = bounded_atanh(concepts[:n], EPS_LOG) if charted and not linear else concepts[:n]
         return sigma.back_presence(sums, rows, known, checkpointed=checkpointed)
     every = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:-1])
-    if charted:
+    if charted and not getattr(sigma, "normalized", False):
         every[:n] = sigma.negation.unchart(concepts[:n], nonlinear=sigma.nonlinear)
     else:
         every[:n] = concepts[:n, ..., 0] - concepts[:n, ..., 1]
@@ -449,7 +505,7 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=F
 
 
 def imagine(owner, requests, *, previous=None, present_only=None, charted=True, transpose=False,
-            geometry=None, replay=False, learning=None):
+            geometry=None, replay=False, learning=None, held=(), original=None):
     """One upper descent for independent queries with a common reading axis.
 
     Concatenate streams, never occurrences. A motor query may exclude
@@ -503,7 +559,8 @@ def imagine(owner, requests, *, previous=None, present_only=None, charted=True, 
     else:
         down = above(owner, field, charted=charted, previous=delay, queries=count,
                      transpose=transpose, geometry=geometry, learning=learning,
-                     compact_learning=learning is not None and not torch.compiler.is_compiling())
+                     compact_learning=learning is not None and not torch.compiler.is_compiling(),
+                     held=held, original=original)
     if geometry is not None:
         down = geometry.expand_rows(down, owner.nVectors)
     return down.chunk(count, dim=1)

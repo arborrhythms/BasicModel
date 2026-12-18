@@ -17211,7 +17211,7 @@ class ConceptualSpace(Space):
         return out, names
 
     def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None, pools=None,
-                          *, source_range=None, prior=None, source_seats=None, window=None):
+                          *, source_range=None, prior=None, source_seats=None, window=None, held=None):
         """Pool selected seats per source order, independently for each stream.
 
         Full and indexed products share the symbol columns. The bias and
@@ -17329,7 +17329,14 @@ class ConceptualSpace(Space):
                             torch._dynamo.maybe_mark_dynamic(lanes_in, 2)
                     else:
                         pool_fn = getattr(self, '_compiled_field_pool_down', None)
+                    if held is not None:
+                        # A maximum over products would mix unrelated
+                        # occurrences. Reduce each seat before applying Pi.
+                        lanes_in = torch.cat((lanes_in, lanes_in.amax(2, keepdim=True)), 2)
                     pooled = FieldPi.field(codes, lanes_in, pool=pool_fn)
+            if held is not None:
+                aggregate = pooled[:, -1:]
+                pooled = pooled[:, :-1]
             if bands is not None:
                 from ConceptEvidence import mux
                 pooled = mux(pooled, lanes, bands, self.basic_percepts.width, sensory=order == 0)
@@ -17348,8 +17355,10 @@ class ConceptualSpace(Space):
                     torch._dynamo.maybe_mark_dynamic(pooled, 1)
                 if window_core is not None and source.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(source, 2)
+                if held is not None:
+                    pooled = torch.cat((pooled, aggregate), 1)
                 return matrix.window(store, source, addresses, delayed, layer._graph_matrix, pooled, seats,
-                                     pi_core=pi_core, window_core=window_core)
+                                     pi_core=pi_core, window_core=window_core, held=held)
             matrix = getattr(layer, '_graph_matrix', None)
             if (pools is not None and prior is None and matrix is not None
                     and not torch.compiler.is_compiling() and getattr(matrix.op, 'bounded_samples', False)):
@@ -17376,7 +17385,7 @@ class ConceptualSpace(Space):
         result = torch.cat((*results, columns[lo:])), ids
         return result if prior is None else (*result, tuple(products))
 
-    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None, support=None, ascent=None, source_seats=None):
+    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None, support=None, ascent=None, source_seats=None, held=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), each column's for less against (the store's
@@ -17439,7 +17448,7 @@ class ConceptualSpace(Space):
                     result = self._field_pi_columns(
                         store, field, addresses, _get_delayed(), target_order, bands, support,
                         prior=prior, source_range=source_range, source_seats=source_seats,
-                        window=(reader._graph_matrix, per_order[0][1]))
+                        window=(reader._graph_matrix, per_order[0][1]), held=held)
                     ascent.append(None)
                     return result
                 if (not compiling and torch.is_grad_enabled() and field.requires_grad
@@ -17624,12 +17633,12 @@ class ConceptualSpace(Space):
         learning = session.receipts if local else None
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
-                                 replay=True, learning=learning)
+                                 replay=True, learning=learning, held=tick.held, original=before.current)
         return tick._replace(down=down, learning=learning)
 
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
-                      proprio=None, attachment=None):
+                      proprio=None, attachment=None, held=None):
         """Read the conceptual field from the percepts at this look's inventory rows.
         ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
         Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
@@ -17644,12 +17653,12 @@ class ConceptualSpace(Space):
                                         present_only=opening, row_filter=row_filter, proprio=proprio)
         if opening and self.percept_delay:
             previous = zero.new_zeros(self.nVectors, zero.shape[1], 2)
-        knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts,
+        knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts, held=held,
                                                        **({} if attachment is None else dict(attachment=attachment)))
         return knowing, binding, zero.detach(), acts, selected
 
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
         bands = placement(self, reading, a_0)
@@ -17696,7 +17705,7 @@ class ConceptualSpace(Space):
             end = start + count
             rows = torch.arange(start, end, device=field.device)
             raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous,
-                                              target_order=k, bands=bands, support=support, ascent=ascent,
+                                              target_order=k, bands=bands, support=support, ascent=ascent, held=held,
                                               source_seats=slice(start - caps[k - 1], start) if packed and caps[k - 1] else None)
             addresses = inventory[start:end]
             if addresses.ndim == 1:
@@ -20707,9 +20716,12 @@ class ConceptualSpace(Space):
         """
         import GraphPump
         if isinstance(subspace, GraphPump.Ascent):
-            return subspace._replace(composition=self.bound_content(
-                subspace.percepts, subspace.previous, subspace.caps,
-                proprio=subspace.proprio, attachment=subspace.attachment))
+            held = [] if not torch.is_grad_enabled() else None
+            result = self.bound_content(subspace.percepts, subspace.previous, subspace.caps,
+                                        proprio=subspace.proprio, attachment=subspace.attachment, held=held)
+            # A partial window cannot be indexed as a complete order bank.
+            cache = tuple(held) if held and len(held) == len(result[1][0]) - 1 else ()
+            return subspace._replace(composition=result, held=cache)
         # The serial per-word caller stages a transient row gate on the space
         # so the public two-argument Space contract remains unchanged. Direct
         # and parallel callers have no staged gate and retain prior behavior.

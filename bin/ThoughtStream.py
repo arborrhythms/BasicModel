@@ -26,7 +26,7 @@ def materialize(result):
             meaning = frames[0]['meaning']
         elif torch.is_tensor(evidence.get('value')) and evidence['value'].ndim == 1:
             meaning = ConceptualMeaning.from_description(evidence['value'], sentence_kind='idea')
-        elif result.semantic_id in ('recall', 'ask', 'infer', 'intuit'):
+        elif result.semantic_id in ('recall', 'infer', 'intuit'):
             # An empty or cut-off read has no returned content. Its request
             # can name a temporary question occurrence; treating that as an
             # answer would bind the question's own address into the goal.
@@ -283,7 +283,7 @@ def integrate(registry, goal, result, records, *, stm, work=None):
         return goal
     if result.semantic_id in ('infer', 'intuit'):
         return result.evidence.get('meaning', goal)
-    if (result.semantic_id in ('recall', 'ask') and bindings(goal).get('_subgoal_subject') is not None
+    if (result.semantic_id == 'recall' and bindings(goal).get('_subgoal_subject') is not None
             and result.evidence.get('meaning') is not None):
         return result.evidence['meaning']
     if result.semantic_id == 'bind' and result.evidence.get('meaning') is not None:
@@ -294,12 +294,12 @@ def integrate(registry, goal, result, records, *, stm, work=None):
         same = signature.operation.semantic_id == result.semantic_id
     except (TypeError, ValueError):
         same = False
-    if same and result.semantic_id in ('recall', 'ask') and result.evidence.get('meaning') is None:
+    if same and result.semantic_id == 'recall' and result.evidence.get('meaning') is None:
         requested = result.evidence.get('requested_meaning')
         if requested is None:
             return goal  # A cutoff before the face ran did not read its operand.
         return with_slots(requested, open_slots(requested), pair=(0., 0.), source_evidence=(0., 0.))
-    if same and result.semantic_id in ('recall', 'ask', 'isTrue') and result.evidence.get('meaning') is not None:
+    if same and result.semantic_id in ('recall', 'isTrue') and result.evidence.get('meaning') is not None:
         return result.evidence['meaning']
     if (same and result.semantic_id in ('exist', 'gain', 'not', 'recall')
             and result.evidence.get('meaning') is not None
@@ -311,7 +311,7 @@ def integrate(registry, goal, result, records, *, stm, work=None):
         return fill(goal, result, witnesses=witnesses, operation=result.semantic_id)
     kind = relation(registry, goal)
     if kind is None:
-        if result.semantic_id in ('recall', 'ask'):
+        if result.semantic_id == 'recall':
             from ThoughtBinding import integrate as bind_region
             aligned = bind_region(goal, result,
                 tuple(item for item in slots(records) if item is not result))

@@ -89,13 +89,15 @@ class SentenceField:
                              torch.stack((start, start + 1), -1), -1)
         if peak.span is not None:
             extent = torch.stack((start, start + peak.span[:, 1] - peak.span[:, 0]), -1)
+        # A location can be visited by several constituent enqueues.
+        # Count one admission per location, retaining the latest witness.
         at = (self.positions[None] == peak.place[:, None]) & rows[:, None]
         support = torch.nn.functional.pad(peak.evidence[:, None].to(self.support),
                                           (0, 0, self.support.shape[2] - 1, 0))
         state = Arrivals(*(getattr(self, name) for name in Arrivals._fields))
         (self.where, self.support, self.identities, self.admission, self.valid,
          self.iterations, self.arrival_turn, self.turn) = state.record(
-             at, extent, support, peak.identity, rows)
+             at, extent, support, peak.identity, (at & ~self.valid).any(-1))
         self.remember(peak.place, rows, language, arrives=True)
 
     def arrive(self, index, payload, native, rows, *, reading=None):

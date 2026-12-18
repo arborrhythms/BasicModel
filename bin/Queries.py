@@ -1713,24 +1713,6 @@ def _arma(*args, **kwargs):
     raise ValueError('arma thought helper is retired; use the declared thought faces')
 
 
-def _ask(context, arguments):
-    question = _argument(arguments, 'argin1')
-    references = tuple(reference for role, reference in context.operand_references
-                       if role == 'argin1' and reference and reference[0] == 'ltm') if isinstance(
-                           context, ThoughtGrammarContext) else ()
-    if isinstance(context, ThoughtGrammarContext):
-        options = dict(max_records=context.max_records, work=context.work)
-        if references:
-            options['references'] = references
-        found = context.ltm.retrieve(question, **options)
-        if found['frames'] or not callable(context.continuation):
-            return found
-        return dict(found, value=context.continuation(question), result_kind='subgoal')
-    if not callable(context.schedule_subgoal):
-        raise RuntimeError('query what requires the active boundary controller')
-    return {'value': context.schedule_subgoal(question)}
-
-
 @dataclass(frozen=True)
 class ThoughtExecutorDescriptor:
     """Non-grammatical capability contract for one canonical thought face.
@@ -1806,7 +1788,7 @@ class ThoughtExecutorDescriptor:
 from ThoughtFaces import (act as _act, part as _conceptual_part, has_a as _has_a, is_part as _symbolic_part,
     equal as _conceptual_equal, is_equal as _symbolic_equal, implies as _implies,
     infer as _infer, intuit as _intuit, is_true as _is_true, exist as _exist,
-    recall as _recall, ask as _ask, negate as _negate, measure as _measure, gain as _gain, bind as _bind,
+    recall as _recall, negate as _negate, measure as _measure, gain as _gain, bind as _bind,
     reverse_bind as _reverse_bind, define as _define, withhold as _withhold,
     boundary as _boundary, internal_identity as _internal_identity,
     external_identity as _external_identity,
@@ -1896,10 +1878,6 @@ _thought_executors = (
     ThoughtExecutorDescriptor('recall', 'conceptual-lookup', ('description',), Mind.SERIAL,
         (Mind.SERIAL, Mind.LTM, Mind.PRIMING, Mind.BUDGET), (Mind.SERIAL,), 'retrieval', _recall,
         evidence_pair=True, content_kind='set', effect_kind='recall', method_grants=(('ltm', ('recall', 'resolve_description')),)),
-    ThoughtExecutorDescriptor('ask', 'conceptual-subgoal', ('description',), Mind.SERIAL,
-        (Mind.SERIAL, Mind.LTM, Mind.PRIMING, Mind.BUDGET), (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC),
-        'subgoal', _ask, evidence_pair=True, content_kind='subgoal', effect_kind='recall', continues=True,
-        method_grants=(('ltm', ('recall', 'resolve_description')),)),
     ThoughtExecutorDescriptor('gain', 'expectation-gain', ('concept',), Mind.EXPECTATION,
         (Mind.SERIAL, Mind.EXPECTATION, Mind.BUDGET), (Mind.EXPECTATION,), 'gain', _gain,
         evidence_pair=True, effect_kind='gain', method_grants=(('conceptual_space', ('payload', 'extent', 'negate')),)),
@@ -2087,8 +2065,6 @@ for name in ('isEqual', 'equal', 'queryEqual'):
     _signatures.append(_signature(name, 'equal', 'conceptual-identity', (0, 2),
         ('concept', 'concept'), 'concept', 'conceptual-identity', _equal, compose_faces=('equal',)))
 _signatures += [
-    _signature('ask', 'ask', 'conceptual-subgoal', (0,), ('description',),
-               'subgoal', 'subgoal', _ask, result_roles=(2,)),
     _signature('recall', 'recall', 'conceptual-lookup', (0,), ('description',),
                'set', 'retrieval', _recall, result_roles=(2,)),
 ]
@@ -2452,7 +2428,7 @@ class GrammaticalThoughtRegistry:
         ``part`` call with ``open_roles=('argin1',)`` is the former ``parts``
         behavior, but it retains the same semantic identity and VP.
         """
-        retired = {'what': 'ask (thought) or recall (LTM)', 'lookup': 'recall',
+        retired = {'what': 'recall (LTM)', 'lookup': 'recall',
             'chunk': 'synthesize / analyze', 'quantize': 'future symbolization',
             'arma': 'sentenceExpectation / gain', 'expect': 'sentenceExpectation / gain', 'true': 'measure'}
         if semantic_id in retired:
@@ -2876,28 +2852,6 @@ class GrammaticalThoughtRegistry:
                 elif any(subset):
                     continue
             requests.append(GrammarRequest(operation, request, (), enabled))
-        # The active question already has an ordinary history occurrence.
-        # Present it as a description operand so the policy can choose
-        # what(Q) even when the input itself was a plain part/equal request.
-        # No speculative occurrence, reader call or eager child is created.
-        if ('ask', ()) not in seen and 'ask' in self.executable_operation_ids:
-            for description, reference in descriptions:
-                if not (isinstance(description, ConceptualMeaning)
-                        and self._is_description_reference(reference)):
-                    raise ValueError('controller descriptions require owned occurrences')
-                from ThoughtReferences import open_slots
-                if not open_slots(description):
-                    continue
-                operation = self._operations_by_id['ask']
-                descriptor = self.descriptors['ask']
-                source = ConceptualMeaning(
-                    candidate.roles, candidate.role_mask,
-                    **dict(candidate.metadata(), polarity=True))
-                value = self._description_value(description)
-                request = self._form_candidate(operation, descriptor,
-                    {operation.operand_roles[0]: (value, reference)}, source=source)
-                requests.append(GrammarRequest(operation, request, ()))
-                break
         legal = []
         for request in requests:
             # Only the original frame carries externally supplied occupancy.

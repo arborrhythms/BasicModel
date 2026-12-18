@@ -8200,3 +8200,65 @@ All ArborStudio runs used `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0
 All acceptance gates passed (0/1/0 reads, 0/0/0 solves, 0 steady graphs, driver < 10.66 GiB,
 3× reload age 1.00 under 109 s, faster and leaner than control in both eager and Inductor).
 Defaults remain `false` pending the pre-GPU-lock round and held-out learning check.
+
+## Pre-GPU lock CPU checks (December 18)
+
+The branch starts at `d0b7bfa514` and follows the
+[cleanup plan](plans/2026-12-18-pre-gpu-lock-cleanup.md).
+The initial comparison used the critic parent `f0aecbc69` before the
+mainline autocast guards were integrated. All measurements below are CPU-only.
+
+Use `BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 MODEL_COMPILE=none MODEL_AMP=off
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`. The standalone
+probe seed below is for reproducing the comparison only.
+
+```sh
+.venv/bin/python test/bench_tree_pump.py --batch-size 2 --seed 1 --sparse-graph --no-backprop --profile-rounds
+.venv/bin/python test/probe_brick_host_boundary.py --model data/BasicModel_dev4096.xml --data math_chain --batch-size 8 --warmup-bricks 1 --measure-bricks 1 --seed 1
+.venv/bin/python test/probe_brick_host_boundary.py --tree-pump --sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic --seed 1 --batch-size 2 --sentences-per-brick 1
+```
+
+| Sparse CPU profile | Pumps | FieldPi.field | Pi.evaluate | Sigma.forward + Sigma.window | Pi.adjust + Sigma.refresh |
+|---|---:|---:|---:|---:|---:|
+| Parent warmup | 44 | 352 | 352 | 220 + 176 | 0 + 0 |
+| Cleanup warmup | 44 | 176 | 176 | 44 + 176 | 176 + 176 |
+| Parent steady | 28 | 224 | 224 | 140 + 112 | 0 + 0 |
+| Cleanup steady | 28 | 112 | 112 | 28 + 112 | 112 + 112 |
+
+The sparse no-grad ascent evaluates one additional, max-reduced reading
+in the same batch. Taking a maximum after Pi would mix different
+conjunctions. The learning sample excludes this reading. The accelerator
+schedule still evaluates padded corrections at each order for operand
+highlights and top-down changes. Full calls fell from eight to four Pi
+reads and nine to five Sigma reads per round. These counts alone cannot
+establish a speedup. CPU eager steady time was 3.119 s before and 2.990 s
+after in one profiled run. In a separate controlled comparison on the
+same cleanup code, bypassing only the cache by returning `None` from
+`Salience._refresh_window` gave 0.5316468477 steady reconstruction in
+2.891 s. Reuse gave 0.5316470861 in 2.865 s. The difference was
+2.38e-7 and warmup matched exactly. Padded corrections still perform
+matrix products, so these measurements give little evidence of a CPU
+speedup.
+
+The default B=8 and sparse critic B=2 CPU probes both reported **0 / 1 / 0**
+and zero steady graphs with compilation disabled. The sparse boundary
+probe also passed with `--column-normalized-sigma-pi --inverse-chain-weight .2`
+on both warmup and steady bricks. Default B=8 steady
+input reconstruction was 0.65993637 on the parent and 0.59047663 on the
+working revision. This does not reproduce the older 0.8271 versus 0.7472
+comparison. Removing grammar entries changes inventory size and therefore
+the initial draw. A separate, matched-inventory run is needed to attribute
+that difference. Antigravity owns the MPS bf16 runs, including ATen and
+solve audits.
+
+The opt-ins are `architecture.columnNormalizedSigmaPi` (false) and
+`architecture.inverseChainWeight` (0.0). A positive weight requires the
+local single-pump cost critic. The inverse compares the opening concept
+field with leaf evidence reachable through recorded attachments from one
+closed STM root. An empty or unrecoverable root costs one. It supplies a
+terminal penalty to the local critic. The reverse walk carries the root's two poles, exchanges them for
+inverting edges and intersects them with retained operand evidence.
+It omits lossy or uncertified operations. This structural inverse
+does not implement arbitrary numerical operator inverses. The promoted bank still
+has eight seats per enabled order. A full bank keeps extra candidates
+in the wide pool and recycles only rows actually adopted.

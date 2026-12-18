@@ -117,11 +117,20 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
+- **Item 1.0 pre-GPU lock.** Compare the [CPU checks](doc/Testing.md#pre-gpu-lock-cpu-checks-december-18)
+  with the integration base and its cleanup plan. Verify cached pump
+  parity after operand highlights, measure the cost of padded corrections,
+  and check the historical reconstruction gap on a matched inventory.
+  Antigravity owns MPS bf16 coverage. The inverse-chain experiment uses
+  retained STM witnesses and needs an independent wrong-operation test
+  on real closed trees before enabling it.
+- **Reading prerequisite.** Verify free sampled and evaluation order after
+  reloading the reader. Replayed reads alone do not certify the lesson.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
   Measure held-out learning, promotion frequency and conditioning over
   long runs before changing defaults. Each order reserves up to eight
-  destinations. Design growth once these fill. The paired inverse still
+  destinations. Overflow stays in the candidate pool. Design growth once these fill. The paired inverse still
   keeps a dense inverse over connected seats. Test larger promoted
   populations and Inductor capture. Named symbol and filtered percept
   reads keep their specialized paths.

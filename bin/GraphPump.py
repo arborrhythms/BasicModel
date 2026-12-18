@@ -103,6 +103,16 @@ class Ascent(NamedTuple):
 
     location: torch.Tensor | None = None
     wires: torch.Tensor | None = None
+    held: tuple = ()
+
+
+class HeldOrder(NamedTuple):
+    """A single logical reading of an occupied Sigma window, local to one pump."""
+    lanes: torch.Tensor
+    sums: torch.Tensor
+    pooled: torch.Tensor
+    product: tuple
+    current: torch.Tensor
 
 
 class Descent(NamedTuple):
@@ -119,6 +129,7 @@ class Descent(NamedTuple):
     seed: object = None
     down: object = None
     learning: object = None
+    held: tuple = ()
 
 
 def act(reader, inputs, tree, buffer, encoded, acting, live, active):
@@ -199,7 +210,7 @@ def manifest(tick):
     import Salience
     from SentenceAttends import strongest
     (reader, inputs, before, _, buffer, active, tree, enabled, observed,
-     source, seed, down, learning) = tick
+     source, seed, down, learning, _) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS

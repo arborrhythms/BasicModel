@@ -40,6 +40,9 @@ def _bank(layer, rows, fixed, pool, delay, *, nonneg=False):
     if narrow and layer.nInput > K:
         top = fixed.abs().topk(K, dim=1).indices
         w[:len(fixed)] = torch.zeros_like(fixed).scatter(1, top, fixed.gather(1, top))
+    if getattr(layer, 'normalized', False):
+        from SigmaPiOperator import column_simplex
+        w, unknown = column_simplex(w, len(pool))
     held = slice(delay, 2 * delay) if delay else None
     # The factor tensors live across bricks. Invalidate on a changed source
     # parameter, topology, checkpoint restore, dtype or device migration.
@@ -52,11 +55,13 @@ def _bank(layer, rows, fixed, pool, delay, *, nonneg=False):
         return op
     op = Operator(w, rows, held=held, narrow=narrow, record=record,
                   chart='pi' if hasattr(layer, 'coordinates') else 'sigma', nonneg=nonneg)
+    if getattr(layer, 'normalized', False):
+        op.unknown = unknown
     layer._rf_operator = stamp, op
     return op
 
 
-def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_mandatory, chart, record):
+def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_mandatory, chart, record, aggregate=False):
     from Layers import membership_log
     work_dtype = w_wide.dtype
     x = field.movedim(-1, 0).to(work_dtype)
@@ -87,14 +92,17 @@ def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_ma
     hard = hard_parts[0] if len(hard_parts) == 1 else torch.cat(hard_parts, 0)
     pres = pres_parts[0] if len(pres_parts) == 1 else torch.cat(pres_parts, 0)
     out = torch.where((pres > 0) & (hard == 0), y, -torch.inf).exp().to(field.dtype)
+    witness = (y[:, :, -1:].clone(), hard[:, :, -1:].clone(), pres[:, :, -1:].clone()) if aggregate else ()
     if record:
         if logs is None:
             logs = membership_log(x) if chart is None else chart.movedim(-1, 0).to(work_dtype)
-        return out, logs.reshape(len(logs), -1, 2).mean(1), y.reshape(len(y), -1, 2).mean(1)
-    return out, None, None
+        if aggregate:
+            logs, y = logs[:, :, :-1], y[:, :, :-1]
+        return (out, logs.reshape(len(logs), -1, 2).mean(1), y.reshape(len(y), -1, 2).mean(1), *witness)
+    return (out, None, None, *witness)
 
 
-def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask):
+def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask, capture=False):
     padded = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, 1))
     if gain is not None:
         n = y.size(0) - gain.size(0)
@@ -105,6 +113,12 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
         total = paired(current_weight, current.float()) + paired(suffix_weight, suffix.float())
     selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
     selected = selected * valid_mask.view(*valid_mask.shape, *([1] * (selected.ndim - valid_mask.ndim)))
+    if capture:
+        # The final reading is the reduction used by at_rows. It is not
+        # another occurrence for the Oja sample or for attention.
+        return (selected[:, :, :-1].to(stated), current[:, :, :-1].mean((1, 2)),
+                total[:, :, :-1].mean((1, 2)), current[:, :, -1:].contiguous(),
+                total[:, :, -1:].contiguous())
     return selected.to(stated), current.flatten(1, 2).mean(1), total.flatten(1, 2).mean(1)
 
 
@@ -182,10 +196,14 @@ class Sigma:
         self.current_weight = self.op.weight.index_select(1, self.ids)
         self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
 
-    def window(self, store, source, addresses, delay, products, pooled, rows, *, pi_core=None, window_core=None):
+    def window(self, store, source, addresses, delay, products, pooled, rows, *, pi_core=None, window_core=None, held=None):
         stated = store._gather_field_rows(source, addresses, self.principal.clamp_min(0), store._room)
         stated = stated * (self.principal >= 0)[:, None, None, None]
-        y = products.evaluate(pooled, stated, core_fn=pi_core)
+        if held is not None:
+            stated = torch.cat((stated, stated.amax(2, keepdim=True)), 2)
+        y = products.evaluate(pooled, stated, core_fn=pi_core, aggregate=held is not None)
+        if held is not None:
+            y, witness = y
         suffix = source.new_zeros(self.suffix_weight.size(1), source.size(1), 1, 2)
         suffix[0, ..., 0] = 1.
         if delay is not None and store.__dict__.get('_delayed_columns'):
@@ -202,9 +220,20 @@ class Sigma:
                     torch._dynamo.maybe_mark_dynamic(stated, 2)
                 if y.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(y, 2)
-            selected, mean, y_mean = fn(
+            result = fn(
                 stated, y, self.replace, gain, self.current_weight, self.suffix_weight,
-                suffix, slots.clamp_min(0), valid)
+                suffix, slots.clamp_min(0), valid, capture=held is not None)
+            selected, mean, y_mean = result[:3]
+            if held is not None:
+                from GraphPump import HeldOrder
+                current, sums = result[3:]
+                # Principal rows replaced by products have already been
+                # zeroed. Scatter the occupied columns once, never cache
+                # a whole occurrence-by-inventory table.
+                lanes = current.new_zeros(self.layer.nInput, *current.shape[1:])
+                lanes.index_add_(0, self.ids, current)
+                lanes[self.layer._bias_column:] = suffix
+                held.append(HeldOrder(lanes.detach(), sums.detach(), pooled[:, -1:].detach().clone(), witness, current.detach()))
             if self.op.samples is not None and not torch.compiler.is_compiling():
                 sample = mean.new_zeros(self.layer.nInput, 2)
                 sample.index_add_(0, self.ids, mean)
@@ -220,6 +249,29 @@ class Sigma:
         current = torch.cat((padded.index_fill(0, self.replace, 0.)[:-1], y))
         total = _WindowRead.apply(current, suffix, self)
         return self.layer.negation.from_sums(self.select(total, rows, True), nonlinear=self.layer.nonlinear)
+
+    def refresh(self, held, values, pool, products, dirty):
+        """Update occupied columns only. Delta reads never train the Oja banks twice."""
+        from GraphPump import HeldOrder
+        updated = products.adjust(held, pool)
+        n = products.op.narrow
+        if products.candidates:
+            gain = products.layer.candidate_gain.detach().clamp(0, 1).to(updated)
+            principal = values.index_select(0, self.ids[len(self.principal)+n:])
+            exists = self.replace[n:] < len(self.principal)
+            dense = torch.lerp(updated[n:], principal * exists[:, None, None, None], gain[:, None, None, None])
+            updated = torch.cat((updated[:n], dense))
+        stated = values.index_select(0, self.principal.clamp_min(0))
+        stated = stated * (self.principal >= 0)[:, None, None, None]
+        padded = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, 1))
+        fresh = torch.cat((padded.index_fill(0, self.replace, 0.)[:-1], updated))
+        # Duplicate destinations (products replacing principals) count once.
+        move = fresh - held.current
+        move = torch.where(dirty[None, :, None, None], move, 0.)
+        with torch.autocast(values.device.type, enabled=False):
+            sums = held.sums + paired(self.current_weight, move.float())
+        lanes = held.lanes.index_add(0, self.ids, move.to(held.lanes))
+        return HeldOrder(lanes, sums, pool, held.product, fresh)
 
     def forward(self, values, inputs, rows, stream_rows, *, filtered=False):
         from RoundTensors import index_range
@@ -288,10 +340,12 @@ class Pi:
         pool = layer.receptive_weights().clamp_min(0) if layer.n_candidates else fixed[:0]
         self.op = _bank(layer, _seats(layer, rows), fixed, pool, None, nonneg=True)
         self.rows = self.op.rows[:self.op.narrow]
+        from SigmaPiOperator import normalized_enabled
+        self.normalized = normalized_enabled()
         self.candidates = len(pool)
         self.inverse_local = getattr(layer, '_inverse_local', False)
 
-    def evaluate(self, field, stated, *, chart=None, core_fn=None):
+    def evaluate(self, field, stated, *, chart=None, core_fn=None, aggregate=False):
         if not torch.is_grad_enabled() or (not field.requires_grad and not self.inverse_local):
             op = self.op
             if op._pool_sign is None:
@@ -300,12 +354,16 @@ class Pi:
                 op._pool_mandatory = torch.where(pool.abs() >= 1., op._pool_sign, 0.)
             record = op.samples is not None and not torch.compiler.is_compiling()
             fn = core_fn if core_fn is not None else _pi_eval_core
-            out, x_mean, y_mean = fn(
+            result = fn(
                 field, op.weight[op.narrow:], op.indices, op.weights,
-                op._pool_sign, op._pool_mandatory, chart, record)
+                op._pool_sign, op._pool_mandatory, chart, record, aggregate)
+            out, x_mean, y_mean = result[:3]
             if record:
                 op.record_sample(x_mean, y_mean)
-            return out.to(stated)
+            if self.normalized:
+                from SigmaPiOperator import partition
+                out = partition(out, (0, -1))
+            return (out.to(stated), result[3:]) if aggregate else out.to(stated)
         from Layers import membership_log
         x = field.movedim(-1, 0).float()
         logs = membership_log(x) if chart is None else chart.movedim(-1, 0)
@@ -316,7 +374,36 @@ class Pi:
         y = _LogRead.apply(logs, self.op) if self.inverse_local else self.op.forward(logs)
         if n and self.candidates:
             y = torch.cat((y[:n, 0], y[n:, 1]))
-        return self.op.product(y, x).to(stated)
+        out = self.op.product(y, x)
+        if self.normalized:
+            from SigmaPiOperator import partition
+            out = partition(out, (0, -1))
+        return out.to(stated)
+
+    def adjust(self, held, pooled):
+        """Transport the log-product and zero counts by the input change."""
+        from Layers import membership_log
+        old, new = (v.movedim(-1, 0).float() for v in (held.pooled, pooled))
+        logs, missing, present = held.product
+        n = self.op.narrow
+        delta = (new > 0).float() - (old > 0).float()
+        with torch.autocast(new.device.type, enabled=False):
+            def project(weights, x):
+                return (weights @ x.flatten(1)).reshape(len(weights), *x.shape[1:])
+            w = self.op.weight
+            change = project(w[n:], membership_log(new) - membership_log(old))
+            if n:
+                def exact(x):
+                    return torch.where(x > 0, x, 1.).log()
+                change = torch.cat((project(w[:n], exact(new) - exact(old)), change))
+            supported = present + project(w.sign(), delta)
+            mandatory = torch.cat((w[:n].sign(), self.op._pool_mandatory))
+            blocked = missing - project(mandatory, delta)
+            out = torch.where((supported > 0) & (blocked == 0), logs + change, -torch.inf).exp()
+        if self.normalized:
+            from SigmaPiOperator import partition
+            out = partition(out, (0, -1))
+        return out.to(pooled)
 
     def forward(self, field, stated, *, chart=None, core_fn=None):
         y = self.evaluate(field, stated, chart=chart, core_fn=core_fn)
@@ -340,7 +427,7 @@ def narrow_pool(layer, weights, active, shrink):
     stable = indices.sort(1).values
     same = (layer.rf_previous == stable).all(1)
     ready = active & (count > 0) & (count <= K)
-    layer.rf_stability.copy_(torch.where(ready, 1 + layer.rf_stability * same, 0))
+    layer.rf_stability.copy_(torch.where(ready, (1 + layer.rf_stability * same).clamp_max(2), 0))
     layer.rf_previous.copy_(stable)
     return shrunk, indices, values, layer.rf_stability >= 2
 

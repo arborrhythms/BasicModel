@@ -47,7 +47,7 @@ def stage_target(stage, x, error, submit):
         if sigma.nonneg:
             change *= torch.where(sigma.weight >= 0, 1., -1.)
         submit(sigma.weight, change)
-        if sigma.bias is not None:
+        if sigma.bias is not None and not getattr(sigma, 'normalized', False):
             submit(sigma.bias, error.transpose(-1, -2).reshape(-1, sigma.bias.numel()).mean(0))
         moved = sigma.reverse(y + error) - sigma.reverse(y)
         target = (h + moved).clamp(0., 1.)
@@ -90,7 +90,8 @@ def affine_target(layer, x, error, submit):
         submit(layer.W, correction.T)
     if bias is not None:
         submit(bias, error.reshape(-1, w.size(0)).mean(0).reshape_as(bias))
-    return error.float() @ w.float()
+    with torch.autocast(error.device.type, enabled=False):
+        return error.float() @ w.float()
 
 
 def lane_target(kernel, head, other, target, submit):
@@ -136,7 +137,8 @@ def choice_target(chooser, source, rows, errors, submit, *, generation=False):
         direction = delta(h, errors)
         change = real_target(chooser.tool_to_hidden, tools, direction, submit)
         submit(chooser.menu_head, torch.zeros_like(chooser.menu_head).index_add(0, rows, direction))
-        real_target(chooser.sp_trunk, x, errors @ op, submit)
+        with torch.autocast(errors.device.type, enabled=False):
+            real_target(chooser.sp_trunk, x, errors @ op, submit)
     else:
         x = torch.cat((read, read, tools, pos), -1)
         h = F.relu(sigma_pi_read(chooser.sp_trunk, x))
@@ -313,7 +315,8 @@ class LocalTrainingStep:
             from util import TheXMLConfig
             horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))
             max_step = min(1., max(0., round_cost() + illegal_operator_cost()))
-            returns = state.returns(parts.float().sum(-1), horizon, max_step)
+            weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
+            returns = state.returns(parts.float().sum(-1), horizon, max_step, inverse_weight=weight)
             return self.cost_credit(network, state, returns)
         # Multi-sentence cost is available only at close. Never repeat
         # the answer on earlier segments when a path has one final score.
@@ -512,7 +515,8 @@ class LocalLearningSession(LocalTrainingStep):
                     if pi not in self.required:
                         self.required[pi] = (pi.receptive_weights() >= 1).float()
                     missing = (field.flatten(0, -2) <= 0).float()
-                    complete = self.required[pi] @ missing.T == 0
+                    with torch.autocast(missing.device.type, enabled=False):
+                        complete = self.required[pi] @ missing.T == 0
                     self._positive(w, delta(chart, (err * complete).T))
                 offset += pi.nOutput
         if not getattr(sigma, 'n_candidates', 0):
@@ -540,7 +544,8 @@ class LocalLearningSession(LocalTrainingStep):
             # Accumulate on the small example axis before expanding to columns.
             block = scaled.new_zeros(len(w), scaled.size(1))
             block.index_add_(0, seat.clamp(0, len(w)-1), scaled)
-            change = (block @ samples.T).float() / active.sum().clamp_min(1)
+            with torch.autocast(block.device.type, enabled=False):
+                change = (block @ samples.T).float() / active.sum().clamp_min(1)
             self.accumulator(w, 'R').index_add_(1, at, change)
             self.constraints[w] = _nonnegative
 
@@ -564,7 +569,8 @@ class LocalLearningSession(LocalTrainingStep):
             if p is None or (name == 'state' and not has_state(table, bank.width)):
                 continue
             values = read(table, bank.width).transpose(-1, -2).flatten(-2)
-            change = weight @ values.flatten(0, 1).float()
+            with torch.autocast(weight.device.type, enabled=False):
+                change = weight @ values.flatten(0, 1).float()
             self.accumulator(p, 'R').index_add_(0, ids, change.float() * scale.float())
             self.constraints[p] = _unit_interval
 
@@ -610,7 +616,8 @@ class LocalLearningSession(LocalTrainingStep):
         weight = layer.weight
         if x.size(1) > layer.in_features:
             weight = torch.cat((weight, layer.anonymous), 1)
-        dx = err @ weight
+        with torch.autocast(err.device.type, enabled=False):
+            dx = err @ weight
         # Sequential normalized delta within a small presentation. The
         # correction remains private until commit. This avoids cancellation
         # between similar exposures when the row weights are large.
@@ -620,7 +627,8 @@ class LocalLearningSession(LocalTrainingStep):
         scale = x.abs().amax(0).float().clamp_min(1.e-5)
         chart = x.float() / scale
         for i in range(len(x)):
-            residual = err[i].float() - self.lr * (proposal @ x[i].float())
+            with torch.autocast(proposal.device.type, enabled=False):
+                residual = err[i].float() - self.lr * (proposal @ x[i].float())
             proposal = proposal + residual[:, None] * chart[i] / (chart[i].square().sum() + 1.e-12) / scale
         self.answer(layer.weight, proposal[:, :layer.in_features])
         if proposal.size(1) > layer.in_features:
