@@ -569,8 +569,14 @@ class LocalLearningSession(LocalTrainingStep):
             if packet.device is not None:
                 sound = packet.sound().all()
                 updates = {p: torch.where(sound, value, p) for p, value in updates.items()}
-        for parameter, value in updates.items():
-            parameter.copy_(value)
+        @torch.no_grad()
+        def publish():
+            for parameter, value in updates.items():
+                parameter.copy_(value)
+        if packet is None:
+            publish()
+        else:
+            packet.after_checks(publish)
         self.active = False
         self.changes.clear()
         self.stats.clear()

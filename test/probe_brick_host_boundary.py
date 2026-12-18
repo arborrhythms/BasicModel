@@ -4,6 +4,7 @@ Forward arguments to bench_sentence_speed.py, or pass --tree-pump to run
 bench_tree_pump.py with its own arguments. Use --cpu-shortcuts
 only for the separate CPU schedule diagnostic. For MPS Inductor,
 --aten-census observes runtime operators without changing Dynamo guards.
+Add --queue-audit to require zero producer reads and one asynchronous delivery.
 Add --solve-audit to guard every full training batch including admission.
 Use --decomposition-audit on CPU or MPS to count the custom Jacobi path.
 The native audit requires Python 3.12 or newer, the Xcode command line tools and a release build of PyTorch.
@@ -201,7 +202,44 @@ def decomposition_audit(*, local_only=False):
         mon.free_tool_id(tool)
 
 
+@contextmanager
+def queue_audit(observer):
+    """Measure the consumer independently, including the actual MPS copy."""
+    from time import perf_counter_ns
+    from BreakPacket import _Delivery
+    submit, receive = _Delivery.prefetch, _Delivery.values
+    transfers = []
+    def prefetch(delivery):
+        census = HostReads()
+        with runtime_reads(census, observer) if observer else nullcontext():
+            start = perf_counter_ns()
+            submit(delivery)
+            end = perf_counter_ns()
+        if observer and (census.count() != 1 or census.reads['brick', 'ATen', 'copy_to_cpu'] != 1):
+            raise AssertionError(('expected one queued device copy', census.reads))
+        if delivery.payload.device.type in ('mps', 'cuda') and delivery.ready is None:
+            raise AssertionError('missing asynchronous completion event')
+        transfers.append((id(delivery), start, end))
+    def values(delivery):
+        if not transfers or transfers[0][0] != id(delivery):
+            raise AssertionError('synchronous or out-of-order delivery')
+        _, start, end = transfers.pop(0)
+        wait = perf_counter_ns()
+        data = receive(delivery)
+        done = perf_counter_ns()
+        print('Queued delivery bytes / submit ms / interval ms / wait+decode ms',
+              delivery.payload.nbytes, (end-start)/1e6, (wait-end)/1e6, (done-wait)/1e6)
+        return data
+    with patch.object(_Delivery, 'prefetch', prefetch), patch.object(_Delivery, 'values', values):
+        yield
+    if transfers:
+        raise AssertionError('undrained device queue')
+
+
 def main():
+    queued = '--queue-audit' in sys.argv
+    if queued:
+        sys.argv.remove('--queue-audit')
     check_frames = '--decomposition-audit' in sys.argv
     if check_frames:
         sys.argv.remove('--decomposition-audit')
@@ -236,6 +274,7 @@ def main():
                 yield self
             return
         census = HostReads()
+        submitted = self.enqueued
 
         def transfer():
             if observer:
@@ -254,6 +293,8 @@ def main():
         with patch.object(self, 'read', transfer), (nullcontext() if cpu else accelerator_rules()), reads:
             with original(self, streams, device):
                 yield self
+        if queued and (self.enqueued != submitted + 1 or census.reads):
+            raise AssertionError(('expected one queued packet and no producer reads', census.reads))
         counts.append(census)
         print('Reads before / at / after packet', *(census.count(p) for p in ('brick', 'packet', 'after')))
         for site, n in census.reads.most_common():
@@ -270,7 +311,8 @@ def main():
         with patch.object(sys, 'argv', args), (solver_audit(solver) if audit else nullcontext()):
             benchmark = bench_tree_pump if tree else bench_sentence_speed
             with decomposition_audit(local_only=not check_frames) if check_frames or audit else nullcontext():
-                benchmark.main()
+                with queue_audit(observer) if queued else nullcontext():
+                    benchmark.main()
     if not counts:
         raise AssertionError('No training brick measured after warmup')
     for census in counts:

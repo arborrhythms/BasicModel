@@ -15870,7 +15870,8 @@ class BasicModel(BaseModel):
         with SparseGraph.prepared(self), self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
-                self.environment.packet.training_brick(streams, TheDevice.get()):
+                self.environment.packet.training_brick(streams, TheDevice.get(),
+                    queued=bool(call['train'] and getattr(self, 'no_backprop', False))):
             result = self._run_batch_once(**call)
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
@@ -16816,6 +16817,10 @@ class BasicModel(BaseModel):
                             self._inverse_session.commit(self.environment.packet, totalLoss)
                     else:
                         self._inverse_session.commit()
+                if self.no_backprop:
+                    # Sentence cleanup overlaps the packet transfer. Projection
+                    # is the first consumer of the newly published parameters.
+                    self.environment.packet.drain()
                 self._project_sentence_parameters(optimizer)
                 if _fineweb_step_performed and getattr(self, '_placement_openings', None):
                     self._place_observations()
@@ -21582,8 +21587,9 @@ class BasicModel(BaseModel):
                     and not getattr(self, '_preflight_active', False) and optimizer.active):
                 losses = [v.float().sum() for v in self._single_sentence_objectives.values()
                           if torch.is_tensor(v)]
-                optimizer.commit(self.environment.packet, sum(losses) if losses else None)
-                self._advance_codebook_parameter_versions()
+                packet = self.environment.packet
+                optimizer.commit(packet, sum(losses) if losses else None)
+                packet.after_checks(self._advance_codebook_parameter_versions)
             self._sentence_backward_done = True
             return
         if optimizer is None:

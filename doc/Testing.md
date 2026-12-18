@@ -8093,3 +8093,56 @@ graph, unified operator, inverse Sigma/Pi, no-backprop and Sigma/Pi coverage.
 The offline functional pump still lowered to one MLX delegate (247 FX nodes,
 16,772 bytes). The no-backprop tests include a blocked Jacobi routine
 during sleep, a rejected packet, strict reload and a deliberate audit failure.
+
+## Device packet queue
+
+The no-backprop training path now seals one device snapshot and asynchronously
+copies it to host memory after leaving the producer. MPS and CUDA use stream
+events. CPU tests consume the same immutable snapshot directly. The queue has
+one slot because completion counts control the stream cursor and place keys
+affect admission in the next brick. The model thread decodes identities, checks
+errors and publishes successful reports and local writes in that order.
+It drains before parameter projection and at scope exit. An aborted step
+discards pending publications. Explicit synchronous checks and ordinary
+optimizer training retain their existing boundary.
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0 \
+PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
+PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 PYTHONPATH=bin:test \
+.venv/bin/python test/probe_brick_host_boundary.py --tree-pump --sparse-graph \
+  --no-branch-on-choice --no-backprop --seed 1 --batch-size 8 \
+  --sentences-per-brick 1 --aten-census --queue-audit --solve-audit
+```
+
+On ArborStudio (M4 Max), the synchronous B=8 S=1 steady packet at
+`94fe1417a` was 26,248 bytes. The original tolist call took 12.803 ms
+including waiting for queued work. The entire read with callbacks took
+13.445 ms. Repeating tolist on ready data took 0.150 ms median over
+100 samples. A matched queued timing run measured 0.066 ms to submit,
+72.15 ms until consumption and 0.027 ms to wait and convert the host
+data to Python. These last two timing endpoints exclude publication callbacks.
+The corresponding steady wall times were 3.607 s and 3.596 s for eight
+sentences. Both produced 39 words and reconstruction 0.47415703535079956.
+These are single observations and do not establish an overall speedup.
+
+The [queue audit](../test/probe_brick_host_boundary.py) requires zero reads
+in the producer, exactly one submission per measured brick, FIFO delivery
+and an empty queue on return. The native MPS observer separately verifies
+one device-to-host copy per submission. Thus 0 / 0 / 0 describes the
+producer only. The host still consumes one packet per training brick.
+
+Final ArborStudio MPS bf16 eager runs with native instrumentation, one
+warmup and one measured brick. All three passed the queue, host and solve
+audits. Jacobi calls after initialization were zero. The nine projected
+row-inverse calls remained. Driver figures are end-of-brick snapshots.
+
+| S | B | Completed | Steady s | sent/s | Reconstruction | Driver MiB | Submit ms | Wait and convert ms |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 8 | 8 | 3.946 | 2.028 | 0.47415703535079956 | 4904 | 0.071 | 0.028 |
+| 2 | 4 | 8 | 6.332 | 1.263 | 0.6362970471382141 | 4896 | 0.073 | 0.022 |
+| 2 | 8 | 16 | 8.865 | 1.805 | 0.635495662689209 | 4900 | 0.077 | 0.042 |
+
+CPU S=2 B=4 passed the queue and solver checks. 53 packet, no-backprop
+and ledger tests, eight selected boundary tests and 135 doc link checks
+passed. CUDA and compiled execution have not been measured for this queue.
