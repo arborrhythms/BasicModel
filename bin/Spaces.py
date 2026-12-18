@@ -18177,7 +18177,7 @@ class ConceptualSpace(Space):
             # candidate columns that later acquired a definition.
             sources = {row for row, _, _ in reads}
             sources.update(row for row, column in store._index)
-            possible = torch.zeros(store.nOutput + 1, dtype=torch.bool, device=field.device)
+            possible = residual.new_full((store.nOutput + 1,), False, dtype=torch.bool)
             possible[seats.new_tensor(sorted(sources))] = True
             possible[:-1] &= eligible.to(field.device)
             candidates = candidates & possible[seats][..., None]

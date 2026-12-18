@@ -59,6 +59,10 @@ def test_full_stack_arrival_is_an_assertion_instead_of_dropping_the_word():
     model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(state=full)))
     with pytest.raises(RuntimeError, match='full stack'):
         BasicModel._compose_admission(model, torch.tensor([[True]]))
+        # On an accelerator the assertion is on the stream: it is raised at
+        # the stream's next synchronization, which belongs to this test.
+        if full[0].device.type != 'cpu':
+            torch.accelerator.synchronize(full[0].device)
 
 
 def test_unary_preference_still_completes_absolute_and_relative_ends():

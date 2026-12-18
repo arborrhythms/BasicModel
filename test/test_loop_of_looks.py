@@ -11,6 +11,11 @@ def test_7_incremental_word_forecast_follows_arrival_order(monkeypatch):
     from WordExpectation import WordArrivals, word_distribution
     from Layers import SymbolExpectation
     owner = SymbolExpectation(n_symbols=4, max_depth=4, n_dim=4, concept_dim=4)
+    if owner.expectation_predictor.use_sigma_pi:
+        # The Sigma/Pi key head starts at zero: every forecast is even until
+        # it is taught. A random head lets the forecast read its history.
+        from chooser_fixtures import randomize_head
+        randomize_head(owner.expectation_predictor.local)
     bank = torch.eye(4)[None]
     owner.set_symbol_bank(bank[0])
     valid = torch.ones(1, 4, dtype=torch.bool)
@@ -137,9 +142,12 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         taken = history.action[:path._round_count, 0].tolist()
         pushes = history.push[:path._round_count, 0].tolist()
         looks = taken.count(0)
-        # The look runs only at a round that attends: the push and the
-        # rule rounds between them do not evaluate it.
-        assert len(calls) == looks
+        # On the host the look runs only at a round that attends: the push
+        # and the rule rounds between them do not evaluate it. A fixed
+        # schedule (an accelerator, a capture) reads no host value to decide
+        # that: it evaluates the look, masked, at every step of its loop.
+        from HostReads import free
+        assert len(calls) == (looks if free(path.present) else path.walk.taken)
         assert looks == len(words) + (1 if leave_first else 0)
         assert sum(pushes) == len(words)
         assert all(taken[turn - 1] == 0 for turn, push in enumerate(pushes) if push)

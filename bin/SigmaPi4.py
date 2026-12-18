@@ -1381,7 +1381,14 @@ class SparseSigma4(SelectedSigma):
                 target = target - F.linear(given.float().movedim(0, -1), equations(held)).movedim(-1, 0)
             w = equations(ids)
             residual = target - F.linear(base.float().movedim(0, -1), w).movedim(-1, 0)
-            delta = Operator(w, lazy=True).restricted_inverse(residual, allowed)
+            # Equilibrate the columns first: the inverse drops singular
+            # values below s_max * 2**-12, and a column read at a small
+            # weight (an intensity beside XOR's places) would be cut away.
+            # Powers of two: the scaling itself rounds nothing.
+            norm = w.detach().norm(dim=0)
+            scale = torch.where(norm > 0, torch.exp2(torch.log2(norm.clamp_min(2. ** -126)).round()), 1.)
+            delta = Operator(w / scale, lazy=True).restricted_inverse(residual, allowed)
+            delta = delta / scale.reshape(-1, *([1] * (delta.ndim - 1)))
             return base + delta.to(base)
 
         with torch.autocast(a.device.type, enabled=False):

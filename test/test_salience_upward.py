@@ -101,8 +101,13 @@ def test_action_respects_lane_rollover_opening_before(monkeypatch, sigma_pi):
                 owner=owner, bind_slots=0, motor_network=net, motor_text_grid=None,
             )
 
-            prev = torch.full((B, V, 2), 0.5, requires_grad=True)
-            current = torch.rand(B, V, 2) * 0.5
+            # A sentence's state is sparse. On an accelerator the lower
+            # orders' static chart holds a bounded number of active rows
+            # (Salience._lower_rows); a state live on every row exceeds it.
+            live = torch.zeros(1, V, 1)
+            live[:, :64] = 1
+            prev = (torch.full((B, V, 2), 0.5) * live).requires_grad_()
+            current = torch.rand(B, V, 2) * 0.5 * live
             # Simulate brick-wide opening_before remaining active after lane 0 rolls over.
             walker.opening_before = prev.detach().clone()
             inputs = LookInputs.of(

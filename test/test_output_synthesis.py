@@ -40,7 +40,7 @@ def _build(config_path):
     TheData.load("xor")
     torch.manual_seed(0)
     m, _ = Models.BaseModel.from_config(str(config_path), data=TheData)
-    return m.to("cpu")
+    return m
 
 
 def _batch(m, rows=2):

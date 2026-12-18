@@ -8,7 +8,12 @@ def test_first_and_later_words_keep_the_same_grad_carry_contract(tmp_path, monke
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8')
+    # Under ``viterbiCredit`` the ascent is detached (``_pump_up``) and each
+    # look takes one-step Bellman credit instead: the word carries hold a
+    # gradient only with that credit off.
+    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
+                                  architecture_overrides={'viterbiCredit': False})
+    assert not model.attention_network.viterbi_credit
     model._tensor_peer_while_eager = True
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)

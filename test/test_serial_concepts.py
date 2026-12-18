@@ -100,7 +100,9 @@ def test_prime_boundary_joins_lexical_and_open_field_rows_in_one_step(monkeypatc
     class ReachedReconstructionBank(Exception):
         pass
     def primed(seen, **kwargs):
-        assert set(seen[0].tolist()) == {lexical,rows[0][1],rows[2][1]}
+        # On an accelerator the chart keeps its padding seats (-1, no row),
+        # which prime_seen masks; on the host they are compacted away.
+        assert {row for row in seen[0].tolist() if row >= 0} == {lexical,rows[0][1],rows[2][1]}
         assert kwargs['active_rows'].tolist() == [True]
         prime(seen,**kwargs)
         raise ReachedReconstructionBank

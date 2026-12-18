@@ -5,12 +5,12 @@ import torch
 def neutral_head(chooser):
     """Silence the chooser's own scoring head, so that a menu's scores are
     the operators' directions alone: the linear chooser's last layer, or the
-    last stage of the Sigma/Pi ``sp_head`` (a zero-start SVD whose singular
-    values are its raw values). Either way the base, feature and extra terms
+    last stage of the Sigma/Pi ``sp_head`` (whose Sigma weight starts at
+    zero). Either way the base, feature and extra terms
     are zero."""
     with torch.no_grad():
         if chooser.use_sigma_pi:
-            chooser.sp_head.stages[-1].sigma.svd.raw_sigma.zero_()
+            chooser.sp_head.stages[-1].sigma.weight.zero_()
         else:
             chooser.mlp[-1].weight.zero_()
             chooser.mlp[-1].bias.zero_()
@@ -18,18 +18,18 @@ def neutral_head(chooser):
 
 def head_weight(chooser):
     """The chooser's own scoring head's weight: the linear last layer's, or
-    the singular values of the Sigma/Pi ``sp_head``'s last stage. Zero in a
+    the Sigma weight of the Sigma/Pi ``sp_head``'s last stage. Zero in a
     head that has not been taught."""
     if chooser.use_sigma_pi:
-        return chooser.sp_head.stages[-1].sigma.svd.raw_sigma
+        return chooser.sp_head.stages[-1].sigma.weight
     return chooser.mlp[-1].weight
 
 
 def trunk_weight(chooser):
     """The first weight every score reads: the linear chooser's first layer,
-    or the singular values of the Sigma/Pi trunk's first stage."""
+    or the Sigma weight of the Sigma/Pi trunk's first stage."""
     if chooser.use_sigma_pi:
-        return chooser.sp_trunk.stages[0].sigma.svd.raw_sigma
+        return chooser.sp_trunk.stages[0].sigma.weight
     return chooser.mlp[0].weight
 
 
@@ -62,13 +62,13 @@ def step_reached(module):
 
 def randomize_head(head, std=1.):
     """Give a zero-start head a random, nonzero map: a linear layer's
-    weight, or the singular values of a Sigma/Pi stack's zero-start last
-    stage (its orthogonal factors are already live); normal, ``std``."""
+    weight, or the Sigma weight of a Sigma/Pi stack's zero-start last
+    stage; normal, ``std``."""
     with torch.no_grad():
         if isinstance(head, torch.nn.Linear):
             head.weight.normal_(std=std)
         else:
-            head.stages[-1].sigma.svd.raw_sigma.normal_(std=std)
+            head.stages[-1].sigma.weight.normal_(std=std)
 
 
 def learned_credit(module, cost):

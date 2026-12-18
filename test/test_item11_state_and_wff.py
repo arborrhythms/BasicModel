@@ -707,7 +707,7 @@ def test_what_past_scored_under_supervised_only_and_educate_enables_act(tmp_path
     finally:
         model.End()
 
-    educate_src = (_BIN / "educate.py").read_text()
+    educate_src = (_BIN / "Teacher.py").read_text()
     assert "begin_echo_lesson(model, include_act=True)" in educate_src
 
 

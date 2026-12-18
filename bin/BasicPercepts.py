@@ -1832,7 +1832,8 @@ class BasicPercepts(nn.Module):
             seat = seat.to(device)
             weights = self.field_weights(field_seats_t, indexed=True).to(read)
             own = read.index_select(0, places_t.to(device))
-            back = torch.einsum('wp,pbo->wbo', weights.index_select(1, seat), own)
+            # Under autocast the contraction is in the autocast dtype.
+            back = torch.einsum('wp,pbo->wbo', weights.index_select(1, seat), own).to(read.dtype)
             return read.index_copy(0, where_t.to(device), back)
         where, places, seats = self._where_columns(rows)
         if not where:
@@ -1841,7 +1842,7 @@ class BasicPercepts(nn.Module):
         weights = self.field_weights([rows[n] for n in where]).to(read)
         seat = torch.tensor(seats, dtype=torch.long, device=device)
         own = read.index_select(0, torch.tensor(places, dtype=torch.long, device=device))
-        back = torch.einsum('wp,pbo->wbo', weights.index_select(1, seat), own)
+        back = torch.einsum('wp,pbo->wbo', weights.index_select(1, seat), own).to(read.dtype)
         return read.index_copy(0, torch.tensor(where, dtype=torch.long, device=device), back)
 
     def place_code(self, rows, columns):

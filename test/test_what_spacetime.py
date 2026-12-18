@@ -333,7 +333,7 @@ def test_what_grammar_context_uses_model_where_ladder():
     model.inputSpace = SimpleNamespace(data=data)
     question = What.past(2)
     rows, detailed = model._what_grammar_context(
-        (question,), device=torch.device("cpu"), dtype=torch.float32)
+        (question,), device=torch.get_default_device(), dtype=torch.float32)
     row = rows[0]
     assert row.shape[-1] == MLPTransformChooser.WHAT_CONTEXT_DIM
     extent = data.what_extent("train")

@@ -6,7 +6,7 @@ from Expectation import PerceptExpectation, recombine_percept, percept_reconstru
 
 
 @pytest.mark.parametrize('observed,expected',[(1.,1.),(1.,0.),(0.,1.),(.01,1e8)])
-def test_recombination_forward_and_jacobian_are_the_attended_full_signal(observed,expected):
+def test_recombination_forward_and_jacobian_are_the_attended_full_signal(observed,expected,on_the_host):
     x=torch.tensor([[observed]],dtype=torch.float64,requires_grad=True)
     p=torch.tensor([[expected]],dtype=torch.float64,requires_grad=True)
     attention=torch.tensor(.3,requires_grad=True)
@@ -78,7 +78,7 @@ def test_arrival_state_updates_forecast_and_accumulated_loss_teaches_once(monkey
     assert owner.updates==before
 
 
-def test_arrival_brick_compiles_and_equals_eager_loop_state_loss_and_gradient(monkeypatch,tmp_path):
+def test_arrival_brick_compiles_and_equals_eager_loop_state_loss_and_gradient(monkeypatch,tmp_path,on_the_host):
     import util
     from Expectation import percept_arrival_brick
     from test_one_backward import receipt

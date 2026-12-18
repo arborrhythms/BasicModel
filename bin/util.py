@@ -281,6 +281,37 @@ def _set_torch_default_device():
 _set_torch_default_device()
 
 
+def _mps_autocast_hop_fallthrough():
+    """Let every HigherOrderOperator fall through MPS autocast, as it does
+    CPU, CUDA and XPU autocast. Returns whether this call installed it.
+
+    PyTorch 2.15's torch._ops._HIGHER_ORDER_OP_DEFAULT_FALLTHROUGH_DISPATCH_KEYS
+    lists AutocastCPU, AutocastCUDA, and AutocastXPU, omitting AutocastMPS.
+    When FakeTensorProp or AOTAutograd runs under MPS bf16/fp16 autocast,
+    any HigherOrderOperator (e.g. while_loop, cond) raises NotImplementedError
+    at DispatchKey.AutocastMPS unless registered as a fallthrough. An eager
+    ``torch.while_loop``/``torch.cond`` compiles itself
+    (``_hop_compile_and_call``) even when ``compile()`` is skipped, so this is
+    installed at import, not only when the model is compiled."""
+    import torch._ops as _torch_ops
+    _mps_ac_key = getattr(torch._C.DispatchKey, "AutocastMPS", None)
+    if _mps_ac_key is None or getattr(_torch_ops, "_basicmodel_mps_autocast_hop_patch", False):
+        return False
+    _default_keys = getattr(_torch_ops, "_HIGHER_ORDER_OP_DEFAULT_FALLTHROUGH_DISPATCH_KEYS", None)
+    if isinstance(_default_keys, list) and _mps_ac_key not in _default_keys:
+        _default_keys.append(_mps_ac_key)
+    for _hop in list(getattr(_torch_ops, "_higher_order_ops", {}).values()):
+        if (_mps_ac_key not in getattr(_hop, "py_kernels", ())
+                and _hop.non_fallthrough_keys.has(_mps_ac_key)):
+            _hop.fallthrough(_mps_ac_key)
+    _torch_ops._basicmodel_mps_autocast_hop_patch = True
+    return True
+
+
+if torch.backends.mps.is_available():
+    _mps_autocast_hop_fallthrough()
+
+
 @contextmanager
 def suspend_default_device():
     """Run runtime tensor execution without PyTorch's Python DeviceContext mode.
@@ -1141,22 +1172,7 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
                 _aot_gc.make_runtime_safe = _make_runtime_safe_patched
                 _aot_rw._codegen_backward_prologue = _codegen_bw_prologue_patched
                 _msg("MPS: AOTAutograd backward prologue materializes None tangents as zeros")
-            # PyTorch 2.15's torch._ops._HIGHER_ORDER_OP_DEFAULT_FALLTHROUGH_DISPATCH_KEYS
-            # lists AutocastCPU, AutocastCUDA, and AutocastXPU, omitting AutocastMPS.
-            # When FakeTensorProp or AOTAutograd runs under MPS bf16/fp16 autocast,
-            # any HigherOrderOperator (e.g. while_loop) raises NotImplementedError at
-            # DispatchKey.AutocastMPS unless registered as a fallthrough here.
-            import torch._ops as _torch_ops
-            _mps_ac_key = getattr(torch._C.DispatchKey, "AutocastMPS", None)
-            if _mps_ac_key is not None and not getattr(_torch_ops, "_basicmodel_mps_autocast_hop_patch", False):
-                _default_keys = getattr(_torch_ops, "_HIGHER_ORDER_OP_DEFAULT_FALLTHROUGH_DISPATCH_KEYS", None)
-                if isinstance(_default_keys, list) and _mps_ac_key not in _default_keys:
-                    _default_keys.append(_mps_ac_key)
-                for _hop in list(getattr(_torch_ops, "_higher_order_ops", {}).values()):
-                    if (_mps_ac_key not in getattr(_hop, "py_kernels", ())
-                            and _hop.non_fallthrough_keys.has(_mps_ac_key)):
-                        _hop.fallthrough(_mps_ac_key)
-                _torch_ops._basicmodel_mps_autocast_hop_patch = True
+            if _mps_autocast_hop_fallthrough():
                 _msg("MPS: HigherOrderOperator AutocastMPS fallthrough enabled (matches AutocastCPU/CUDA)")
             # A carried zero-width metadata tensor in the real W=512
             # while-loop reaches Inductor's read-realization heuristic. In

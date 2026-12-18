@@ -92,7 +92,7 @@ def test_certainty_anneals_only_updated_channels(certainty):
     noise = layer.pi.noise
     scale = torch.tensor([1., .5 if certainty else 1., 1.]) / 4
     torch.testing.assert_close(noise.offset, noise.draw * scale, rtol=0, atol=0)
-    assert all((f >= 0).all() for f in layer.sigma._nonneg_factors())
+    assert (layer.sigma.coefficients() >= 0).all()
     layer.eval()
     frozen = noise.draw.clone()
     layer.paramUpdate()
@@ -166,10 +166,9 @@ def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
     x = torch.full((2, 2, 128), .9)
     for _ in range(10):
         optimizer.zero_grad()
-        diag = layer.sigma._nonneg_factors()[1]
-        loss = pi(x).mean() - diag.mean()
+        loss = pi(x).mean() - layer.sigma.coefficients().mean()
         loss.backward()
-        for p in (pi.raw, layer.sigma.d):
+        for p in (pi.raw, layer.sigma.weight):
             assert p.grad.max() <= 0 and p.grad.min() < 0
         optimizer.step()
         layer.paramUpdate()

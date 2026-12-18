@@ -65,6 +65,27 @@ def test_older_expectation_drops_retired_process_weights_cleanly():
     assert not hasattr(owner.word_predictor, 'participant_offset')
 
 
+def test_a_dense_activation_predictor_checkpoint_opens_in_a_sigma_pi_predictor():
+    from Expectation import ActivationPredictor
+    dense = ActivationPredictor(4, hidden=8, use_sigma_pi=False)
+    stacks = ActivationPredictor(4, hidden=8, use_sigma_pi=True)
+    built = {k: v.clone() for k, v in stacks.state_dict().items()}
+    # Strictly: the dense layers are dropped and the stacks start as built.
+    stacks.load_state_dict(dense.state_dict(), strict=True)
+    assert stacks.state_dict().keys() == built.keys()
+    for key, value in stacks.state_dict().items():
+        assert torch.equal(value, built[key]), key
+    # A Sigma/Pi checkpoint still reads back exactly.
+    with torch.no_grad():
+        for parameter in stacks.parameters():
+            parameter.add_(1.)
+    saved = {k: v.clone() for k, v in stacks.state_dict().items()}
+    reread = ActivationPredictor(4, hidden=8, use_sigma_pi=True)
+    reread.load_state_dict(saved, strict=True)
+    for key, value in reread.state_dict().items():
+        assert torch.equal(value, saved[key]), key
+
+
 def test_durable_clause_keeps_measured_claim_and_available_episode_poles(monkeypatch):
     from ClauseRow import attach_clause_index
     from EpisodicMemory import entry_set, select

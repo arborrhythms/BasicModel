@@ -148,9 +148,9 @@ def test_55d_a_question_context_gives_its_quantities_as_codes():
         input_representations=(), output_representations=(), open_depth=2, parity=True,
         closure_pressure=0.)),
         _what_where_encoder=lambda split: ladder,
-        _what_representation_summary=lambda value, device, dtype: torch.zeros(4))
+        _what_representation_summary=lambda value, device, dtype: torch.zeros(4, device=device, dtype=dtype))
     rows, _ = BasicModel._what_grammar_context(model, (What.past(5, offset=-2),),
-                                               device=torch.device('cpu'), dtype=torch.float32)
+                                               device=torch.get_default_device(), dtype=torch.float32)
     codes = rows[0, 5:33].reshape(7, 4)
     expected = ladder.encode(torch.tensor([-2., 5., 3., 3., 1., 2., 0.])).float()
     torch.testing.assert_close(codes, expected)
@@ -172,7 +172,7 @@ def test_55d_a_question_context_runs_on_mps():
     rows, _ = BasicModel._what_grammar_context(model, (What.past(5, offset=-2),), device=mps, dtype=torch.float32)
     assert rows.device.type == 'mps'
     expected = ladder.encode(torch.tensor([-2., 5., 3., 3., 1., 2., 0.])).float()
-    torch.testing.assert_close(rows[0, 5:33].reshape(7, 4).cpu(), expected)
+    torch.testing.assert_close(rows[0, 5:33].reshape(7, 4).cpu(), expected.cpu())
 
 
 def test_55e_a_row_promoted_to_a_concept_keeps_the_time_its_idea_holds():

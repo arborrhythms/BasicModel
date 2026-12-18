@@ -239,6 +239,21 @@ class AttentionNetwork(nn.Module):
     ):
         # A menu of another size: the rows it does not give start as built.
         current = self.state_dict()
+        # Blink is appended to the named menu. Restore the entire learned
+        # prefix when opening a pre-surface model with that extra control.
+        # A Sigma/Pi head's menu rows are its last stage's output rows.
+        owner = getattr(self.operation_layer, '_rule_owner', None)
+        if getattr(owner, 'sensory_field_enabled', False):
+            if self.use_sigma_pi:
+                menu = ((f'op_head.stages.{len(self.op_head.stages) - 1}.sigma.weight', 0), ('progress_menu', 1))
+            else:
+                menu = (('op_head', 0), ('op_bias', 0), ('progress_menu', 1))
+            for name, axis in menu:
+                saved = state_dict.get(prefix + name)
+                target = current[name]
+                if saved is not None and saved.shape == target.narrow(axis, 0, target.size(axis) - 1).shape:
+                    extra = target.narrow(axis, target.size(axis) - 1, 1)
+                    state_dict[prefix + name] = torch.cat((saved, extra.detach().to(saved)), axis)
         if self.use_sigma_pi:
             # Dense heads of an earlier checkpoint are not read by the stacks.
             from LookNetwork import drop_retired_keys
@@ -253,16 +268,6 @@ class AttentionNetwork(nn.Module):
         for retired in ('stroke_feedback', 'canvas_feedback', 'painted_op_head',
                         'field_feedback', 'opening_feedback'):
             state_dict.pop(prefix + retired, None)
-        # Blink is appended to the named menu. Restore the entire learned
-        # prefix when opening a pre-surface model with that extra control.
-        owner = getattr(self.operation_layer, '_rule_owner', None)
-        if getattr(owner, 'sensory_field_enabled', False) and not self.use_sigma_pi:
-            for name, axis in (('op_head', 0), ('op_bias', 0), ('progress_menu', 1)):
-                saved = state_dict.get(prefix + name)
-                target = current[name]
-                if saved is not None and saved.shape == target.narrow(axis, 0, target.size(axis) - 1).shape:
-                    extra = target.narrow(axis, target.size(axis) - 1, 1)
-                    state_dict[prefix + name] = torch.cat((saved, extra.detach().to(saved)), axis)
         for name, target in current.items():
             key = prefix + name
             value = state_dict.get(key)

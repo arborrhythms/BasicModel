@@ -76,7 +76,7 @@ def opened(layer):
     predictor = layer.word_predictor
     if getattr(predictor, 'use_sigma_pi', False):
         with torch.no_grad():
-            predictor.local.stages[-1].sigma.svd.raw_sigma.normal_()
+            predictor.local.stages[-1].sigma.weight.normal_()
     return layer
 
 

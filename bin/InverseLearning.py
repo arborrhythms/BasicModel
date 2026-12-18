@@ -1293,7 +1293,9 @@ class _LocalBridge(torch.autograd.Function):
         dx = None if ctx.cut_upstream else layer.reverse_change(x, y, err_y).to(x)
         r_dtype = ctx.receipt_dtype
         a = x.reshape(-1, 2 * layer.pi.nInput).to(r_dtype)
-        b = err_y.reshape(a.shape[0], -1).to(r_dtype)
+        # Widths, not a row count: a traced backward keeps its trace-time
+        # row count, while the rows at run time may differ.
+        b = err_y.reshape(-1, (1 if layer.reduce_output else 2) * layer.sigma.nOutput).to(r_dtype)
         live = b.ne(0).any(-1, keepdim=True)
         receipt = torch.cat((a * live, b, live.to(r_dtype)), -1).sum(0)
         return dx, receipt, None, None

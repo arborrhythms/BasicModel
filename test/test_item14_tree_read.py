@@ -175,6 +175,12 @@ def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
         with torch.no_grad():
             torch.manual_seed(0)
             chooser.prefix_projection.normal_(0., 1.)
+        if chooser.use_sigma_pi:
+            # The read reaches the menu through the chooser's head, whose
+            # Sigma/Pi last stage starts at zero (the dense head starts
+            # drawn): a taught chooser has a taught head too.
+            from chooser_fixtures import randomize_head
+            randomize_head(chooser.sp_head)
         # The same words: once with a binary rule and a unary rule taken,
         # once with none. (An untaught model has no word on any seat, so two
         # trees that differ in their words alone are read alike.)

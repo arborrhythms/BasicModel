@@ -171,10 +171,19 @@ def test_disjoint_projection_uses_one_traversal_and_rechecks_live_edges(monkeypa
     x = torch.tensor([1., 2.], requires_grad=True)
     calls = []
     grad = torch.autograd.grad
+    inside = []
 
     def counted(*args, **kwargs):
+        # A default-device mode (a non-CPU run) dispatches the same call
+        # through this attribute again: count the outer traversal only.
+        if inside:
+            return grad(*args, **kwargs)
         calls.append(kwargs.get('retain_graph', False))
-        return grad(*args, **kwargs)
+        inside.append(True)
+        try:
+            return grad(*args, **kwargs)
+        finally:
+            inside.pop()
 
     monkeypatch.setattr(torch.autograd, 'grad', counted)
     model.reader.grad = torch.tensor([.25, .5])

@@ -70,8 +70,14 @@ def test_word_read_uses_current_time_without_changing_chunks(tmp_path):
     row = store.append_idea(value, trust=1., referent=('sym', 1))
     predictor.include_occurrence(0, store.occurrence_of(row))
     contexts = []
-    handle = predictor._inter_predictor.context.register_forward_pre_hook(
-        lambda module, args: contexts.append(args[0][:, 0].detach().clone()))
+    # The context as the predictor reads it, before either predictor mode
+    # maps it (a Sigma/Pi stack reads it as two lanes).
+    reader = predictor._inter_predictor
+    run_context = reader._run_context
+    def recorded(ctx_in):
+        contexts.append(ctx_in[:, 0].detach().clone())
+        return run_context(ctx_in)
+    reader._run_context = recorded
     try:
         for tick in (7, 19):
             present[0] = tick
@@ -81,7 +87,7 @@ def test_word_read_uses_current_time_without_changing_chunks(tmp_path):
             word_distribution(predictor, keys[:, :1], keys, torch.ones(1, 4, dtype=torch.bool), torch.tensor([[0]]))
             assert int(store.names_issued) == names
     finally:
-        handle.remove()
+        del reader._run_context
     assert len(contexts)==2 and contexts[0].shape==(1,4*width)
     # The context and the field are the whole intensions at either tick:
     # no age is made of the time they hold, and no time is given beside

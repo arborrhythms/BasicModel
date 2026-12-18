@@ -318,8 +318,9 @@ def test_pair_argument_and_conceptual_extent_keep_both_lanes():
     cap=ThoughtConceptualCapability(model.conceptualSpace,TruthGroundedReasoner.equal)
     object.__setattr__(cap,'_ThoughtConceptualCapability__form_width',4)
     value=torch.tensor([1.,0.,0.,0.,.3,0.,.8,0.])
-    assert cap.extent(value)['support_true']==pytest.approx(.3)
-    assert cap.extent(value)['support_false']==pytest.approx(.8)
+    # On an accelerator the supports stay on the device (no host read).
+    assert float(cap.extent(value)['support_true'])==pytest.approx(.3)
+    assert float(cap.extent(value)['support_false'])==pytest.approx(.8)
     torch.testing.assert_close(cap.negate(value),torch.tensor([1.,0.,0.,0.,.8,0.,.3,0.]))
 
 

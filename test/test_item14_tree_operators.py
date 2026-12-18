@@ -687,7 +687,19 @@ def test_direct_act_accumulates_sequential_strokes_and_keeps_gradients(tmp_path,
         assert len(filled(canvas)) == 2
         canvas[1].sum().backward()
         assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
-        assert model.outputSpace.motor_network.stages[0].pi.raw.grad is not None
+        # The motor network's first stage learns: through the optimizer
+        # (its ``pi.raw`` gradient) or, once ``getOptimizer`` has started
+        # the inverse session (``read`` reads through one), locally, by
+        # the output error its inverse receipt takes. A local learner takes
+        # its error only in training; the words were read in eval.
+        from chooser_fixtures import learned_credit
+        from test_motor_cortex import _stage_learns
+        motor = model.outputSpace.motor_network
+        model.train()
+        cost = looks._act(cog, gate, unpainted(tree), encoded=model.shared_encoding(cog))[1].sum()
+        credit = learned_credit(motor, cost)
+        cost.backward()
+        assert _stage_learns(credit, 'stages.0', motor.stages[0])
     finally:
         model.End()
 

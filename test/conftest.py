@@ -206,6 +206,19 @@ def _external_corpus_is_offline(monkeypatch):
 
 
 @pytest.fixture
+def on_the_host():
+    """One test on the CPU whatever the run's device, for a subject that is
+    the host's (float64 numerics: Metal has no float64). The run's device
+    comes back after the test. A parametrized float64 case asks for it with
+    ``request.getfixturevalue('on_the_host')``."""
+    from util import TheDevice, init_device
+    before = str(TheDevice.get())
+    init_device('cpu')
+    yield
+    init_device(before)
+
+
+@pytest.fixture
 def existence_grammar(tmp_path):
     """Exercise the optional unary face without enabling it in training."""
     from pathlib import Path

@@ -5,6 +5,8 @@ import torch
 
 
 def decoder(monkeypatch=None):
+    # A walk captured by ``torch.while_loop`` runs without the default-device
+    # mode: the stubs give their masks on the parent's device.
     from Language import LanguageSpace
     from generation_fixtures import FixedChoices
     from Models import BasicModel
@@ -31,9 +33,9 @@ def decoder(monkeypatch=None):
     undeclared_arguments(language)
     def binary(parent, *args, return_status=False, **kwargs):
         pair = (parent*.25, parent*.75)
-        return (*pair, torch.zeros(parent.shape[0], dtype=torch.bool)) if return_status else pair
+        return (*pair, torch.zeros(parent.shape[0], dtype=torch.bool, device=parent.device)) if return_status else pair
     def unary(parent, *args, return_status=False, **kwargs):
-        return (-parent, torch.zeros(parent.shape[0], dtype=torch.bool)) if return_status else -parent
+        return (-parent, torch.zeros(parent.shape[0], dtype=torch.bool, device=parent.device)) if return_status else -parent
     language.reverse_binary_step = binary
     language.generate_unary_step = unary
     model = SimpleNamespace(languageSpace=language)

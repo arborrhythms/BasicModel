@@ -17022,7 +17022,7 @@ class BasicModel(BaseModel):
             # Release ended-document per-batch scratch dicts/lists and transient
             # unregistered tensors from BasicModel.__dict__.
             for _scratch_key in (
-                "_sentence_fields", "_sentence_understandings", "_sentence_open_fields",
+                "_sentence_fields", "_sentence_completed", "_sentence_understandings", "_sentence_open_fields",
                 "_sentence_opening_costs",
                 "_sentence_episodes", "_input_reconstructions",
                 "_sentence_reconstructions", "_sentence_look_fields", "_sentence_done_fields",
@@ -17068,7 +17068,7 @@ class BasicModel(BaseModel):
                     if hasattr(space, 'Reset'):
                         space.Reset(batch=b, hard=True)
             for _scratch_key in (
-                "_sentence_fields", "_sentence_understandings", "_sentence_open_fields",
+                "_sentence_fields", "_sentence_completed", "_sentence_understandings", "_sentence_open_fields",
                 "_sentence_opening_costs", "_sentence_episodes", "_input_reconstructions",
                 "_sentence_reconstructions", "_sentence_look_fields", "_sentence_done_fields",
                 "_sentence_path_costs",
@@ -23741,7 +23741,7 @@ class BasicModel(BaseModel):
                     if self.training:
                         for _store_name in ('_sentence_understandings', '_sentence_open_fields',
                                             '_sentence_done_fields', '_sentence_look_fields',
-                                            '_sentence_fields', '_input_reconstructions',
+                                            '_sentence_fields', '_sentence_completed', '_input_reconstructions',
                                             '_sentence_ticks', '_sentence_episodes'):
                             _store = getattr(self, _store_name, None)
                             if isinstance(_store, dict) and len(_store) > 1:

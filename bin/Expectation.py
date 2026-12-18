@@ -275,8 +275,13 @@ class ActivationPredictor(nn.Module):
 
     @staticmethod
     def _to_lanes(tensor):
-        """Split a real vector ``[..., D]`` into unsigned ``[0, 1]`` pairs ``[..., 2, D]``."""
-        return torch.stack((tensor.clamp(0.0, 1.0), (-tensor).clamp(0.0, 1.0)), dim=-2)
+        """Read a real vector ``[..., D]`` as smooth unsigned ``[0, 1]`` pairs
+        ``[..., 2, D]`` (:func:`SigmaPi4.smooth_lanes`), as every other
+        Sigma/Pi reader does. Clipped lanes give the zero (absent) features
+        of a sparse context zero memberships, so the query's products pass
+        no error back and the query collapses to zero."""
+        from SigmaPi4 import smooth_lanes
+        return smooth_lanes(tensor)
 
     def _run_context(self, ctx_in):
         if not self.use_sigma_pi:
@@ -316,6 +321,11 @@ class ActivationPredictor(nn.Module):
         held = state_dict.get(first)
         if held is not None and held.shape[-1] == 4 * self.width + 4:
             state_dict[first] = held[..., :4 * self.width]
+        if self.use_sigma_pi:
+            # The dense layers of an earlier checkpoint are not read by the
+            # stacks, which start as built.
+            from LookNetwork import drop_retired_keys
+            drop_retired_keys(self, state_dict, prefix)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 

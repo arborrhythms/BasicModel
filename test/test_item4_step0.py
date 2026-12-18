@@ -44,7 +44,7 @@ def test_initial_reference_candidates_are_uniform_and_the_difference_can_learn(c
         # The Sigma/Pi head's last stage starts at zero: the first cost
         # reaches that top alone. One step on it, and the next cost reaches
         # the reference reader and the trunk below.
-        top = chooser.sp_head.stages[-1].sigma.svd.raw_sigma
+        top = chooser.sp_head.stages[-1].sigma.weight
         assert bool(top.grad.ne(0).any())
         with torch.no_grad():
             top.sub_(top.grad)
