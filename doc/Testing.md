@@ -7697,3 +7697,29 @@ on ArborStudio.local, with the MPS fallback and watermark ratios 0.35 and
 chart speed 0.19 (8 in 43.22 s). At `c9102e5656`, after the age-chart
 change: 0.34 (4 in 11.67 s), age 0.0, chart speed 0.19 (8 in 42.98 s).
 Both match the baseline (0.34, 0.0, and 0.19 in 43.23 s).
+
+## Clean slate baseline, 2026-12-18
+
+Branch `claude/clean-slate-baseline` from `4a4fb38ca9`, on ArborStudio (CPU, `test/test_report.py`: 3 workers, 8 GiB each, 1,800 s per worker), from a git clone.
+
+**Before.** At `4a4fb38ca9` the files this branch touches had 57 failing cases. A full base sweep was started for an exact count and is recorded below when it finishes.
+
+**After, full sweep at `1ac3782a93`.** 9,327 selected, 9,254 completed: 8,829 passed, 84 failed, 335 skipped, 7 xfailed, 2 xpassed. One worker timed out in `test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading` (Codex is fixing it). Peak aggregate memory 11.2 GiB.
+
+The 84 failures:
+
+- 12 `test_one_backward_standing.py` (the candidate bound, needs a ruling).
+- 4 `test_doc_links.py`, environment only: a clone outside `~/github/claude` has no `../../doc/Ethics.md`. They pass in the checkout.
+- 68 more, each rerun alone on the branch and on `4a4fb38ca9`:
+  - 5 pass alone (sweep order): `test_brick_host_boundary.py` `[*-8]`, `test_item13_opening_transitions.py[linear]`, `test_item17_code.py` test_49, and `test_percept_collection_binding.py` `[2.0-True]`.
+  - 61 of the 63 that still fail also fail at base.
+  - The other two: `test_constituent_lesson.py` wait lesson `[sigma_pi]` is a case this branch added, and it exposes the `tool_embedding` starvation under `localBoundaryCut`. `test_item17_reading_memory.py` passed once at base but failed 3 of 3 when repeated there.
+- `5025985248` then fixed 2 of the 3 `test_item11_ergodic.py` failures: the tests read Sigma4's removed L/d/U factors. The third needs a ruling on zero Pi exponents.
+
+Every remaining failure is listed in `todo.md`, with ruling items kept apart from bugs.
+
+**MPS (bf16, ArborStudio).** The dense `LookNetwork.request` abort was a CPU autocast region over MPS tensors; the test now runs on the host. The 35 MPS-only failures are fixed (`db568ee3e8`, `41eb531028`). Targeted run over the branch's 40 files plus the MPS-only list: 634 passed, 13 failed, 9 skipped before `41eb531028`; the 5 new ones also failed at base and are fixed there. The others are the CPU failures above. Peak driver memory was 3.446 GiB (`test_objective_ownership[inverse]`), below 10.66 GiB.
+
+**Gates at `1ac3782a93`.** Assessment (`data/BasicModel_dev4096.xml --age`): 0.32 sent/s, age 0.0, chart_speed 0.18, against a baseline of 0.34 / 0.0 / 0.19. It ran beside the full sweep. `make age_gate`: passed, reload-certified age 1.00 (one word 8/8, recognise form 8/8, echo 19/19, Felix 10/11).
+
+**Reverted.** An exact paired `Pi4.reverse` (pole sum through `|W|⁺`, difference through `W⁺`) passed all 11 motor-cortex tests. It also raised `test_motor_layers_read_cognition_once_per_stage[2]` from 6.3 to 9.9 GB, past the 8 GiB worker limit, so `1ac3782a93` took it out. See `todo.md`.
