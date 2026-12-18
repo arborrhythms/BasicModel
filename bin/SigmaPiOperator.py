@@ -57,10 +57,16 @@ def _basis(w):
     return orthogonalize(q)
 
 
+def _work(t):
+    """An operator works in float32 unless it is given float64."""
+    return t if t.dtype == torch.float64 else t.float()
+
+
 @torch.no_grad()
 def factors(w):
     with torch.autocast(w.device.type, enabled=False):
-        return _factors(w.float())
+        # A float64 bank keeps its precision; everything narrower works in float32.
+        return _factors(_work(w))
 
 
 def _factors(w):
@@ -115,7 +121,7 @@ def _published_inverse(w: torch.Tensor) -> torch.Tensor:
 
 @_published_inverse.register_fake
 def _inverse_shape(w):
-    return w.new_empty((w.size(1), w.size(0)), dtype=torch.float32)
+    return w.new_empty((w.size(1), w.size(0)), dtype=torch.float64 if w.dtype == torch.float64 else torch.float32)
 
 
 def paired(w, x):
@@ -138,8 +144,9 @@ def filtered_pair(w, x):
     if not w.size(1):
         return x.new_zeros(len(w), *x.shape[1:])
     with torch.autocast(x.device.type, enabled=False):
-        pos = w.relu() @ x[..., 0].reshape(w.size(1), -1).float()
-        neg = (-w).relu() @ x[..., 1].reshape(w.size(1), -1).float()
+        w = _work(w)
+        pos = w.relu() @ x[..., 0].reshape(w.size(1), -1).to(w.dtype)
+        neg = (-w).relu() @ x[..., 1].reshape(w.size(1), -1).to(w.dtype)
     return torch.stack((pos, neg), -1).reshape(len(w), *x.shape[1:]).to(x)
 
 
@@ -162,7 +169,7 @@ class _Inverse(torch.autograd.Function):
     def backward(ctx, g):
         w, m = ctx.saved_tensors
         with torch.autocast(w.device.type, enabled=False):
-            g = g.float()
+            g, w = g.to(m.dtype), w.to(m.dtype)
             gm = g @ m.mT
             a = g.mT @ m
             grad_w = (-m.mT @ gm + (a - (w @ m) @ a) @ m.mT
@@ -181,7 +188,7 @@ class Operator:
         if not 0 <= self.rank <= min(weights.shape) or chart not in ('sigma', 'pi'):
             raise ValueError('invalid operator rank or chart')
         self.samples = [] if record else None
-        self.weight = weights.float()
+        self.weight = _work(weights)
         self._triple = self._inverse = self._absolute_inverse = self.free_inverse = None
         if not lazy or held is not None or narrow or rank is not None:
             self.refresh(weights)
@@ -227,7 +234,7 @@ class Operator:
 
     @torch.no_grad()
     def refresh(self, weights):
-        self.weight = weights.detach().float().clone()
+        self.weight = _work(weights.detach()).clone()
         u, s, v = factors(self.weight)
         r = self.rank
         self._triple = (u[:, :r], s[:r], v[:, :r])
@@ -258,7 +265,7 @@ class Operator:
 
     def apply(self, x):
         with torch.autocast(x.device.type, enabled=False):
-            y = self.weight @ x.reshape(len(x), -1).float()
+            y = self.weight @ x.reshape(len(x), -1).to(self.weight.dtype)
         return y.reshape(len(self.weight), *x.shape[1:]).to(x)
 
     def restricted_inverse(self, y, support):
@@ -273,7 +280,7 @@ class Operator:
             m = torch.vmap(lambda a: inverse_matrix(factors(a)))(w)
             if w.requires_grad and torch.is_grad_enabled():
                 m = _Inverse.apply(w, m)
-            x = torch.bmm(m, y.float().flatten(1).T.unsqueeze(-1))
+            x = torch.bmm(m, y.to(m.dtype).flatten(1).T.unsqueeze(-1))
         return x.squeeze(-1).T.reshape(self.weight.size(1), *y.shape[1:]).to(y)
 
     def inverse(self, y, *, conditional=False, columns=None):
@@ -281,7 +288,7 @@ class Operator:
         if columns is not None:
             m = m.index_select(0, columns)
         with torch.autocast(y.device.type, enabled=False):
-            x = m @ y.reshape(len(y), -1).float()
+            x = m @ y.reshape(len(y), -1).to(m.dtype)
         return x.reshape(len(m), *y.shape[1:]).to(y)
 
     def record_sample(self, x, y):
@@ -315,7 +322,7 @@ class Operator:
             self._absolute_inverse = (_published_inverse(self.weight.detach().abs())
                                       if torch.compiler.is_compiling() else inverse_matrix(factors(self.weight.abs())))
         with torch.autocast(logs.device.type, enabled=False):
-            a, b = logs.float().reshape(len(logs), -1, 2).unbind(-1)
+            a, b = logs.to(self.weight.dtype).reshape(len(logs), -1, 2).unbind(-1)
             total = self._absolute_inverse @ (a + b)
             net = self.M @ (a - b)
             out = torch.stack((total + net, total - net), -1) * .5
@@ -358,7 +365,7 @@ class Operator:
     @torch.no_grad()
     def oja(self, x, y, rate, *, defer_refresh=False):
         """Matched input/output columns. Sanger updates and diagonal regression."""
-        x, y = x.float().flatten(1), y.float().flatten(1)
+        x, y = x.to(self.weight.dtype).flatten(1), y.to(self.weight.dtype).flatten(1)
         if not x.size(1) or not self.weight.numel():
             return self.weight if defer_refresh else None
         scale = torch.maximum(x.norm(dim=0), y.norm(dim=0)).clamp_min(1.)

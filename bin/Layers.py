@@ -8612,6 +8612,10 @@ class SelectedSigma(Layer):
         result = demand.new_zeros(len(cols), *demand.shape[1:]).index_add(0, compact, demand)
         return cols, result.reshape(len(cols), *sums.shape[1:])
 
+    def _presence_routes(self):
+        """Each pair's routes from a percept's presence to the two piles."""
+        return self._pile_routes()[:, 0]
+
     def back_presence(self, sums, inputs, known=None, *, measured=False, checkpointed=False):
         """Order-zero transpose from both output piles to percept presence.
 
@@ -8625,7 +8629,7 @@ class SelectedSigma(Layer):
         asked = torch.as_tensor(inputs, dtype=torch.long, device=sums.device).flatten()
         if not len(pairs):
             return sums.new_zeros(len(asked), *sums.shape[1:-1])
-        routes = self._pile_routes()[:, 0].to(sums)
+        routes = self._presence_routes().to(sums)
         if measured:
             routes = (routes[:, 0] - routes[:, 1])[:, None]
         rows = pairs[:, 1]

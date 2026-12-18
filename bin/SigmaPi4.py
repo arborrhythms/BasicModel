@@ -1237,6 +1237,16 @@ class SparseSigma4(SelectedSigma):
         sparse = super().back_rows(a, inputs, known, checkpointed=checkpointed)
         return self._complete_inverse(sparse, a, inputs, known, support)
 
+    def _presence_routes(self):
+        # A published graph (SparseGraph.Sigma) runs each route as its
+        # symmetric signed weight, so presence p reads (relu(w) p, relu(-w) p).
+        # The transpose must divide by the routes the forward used.
+        if getattr(self, '_graph_matrix', None) is None:
+            return super()._presence_routes()
+        route = self._pile_routes()
+        sign = .5 * (route[:, 0, 0] + route[:, 1, 1] - route[:, 0, 1] - route[:, 1, 0])
+        return torch.stack((sign.relu(), (-sign).relu()), -1)
+
     def back_presence(self, sums, inputs, known=None, *, measured=False, checkpointed=False, support=None):
         # Presence has a single unknown per percept. Established routes
         # determine their own inputs before wide candidates see the residual.
