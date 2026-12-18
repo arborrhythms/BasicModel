@@ -7720,6 +7720,6 @@ Every remaining failure is listed in `todo.md`, with ruling items kept apart fro
 
 **MPS (bf16, ArborStudio).** The dense `LookNetwork.request` abort was a CPU autocast region over MPS tensors; the test now runs on the host. The 35 MPS-only failures are fixed (`db568ee3e8`, `41eb531028`). Targeted run over the branch's 40 files plus the MPS-only list: 634 passed, 13 failed, 9 skipped before `41eb531028`; the 5 new ones also failed at base and are fixed there. The others are the CPU failures above. Peak driver memory was 3.446 GiB (`test_objective_ownership[inverse]`), below 10.66 GiB.
 
-**Gates at `1ac3782a93`.** Assessment (`data/BasicModel_dev4096.xml --age`): 0.32 sent/s, age 0.0, chart_speed 0.18, against a baseline of 0.34 / 0.0 / 0.19. It ran beside the full sweep. `make age_gate`: passed, reload-certified age 1.00 (one word 8/8, recognise form 8/8, echo 19/19, Felix 10/11).
+**Gates at `1ac3782a93`.** Assessment (`data/BasicModel_dev4096.xml --age`): 0.32 sent/s, age 0.0, chart_speed 0.18 beside the full sweep; rerun on an idle machine at `1a7d54a65d`: 0.35 sent/s, age 0.0, chart_speed 0.20, against a baseline of 0.34 / 0.0 / 0.19. `make age_gate`: passed, reload-certified age 1.00 (one word 8/8, recognise form 8/8, echo 19/19, Felix 10/11).
 
 **Reverted.** An exact paired `Pi4.reverse` (pole sum through `|W|⁺`, difference through `W⁺`) passed all 11 motor-cortex tests. It also raised `test_motor_layers_read_cognition_once_per_stage[2]` from 6.3 to 9.9 GB, past the 8 GiB worker limit, so `1ac3782a93` took it out. See `todo.md`.
