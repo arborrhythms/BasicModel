@@ -289,8 +289,9 @@ def test_think_rejects_an_unfinished_presentation_without_fabricated_closure():
     assert not any(slot.forced for slot in memory.get_what_slots())
 
 
-def test_mlp_grammar_chooser_consumes_target_free_what_context():
-    chooser = MLPTransformChooser(d_model=2, n_copy=1, n_op=1)
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_mlp_grammar_chooser_consumes_target_free_what_context(sigma_pi):
+    chooser = MLPTransformChooser(d_model=2, n_copy=1, n_op=1, sigma_pi=sigma_pi)
     x = torch.tensor([[[0.25, -0.5]]])
     applied = torch.tensor([[[[0.5, 0.25]]]])
     context = torch.zeros(1, MLPTransformChooser.WHAT_CONTEXT_DIM)
@@ -305,6 +306,19 @@ def test_mlp_grammar_chooser_consumes_target_free_what_context():
     assert torch.equal(baseline[0], conditioned[0])
     assert torch.equal(baseline[1], conditioned[1])
 
+    if sigma_pi:
+        # A Sigma/Pi projection's weights cannot be written by hand: its
+        # zero-start top is opened, and each row's score moves by the bias
+        # the projection gives that row.
+        from chooser_fixtures import randomize_head
+        randomize_head(chooser.what_projection)
+        bias = chooser._what_bias(context, batch=1, device=x.device, dtype=x.dtype)
+        assert bool(bias.ne(0).all())
+        shifted = chooser.score_unary(
+            x, applied, what_ctx=context)
+        assert torch.allclose(shifted[0], baseline[0] + bias[:, None, :1])
+        assert torch.allclose(shifted[1], baseline[1] + bias[:, None, 1:])
+        return
     with torch.no_grad():
         chooser.what_projection.weight[1, 0] = 2.0
     shifted = chooser.score_unary(

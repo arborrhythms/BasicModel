@@ -192,11 +192,15 @@ def test_firing_metadata_reaches_chooser_and_choice_loss_reaches_its_parameters(
     # Supply an active candidate-content path; this is a wiring probe,
     # independent of a random hidden layer's saturation.
     with torch.no_grad():
-        first, last = chooser.chooser.mlp[0], chooser.chooser.mlp[-1]
-        first.weight.zero_(); first.bias.fill_(1.)
-        first.weight[:, chooser.d_model:2*chooser.d_model].copy_(
-            torch.eye(first.out_features, chooser.d_model))
-        last.weight.fill_(1./last.in_features); last.bias.zero_()
+        if chooser.chooser.use_sigma_pi:
+            # The trunk starts live; the head's last stage starts at zero.
+            chooser.chooser.sp_head.stages[-1].sigma.svd.raw_sigma.fill_(1.)
+        else:
+            first, last = chooser.chooser.mlp[0], chooser.chooser.mlp[-1]
+            first.weight.zero_(); first.bias.fill_(1.)
+            first.weight[:, chooser.d_model:2*chooser.d_model].copy_(
+                torch.eye(first.out_features, chooser.d_model))
+            last.weight.fill_(1./last.in_features); last.bias.zero_()
     logits = chooser.thought_logits(root, (low, high))
     assert not torch.equal(logits[:, 0], logits[:, 1])
     loss = -logits.log_softmax(-1)[0, 1]

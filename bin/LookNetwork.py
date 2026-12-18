@@ -202,12 +202,16 @@ def sigma_pi_read(stack, x):
     return read(x)
 
 
-def drop_retired_keys(module, state_dict, prefix):
+def drop_retired_keys(module, state_dict, prefix, *, own=()):
     """A checkpoint of the dense layers read by a Sigma/Pi module: the keys
     it no longer holds are dropped, and those it does not give start as
-    built."""
-    current = module.state_dict()
-    for key in [k for k in state_dict if k.startswith(prefix) and k[len(prefix):] not in current]:
+    built. The children named in ``own`` read their keys themselves (their
+    own loads run after this one and may migrate what they find)."""
+    current = {name: value for name, value in module.state_dict().items()
+               if not name.startswith(tuple(f'{child}.' for child in own))}
+    mine = [k for k in state_dict if k.startswith(prefix)
+            and not k[len(prefix):].startswith(tuple(f'{child}.' for child in own))]
+    for key in [k for k in mine if k[len(prefix):] not in current]:
         state_dict.pop(key)
     for name, target in current.items():
         value = state_dict.get(prefix + name)

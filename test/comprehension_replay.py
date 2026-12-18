@@ -80,7 +80,10 @@ def replay(record, monkeypatch):
     member_table = torch.tensor(members, dtype=torch.long).reshape(-1, 2).T.contiguous()
     owner._concept_allocator.symbolic_part_edges = lambda: member_table.unbind()
     owner.similarity_codebook = Reads(record['reads'], 'bank')
-    owner.similarity_codebook.mereology = SimpleNamespace(percept_event_width=inputs['percept_width'])
+    # The recorded model's derived-code layout: its percept band is
+    # (percept_width, percept_event_width, code_width) of that mereology.
+    owner.similarity_codebook.mereology = SimpleNamespace(
+        percept_width=inputs['percept_band'][0], percept_event_width=inputs['percept_width'])
     interpreter = InterpretLayer(conceptualSpace=owner)
     for name in ('referent', 'preferred', 'denotations', 'no_object'):
         object.__setattr__(interpreter, name, getattr(Reads(record['reads'], 'interpret'), name))

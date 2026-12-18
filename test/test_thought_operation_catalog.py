@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from chooser_fixtures import neutral_head
 
 from Language import Grammar
 from test_cs_symbol_table import _cs, _D
@@ -1095,8 +1096,7 @@ def test_normal_boundary_execution_uses_the_thought_registry_and_common_context(
     object.__setattr__(model, 'languageSpace', SimpleNamespace(
         language_layer=SimpleNamespace(operation_layer=model.shared_grammar)))
     with torch.no_grad():
-        model.shared_grammar.chooser.mlp[-1].weight.zero_()
-        model.shared_grammar.chooser.mlp[-1].bias.zero_()
+        neutral_head(model.shared_grammar.chooser)
     model.eval()
 
     request = registry.form("isPart", part, whole)

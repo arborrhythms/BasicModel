@@ -255,9 +255,11 @@ class ActivationPredictor(nn.Module):
         # in them, and the present is on proprioception's record.
         if self.use_sigma_pi:
             from SigmaPi4 import SigmaPi4Stack
-            self.context = SigmaPi4Stack(
-                4 * self.width, 2 * self.width, hidden=hidden, pairs=1,
-                mode='householder', n_reflections=4, reduce_output=True)
+            from LookNetwork import sigma_pi_stack
+            # The query reaches ``local`` only through its similarity to each
+            # key: a query that starts at exactly zero gives ``local``'s
+            # products zero inputs, so no error ever comes back to it. Live.
+            self.context = sigma_pi_stack(4 * self.width, 2 * self.width, hidden, live=True)
             self.local = SigmaPi4Stack(
                 4, 2, hidden=max(8, hidden // 4), pairs=1,
                 mode='householder', n_reflections=4, reduce_output=True)

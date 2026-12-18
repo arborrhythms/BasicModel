@@ -6728,6 +6728,16 @@ class MLPTransformChooser(nn.Module):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        # A table saved before the compose loop's fragment operators lacks
+        # their rows, the last: they keep their initial values.
+        tables = (('tool_embedding', self.tool_embedding),)
+        if not self.use_sigma_pi:
+            tables += (('what_projection.weight', self.what_projection.weight),)
+        for name, own in tables:
+            saved = state_dict.get(prefix + name)
+            if torch.is_tensor(saved) and saved.ndim == 2 and saved.shape[1] == own.shape[1] \
+                    and saved.shape[0] < own.shape[0]:
+                state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
         if self.use_sigma_pi:
             from LookNetwork import drop_retired_keys
             drop_retired_keys(self, state_dict, prefix)
@@ -6735,13 +6745,6 @@ class MLPTransformChooser(nn.Module):
                 state_dict, prefix, local_metadata, strict,
                 missing_keys, unexpected_keys, error_msgs)
             return
-        # A table saved before the compose loop's fragment operators lacks
-        # their rows, the last: they keep their initial values.
-        for name, own in (('tool_embedding', self.tool_embedding), ('what_projection.weight', self.what_projection.weight)):
-            saved = state_dict.get(prefix + name)
-            if torch.is_tensor(saved) and saved.ndim == 2 and saved.shape[1] == own.shape[1] \
-                    and saved.shape[0] < own.shape[0]:
-                state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
         if prefix + 'budget_projection.weight' not in state_dict:
             state_dict[prefix + 'budget_projection.weight'] = torch.zeros_like(self.budget_projection.weight)
         # A table saved before the menu's and the walk's rows lacks them:
@@ -7317,7 +7320,8 @@ class OperationSelectionLayer(nn.Module):
                               missing_keys, unexpected_keys, error_msgs):
         if self.use_sigma_pi:
             from LookNetwork import drop_retired_keys
-            drop_retired_keys(self, state_dict, prefix)
+            # The chooser's load reads its own keys (and migrates its tables).
+            drop_retired_keys(self, state_dict, prefix, own=('chooser',))
             super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                           missing_keys, unexpected_keys, error_msgs)
             return

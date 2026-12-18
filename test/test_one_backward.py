@@ -166,7 +166,8 @@ def test_native_sentence_counts_one_backward_and_step_and_preserves_band_gradien
         optimizer=model.getOptimizer(lr=.001)
         owner=model.percept_expectation
         assert not hasattr(owner,'optimizer')
-        assert {id(p) for p in owner.parameters()} <= {id(p) for g in optimizer.param_groups for p in g['params']}
+        from learner_fixtures import one_learner_each
+        assert one_learner_each(owner, optimizer)
         concept=model._concept_owner()
         def storage():
             return {label+'.'+name:dict(pointer=value.data_ptr(),shape=list(value.shape),

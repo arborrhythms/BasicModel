@@ -44,7 +44,8 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
     def observed(state, idea, gate, order, grammar_order, row, activation):
         import inspect
         caller = inspect.currentframe().f_back
-        if caller.f_code.co_name == 'stage_cs_lang' and bool(gate.any()):
+        # A word's leaf is deposited by the round's lexical_leaf (45ba7fd9b8).
+        if caller.f_code.co_name == 'lexical_leaf' and bool(gate.any()):
             local = caller.f_locals
             # Each row is at its own word: one index for each row.
             streams = torch.arange(len(idea), device=idea.device)

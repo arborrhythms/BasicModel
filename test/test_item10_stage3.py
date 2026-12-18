@@ -49,8 +49,9 @@ def test_register_checkpoint_stale_lane_and_issue_tick():
     assert not restored.current(lanes, 4).any()
 
 
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
 @pytest.mark.parametrize('lagged,sync', [(False, False), (True, False), (False, True)])
-def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync):
+def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync, sigma_pi):
     """Run all orders on identical snapshots with the normal grammar, look and motor."""
     import Attention
     from Assessment import begin_echo_lesson
@@ -59,7 +60,8 @@ def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync):
     from torch.utils._pytree import tree_flatten
 
     model = lesson(tmp_path, monkeypatch, 'look enqueue imagine blink act done',
-                   dict(sensoryField=True, pipelinedRounds=True, laggedRounds=lagged, synchronousRounds=sync))
+                   dict(sensoryField=True, pipelinedRounds=True, laggedRounds=lagged, synchronousRounds=sync,
+                        sigmaPiPredictors=sigma_pi))
     try:
         begin_echo_lesson(model, include_act=True)
         model.eval()
@@ -98,8 +100,16 @@ def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync):
                     results[i] = reads[i]()
                 flat = [x for x in tree_flatten(results)[0] if torch.is_tensor(x)]
                 loss = sum(torch.nan_to_num(x.float(), neginf=0.).sum() for x in flat if x.requires_grad)
-                parameters = ((net.first.weight, net.idle_bias) if lagged else
-                              (model.inputSpace.look_network.ask.weight, model.outputSpace.motor_network.selection))
+                look = model.inputSpace.look_network
+                if net.use_sigma_pi:
+                    # The Sigma/Pi stacks learn locally, not by autograd:
+                    # the networks' other parameters are probed.
+                    parameters = ((*[p for p in net.parameters() if p.requires_grad],) if lagged else
+                                  (*[p for p in look.parameters() if p.requires_grad],
+                                   model.outputSpace.motor_network.selection))
+                else:
+                    parameters = ((net.first.weight, net.idle_bias) if lagged else
+                                  (look.ask.weight, model.outputSpace.motor_network.selection))
                 grads = torch.autograd.grad(loss, parameters, retain_graph=True, allow_unused=not lagged)
                 actual = [x.detach() for x in flat] + [g for g in grads if g is not None]
                 if expected is None:

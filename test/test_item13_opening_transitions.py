@@ -1,4 +1,5 @@
 """Predict the observed partner field of an admitted word or intensity."""
+import pytest
 import torch
 
 from ModelAttention import stage_symbol_bank
@@ -8,7 +9,16 @@ from test_item16_naming import naming_model
 from test_item16_scene_field import known, present
 
 
-def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, monkeypatch):
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, monkeypatch, sigma_pi):
+    import test_compiled_word_chunk as built
+    tiny = built._tiny_canonical_model
+
+    def predictors(*args, **kwargs):
+        kwargs['architecture_overrides'] = dict(kwargs.get('architecture_overrides') or {},
+                                                sigmaPiPredictors=sigma_pi)
+        return tiny(*args, **kwargs)
+    monkeypatch.setattr(built, '_tiny_canonical_model', predictors)
     model = naming_model(tmp_path, monkeypatch)
     use_eager_reading(monkeypatch)
     cases = [dict(text='two', scene=None), dict(text='', scene=[[3, 2, 0, 50]]),
@@ -35,7 +45,14 @@ def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, mon
         predictor = model.symbolSpace.expectation
         stage_symbol_bank(model, predictor)
         active = torch.ones(train_before.shape[1], dtype=torch.bool, device=train_before.device)
-        optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
+        assert predictor.word_predictor.use_sigma_pi is sigma_pi
+        # A linear predictor is an optimizer's. A Sigma/Pi one is no
+        # optimizer's (``training.inverseSigmaPi``): the same backward
+        # leaves its error on its stages' receipts, and the session's
+        # commit applies it as the local update.
+        session = model._inverse_session if sigma_pi else None
+        optimizer = None if sigma_pi else torch.optim.Adam(predictor.parameters(), lr=.015)
+        predictor.train()
         # Replay only the two observed fields. No labels or referents enter the objective.
         # Rare native readings can have less than .02 total activation
         # across the entire bank. Replay until the training predictions
@@ -45,9 +62,14 @@ def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, mon
         self_pair = torch.eye(len(cases), device=training.device, dtype=torch.bool)
         for step in range(8192):
             loss, live = opening_transition_loss(predictor, train_before, train_after, active)
-            optimizer.zero_grad()
-            loss[live].mean().backward()
-            optimizer.step()
+            if sigma_pi:
+                session.clear()
+                loss[live].mean().backward()
+                session.commit()
+            else:
+                optimizer.zero_grad()
+                loss[live].mean().backward()
+                optimizer.step()
             if (step + 1) % 128 == 0:
                 with torch.no_grad():
                     fitted = predictor.predict_sequence(train_before[seats].transpose(0, 1), 1)[:, 0]

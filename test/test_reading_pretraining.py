@@ -118,7 +118,39 @@ def test_missing_or_nonfinite_checkpoint_age_cannot_qualify(tmp_path):
             checkpoint_qualification(path, 'what is cat ?')
 
 
-def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tmp_path, monkeypatch, eager_reading):
+def request_credit(look, cost):
+    """How much of ``cost`` reaches each of the request's three readers:
+    the sought head (content), the avoided head (place) and the layer that
+    reads the encoding (the caller). Linear heads take the gradient on their
+    weights. A Sigma/Pi head learns locally (``InverseLearning``): what
+    reaches it is the error its stages' inverse receipts take, which the
+    local learner applies."""
+    if look.use_sigma_pi:
+        readers = [list(module.stages) for module in (look.ask, look.ask_against, look.encoder)]
+        leaves = [stage._inverse_receipt for stages in readers for stage in stages]
+    else:
+        readers = [[look.ask], [look.ask_against], [look.first]]
+        leaves = [module.weight for (module,) in readers]
+    grads = iter(torch.autograd.grad(cost, leaves, allow_unused=True, retain_graph=True))
+    credit = []
+    for stages in readers:
+        total = 0.
+        for stage in stages:
+            g = next(grads)
+            if g is None:
+                continue
+            if look.use_sigma_pi:
+                # The receipt holds the input, the output error and a count.
+                g = g[2 * stage.pi.nInput:-1]
+            total += float(g.abs().sum())
+        credit.append(total)
+    return tuple(credit)
+
+
+@pytest.mark.parametrize('sigma_pi, cut', ((False, False), (True, True), (True, False)),
+                         ids=('linear', 'sigma_pi', 'sigma_pi-uncut'))
+def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tmp_path, monkeypatch, eager_reading,
+                                                                              sigma_pi, cut):
     """Measure the ordinary expectation term on the actual request and percept grid."""
     import Attention
     from LookForecast import OccurrenceCredit
@@ -128,10 +160,9 @@ def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tm
     # This measures the gradient on a fixation. A completely free operator
     # draw can finish without a single look. Leave its request and every
     # occurrence choice free while supplying the look/enqueue mechanism.
-    # This gradient contract belongs to the three linear request maps.
-    # Inverse-owned Sigma/Pi stacks have no optimizer-owned head weights.
     model = model_for(tmp_path, monkeypatch, rules='look enqueue',
-                      architecture_overrides={'sigmaPiPredictors': 'false'})
+                      architecture_overrides={'sigmaPiPredictors': sigma_pi})
+    assert model.inputSpace.look_network.use_sigma_pi is sigma_pi
     from reading_fixtures import take_binary_rules
     take_binary_rules(model, monkeypatch)
     try:
@@ -149,12 +180,10 @@ def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tm
         def capture(credit, registry):
             register(credit, registry)
             cost = Error._value(registry._terms['attention.next_observation']).sum()
-            parameters = (model.inputSpace.look_network.ask.weight, model.inputSpace.look_network.ask_against.weight,
-                          model.inputSpace.look_network.first.weight)
-            content, place, caller, *choices = torch.autograd.grad(
-                cost, (*parameters, *policy), allow_unused=True, retain_graph=True)
-            assert all(value is None for value in choices)
-            gradients.append(tuple(float(g.abs().sum()) for g in (content, place, caller)))
+            if policy:
+                choices = torch.autograd.grad(cost, policy, allow_unused=True, retain_graph=True)
+                assert all(value is None for value in choices)
+            gradients.append(request_credit(model.inputSpace.look_network, cost))
         monkeypatch.setattr(OccurrenceCredit, 'register', capture)
         observe, match = OccurrenceCredit.measure, Error.pyramid_match
         fields = []
@@ -166,13 +195,22 @@ def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tm
                 context.setattr(Error, 'pyramid_match', staticmethod(capture_grid))
                 return observe(credit, anticipated, span, **kwargs)
         monkeypatch.setattr(OccurrenceCredit, 'measure', capture_observation)
+        # ``training.localBoundaryCut`` (on by default) stops credit at each
+        # Sigma/Pi stack's input; linear heads have no boundary to cut.
+        model.local_boundary_cut = cut
         optimizer = model.getOptimizer(lr=.01)
         for _ in range(2):
             policy.clear()
             read(model, 'This is This', training=True, optimizer=optimizer)
             model.End()
         assert policy
-        assert all(max(row[lane] for row in gradients) > 0 for lane in range(3))
+        assert all(max(row[lane] for row in gradients) > 0 for lane in range(2))
+        if cut:
+            # The heads learn from their own error; none crosses into the
+            # encoder that reads the encoding.
+            assert all(row[2] == 0. for row in gradients)
+        else:
+            assert max(row[2] for row in gradients) > 0
         observed = max(fields, key=lambda x: float(x.sum()))
         # Compare offline at the same width and mass, once at the native
         # places and once one byte away. Both inputs came from the look.

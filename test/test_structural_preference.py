@@ -1,6 +1,7 @@
 """Exact score ties use grammar structure; unequal scores still decide."""
 import pytest
 import torch
+from chooser_fixtures import neutral_head
 from torch import nn
 
 from Language import OperationSelectionLayer
@@ -63,22 +64,29 @@ def test_preference_never_overturns_a_better_score_or_unmasks_a_rule(dtype):
     assert int(structural_argmax(close, (False, True))) == 0
 
 
-def test_unary_and_generate_use_the_same_exact_tie_order():
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_unary_and_generate_use_the_same_exact_tie_order(sigma_pi):
     from Language import OperationSelectionLayer, LanguageSpace
     from types import SimpleNamespace as NS
     class Unary(_Candidate):
         def forward(self, x):
             return x
     ops = [Unary('opaque'), Unary('structural')]
-    layer = OperationSelectionLayer(d_model=4, unary_ops=ops)
+    layer = OperationSelectionLayer(d_model=4, unary_ops=ops, sigma_pi=sigma_pi)
     with torch.no_grad():
         for p in layer.chooser.parameters():
             p.zero_()
-        # Real MLP: the copy tool scores below the two exactly tied operators.
-        layer.chooser.tool_embedding[0, 0] = -1
-        layer.chooser.mlp[0].weight[0, 8] = 1
-        layer.chooser.mlp[-1].weight[0, 0] = 1
+        if not sigma_pi:
+            # Real MLP: the copy tool scores below the two exactly tied operators.
+            layer.chooser.tool_embedding[0, 0] = -1
+            layer.chooser.mlp[0].weight[0, 8] = 1
+            layer.chooser.mlp[-1].weight[0, 0] = 1
     _, _, routing = layer(torch.randn(2, 1, 4))
+    if sigma_pi:
+        # A Sigma/Pi chooser with every weight at zero scores every row
+        # exactly alike: the copy tool ties the two operators too.
+        logits = routing['logits']
+        assert torch.equal(logits, torch.zeros_like(logits))
     assert routing['op'].reshape(-1).tolist() == [1, 1]
     owner = NS(_generate_binary_ops=(), _generate_unary_ops=ops)
     scores = torch.tensor([[2., 2., -1.], [3., 2., -1.]])
@@ -98,8 +106,7 @@ def test_tie_preference_preserves_all_candidate_gradients_and_parameter_layout()
         ops=[_Candidate('opaque'), _Candidate('structural')])
     keys = set(layer.state_dict())
     with torch.no_grad():
-        layer.chooser.mlp[-1].weight.zero_()
-        layer.chooser.mlp[-1].bias.zero_()
+        neutral_head(layer.chooser)
     x = torch.randn(2, 2, 4)
     _, _, routing = layer(x)
     scores = routing['logits'][:, :-1]

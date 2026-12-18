@@ -376,14 +376,33 @@ def test_old_twin_checkpoint_keys_are_dropped_and_named(tmp_path, monkeypatch):
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch):
+@pytest.mark.parametrize('local, cut', ((False, False), (True, True), (True, False)),
+                         ids=('autograd', 'inverse_sigma_pi', 'inverse_sigma_pi-uncut'))
+def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch, local, cut):
+    """Autograd trains the motor network's weight and reaches the live
+    cognition it reads. Under ``training.inverseSigmaPi`` the network is no
+    optimizer's: its first stage takes the output error on its inverse
+    receipt and steps locally after the optimizer's, cut at its input
+    (``localBoundaryCut``) or not."""
     import SentencePath
     from What import What, WhatAnswer
     from reading_fixtures import SourceOrder, push_action, pushing
     from test_motor_cortex import _small_model
     from test_item17_places import nominate
 
+    # Under ``viterbiCredit`` the ascent's cognition is detached and takes
+    # one-step Bellman credit instead: the stroke's error reaches the
+    # cognition it reads only with that credit off.
+    import test_motor_cortex as motor_cortex
+    tiny = motor_cortex._tiny_canonical_model
+    def without_viterbi(*args, **kwargs):
+        kwargs['architecture_overrides'] = dict(kwargs.get('architecture_overrides') or {}, viterbiCredit=False)
+        return tiny(*args, **kwargs)
+    monkeypatch.setattr(motor_cortex, '_tiny_canonical_model', without_viterbi)
     model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
+    assert not hasattr(model, '_inverse_session')
+    model.inverse_sigma_pi = local
+    model.local_boundary_cut = cut
     try:
         nominate(model, ("alpha", "beta"))
         # Start with a visible stroke so the supervised step exercises paint
@@ -417,19 +436,29 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
             return project(cognitive_state, encoded=encoded, **given)
         monkeypatch.setattr(model.outputSpace.motor_network, 'project_concepts', capture_symbols)
         output = SentencePath.output
-        weight = model.outputSpace.motor_network.stages[0].pi.raw
+        first = model.outputSpace.motor_network.stages[0]
+        weight = first.pi.raw
         gradients = []
         def capture_output(*args, **kwargs):
             cost, construction, trace = output(*args, **kwargs)
             assert construction.trace[-1]['operation'] == 'output:single'
             assert bool(construction.answer_field.motor_activity.any())
-            back = torch.autograd.grad(cost.sum(), (*symbols, weight), retain_graph=True, allow_unused=True)
+            # The weight's credit: its gradient, or under local learning the
+            # output error on the stage's receipt.
+            learner = first._inverse_receipt if local else weight
+            read = [x for x in symbols if x.requires_grad]
+            back = torch.autograd.grad(cost.sum(), (*read, learner), retain_graph=True, allow_unused=True)
             live = [g for g in back[:-1] if g is not None]
-            assert live and back[-1] is not None
-            gradients.append((*live, back[-1]))
+            assert live
+            reached = back[-1]
+            assert reached is not None
+            if local:
+                reached = reached[2 * first.pi.nInput:-1]
+            gradients.append((*live, reached))
             return cost, construction, trace
         monkeypatch.setattr(SentencePath, 'output', capture_output)
         optimizer = model.getOptimizer(lr=.003)
+        assert weight.requires_grad is not local
         before = weight.detach().clone()
         model.runBatch(train=True, optimizer=optimizer, batchSize=1,
             questions=(What.supervised(0),),

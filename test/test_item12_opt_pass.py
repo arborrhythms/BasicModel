@@ -14,10 +14,11 @@ if str(BIN) not in sys.path:
     sys.path.insert(0, str(BIN))
 
 
-def test_codebook_normalized_linear_parity_and_inplace_safety():
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_codebook_normalized_linear_parity_and_inplace_safety(sigma_pi):
     from LookNetwork import LookNetwork, _CodebookNormalizedLinear
+    from chooser_fixtures import randomize_head
 
-    torch.manual_seed(0)
     B, V, D, H = 3, 256, 16, 24
 
     class DummyCodebook:
@@ -40,9 +41,8 @@ def test_codebook_normalized_linear_parity_and_inplace_safety():
     torch.testing.assert_close(got_grad, ref_grad, rtol=1e-5, atol=1e-6)
 
     # Small codebook (cloned in _inv_norm_cache) survives in-place W mutation before backward.
-    reader_small = LookNetwork(V, H, stack=(0, 0), concept_dim=D, codebook=cb)
-    with torch.no_grad():
-        reader_small.ask.weight.normal_(std=0.1)
+    reader_small = LookNetwork(V, H, stack=(0, 0), concept_dim=D, codebook=cb, sigma_pi=sigma_pi)
+    randomize_head(reader_small.ask, std=0.1)
     units = torch.randn(B, H, requires_grad=True)
     req = reader_small.request(units)
     cb.W[:10].add_(3.5)
@@ -53,9 +53,8 @@ def test_codebook_normalized_linear_parity_and_inplace_safety():
     # Large codebook bypasses cloning via _CodebookNormalizedLinear (still no in-place crash).
     big_V, big_D = 16000, 256  # > 4_000_000 elements -> uses _CodebookNormalizedLinear
     cb_big = DummyCodebook(torch.randn(big_V, big_D))
-    reader_big = LookNetwork(big_V, H, stack=(0, 0), concept_dim=big_D, codebook=cb_big)
-    with torch.no_grad():
-        reader_big.ask.weight.normal_(std=0.1)
+    reader_big = LookNetwork(big_V, H, stack=(0, 0), concept_dim=big_D, codebook=cb_big, sigma_pi=sigma_pi)
+    randomize_head(reader_big.ask, std=0.1)
     units_big = torch.randn(2, H, requires_grad=True)
     req_big = reader_big.request(units_big)
     cb_big.W[big_V - 10:].add_(2.0)

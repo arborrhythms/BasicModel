@@ -1,27 +1,32 @@
 """Compact look and salience preserve occupied physical seats and gradients."""
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from ConceptGeometry import prepare_geometry
 from LookNetwork import LookNetwork
+from chooser_fixtures import module_weights, randomize_head
+
+#: Both request heads: linear (``sigmaPiPredictors`` false) and Sigma/Pi.
+predictors = pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
 
 
-def _fixture():
+def _fixture(sigma_pi=None):
     book = torch.nn.Module()
     book.register_buffer('W', torch.randn(41, 8))
-    reader = LookNetwork(41, 6, concept_dim=8, codebook=book)
-    with torch.no_grad():
-        reader.ask.weight.normal_()
-        reader.ask_against.weight.normal_()
+    reader = LookNetwork(41, 6, concept_dim=8, codebook=book, sigma_pi=sigma_pi)
+    randomize_head(reader.ask)
+    randomize_head(reader.ask_against)
     layer = SimpleNamespace(_tensor_row_keys=dict.fromkeys((1, 5, 11, 30, 31, 32)))
     owner = SimpleNamespace(nVectors=41, similarity_codebook=book, _order_caps=lambda: (12, 18, 3, 8),
                             _concept_allocator=SimpleNamespace(_layers={0: layer}))
     return SimpleNamespace(inputSpace=SimpleNamespace(look_network=reader)), owner, layer
 
 
-def test_sparse_look_projection_and_centroid_fullgraph_gradients():
-    model, owner, layer = _fixture()
+@predictors
+def test_sparse_look_projection_and_centroid_fullgraph_gradients(sigma_pi):
+    model, owner, layer = _fixture(sigma_pi)
     reader = model.inputSpace.look_network
     ids = torch.tensor(list(layer._tensor_row_keys))
     h = torch.randn(3, 6, requires_grad=True)
@@ -33,7 +38,7 @@ def test_sparse_look_projection_and_centroid_fullgraph_gradients():
 
     def gradients(result):
         return torch.autograd.grad(sum(x.square().sum() for x in result),
-                                   (h, evidence, reader.ask.weight, reader.ask_against.weight),
+                                   (h, evidence, *module_weights(reader.ask), *module_weights(reader.ask_against)),
                                    retain_graph=True)
 
     request, given = read(h, field)
@@ -53,12 +58,15 @@ def test_sparse_look_projection_and_centroid_fullgraph_gradients():
         torch.testing.assert_close(gradients(observed), gradients(expected))
 
 
-def test_sparse_multi_order_encoding_matches_unpacked_per_order():
+@predictors
+def test_sparse_multi_order_encoding_matches_unpacked_per_order(sigma_pi):
     from LookNetwork import SharedEncoding
-    _, owner, layer = _fixture()
+    _, owner, layer = _fixture(sigma_pi)
     caps = owner._order_caps()
-    encoding = SharedEncoding(41, concept_dim=8, codebook=owner.similarity_codebook, order_caps=caps)
-    reader = LookNetwork(41, 6, concept_dim=8, codebook=owner.similarity_codebook, encoding=encoding)
+    encoding = SharedEncoding(41, concept_dim=8, codebook=owner.similarity_codebook, order_caps=caps,
+                              sigma_pi=sigma_pi)
+    reader = LookNetwork(41, 6, concept_dim=8, codebook=owner.similarity_codebook, encoding=encoding,
+                         sigma_pi=sigma_pi)
     ids = torch.tensor(list(layer._tensor_row_keys))
     evidence = torch.rand(3, len(ids), 2, requires_grad=True)
     field = evidence.new_zeros(3, reader.rows, 2).index_copy(1, ids, evidence)
@@ -75,8 +83,9 @@ def test_sparse_multi_order_encoding_matches_unpacked_per_order():
     torch.testing.assert_close(actual_grad, expected_grad)
 
 
-def test_empty_inventory_then_equal_count_reseat_rebinds_cached_projection():
-    model, owner, layer = _fixture()
+@predictors
+def test_empty_inventory_then_equal_count_reseat_rebinds_cached_projection(sigma_pi):
+    model, owner, layer = _fixture(sigma_pi)
     reader = model.inputSpace.look_network
     h = torch.rand(1, reader.width)
     field = torch.rand(1, reader.rows, 2)

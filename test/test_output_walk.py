@@ -338,6 +338,26 @@ def test_output_ignores_input_derivation_on_conceptual_slots(monkeypatch):
         m.symbolSpace.soft_reset()
 
 
+def _local_generate_stages(m, generate):
+    """The Sigma/Pi stages that hold the generate parameters no optimizer
+    owns (``training.inverseSigmaPi``), each with its inverse receipt."""
+    from SigmaPi4 import SigmaPi4Layer
+    local = {id(p) for p in generate if not p.requires_grad}
+    chooser = m.languageSpace.language_layer.operation_layer.chooser
+    stages = [stage for stage in chooser.modules() if isinstance(stage, SigmaPi4Layer)
+              and any(id(p) in local for p in stage.parameters())]
+    assert all(hasattr(stage, '_inverse_receipt') for stage in stages)
+    assert {id(p) for stage in stages for p in stage.parameters()} >= local
+    return stages
+
+
+def _receipt_errors(grads, params, stages):
+    """The parameters' gradients, then the output error on each stage's
+    receipt (which holds the input, the output error and a count)."""
+    return (*grads[:len(params)], *(None if g is None else g[2 * stage.pi.nInput:-1]
+                                    for g, stage in zip(grads[len(params):], stages)))
+
+
 def _policy_training_probe(m, opt, questions):
     """Inspect the shared projection and the unchanged walk-credit owners."""
     # Supply the absolute reading this ownership fixture needs. Derived PS
@@ -347,10 +367,19 @@ def _policy_training_probe(m, opt, questions):
     if not getattr(m, '_ownership_reading_forced', False):
         force_absolute_reading(m)
         m._ownership_reading_forced = True
-    params=list(m.languageSpace.generate_parameters())
+    generate=list(m.languageSpace.generate_parameters())
+    # An optimizer's generate parameters take the gradient. Under
+    # ``training.inverseSigmaPi`` a Sigma/Pi projection's are no optimizer's:
+    # its stages learn locally from the output error their receipts take.
+    params=[p for p in generate if p.requires_grad]
+    stages=_local_generate_stages(m, generate)
+    leaves=(*params, *(stage._inverse_receipt for stage in stages))
+    def credit(value):
+        grads=torch.autograd.grad(value.sum(), leaves, allow_unused=True, retain_graph=True)
+        return _receipt_errors(grads, params, stages)
     backward=m._backward_training_loss
     observed={'reconstruction':[], 'output':[], 'walk_routes':[], 'late_reconstruction':[]}
-    before=[p.detach().clone() for p in params]
+    before=[p.detach().clone() for p in generate]
     path_cost = m._sentence_path_cost
     def reconstruction_probe(*args, **kwargs):
         value = path_cost(*args, **kwargs)
@@ -363,9 +392,8 @@ def _policy_training_probe(m, opt, questions):
                        if name != 'reconstruction.walk_policy'}
         rest._disabled = set(registry._disabled)
         loss = rest.total(objective='reconstruction')
-        observed['reconstruction'].append(torch.autograd.grad(
-            loss.sum(), params, allow_unused=True, retain_graph=True) if loss is not None and loss.requires_grad
-            else (None,) * len(params))
+        observed['reconstruction'].append(credit(loss) if loss is not None and loss.requires_grad
+            else (None,) * len(leaves))
         return value
     m._sentence_path_cost = reconstruction_probe
     def probe(*args,**kwargs):
@@ -373,12 +401,12 @@ def _policy_training_probe(m, opt, questions):
         if costs is not None:
             # Restored walk credit is booked after the path-cost probe.
             value = costs.get('reconstruction')
-            observed['late_reconstruction'].append(torch.autograd.grad(
-                value.sum(), params, allow_unused=True, retain_graph=True)
-                if value is not None and value.requires_grad else (None,) * len(params))
+            observed['late_reconstruction'].append(credit(value)
+                if value is not None and value.requires_grad else (None,) * len(leaves))
         result=backward(*args,**kwargs)
         owner='output'  # the common sentence step contains both projection sides
-        observed[owner].append(tuple(None if p.grad is None else p.grad.detach().clone() for p in params))
+        observed[owner].append(_receipt_errors(
+            tuple(None if leaf.grad is None else leaf.grad.detach().clone() for leaf in leaves), params, stages))
         return result
     m._backward_training_loss=probe
     try:
@@ -402,7 +430,7 @@ def _policy_training_probe(m, opt, questions):
     finally:
         m._backward_training_loss=backward
         m._sentence_path_cost=path_cost
-    observed['changed']=[not torch.equal(p,old) for p,old in zip(params,before)]
+    observed['changed']=[not torch.equal(p,old) for p,old in zip(generate,before)]
     observed['mask']=m._last_answer_mask.tolist()
     assert not hasattr(m,'_output_policy_cost')
     assert all(g is None or not bool(g.abs().any()) for row in observed['reconstruction'] for g in row)
@@ -418,9 +446,13 @@ def test_runbatch_trains_generate_policy_from_output(supplied,eager_reading):
     try:
         got=_policy_training_probe(m,opt,(What.supervised(0),What.supervised(1)))
         owned=[id(p) for group in opt.param_groups for p in group['params']]
-        assert all(owned.count(id(p))==1 for p in m.languageSpace.generate_parameters())
+        generate=m.languageSpace.generate_parameters()
+        # A Sigma/Pi projection learns locally: no optimizer owns it.
+        trained=[p for p in generate if p.requires_grad]
+        assert trained and all(owned.count(id(p))==1 for p in trained)
+        assert not any(id(p) in owned for p in generate if not p.requires_grad)
         groups=m.objective_parameter_groups(opt)
-        assert all(any(p is candidate for candidate in groups['output']) for p in m.languageSpace.generate_parameters())
+        assert all(any(p is candidate for candidate in groups['output']) for p in trained)
     finally:
         m.End();m.symbolSpace.soft_reset()
 
@@ -707,7 +739,7 @@ def test_reverseoutput_evaluation_uses_its_policy_with_input_trace_present(monke
 
 
 
-def _generate_variant(tmp_path, names, remove_compose=()):
+def _generate_variant(tmp_path, names, remove_compose=(), sigma_pi=None):
     import xml.etree.ElementTree as ET
     from test_meronomy_ladder import _build_ladder_variant
     grammar = ET.parse(_ROOT / "data" / "ladder.grammar")
@@ -722,8 +754,11 @@ def _generate_variant(tmp_path, names, remove_compose=()):
             compose.remove(rule)
     path = tmp_path / "independent.grammar"
     grammar.write(path, encoding="unicode")
-    return _build_ladder_variant(tmp_path, "independent_generate", [
-        ("<grammar>ladder.grammar</grammar>", f"<grammar>{path}</grammar>")])
+    replacements = [("<grammar>ladder.grammar</grammar>", f"<grammar>{path}</grammar>")]
+    if sigma_pi is not None:
+        replacements.append(("<architecture>", "<architecture>\n    <sigmaPiPredictors>"
+                             f"{str(bool(sigma_pi)).lower()}</sigmaPiPredictors>"))
+    return _build_ladder_variant(tmp_path, "independent_generate", replacements)
 
 
 def test_output_rule_inventory_comes_from_generate_even_without_compose_rule(tmp_path):
@@ -746,14 +781,16 @@ def test_output_rule_inventory_comes_from_generate_even_without_compose_rule(tmp
         m.End();m.symbolSpace.soft_reset()
 
 
+@pytest.mark.parametrize("sigma_pi", [False, True], ids=['linear', 'sigma_pi'])
 @pytest.mark.parametrize("new_action", [False, True])
-def test_generate_checkpoint_keeps_the_walks_rows_and_their_moments(tmp_path, new_action):
+def test_generate_checkpoint_keeps_the_walks_rows_and_their_moments(tmp_path, new_action, sigma_pi):
     """The walk's choices are rows of the one chooser: a checkpoint keeps
     them and their Adam moments; one saved with the walk's own linear layer
     (``generate_policy``) loads without it, the rows keeping their values."""
     removed = ("sum",) if new_action else ()
-    m = _generate_variant(tmp_path, ("sum",), remove_compose=removed)
+    m = _generate_variant(tmp_path, ("sum",), remove_compose=removed, sigma_pi=sigma_pi)
     language = m.languageSpace
+    assert language.language_layer.operation_layer.chooser.use_sigma_pi is sigma_pi
     rows = language.generate_parameters()
     assert rows and not hasattr(language, 'generate_policy')
     m._materialize_answer_path()
@@ -763,16 +800,30 @@ def test_generate_checkpoint_keeps_the_walks_rows_and_their_moments(tmp_path, ne
     language.generate_policy_logits(torch.ones(1, language._generate_policy_width),
                                     torch.ones(1, choices, 8)).square().mean().backward()
     opt.step()
+    # A Sigma/Pi projection is no optimizer's (``training.inverseSigmaPi``):
+    # its stages take the same backward's error and step locally, and it
+    # has no moments.
+    session = getattr(m, '_inverse_session', None)
+    if session is not None:
+        session.commit()
     expected = [p.detach().clone() for p in rows]
-    moments = [{key: value.detach().clone() for key, value in opt.state[p].items()} for p in rows]
+    # Every row an optimizer owns took this cost and so has its moments.
+    assert all(p in opt.state for p in rows if p.requires_grad), \
+        [tuple(p.shape) for p in rows if p.requires_grad and p not in opt.state]
+    moments = [{key: value.detach().clone() for key, value in opt.state[p].items()}
+               if p.requires_grad else None for p in rows]
     path = tmp_path / "generate.ckpt"
     m.save_weights(str(path))
-    fresh = _generate_variant(tmp_path, ("sum",), remove_compose=removed)
+    fresh = _generate_variant(tmp_path, ("sum",), remove_compose=removed, sigma_pi=sigma_pi)
     try:
         assert fresh.load_weights(str(path), strict=True, require_match=True)
         restored_opt = fresh.getOptimizer(lr=1e-3)
+        owned = [id(q) for group in restored_opt.param_groups for q in group['params']]
         for p, value, moment in zip(fresh.languageSpace.generate_parameters(), expected, moments, strict=True):
             torch.testing.assert_close(p, value, rtol=0, atol=0)
+            if moment is None:
+                assert id(p) not in owned
+                continue
             for key, saved in moment.items():
                 torch.testing.assert_close(restored_opt.state[p][key], saved, rtol=0, atol=0)
         # A checkpoint of the walk's own layer: its keys are dropped.

@@ -194,7 +194,7 @@ def test_mlp_transform_chooser_score_factored_parity():
             return hidden.squeeze(-1).to(slot.dtype)
         return c.mlp(feat).squeeze(-1).to(slot.dtype)
 
-    torch.manual_seed(0)
+    # The factored score is the linear chooser's (sigmaPiPredictors false).
     for ordered, use_opt in ((False, False), (True, True)):
         chooser = MLPTransformChooser(
             d_model=16,
@@ -207,6 +207,7 @@ def test_mlp_transform_chooser_score_factored_parity():
             ordered_binary=ordered,
             binding_choices=True,
             n_late=2,
+            sigma_pi=False,
         )
         with torch.no_grad():
             if hasattr(chooser, "reference_choice"):

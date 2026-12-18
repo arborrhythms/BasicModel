@@ -32,6 +32,7 @@ from Layers import SelectedSigma  # noqa: E402
 from Language import LanguageSpace  # noqa: E402
 from Memory import LTM0, STMChunks  # noqa: E402
 from LookNetwork import LookNetwork  # noqa: E402
+from chooser_fixtures import module_weights  # noqa: E402
 from SentenceAttends import Attends, strongest  # noqa: E402
 from ValueOps import clause_field, cover_loss, remember_clause, residual_field  # noqa: E402
 from What import What, WhatAnswer  # noqa: E402
@@ -141,10 +142,11 @@ def test_look_stamps_state_into_first_pi_and_four_use_cases():
     assert [bool(x > 0.5) for x in confirmed_absence.tolist()] == [False, False, False, True]
 
 
-def test_look_network_learns_against_lane():
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_look_network_learns_against_lane(sigma_pi):
     """LookNetwork exposes learnable ask_against parameters."""
     for cdim in (0, 8):
-        rr = LookNetwork(rows=6, width=8, concept_dim=cdim, stack=(4, 4), codebook=None)
+        rr = LookNetwork(rows=6, width=8, concept_dim=cdim, stack=(4, 4), codebook=None, sigma_pi=sigma_pi)
         if cdim > 0:
             cb_w = torch.randn(6, cdim)
             rr._codebook_weights_and_inv_norm = lambda d, dt, w=cb_w: (
@@ -156,7 +158,10 @@ def test_look_network_learns_against_lane():
         assert req.shape == (6, 2, 2)
         loss = (req[..., 1] - 0.8).square().sum()
         loss.backward()
-        assert rr.ask_against.weight.grad is not None and float(rr.ask_against.weight.grad.abs().sum()) > 0.0
+        # A Sigma/Pi head's weights are shared by every output: the
+        # gradient reaches the head as a whole.
+        grads = [p.grad for p in module_weights(rr.ask_against) if p.grad is not None]
+        assert grads and sum(float(g.abs().sum()) for g in grads) > 0.0
 
 
 def _stm_tree(values, children, vine, *, capacity=4, operators=None):
@@ -457,11 +462,11 @@ def test_the_residual_is_what_the_cover_leaves_and_is_zero_once_covered():
     assert float(residual_field(field, 2 * torch.ones_like(field)).abs().sum()) == 0.0
 
 
-def _remember_model(tmp_path, monkeypatch, rules, *, compiled=False):
+def _remember_model(tmp_path, monkeypatch, rules, *, compiled=False, architecture=None):
     """The model of the remember tests. ``compiled``: the loop is left as a
     compiled run has it (the ``eager`` backend, ``torch.while_loop`` its
     own), for ``enable_compiled_step``; otherwise the same bodies run with
-    no graph capture."""
+    no graph capture. ``architecture``: further overrides."""
     if compiled:
         import util
         monkeypatch.setattr(util, "TheCompileBackend", "eager")
@@ -475,7 +480,7 @@ def _remember_model(tmp_path, monkeypatch, rules, *, compiled=False):
         dimension=16,
         ltm_capacity=64,
         language_overrides={"rulesAvailable": rules},
-        architecture_overrides={"stmSentenceReset": True},
+        architecture_overrides={"stmSentenceReset": True, **(architecture or {})},
     )
     # These rows are read with no answer supplied.
     model.inputSpace.data.has_supervised_outputs = False
@@ -615,7 +620,10 @@ def test_segment_score_function_credits_each_round_with_its_own_difference():
 def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path, monkeypatch):
     """ΔC = (ℓ_1 − ℓ_0) + the cost of the rounds up to the remember; none after it. A second remember fails."""
     from SentenceAttends import REM_LOSS, REM_ROUND, REM_VALID
-    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember dequeue")
+    # The clause credit's own formula: Bellman credit (viterbiCredit, the
+    # default) backs it up through the rounds' values; test_viterbi_sigmapi.
+    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember dequeue",
+                            architecture={"viterbiCredit": False})
     from test_item17_places import nominate
     from test_item18_expect import read
     try:
@@ -939,40 +947,46 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
         def __init__(self, W):
             self.W = W
 
-    for cdim in (0, 8):
-        codebook = _Codebook(torch.randn(6, 8)) if cdim > 0 else None
-        rr = LookNetwork(rows=6, width=8, concept_dim=cdim, stack=(4, 4), codebook=codebook)
-        h = torch.randn(2, 8)
-        torch.testing.assert_close(rr.request(h)[..., 0], rr.request(h)[..., 1])
-        with torch.no_grad():
-            rr.set_ask_start(-6.0)
-        req_after = rr.request(h)
-        torch.testing.assert_close(req_after[..., 0], req_after[..., 1])
+    # Both request heads: linear (sigmaPiPredictors false) and Sigma/Pi.
+    for sigma_pi in (False, True):
+        for cdim in (0, 8):
+            codebook = _Codebook(torch.randn(6, 8)) if cdim > 0 else None
+            rr = LookNetwork(rows=6, width=8, concept_dim=cdim, stack=(4, 4), codebook=codebook,
+                             sigma_pi=sigma_pi)
+            h = torch.randn(2, 8)
+            torch.testing.assert_close(rr.request(h)[..., 0], rr.request(h)[..., 1])
+            with torch.no_grad():
+                rr.set_ask_start(-6.0)
+            req_after = rr.request(h)
+            torch.testing.assert_close(req_after[..., 0], req_after[..., 1])
 
-    # 2. Gradient from a loss on a concept's against pile reaches ask_against.weight through s * x.
-    rr = LookNetwork(rows=2, width=4, concept_dim=0, stack=(0, 0), codebook=None)
-    with torch.no_grad():
-        rr.set_ask_start(-2.0)  # s ~ 0.12 < x = 0.9 so the request gradient is scaled by 0.9
-    sigma = SelectedSigma(2, 2, 3)
-    sigma.select([0, 1], torch.tensor([[0, 1, -1], [0, 1, -1]]))
-    write_place(sigma, 0, 0, 1.0, negated=True)
-    write_place(sigma, 1, 1, 1.0)
-    owner_ns = SimpleNamespace(nVectors=2, order_zero=sigma)
-    orig_above = Salience.above
-    Salience.above = lambda owner, req, **kw: req
-    try:
-        units = torch.ones(1, 4)
-        req = rr.request(units)  # [2, 1, 2]
-        s = Salience.asked_rows_lanes(owner_ns, [0, 1], req)  # [2, 1, 2]
-        x = torch.full((2, 1, 1, 1), 0.9)
-        filtered = attended_presence(s[:, :, None, :], x)
-        out = sigma(filtered, [0, 1], [0, 1], paired=True, filtered_presence=True)
-        loss = -out[0, 0, 0, 1]  # encourage higher against pile on concept 0
-        loss.backward()
-    finally:
-        Salience.above = orig_above
-    assert rr.ask_against.weight.grad is not None
-    assert float(rr.ask_against.weight.grad.abs().sum()) > 0.0
+        # 2. Gradient from a loss on a concept's against pile reaches ask_against.weight through s * x.
+        rr = LookNetwork(rows=2, width=4, concept_dim=0, stack=(0, 0), codebook=None, sigma_pi=sigma_pi)
+        with torch.no_grad():
+            rr.set_ask_start(-2.0)  # s ~ 0.12 < x = 0.9 so the request gradient is scaled by 0.9
+        sigma = SelectedSigma(2, 2, 3)
+        sigma.select([0, 1], torch.tensor([[0, 1, -1], [0, 1, -1]]))
+        write_place(sigma, 0, 0, 1.0, negated=True)
+        write_place(sigma, 1, 1, 1.0)
+        owner_ns = SimpleNamespace(nVectors=2, order_zero=sigma)
+        orig_above = Salience.above
+        Salience.above = lambda owner, req, **kw: req
+        try:
+            units = torch.ones(1, 4)
+            req = rr.request(units)  # [2, 1, 2]
+            s = Salience.asked_rows_lanes(owner_ns, [0, 1], req)  # [2, 1, 2]
+            x = torch.full((2, 1, 1, 1), 0.9)
+            filtered = attended_presence(s[:, :, None, :], x)
+            out = sigma(filtered, [0, 1], [0, 1], paired=True, filtered_presence=True)
+            loss = -out[0, 0, 0, 1]  # encourage higher against pile on concept 0
+            loss.backward()
+        finally:
+            Salience.above = orig_above
+        # A Sigma/Pi head's weights are shared by every output: the
+        # gradient reaches the head as a whole.
+        grads = [p.grad for p in module_weights(rr.ask_against) if p.grad is not None]
+        assert grads
+        assert sum(float(g.abs().sum()) for g in grads) > 0.0
 
     # 3. Parameter off: openStateAttention=false leaves field unfiltered while still writing bank .state pairs.
     use_eager_reading(monkeypatch)
@@ -1131,7 +1145,10 @@ def test_a_row_that_remembers_nothing_is_credited_against_the_batch(tmp_path, mo
     """K = 0: no clause to leave out. Every round of the row is given its
     loss of the empty WFF less the batch's mean loss, and the cost of its
     rounds, so an early done is not without a gradient."""
-    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember dequeue")
+    # The clause credit's own formula: Bellman credit (viterbiCredit, the
+    # default) backs it up through the rounds' values; test_viterbi_sigmapi.
+    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember dequeue",
+                            architecture={"viterbiCredit": False})
     from test_item17_places import nominate
     from test_item18_expect import read
     try:

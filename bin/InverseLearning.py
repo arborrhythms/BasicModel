@@ -657,6 +657,14 @@ class InverseConceptualOrderTrainer:
     def _sigma_rows(self, sigma, rows, delta, ids, inputs, lr):
         """Only contract the two live axes. No [inventory,K,B,E,2] gather."""
         live = self._active(delta)
+        # A frozen concept's row does not move: the gradient path zeroes its
+        # entries (Layers._zero_frozen_rows; order zero's rows are read from
+        # the owner, as ConceptualSpace._zero_frozen_entries reads them).
+        frozen = set(getattr(sigma, 'frozen_rows', ()))
+        if sigma is getattr(self.cs, 'order_zero', None) and getattr(self.cs, '_frozen_concepts', None):
+            frozen |= {row for row in self.cs._frozen_rows() if row < sigma.nOutput}
+        if frozen:
+            live = live & ~torch.isin(rows, torch.tensor(sorted(frozen), dtype=rows.dtype, device=rows.device))
         rows, delta = rows[live], delta[live]
         used = self._active(inputs) & (ids >= 0) & (ids < sigma.nInput)
         if hasattr(sigma, 'source_range'):

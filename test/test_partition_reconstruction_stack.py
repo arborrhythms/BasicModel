@@ -118,12 +118,20 @@ def test_reconstruction_stack_roundtrip():
 # Task 5.3 -- discourse predictor input width narrowed to S only
 # ---------------------------------------------------------------------------
 
-def test_activation_predictor_parameter_width_does_not_scale_with_bank():
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_activation_predictor_parameter_width_does_not_scale_with_bank(monkeypatch, sigma_pi):
     from Layers import SymbolExpectation
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        sigma_pi if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
     small=SymbolExpectation(4,6,8,concept_dim=12)
     small.set_symbol_bank(torch.eye(small.concept_dim))
     large=SymbolExpectation(100000,6,8,concept_dim=12)
     large.set_symbol_bank(torch.eye(large.concept_dim))
     assert [p.shape for p in small.parameters()]==[p.shape for p in large.parameters()]
-    assert small._inter_predictor.context[0].in_features == 4 * 12
+    assert small._inter_predictor.use_sigma_pi == sigma_pi
+    context = small._inter_predictor.context
+    # The context's inputs: the linear first layer's, or the Sigma/Pi stack's.
+    assert (context.inputs if sigma_pi else context[0].in_features) == 4 * 12
     assert small.word_predictor is small._inter_predictor

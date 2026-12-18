@@ -55,11 +55,17 @@ def test_sentence_attends_lower_and_with_own_accept_none():
     assert empty_bank_inputs.own is not None and empty_bank_inputs.own.shape == (1, 0)
 
 
-def test_action_respects_lane_rollover_opening_before():
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_action_respects_lane_rollover_opening_before(monkeypatch, sigma_pi):
     from BasicPercepts import attended_capacity
     from MotorCortex import empty_canvas
     from SentenceAttends import Attends, LookInputs
+    from chooser_fixtures import randomize_head
+    from util import TheXMLConfig
 
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        sigma_pi if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
     model = student()
     try:
         with torch.no_grad():
@@ -68,10 +74,16 @@ def test_action_respects_lane_rollover_opening_before():
         V = int(owner.nVectors)
         B = 2
         net = model.outputSpace.motor_network
+        assert net.use_sigma_pi == sigma_pi
         with torch.no_grad():
             owner.order_zero.candidate_weight.uniform_(.2, .6)
-            for param in (net.previous_gain, net.previous_band, net.current_gain, net.pressure):
-                param.normal_(std=0.25)
+            if net.use_sigma_pi:
+                # The Sigma/Pi heads' zero-start last stages.
+                for head in (net.previous_band_sp, net.current_band_sp, net.pressure_sp):
+                    randomize_head(head, std=0.25)
+            else:
+                for param in (net.previous_gain, net.previous_band, net.current_gain, net.pressure):
+                    param.normal_(std=0.25)
             net.select_bias.fill_(2.0)
             net.emit_bias.fill_(-2.0)
 

@@ -183,7 +183,7 @@ def test_graph_intersection_union_and_overlap_with_visualize(tmp_path, monkeypat
                 weigh(owner, owner.add_concept_edge(p, ch), 1.0)
             only_stated(alloc0, p)
 
-        looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner, quantize_unidentified=False))
+        looks = SimpleNamespace(model=model, _walk_state=SimpleNamespace(owner=owner, quantize_unidentified=False))
         sel = torch.tensor([True])
         cap = attended_capacity()
 

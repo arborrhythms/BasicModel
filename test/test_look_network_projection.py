@@ -7,6 +7,10 @@ import torch
 import torch.nn.functional as F
 
 from LookNetwork import LookNetwork, _centroid, _normalized_linear
+from chooser_fixtures import randomize_head
+
+#: Both request heads: linear (``sigmaPiPredictors`` false) and Sigma/Pi.
+predictors = pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
 
 
 def peak_bytes(call, path):
@@ -69,12 +73,12 @@ def test_given_reads_both_fields_from_native_bank_in_bf16():
         assert bank.data_ptr() != book.W.data_ptr()
 
 
-def test_request_backward_uses_forward_bank_after_online_update():
+@predictors
+def test_request_backward_uses_forward_bank_after_online_update(sigma_pi):
     book = torch.nn.Module()
     book.register_buffer("W", torch.randn(4201, 257))
-    reader = LookNetwork(len(book.W), 8, concept_dim=257, codebook=book)
-    with torch.no_grad():
-        reader.ask.weight.normal_()
+    reader = LookNetwork(len(book.W), 8, concept_dim=257, codebook=book, sigma_pi=sigma_pi)
+    randomize_head(reader.ask)
     h = torch.randn(3, 8, dtype=torch.bfloat16, requires_grad=True)
     with torch.autocast("cpu", torch.bfloat16):
         output = reader.request(h)
@@ -134,12 +138,13 @@ def test_compiled_normalized_linear_reuses_graph_and_preserves_gradient(amp):
     assert counter.frame_count == 1
 
 
-def test_look_networks_from_native_bank_in_bf16():
+@predictors
+def test_look_networks_from_native_bank_in_bf16(sigma_pi):
     book = torch.nn.Module()
     book.register_buffer("W", torch.randn(17003, 257))
-    reader = LookNetwork(len(book.W), 16, concept_dim=book.W.shape[1], codebook=book)
+    reader = LookNetwork(len(book.W), 16, concept_dim=book.W.shape[1], codebook=book, sigma_pi=sigma_pi)
+    randomize_head(reader.ask, std=0.05)
     with torch.no_grad():
-        reader.ask.weight.normal_(std=0.05)
         reader.ask_bias.fill_(-0.2)
 
     h_fp32 = torch.randn(4, 16, requires_grad=True)

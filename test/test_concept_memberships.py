@@ -192,7 +192,8 @@ def test_pruning_a_feature_preserves_the_other_tower_at_the_same_address():
     assert not order_zero_reads(cs)
 
 
-def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
+@pytest.mark.parametrize('local', [False, True], ids=['autograd', 'inverse_sigma_pi'])
+def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path, local):
     from test_grounded_xor import grounded_model
     model, _ = grounded_model(tmp_path)
     cs = model.conceptualSpaces[0]
@@ -201,16 +202,33 @@ def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
     basic_feature(cs, frozen, 'ws', 0, size=1.0, parts=(65,))
     basic_feature(cs, live, 'ws', 1, size=1.0, parts=(65,))
     cs.freeze_concept(100)
+    model.inverse_sigma_pi = local
     model.getOptimizer(lr=.001)
     assert {row for row, _ in order_zero_reads(cs)} == {frozen, live}
     # The members are the order-zero Sigma's entries, and a frozen
     # concept's entries receive no gradient.
     assert {row for row, _ in order_zero_reads(cs)} == {frozen, live}
     sigma = cs.order_zero
-    sigma.weight.sum().backward()
-    rows = sigma.entry_row
-    assert float(sigma.value.grad[rows == frozen].abs().sum()) == 0
-    assert float(sigma.value.grad[rows == live].abs().sum()) > 0
+    if not local:
+        sigma.weight.sum().backward()
+        rows = sigma.entry_row
+        assert float(sigma.value.grad[rows == frozen].abs().sum()) == 0
+        assert float(sigma.value.grad[rows == live].abs().sum()) > 0
+        return
+    # Under inverse Sigma/Pi the order-zero Sigma is no optimizer's: its
+    # entries learn locally from the reconstruction error at their rows.
+    # The same error at both members must move only the live one.
+    trainer = next(t for t in model._inverse_session.sparse if t.cs is cs)
+    rows = torch.tensor([frozen, live])
+    columns = torch.tensor([int(sigma.table[frozen, 0]), int(sigma.table[live, 0])])
+    present = torch.tensor([[[1., 0.]], [[1., 0.]]])
+    # An off-diagonal route error, so the route-norm cap cannot absorb it.
+    error = torch.tensor([[[0., 1.]], [[0., 1.]]])
+    before = sigma.four_routes.detach().clone()
+    trainer._sigma_rows(sigma, rows, error, columns, present, .1)
+    change = (sigma.four_routes.detach() - before).flatten(1).abs().sum(1).view(sigma.nOutput, sigma.K).sum(1)
+    assert float(change[frozen]) == 0
+    assert float(change[live]) > 0
 
 
 def test_definition_boundary_preserves_gradient_owned_codes(tmp_path):

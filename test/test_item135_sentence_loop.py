@@ -1,16 +1,20 @@
 """A canonical sentence reads and composes both words through its closing choice."""
+import pytest
 import torch
 
 
-def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, taught_models):
+@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, taught_models, sigma_pi):
     import util
     from SentenceAttends import Attends
     from reading_fixtures import SourceOrder
     from test_item18_expect import lesson, read
+    from chooser_fixtures import learned_credit
 
     # The reading operators, named as a unit: this model has learned no grammar.
     from test_item18_expect import READING
-    model = lesson(tmp_path, monkeypatch, READING)
+    model = lesson(tmp_path, monkeypatch, READING, architecture_overrides={'sigmaPiPredictors': sigma_pi})
+    assert model.attention_network.use_sigma_pi is sigma_pi
     model._attention_supplied_reading = SourceOrder()
     # The rounds are supplied in the test only: the loop forces no push, and
     # an untaught chooser offered every operator (unmasked by legality since
@@ -18,6 +22,15 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
     # binary rule is taken where one is offered, and done closes the row.
     from reading_fixtures import take_binary_rules; take_binary_rules(model, monkeypatch)
     model.eval()
+    if sigma_pi:
+        # A Sigma/Pi stage keeps its inverse receipt only in training mode,
+        # its forward the same either way. Hold the policy's stages there
+        # through the evaluation read, so that what reaches them is seen.
+        from SigmaPi4 import SigmaPi4Layer
+        for stage in model.attention_network.modules():
+            if isinstance(stage, SigmaPi4Layer):
+                stage.training = True
+                monkeypatch.setattr(stage, 'train', lambda mode=True, stage=stage: stage, raising=False)
     original = Attends.run
     paths = []
 
@@ -29,10 +42,11 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
                 result = original(path, stack)
                 # This choice followed the first shift. Its policy must still
                 # receive credit after the remaining looks and the close.
+                # A Sigma/Pi policy is no optimizer's: what reaches it is the
+                # error its stages' inverse receipts take.
                 first = path.rounds[1]['scores'].sum()
-                parameters = tuple(model.attention_network.parameters())
-                grads = torch.autograd.grad(first, parameters, allow_unused=True)
-                assert any(g is not None and g.isfinite().all() and g.abs().sum() > 0 for g in grads)
+                credit = learned_credit(model.attention_network, first)
+                assert any(0 < value < float('inf') for value in credit.values()), credit
         paths.append(path)
         return result
 

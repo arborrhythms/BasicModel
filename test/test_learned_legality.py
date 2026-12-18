@@ -98,7 +98,12 @@ def test_the_words_left_row_teaches_attention_what_cannot_run():
         # that cannot run (row 1), where done is right.
         loss = -probs[0, 0].log() + 4.0 * probs[1, 0] - probs[1, 1].log()
         loss.backward()
-        reached = max(reached, float(attention.proprio_proj.weight.grad.abs().sum()))
+        # The proprioceptive record's own weights: dense, proprio_proj; under
+        # Sigma/Pi the encoder's input stage, whose other inputs (the fields)
+        # are zero here and pass nothing.
+        entry = (attention.encoder.stages[0].parameters() if attention.use_sigma_pi
+                 else (attention.proprio_proj.weight,))
+        reached = max(reached, sum(float(p.grad.abs().sum()) for p in entry if p.grad is not None))
         opt.step()
 
     assert reached > 0.0

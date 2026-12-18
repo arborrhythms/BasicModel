@@ -49,7 +49,7 @@ class Trace:
             value = activate(atoms, presence, evidence=evidence)
             caller = traceback.extract_stack()[-2]
             where = f'{caller.name}:{caller.lineno}'
-            if caller.name != 'stage_cs_lang':
+            if caller.name != 'lexical_leaf':
                 return value
             self.add(f'leaf ({where}): word_atoms (presence {float(presence.reshape(-1)[0]):.3f}, '
                      f'evidence {[round(float(x), 3) for x in evidence.reshape(-1)[:2]]})', atoms[0])

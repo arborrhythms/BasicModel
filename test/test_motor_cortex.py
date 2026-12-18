@@ -42,6 +42,17 @@ def _small_model(tmp_path, monkeypatch, *, rules="look done enqueue act remember
     return model
 
 
+def _stage_learns(credit, name, stage):
+    """A motor stage's credit: the gradient on its ``pi.raw`` (an
+    optimizer's parameter) or, once ``getOptimizer`` has started the
+    inverse session (``nominate`` reads through one), the output error its
+    inverse receipt takes, which the session's commit applies."""
+    if hasattr(stage, '_inverse_receipt'):
+        return credit[name + '._inverse_receipt'] > 0
+    grad = stage.pi.raw.grad
+    return grad is not None and bool(grad.isfinite().all()) and bool(grad.ne(0).any())
+
+
 def _known_rows(model):
     owner = model._concept_owner()
     return sorted({
@@ -51,13 +62,21 @@ def _known_rows(model):
     })
 
 
-def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weights(tmp_path, monkeypatch):
+@pytest.mark.parametrize('cut', (True, False), ids=('cut', 'uncut'))
+def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weights(tmp_path, monkeypatch, cut):
     from BasicPercepts import WHERE_WIRES
     from test_item17_places import nominate
 
     model = _small_model(tmp_path, monkeypatch)
+    # training.localBoundaryCut, read when nominate's getOptimizer starts
+    # the inverse session: with the cut, a stack's local learner keeps the
+    # error and nothing reaches what enters only through the stack's input.
+    model.local_boundary_cut = cut
     try:
         nominate(model, ("alpha", "beta"))
+        # The names were read in eval; what follows is what training reaches
+        # (a local learner takes its error only in training).
+        model.train()
         owner = model._concept_owner()
         mnet = model.outputSpace.motor_network
         assert isinstance(mnet, MotorNetwork)
@@ -103,12 +122,24 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         torch.testing.assert_close(painted[2][0, 0], grid[0], rtol=0, atol=0)
 
         loss = activity.sum() + stroke_where.sum()
+        from chooser_fixtures import learned_credit
+        credit = learned_credit(mnet, loss)
         loss.backward()
+        # The symbols are read beside the stack too; the tail only through it.
         assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
-        assert tail.grad is not None and bool(tail.grad.ne(0).any())
-        assert mnet.stages[0].pi.raw.grad is not None and bool(mnet.stages[0].pi.raw.grad.ne(0).any())
-        assert mnet.tail_scale.grad is not None and bool(mnet.tail_scale.grad.ne(0).any())
-        assert any(p.grad is not None and bool(p.grad.ne(0).any()) for p in mnet.stages[-1].sigma.parameters())
+        # tail_scale weighs the tail on its way into the stack.
+        if cut:
+            assert tail.grad is None or not bool(tail.grad.any())
+            assert mnet.tail_scale.grad is None or not bool(mnet.tail_scale.grad.any())
+        else:
+            assert tail.grad is not None and bool(tail.grad.ne(0).any())
+            assert mnet.tail_scale.grad is not None and bool(mnet.tail_scale.grad.ne(0).any())
+        assert _stage_learns(credit, 'stages.0', mnet.stages[0])
+        last = len(mnet.stages) - 1
+        if hasattr(mnet.stages[-1], '_inverse_receipt'):
+            assert _stage_learns(credit, f'stages.{last}', mnet.stages[-1])
+        else:
+            assert any(p.grad is not None and bool(p.grad.ne(0).any()) for p in mnet.stages[-1].sigma.parameters())
         assert mnet.where_scale.grad is not None and bool(mnet.where_scale.grad.ne(0).any())
 
         # The same nonzero learned displacement scales with the grid.
@@ -294,6 +325,7 @@ def test_motor_layers_read_cognition_once_per_stage(tmp_path, monkeypatch, depth
         from test_item17_places import nominate
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
         nominate(model, ("alpha", "beta"))
+        model.train()  # what training reaches: a local learner takes its error only in training
         known = _known_rows(model)
         assert len(known) >= 2
         state = CognitiveState.from_open(torch.rand(2, motor.rows, 2, requires_grad=True))
@@ -309,10 +341,12 @@ def test_motor_layers_read_cognition_once_per_stage(tmp_path, monkeypatch, depth
         assert calls == list(motor.stages)
         assert values.shape == state.symbols.shape
         assert where.shape[0] == len(state.symbols)
-        values[:, known[0], 0].sum().backward()
-        for layer in motor.stages:
-            grad = layer.pi.raw.grad
-            assert grad is not None and grad.isfinite().all() and grad.ne(0).any()
+        cost = values[:, known[0], 0].sum()
+        from chooser_fixtures import learned_credit
+        credit = learned_credit(motor, cost)
+        cost.backward()
+        for i, layer in enumerate(motor.stages):
+            assert _stage_learns(credit, f'stages.{i}', layer)
 
         def project(symbols):
             live = state.with_symbols(symbols)

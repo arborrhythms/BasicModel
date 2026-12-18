@@ -133,12 +133,18 @@ def test_unit_the_perceptual_inverse_paste_and_the_pyramid(tmp_path, monkeypatch
             held.setdefault('field', field)
             held.setdefault('wanted', wanted.detach())
             value = errors._value(errors._terms[name + '.pyramid'])
+            # Under ``training.inverseSigmaPi`` a Sigma/Pi weight is no
+            # optimizer's and takes no gradient (printed 'local').
+            weights = dict(zip(('sigma', 'where_entries', 'grid'),
+                               (sigma.value, basic.where_entries, registry.grid)))
+            differentiable = [k for k, w in weights.items() if w.requires_grad]
             with torch.enable_grad():
-                grads = ([None] * 3 if not value.requires_grad else
-                         torch.autograd.grad(value.sum(), [sigma.value, basic.where_entries, registry.grid],
+                grads = ([None] * len(differentiable) if not value.requires_grad or not differentiable else
+                         torch.autograd.grad(value.sum(), [weights[k] for k in differentiable],
                                              allow_unused=True, retain_graph=True))
-            print('in the read, gradient of', name + '.pyramid', round(float(value.sum()), 4),
-                  {k: None if g is None else float(g.norm()) for k, g in zip(('sigma', 'where_entries', 'grid'), grads)})
+            reached = dict.fromkeys(weights, 'local')
+            reached.update({k: None if g is None else float(g.norm()) for k, g in zip(differentiable, grads)})
+            print('in the read, gradient of', name + '.pyramid', round(float(value.sum()), 4), reached)
             return wanted
         monkeypatch.setattr(SentenceField, 'charge', charged)
         read(model, 'This is Felix.', training=True, optimizer=model.getOptimizer(lr=0.))

@@ -132,12 +132,15 @@ def test_flag_off_matches_implicit_default_exactly(tmp_path, monkeypatch):
 
 def test_enabling_blink_preserves_checkpoint_menu_and_feedback(tmp_path, monkeypatch):
     from test_item18_expect import lesson
-    old = lesson(tmp_path, monkeypatch, 'look enqueue imagine done')
+    # The menu's rows extended in place are the linear head's
+    # (sigmaPiPredictors false); a Sigma/Pi menu head starts as built.
+    linear = {'sigmaPiPredictors': False}
+    old = lesson(tmp_path, monkeypatch, 'look enqueue imagine done', linear)
     try:
         with torch.no_grad():
             for name in ('op_head', 'op_bias', 'progress_menu'):
                 getattr(old.attention_network, name).normal_()
-        new = lesson(tmp_path, monkeypatch, 'look enqueue imagine blink done', dict(sensoryField=True))
+        new = lesson(tmp_path, monkeypatch, 'look enqueue imagine blink done', dict(sensoryField=True, **linear))
         try:
             assert new.languageSpace.rule_names == (*old.languageSpace.rule_names, 'blink')
             assert new.languageSpace.writes('blink') == new.languageSpace.writes('imagine') == {'activation'}

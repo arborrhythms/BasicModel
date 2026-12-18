@@ -426,7 +426,8 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
     assert not dark.current[0].count_nonzero()
 
 
-def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sigma_pi", (False, True), ids=("linear", "sigma_pi"))
+def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, monkeypatch, sigma_pi):
     """End-to-end live-loop check on BasicModel: look 1/8 recency decay,
     dequeue() returning STM concept directly back to CognitiveState (after nothing() darkens),
     and bind() -> BindSymbolLinks refcount/scheduled-delete + CognitiveState.bind_slice -> AttentionNetwork."""
@@ -446,7 +447,7 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         dimension=16,
         ltm_capacity=64,
         language_overrides={"rulesAvailable": "look done enqueue dequeue apply cognize nothing everything"},
-        architecture_overrides={"stmSentenceReset": True},
+        architecture_overrides={"stmSentenceReset": True, "sigmaPiPredictors": sigma_pi},
     )
     try:
         nominate(model, ("alpha", "beta"))
@@ -524,7 +525,11 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         assert seat >= int(owner.nVectors)
         tail = owner.mtm.bind_links.tail_activations(1, device=cog.symbols.device, dtype=cog.symbols.dtype)
         with torch.no_grad():
-            model.attention_network.tail_proj.weight.fill_(0.2)
+            if not model.attention_network.use_sigma_pi:
+                # Open the linear network's zero-start tail projection. The
+                # Sigma/Pi encoder reads the tail beside its other inputs,
+                # live from the start.
+                model.attention_network.tail_proj.weight.fill_(0.2)
             h_before = model.attention_network.units(model.attention_network.encoding(cog))
             cog_bound = owner.mtm.bind_links.sync_to_cognitive_state(cog)
             assert float(cog_bound.bind_slice.abs().sum()) > 0.0

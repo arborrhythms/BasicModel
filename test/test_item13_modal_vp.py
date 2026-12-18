@@ -55,11 +55,12 @@ def test_older_expectation_drops_retired_process_weights_cleanly():
     _populate_test_config()
     owner = SymbolExpectation(4, 4, 4, hidden_dim=8)
     old = owner.state_dict()
-    expected_w = old['_inter_predictor.context.0.weight'].clone()
+    # The context network in either predictor mode (dense or Sigma/Pi).
+    expected = {k: v.clone() for k, v in owner.word_predictor.context.state_dict().items()}
     old['_inter_predictor.participant_offset'] = torch.ones(8, 2)
     old['_inter_predictor.participant_update'] = torch.arange(32.).reshape(8, 4)
     owner.load_state_dict(old, strict=True)
-    torch.testing.assert_close(owner.word_predictor.context[0].weight, expected_w)
+    torch.testing.assert_close(owner.word_predictor.context.state_dict(), expected)
     assert not hasattr(owner.word_predictor, 'participant_update')
     assert not hasattr(owner.word_predictor, 'participant_offset')
 

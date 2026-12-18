@@ -7650,3 +7650,50 @@ and actuator now resolve the same unsaturated drives, retaining the
 established source on ties. The same saved student then recovered from
 4/8 to 8/8 on form recognition without further training. The full
 `make submit` gate requires a separate fresh reload at 1.00.
+
+## Baseline clusters on `claude/clear-baseline-clusters` (2026-12-17)
+
+Branched from `dc368b4f3b`, where Sigma/Pi predictors, the local Sigma/Pi
+learner, the boundary cut and Viterbi credit are on by default. Tests that
+read a dense head's `.weight` or `.bias`, or a learner's optimizer groups,
+now ask for the mode they are about. Where a test is about both modes it
+is parametrized and asserts each mode's own owner: the dense layer, or the
+Sigma/Pi stage under `test/learner_fixtures.py`'s `local_ids`. No assertion
+was loosened. Fixed seeds were removed from 9 tests, and none was added.
+
+**Baseline rerun.** All 221 failing functions of the `dc368b4f3b` CPU sweep
+(327 cases) were rerun by name at `2e3c739847` on ArborStudio.local
+(`BASICMODEL_DEVICE=cpu`, exported tree). 131 cases still failed. 51 of
+those were `test_attention_host_work.py` (40) and `test_item17_layers.py` (11),
+which read git history that the exported tree lacks; both pass in the
+checkout. Four were `test_doc_links.py`, which needs the superproject.
+`test/test_doc_links.py` passes 133 of 133 in the checkout. The remaining
+failures are listed with their causes under
+[Open issues](../todo.md#open-issues).
+
+**Targeted CPU run.** The 70 test files changed on the branch were run at
+`c9102e5656` on this laptop (`-n 4`, 41 min): 812 passed, 13 skipped and
+14 failed. Every failure is listed in `todo.md`.
+
+**MPS bf16.** The same 70 files ran at `c9102e5656` on ArborStudio.local
+(`BASICMODEL_DEVICE=mps PYTORCH_ENABLE_MPS_FALLBACK=1`, watermark ratios
+0.35 and 0.30, bf16 autocast by default), one process per file:
+773 passed, 13 skipped, 50 failed and 2 errors. Peak driver memory was
+3.41 GiB, below 10.66 GiB. The 4 `test_understanding_reconstruct.py` cases
+that failed at the base pass. Two dense (`linear`) cases of
+`test_look_network_projection.py` were deselected because they abort the
+process in `LookNetwork.request`. The first,
+`test_request_backward_uses_forward_bank_after_online_update[linear]`, also
+aborts at `c3a1475b4a`. 18 of the failures also fail on CPU. The other 32
+functions were rerun by name on MPS at `dc368b4f3b`, and all of them failed
+there too, with one exception.
+`test_reduction_pressure.py::test_unary_preference_still_completes_absolute_and_relative_ends`
+passes alone at both commits. In the file run it errors in its neighbour's
+teardown. So no MPS failure is new on this branch.
+
+**Assessment gate.** `bin/Assessment.py --model data/BasicModel_dev4096.xml --age`
+on ArborStudio.local, with the MPS fallback and watermark ratios 0.35 and
+0.30. At `2e3c739847`: speed 0.34 sentences/s (4 in 11.66 s), age 0.0,
+chart speed 0.19 (8 in 43.22 s). At `c9102e5656`, after the age-chart
+change: 0.34 (4 in 11.67 s), age 0.0, chart speed 0.19 (8 in 42.98 s).
+Both match the baseline (0.34, 0.0, and 0.19 in 43.23 s).

@@ -1334,7 +1334,6 @@
    "not_argout1 -> not.thought(not_argin1)",
    "non_argout1 -> non.thought(non_argin1)",
    "bind_argout1 -> bind.thought(bind_argin1)",
-   "exist_argout1 -> exist.thought(exist_argin1)",
    "is-a_argout1 -> is-a.thought(is-a_argin1, is-a_argin2)",
    "has-a_argout1 -> has-a.thought(has-a_argin1, has-a_argin2)",
    "define_argout1 -> define.thought(define_argin1, define_argin2)",
@@ -1492,27 +1491,6 @@
      "bind_argin1"
     ],
     1,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    null,
-    null
-   ],
-   [
-    "exist",
-    "exist",
-    1,
-    "exist_argout1",
-    [
-     "exist_argin1"
-    ],
-    0,
     [],
     null,
     null,
@@ -1829,7 +1807,6 @@
    "not",
    "non",
    "bind",
-   "exist",
    "is-a",
    "has-a",
    "define",

@@ -7,10 +7,10 @@ from Language import MLPTransformChooser
 
 
 def test_factored_chooser_score_matches_unfactored_and_compiles():
-    torch.manual_seed(7)
+    # The factored score is the linear chooser's (sigmaPiPredictors false).
     B, Npos, R, d_model, embed_dim, pos_dim, hidden = 2, 4, 5, 16, 8, 8, 12
     chooser = MLPTransformChooser(d_model=d_model, n_copy=1, n_op=R - 1,
-                                  embed_dim=embed_dim, pos_dim=pos_dim, hidden=hidden)
+                                  embed_dim=embed_dim, pos_dim=pos_dim, hidden=hidden, sigma_pi=False)
     tool_rows = torch.randn(R, embed_dim)
     pos = torch.randn(Npos, pos_dim)
     linear0 = chooser.mlp[0]
