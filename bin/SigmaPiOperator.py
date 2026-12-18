@@ -168,7 +168,6 @@ class Operator:
         self.samples = [] if record else None
         self.weight = weights.float()
         self._triple = self._inverse = self.free_inverse = None
-        self._absolute_inverse = None
         if not lazy or held is not None or narrow or rank is not None:
             self.refresh(weights)
 
@@ -228,7 +227,7 @@ class Operator:
                 boundary = boundary | (self.weight.abs() == 1)
             self.weight = torch.where(boundary, self.weight, rebuilt)
         self._inverse = inverse_matrix(self.triple)
-        self.free_inverse = self._absolute_inverse = None
+        self.free_inverse = None
         if self.held is not None:
             free = self.weight.clone()
             free[:, self.held] = 0
