@@ -193,9 +193,16 @@ development or a model's spiritual attainment.
 | Age | Stage | What changes |
 |---|---|---|
 | 22 | One-pointedness | An event that ordinarily captures attention occurs. The chosen object remains in focus. |
-| 23 | Simplicity | Continuity survives the differences within experience. Cognitive dualisms can break that continuity. A heterogeneous understanding would hold differing aspects together in one encounter. Repeated samples alone would leave that question open. |
+| 23 | Simplicity | Cloud-understanding is the continuity of a personality whose `.state` is free to move. From each attentional perspective the same scene discloses something different and valid. Cognitive dualisms fracture that continuity. |
 | 24 | One Taste | Appreciation extends to everything. In Erasmus terms a mind can recognize danger and act against harm without hatred. Evidence against a proposition still has its place. |
 | 25 | Non-meditation | Māras and distractions are welcome to arise. Continuity no longer depends on effortfully maintaining a chosen object or driving competing events away. |
+
+For example, a threshold seen from inside is a way out. From the street
+it is an entrance. A child sitting on it may know it as a seat. At 23
+the question is whether one personality can inhabit any of these
+perspectives without fixing its `.state` to one of them and denying the
+others. The heterogeneity belongs to the ways the scene can be understood.
+Counting how many times the model sampled the scene cannot measure it.
 
 One contrast matters for assessment. At 22 a sudden sound can leave the
 object of attention undisturbed. At 25 the sound can itself be heard and
