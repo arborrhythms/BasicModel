@@ -519,8 +519,10 @@ class Consolidation:
                 or reader.width != ltm.slots.shape[-1]):
             return counts
         params = [p for p in reader.parameters() if p.requires_grad]
-        local = reader.predictor.use_sigma_pi and (
-            not params or getattr(getattr(cs, '_model', None), 'no_backprop', False))
+        # A trainable base rate says nothing about ownership of the
+        # seated candidate banks. Replay the Sigma/Pi stack locally even
+        # when a legacy optimizer still owns the predictor's bias.
+        local = reader.predictor.use_sigma_pi
         if local:
             params = list(reader.parameters())
         if not params:
