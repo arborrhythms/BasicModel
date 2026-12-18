@@ -291,3 +291,70 @@ episode 2 chose `plus` and observed low terminal cost $G_2 = 0.1$:
 - Zero new `_concept_row_of(` calls outside `CONCEPTUAL`.
 - Never touch `.claude/` or untracked `* 2.*` iCloud duplicates.
 - Disable autocast (`torch.autocast(..., enabled=False)`) inside all fp32/fp64 local learning matmuls.
+
+---
+
+## 7. Next-Round Follow-Up: Deferred Birth-Witness Credit for `remember()` and `bind()`
+
+> **Scope note:** Implement as the **next Codex round** after §§1–5 land and verify.
+> Recorded here so the fixed-shape device buffers and signed cost range stay aligned
+> with Continuous GPU Execution.
+
+### Why `remember()` and `bind()` share one credit problem
+
+Every within-sentence operator (`look`, `enqueue`, `dequeue`, `apply`, `visualize`, `act`)
+pays off inside the same sentence, so `CostTape` + answer error + closed-root inverse
+error (§3) already credit the entire chain. By contrast, two operators create state whose
+payoff happens **across sentences or bricks**:
+
+- **`remember()`** writes an idea row $m$ into LTM; its paired query may arrive sentences
+  or epochs later.
+- **`bind()`** allocates or links a referent slot in MTM `BindSymbolLinks`
+  ([TemporaryPools.py](../../bin/TemporaryPools.py)); its coreference payoff arrives when
+  a later sentence/clause resolves against that referent (or its error arrives when a bad
+  merge corrupts a later answer).
+
+### Design rule (Alec, 2026-12-18): reward used writes (> $c_{\text{op}}$), no missing-write penalty
+
+A missing-`remember()` or missing-`bind()` penalty is **not necessary**: if a state $X$ is
+later used with probability $p_{\text{use}}(X)$, rewarding a used write by $R > c_{\text{op}}$
+gives expected net cost $c_{\text{op}} - p_{\text{use}}(X) R$, which strictly beats skipping
+(`0`) whenever $p_{\text{use}}(X) > c_{\text{op}} / R$, while unused writes naturally pay
+$+c_{\text{op}} > 0$ and self-extinguish.
+
+1. **Birth-witness slab (fixed shape, device-resident):**
+   - Store one fixed-size witness tensor `z_write` (~80 floats, `bf16`) alongside each
+     LTM idea row (for `remember()`) and each MTM `BindSymbolLinks` slot (for `bind()`),
+     capturing the compact chooser state at the moment the write executed.
+   - Include a 1-bit `settled` flag so a write's initial cost is paid at most once.
+   - Persist `z_write` in checkpoints; clear pending writes atomically on rejected
+     `BreakPacket`. Zero Python dicts or per-row host allocations.
+2. **Defer write-time critic updates (no cold-start extinction):**
+   - Do **not** immediately charge `+c_op` to `OperatorCritic['remember']` or
+     `OperatorCritic['bind']` when the write fires — wait until the write is either
+     used or evicted.
+3. **Settlement rules:**
+   - **On use — LTM recall hit (`remember`) or bound-referent read (`bind`):**
+     - Successful downstream query (low answer / reconstruction error): settle
+       `OperatorCritic[op]` at `z_write` with **net cost $c_{\text{op}} - R < 0$**
+       (where $R > c_{\text{op}}$).
+     - Misleading binding (`bind` read into a downstream query with high error): settle
+       at `z_write` with **$+c_{\text{op}} + \text{error\_share}$**, teaching `bind()`
+       when to link an existing referent vs allocate a fresh one.
+   - **On unused eviction (LTM forgetting, MTM refcount → 0, or document rollover):**
+     - If `settled == 0`, settle at `z_write` with ordinary step cost **$+c_{\text{op}} > 0$**.
+4. **Signed cost range for rebates:**
+   - Remove the hard `0.0` lower clamp on settled `remember()` / `bind()` rebate targets
+     so net cost $c_{\text{op}} - R < 0$ fits naturally into two-pole linear Σ
+     ($Q = w^+ - w^- \in [-1, +1]$) and strictly beats skipping (`0`).
+
+### Minimal unit tests (for that next round)
+
+- **`remember()` rebate vs eviction:** remembered state later recalled at low error moves
+  `Q(z_write, remember) < 0` (strictly below `skip`); remembered filler evicted unused
+  moves `Q(z_write, remember) -> +c_op > 0`; rejected `BreakPacket` drops pending witnesses.
+- **`bind()` coreference vs bad merge vs unused rollover:** referent later reused cleanly
+  lowers `Q(z_write, bind) < 0`; bad merge feeding a high-error query raises
+  `Q(z_write, bind) > c_op`; unused binding dropped on rollover pays `+c_op`.
+- **Checkpoint round-trip:** `birth_witness` slab and `settled` flags survive save/reload
+  identically.
