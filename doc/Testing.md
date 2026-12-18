@@ -7863,3 +7863,130 @@ Every remaining failure is listed in `todo.md`, with ruling items kept apart fro
 **Gates at `1ac3782a93`.** Assessment (`data/BasicModel_dev4096.xml --age`): 0.32 sent/s, age 0.0, chart_speed 0.18, against a baseline of 0.34 / 0.0 / 0.19. It ran beside the full sweep. `make age_gate`: passed, reload-certified age 1.00 (one word 8/8, recognise form 8/8, echo 19/19, Felix 10/11).
 
 **Reverted.** An exact paired `Pi4.reverse` (pole sum through `|W|⁺`, difference through `W⁺`) passed all 11 motor-cortex tests. It also raised `test_motor_layers_read_cognition_once_per_stage[2]` from 6.3 to 9.9 GB, past the 8 GiB worker limit, so `1ac3782a93` took it out. See `todo.md`.
+
+## Local learning CPU checks and ArborStudio handoff
+
+The [no-backprop experiment](plans/2026-12-18-no-backprop-local-learning.md)
+branches from `9f4dbaacab7da99faefbff409de0e235fc01e589`. The default remains
+`training.noBackprop=false`. Use the nested XML element
+`architecture/training/noBackprop` or the CLI switches below.
+
+| Change | Commit |
+| --- | --- |
+| Explicit local credit and paired log inverse | `95f7ae84aa31f34bd4de4c70d90067690ce90674` |
+| Pending Bellman decision and deferred lane outcomes | `a16b05fc4e55b306f80fc7ce2d863bd2dc2c70ac` |
+| Local session, packet publication, Teacher and Sleep | `3170c302b0fe7643c31b3e33931a91a38acff4be` |
+| MLX partition and gate entry points | `37e025bd3057b8ab7a5ab5dfeb3fe2af52035a5d` |
+| Independent replay ownership | `286a56f7a632fe3bd5577be580b9bc03a11c1ec7` |
+
+### CPU evidence, December 18
+
+CPU, PyTorch 2.15.0, AMP and compilation off, one thread per worker.
+The [guardrail tests](../test/test_no_backprop_everywhere.py) forbid Tensor
+backward, autograd.grad and optimizer construction during live local learning.
+They exercise math_chain, rejection after a lane error, numeric XOR, active and
+silent strokes, one delayed Teacher lesson with reload, and reciprocal Sleep
+replay. Six independent runs of the numeric test passed the 1e-6 threshold.
+The delayed lesson checks a changed selector and checkpoint contents. A full
+age certificate remains outstanding.
+
+A combined run passed 118 tests across the guardrails, Sigma/Pi inventory,
+operator, sparse graph, packet, Viterbi, Teacher, temporal articulation,
+single-pump and access suites plus selected wait and output-walk cases.
+The legacy chooser now cuts at the incoming observation so tool coordinates
+still receive credit. Its shared score head starts live. The activation predictor
+learns two base rates because a balanced input to a signed matrix always has
+zero net polarity. These changes also affect the optimizer control on this
+branch. Use the pinned control revision for comparisons.
+
+| Sparse tree pump, steady brick | Completed | Seconds | Sent/s | Words/s | Input reconstruction | Python reads | New graphs |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| CPU S=1 B=8 | 8 | 19.597 | 0.408 | 1.990 | 0.5009148121 | 0 / 1 / 0 | 0 |
+| CPU S=2 B=4 | 8 | 26.651 | 0.300 | 1.351 | 0.6403368711 | 0 / 1 / 0 | 0 |
+
+The probe included warmup and one measured brick, accelerator rules and the
+standalone benchmark seed 1. Timing includes instrumentation. Compilation was
+off. The CPU observer cannot certify Metal transfers, recompilation or solves.
+
+A second run after changing the Bellman export passed 34 cases covering
+the local guardrails, Viterbi and dense motor credit including the uncut
+and two-stage cases. The motor cases explicitly select the dense architecture
+because a single pump uses SparseMotor and has no dense stages.
+Documentation checks passed 135 cases using a temporary tracked-file mirror
+with the parent WikiOracle documentation available. The Assessment CLI
+accepted the local-learning recipe for a one-sentence CPU speed smoke.
+One combined rerun failed the 96-row replay weight-change check. A trainable
+predictor bias had made the choice of replay algorithm depend on optimizer
+ownership. After switching Sigma/Pi replay to explicit local credit, all five
+focused Sleep and reciprocal cases passed, including 96 and 512 rows.
+
+### Learning coverage and limits
+
+- The local path uses normalized residuals for FieldReadout, matched
+  conceptual Sigma and Pi updates, current-event location and time, registered
+  tool and generation lessons, motor and echo selection, and expectation
+  replay. A rejected two-lane brick preserved every named parameter and
+  action coverage. No claim is made about arbitrary non-parameter Python
+  caches or an exception after publication.
+- In a single pump the graph supplies fixation, the sparse motor reads fields
+  and proprioception directly, and GraphTree attaches syntax. The separate
+  LookNetwork, dense motor scales and LaneKernel therefore have no such
+  pump target. The tests exercise their local rules separately where applicable.
+- The active-row experiment compares a local correction with a frozen
+  reference at two widths. It does not establish a held-out advantage for
+  moving model identity coordinates. Keep the what and byte codebooks,
+  primitive membership and atom-level tables fixed for local optimization
+  pending a real ablation. Structural admissions can still extend these tables.
+  Category and prefix features, lazy question and LTM adapters and legacy
+  affine compositions lack complete end-to-end target routing. Do not count
+  a passing optimizer guard as evidence of skill retention for these paths.
+- Eager collection runs outside captured higher-order bodies. The export
+  check passes the state explicitly. Verify writer coverage and costs under
+  Inductor, including any compiled regions where Python receipt collection
+  is disabled.
+
+### ExecuTorch MLX smoke
+
+Run `BASICMODEL_DEVICE=cpu PYTHONPATH=bin:test .venv/bin/python test/test_no_backprop_everywhere.py`
+with the ExecuTorch MLX tooling installed. The pytest entry point only needs
+PyTorch. The functional test uses the published Pi/Sigma operators, a legal
+decision, reverse projection and the Bellman accumulator. Its non-strict export
+matched eager, with 247 FX nodes and no backward or autograd calls. Initial
+lowering split at gather and index_put. Masked selection and a compiled
+action-by-lane reduction yielded one MLX delegate, three tuple extractions
+and a 16,772-byte serialized program. This checks offline lowering of a small
+tensor step. Full BasicModel export and execution on Apple hardware remain open.
+
+### Stage 4 on ArborStudio
+
+Use a fresh checkout of the branch for each comparison. Antigravity owns the
+hardware measurements. Keep driver usage below 10.66 GiB. Run admission three
+times independently, checking the reload scores and wall time from the spec.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 PYTHONPATH=bin:test
+export PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35
+export PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export MODEL_COMPILE=none
+make age_gate AGE_GATE_ARGS=--no-backprop
+.venv/bin/python bin/Assessment.py --model data/BasicModel_dev4096.xml --age --no-backprop
+for mode in none inductor
+do
+  export MODEL_COMPILE=$mode MODEL_COMPILE_MODE=max-autotune
+  for batch in 8 16
+  do
+    sentences=1
+    if [ "$batch" = 16 ]; then sentences=4; fi
+    .venv/bin/python test/probe_brick_host_boundary.py --tree-pump --no-branch-on-choice \
+      --sparse-graph --no-backprop --aten-census --solve-audit --seed 1 \
+      --batch-size "$batch" --sentences-per-brick "$sentences"
+    .venv/bin/python test/bench_tree_pump.py --sparse-graph --no-backprop --profile \
+      --seed 1 --batch-size "$batch" --sentences-per-brick "$sentences"
+  done
+done
+```
+
+Compare both bricks, including run and commit times, memory, held-out
+reconstruction and answers, against the specified `9f87fae7e1` control without
+the new switches. Require the native 0 / 1 / 0 census, 0 / 0 / 0 solves and
+zero steady graphs. Keep the flag off until all Stage 4 gates pass.
