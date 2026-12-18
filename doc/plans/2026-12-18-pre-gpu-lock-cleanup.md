@@ -296,9 +296,11 @@ episode 2 chose `plus` and observed low terminal cost $G_2 = 0.1$:
 
 ## 7. Next-Round Follow-Up: Deferred Birth-Witness Credit for `remember()` and `bind()`
 
-> **Scope note:** Implement as the **next Codex round** after §§1–5 land and verify.
-> Recorded here so the fixed-shape device buffers and signed cost range stay aligned
-> with Continuous GPU Execution.
+> **Full spec:** [2026-12-18-bind-and-remember-credit.md](2026-12-18-bind-and-remember-credit.md)
+> (next Codex round after §§1–5 land and verify; covers both outer `OperatorCritic['bind']`
+> and inner `ReferenceClose` Option 2 Σ/Π `BindTargetCritic`, per-link `[B, Kb, M]`
+> witnesses on `BindSymbolLinks`, and coupled normalized `mass × outcome` credit for
+> `bind()` and `remember()`).
 
 ### Why `remember()` and `bind()` share one credit problem
 
