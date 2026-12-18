@@ -180,8 +180,13 @@ def test_native_constituent_lesson_captures_student_states_without_cases(tmp_pat
         model.End()
 
 
-def test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer(tmp_path, monkeypatch):
+@pytest.mark.parametrize('sigma_pi', [False, True], ids=['linear', 'sigma_pi'])
+def test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer(tmp_path, monkeypatch, sigma_pi):
     from identity_experiment import make_model
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        sigma_pi if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
     model = make_model(tmp_path, monkeypatch)
     try:
         layer = model.languageSpace._tree_layer(2)
@@ -190,10 +195,14 @@ def test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer(tmp_path
         owned = {id(p) for p in groups['compose_lesson']}
         # The one chooser's rows of the generate walk's choices and their
         # features' projection are the walk's; the rest are the compose lesson's.
+        # Sigma/Pi stages that learn locally (training.inverseSigmaPi) are
+        # in no optimizer group: they are their own learners.
+        from learner_fixtures import local_ids
+        local = local_ids(model)
         walk = {id(p) for p in model.languageSpace.generate_parameters()}
-        assert walk and walk == {id(p) for p in groups['generate_lesson']}
+        assert walk and walk - local == {id(p) for p in groups['generate_lesson']}
         dispatch = {id(p) for p in model.attention_network.parameters()} - {id(p) for p in model.inputSpace.look_network.parameters()}
-        assert owned == ({id(p) for p in layer.chooser.parameters()} - walk) | dispatch
+        assert owned == (({id(p) for p in layer.chooser.parameters()} - walk) | dispatch) - local
         compose = next(o for o in optimizer.optimizers if getattr(o, 'objective_owner', None) == 'compose_lesson')
         attention = next(o for o in optimizer.optimizers if getattr(o, 'objective_owner', None) == 'attention')
         assert isinstance(compose._inner, torch.optim.Adam) and isinstance(attention._inner, torch.optim.Adam)
