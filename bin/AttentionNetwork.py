@@ -31,6 +31,31 @@ from torch import nn
 from torch.nn import functional as F
 
 
+def progress_logits(weights, width, idle):
+    scale = math.log(width)
+    if idle:
+        return torch.tanh(weights / .05) * (2 * scale)
+    effective = weights * (1 + (weights / .002).square())
+    return torch.asinh(effective / .05) * scale
+
+
+def advance_progress(weights, delta, width, idle):
+    """Transport a Bellman step in score units through the inverse read chart."""
+    if width < 2:
+        return weights
+    logits = progress_logits(weights.float(), width, idle) + delta.float()
+    normalized = logits / math.log(width)
+    if idle:
+        eps = torch.finfo(normalized.dtype).eps
+        updated = .05 * torch.atanh((normalized / 2).clamp(-1 + eps, 1 - eps))
+    else:
+        # Solve u + u^3 = .05/.002 sinh(logit/log(width)), u = w/.002.
+        root = math.sqrt(3)
+        effective = (.05 / .002) * torch.sinh(normalized)
+        updated = (.004 / root) * torch.sinh(torch.asinh(1.5 * root * effective) / 3)
+    return torch.where(delta == 0, weights, updated.to(weights))
+
+
 class AttentionRound(NamedTuple):
     """What Attention gives at one round."""
     #: One score for each operator on the menu ``[B, R]``.
@@ -173,8 +198,7 @@ class AttentionNetwork(nn.Module):
         progress = torch.stack((unread & ~painted, accepted & ~painted, painted), -1)
         width = scores.shape[1]
         weights = self.progress_menu[:, :width]
-        effective = weights * (1 + (weights / .002).square())
-        bias = torch.asinh(effective / .05) * math.log(width)
+        bias = progress_logits(weights, width, False)
         return scores + F.pad(progress.to(scores) @ bias.to(scores), (0, width - bias.shape[1]))
 
     def progress_idle_scores(self, idle, width, unread_empty, unread_pending, ready, painted):
@@ -182,7 +206,7 @@ class AttentionNetwork(nn.Module):
         if self.progress_idle is None:
             return idle
         progress = torch.stack((unread_empty, unread_pending, ready, painted), -1)
-        bias = torch.tanh(self.progress_idle / .05) * (2 * math.log(width))
+        bias = progress_logits(self.progress_idle, width, True)
         return idle + progress.to(idle) @ bias.to(idle)
 
     @property

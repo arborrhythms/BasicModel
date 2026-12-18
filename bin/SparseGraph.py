@@ -219,10 +219,10 @@ class Pi:
         self.candidates = len(pool)
         self.inverse_local = getattr(layer, '_inverse_local', False)
 
-    def evaluate(self, field, stated):
+    def evaluate(self, field, stated, *, chart=None):
         from Layers import membership_log
         x = field.movedim(-1, 0).float()
-        logs = membership_log(x)
+        logs = membership_log(x) if chart is None else chart.movedim(-1, 0)
         n = self.op.narrow
         if n:
             exact = torch.where(x > 0, x, 1.).log()
@@ -232,8 +232,8 @@ class Pi:
             y = torch.cat((y[:n, 0], y[n:, 1]))
         return self.op.product(y, x).to(stated)
 
-    def forward(self, field, stated):
-        y = self.evaluate(field, stated)
+    def forward(self, field, stated, *, chart=None):
+        y = self.evaluate(field, stated, chart=chart)
         n = self.op.narrow
         return stated.index_copy(0, self.rows, y[:n]), y[n:] if self.candidates else None
 

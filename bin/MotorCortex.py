@@ -310,7 +310,7 @@ class MotorNetwork(nn.Module):
         stroke_where = grid_fallback + offset
         return stroke_where
 
-    def junctions(self, encoded, tree, canvas, acting, articulation, grid, capacity):
+    def junctions(self, encoded, tree, canvas, acting, articulation, grid, capacity, *, witness=False):
         """Read the graph's native addresses at issue time, before imagination."""
         from Articulation import Temporal
         from GraphPump import bottom_rows
@@ -345,7 +345,8 @@ class MotorNetwork(nn.Module):
                 ids = torch.where(lexical, spoken, ids)
                 power = torch.where(lexical, strength, power)
                 where = torch.where(lexical, cursor, where)
-        return MotorJunctions(ids, power, where, pressure)
+        result = MotorJunctions(ids, power, where, pressure)
+        return (result, code, query, displacement) if witness else result
 
     def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None,
                          native_unit=None, return_pressure=False):

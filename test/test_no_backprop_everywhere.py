@@ -463,6 +463,108 @@ def test_active_row_reconstruction_against_frozen_table(monkeypatch):
         assert torch.equal(p[[0, 2, 3]], before[[0, 2, 3]])
 
 
+@torch.no_grad()
+def test_phase_credit_has_logit_units_and_keeps_unselected_phases():
+    from types import SimpleNamespace
+    from LocalLearning import LocalTrainingStep
+    from AttentionNetwork import AttentionNetwork
+
+    # The raw parameter chart amplifies a .137 update enough to override
+    # a simultaneous enqueue/act. Credit is measured in menu logits.
+    width = 95
+    network = SimpleNamespace(progress_menu=torch.zeros(3, width), progress_idle=torch.zeros(4, 3))
+    step = LocalTrainingStep(.01)
+    change = torch.zeros(width + 1, 7)
+    change[10, 0] = -13.7
+    change[-1, -1] = 8.4
+    step.progress(network, change)
+    step.publish_offline()
+    yes = torch.tensor([True])
+    no = ~yes
+    menu = AttentionNetwork.progress_scores(network, torch.zeros(1, width), yes, no, no)
+    idle = AttentionNetwork.progress_idle_scores(network, torch.zeros(1, 3), width, no, no, no, yes)
+    torch.testing.assert_close(menu[0], .01 * change[:-1, 0])
+    torch.testing.assert_close(idle[0], torch.tensor([0., .084, 0.]))
+    assert network.progress_menu.count_nonzero() == network.progress_idle.count_nonzero() == 1
+
+
+@torch.no_grad()
+def test_stroke_batches_match_rounds_including_silence_and_final_tail(monkeypatch):
+    from types import SimpleNamespace
+    from LocalLearning import LocalLearningSession, LocalTrainingStep, stroke_target
+    from MotorCortex import MotorNetwork, WHERE_WIRES
+    forbid(monkeypatch)
+    encoding = SimpleNamespace(fields_width=6, proprio_width=3, stm_width=2)
+    motor = MotorNetwork(4, 8, encoding=encoding)
+    session = LocalLearningSession(motor, .01)
+    session.clear()
+    reference = LocalTrainingStep(.01)
+    for i in range(19):
+        encoded = SimpleNamespace(fields=torch.rand(3, 6), proprio=torch.rand(3, 3))
+        code = torch.rand(3, 4)
+        feedback = torch.rand(3, WHERE_WIRES + 2)
+        feedback[:i % 4] = 0
+        stroke_target(motor, encoded, code, feedback, reference.answer)
+        session.record_stroke(motor, encoded, code, feedback, *motor._query(encoded))
+    assert session.stroke_count == 3
+    expected = reference.resolve()
+    session.commit()
+    for p, value in expected.items():
+        torch.testing.assert_close(p, value)
+
+
+@torch.no_grad()
+def test_aligned_descent_reuses_accumulator_and_matches_permuted_addresses(monkeypatch):
+    from LocalLearning import LocalLearningSession
+    from types import SimpleNamespace
+    forbid(monkeypatch)
+    module = torch.nn.Module()
+    module.weight = torch.nn.Parameter(torch.rand(3, 8))
+    module.against = torch.nn.Parameter(torch.rand(3, 8))
+    sigma = SimpleNamespace(candidate_weight=module.weight, candidate_against=module.against,
+                            nInput=8, n_candidates=3, full_start=0, candidate_indices=lambda: torch.arange(3))
+    owner = SimpleNamespace(order_zero=sigma, basic_percepts=SimpleNamespace(),
+                            _concept_allocator=SimpleNamespace(layer=lambda i: None))
+    session = LocalLearningSession(module, .1)
+    session.clear()
+    ids = torch.tensor([5, 1, 4])
+    obs = torch.rand(3, 2, 1, 2)
+    down = torch.rand_like(obs)
+    down[:, 0, :, 1] = 0
+    values = torch.rand(3, 2, 1)
+    session.append((owner, 0, (ids, obs, ids.flip(0), values.flip(0), down)))
+    buffers = [session.changes[w]['R'] for w in module.parameters()]
+    initial = [t.clone() for t in buffers]
+    def forbidden(*args, **kw):
+        raise AssertionError('already aligned rows must not be sorted or searched')
+    monkeypatch.setattr(torch.Tensor, 'argsort', forbidden)
+    monkeypatch.setattr(torch, 'searchsorted', forbidden)
+    session.append((owner, 0, (ids, obs, ids, values, down)))
+    for p, buffer, once in zip(module.parameters(), buffers, initial):
+        assert session.changes[p]['R'] is buffer
+        torch.testing.assert_close(buffer, 2 * once)
+
+
+@torch.no_grad()
+def test_compiled_pump_transition_matches_lane_rollover():
+    from ViterbiCredit import Bellman, pump_transition
+    compiled = torch.compile(pump_transition, backend='eager', fullgraph=True)
+    q = torch.rand(3, 4)
+    legal = torch.ones_like(q, dtype=torch.bool)
+    legal[:, 3] = False
+    q[:, 3] = torch.inf
+    state = Bellman.empty(q, 3, 2, 4, 7)
+    actual = state
+    for episode, done in (([0, 0, 0], [True, False, False]),
+                          ([1, 0, 0], [False, True, False]),
+                          ([1, 1, 0], [True, True, True])):
+        args = (q, legal, q.argmin(-1), torch.tensor(episode), legal.any(1),
+                torch.rand(3), torch.rand(3, 7), torch.tensor(done))
+        state = pump_transition(state, *args)
+        actual = compiled(actual, *args)
+        torch.testing.assert_close(actual, state)
+
+
 if __name__ == '__main__':
     # Optional offline lowering check on hosts with the ExecuTorch toolchain.
     from executorch import exir

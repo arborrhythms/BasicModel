@@ -176,3 +176,22 @@ def test_assessor_batches_like_contexts_and_scores_each_delayed_lane(monkeypatch
     assert starts == [['Ash', 'Bay'], ['Dale']] and len(restores) == 2
     assert result['status'] == 'failed' and result['passed'] == 2 and result['total'] == 3
     assert [r['returned'] for r in result['cases']] == ['Ash', 'Ash', 'Dale']
+
+
+def test_local_echo_rehearsal_rotates_review_once_per_independent_batch(monkeypatch):
+    from types import SimpleNamespace
+    from AgeChart import echo_lesson, early_lessons
+    echo = 'test_echo_a_word_with_its_own_look'
+    lessons = early_lessons('train')
+    lessons[echo] = echo_lesson()
+    model = SimpleNamespace(single_pump=True, no_backprop=True, _lesson_batch_size=16)
+    seen = []
+    def teach(model, cases, optimizer, *, previous_input=False):
+        seen.append((tuple(cases), previous_input))
+    monkeypatch.setattr(Teacher, 'teach', staticmethod(teach))
+    Teacher.rehearse(model, lessons, echo, None)
+    assert tuple(q for group, _ in seen[::3] for q in group) == lessons[echo]
+    assert len(seen) == 3 * ((len(lessons[echo]) + 15) // 16)
+    assert seen[1] == (lessons['one word'][:4], True)
+    assert seen[4] == (lessons['one word'][4:8], True)
+    assert seen[5] == (lessons['recognise a form'][4:8], False)

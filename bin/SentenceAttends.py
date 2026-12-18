@@ -1634,9 +1634,14 @@ class Attends:
             if viterbi_enabled else None
         )
         local_costs = pump and hasattr(s.attention_network, 'local_cost') and self.model.training
+        if local_costs and getattr(getattr(self.model, '_inverse_session', None), 'only', None) is not None:
+            # The lesson supplies a direct response label, no policy credit.
+            local_costs = False
+            viterbi_carry = None
         self._local_decisions = None
         if local_costs:
-            from ViterbiCredit import Bellman
+            from ViterbiCredit import Bellman, pump_transition
+            transition = (s.regions or {}).get('pump_transition', pump_transition)
             from Language import round_cost
             immediate = round_cost()
             segments = stream_plan.max_packed if stream_plan is not None else 1
@@ -1783,8 +1788,8 @@ class Attends:
                 q, legal, chosen, features = scheduled[11]
                 episode = stream_carry[0] if stream_carry is not None else chosen.new_zeros(len(chosen))
                 cost = immediate + step_failed.float() * self.model.languageSpace.illegal_operator_cost
-                viterbi_carry = viterbi_carry.observe(q, legal, chosen, episode, active, cost, features)
-                viterbi_carry = viterbi_carry.drain(rounds.closed)
+                viterbi_carry = transition(viterbi_carry, q, legal, chosen, episode, active,
+                                            cost, features, rounds.closed)
             elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry
                 if rounds.value is not None:

@@ -129,15 +129,16 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
         return buffer, inputs.current.new_zeros(len(active), WHERE_WIRES + 2)
     articulation = reader._articulation(inputs, live)
     capacity = s.owner.basic_percepts.capacity
-    junctions = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
-                                          articulation, s.motor_text_grid, capacity)
-    canvas, feedback = output(buffer.painted, junctions, capacity)
-    from LocalLearning import local, stroke_target
+    from LocalLearning import local
     session = local(s.motor_network)
-    if session is not None:
-        from Memory import STMChunks as C
-        code = C.gather(tree[C.BUFFER], C.at(tree).clamp_min(0))
-        stroke_target(s.motor_network, encoded, code, feedback, session.answer)
+    witness = session is not None and session.only is None
+    result = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
+                                       articulation, s.motor_text_grid, capacity, witness=witness)
+    junctions = result[0] if witness else result
+    canvas, feedback = output(buffer.painted, junctions, capacity)
+    if witness:
+        _, code, query, displacement = result
+        session.record_stroke(s.motor_network, encoded, code, feedback, query, displacement)
     return buffer._replace(painted=canvas), feedback
 
 

@@ -161,10 +161,10 @@ def fixation_target(look, encoded, desired, submit):
 
 
 @torch.no_grad()
-def stroke_target(motor, encoded, code, feedback, submit):
+def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
     """Bind the committed stroke to its STM address. Silence has no target."""
     import torch.nn.functional as F
-    query, place = motor._query(encoded)
+    query, place = motor._query(encoded) if prediction is None else prediction
     accepted = feedback[:, -1:] > 0
     target = F.pad(code.float(), (0, max(0, query.size(1)-code.size(1))))[:, :query.size(1)]
     err = (F.normalize(target, dim=1) - query) * accepted
@@ -204,7 +204,7 @@ def local(module):
     if torch.compiler.is_compiling():
         return None
     session = getattr(module, '_local_session', None)
-    return session if session is not None and session.active and module.training else None
+    return session if session is not None and session.active and session.only is None and module.training else None
 
 
 class LocalTrainingStep:
@@ -217,15 +217,20 @@ class LocalTrainingStep:
     def clear(self):
         self.changes = {}
         self.stats = {}
+        self.progress_widths = {}
         self.active = True
 
     def propose(self, parameter, change, objective):
         if parameter.shape != change.shape:
             raise ValueError(f'local target shape {change.shape} does not match {parameter.shape}')
+        self.accumulator(parameter, objective).add_(change.detach())
+
+    def accumulator(self, parameter, objective):
+        """One fp32 destination per parameter and objective, private until publication."""
         group = self.changes.setdefault(parameter, {})
         if objective not in group:
             group[objective] = torch.zeros_like(parameter, dtype=torch.float32)
-        group[objective].add_(change.detach().float())
+        return group[objective]
 
     def q(self, parameter, change):
         self.propose(parameter, change, 'Q')
@@ -260,9 +265,10 @@ class LocalTrainingStep:
         h = features[:-1]
         signal = torch.diag(error[:-1] / network.SIGMA_PI_LOGIT_SCALE)
         dh = real_target(network.op_head, h, signal, self.q)
-        progress = result.witnesses[:, -7:] / counts[:, None]
-        self.q(network.progress_menu, progress[:-1, :3].T * error[:-1])
-        self.q(network.progress_idle, progress[-1, 3:, None] * error[-1] * error.new_tensor([0., 1., 0.]))
+        # The final seven witnesses are the phase indicators. Keep each
+        # chosen row's normalized error paired with its own phase.
+        progress = -result.change[:, -7:] / counts[:, None]
+        self.progress(network, progress)
         raw = result.witnesses[:, width:-7] / counts[:, None]
         idle = error[-1] * network.idle_head[1]
         real_target(network.encoder, raw, torch.cat((dh, idle[None])), self.q)
@@ -275,6 +281,14 @@ class LocalTrainingStep:
         for p, value in updates.items():
             p.copy_(value)
         self.clear()
+
+    def progress(self, network, changes):
+        """Accumulate logit changes. The legacy progress parameters use nonlinear charts."""
+        width = network.progress_menu.size(1)
+        self.progress_widths[network.progress_menu] = (width, False)
+        self.progress_widths[network.progress_idle] = (width, True)
+        self.q(network.progress_menu, changes[:-1, :3].T)
+        self.q(network.progress_idle, changes[-1, 3:, None] * changes.new_tensor([0., 1., 0.]))
 
     def resolve(self):
         # Orthogonalize opposing components per output row, protecting
@@ -293,10 +307,19 @@ class LocalTrainingStep:
                             for v in (combined, change))
                     scale = (a*b).sum(1, keepdim=True).clamp_max(0) / a.square().sum(1, keepdim=True).clamp_min(1.e-20)
                     combined = (a + b - scale*a).reshape_as(p)
-            updates[p] = (p + self.lr * combined).to(p)
+            step = self.lr * combined
+            if p in self.progress_widths:
+                from AttentionNetwork import advance_progress
+                updates[p] = advance_progress(p, step, *self.progress_widths[p])
+            else:
+                updates[p] = (p + step).to(p)
         for p, change in self.stats.items():
             updates[p] = p + change
         return updates
+
+
+def _nonnegative(t):
+    return t.clamp_min(0)
 
 
 class LocalLearningSession(LocalTrainingStep):
@@ -330,6 +353,9 @@ class LocalLearningSession(LocalTrainingStep):
         self.numeric = None
         self.lr = self.param_groups[0]['lr']
         self.constraints = {}
+        self.required = {}
+        self.strokes = None
+        self.stroke_count = 0
 
     def add_param_group(self, group):
         self.bind(self.model)
@@ -353,11 +379,11 @@ class LocalLearningSession(LocalTrainingStep):
 
     @property
     def receipts(self):
-        return self
+        return self if self.only is None else None
 
     def _positive(self, p, change):
         self.reconstruct(p, change)
-        self.constraints[p] = lambda t: t.clamp_min(0)
+        self.constraints[p] = _nonnegative
 
     @torch.no_grad()
     def append(self, receipt):
@@ -370,24 +396,27 @@ class LocalLearningSession(LocalTrainingStep):
             sigma = owner.order_zero
             if not len(decoded) or not hasattr(sigma, 'full_start'):
                 return
-            index = decoded.argsort()
-            loc = index[torch.searchsorted(decoded[index], ids.contiguous()).clamp_max(len(index)-1)]
-            valid = (ids >= 0) & (decoded[loc] == ids)
-            diff = signed_lanes(held[loc]) - obs
+            valid = ids >= 0
+            if decoded is not ids:
+                index = decoded.argsort()
+                loc = index[torch.searchsorted(decoded[index], ids.contiguous()).clamp_max(len(index)-1)]
+                valid = valid & (decoded[loc] == ids)
+                held = held[loc]
+            diff = signed_lanes(held) - obs
             inputs = torch.where(valid[:, None, None, None] & obs.ne(0).any(-1, keepdim=True), diff, 0.)
             rows = sigma.candidate_indices() + sigma.full_start
             error = down.index_select(0, rows)
+            seen = obs[..., 0]
+            corr = (membership_log(seen) * inputs[..., 0] * (seen > 0)).flatten(1).mean(1)
             for name in ('pi', 'value_pi'):
                 bank = getattr(owner.basic_percepts, name, None)
                 if bank is None:
                     continue
                 w = bank.raw_values
                 at = ids.clamp(0, len(w)-1)
-                seen = obs[..., 0]
-                corr = (membership_log(seen) * inputs[..., 0] * (seen > 0)).flatten(1).mean(1)
-                corr = corr * (ids < len(w))
-                change = (w[at] * bank.mask[at]) * corr[:, None]
-                self._positive(w, torch.zeros_like(w).index_add(0, at, change.to(w)))
+                change = (w[at] * bank.mask[at]) * (corr * (ids < len(w)))[:, None]
+                self.accumulator(w, 'R').index_add_(0, at, change.float())
+                self.constraints[w] = _nonnegative
         else:
             rows, error, ids, inputs, cols, logs, _, pools = args
             sigma = store.orders[store._order_of_sigma.index(order)]
@@ -402,9 +431,15 @@ class LocalLearningSession(LocalTrainingStep):
                     live = (seat >= 0) & (seat < len(w))
                     err = w.new_zeros(len(w), logs.flatten(1).size(1)).index_add(
                         0, seat.clamp(0, len(w)-1), (logs.flatten(1)*live[:, None]).to(w))
-                    x = field.flatten(0, -2)
-                    complete = (pi.receptive_weights() >= 1).float() @ (x <= 0).float().T == 0
-                    self._positive(w, delta(membership_log(x), (err * complete).T))
+                    if isinstance(field, tuple):
+                        field, chart = field
+                    else:
+                        chart = membership_log(field)
+                    if pi not in self.required:
+                        self.required[pi] = (pi.receptive_weights() >= 1).float()
+                    missing = (field.flatten(0, -2) <= 0).float()
+                    complete = self.required[pi] @ missing.T == 0
+                    self._positive(w, delta(chart, (err * complete).T))
                 offset += pi.nOutput
         if not getattr(sigma, 'n_candidates', 0):
             return
@@ -416,11 +451,24 @@ class LocalLearningSession(LocalTrainingStep):
             valid &= ((ids >= lo) & (ids < hi)) | (ids >= sigma._bias_column)
         x = inputs.float().flatten(1, -2) * valid[:, None, None]
         y = error.float().flatten(1) * live[:, None]
-        for w, values in ((sigma.candidate_weight, x), (sigma.candidate_against, x.flip(-1))):
-            if w is not None:
-                change = delta(values.flatten(1).T, y.T)
-                block = change.new_zeros(len(w), len(ids)).index_add(0, seat.clamp(0, len(w)-1), change)
-                self._positive(w, torch.zeros_like(w).index_add(1, ids.clamp(0, w.size(1)-1), block.to(w)))
+        # Reversing polarity permutes the example axis. Share the source
+        # norms but count nonzero target/source intersections independently.
+        samples = x.flatten(1)
+        seen = samples.ne(0).any(0)
+        energy = 1.e-6 + samples.square().sum(0)
+        at = ids.clamp(0, sigma.nInput-1)
+        for w in (sigma.candidate_weight, sigma.candidate_against):
+            if w is None:
+                continue
+            target = y if w is sigma.candidate_weight else y.unflatten(1, (-1, 2)).flip(-1).flatten(1)
+            active = seen & target.ne(0).any(0)
+            scaled = target * (active.float() / energy)
+            # Accumulate on the small example axis before expanding to columns.
+            block = scaled.new_zeros(len(w), scaled.size(1))
+            block.index_add_(0, seat.clamp(0, len(w)-1), scaled)
+            change = (block @ samples.T).float() / active.sum().clamp_min(1)
+            self.accumulator(w, 'R').index_add_(1, at, change)
+            self.constraints[w] = _nonnegative
 
     def coordinates(self, basic, bank, field, residual, active):
         """Match locations to the very same attended events that supplied the content."""
@@ -433,16 +481,50 @@ class LocalLearningSession(LocalTrainingStep):
         live = active[:, None] & (field.index >= 0)
         observed = field.events[..., 0] * live
         weight = observed * residual[..., None].clamp(-1, 1)
+        counts = observed.flatten(1).sum(1, keepdim=True).clamp_min(1)
+        located = (basic.place_mask[ids] & (bank.row_ids >= 0))[:, None]
+        scale = located / counts
+        weight = weight.flatten(1).float()
         for name, read in (('where', where_of), ('when', when_of), ('state', state_of)):
             p = getattr(basic, name+'_entries', None)
             if p is None or (name == 'state' and not has_state(table, bank.width)):
                 continue
             values = read(table, bank.width).transpose(-1, -2).flatten(-2)
-            change = weight.flatten(1).float() @ values.flatten(0, 1).float()
-            change /= observed.flatten(1).sum(1, keepdim=True).clamp_min(1)
-            change *= (basic.place_mask[ids] & (bank.row_ids >= 0))[:, None]
-            self.reconstruct(p, torch.zeros_like(p).index_add(0, ids, change.to(p)))
+            change = weight @ values.flatten(0, 1).float()
+            self.accumulator(p, 'R').index_add_(0, ids, change.float() * scale.float())
             self.constraints[p] = lambda t: t.clamp(0., 1.)
+
+    def record_stroke(self, motor, encoded, code, feedback, query, displacement):
+        """Bound temporary space to 16 rounds and use the actual forward read."""
+        if self.only is not None:
+            return
+        columns = (encoded.fields, encoded.proprio, code, feedback, query, displacement)
+        widths = tuple(t.size(1) for t in columns)
+        layout = (motor, len(query), widths)
+        if self.strokes is None or self.stroke_layout != layout:
+            self.flush_strokes()
+            self.stroke_layout = layout
+            self.strokes = query.new_empty(16, len(query), sum(widths), dtype=torch.float32)
+        torch.cat(columns, dim=1, out=self.strokes[self.stroke_count])
+        self.stroke_count += 1
+        if self.stroke_count == len(self.strokes):
+            self.flush_strokes()
+
+    def flush_strokes(self):
+        from types import SimpleNamespace
+        rounds = self.stroke_count
+        if not rounds:
+            return
+        motor, _, widths = self.stroke_layout
+        packed = self.strokes[:rounds].flatten(0, 1)
+        fields, proprio, code, feedback, query, displacement = packed.split(widths, dim=1)
+        encoded = SimpleNamespace(fields=fields, proprio=proprio)
+        # stroke_target reduces the batch by mean. Restore the original
+        # sum of per-round means, including silent lanes in each divisor.
+        stroke_target(motor, encoded, code, feedback,
+                      lambda p, d: self.answer(p, d * rounds),
+                      prediction=(query, displacement))
+        self.stroke_count = 0
 
     def numeric_target(self, target, mask=None):
         if self.numeric is None:
@@ -496,6 +578,9 @@ class LocalLearningSession(LocalTrainingStep):
 
     @torch.no_grad()
     def commit(self, packet=None, loss=None):
+        self.flush_strokes()
+        self.strokes = None
+        self.required.clear()
         updates = self.resolve()
         for parameter, constrain in self.constraints.items():
             if parameter in updates:

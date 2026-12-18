@@ -259,3 +259,35 @@ def test_stream_bound_includes_overlapping_runs_crossing_both_edges():
     overlaps = sum(i < 54 and i + len(p) > 50 for p in patterns
                    for i in range(len(surface) - len(p) + 1))
     assert overlaps <= window_capacity(patterns, len(surface), 4) < run_capacity(patterns, len(surface))
+
+
+def test_delivery_bounds_overlaps_without_double_counting_spelled_native_runs():
+    from BasicPercepts import delivery_capacity, extra_capacity
+    rows = list(range(256))
+    # Two overlapping runs and a longer form can start on the same pair.
+    # Repeated nominations of the same native span consume just one seat.
+    staged = delivery_capacity(['aaaa', 'banana'], rows)
+    patterns = [tuple(b'aa'), tuple(b'ana')]
+    forms = (b'aa', b'aaa', b'ana', b'ban')
+    bound = extra_capacity(staged, patterns, forms)
+    assert bound == 6
+    assert extra_capacity(staged, [], [b'zz']) == 0
+    assert extra_capacity(staged, [], [b'a\x00']) is None
+    rows[0] = rows[1]
+    assert delivery_capacity(['aa'], rows) is None
+
+
+def test_delivery_bound_covers_every_binary_input_with_masking():
+    import itertools
+    from BasicPercepts import delivery_capacity, extra_capacity
+    forms = (b'ab', b'aa', b'aaa', b'bab')
+    native = (b'aba', b'aa')
+    for letters in itertools.product(b'ab', repeat=6):
+        raw = bytes(letters)
+        staged = delivery_capacity([raw.decode()], list(range(256)))
+        bound = extra_capacity(staged, [tuple(p) for p in native], forms)
+        for i in range(len(raw)+1):
+            surface = raw[:i] + (b'\x00' if i < len(raw) else b'') + raw[i+1:]
+            intervals = {(j, j+len(pattern)) for pattern in (*forms, *native)
+                         for j in range(len(raw)) if surface.startswith(pattern, j)}
+            assert len(intervals) <= bound

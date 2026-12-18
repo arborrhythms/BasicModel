@@ -9552,6 +9552,7 @@ class InputSpace(Space):
     def stage_host_surface(self):
         """Decode a host-origin byte slab at admission, before sentence execution."""
         self._staged_delivery = None
+        self._staged_capacity = None
         slab = getattr(self, '_host_input_slab', None)
         if (self.model_type != 'embedding' or slab is None or slab.device.type != 'cpu'
                 or slab.dtype not in (torch.int8, torch.uint8)):
@@ -9634,7 +9635,9 @@ class InputSpace(Space):
         self._staged_delivery = None
         self._delivered_length = None
         self._delivered_compact_length = None
+        self._delivery_capacity = None
         if delivery is not None and delivery[0] is host_slab:
+            self._delivery_capacity = getattr(self, '_staged_capacity', None)
             (self._analyse_surfaces, self._delivered_length, _,
              self._delivered_compact_length) = delivery[1:]
         else:
@@ -11304,7 +11307,7 @@ class PartSpace(Space):
         located, read = torch.stack((self.byte_store_rows, self.form_part_rows[:256])).tolist()
         missing = [b for b in sorted(present) if b and (located[b] < 0 or read[b] < 0)]
         if not missing:
-            return
+            return located
         store.ensure_atomic_bytes([bytes([b]) for b in missing],
                                   optimizer=getattr(self, "_radix_optimizer", None), owner_space=self)
         index = self.byte_store_rows.new_tensor(missing)
@@ -11314,6 +11317,9 @@ class PartSpace(Space):
         # Native leaves can be sensed before a repeated whole earns a form.
         for atom in atoms:
             identity.basic.reserve((atom,), ())
+        for b in missing:
+            located[b] = store.hash_map[bytes([b])]
+        return located
 
     def fuse_parts(self, part_ids):
         """Resolve recurrent formations; a first witness keeps its ordered ids."""
@@ -16483,6 +16489,8 @@ class ConceptualSpace(Space):
             stream_plan=getattr(model, "_active_stream_plan", None),
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
             interval_capacity=getattr(isp, '_interval_capacity', None),
+            delivery_capacity=(getattr(isp, '_delivery_capacity', None)
+                               if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
             # A packed pump reads one sentence window at a time. The legacy
             # LookNetwork seat limit applies to its encoder, not the backing bank.
             shared_encoding=not (getattr(model, 'single_pump', False)
@@ -17328,11 +17336,23 @@ class ConceptualSpace(Space):
             if window is not None:
                 matrix, seats = window
                 return matrix.window(store, source, addresses, delayed, layer._graph_matrix, pooled, seats)
-            if pools is not None:
-                pools.append(pooled.detach())
-            if prior is None:
+            matrix = getattr(layer, '_graph_matrix', None)
+            if (pools is not None and prior is None and matrix is not None
+                    and not torch.compiler.is_compiling() and getattr(matrix.op, 'bounded_samples', False)):
+                # The local writer uses exactly the same log chart as this
+                # candidate projection. Hand it back with the zero mask source.
+                from Layers import membership_log
+                chart = membership_log(pooled.float())
+                pools.append((pooled.detach(), chart.detach()))
+                fixed, dense = matrix.forward(pooled, stated_cols, chart=chart)
+                symbols = layer.merge_candidates(fixed, dense, stated_cols)
+            elif prior is None:
+                if pools is not None:
+                    pools.append(pooled.detach())
                 symbols, _ = layer(pooled, stated_cols)
             else:
+                if pools is not None:
+                    pools.append(pooled.detach())
                 symbols, dense = layer(pooled, stated_cols, separate=True)
                 products.append((symbols, dense))
                 symbols = layer.merge_candidates(symbols, dense, stated_cols)

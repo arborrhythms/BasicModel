@@ -254,3 +254,8 @@ class Bellman(NamedTuple):
     def finish(self, terminal_cost):
         state = self.drain(self.pending.action >= 0)
         return state._learn(state.final, state.final.cost + terminal_cost, state.final.action >= 0)
+
+
+def pump_transition(state, q, legal, chosen, episode, active, cost, features, closed):
+    """Single pure region for the pending decision and any closing lanes."""
+    return state.observe(q, legal, chosen, episode, active, cost, features).drain(closed)
