@@ -25,6 +25,7 @@ def main():
                         help='Override the packing capacity in the temporary benchmark XML')
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--sparse-graph', action='store_true')
+    parser.add_argument('--no-backprop', action='store_true')
     parser.add_argument('--no-branch-on-choice', action='store_true',
                         help='Compatibility spelling. Dispatch always stays on device.')
     parser.add_argument('--profile', action='store_true')
@@ -41,6 +42,8 @@ def main():
     if args.occurrence_capacity is not None:
         config = config.replace('<occurrenceCapacity>64</occurrenceCapacity>',
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
+    if args.no_backprop:
+        config = config.replace('<training>', '<training><noBackprop>true</noBackprop>')
     if args.sparse_graph:
         config = config.replace('</singlePump>', '</singlePump><sparseGraph>true</sparseGraph>')
     if not args.viterbi:
@@ -56,6 +59,7 @@ def main():
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
+            assert model.no_backprop == args.no_backprop
             assert model.single_pump and model.sparse_graph == args.sparse_graph
             assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
@@ -64,7 +68,8 @@ def main():
             assert attention.viterbi_credit == args.viterbi
             assert attention.use_sigma_pi == args.predictors
             print('CONFIG', type(attention.encoder if args.predictors else attention.first).__name__,
-                  'viterbi', attention.viterbi_credit, 'inverse', model.inverse_sigma_pi, 'cut', model.local_boundary_cut, flush=True)
+                  'viterbi', attention.viterbi_credit, 'noBackprop', model.no_backprop,
+                  'inverse', model.inverse_sigma_pi, 'cut', model.local_boundary_cut, flush=True)
             if args.batch_size > model._concept_owner().nStreams:
                 model.resize_streams(args.batch_size)
             model._batch_size_calibrated = True
@@ -116,11 +121,12 @@ def main():
                         calls['narrow_rows'] += op.narrow
                         calls['wide_rows'] += len(op.weight) - op.narrow
                     patch.setattr(Operator, '__init__', matrix)
+                from LocalLearning import LocalLearningSession
                 import GradientProjection
                 import SentenceTraining
                 from InverseLearning import InverseSession, InverseConceptualOrderTrainer
                 for cls, names in [(GradientProjection, ('_gradients', '_disjoint_writers', 'backward')),
-                    (InverseSession, ('commit',)), (InverseConceptualOrderTrainer, ('apply_brick',)),
+                    (LocalLearningSession, ('commit',)), (InverseSession, ('commit',)), (InverseConceptualOrderTrainer, ('apply_brick',)),
                     (SentenceTraining, ('measure',)), (BasicModel, ('_run_sentence_word_bricks', '_sentence_path_cost',
                     '_commit_sentence', '_sentence_observation', '_sentence_reference_bank',
                     '_run_tensor_peer_word_pipeline', '_forward_per_stage', '_sentence_train_step', '_backward_training_loss', '_stage_host_surface', '_prime_sentence_symbols')),

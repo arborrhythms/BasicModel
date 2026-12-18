@@ -213,6 +213,16 @@ class Bellman(NamedTuple):
         delta = torch.where(active, (target - record.predicted).reshape(-1), 0.)
         features = torch.where(active[:, None], record.features.reshape(len(action), -1), 0.)
         update = features * (delta / (features.square().sum(1) + 1.e-6))[:, None]
+        if torch.compiler.is_compiling():
+            # MLX has no index_put lowering. Reduce lanes of the same
+            # action together, keeping the accumulator in fp32 under AMP.
+            rows = torch.arange(self.change.size(0), device=action.device)
+            route = (rows[:, None] == action).float()
+            with torch.autocast(action.device.type, enabled=False):
+                return self._replace(change=self.change + route @ update.float(),
+                    coverage=self.coverage + (route * active.float()).sum(1),
+                    witnesses=self.witnesses + route @ features.float(),
+                    errors=self.errors + (route * delta).sum(1))
         return self._replace(
             change=self.change.index_add(0, action, update),
             coverage=self.coverage.index_add(0, action, active.float()),
@@ -235,9 +245,9 @@ class Bellman(NamedTuple):
         minimum = q.masked_fill(~legal, torch.inf).amin(-1)
         continuation = torch.where(live, minimum, 0.)
         state = state._learn(state.pending, state.pending.cost + gamma * continuation, live)
-        at = action.clamp_min(0)[:, None]
-        valid = live & (action >= 0) & legal.gather(1, at).squeeze(1)
-        selected = q.gather(1, at).squeeze(1)
+        picked = legal & (torch.arange(q.size(1), device=q.device) == action[:, None])
+        valid = live & picked.any(1)
+        selected = torch.where(picked, q, 0.).sum(1)
         return state._replace(pending=Decision(episode, torch.where(valid, action, -1),
             torch.where(valid, selected, 0.).float(), cost.float(), features.float()))
 

@@ -995,9 +995,6 @@ def at_age(model, years, measure):
 
 def main(argv=None):
     import argparse
-    import util
-    from Models import BaseModel
-    from data import Data
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description='Run non-mutating speed and age assessment.')
     parser.add_argument('--model', type=Path, default=root / 'data/BasicModel.xml')
@@ -1006,6 +1003,7 @@ def main(argv=None):
     parser.add_argument('--sentences', type=int, default=None)
     parser.add_argument('--speed-only', action='store_true', default=False,
                         help='Run speed probe only, skipping age-chart assessment.')
+    parser.add_argument('--no-backprop', action='store_true', help='Assess the local-learning configuration.')
     parser.add_argument('--age', action='store_true', help='Also run full age-chart assessment.')
     parser.add_argument('--synthetic-seed', type=int, help='Generate and assess every age-chart row with this seed.')
     parser.add_argument('--math', action='store_true', help='Assess arithmetic, hypothesis questions and number modalities.')
@@ -1031,7 +1029,23 @@ def main(argv=None):
         parser.error('--duration must be positive')
     if args.speed_only and (args.abilities or args.math or args.teacher_exam or args.synthetic_seed is not None):
         parser.error('--speed-only conflicts with synthetic or math assessment')
-    cfg_path = str(args.model.resolve())
+    if args.no_backprop:
+        from tempfile import TemporaryDirectory
+        from xml.etree import ElementTree as ET
+        from LocalLearning import enable_local_learning
+        with TemporaryDirectory() as directory, torch.no_grad():
+            recipe = ET.parse(args.model)
+            enable_local_learning(recipe.find('architecture'))
+            path = Path(directory) / args.model.name
+            recipe.write(path)
+            return _assess(args, str(path), root)
+    return _assess(args, str(args.model.resolve()), root)
+
+
+def _assess(args, cfg_path, root):
+    import util
+    from Models import BaseModel
+    from data import Data
     util.init_config(path=cfg_path, defaults_path=str((root / 'data/model.xml').resolve()))
     model, _ = BaseModel.from_config(cfg_path, data=Data())
     try:

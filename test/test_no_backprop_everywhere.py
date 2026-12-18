@@ -296,7 +296,7 @@ def test_local_fixation_reaches_encoder(monkeypatch):
 
 
 @torch.no_grad()
-def test_export_functional_pump_for_executorch_mlx():
+def export_functional_pump():
     """Trace the tensor step. Publication of the two inverse maps is outside the pump."""
     from SigmaPiOperator import Operator
     from ViterbiCredit import Bellman
@@ -333,6 +333,11 @@ def test_export_functional_pump_for_executorch_mlx():
     assert expected[-1].abs().sum() > 0
     torch.testing.assert_close(exported.module()(*args), expected)
     print('Functional pump FX nodes', len(list(graph.nodes)))
+    return exported
+
+
+def test_export_functional_pump_for_executorch_mlx():
+    export_functional_pump()
 
 
 @torch.no_grad()
@@ -456,3 +461,17 @@ def test_active_row_reconstruction_against_frozen_table(monkeypatch):
         step.publish_offline()
         assert (p[1] - 1).norm() < (before[1] - 1).norm()
         assert torch.equal(p[[0, 2, 3]], before[[0, 2, 3]])
+
+
+if __name__ == '__main__':
+    # Optional offline lowering check on hosts with the ExecuTorch toolchain.
+    from executorch import exir
+    from executorch.backends.mlx.partitioner import MLXPartitioner
+    edge = exir.to_edge_transform_and_lower(export_functional_pump(), partitioner=[MLXPartitioner()])
+    calls = [str(node.target) for node in edge.exported_program().graph.nodes if node.op == 'call_function']
+    delegates = sum('executorch_call_delegate' in op for op in calls)
+    remaining = [op for op in calls if 'executorch_call_delegate' not in op]
+    print('MLX partitions', delegates, 'remaining calls', remaining)
+    assert delegates == 1
+    assert all('getitem' in op for op in remaining)
+    print('Serialized program bytes', len(edge.to_executorch().buffer))
