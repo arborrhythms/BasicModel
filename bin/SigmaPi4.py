@@ -624,6 +624,28 @@ def _published(layer, parameter, chart):
     return previous[1]
 
 
+def _paired_inverse(op, logs):
+    """The exact way back of a paired map. A signed edge reads the other
+    pole, so the map acts on the poles' sum by |W| and on their difference
+    by W: invert each, rather than reading the pseudoinverse's signs as
+    routes between the poles."""
+    from SigmaPiOperator import factors, inverse_matrix, _Inverse
+    w = op.weight
+    rows = w.size(1)
+    absolute = op._absolute_inverse
+    if absolute is None:
+        absolute = inverse_matrix(factors(w.abs()))
+        op._absolute_inverse = absolute
+    signed = op._map()
+    if w.requires_grad and torch.is_grad_enabled():
+        absolute = _Inverse.apply(w.abs(), absolute)
+    total, difference = logs[..., 0] + logs[..., 1], logs[..., 0] - logs[..., 1]
+    with torch.autocast(logs.device.type, enabled=False):
+        s = (absolute @ total.float().reshape(w.size(0), -1)).reshape(rows, *total.shape[1:])
+        d = (signed @ difference.float().reshape(w.size(0), -1)).reshape(rows, *total.shape[1:])
+    return torch.stack(((s + d) / 2, (s - d) / 2), -1).to(logs)
+
+
 class Pi4(Layer):
     """One signed exponent per edge, operating on both membership poles."""
 
@@ -699,7 +721,7 @@ class Pi4(Layer):
         op = self.operator()
         # A null inverse row must stay absent, not become exp(0) == 1.
         # Only a log correction (as in InverseLearning) can omit this mask.
-        chart = op.reverse(logs).clamp_max(0)
+        chart = _paired_inverse(op, logs).clamp_max(0)
         routes = op.M.sign()
         present = paired(routes, (observed > 0).float())
         mandatory = torch.where(op.M.abs() >= 1., routes, 0.)
@@ -1618,7 +1640,14 @@ class SparseSigma4(SelectedSigma):
                 target = target - F.linear(given.float().movedim(0, -1), equations(held)).movedim(-1, 0)
             w = equations(ids)
             residual = target - F.linear(base.float().movedim(0, -1), w).movedim(-1, 0)
-            delta = Operator(w, lazy=True).restricted_inverse(residual, allowed)
+            # Equilibrate the columns first: the inverse drops singular
+            # values below s_max * 2**-12, and a column read at a small
+            # weight (an intensity beside XOR's places) would be cut away.
+            # Powers of two: the scaling itself rounds nothing.
+            norm = w.detach().norm(dim=0)
+            scale = torch.where(norm > 0, torch.exp2(torch.log2(norm.clamp_min(2. ** -126)).round()), 1.)
+            delta = Operator(w / scale, lazy=True).restricted_inverse(residual, allowed)
+            delta = delta / scale.reshape(-1, *([1] * (delta.ndim - 1)))
             return base + delta.to(base)
 
         with torch.autocast(a.device.type, enabled=False):
