@@ -786,6 +786,12 @@ class ReferenceClose(nn.Module):
             logits=menu, probabilities=probabilities, greedy=greedy,
             selected=selected,
             forward_identity=forward_identity)
+        from LocalLearning import local
+        session = local(self)
+        if session is not None and selected > 0:
+            f = features[selected-1]
+            cost = (1-f[1]).clamp_min(0) - f[2]
+            session.q(self.policy, (-cost - menu[selected]) * f / (1.e-6 + f.square().sum()))
         plan['decisions'].append(decision)
         return (None if selected == 0 else selected-1), decision
 

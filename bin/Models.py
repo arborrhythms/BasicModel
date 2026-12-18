@@ -23482,7 +23482,11 @@ class BasicModel(BaseModel):
                     looks.keep()
                 if forecast is not None:
                     forecast.keep(self, B)
-                if self._sentence_training and self.training and looks is not None:
+                if (self._sentence_training and self.training and looks is not None
+                        and getattr(self, 'no_backprop', False)):
+                    if looks._local_decisions is not None:
+                        self._inverse_session.attention(self.attention_network, looks._local_decisions, parts)
+                elif self._sentence_training and self.training and looks is not None:
                     # The reading's choices are each credited by the clause
                     # its rounds led to.
                     from Language import configured_chooser_entropy_weight, round_cost

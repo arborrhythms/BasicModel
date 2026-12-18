@@ -54,3 +54,45 @@ def test_recording_operator_is_pure_inside_cond():
         y = torch.cond(x.sum() > 0, lambda a: op.forward(a), lambda a: a.clone(), (x,))
     torch.testing.assert_close(x, y)
     assert not op.samples
+
+
+def test_one_step_chain_needs_four_encounters():
+    from ViterbiCredit import Bellman
+    q = torch.zeros(4, 1)
+    lane = torch.zeros(1, dtype=torch.long)
+    for encounter in range(4):
+        state = Bellman.empty(q, 1, 1, 4, 1)
+        for i in range(4):
+            legal = torch.arange(4)[None] == i
+            state = state.observe(q.T, legal, lane + i, lane, legal.any(1), lane.float(), torch.ones(1, 1))
+        result = state.finish(torch.ones(1, 1))
+        q += result.change
+        assert torch.isfinite(q).all()
+        torch.testing.assert_close(q[:, 0], (torch.arange(4) >= 3 - encounter).float())
+
+
+def test_cost_learning_masks_illegal_and_drains_each_segment_once():
+    from ViterbiCredit import Bellman
+    q = torch.tensor([[4., 3., -100.], [1., 2., -100.]])
+    active = torch.ones(2, dtype=torch.bool)
+    x = torch.ones(2, 1)
+    first = torch.zeros(2, dtype=torch.long)
+    legal = q >= 0
+    state = Bellman.empty(q, 2, 2, 3, 1)
+    state = state.observe(q, legal, first, first, active, x[:, 0], x)
+    state = state.observe(q, legal, first + 1, torch.tensor([0, 1]), active, x[:, 0], x)
+    state = state.observe(q, ~torch.ones_like(legal), first, first, ~active, x[:, 0], x)
+    result = state.finish(torch.tensor([[4., 0.], [2., 5.]]))
+    torch.testing.assert_close(result.coverage, torch.tensor([2., 2., 0.]))
+    torch.testing.assert_close(result.errors, torch.tensor([2., 6., 0.]))
+    assert result.change.isfinite().all()
+
+
+def test_shared_parameter_protects_only_conflicting_rows():
+    from LocalLearning import LocalTrainingStep
+    step = LocalTrainingStep(1.)
+    w = torch.zeros(2, 2)
+    step.reconstruct(w, torch.eye(2))
+    step.answer(w, torch.tensor([[-1., 2.], [1., 1.]]))
+    torch.testing.assert_close(step.resolve()[w], torch.tensor([[1., 2.], [1., 2.]]))
+    assert not w.any()

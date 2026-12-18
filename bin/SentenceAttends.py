@@ -1633,6 +1633,15 @@ class Attends:
              inputs.current.new_zeros((budget + 1, B_init)))
             if viterbi_enabled else None
         )
+        local_costs = pump and hasattr(s.attention_network, 'local_cost') and self.model.training
+        self._local_decisions = None
+        if local_costs:
+            from ViterbiCredit import Bellman
+            from Language import round_cost
+            immediate = round_cost()
+            segments = stream_plan.max_packed if stream_plan is not None else 1
+            viterbi_carry = Bellman.empty(inputs.current, B_init, segments,
+                *s.attention_network.local_cost.shape)
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
@@ -1769,7 +1778,13 @@ class Attends:
                 rounds, inputs, grammar, slots, buffer, stream_carry, cur_live = rollover(
                     rounds, inputs, grammar, slots, buffer, stream_carry)
             turn = state.taken.reshape(1)
-            if viterbi_carry is not None:
+            if local_costs:
+                q, legal, chosen, features = scheduled[11]
+                episode = stream_carry[0] if stream_carry is not None else chosen.new_zeros(len(chosen))
+                cost = immediate + step_failed.float() * self.model.languageSpace.illegal_operator_cost
+                viterbi_carry = viterbi_carry.observe(q, legal, chosen, episode, active, cost, features)
+                viterbi_carry = viterbi_carry.drain(rounds.closed)
+            elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry
                 if rounds.value is not None:
                     v_values = _write_receipt(turn, v_values, rounds.value)
@@ -2321,6 +2336,9 @@ class Attends:
             if checkpoint is not None:
                 checkpoint.finish()
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
+        if local_costs:
+            self._local_decisions = final_viterbi_carry
+            final_viterbi_carry = None
         if final_viterbi_carry is not None:
             final_v_values, final_v_costs = final_viterbi_carry
             if scheduled[0].value is not None:
@@ -3380,11 +3398,27 @@ class Attends:
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec, **options)
         rounds, operator, rows, rule, push, tree = rounds
-        if getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
+        if not hasattr(s.attention_network, 'local_cost') and getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
             rounds = rounds._replace(value=attention.value)
         scheduled = (rounds, left, operator['fragment'], rows, rule, push, tree,
                 operator.get('penalties', operator['failed']), operator['reverse'], encoded, operator.get('acting'))
         if concept_ready is not None:
+            if hasattr(s.attention_network, 'local_cost') and self.model.training:
+                # Read the actual masked draw, including the idle action. Map
+                # compact executable columns back to the permanent menu rows.
+                stages = operator['stages']
+                logits = stages.logits[:, 1]
+                columns = torch.cat((chooser._look_menu_columns,
+                    chooser._rule_menu_columns if rules is not None else chooser._rule_menu_columns[:0],
+                    chooser._push_menu_column,
+                    chooser._tree_menu_columns if tree_open is not None else chooser._tree_menu_columns[:0],
+                    chooser._reverse_menu_columns if reverse_open is not None else chooser._reverse_menu_columns[:0],
+                    scores.new_full((1,), len(s.attention_network.local_cost)-1, dtype=torch.long)))
+                chosen = columns[stages.actions[:, 1]]
+                q = scores.new_full((len(scores), len(s.attention_network.local_cost)), torch.inf,
+                                    dtype=torch.float32)
+                q = q.scatter(1, columns.expand_as(logits), -logits.float())
+                return (*scheduled, (q, torch.isfinite(q), chosen, attention.value))
             return scheduled
         if getattr(s.attention_network, 'synchronous_rounds', False):
             focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)

@@ -321,6 +321,14 @@ def compose_loss(language, programs, lessons, *, errors=None, streams=None):
                 # closing deadline. Count its full CE and report it explicitly;
                 # never substitute an unannotated fold or alter a native mask.
                 probability = student_target_probability(layer, example, probabilities)
+                from LocalLearning import local, choice_target
+                session = local(layer.chooser)
+                if session is not None and isinstance(target, int):
+                    window = example['window'][example['row']]
+                    idx = 0 if target == -1 else target + layer.chooser.n_copy
+                    choice_target(layer.chooser, window.mean(0, keepdim=True),
+                                  window.new_full((1,), idx, dtype=torch.long),
+                                  (1. - probability).reshape(1), session.q)
                 if not bool(probability.detach() > 0):
                     errors.add('compose.unreachable', probabilities.new_ones(()),
                                category='grammar', trained=False)
@@ -458,6 +466,12 @@ def generate_loss(language, programs, lessons, registry, word_code, *, errors=No
         if step is not None:
             barred[:, step] = torch.tensor([row[column] for row in illegal], device=values.device)
     logits = logits.masked_fill(barred, torch.finfo(logits.dtype).min)
+    from LocalLearning import local, choice_target
+    layer = language._tree_layer(2)
+    session = local(layer.chooser)
+    if session is not None:
+        residual = torch.zeros_like(logits).scatter(1, target[:, None], 1.) - logits.softmax(-1)
+        choice_target(layer.chooser, values, layer._generate_rows, residual, session.q, generation=True)
     errors.categorical('generate.choice', logits, target,
                        category='grammar', objective='output')
     return errors.total()
