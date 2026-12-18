@@ -1056,9 +1056,19 @@ def test_meaning_flags_open_slots_zero_tensor_reads_and_shared_closure_plan(monk
     calls = []
     orig_tolist = torch.Tensor.tolist
 
+    inside = []
+
     def tracked_tolist(self, *a, **kw):
+        # A default-device mode (a non-CPU run) dispatches the same read
+        # through this attribute again: count the outer call only.
+        if inside:
+            return orig_tolist(self, *a, **kw)
         calls.append(self.shape)
-        return orig_tolist(self, *a, **kw)
+        inside.append(True)
+        try:
+            return orig_tolist(self, *a, **kw)
+        finally:
+            inside.pop()
 
     monkeypatch.setattr(torch.Tensor, "tolist", tracked_tolist)
     assert meaning.role_mask_flags() == (True, True, False)
@@ -1075,7 +1085,8 @@ def test_meaning_flags_open_slots_zero_tensor_reads_and_shared_closure_plan(monk
     model, _ = Models.BaseModel.from_config(str(ROOT / "data/xor.xml"), data=Data())
     cs = model.conceptualSpaces[0]
     store = _concept_alloc_of(cs).layer()
-    cs._prepare_closure_plan_host(torch.device("cpu"))
+    # The plan is prepared for the device the sentence runs on.
+    cs._prepare_closure_plan_host(torch.get_default_device())
     first_plan = store.__dict__.get("_closure_plan")
     assert isinstance(first_plan, tuple) and len(first_plan) == 5
     assert "_closure_plan_cached" not in store.__dict__

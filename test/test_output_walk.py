@@ -195,7 +195,10 @@ def test_free_generate_policy_has_no_numerical_credit(monkeypatch, eager_reading
         m.zero_grad(set_to_none=True)
         deterministic=m._output_generate_walk(event,8,basis_valid=torch.ones(event.shape[0],live,dtype=torch.bool),basis=event[:,:live])
         assert not bool(deterministic[3].any())
-        torch.manual_seed(7)
+        # Stop is the sampled choice whatever the draw (and on any device's
+        # stream): every other choice has probability exactly zero.
+        from generation_fixtures import prefer
+        prefer(language, int(language._generate_choices) - 1, strength=1e4)
         out,n_emitted,truncated,cost=m._output_generate_walk(event,8,basis_valid=torch.ones(event.shape[0],live,dtype=torch.bool),basis=event[:,:live],sample_actions=True)
         assert cost.shape == (1, 3) and not cost.detach().any()
         assert torch.isfinite(cost).all()
@@ -513,7 +516,7 @@ def test_question_conditioners_persist_per_answer_width():
 
 
 def _conditioner_pair(m):
-    modules = [m._question_conditioner(width, device=torch.device("cpu"),
+    modules = [m._question_conditioner(width, device=torch.get_default_device(),
                                        dtype=torch.float32)
                for width in (m._generate_walk_width(), 1000)]
     with torch.no_grad():

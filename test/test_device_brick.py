@@ -78,6 +78,7 @@ def test_thought_nodes_mask_missing_children_and_finished_lanes():
 def test_address_table_moves_with_encoder_and_is_rebuilt_from_layout():
     from WhereRegistry import WhereRegistry
     registry = WhereRegistry([('words', 4), ('image', (2, 2), (0, 1, 0))])
+    registry.encoding.to(torch.get_default_device())
     layout = dict(registry.encoding.named_buffers())['box_table']
     assert layout.shape == (2, 7)
     assert 'box_table' not in registry.encoding.state_dict()
@@ -183,7 +184,7 @@ def test_focus_repeated_existence_closes_only_the_same_operand():
     from SentenceAttends import choose_nodes, repeated_existence
     from Language import OperationSelectionLayer
     from types import SimpleNamespace as NS
-    from Meaning import ConceptualMeaning
+    from Meaning import ConceptualMeaning, share_meaning_metadata
     chooser = OperationSelectionLayer(d_model=8)
     with torch.no_grad():
         neutral_head(chooser.chooser)
@@ -199,7 +200,8 @@ def test_focus_repeated_existence_closes_only_the_same_operand():
     children = torch.full((4, 2, 3), -1, dtype=torch.long)
     legal = torch.ones(4, 2, dtype=torch.bool)
     remaining = torch.tensor([1, 2, 3, 0])
-    with checked_brick():
+    # A sentence's meanings are admitted on the stream (no host read).
+    with share_meaning_metadata(), checked_brick():
         repeats = torch.cat([repeated_existence((NS(semantic_id='exist', request=v), None), previous)
                              for v in (previous.detached(), changed, renamed, previous)])
         args = (chooser, reads, state, requests, rows, stops, children, legal, remaining, repeats)

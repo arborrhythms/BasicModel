@@ -54,7 +54,9 @@ def test_six_word_legacy_pipeline_retains_every_stage_and_feedback_delay():
 
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.float64, torch.bfloat16])
-def test_preference_never_overturns_a_better_score_or_unmasks_a_rule(dtype):
+def test_preference_never_overturns_a_better_score_or_unmasks_a_rule(dtype, request):
+    if dtype == torch.float64:
+        request.getfixturevalue('on_the_host')
     scores = torch.tensor([[2, 2], [3, 2], [-2, -2], [0, -torch.inf]], dtype=dtype)
     assert structural_argmax(scores, (False, True)).tolist() == [1, 0, 1, 0]
     assert structural_argmax(scores, (True, True)).tolist() == scores.argmax(-1).tolist()
@@ -142,7 +144,7 @@ def test_trace_records_the_choice_without_another_argmax():
     from Spaces import LanguageOperationChoice
     from Models import BasicModel
     trace = ReconstructionStack(batch=3, max_depth=4)
-    trace.prepare_choices(3, 1, device='cpu', binary_rule_ids=(17, 23), unary_rule_ids=(29,))
+    trace.prepare_choices(3, 1, device=torch.get_default_device(), binary_rule_ids=(17, 23), unary_rule_ids=(29,))
     owner = NS(_reconstruction_stack=lambda: trace,
                _tensor_record_operands=BasicModel._tensor_record_operands,
                languageSpace=NS(),

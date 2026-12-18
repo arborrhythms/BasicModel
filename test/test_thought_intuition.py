@@ -377,9 +377,9 @@ def test_predictor_spread_desire_and_placement_have_separate_surfaces():
     seen = owner.placement_context().clone()
     owner._expected_knowing[0, row] = torch.tensor([.3,.7])
     before = owner.relevance_weights(batch=1).clone()
-    assert before[0,row] == pytest.approx(1.7)
+    assert float(before[0,row]) == pytest.approx(1.7)
     owner.prime_desire(torch.tensor([[row]]), valence=-.2)
-    assert owner.relevance_weights(batch=1)[0,row] == pytest.approx(1.5)
+    assert float(owner.relevance_weights(batch=1)[0,row]) == pytest.approx(1.5)
     torch.testing.assert_close(owner.placement_context(),seen,rtol=0,atol=0)
     assert not owner.relevance_weights(batch=1).requires_grad
 
@@ -666,7 +666,9 @@ def test_returned_intuition_proof_does_not_certify_an_unchanged_parent(source_pa
 
 
 @pytest.mark.parametrize('dtype', (torch.float32, torch.float64))
-def test_finish_keeps_an_empty_child_proof_off_an_open_zero_referent(dtype):
+def test_finish_keeps_an_empty_child_proof_off_an_open_zero_referent(dtype, request):
+    if dtype == torch.float64:
+        request.getfixturevalue('on_the_host')
     from types import MappingProxyType
     from Meaning import ConceptualMeaning
     from Queries import ThoughtResult
@@ -728,7 +730,9 @@ def test_exhausted_ask_child_without_result_keeps_its_evidence(monkeypatch):
 
 
 @pytest.mark.parametrize('dtype', (torch.float32, torch.float64))
-def test_nested_return_keeps_empty_proof_off_known_referent_fallback(dtype, monkeypatch):
+def test_nested_return_keeps_empty_proof_off_known_referent_fallback(dtype, monkeypatch, request):
+    if dtype == torch.float64:
+        request.getfixturevalue('on_the_host')
     from test_item6_2_thinking import world
     from ThoughtReferences import evidence_pair, open_slots, with_slots
     from thought_fold import fold

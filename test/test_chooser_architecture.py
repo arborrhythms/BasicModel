@@ -51,6 +51,21 @@ MENU_STATE = ('menu_embedding', 'generate_embedding', 'menu_head', 'seat_match',
               'feature_projection.weight')
 
 
+def _stream_states():
+    # Construction draws from the default device's generator (MPS when the
+    # run's device is MPS) as well as from the CPU's.
+    device = torch.get_default_device()
+    if device.type == 'cpu':
+        return (torch.random.get_rng_state(),)
+    return torch.random.get_rng_state(), torch.get_device_module(device.type).get_rng_state()
+
+
+def _set_stream_states(states):
+    torch.random.set_rng_state(states[0])
+    if len(states) > 1:
+        torch.get_device_module(torch.get_default_device().type).set_rng_state(states[1])
+
+
 def _assert_same_state(actual, expected):
     actual, expected = actual.state_dict(), expected.state_dict()
     assert [key for key in actual if key not in MENU_STATE] == list(expected)
@@ -64,7 +79,7 @@ def _assert_same_state(actual, expected):
 @pytest.mark.parametrize("d_model", [4, 12])
 def test_default_grammar_head_preserves_legacy_weights_rng_and_outputs(d_model):
     """Pin the pre-capacity-knob construction, not another new constructor."""
-    initial_rng = torch.random.get_rng_state()
+    initial_rng = _stream_states()
     legacy = nn.Module()
     legacy.tool_embedding = nn.Parameter(torch.randn(3, 8) * 0.02)
     hidden = max(8, d_model)
@@ -76,12 +91,12 @@ def test_default_grammar_head_preserves_legacy_weights_rng_and_outputs(d_model):
     # The reader of the budget's code starts at zero and draws nothing.
     legacy.budget_projection = nn.Module()
     legacy.budget_projection.weight = nn.Parameter(torch.zeros(hidden, 4))
-    expected_rng = torch.random.get_rng_state().clone()
+    expected_rng = tuple(state.clone() for state in _stream_states())
 
-    torch.random.set_rng_state(initial_rng)
+    _set_stream_states(initial_rng)
     chooser = MLPTransformChooser(d_model=d_model, n_copy=1, n_op=2, sigma_pi=False)
     _assert_same_state(chooser, legacy)
-    assert torch.equal(torch.random.get_rng_state(), expected_rng)
+    assert all(map(torch.equal, _stream_states(), expected_rng))
 
     x = torch.randn(2, 3, d_model)
     candidates = torch.randn(2, 3, 2, d_model)
@@ -112,7 +127,7 @@ def test_custom_grammar_capacity_shapes_and_all_hidden_gradients(depth):
 
     x = torch.randn(2, 4, 4, requires_grad=True)
     context = torch.randn(2, 41, requires_grad=True)
-    budget = Language.budget_code(Language.budget_encoding(), torch.tensor([3, 1]), 2, device='cpu', dtype=torch.float32)
+    budget = Language.budget_code(Language.budget_encoding(), torch.tensor([3, 1]), 2, device=x.device, dtype=torch.float32)
     unary = chooser.score_unary(
         x, torch.randn(2, 4, 2, 4), what_ctx=context, budget=budget)
     binary = chooser.score_binary(

@@ -46,9 +46,9 @@ def test_one_property_has_the_four_extent_corners():
                 for j in range(2):
                     byte = [a for a, span in enumerate(field.spans[b].tolist()) if span == [j, j + 1]]
                     expected = torch.tensor(at[prop, part]) * float(raw[b, j] == part)
-                    torch.testing.assert_close(field.events[index, b, byte[0]].detach().cpu(), expected)
+                    torch.testing.assert_close(field.events[index, b, byte[0]].detach(), expected)
             presence = (raw == part).any(-1).float()[:, None]
-            torch.testing.assert_close(field.values[index, :, 0].detach().cpu(),
+            torch.testing.assert_close(field.values[index, :, 0].detach(),
                                        presence * torch.tensor(at[prop, part]))
     # The concept is one value from 0 to 1, on one lane: nothing tells
     # against a concept of order zero.
@@ -83,7 +83,7 @@ def test_a_located_part_need_not_pervade_but_the_whole_property_must():
     # The part at [0,1] suffices at [0,2]; the property must hold at both
     # positions. A missing property adds no counterevidence to the present part.
     # Inspect this occurrence before the extent readout union.
-    torch.testing.assert_close(cs._percept_field.event_evidence([('bp', cs.basic_percepts.index[((part,), (0,))]) for part in (7, 8)]).amax(0)[:, 0, -1].cpu(),
+    torch.testing.assert_close(cs._percept_field.event_evidence([('bp', cs.basic_percepts.index[((part,), (0,))]) for part in (7, 8)]).amax(0)[:, 0, -1],
                                torch.tensor([[1., 0.], [0., 0.], [0., 0.]]))  # item 1.4: nothing against
     # A missing byte supplies neither pole, including a missing complement.
     raw[2, 1] = 0
