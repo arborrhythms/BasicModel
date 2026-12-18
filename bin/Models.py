@@ -5043,6 +5043,9 @@ class BaseModel(Mereology, nn.Module):
                 module.validate_extra_state(state[name + '._extra_state'])
             if isinstance(module, (ColumnDictionary, IndependentComponents, ReferenceClose, PartsOfSpeech, VerbGroups, IntuitionLayer, BasicPercepts)):
                 component_metadata.add(name + '._extra_state')
+        critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
+        if critic is not None:
+            critic.align(state, 'attention_network.critic.')
         model_state = dict(self.state_dict())
         if 'age' in model_state and 'age' not in state:
             # A checkpoint from before age was measured inherits its XML age.

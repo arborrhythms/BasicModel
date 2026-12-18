@@ -915,6 +915,12 @@
            batch assembly. -->
       <xs:element name="numWorkers" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="noBackprop" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="sigmaPiCostCritic" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="sigmaPiCostHidden" minOccurs="0" default="8">
+        <xs:simpleType><xs:restriction base="xs:integer">
+          <xs:minInclusive value="8"/><xs:maxInclusive value="16"/>
+        </xs:restriction></xs:simpleType>
+      </xs:element>
       <xs:element name="learningRate" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="connectiveLearningRate" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="connectiveFitSteps" type="xs:positiveInteger" minOccurs="0"/>

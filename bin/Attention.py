@@ -141,7 +141,7 @@ class RegisteredRound(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, pending, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False):
+                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False, cost_critic=False):
     """Arbitrate the latches before running any stage. Done cancels work.
     Reserve the departing unit even if the new look produces no replacement.
     An addressed image owns only its source record and can coexist with a look.
@@ -186,7 +186,8 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
             # columns carry no command, score, or veto in this schedule.
             legal = legal & ~percept
             required = opened & ~(gain > 0)
-            hold = torch.maximum(idle[:, 1], drive).masked_fill(required, -torch.inf)
+            hold = idle[:, 1] if cost_critic else torch.maximum(idle[:, 1], drive)
+            hold = hold.masked_fill(required, -torch.inf)
             exhausted = required & ~(legal & grammar).any(-1)
             legal = legal | (exhausted[:, None] & (col == 1))
         else:

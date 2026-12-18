@@ -8085,3 +8085,72 @@ On ArborStudio repeat three fresh MPS bf16 admissions against 109 s, compare
 brick 1 against the matched control in eager and Inductor, and rerun the
 native ATen and solve audits. Require 0/1/0 reads, 0/0/0 solves and zero
 steady compilations. The eager CPU graph count cannot certify Inductor.
+
+## Opt-in Attention Sigma/Pi cost critic
+
+Base `3193371f35`. The [critic design](plans/2026-12-18-attention-sigma-pi-critic.md)
+uses option B here. The dev4096 encoding is 32,093 coordinates before
+projection. Attention freezes its encoder and appends the prior write and
+three phase bits to its hidden read. Tree compatibility and the existing
+articulation cues remain external to the cost function. Only the selected
+operator slices and the previous same-sentence write receive critic credit.
+
+Each lane has one fixed page per packed sentence, with one spare row above
+the hard attention limit. Closed pages wait for the path score and flush
+together. A path with only one answer pays that terminal cost on the last
+episode only. Separate per-sentence labels and legal successor bootstraps
+for shorter pages are covered by unit tests. The production cap prevents
+a mid-sentence cut. Inversion uses the analytic single Sigma row and a
+batched Newton–Schulz inverse of selected Pi rows. Static batches still
+execute arithmetic on zero padding. No unchosen operator supplies a factor.
+
+### CPU checks
+
+Used CPU fp32 eager with one OMP and MKL thread, autoload off.
+All 35 tests in `test_no_backprop_everywhere.py` passed, including the
+critic-on and control rollback cases, add/train/drop NOT, phase XOR and
+first-encounter terminal credit. The 8- and 16-product inverse tests passed.
+The forward and flush tensor test ran fullgraph with the eager backend and
+lowered through ExecuTorch to one MLX delegate. Device runtime remains
+unmeasured. The sparse graph, solve-free Step 4, Teacher gate,
+Sigma4/Pi4, concept movement and document covers suites passed 58 tests.
+
+The CPU smoke used the installed environment with
+`make -o .venv/.installed-bin age_gate AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`.
+It exited 0 after 103.08 seconds. The fresh reload scored age 1.00,
+one word 8/8, form 8/8, echo 19/19 and Felix 10/11. Reported rates were
+2.705 sentences/s and 1.878 chart cases/s.
+
+The packed probe used `--tree-pump --sparse-graph --no-branch-on-choice --no-backprop --seed 1`
+under accelerator rules, adding `--sigma-pi-cost-critic` for the critic.
+All 136 link tests passed in a temporary mirror with parent WikiOracle docs.
+
+| Steady CPU brick | Completed | Wall s | sent/s | Input reconstruction | Reads | Eager graphs |
+|---|---:|---:|---:|---:|---|---:|
+| Control B=8 S=1 | 8 | 15.826 | 0.506 | 0.5009165406227112 | 0/1/0 | 0 |
+| Critic B=8 S=1 | 8 | 16.233 | 0.493 | 0.5009152889251709 | 0/1/0 | 0 |
+| Critic B=2 S=4 | 4 + 3 | 30.731 | 0.228 | 0.43211936950683594 | 0/1/0 | 0 |
+
+B=8 took 2.6% longer with slightly lower loss in these individual runs.
+The census and concurrent CPU checks affect timing. The native ATen and
+solve census requires MPS.
+
+### ArborStudio acceptance
+
+Keep `training.sigmaPiCostCritic` off by default. Both `noBackprop` and
+`singlePump` must be true. Include **both** command-line switches below.
+Using only `--no-backprop` measures the control.
+
+```sh
+flags="--no-backprop --sigma-pi-cost-critic"
+.venv/bin/python test/probe_brick_host_boundary.py --tree-pump --sparse-graph --no-branch-on-choice --seed 1 --batch-size 8 --sentences-per-brick 1 --aten-census --solve-audit --no-backprop --sigma-pi-cost-critic
+.venv/bin/python bin/Assessment.py --model data/BasicModel_dev4096.xml --age --no-backprop --sigma-pi-cost-critic
+make age_gate AGE_GATE_ARGS="$flags"
+```
+
+Run MPS bf16 at B=8 S=1 and B=16 S=4 in eager and Inductor max-autotune.
+Require 0 / 1 / 0 reads, 0 / 0 / 0 solves, zero steady graphs and driver
+peak below 10.66 GiB. Compare steady time and reconstruction against the
+same `bench_tree_pump.py` control. Run three fresh admissions, each within
+109 s with reload age 1.00, recall 8/8, form 8/8, echo 19/19 and Felix
+at least 10/11.

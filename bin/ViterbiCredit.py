@@ -259,3 +259,69 @@ class Bellman(NamedTuple):
 def pump_transition(state, q, legal, chosen, episode, active, cost, features, closed):
     """Single pure region for the pending decision and any closing lanes."""
     return state.observe(q, legal, chosen, episode, active, cost, features).drain(closed)
+
+
+class CostTape(NamedTuple):
+    """Realized choices, frozen until SentenceCredit supplies the terminal cost."""
+    state: torch.Tensor
+    action: torch.Tensor
+    cost: torch.Tensor
+    episode: torch.Tensor
+    active: torch.Tensor
+    motor: torch.Tensor
+
+    @classmethod
+    def empty(cls, like, capacity, lanes, width):
+        def zeros(*shape, dtype=torch.float32):
+            return torch.zeros(capacity, lanes, *shape, dtype=dtype, device=like.device)
+        return cls(zeros(width), zeros(dtype=torch.long)-1, zeros(),
+                   zeros(dtype=torch.long), zeros(dtype=torch.bool), zeros(dtype=torch.long)-1)
+
+    def record(self, turn, features, action, cost, episode, active, motor):
+        """Seat each lane in its own sentence page, including asynchronous closes."""
+        cap, width = self.active.shape
+        batch = action.size(0)
+        lane = torch.arange(batch, device=action.device)
+        page = episode.clamp(0, width // batch - 1)
+        # The stream limit forces close before cap. Park inactive writes
+        # outside the live prefix so padding cannot overwrite the last action.
+        slot = torch.where(active, turn, cap - 1) * width + page * batch + lane
+
+        def put(bank, value):
+            flat = bank.flatten(0, 1)
+            return flat.index_copy(0, slot, value.detach().to(bank)).view_as(bank)
+
+        return CostTape(put(self.state, features), put(self.action, torch.where(active, action, -1)),
+                        put(self.cost, cost), put(self.episode, episode), put(self.active, active),
+                        put(self.motor, torch.where(active, motor, -1)))
+
+    def returns(self, terminal, horizon, max_step, max_terminal=1., successor=None):
+        """Exact segmented suffix returns. A shorter external page may supply
+        (next Q, legal, episode) to bootstrap lanes continuing past its cut.
+        """
+        scale = 1.25 * (horizon * max_step + max_terminal)
+        step = self.cost.clamp(0., max_step) / scale
+        last = torch.where(self.active, self.episode, -1).amax(0)
+        lane = torch.arange(last.size(0), device=last.device) % terminal.size(0)
+        if terminal.ndim == 1:
+            # A single path-level answer belongs only to its last sentence.
+            final = last.view(-1, terminal.size(0)).amax(0).index_select(0, lane)
+            end = terminal.index_select(0, lane)[None] * (self.episode == final)
+        else:
+            labels = terminal.index_select(0, lane)
+            end = labels.T.gather(0, self.episode.clamp(0, labels.size(1)-1))
+        end = end.clamp(0., max_terminal) / scale
+        if successor is not None:
+            q, legal, next_episode = successor
+            bootstrap = torch.where(legal, q, torch.inf).amin(1)
+            continues = (next_episode == last) & legal.any(1)
+            end = torch.where((self.episode == last) & continues,
+                              bootstrap.clamp(0., .8), end)
+        # Associative suffix sum. Segment ids increase independently per lane.
+        total = torch.where(self.active, step, 0.)
+        distance = 1
+        while distance < len(total):
+            tail = total[distance:] * (self.episode[:-distance] == self.episode[distance:])
+            total = torch.cat((total[:-distance] + tail, total[-distance:]), 0)
+            distance *= 2
+        return torch.where(self.active, (total + end).clamp(0., .8), 0.)

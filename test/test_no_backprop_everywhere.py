@@ -1,4 +1,5 @@
 """Learning in a forward-only brick."""
+import pytest
 import torch
 from LocalLearning import delta, teach
 
@@ -106,18 +107,19 @@ def forbid(monkeypatch):
     monkeypatch.setattr(torch.optim.Optimizer, '__init__', forbidden)
 
 
-def config(tmp_path, name):
+def config(tmp_path, name, *, critic=False):
     from pathlib import Path
     from xml.etree import ElementTree as ET
     xml = ET.parse(Path(__file__).resolve().parents[1] / 'data' / name)
     from LocalLearning import enable_local_learning
-    enable_local_learning(xml.find('architecture'))
+    enable_local_learning(xml.find('architecture'), critic=critic)
     path = tmp_path / name
     xml.write(path)
     return str(path)
 
 
-def test_math_chain_local_brick(monkeypatch, tmp_path):
+@pytest.mark.parametrize('critic', (False, True))
+def test_math_chain_local_brick(monkeypatch, tmp_path, critic):
     from Models import BaseModel
     from data import Data
     from HostReads import accelerator_rules
@@ -127,7 +129,7 @@ def test_math_chain_local_brick(monkeypatch, tmp_path):
     data = Data()
     data.load('math_chain')
     data.refresh_math_chain(answer_line=False)
-    model, _ = BaseModel.from_config(config(tmp_path, 'BasicModel_dev4096.xml'), data=data)
+    model, _ = BaseModel.from_config(config(tmp_path, 'BasicModel_dev4096.xml', critic=critic), data=data)
     try:
         model._batch_size_calibrated = True
         model._install_unit_span_fn()
@@ -135,12 +137,24 @@ def test_math_chain_local_brick(monkeypatch, tmp_path):
         opt = model.getOptimizer()
         assert isinstance(opt, LocalLearningSession)
         assert not any(p.requires_grad for p in model.parameters())
-        head = model.attention_network.op_head.stages[-1].sigma.weight
+        network = model.attention_network
+        assert network.sigma_pi_critic == critic
+        if critic:
+            assert not any(hasattr(network, k) for k in (
+                'local_cost', 'progress_menu', 'progress_idle', 'pending_gain', 'idle_head', 'idle_bias', 'op_head'))
+            encoder = {k: v.clone() for k, v in network.encoder.named_parameters()}
+            head = network.critic.bias
+            counts = network.critic.coverage
+        else:
+            head = network.op_head.stages[-1].sigma.weight
+            counts = network.action_coverage
         before = head.clone()
         with accelerator_rules(), torch.no_grad():
             model.runEpoch(optimizer=opt, batchSize=2, max_batches=1)
         assert not torch.equal(before, head)
-        assert model.attention_network.action_coverage.sum() > 0
+        assert counts.sum() > 0
+        if critic:
+            assert all(torch.equal(v, encoder[k]) for k, v in network.encoder.named_parameters())
         import pytest
         from Meaning import require_sentence_tensor
         original = model._commit_sentence
@@ -149,10 +163,10 @@ def test_math_chain_local_brick(monkeypatch, tmp_path):
             return original(*args, **kwargs)
         monkeypatch.setattr(model, '_commit_sentence', reject)
         frozen = {k: v.clone() for k, v in model.named_parameters()}
-        coverage = model.attention_network.action_coverage.clone()
+        coverage = counts.clone()
         with pytest.raises(ValueError, match='injected'), accelerator_rules(), torch.no_grad():
             model.runEpoch(optimizer=opt, batchSize=2, max_batches=1)
-        assert torch.equal(coverage, model.attention_network.action_coverage)
+        assert torch.equal(coverage, counts)
         changed = [k for k, v in model.named_parameters() if not torch.equal(frozen[k], v)]
         assert not changed, ', '.join(changed)
         assert not any(p.requires_grad or p.grad is not None for p in model.parameters())
@@ -720,3 +734,145 @@ if __name__ == '__main__':
     assert delegates == 1
     assert all('getitem' in op for op in remaining)
     print('Serialized program bytes', len(edge.to_executorch().buffer))
+
+
+def test_cost_critic_add_train_drop_not(monkeypatch):
+    from AttentionNetwork import OperatorCritic
+    from LocalLearning import LocalTrainingStep
+    from ViterbiCredit import CostTape
+    from types import SimpleNamespace
+    forbid(monkeypatch)
+    state = torch.randn(7, 131)
+    old = OperatorCritic(('enqueue', 'done'), state.size(1))
+    old.cost_sigma.normal_()
+    old.bias.uniform_()
+    old.coverage.uniform_()
+    expected = old(state)
+    expanded = OperatorCritic(('done', 'NOT', 'enqueue'), state.size(1))
+    expanded.load_state_dict(old.state_dict())
+    assert expanded(state)[:, 1].eq(0).all()
+
+    def unchanged(model):
+        rows = [model.names.index(k) for k in old.names]
+        for k in ('cost_pi', 'cost_sigma', 'bias', 'coverage'):
+            assert torch.equal(getattr(model, k)[rows], getattr(old, k))
+        assert torch.equal(model(state)[:, rows], expected)
+
+    unchanged(expanded)
+    tape = CostTape.empty(state, 2, len(state), state.size(1))
+    action = torch.ones(len(state), dtype=torch.long)
+    tape = tape.record(torch.tensor([0]), state, action, state[:, 0], action-1, action.bool(), -action)
+    learner = LocalTrainingStep(.04)
+    network = SimpleNamespace(critic=expanded, write=None)
+    for _ in range(2):
+        learner.cost_credit(network, tape, torch.full_like(tape.cost, .3))
+        learner.publish_offline()
+        unchanged(expanded)
+    assert expanded.coverage[1] == 2 * len(state)
+    assert expanded(state)[:, 1].ne(0).all()
+    restored = OperatorCritic(old.names[:-1], state.size(1))
+    restored.load_state_dict(expanded.state_dict())
+    unchanged(restored)
+
+
+def test_cost_critic_phase_xor():
+    from AttentionNetwork import OperatorCritic
+    from Proprioception import control_phase
+    model = OperatorCritic(('enqueue',), 11)
+    # A quadratic product and a linear product straddle the mixed phases.
+    model.cost_pi.zero_()
+    model.cost_pi[:, 0, -3:-1] = 2
+    model.cost_pi[:, 1, -3:-1] = 1
+    model.cost_sigma[0, 0, :2] = torch.tensor([-1., .55])
+    model.bias[0, 1] = .005
+    live = torch.ones(4, 2, dtype=torch.bool)
+    accepted = torch.tensor([[1, 0], [1, 0], [0, 0], [0, 0]], dtype=torch.bool)
+    pending = torch.tensor([False, True, False, True])
+    phase = control_phase(live, accepted, live.any(1), pending, None)
+    shared = torch.rand(1, 8).expand(4, -1)
+    q = model(torch.cat((shared, phase), 1))
+    assert torch.equal(q.argmin(1), torch.tensor([0, 1, 1, 0]))
+    assert (q[:, 0] != q[:, 1]).all()
+
+
+def test_cost_critic_first_encounter_and_packed_cut():
+    from ViterbiCredit import CostTape
+    from AttentionNetwork import OperatorCritic
+    from LocalLearning import LocalTrainingStep
+    from types import SimpleNamespace
+    x = torch.rand(2, 9)
+    tape = CostTape.empty(x, 5, 4, 9)
+    for t in range(4):
+        tape = tape.record(torch.tensor([t, t % 2]), x, torch.tensor([t, 0]), torch.zeros(2),
+                           torch.tensor([0, t // 2]), torch.ones(2, dtype=torch.bool), torch.tensor([-1, -1]))
+    result = tape.returns(torch.tensor([[1., 0.], [.25, .5]]), 4, .25)
+    torch.testing.assert_close(result[:4, 0], torch.full((4,), .4))
+    torch.testing.assert_close(result[:2, 1], torch.full((2,), .1))
+    torch.testing.assert_close(result[:2, 3], torch.full((2,), .2))
+    assert not result[~tape.active].any()
+    network = SimpleNamespace(critic=OperatorCritic(('a', 'b', 'c'), 9), write=None)
+    step = LocalTrainingStep(.01)
+    step.cost_credit(network, tape, result)
+    step.publish_offline()
+    assert (network.critic(x)[0] > 0).all()
+    q = torch.tensor([[.3, -.4, .6]]).expand(4, -1)
+    cut = tape.returns(torch.zeros(2), 4, .25, successor=(
+        q, q >= 0, torch.tensor([0, 1, 1, 1])))
+    torch.testing.assert_close(cut[0], torch.tensor([.3, 0., 0., .3]))
+    assert tape._replace(cost=torch.ones_like(tape.cost)).returns(torch.ones(2), 4, .25).amax() <= .8
+
+
+def test_cost_critic_fullgraph_and_mlx():
+    import importlib.util
+    from AttentionNetwork import OperatorCritic
+
+    from LocalLearning import cost_proposals
+    from ViterbiCredit import CostTape
+
+    class Flush(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.head = OperatorCritic(('enqueue', 'done'), 13)
+            self.head.cost_sigma.normal_()
+
+        def forward(self, state, action, goal, active):
+            q = self.head(state)
+            tape = CostTape(state[:, None], action[:, None], goal[:, None],
+                            torch.zeros_like(action[:, None]), active[:, None],
+                            torch.full_like(action[:, None], -1))
+            target = tape.returns(goal[:1], 4, .25)
+            buffers = tuple(torch.zeros_like(p) for p in
+                            (self.head.cost_pi, self.head.cost_sigma, self.head.bias))
+            coverage, dx = cost_proposals(self.head, tape, target, buffers)
+            return q, coverage, dx, *buffers
+
+    model = Flush()
+    action = torch.tensor([1, 1, 2, -1])
+    args = (torch.randn(4, 13), action, torch.rand(4) * .8, action >= 0)
+    expected = model(*args)
+    assert all(torch.isfinite(x).all() for x in expected)
+    assert not expected[2][-1].any()
+    assert all(not x[0].any() for x in expected[3:])
+    compiled = torch.compile(model, backend='eager', fullgraph=True)
+    torch.testing.assert_close(compiled(*args), expected)
+    program = torch.export.export(model, args)
+    torch.testing.assert_close(program.module()(*args), expected)
+    if importlib.util.find_spec('executorch') is not None:
+        from executorch import exir
+        from executorch.backends.mlx.partitioner import MLXPartitioner
+        edge = exir.to_edge_transform_and_lower(program, partitioner=[MLXPartitioner()])
+        calls = [str(n.target) for n in edge.exported_program().graph.nodes if n.op == 'call_function']
+        assert [op for op in calls if 'getitem' not in op and 'executorch_call_delegate' not in op] == []
+        assert sum('executorch_call_delegate' in op for op in calls) == 1
+        assert len(edge.to_executorch().buffer) > 0
+
+
+@pytest.mark.parametrize('hidden', (8, 16))
+def test_cost_critic_log_inverse(hidden):
+    from AttentionNetwork import OperatorCritic
+    from SigmaPiOperator import cost_pi_inverse
+    w = OperatorCritic(('enqueue', 'done'), 131, hidden).cost_pi
+    bank = torch.cat((w, torch.zeros_like(w[:1])))
+    inverse = cost_pi_inverse(bank)
+    torch.testing.assert_close(w @ inverse[:-1], torch.eye(hidden).expand(len(w), -1, -1))
+    assert not inverse[-1].any()

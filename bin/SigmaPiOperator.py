@@ -448,3 +448,44 @@ class SignedSigmaMap(nn.Module):
         if self.bias is not None:
             y = y + self.bias
         return y.to(x.dtype)
+
+
+def cost_pi_product(logs, powers, *, menu=False):
+    """Paired log product on a shared state or on selected per-event rows."""
+    # A signed exponent swaps the input poles on a negative edge.
+    pos, neg = logs.unbind(-2)
+    def project(x, w):
+        if menu:
+            # Keep the reduction shape independent of the menu width. A
+            # flattened GEMM can change tiling when an operator is dropped.
+            return torch.bmm(x.expand(w.size(0), -1, -1),
+                             w.transpose(1, 2)).transpose(0, 1)
+        return (w * x[:, None]).sum(-1)
+    mass = project(pos + neg, powers.abs())
+    net = project(pos - neg, powers)
+    return ((mass + net) * .5).clamp_max(0).exp(), ((mass - net) * .5).clamp_max(0).exp()
+
+
+def cost_pi_inverse(powers):
+    """Thin signed log-chart inverse for a batch of executed operators.
+
+    Bound the Gram spectrum by its trace. Fixed Newton–Schulz products
+    approximate the reciprocal on supported modes without a device read.
+    The product with W.T annihilates exact null directions.
+    """
+    transpose = powers.transpose(1, 2)
+    gram = powers @ transpose
+    scale = powers.square().sum((1, 2), keepdim=True).clamp_min(2.**-40)
+    eye = torch.eye(powers.size(1), device=powers.device, dtype=powers.dtype)
+    remainder = eye - gram / scale
+    inv = eye / scale
+    # Phase exponents have much greater mass than individual encoder
+    # coordinates. Resolve the weaker modes, then refine against the
+    # original map to avoid squaring its condition number again.
+    for _ in range(19):
+        inv = inv @ (eye + remainder)
+        remainder = remainder @ remainder
+    result = transpose @ inv
+    for _ in range(2):
+        result = result @ (2 * eye - powers @ result)
+    return result

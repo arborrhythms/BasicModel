@@ -455,3 +455,10 @@ class CarriedState(torch.nn.Module):
         self.last_where = previous
         self.observe(spans, index)
         return self.last_where
+
+
+def control_phase(live, accepted, words_left, pending, canvas):
+    """Independent phase coordinates before issuing the next command."""
+    unseen = words_left & ~(live & accepted).any(-1)
+    painted = torch.zeros_like(unseen) if canvas is None else canvas[3] > 0
+    return torch.stack((unseen, pending, painted), -1)

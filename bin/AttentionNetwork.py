@@ -66,7 +66,113 @@ class AttentionRound(NamedTuple):
     #: Attention read it: ``look`` and ``act`` read the same.
     encoded: tuple
     idle: torch.Tensor | None = None
-    value: torch.Tensor | None = None
+    value: torch.Tensor | tuple[torch.Tensor, torch.Tensor] | None = None
+
+
+class OperatorCritic(nn.Module):
+    """Independent operator rows, including the final explicit idle command."""
+
+    def __init__(self, names, inputs, hidden=8):
+        super().__init__()
+        self.names = tuple(names) + ('idle',)
+        if len(set(self.names)) != len(self.names) or not 8 <= hidden <= 16:
+            raise ValueError('expected distinct canonical operators and 8..16 products')
+        self.inputs = inputs
+        self.hidden = hidden
+        n = len(self.names)
+        powers = torch.empty(n, hidden, inputs).uniform_(-1., 1.)
+        powers = F.normalize(powers, p=1, dim=-1) * .5
+        # Cover all eight conjunctions of the three control coordinates.
+        # A zero Sigma keeps each new action neutral with a live Pi basis.
+        phase = torch.arange(hidden)[:, None] // torch.tensor([4, 2, 1])
+        # Unequal powers break the linear symmetry of complementary pairs.
+        powers[:, :, -3:] = ((phase % 2).float() * 2 - 1) * torch.empty(hidden, 3).uniform_(.5, 1.5)
+        self.cost_pi = nn.Parameter(powers, requires_grad=False)
+        self.cost_sigma = nn.Parameter(torch.zeros(n, 1, hidden), requires_grad=False)
+        self.bias = nn.Parameter(torch.zeros(n, 2), requires_grad=False)
+        self.register_buffer('coverage', torch.zeros(n))
+        # Tensor-only checkpoints use a name table alongside the batched rows.
+        self.register_buffer('operator_names', torch.tensor(list('\0'.join(self.names).encode()), dtype=torch.uint8))
+
+    def align(self, state, prefix):
+        key = prefix + 'operator_names'
+        if key not in state:
+            return
+        old = bytes(state[key].detach().cpu().tolist()).decode().split('\0')
+        if len(set(old)) != len(old):
+            raise ValueError('ambiguous cost critic checkpoint')
+        if tuple(old) == self.names:
+            return
+        positions = {name: i for i, name in enumerate(old)}
+        for name in ('cost_pi', 'cost_sigma', 'bias', 'coverage'):
+            source = state[prefix + name]
+            target = getattr(self, name).detach().to(source)
+            if source.shape != (len(old), *target.shape[1:]):
+                raise ValueError('incompatible cost critic shape: ' + name)
+            state[prefix + name] = torch.stack(tuple(
+                source[positions[op]] if op in positions else target[i]
+                for i, op in enumerate(self.names)))
+        state[key] = self.operator_names.detach().clone()
+
+    def _load_from_state_dict(self, state, prefix, *args):
+        self.align(state, prefix)
+        super()._load_from_state_dict(state, prefix, *args)
+
+    def forward(self, state):
+        from SigmaPi4 import smooth_lanes
+        from SigmaPiOperator import cost_pi_product
+        with torch.autocast(state.device.type, enabled=False):
+            logs = smooth_lanes(state.float()).clamp_min(1.e-12).log()
+            pos, neg = cost_pi_product(logs, self.cost_pi, menu=True)
+            net = pos - neg
+            z = (net * self.cost_sigma[:, 0]).sum(-1) + self.bias[:, 0] - self.bias[:, 1]
+            return z.tanh()
+
+    def corrections(self, state, action, target, active):
+        """Local targets on realized rows. Return event deltas and input credit."""
+        from SigmaPi4 import smooth_lanes
+        from SigmaPiOperator import cost_pi_inverse, cost_pi_product
+        with torch.autocast(state.device.type, enabled=False):
+            x = torch.where(active[:, None], state.float(), 0.)
+            logs = smooth_lanes(x).clamp_min(1.e-12).log()
+            # Fixed-size inverse cache. Padding aliases an executed row
+            # rather than factoring unused operators. One entry per name.
+            rows = torch.arange(len(self.names), device=x.device)
+            route = (rows[:, None] == action) & active[None]
+            seen = route.any(1)
+            first = seen.long().argmax()
+            at = torch.where(active, action, first)
+            rank = seen.long().cumsum(0) - 1
+            slots = rows[:min(len(rows), len(action))]
+            assigned = (slots[:, None] == rank) & seen
+            ids = torch.where(assigned.any(1), assigned.long().argmax(1), first)
+            basis = self.cost_pi.index_select(0, ids)
+            inverse = cost_pi_inverse(torch.where(assigned.any(1)[:, None, None], basis, 0.))
+            slot = rank.index_select(0, at).clamp_min(0)
+            powers = self.cost_pi.index_select(0, at)
+            sigma = self.cost_sigma[:, 0].index_select(0, at)
+            bias = self.bias.index_select(0, at)
+            pos, neg = cost_pi_product(logs, powers)
+            net = pos - neg
+            z = (net * sigma).sum(-1) + bias[:, 0] - bias[:, 1]
+            # Invert tanh in its interior, then the single Sigma row.
+            wanted = target.clamp(-.95, .95)
+            desired = .5 * ((1 + wanted).log() - (1 - wanted).log())
+            error = torch.where(active, desired - z, 0.)
+            ds = net * (error / net.square().sum(1).clamp_min(1.e-4))[:, None]
+            db = torch.stack((error, -error), -1) * .5
+            norm = sigma.square().sum(1, keepdim=True)
+            shift = torch.where(norm > 2.**-40, sigma * error[:, None] / norm.clamp_min(2.**-40), 0.)
+            def move(old, delta):
+                change = (old + delta).clamp(1.e-8, 1.).log() - old.clamp_min(1.e-8).log()
+                return torch.where(active[:, None], change, 0.)
+            dp, dn = move(pos, .5 * shift), move(neg, -.5 * shift)
+            same = dp[:, :, None] * logs[:, :1] + dn[:, :, None] * logs[:, 1:]
+            cross = dp[:, :, None] * logs[:, 1:] + dn[:, :, None] * logs[:, :1]
+            dw = torch.where(powers >= 0, same, -cross) / logs.square().sum((1, 2), keepdim=True).clamp_min(1.e-6)
+            # log(sigmoid(x)) - log(sigmoid(-x)) == x.
+            dx = (inverse.index_select(0, slot) @ (dp - dn).unsqueeze(-1)).squeeze(-1)
+            return dw, ds[:, None], db, dx
 
 
 class AttentionNetwork(nn.Module):
@@ -96,8 +202,9 @@ class AttentionNetwork(nn.Module):
         self.__dict__['_prefix_cache'] = None
         #: Whether the first layer and the heads are Sigma/Pi stacks
         #: (``architecture.sigmaPiPredictors``).
-        self.use_sigma_pi = bool(TheXMLConfig.get('architecture.sigmaPiPredictors', default=True)
-                                 if sigma_pi is None else sigma_pi)
+        self.sigma_pi_critic = bool(TheXMLConfig.training('sigmaPiCostCritic', False))
+        self.use_sigma_pi = self.sigma_pi_critic or bool(
+            TheXMLConfig.get('architecture.sigmaPiPredictors', default=True) if sigma_pi is None else sigma_pi)
         self.width = int(TheXMLConfig.get('architecture.attentionWidth') if width is None else width)
         menu_rows = getattr(operation_layer, '_menu_rows', None)
         menu_size = int(menu_rows.shape[0]) if torch.is_tensor(menu_rows) and menu_rows.numel() else 1
@@ -126,6 +233,19 @@ class AttentionNetwork(nn.Module):
         staged = self.synchronous_rounds or TheXMLConfig.get('architecture.pipelinedRounds', default=False)
         if self.lagged_rounds and not staged:
             raise ValueError('laggedRounds requires pipelinedRounds')
+        if self.sigma_pi_critic:
+            if not (TheXMLConfig.training('noBackprop', False)
+                    and TheXMLConfig.get('architecture.singlePump', default=True)):
+                raise ValueError('sigmaPiCostCritic requires noBackprop and singlePump')
+            self.viterbi_credit = True
+            self.encoder.requires_grad_(False)
+        else:
+            self._policy_heads(staged, menu_size)
+        self._init_outputs(encoding, operation_layer, menu_size, own)
+
+    def _policy_heads(self, staged, menu_size):
+        from LookNetwork import sigma_pi_stack
+        from util import TheXMLConfig
         if staged:
             self.idle_head = nn.Parameter(torch.zeros(3, self.width))
             self.idle_bias = nn.Parameter(torch.zeros(3))
@@ -161,11 +281,21 @@ class AttentionNetwork(nn.Module):
             # Last row is the pipeline's explicit idle action.
             self.register_buffer('local_cost', torch.zeros(menu_size + 1, self.width + 1))
             self.register_buffer('action_coverage', torch.zeros(menu_size + 1))
+
+    def _init_outputs(self, encoding, operation_layer, menu_size, own):
+        from LookNetwork import sigma_pi_stack
+        from util import TheXMLConfig
         if self.synchronous_rounds and own is None:
             own = TheXMLConfig.get('architecture.synchronousAttentionPercepts', default=64)
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
+        if self.sigma_pi_critic:
+            names = operation_layer._rule_owner.rule_names
+            if len(names) != menu_size:
+                raise ValueError('Attention menu and cost critic disagree')
+            self.critic = OperatorCritic(names, self.width + own + 3,
+                int(TheXMLConfig.training('sigmaPiCostHidden', 8)))
         if self.use_sigma_pi:
             self._own = own
             # Silent until trained: the percepts start at the read's start.
@@ -237,7 +367,7 @@ class AttentionNetwork(nn.Module):
         result.synchronous_rounds = self.synchronous_rounds
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi
-        for name in ('_own', 'has_stm'):
+        for name in ('_own', 'has_stm', 'sigma_pi_critic'):
             if name in self.__dict__:
                 result.__dict__[name] = self.__dict__[name]
         result.__dict__['_prefix_cache'] = None
@@ -265,6 +395,10 @@ class AttentionNetwork(nn.Module):
         unexpected_keys,
         error_msgs,
     ):
+        if self.sigma_pi_critic:
+            # The child aligns its own named rows before copying parameters.
+            return super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                                  missing_keys, unexpected_keys, error_msgs)
         if not hasattr(self, 'local_cost'):
             for name in ('local_cost', 'action_coverage'):
                 state_dict.pop(prefix + name, None)
@@ -364,7 +498,14 @@ class AttentionNetwork(nn.Module):
         if (any(stm[field].is_inference() for field in fields)
                 or (torch.is_tensor(arguments) and arguments.is_inference())):
             return node_rows(language, stm)
-        key = (id(language), *((id(stm[field]), stm[field]._version) for field in fields),
+        def identity(t):
+            # The loop repacks views. Track their underlying storage and
+            # logical extent, retaining the tree below to prevent id reuse.
+            if self.sigma_pi_critic and t._base is not None:
+                return (id(t._base), t.storage_offset(), t.size(), t.stride(), t.dtype, t._version)
+            return id(t), t._version
+
+        key = (id(language), *(identity(stm[field]) for field in fields),
                id(arguments), None if arguments is None else getattr(arguments, '_version', None))
         cached = self.__dict__.get('_prefix_cache')
         if cached is not None and cached[0] == key:
@@ -418,16 +559,27 @@ class AttentionNetwork(nn.Module):
 
     def predict_value(self, h):
         """Scalar state-outlook estimate ``[B]`` for Bellman/Viterbi credit, or ``None``."""
-        if self.value_head is None:
+        if self.sigma_pi_critic or self.value_head is None:
             return None
         if self.use_sigma_pi:
             from LookNetwork import sigma_pi_read
             return (sigma_pi_read(self.value_head, h).to(h.dtype) * self.SIGMA_PI_VALUE_SCALE).squeeze(-1)
         return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
 
-    def decide(self, encoded, stm):
+    def decide(self, encoded, stm, phase=None):
         """Score a shared committed encoding without running the encoder twice."""
         h = self.units(encoded)
+        if self.sigma_pi_critic:
+            if phase is None:
+                phase = h.new_zeros(len(h), 3)
+            # Retain a direct read of the previous write for local credit.
+            prior = encoded.proprio[:, -self.own:]
+            state = torch.cat((h, prior, phase.to(h)), 1).detach().float()
+            q = self.critic(state)
+            logits = -self.SIGMA_PI_LOGIT_SCALE * q
+            scores = self._read_pending(logits[:, :-1], stm)
+            return AttentionRound(scores, self.percepts(h), encoded,
+                                  logits[:, -1:].expand(-1, 3), (state, q))
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
         scores = self.scores(h, stm)
         if hasattr(self, 'local_cost'):

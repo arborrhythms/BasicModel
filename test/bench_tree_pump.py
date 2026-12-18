@@ -25,6 +25,7 @@ def main():
                         help='Override the packing capacity in the temporary benchmark XML')
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--sparse-graph', action='store_true')
+    parser.add_argument('--sigma-pi-cost-critic', action='store_true')
     parser.add_argument('--no-backprop', action='store_true')
     parser.add_argument('--no-branch-on-choice', action='store_true',
                         help='Compatibility spelling. Dispatch always stays on device.')
@@ -44,6 +45,8 @@ def main():
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
     if args.no_backprop:
         config = config.replace('<training>', '<training><noBackprop>true</noBackprop>')
+    if args.sigma_pi_cost_critic:
+        config = config.replace('<training>', '<training><sigmaPiCostCritic>true</sigmaPiCostCritic>')
     if args.sparse_graph:
         config = config.replace('</singlePump>', '</singlePump><sparseGraph>true</sparseGraph>')
     if not args.viterbi:
@@ -65,10 +68,11 @@ def main():
             assert model.local_boundary_cut == args.local
             from AttentionNetwork import AttentionNetwork
             attention = next(m for m in model.modules() if isinstance(m, AttentionNetwork))
+            assert attention.sigma_pi_critic == args.sigma_pi_cost_critic
             assert attention.viterbi_credit == args.viterbi
             assert attention.use_sigma_pi == args.predictors
             print('CONFIG', type(attention.encoder if args.predictors else attention.first).__name__,
-                  'viterbi', attention.viterbi_credit, 'noBackprop', model.no_backprop,
+                  'viterbi', attention.viterbi_credit, 'noBackprop', model.no_backprop, 'critic', attention.sigma_pi_critic,
                   'inverse', model.inverse_sigma_pi, 'cut', model.local_boundary_cut, flush=True)
             if args.batch_size > model._concept_owner().nStreams:
                 model.resize_streams(args.batch_size)

@@ -2,7 +2,7 @@
 import torch
 
 
-def enable_local_learning(architecture):
+def enable_local_learning(architecture, *, critic=False):
     """Select local learning in a private training or assessment recipe."""
     from xml.etree import ElementTree as ET
     training = architecture.find('training')
@@ -12,6 +12,11 @@ def enable_local_learning(architecture):
     if flag is None:
         flag = ET.SubElement(training, 'noBackprop')
     flag.text = 'true'
+    if critic:
+        cost = training.find('sigmaPiCostCritic')
+        if cost is None:
+            cost = ET.SubElement(training, 'sigmaPiCostCritic')
+        cost.text = 'true'
 
 
 def delta(x, error, eps=1.e-6):
@@ -207,6 +212,37 @@ def local(module):
     return session if session is not None and session.active and session.only is None and module.training else None
 
 
+def cost_proposals(critic, tape, targets, destinations):
+    """Reduce only after local inversion, preserving contradictory witnesses.
+
+    Eager bricks scatter directly into private Q buffers. During graph
+    export MLX lacks indexed writes, so use the equivalent routing matrix.
+    """
+    rows = torch.stack((tape.action, tape.motor), -1)
+    active = (rows >= 0) & tape.active[..., None]
+    choices = rows.flatten()
+    take = active.flatten()
+    at = choices.clamp_min(0)
+    features = tape.state.unsqueeze(2).expand(-1, -1, 2, -1).reshape(-1, critic.inputs)
+    goals = targets[..., None].expand_as(rows).flatten()
+    dw, ds, db, dx = critic.corrections(features, choices, goals, take)
+    with torch.autocast(features.device.type, enabled=False):
+        if torch.compiler.is_compiling():
+            ids = torch.arange(len(critic.names), device=features.device)
+            route = ((ids[:, None] == at) & take).float()
+            coverage = route.sum(1)
+            route = route / coverage.clamp_min(1.)[:, None]
+            for buffer, change in zip(destinations, (dw, ds, db)):
+                buffer.add_((route @ change.flatten(1)).view_as(buffer))
+        else:
+            coverage = torch.zeros_like(critic.coverage).index_add_(0, at, take.float())
+            count = coverage.clamp_min(1.).index_select(0, at)
+            for buffer, change in zip(destinations, (dw, ds, db)):
+                scale = count.reshape(-1, *([1] * (change.ndim - 1)))
+                buffer.index_add_(0, at, change / scale)
+    return coverage, dx.reshape(*rows.shape, -1).sum(2)
+
+
 class LocalTrainingStep:
     """Accumulate independent objective proposals against one frozen parameter version."""
 
@@ -244,7 +280,39 @@ class LocalTrainingStep:
     def reconstruct(self, parameter, change):
         self.propose(parameter, change, 'R')
 
+    @torch.no_grad()
+    def cost_credit(self, network, tape, targets):
+        """Teach the realized grammar and simultaneous motor decisions separately."""
+        critic = network.critic
+        params = critic.cost_pi, critic.cost_sigma, critic.bias
+        destinations = tuple(self.accumulator(p, 'Q') for p in params)
+        coverage, dx = cost_proposals(critic, tape, targets, destinations)
+        self.stats.setdefault(critic.coverage, torch.zeros_like(coverage)).add_(coverage)
+        # The current proprioceptive correction belongs to the previous
+        # write. Never send credit to the encoder or through a rollover.
+        if network.write is not None:
+            hidden, own = network.width, network.own
+            previous = tape.state[:-1, :, :hidden]
+            linked = tape.active[1:] & tape.active[:-1] & (tape.episode[1:] == tape.episode[:-1])
+            change = dx[1:, :, hidden:hidden+own]
+            # Invert the sigmoid used by Attention.percepts. Its constant
+            # start offset cancels between the old and desired logits.
+            old = tape.state[1:, :, hidden:hidden+own]
+            def logit(x):
+                p = x.clamp(1.e-6, 1. - 1.e-6)
+                return p.log() - (1. - p).log()
+            correction = (logit(old + change) - logit(old)) / network.SIGMA_PI_LOGIT_SCALE
+            correction = torch.where(linked[..., None], correction, 0.).clamp(-1., 1.)
+            real_target(network.write, previous.reshape(-1, hidden), correction.reshape(-1, own), self.q)
+
     def attention(self, network, state, parts):
+        if getattr(network, 'sigma_pi_critic', False):
+            from Language import round_cost, illegal_operator_cost
+            from util import TheXMLConfig
+            horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))
+            max_step = min(1., max(0., round_cost() + illegal_operator_cost()))
+            returns = state.returns(parts.float().sum(-1), horizon, max_step)
+            return self.cost_credit(network, state, returns)
         # Multi-sentence cost is available only at close. Never repeat
         # the answer on earlier segments when a path has one final score.
         terminal = parts.float().sum(-1)

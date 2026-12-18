@@ -1340,8 +1340,10 @@ class Teacher:
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
                        review=True, batch_size=16, gate=False, reinforcement=None, single_pump=False,
-                       no_backprop=False):
+                       no_backprop=False, sigma_pi_cost_critic=False):
         """Train the first unmet lesson, then certify advances on fresh students."""
+        if sigma_pi_cost_critic and not no_backprop:
+            raise ValueError('sigmaPiCostCritic requires noBackprop')
         config, output = Path(config), Path(output)
         if batch_size < 1 or (gate and (resume or prior_attempts)):
             raise ValueError('gate requires a fresh student and a positive batch size')
@@ -1357,7 +1359,7 @@ class Teacher:
             arch = xml.find('architecture')
             if no_backprop:
                 from LocalLearning import enable_local_learning
-                enable_local_learning(arch)
+                enable_local_learning(arch, critic=sigma_pi_cost_critic)
             if single_pump:
                 element = arch.find('singlePump')
                 if element is None:
@@ -1852,6 +1854,8 @@ def main(argv=None):
     parser.add_argument('--model', '--config', type=Path)
     parser.add_argument('--output',type=Path)
     parser.add_argument('--local-root', type=Path, help='Include the frozen speech and counting reinforcement course')
+    parser.add_argument('--sigma-pi-cost-critic', action='store_true',
+                        help='Use the local per-operator Attention cost critic (requires --no-backprop)')
     parser.add_argument('--no-backprop', action='store_true', help='Local learning during age training and reload')
     parser.add_argument('--single-pump', action='store_true', help='Opt in to single-pump execution for age training and reload')
     parser.add_argument('--epochs', type=int)
@@ -1869,6 +1873,8 @@ def main(argv=None):
     mode.add_argument('--reading', action='store_true')
     mode.add_argument('--gate', action='store_true')
     args = parser.parse_args(argv)
+    if args.sigma_pi_cost_critic and not args.no_backprop:
+        parser.error('--sigma-pi-cost-critic requires --no-backprop')
     age_run = args.gate or args.target is not None
     if (args.single_pump or args.no_backprop) and not age_run:
         parser.error('--single-pump and --no-backprop require an age target or gate')
@@ -1905,7 +1911,8 @@ def main(argv=None):
             reinforcement = speech[0], counts
         with torch.set_grad_enabled(torch.is_grad_enabled() and not args.no_backprop):
             report = Teacher.educate_to_age(
-                args.model, output, target, args.epochs, review=args.review, no_backprop=args.no_backprop,
+                args.model, output, target, args.epochs, review=args.review,
+                no_backprop=args.no_backprop, sigma_pi_cost_critic=args.sigma_pi_cost_critic,
                 batch_size=args.batch_size, gate=args.gate, resume=args.resume_early,
                 single_pump=args.single_pump, reinforcement=reinforcement)
         if not args.gate:

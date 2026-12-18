@@ -1628,12 +1628,13 @@ class Attends:
             episode = stream_carry[0] if stream_carry is not None else self.present.long() * 0
             rounds = (*rounds, RegisteredRound.issue(rounds, episode))
         viterbi_enabled = bool(getattr(s.attention_network, 'viterbi_credit', False))
+        critic = pump and getattr(s.attention_network, 'sigma_pi_critic', False)
         viterbi_carry = (
             (inputs.current.new_zeros((budget + 1, B_init)),
              inputs.current.new_zeros((budget + 1, B_init)))
-            if viterbi_enabled else None
+            if viterbi_enabled and not critic else None
         )
-        local_costs = pump and hasattr(s.attention_network, 'local_cost') and self.model.training
+        local_costs = pump and (critic or hasattr(s.attention_network, 'local_cost')) and self.model.training
         if local_costs and getattr(getattr(self.model, '_inverse_session', None), 'only', None) is not None:
             # The lesson supplies a direct response label, no policy credit.
             local_costs = False
@@ -1645,9 +1646,17 @@ class Attends:
             from Language import round_cost
             immediate = round_cost()
             segments = stream_plan.max_packed if stream_plan is not None else 1
-            viterbi_carry = Bellman.empty(inputs.current, B_init, segments,
-                len(s.attention_network.local_cost),
-                s.attention_network.local_cost.size(1) + s.attention_network.encoder.stages[0].pi.nInput + 7)
+            if critic:
+                from ViterbiCredit import CostTape
+                # One bounded page per sentence. Closed pages retain their
+                # terminal slot until score() returns the labels together.
+                cap = max(1, self.model.attention_budget) + 1
+                viterbi_carry = CostTape.empty(inputs.current, cap, B_init * segments,
+                                               s.attention_network.critic.inputs)
+            else:
+                viterbi_carry = Bellman.empty(inputs.current, B_init, segments,
+                    len(s.attention_network.local_cost),
+                    s.attention_network.local_cost.size(1) + s.attention_network.encoder.stages[0].pi.nInput + 7)
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
@@ -1785,11 +1794,16 @@ class Attends:
                     rounds, inputs, grammar, slots, buffer, stream_carry)
             turn = state.taken.reshape(1)
             if local_costs:
-                q, legal, chosen, features = scheduled[11]
+                q, legal, chosen, features = scheduled[11][:4]
                 episode = stream_carry[0] if stream_carry is not None else chosen.new_zeros(len(chosen))
                 cost = immediate + step_failed.float() * self.model.languageSpace.illegal_operator_cost
-                viterbi_carry = transition(viterbi_carry, q, legal, chosen, episode, active,
-                                            cost, features, rounds.closed)
+                if critic:
+                    cursor = stream_carry[-1] if stream_carry is not None else turn
+                    viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
+                                                        active & legal.any(1), scheduled[11][4])
+                else:
+                    viterbi_carry = transition(viterbi_carry, q, legal, chosen, episode, active,
+                                                cost, features, rounds.closed)
             elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry
                 if rounds.value is not None:
@@ -2935,7 +2949,8 @@ class Attends:
                               if getattr(model, 'sensory_field_enabled', False) else None)
         self._compose_rounds = ComposeRounds.empty(
             state.keys, state.history.actions.shape[1], operators,
-            pipeline=getattr(getattr(model, 'attention_network', None), 'idle_head', None) is not None)
+            pipeline=(getattr(getattr(model, 'attention_network', None), 'idle_head', None) is not None
+                      or getattr(getattr(model, 'attention_network', None), 'sigma_pi_critic', False)))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -3340,6 +3355,7 @@ class Attends:
         elif self._rule_columns(chooser):
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)
+        critic = getattr(s.attention_network, 'sigma_pi_critic', False)
         if view is None:
             cognitive, held_stack, record = self._round_view(
                 state, rounds, inputs, held_stack, buffer, pool_carry, words_left)
@@ -3347,7 +3363,12 @@ class Attends:
                 # The pump has already read its active percept window. Only the
                 # separate look network consumes the padded percept projection.
                 encoded = s.attention_network.encoding(cognitive, include_percepts=False)
-                attention = s.attention_network.decide(encoded, held_stack)
+                if critic:
+                    from Proprioception import control_phase
+                    phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
+                    attention = s.attention_network.decide(encoded, held_stack, phase)
+                else:
+                    attention = s.attention_network.decide(encoded, held_stack)
             elif committed is None:
                 attention = s.attention_network(cognitive)
             else:
@@ -3362,7 +3383,7 @@ class Attends:
             if reserved is None:
                 encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         scores = attention.scores
-        if s.has_act and chooser._push_menu_column.numel():
+        if not critic and s.has_act and chooser._push_menu_column.numel():
             if concept_ready is None:
                 scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
             if buffer.painted is not None:
@@ -3380,7 +3401,7 @@ class Attends:
         options = {}
         if rounds.stages is not None:
             idle = attention.idle
-            if s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
+            if not critic and s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
                 unseen = words_left & ~(live & state.accepted).any(-1)
                 pending_buf = buffer.unit >= 0
                 painted = buffer.painted[3] > 0
@@ -3398,18 +3419,18 @@ class Attends:
             if getattr(s.attention_network, 'synchronous_rounds', False):
                 options['pipeline'] = (*options['pipeline'][:3], None, None, True)
                 if getattr(self.model, 'single_pump', False):
-                    options['pipeline'] += (True,)
+                    options['pipeline'] += (True, critic)
         rounds = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec, **options)
         rounds, operator, rows, rule, push, tree = rounds
-        if not hasattr(s.attention_network, 'local_cost') and getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
+        if not critic and not hasattr(s.attention_network, 'local_cost') and getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
             rounds = rounds._replace(value=attention.value)
         scheduled = (rounds, left, operator['fragment'], rows, rule, push, tree,
                 operator.get('penalties', operator['failed']), operator['reverse'], encoded, operator.get('acting'))
         if concept_ready is not None:
-            if hasattr(s.attention_network, 'local_cost') and self.model.training:
+            if (critic or hasattr(s.attention_network, 'local_cost')) and self.model.training:
                 # Read the actual masked draw, including the idle action. Map
                 # compact executable columns back to the permanent menu rows.
                 stages = operator['stages']
@@ -3419,8 +3440,14 @@ class Attends:
                     chooser._push_menu_column,
                     chooser._tree_menu_columns if tree_open is not None else chooser._tree_menu_columns[:0],
                     chooser._reverse_menu_columns if reverse_open is not None else chooser._reverse_menu_columns[:0],
-                    scores.new_full((1,), len(s.attention_network.local_cost)-1, dtype=torch.long)))
+                    scores.new_full((1,), scores.size(1), dtype=torch.long)))
                 chosen = columns[stages.actions[:, 1]]
+                if critic:
+                    features, costs = attention.value
+                    legal = torch.zeros_like(costs, dtype=torch.bool).scatter(
+                        1, columns.expand_as(logits), torch.isfinite(logits))
+                    stroke = torch.where(operator['stroke'], columns[stages.actions[:, 2]], -1)
+                    return (*scheduled, (costs, legal, chosen, features, stroke))
                 q = scores.new_full((len(scores), len(s.attention_network.local_cost)), torch.inf,
                                     dtype=torch.float32)
                 q = q.scatter(1, columns.expand_as(logits), -logits.float())

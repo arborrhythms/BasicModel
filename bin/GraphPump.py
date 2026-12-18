@@ -274,8 +274,9 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     clock = model.conceptualSpace.stm.model_state
     now = encoder().encode(clock.when_time + step)
     canvas = buffer.painted
+    critic = getattr(reader._walk_state.attention_network, 'sigma_pi_critic', False)
     record = last_round(rounds, words_left=(live & ~state.accepted).any(-1),
-        unit_pending=torch.zeros_like(active),
+        unit_pending=(buffer.unit >= 0) if critic else torch.zeros_like(active),
         motor_room=torch.ones_like(active) if canvas is None else canvas[3] < canvas[0].size(1),
         now=now, where=where_code(model.where_registry, inputs.where),
         stroke=outgoing.feedback[:, :-2], looked=None,
@@ -286,6 +287,11 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     own = reader._walk_state.attention_network.own
     # Reserve the first two spare rows after the established public record.
     record = torch.cat((record, outgoing.feedback[:, -2:]), 1)
+    if critic:
+        from Proprioception import control_phase
+        phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),
+                              buffer.unit >= 0, canvas)
+        record = torch.cat((record, phase[:, :1].to(record)), 1)
     new = seated(record, rounds.seats[:, SEATS - own:])[..., 0]
     return rounds._replace(seats=torch.where((active & (step > 0))[:, None], new.to(rounds.seats), 0.))
 

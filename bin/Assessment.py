@@ -1003,6 +1003,8 @@ def main(argv=None):
     parser.add_argument('--sentences', type=int, default=None)
     parser.add_argument('--speed-only', action='store_true', default=False,
                         help='Run speed probe only, skipping age-chart assessment.')
+    parser.add_argument('--sigma-pi-cost-critic', action='store_true',
+                        help='Use the local per-operator Attention cost critic (requires --no-backprop)')
     parser.add_argument('--no-backprop', action='store_true', help='Assess the local-learning configuration.')
     parser.add_argument('--age', action='store_true', help='Also run full age-chart assessment.')
     parser.add_argument('--synthetic-seed', type=int, help='Generate and assess every age-chart row with this seed.')
@@ -1023,6 +1025,8 @@ def main(argv=None):
     parser.add_argument('--progress-every', type=float, default=60.0,
                         help='Progress interval in seconds during --sustained-speed (0 disables).')
     args = parser.parse_args(argv)
+    if args.sigma_pi_cost_critic and not args.no_backprop:
+        parser.error('--sigma-pi-cost-critic requires --no-backprop')
     if args.examples < 1:
         parser.error('--examples must be positive')
     if args.duration <= 0:
@@ -1035,7 +1039,7 @@ def main(argv=None):
         from LocalLearning import enable_local_learning
         with TemporaryDirectory() as directory, torch.no_grad():
             recipe = ET.parse(args.model)
-            enable_local_learning(recipe.find('architecture'))
+            enable_local_learning(recipe.find('architecture'), critic=args.sigma_pi_cost_critic)
             path = Path(directory) / args.model.name
             recipe.write(path)
             return _assess(args, str(path), root)
