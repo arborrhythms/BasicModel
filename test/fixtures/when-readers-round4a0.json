@@ -461,14 +461,14 @@
     },
     {
       "file": "bin/SentenceField.py",
-      "function": "open_field",
+      "function": "observe_field",
       "attributes": [
         "_cs_field_when"
       ],
       "role": "order-zero loop",
       "previous_absolute_time": false,
-      "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
-      "line": 43,
+      "now": "Writes the conceptual field's model-time band into the field open_field reads (moved out of open_field); no learned scorer receives its absolute phase.",
+      "line": 88,
       "reads": "absolute"
     },
     {
@@ -1711,6 +1711,31 @@
       "previous_absolute_time": false,
       "now": "Returns a windowed percept field with the full bank's time bands; no learned scorer receives the band.",
       "line": 390,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Language.py",
+      "function": "SymbolSpace.forward",
+      "attributes": [
+        "when"
+      ],
+      "role": "order-zero loop",
+      "previous_absolute_time": false,
+      "now": "Transports the ascent's observed percept bands into the conceptual field it exposes; no learned scorer receives their absolute phase.",
+      "line": 15180,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/StreamBrick.py",
+      "function": "unpad_stream_narrow",
+      "attributes": [
+        "when",
+        "when_band"
+      ],
+      "role": "order-zero loop",
+      "previous_absolute_time": false,
+      "now": "Scatters a windowed field's and percepts' time bands back to the full brick's columns; it moves them and reads no phase.",
+      "line": 458,
       "reads": "absolute"
     }
   ],
