@@ -31,6 +31,18 @@ def push(state, word, gate):
     return tuple(result)
 
 
+def record_arrival(events, position, order, depth, committed):
+    """One parse address per source position, even for several percepts.
+
+    An operator already refers to the first arrival. Replacing its stamp
+    would move its operand past the operator in program().
+    """
+    seen = events[..., 0] >= 0
+    first = committed & ~seen.gather(1, position[:, None]).squeeze(1)
+    stamp = torch.stack((order.amax(-1) + 1, seen.sum(-1), depth), -1)
+    return STMChunks.write(events, position, stamp, first)
+
+
 def _apply_core(before, after, applied, kind, local_op, position, stack_arity,
                 column, pairs, order, symbols, binary_operators, unary_operators):
     """Pure-tensor core of STMParse.apply for whole-region compilation."""

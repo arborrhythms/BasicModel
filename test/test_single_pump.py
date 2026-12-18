@@ -706,3 +706,22 @@ def test_revisiting_a_position_does_not_redirect_an_earlier_operand():
     assert parse.operands[1] == (0,)
     assert parse.roots == (1, 2)
     assert parse.parents == [1, None, None]
+
+
+def test_multiple_percepts_at_one_position_keep_the_first_arrival_before_its_operator():
+    from STMParse import program, record_arrival
+    events = torch.full((2, 3, 3), -1, dtype=torch.long)
+    order = torch.full((2, 1), -1, dtype=torch.long)
+    position = torch.tensor([2, 2])
+    depth = torch.ones(2, dtype=torch.long)
+    with accelerator_rules(), HostReads() as census:
+        events = record_arrival(events, position, order, depth, torch.tensor([True, False]))
+        order = torch.tensor([[0], [-1]])
+        events = record_arrival(events, position, order, depth + 1, torch.tensor([True, True]))
+        positions, actions, _, _ = program(events, order, torch.full_like(order, 2),
+            torch.zeros_like(order), torch.zeros_like(order), torch.zeros_like(events[..., 0]),
+            torch.zeros_like(order), 0, 1, 2, 4)
+    census.assert_boundary()
+    assert events[:, 2].tolist() == [[0, 0, 1], [0, 0, 2]]
+    assert positions.tolist() == [[2, -1, -1], [2, -1, -1]]
+    assert actions[..., 0].tolist() == [[0, 2, -1, -1], [0, -1, -1, -1]]

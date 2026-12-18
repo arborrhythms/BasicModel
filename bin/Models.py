@@ -24305,9 +24305,9 @@ class BasicModel(BaseModel):
                 id_cursor=id_cursor, free_count=getattr(language, '_free_transient_count', None),
                 _regions=_compiled_regions)
             final_stm = STMParse.push(resolved, index.clamp(0, width - 1), commit.reshape(B))
-            word_events = STMChunks.write(current_cs_lang[28], index.reshape(-1).expand(B),
-                torch.stack((current_cs_lang[27].amax(-1) + 1,
-                    (current_cs_lang[28][..., 0] >= 0).sum(-1), final_stm[STMChunks.DEPTH]), -1), commit.reshape(B))
+            word_events = STMParse.record_arrival(
+                current_cs_lang[28], index.reshape(-1).expand(B).clamp(0, width - 1),
+                current_cs_lang[27], final_stm[STMChunks.DEPTH], commit.reshape(B))
             current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
             case_state = current_cs_lang[case_start:] if case_enabled else ()
             if case_enabled and sentence_transactions:
