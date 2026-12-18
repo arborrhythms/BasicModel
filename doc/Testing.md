@@ -7702,7 +7702,7 @@ Both match the baseline (0.34, 0.0, and 0.19 in 43.23 s).
 
 Branch `claude/clean-slate-baseline` from `4a4fb38ca9`, on ArborStudio (CPU, `test/test_report.py`: 3 workers, 8 GiB each, 1,800 s per worker), from a git clone.
 
-**Before.** At `4a4fb38ca9` the files this branch touches had 57 failing cases. A full base sweep was started for an exact count and is recorded below when it finishes.
+**Before, full sweep at `4a4fb38ca9`** (same runner and settings, git clone): 9,320 selected, 9,247 completed: 8,678 passed, 228 failed, 335 skipped, 7 xfailed, 2 xpassed. The same `test_reading_pretraining` worker timed out. Most of the 148 failures fixed between the two sweeps are tests that still called Sigma4's removed `svd` attribute (`AttributeError`), for example 25 in `test_unified_thought_controller.py`, `test_grounded_xor.py` and `test_thought_review.py`; those 32 cases fail at base and pass on the branch when run alone. Four failures are in the branch sweep only: `constituent_lesson[sigma_pi]` (a new case), `item135_mixed_pi` (it also fails alone at base), and `item17_code` test_49 and `percept_collection_binding[2.0-True]` (sweep order; both pass alone).
 
 **After, full sweep at `1ac3782a93`.** 9,327 selected, 9,254 completed: 8,829 passed, 84 failed, 335 skipped, 7 xfailed, 2 xpassed. One worker timed out in `test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading` (Codex is fixing it). Peak aggregate memory 11.2 GiB.
 
