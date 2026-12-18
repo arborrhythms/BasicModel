@@ -18,7 +18,7 @@
     <!-- Synchronous fixed schedules may skip unused sensory projections. -->
     <projectOnDemand>false</projectOnDemand>
     <!-- One matched graph pump per cognitive step (implies synchronous rounds). -->
-    <singlePump>false</singlePump>
+    <singlePump>true</singlePump>
     <!-- Reserve promoted receptive-field rows, learned as SparseGraph banks. -->
     <sparseGraph>false</sparseGraph>
     <!-- At each local commit, the soft threshold (a share of each row's peak)

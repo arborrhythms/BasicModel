@@ -1158,6 +1158,21 @@ class Attends:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
         return pushing, word, record
 
+    def _articulation(self, inputs, cur_live):
+        from CognitiveState import CognitiveState
+        s = self._walk_state
+        articulation = None if isinstance(inputs, CognitiveState) else getattr(self, 'articulation', None)
+        if articulation is not None:
+            # An admitted word can be selected only once read into STM.
+            # The visual cue already occupies its native sensory row.
+            decisions = inputs.history.decisions
+            taken = decisions['pushed'][..., None] & (decisions['word'][..., None] == s.word_slots)
+            taken_words = taken.any(0)
+            if cur_live is not None:
+                taken_words = taken_words & cur_live
+            articulation = articulation.with_reading(taken_words)
+        return articulation
+
     def _act(self, inputs, acting, painted, *, pool_tail=None, encoded=None, cur_live=None, propose=False):
         """``act()``: its own network (:class:`MotorCortex.MotorNetwork`)
         maps live ``CognitiveState`` (both base symbols and reserved
@@ -1191,16 +1206,7 @@ class Attends:
 
         # The motor network reads exactly the live state and the shared
         # encoding. Only the canvas placement uses the cursor and grid.
-        articulation = None if isinstance(inputs, CognitiveState) else getattr(self, 'articulation', None)
-        if articulation is not None:
-            # An admitted word can be selected only once read into STM.
-            # The visual cue already occupies its native sensory row.
-            decisions = inputs.history.decisions
-            taken = decisions['pushed'][..., None] & (decisions['word'][..., None] == s.word_slots)
-            taken_words = taken.any(0)
-            if cur_live is not None:
-                taken_words = taken_words & cur_live
-            articulation = articulation.with_reading(taken_words)
+        articulation = self._articulation(inputs, cur_live)
         if propose:
             field, place, pressure = s.motor_network.propose(
                 owner, cog, encoded=encoded,
@@ -1820,6 +1826,11 @@ class Attends:
 
 
             if pump:
+                # Act on the same tree Attention read, before simultaneous
+                # enqueue and grammar writes can replace its operands.
+                issuing = active & ~rounds.closed
+                buffer, motor_feedback = GraphPump.act(self, committed_inputs, previous_stm, buffer,
+                                                       encoded, acting_now, cur_live, issuing)
                 # The push and rule masks select the writes on each stream.
                 pushed = {}
                 grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
@@ -2194,11 +2205,10 @@ class Attends:
             else:
                 slots = (word_at, closed, failed_ops)
             if pump:
-                command = GraphPump.Descent(
-                    self, inputs, committed_inputs, previous_stm, buffer, active & ~rounds.closed,
-                    tree, encoded, acting_now, _pool_tail_of(loop_state[8]), cur_live, enabled_tree, ascent[5])
-                inputs, buffer, outgoing = self.model.reverse(command, field=None)
-                outgoing = outgoing._replace(node=node, seed=seed.detach())
+                command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
+                                            issuing, tree, enabled_tree, ascent[5])
+                inputs, buffer, expected, focus = self.model.reverse(command, field=None)
+                outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach())
             elif sync:
                 # read_look already composed the full hierarchy and spread
                 # its selected reading. Field operations own their pump too.
@@ -2911,6 +2921,7 @@ class Attends:
         V = int(owner.nVectors)
         compiling = torch.compiler.is_compiling()
         regions = None if compiling else getattr(model, '_compiled_sentence_regions', None)
+        compiled_narrow = regions and getattr(model, '_compiled_narrow', True)
         lang = getattr(model, 'languageSpace', None)
         has_field_ops = True if compiling else (
             lang is not None and hasattr(lang, 'enabled_tree_operators')
@@ -3013,7 +3024,7 @@ class Attends:
             stream=torch.arange(B, device=own.device),
             word_slots=word_slots,
             compiling=compiling, regions=regions, has_field_ops=has_field_ops,
-            narrow_fn=regions['narrow'] if regions else narrow,
+            narrow_fn=regions['narrow'] if compiled_narrow else narrow,
             look_fn=regions.get('look_and_spread') if regions else None,
             # Whether a fragment runs, read once for the path: where none
             # does, a look makes no read for one.
@@ -3027,7 +3038,7 @@ class Attends:
         # window changes occurrences, never the reachable definitions.
         self._native_field_caps = (
             owner._bucketed_look_field_caps(bank.rows)
-            if regions and regions['narrow'] is not narrow
+            if compiled_narrow
             else owner._look_field_caps(bank.rows))
         reuse_open = (getattr(model, 'single_pump', False) and opened is not None
                       and getattr(owner, '_percept_field', None) is not None)

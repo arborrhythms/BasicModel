@@ -652,6 +652,7 @@ def test_metal_sentence_regions_do_not_compile_scalar_branch_selectors(monkeypat
             monkeypatch.setenv('BASICMODEL_MPS_' + key, '16')
         BasicModel._enable_sentence_regions(model, 'inductor', 'mps')
     regions = model._compiled_sentence_regions
+    assert not model._compiled_narrow
     assert regions['narrow'] is SentenceAttends.narrow
     assert regions['field_reverse'] is FieldReverse._reverse_core
     from ChunkJournal import ChunkJournal

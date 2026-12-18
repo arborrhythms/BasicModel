@@ -113,28 +113,35 @@ class Descent(NamedTuple):
     buffer: object
     active: torch.Tensor
     tree: torch.Tensor
-    encoded: object
-    acting: object
-    tail: object
-    live: object
     enabled: object
     observed: object
     source: object = None
     seed: object = None
-    brush: object = None
-    articulation: object = None
     down: object = None
     learning: object = None
 
 
+def act(reader, inputs, tree, buffer, encoded, acting, live, active):
+    """Commit the issued command. Only the accepted stroke supplies feedback."""
+    from architecture import WHERE_WIRES
+    s = reader._walk_state
+    if buffer.painted is None or not s.has_act:
+        return buffer, inputs.current.new_zeros(len(active), WHERE_WIRES + 2)
+    articulation = reader._articulation(inputs, live)
+    capacity = s.owner.basic_percepts.capacity
+    junctions = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
+                                          articulation, s.motor_text_grid, capacity)
+    canvas, feedback = output(buffer.painted, junctions, capacity)
+    return buffer._replace(painted=canvas), feedback
+
+
 def intent(tick):
-    """SS resolves the selected tree operand and motor intent."""
+    """Resolve the sensory query from cognition and any highlighted operand."""
     from Memory import STMChunks
-    reader, inputs, before, previous_stm, buffer, active, tree, encoded, acting, tail, live, enabled = tick[:12]
+    reader, inputs, before, previous_stm, _, active, tree, enabled = tick[:8]
     s = reader._walk_state
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
-    articulation = None
     # Ordinary activation directs the next encounter via this descent.
     source = inputs.current.transpose(0, 1).unsqueeze(2)
     if ('visualize' in enabled or 'extend' in enabled) and previous_stm is not None:
@@ -147,19 +154,7 @@ def intent(tick):
             use_root = use_root | (empty & (tree == names.index('extend')))
         rooted = use_root & (STMChunks.root(previous_stm) >= 0)
         source = torch.where(rooted[None, :, None, None], root, source)
-    seed = source
-    canvas = buffer.painted
-    brush = None
-    if canvas is not None and s.has_act:
-        motor, brush, articulation = reader._act(before, acting, canvas, pool_tail=tail,
-                                                 encoded=encoded, cur_live=live, propose=True)
-        from Articulation import Temporal
-        if isinstance(articulation, Temporal) and previous_stm is not None:
-            articulation, place = articulation.from_tree(previous_stm, brush[0])
-            brush = place, brush[1]
-        source = (source + motor * acting[None, :, None, None]).clamp(0., 1.)
-    source = torch.where(active[None, :, None, None], source, 0.)
-    return tick._replace(source=source, seed=seed, brush=brush, articulation=articulation)
+    return tick._replace(source=torch.where(active[None, :, None, None], source, 0.), seed=source)
 
 
 def bottom_rows(bank, articulation, capacity):
@@ -193,21 +188,18 @@ def bottom_rows(bank, articulation, capacity):
 
 
 def manifest(tick):
-    """PS exposes the sensory expectation and emits from the same junctions."""
+    """PS returns the sensory prediction at the observed addresses."""
     import Salience
     from SentenceAttends import strongest
-    (reader, inputs, before, _, buffer, active, tree, _, acting, _, _, enabled, observed,
-     source, seed, brush, articulation, down, learning) = tick
+    (reader, inputs, before, _, buffer, active, tree, enabled, observed,
+     source, seed, down, learning) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
-    canvas = buffer.painted
-    rows, valid, articulation = bottom_rows(s.bank.row_ids, articulation, owner.basic_percepts.capacity)
+    rows = s.bank.row_ids
     known = Salience.past(owner, down[..., 0])
     bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True, known=known).squeeze(2)
-    if valid is not None:
-        bottom = bottom * valid[:, None, None]
-    expected = bottom[:len(s.bank.row_ids)]
+    expected = bottom
     if learning is not None:
         # Match the upward encounter with its own downward target at the
         # same physical rows. No second inverse or speculative witness.
@@ -216,20 +208,8 @@ def manifest(tick):
         decoded = (expected[..., 0] - expected[..., 1]).detach().unsqueeze(2)
         ids = s.bank.row_ids
         learning.append((owner, 0, (ids, raw, ids, decoded, down[:owner.order_zero.nOutput].detach())))
-    activity = (bottom[..., 0] - bottom[..., 1]).relu()
-    if brush is not None:
-        where, pressure = brush
-        motor = activity if articulation is None else articulation.activity(activity)
-        ids, power = strongest(rows, motor)
-        from Proprioception import MotorJunctions
-        junctions = MotorJunctions(ids, power, where, acting * pressure.flatten())
-        canvas, feedback = output(canvas, junctions, owner.basic_percepts.capacity)
-        buffer = buffer._replace(painted=canvas)
-    else:
-        from architecture import WHERE_WIRES
-        feedback = source.new_zeros(len(active), WHERE_WIRES + 2)
     if 'imagine' in enabled and buffer.surface is not None:
-        image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'), rows=rows, valid=valid)
+        image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'), rows=rows)
         buffer = buffer._replace(surface=buffer.surface.commit_image(image))
     if 'visualize' in enabled or ('imagine' in enabled and buffer.surface is None):
         take = tree == names.index('visualize')
@@ -270,7 +250,7 @@ def manifest(tick):
     inputs = inputs._replace(state=st._replace(primed=primed))
     if s.attention_network.viterbi_credit:
         expected = expected.detach()
-    return inputs, buffer, Pump(expected, field.detach().contiguous(), feedback)
+    return inputs, buffer, expected, field.detach().contiguous()
 
 
 def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn):

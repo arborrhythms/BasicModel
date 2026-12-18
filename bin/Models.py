@@ -8744,6 +8744,8 @@ class BasicModel(BaseModel):
                 _tbl = _alloc.symbol_table()
                 _tbl.pi.to(device_type)
             _cs._compiled_cs_read_bank = _compile_region(type(_cs)._cs_read_bank_impl)
+        # Native widths are independent of profiling wrappers around narrow.
+        self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {
             'narrow': _compile_region(SentenceAttends.narrow),
             'look_and_spread': _compile_region(SentenceAttends.Attends._look_and_spread_core),
@@ -18116,7 +18118,7 @@ class BasicModel(BaseModel):
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
-        self.single_pump = TheXMLConfig.get("architecture.singlePump", default=False)
+        self.single_pump = TheXMLConfig.get("architecture.singlePump", default=True)
         self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=False)
         self.candidate_shrink = float(TheXMLConfig.get("architecture.candidateShrink", default=.01))
         self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
@@ -23008,7 +23010,10 @@ class BasicModel(BaseModel):
                     _md(_raw, 2)
                     _md(_hidden, 1)
                     _rows_of, _spellings, _found, _cover = _prepared_forms[1]
-                    _md(_cover, 1)
+                    # Promotion grows the same form axis in all four tensors.
+                    for form in (_rows_of, _spellings, _found):
+                        _md(form, 0)
+                    _md(_cover, 1, 2)
                     self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
                         _carrier, opened, present, hidden=False,
                         prepared_forms=_prepared_forms,

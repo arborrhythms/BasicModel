@@ -28,6 +28,7 @@ def measure(invoke, *, synchronize=None, single_pump=False):
         # Keep the old aggregate for other schedules. These stages are
         # exclusive, so Action time is removed from Descent.
         import GraphTree
+        stages[GraphPump.act.__code__] = "Action"
         rule = GraphTree.attach.__code__
         stages.update({Attends._pump_up.__code__: "Ascent",
                        ConceptualSpace.descend.__code__: "Descent",

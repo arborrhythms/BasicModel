@@ -8,7 +8,7 @@ so the source of each observation matters.
 
 This document defines the loop the model runs on an input, the attention network that drives the loop, and the operators the loop can choose.
 
-With `architecture.singlePump=true`, each focused decision uses [One graph pump per unit of cognition](plans/2026-12-16-single-pump-cognition.md). It places Attention between the ascent and the descent and reads motor junctions every pump.
+By default (`architecture.singlePump=true`), each focused decision uses [One graph pump per unit of cognition](plans/2026-12-16-single-pump-cognition.md). Attention issues a stroke directly to motor cortex from the graph and STM that it just read. Only an accepted stroke reaches the next ascent as proprioception. The descent computes sensory expectation independently. Set `singlePump=false` to run the legacy request loop.
 
 ## Terms
 
@@ -152,6 +152,13 @@ commands and previously committed Attention memory. See
 - **Its own percepts** — Written each round from its hidden state onto the last rows of proprioception. Synchronous `look` and `act` use this write immediately. Registered consumers read the previous write.
 
 ### `look` and `act`
+
+With the default single pump, Attention issues a stroke from the current tree
+and encoding before any simultaneous tree writes. Motor cortex commits it to
+the canvas. The next ascent reads its address and strength through
+proprioception. Only the sensory prediction descends through the graph.
+
+With `singlePump=false` the separate networks work as follows.
 
 - **`look`** — Reads the shared encoding (last look's place via proprioception) and emits only the two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` over conceptual space (no separate `.where`/`.when` heads), which `Salience` inverts through cognition to illuminate `.what`, `.where`, `.when`, and `.state`. Formed only for streams choosing `look` or a fragment.
 - **`act`** — Reads the shared encoding (last stroke's place via proprioception) and weighs live symbols of the cognitive state via one or two Sigma-Pi layers to write strokes onto motor cortex, dispatched at close.
