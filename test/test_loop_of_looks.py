@@ -11,6 +11,11 @@ def test_7_incremental_word_forecast_follows_arrival_order(monkeypatch):
     from WordExpectation import WordArrivals, word_distribution
     from Layers import SymbolExpectation
     owner = SymbolExpectation(n_symbols=4, max_depth=4, n_dim=4, concept_dim=4)
+    if owner.expectation_predictor.use_sigma_pi:
+        # The Sigma/Pi key head starts at zero: every forecast is even until
+        # it is taught. A random head lets the forecast read its history.
+        from chooser_fixtures import randomize_head
+        randomize_head(owner.expectation_predictor.local)
     bank = torch.eye(4)[None]
     owner.set_symbol_bank(bank[0])
     valid = torch.ones(1, 4, dtype=torch.bool)

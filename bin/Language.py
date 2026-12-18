@@ -6738,6 +6738,14 @@ class MLPTransformChooser(nn.Module):
             if torch.is_tensor(saved) and saved.ndim == 2 and saved.shape[1] == own.shape[1] \
                     and saved.shape[0] < own.shape[0]:
                 state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
+        # A table saved before the menu's newest rows lacks them: they keep
+        # their initial values, in either predictor mode.
+        added = getattr(self, 'field_menu_rows', 0)
+        for name, own in (('menu_embedding', self.menu_embedding), ('menu_head', self.menu_head)):
+            saved = state_dict.get(prefix + name)
+            if (torch.is_tensor(saved) and saved.ndim == 2 and saved.shape[1:] == own.shape[1:]
+                    and 0 < saved.shape[0] < own.shape[0] and own.shape[0] - saved.shape[0] <= added + 2):
+                state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
         if self.use_sigma_pi:
             from LookNetwork import drop_retired_keys
             drop_retired_keys(self, state_dict, prefix)
@@ -6755,12 +6763,7 @@ class MLPTransformChooser(nn.Module):
                           ('seat_match', self.seat_match), ('flag_weight', self.flag_weight),
                           ('prefix_projection', self.prefix_projection)):
             saved = state_dict.get(prefix + name)
-            added = getattr(self, 'field_menu_rows', 0)
-            if (name in ('menu_embedding', 'menu_head') and torch.is_tensor(saved) and saved.ndim == 2
-                    and saved.shape[1:] == own.shape[1:] and 0 < saved.shape[0] < own.shape[0]
-                    and 0 < own.shape[0] - saved.shape[0] <= added + 2):
-                state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
-            elif saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
+            if saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
                 state_dict[prefix + name] = own.detach().clone()
         if hasattr(self, 'reference_choice') and prefix + 'reference_choice.weight' not in state_dict:
             state_dict[prefix + 'reference_choice.weight'] = self.reference_choice.weight.detach().clone()

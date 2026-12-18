@@ -912,6 +912,11 @@ def test_native_forecast_forks_at_the_shared_opening_and_scores_its_own_history(
     from Expectation import PerceptExpectation
     predictor = PerceptExpectation(2, streams=1, capacity=2)
     predictor.known.fill_(True)
+    if predictor.expectation_predictor.use_sigma_pi:
+        # The Sigma/Pi key head starts at zero: every forecast is even until
+        # it is taught. A random head lets the forecast read its history.
+        from chooser_fixtures import randomize_head
+        randomize_head(predictor.expectation_predictor.local)
     keys = torch.eye(2)[None]
     bank = lambda: [(torch.arange(2), keys)]
     active = torch.ones(1, dtype=torch.bool)

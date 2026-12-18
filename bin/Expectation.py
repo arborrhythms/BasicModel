@@ -275,8 +275,13 @@ class ActivationPredictor(nn.Module):
 
     @staticmethod
     def _to_lanes(tensor):
-        """Split a real vector ``[..., D]`` into unsigned ``[0, 1]`` pairs ``[..., 2, D]``."""
-        return torch.stack((tensor.clamp(0.0, 1.0), (-tensor).clamp(0.0, 1.0)), dim=-2)
+        """Read a real vector ``[..., D]`` as smooth unsigned ``[0, 1]`` pairs
+        ``[..., 2, D]`` (:func:`SigmaPi4.smooth_lanes`), as every other
+        Sigma/Pi reader does. Clipped lanes give the zero (absent) features
+        of a sparse context zero memberships, so the query's products pass
+        no error back and the query collapses to zero."""
+        from SigmaPi4 import smooth_lanes
+        return smooth_lanes(tensor)
 
     def _run_context(self, ctx_in):
         if not self.use_sigma_pi:
