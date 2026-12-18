@@ -412,11 +412,10 @@ def test_pi4_and_sigma4_exact_triangular_ldu_inverse(monkeypatch):
                     forbid_all(ctx)
                     torch.testing.assert_close(compiled_rev(z), rec_ref, rtol=tol, atol=tol)
 
-    # Square nonneg Sigma4 exact 1-pass LDU inverse
+    # Square nonneg Sigma4: its one signed weight inverts exactly
     sig = Sigma4(5, 5, nonlinear=False, lane_dim=-1, nonneg=True, hasBias=True, naive=False).double()
     with torch.no_grad():
-        sig.raw_L.add_(torch.randn_like(sig.raw_L) * 0.2)
-        sig.raw_U.add_(torch.randn_like(sig.raw_U) * 0.2)
+        sig.weight.add_(torch.randn_like(sig.weight) * 0.2)
         sig.bias.normal_(0.0, 0.1)
     sig_ref = Sigma4(5, 5, nonlinear=False, lane_dim=-1, nonneg=True, hasBias=True, naive=True).double()
     sig_ref.load_state_dict(sig.state_dict())

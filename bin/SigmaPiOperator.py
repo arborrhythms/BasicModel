@@ -57,10 +57,16 @@ def _basis(w):
     return orthogonalize(q)
 
 
+def _work(t):
+    """An operator works in float32 unless it is given float64."""
+    return t if t.dtype == torch.float64 else t.float()
+
+
 @torch.no_grad()
 def factors(w):
     with torch.autocast(w.device.type, enabled=False):
-        return _factors(w.float())
+        # A float64 bank keeps its precision; everything narrower works in float32.
+        return _factors(_work(w))
 
 
 def _factors(w):
@@ -115,7 +121,7 @@ def _published_inverse(w: torch.Tensor) -> torch.Tensor:
 
 @_published_inverse.register_fake
 def _inverse_shape(w):
-    return w.new_empty((w.size(1), w.size(0)), dtype=torch.float32)
+    return w.new_empty((w.size(1), w.size(0)), dtype=torch.float64 if w.dtype == torch.float64 else torch.float32)
 
 
 def paired(w, x):
@@ -162,7 +168,7 @@ class _Inverse(torch.autograd.Function):
     def backward(ctx, g):
         w, m = ctx.saved_tensors
         with torch.autocast(w.device.type, enabled=False):
-            g = g.float()
+            g, w = g.to(m.dtype), w.to(m.dtype)
             gm = g @ m.mT
             a = g.mT @ m
             grad_w = (-m.mT @ gm + (a - (w @ m) @ a) @ m.mT
@@ -181,7 +187,7 @@ class Operator:
         if not 0 <= self.rank <= min(weights.shape) or chart not in ('sigma', 'pi'):
             raise ValueError('invalid operator rank or chart')
         self.samples = [] if record else None
-        self.weight = weights.float()
+        self.weight = _work(weights)
         self._triple = self._inverse = self._absolute_inverse = self.free_inverse = None
         if not lazy or held is not None or narrow or rank is not None:
             self.refresh(weights)
@@ -227,7 +233,7 @@ class Operator:
 
     @torch.no_grad()
     def refresh(self, weights):
-        self.weight = weights.detach().float().clone()
+        self.weight = _work(weights.detach()).clone()
         u, s, v = factors(self.weight)
         r = self.rank
         self._triple = (u[:, :r], s[:r], v[:, :r])
@@ -315,7 +321,7 @@ class Operator:
             self._absolute_inverse = (_published_inverse(self.weight.detach().abs())
                                       if torch.compiler.is_compiling() else inverse_matrix(factors(self.weight.abs())))
         with torch.autocast(logs.device.type, enabled=False):
-            a, b = logs.float().reshape(len(logs), -1, 2).unbind(-1)
+            a, b = logs.to(self.weight.dtype).reshape(len(logs), -1, 2).unbind(-1)
             total = self._absolute_inverse @ (a + b)
             net = self.M @ (a - b)
             out = torch.stack((total + net, total - net), -1) * .5
