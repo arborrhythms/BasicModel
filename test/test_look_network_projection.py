@@ -13,6 +13,17 @@ from chooser_fixtures import randomize_head
 predictors = pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
 
 
+@pytest.fixture(autouse=True, scope='module')
+def _on_the_host():
+    """These are the host's peaks and the host's bf16 autocast: every tensor
+    is made on the CPU, whatever device the run is on (conftest restores
+    the run's device after the module). On another device a CPU autocast
+    region does not cast, and a dense head's bf16-by-fp32 product aborts
+    the MPS process (an MPSNDArrayMatrixMultiplication assertion)."""
+    from util import init_device
+    init_device('cpu')
+
+
 def peak_bytes(call, path):
     with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU],
                                 profile_memory=True, record_shapes=True, with_stack=True) as trace:
