@@ -8925,6 +8925,8 @@ Branch `codex/mlx-training-engine` merges the speed work onto `54660665f`. Use a
 .venv/bin/python bin/train.py --model CONFIG.xml --data math_chain --mlx-runtime --batch-size 1 --batches 2
 ```
 
+For mixed precision, prefix either training or capture with `MODEL_AMP=bf16`. The default for the MLX launcher is FP32. BF16 halves storage for eligible tensors. FP32 learning, integer addresses and runtime workspaces still count toward peak memory.
+
 `MODEL_COMPILE=mlx` also selects the live backend. The host stages CPU tensors and the ExecuTorch delegate owns Metal. Corpus admission, workers, checkpoints and sleep stay on the host. The live adapter builds ATen metadata up to the queued packet, lifts current weights, stage inputs and draws, then calls the loaded method once. It checks the packet before copying any changes back. The checkpoint retains model tensors and discards the method cache. The offline inspection artifact has its own fixed signature. A live page binds the host's surviving tensors, including memory and report callbacks.
 
 **Cost of specialization.** Only an identical FX computation and ordered input layout can reuse a loaded method. Real pages change shape and topology. The first two CPU pages required different signatures. Shape tracing and conversion are expensive. Report cold build, cache hits and method execution separately, including the full end-to-end wall time. A rebuild on every page currently makes this unsuitable as a speed default.
@@ -8933,8 +8935,63 @@ On CPU, two short math_chain training bricks (B=1, S=4, budget 1) consumed four 
 
 CPU receipts with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test RUN_SLOW=1 RUN_SLOW_FRACTION=1`:
 
-- 103 passed across `test_mlx_training`, `test_continuous_brick`, `test_no_backprop_everywhere`, `test_document_covers`, `test_sentence_ring`, `test_pump_export`, `test_brick_engine` and `test_train_compile_target` plus two targeted question-coordinate checks. The small runtime check executes a two-call arithmetic method with fresh weights. The real two-brick training comparison uses the CPU FX executor.
+- 113 passed across `test_mlx_training`, `test_continuous_brick`, `test_no_backprop_everywhere`, `test_document_covers`, `test_sentence_ring`, `test_pump_export`, `test_brick_engine` and `test_train_compile_target` plus two targeted question-coordinate checks. The small runtime check executes a two-call arithmetic method with fresh weights. The real two-brick training comparison uses the CPU FX executor.
 - 5 passed in `test_mlx_export`. The old expected failure compared separately initialized models. Comparing the identical arrival state exposed an invalid zero-width mutable STM reservation at load. Removing empty copies before lowering let the same reference pass its existing runtime tolerance.
+
+### ArborStudio MLX training diagnostics
+
+The FP32 ExecuTorch delegate on ArborStudio rejects FP64 even with AMP off. The affected question context held six integral coordinates and one pressure. The question encoder now reduces both integer phases in the graph before converting to FP32, with pressure encoded separately in FP32. The test compares adjacent addresses beyond 2^31 with double-precision reference codes. No externally evaluated phase is needed.
+
+The original full training file loaded but execution rejected floating-point gather indices produced by integer division inside MLX. The lowering now makes the integer address width explicit. A second issue appeared at a [24, 0] reservation because PyTorch and the MLX runtime disagree about its contiguous strides. The live binder now keeps empty shapes internal. Tests cover both failures with the runtime. The B=16 field uses preallocated tiles. The page records their writes and motor journal writes in the same transaction.
+
+For the normal `bench_tree_pump.py` space-cut configurations, seed 1 and `MODEL_COMPILE=mlx`, we timed host graph construction from entry to the page through successive `_pump_up` calls on ArborStudio. A diagnostic stopped construction after 15 s. These are **upper bounds**, not rates measured from completed training. They exclude conversion, loading, delegate execution and publication. Another converter was active on the machine.
+
+| B | S | Scheduled rounds | Round reached | Metadata seconds | Throughput ceiling using all slots |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 1 | 52 | 19 | 15.258 | 0.525 sent/s |
+| 16 | 4 | 160 | 14 | 15.197 | 4.212 sent/s |
+
+The method cache is checked after this construction. Avoiding code generation alone will not close the gap. A reusable tensor signature needs stable bindings for the ring, admission tables, local updates and reports before entering the Python loop. Separate schedule changes from changes in tensor values.
+
+### Loaded-machine timing
+
+The second ArborStudio space-cut trace used `time.perf_counter()`, `time.process_time()` and `time.thread_time()` over the same metadata interval. The 14-core host showed 71.36% idle at the first sample and 52.70% at a later sample. The MLX converter ran concurrently. Its process consumed 557.05 CPU seconds in 557 elapsed seconds at the first sample.
+
+| B / S | One-minute load at entry | Rounds reached | Wall s | Process CPU s | Calling thread CPU s |
+|---|---:|---:|---:|---:|---:|
+| 8 / 1 | 10.85 | 19 / 52 | 15.165 | 15.151 | 15.150 |
+| 16 / 4 | 13.41 | 14 / 160 | 15.619 | 15.597 | 15.596 |
+
+CPU scheduling delay explains little of these intervals. Contention for caches or memory and changes in clock frequency can still affect CPU time. The standalone benchmark now reports `process_cpu_s`, `caller_cpu_s`, `cpu_core_equivalents`, `sentences_per_cpu_second`, `load_avg` and `logical_cpus`. The CPU rate measures host work per sentence. Use `sent_s` for end-to-end throughput because process time excludes GPU waits and sums concurrent CPU threads. A local CPU B=1 S=1 smoke recorded 2.900 wall s, 2.815 process CPU s and 2.809 calling-thread CPU s.
+
+### MLX execution settings and fixed ring
+
+On ArborStudio (M4 Max, Torch 2.15.0, ExecuTorch 1.5.1), the runtime advertised `MLXBackend`. `BASICMODEL_DEVICE=cpu` selects the PyTorch staging device. The delegate is linked with Metal. The runtime loads the program from bytes, selects `forward` and executes synchronously. There are two input workers, one prefetched delivery and one outstanding method call. Neither PyTorch's MPS watermarks nor its fallback environment variable establish a memory cap or a device selection for MLX.
+
+The reduced B=8 S=1 diagnostic used a two-round per-sentence budget, default lexical cuts, `math_chain`, no answer line, one thread per CPU math library, AMP off and no branch on choice. The full graph had 688 inputs (187.56 MiB). A single 42 KiB identity witness was stored as BF16 despite AMP being off. Subsequent changes select FP32 witnesses for MLX with AMP off and preserve `MODEL_AMP=bf16` when explicitly set. A small runtime test checks both forward types and FP32 local updates. CPU FX replay with BF16 enabled completed two B=1 S=4 pages at budget 1. Full BF16 delegate parity is unverified.
+
+`MLXTraining.BoundRing` binds a fixed tensor transition once. Byte slots, flags, read/write counters, state and weight versions change without another graph. The tests exercise a wrapped duplex ring and two successive critic updates on one method. On ArborStudio, the isolated critic with 96 operators, 1,024 input features, H=8, B=8 and 52 staged choices matched eager for the first two pages. Subsequent execution of the same staged features with evolving weights committed 2,521 pages in 12.004 wall seconds (6.852 process CPU seconds). External IOAccelerator samples over the timed interval averaged 33% utilization and peaked at 75% (48 samples, system-wide). These pages omit the sensory, grammar and motor paths and do not measure sentence throughput.
+
+The full BasicModel adapter still discovers tensor bindings via Python. The first two real pages had different signatures. Feeding one page's stale lifted constants into another would invalidate its learning and cursor updates. A stable training interface must make admission maps, explicit draws, turnover masks, publication state and new weights tensor ports with fixed capacities. A completed fixed-ring critic does not close this requirement.
+
+
+### MLX mask and reservation runtime checks
+
+ExecuTorch accepted a single MLX delegate for the two-round B=8 S=1 training diagnostic but runtime execution initially failed. MLX produced floats for integer quotients used by bitwise masks and rejected a zero extent in `full`. Restore integer width at the Edge mask inputs after redundant cast removal and build empty reservations as zero-length slices. A focused executable test combines division, both mask operands and padding. Six checks passed on ArborStudio, covering this regression, reservations, both precision modes, ring wraparound and critic updates.
+
+An instrumented copy of the already converted two-round program applied these repairs directly to the serialized delegate for diagnosis. Conversion had taken 735.338 s. Replaying the same saved inputs returned 1,387 tensors in 17.099 s cold, then 0.645, 0.531 and 0.690 s. The diagnostic forced integer operands to int64. The source exporter preserves each declared width. These calls excluded admission and publication, repeated a single snapshot and had no completed-sentence count. They cannot establish sent/s, full training parity or the 10 sent/s goal. Re-export the full program from source before relying on those timings.
+
+### Serialized MLX dispatch audit
+
+Audit the emitted bytes via `BrickEngine.audit_delegate(binary)`. It reads every instruction in every chain of the sole `forward` plan. The MLX exporter now rejects anything other than one `MLXBackend` call before writing the file. A negative test passes a portable ReLU plan through the same check.
+
+The old Edge partition count missed host work introduced during serialization. The previous reduced B=8 S=1 training diagnostic had one delegate call and 88 portable `aten::copy_` calls. Its instruction stream contained no intervening math kernels. Separately, the old MM_20M_xor prediction export explicitly excluded indexing. Its 40 MLX calls were interleaved with 150 portable calls (72 index, 36 index_put, 36 empty, three copy, two scatter and one scatter_add).
+
+Both MLX entry points now use the same complete lowering and serialized check. The prediction head starts from its captured STM context and returns one prediction. Live training already exposes updated inputs for checked publication. For offline training, any additional mutations become trailing tensor results in graph-signature order. Callers must consume these results to advance their state. The runtime test verifies a writeback and an unchanged input.
+
+After integrating `db6746f3e`, the local MM_20M_xor CLI artifact had one input, one prediction, one MLX delegate call and zero portable calls. Prediction parity passed. The training fixture, explicit writeback, STM slice and tiled workspace artifacts also each contained exactly one MLX call and zero portable calls. The larger two-round B=8 training rebuild was stopped for ArborStudio maintenance. Recheck that artifact after reboot, then compare end-to-end throughput to the integrated B=16 S=4 Inductor result of 7.426 sent/s.
+
+This checks ExecuTorch dispatch only. MLX may schedule internal work on the CPU. Staging, tracing, loading, and checking the packet still use the host.
 
 ## Integrated `cb35bd8cc2` + `codex/mlx-training-engine`, Rulings 1–2 & MPS bf16 verification (2026-12-19)
 

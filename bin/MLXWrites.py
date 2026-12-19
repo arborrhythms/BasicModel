@@ -153,10 +153,29 @@ def bucketize(x, boundaries, *, out_int32=False, right=False):
     return searchsorted(boundaries, x, out_int32=out_int32, right=right)
 
 
+def index(x, indices):
+    """A same-rank integer subscript selects blocks, not aligned elements.
+
+    The delegate interprets a single equal-rank subscript as take_along_axis.
+    Flatten the subscript first and restore all its axes after the block read.
+    """
+    axes = [axis for axis, ix in enumerate(indices) if ix is not None]
+    if len(axes) != 1:
+        return NotImplemented
+    axis = axes[0]
+    ix = indices[axis]
+    if ix.ndim < 2 or ix.ndim != x.ndim or ix.dtype not in (torch.int32, torch.int64):
+        return NotImplemented
+    flat = ix.flatten()
+    if x.size(axis):
+        flat = torch.where(flat < 0, flat + x.size(axis), flat)
+    return x.index_select(axis, flat).unflatten(axis, ix.shape)
+
+
 def rules():
     aten = torch.ops.aten
     from PumpExport import power_of_two
-    return {aten.new_empty.default: scratch, aten.empty_like.default: torch.zeros_like,
+    return {aten.index.Tensor: index, aten.new_empty.default: scratch, aten.empty_like.default: torch.zeros_like,
             aten.cummax.default: cummax,
             aten.view.dtype: place_bits, aten.__lshift__.Scalar: scalar_shift, aten.bitwise_left_shift.Scalar_Tensor: tensor_shift,
             aten.unfold.default: unfold, aten.cummin.default: cummin, aten.pow.Scalar: scalar_power,

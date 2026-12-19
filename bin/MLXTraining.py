@@ -20,7 +20,7 @@ def lower(graph, inputs, path):
     from MLXWrites import rules
     from PumpExport import decompositions
     ep = torch.export.export(graph, inputs, strict=False).run_decompositions({})
-    write_delegate(ep.run_decompositions({**decompositions(), **rules()}), path, native_layout=True)
+    write_delegate(ep.run_decompositions({**decompositions(), **rules()}), path)
 
 
 class Runtime:
@@ -32,7 +32,8 @@ class Runtime:
         # Only the model owns checkpoint state. Recompile after restore.
         return dict(key=None, program=None, method=None)
 
-    def __call__(self, graph, inputs):
+    def prepare(self, graph, inputs):
+        """Bind once, before the first delivery. Subsequent calls take tensors."""
         key = (hashlib.sha256(graph.code.encode()).digest(),
                tuple((x.dtype, x.shape, x.stride()) for x in inputs))
         if self.key != key:
@@ -45,7 +46,63 @@ class Runtime:
                 if method is None:
                     raise RuntimeError('MLX training method missing')
                 self.program, self.method, self.key = program, method, key
-        return self.method.execute(inputs)
+        return self.method
+
+    def __call__(self, graph, inputs):
+        return self.prepare(graph, inputs).execute(inputs)
+
+
+class BoundRing:
+    """Fixed-layout duplex ring. Only the initial bind sees a graph.
+
+    A transition receives the live ring, then the delivery tensors, and
+    returns a ring and fixed-width tensor receipts. All ring outputs become
+    the next inputs. Leave the host checkpoint untouched on execution error.
+    """
+    def __init__(self, transition, ring, delivery):
+        from torch.utils._pytree import tree_flatten, tree_unflatten
+        from torch.fx.experimental.proxy_tensor import make_fx
+        from PumpExport import decompositions
+        self.state, self.layout = tree_flatten(ring)
+        self.width = len(self.state)
+        fields, self.delivery_layout = tree_flatten(delivery)
+        self.signature = tuple((x.shape, x.dtype) for x in fields)
+        self.state_signature = tuple((x.shape, x.dtype) for x in self.state)
+        self.state = [x.contiguous() for x in self.state]
+        # Initial offers often reuse the queue's data or written cursor.
+        # They are separate ports on later submits. make_fx would bind two
+        # uses of one example object to only the last placeholder.
+        inputs = tuple(x.clone(memory_format=torch.contiguous_format) for x in (*self.state, *fields))
+
+        def bind(*args):
+            current = tree_unflatten(args[:self.width], self.layout)
+            request = tree_unflatten(args[self.width:], self.delivery_layout)
+            next_ring, *reports = transition(current, *request)
+            values, layout = tree_flatten(next_ring)
+            if layout != self.layout:
+                raise ValueError('ring layout changed')
+            return (*values, *reports)
+
+        graph = make_fx(bind, decomposition_table=decompositions())(*inputs)
+        if any(n.op == 'get_attr' for n in graph.graph.nodes):
+            raise ValueError('pass all ring weights and tables as explicit tensors')
+        self.runtime = Runtime()
+        self.method = self.runtime.prepare(graph, inputs)
+
+    def submit(self, *delivery):
+        fields = self.delivery_layout.flatten_up_to(delivery)
+        if tuple((x.shape, x.dtype) for x in fields) != self.signature:
+            raise ValueError('delivery must fit the fixed ring slots')
+        out = self.method.execute((*self.state, *(x.contiguous() for x in fields)))
+        next_state = out[:self.width]
+        if tuple((x.shape, x.dtype) for x in next_state) != self.state_signature:
+            raise ValueError('incompatible published ring')
+        self.state = next_state
+        return out[self.width:]
+
+    def snapshot(self):
+        from torch.utils._pytree import tree_unflatten
+        return tree_unflatten([x.clone() for x in self.state], self.layout)
 
 
 def _map(fn, obj):
@@ -77,6 +134,13 @@ class Page(TorchDispatchMode):
             return entry[1]
         if x.device.type != 'cpu':
             raise ValueError('ExecuTorch expects CPU staging tensors')
+        if not x.numel():
+            # PyTorch and the MLX runtime disagree about contiguous strides
+            # for [N,0]. No mutable bytes cross the boundary for these slots.
+            node = self.graph.call_function(torch.ops.aten.full.default, (list(x.shape), 0),
+                                            {'dtype': x.dtype, 'device': x.device})
+            self.values[id(x)] = weakref.ref(x), node
+            return node
         name = 'input_' + str(len(self.inputs))
         with self.graph.inserting_before(next(iter(self.graph.nodes), None)):
             node = self.graph.placeholder(name)
@@ -106,10 +170,15 @@ class Page(TorchDispatchMode):
         if torch.Tag.inplace_view in op.tags:
             return op(*args, **kwargs)
         if schema.is_mutable:
-            if not schema.arguments[0].alias_info or not schema.arguments[0].alias_info.is_write:
+            if schema.arguments[0].alias_info and schema.arguments[0].alias_info.is_write:
+                destination = args[0]
+            elif op in (torch.ops.aten.mul.out, torch.ops.aten.sub.out, torch.ops.aten.cat.out):
+                # Pre-sized field tiles and the motor journal use out= views.
+                destination = kwargs['out']
+            else:
                 raise ValueError(f'unsupported out operation {op}')
-            self.written.add(args[0].untyped_storage()._cdata)
-            return args[0]
+            self.written.add(destination.untyped_storage()._cdata)
+            return destination
         if any(ret.alias_info for ret in schema.returns):
             # View construction changes only size, offset and stride.
             result = op(*args, **kwargs)
@@ -141,10 +210,10 @@ class Page(TorchDispatchMode):
                    if x.untyped_storage()._cdata in self.written]
         for ref, node in self.values.values():
             x = ref()
-            if x is not None and node not in self.inputs:
+            if x is not None and x.numel() and node not in self.inputs:
                 outputs.append((x, node))
         live = {id(x) for x, _ in outputs}
-        if any(id(value) not in live for value in updates.values()):
+        if any(value.numel() and id(value) not in live for value in updates.values()):
             raise RuntimeError('MLX lost a local weight proposal')
         self.graph.output(tuple(node for _, node in outputs))
         self.graph.eliminate_dead_code()
@@ -154,7 +223,7 @@ class Page(TorchDispatchMode):
         module = torch.fx.GraphModule({}, self.graph)
         originals = tuple(self.inputs[n] for n in self.graph.nodes if n.op == 'placeholder')
         inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format) for x in originals)
-        with torch.utils._python_dispatch._pop_mode_temporarily():
+        with torch.utils._python_dispatch._pop_mode_temporarily(), torch.autocast("cpu", enabled=False):
             results = self.execute(module, inputs)
         pairs = list(zip(outputs, results, strict=True))
         for (target, _), value in pairs:

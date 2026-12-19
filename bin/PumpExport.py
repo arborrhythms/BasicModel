@@ -71,6 +71,13 @@ def explicit_inputs(module, carry):
         value = getattr(module, node.target)
         if isinstance(value, torch.Generator):
             continue
+        if not value.numel():
+            # Empty STM reservations have shape but no external state.
+            with graph.inserting_before(node):
+                empty = graph.call_function(torch.ops.aten.full.default, (list(value.shape), 0),
+                                            {'dtype': value.dtype, 'device': value.device})
+            node.replace_all_uses_with(empty)
+            continue
         if id(value) not in reads:
             with graph.inserting_before(first):
                 arg = graph.placeholder("read_" + node.target)

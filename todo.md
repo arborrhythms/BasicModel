@@ -162,7 +162,7 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 ## Open issues
 
-- **MLX training specialization.** The first two real training pages have different graph inputs. Rebuilding a complete delegate for each layout is expensive. Stabilize the page signature across admission, ring turnover and vocabulary growth. See [CPU receipts](doc/Testing.md#live-mlx-training-pages).
+- **MLX training specialization.** The first two real training pages have different graph inputs. The [bound ring](doc/Testing.md#mlx-execution-settings-and-fixed-ring) reuses a method for changing bytes and critic state. Compare all published tensors after the [serialized MLX dispatch fix](doc/Testing.md#serialized-mlx-dispatch-audit). Move full BasicModel training onto that fixed interface. Eliminate per-brick Python tracing and stabilize the input layout across admission, ring turnover and vocabulary growth. See [CPU receipts](doc/Testing.md#live-mlx-training-pages).
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 

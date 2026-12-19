@@ -57,6 +57,63 @@ def test_live_training_pages_match_eager_and_lower(tmp_path):
     assert not torch.equal(actual.state.weights[0], state.weights[0])
 
 
+def test_bound_ring_needs_no_graph_for_new_bytes_or_cursor_wrap(monkeypatch):
+    from MLXTraining import BoundRing
+    from ContinuousBrick import exchange
+
+    def tick(ring, *delivery):
+        return exchange(ring, transition, *delivery)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError('a new graph was requested after binding')
+
+    state = State((torch.zeros(2),), (torch.zeros(2, dtype=torch.long),), (torch.ones(()),))
+    r = open_ring(state, torch.zeros(2, 4, dtype=torch.uint8), torch.zeros(2, 2))
+    ready = torch.ones(2, dtype=torch.bool)
+    ends = torch.tensor([[0, 1, 0], [1, 0, 0]], dtype=torch.int8)
+    lens = torch.tensor([2, 1])
+    slots = torch.zeros_like(ends, dtype=torch.uint8)
+    runner = BoundRing(tick, r, (slots, ends, r.written, r.written, ready))
+    monkeypatch.setattr(torch.export, 'export', unexpected)
+    monkeypatch.setattr(runner.runtime, 'prepare', unexpected)
+    for i in range(5):
+        page = torch.randint(1, 6, slots.shape, dtype=slots.dtype)
+        delivery = page, ends, lens, r.written, ready
+        reported = runner.submit(*delivery)
+        r, *expected = tick(r, *delivery)
+        torch.testing.assert_close(reported, expected, rtol=0, atol=0)
+        torch.testing.assert_close(runner.snapshot(), r, rtol=0, atol=0)
+    assert r.read.tolist() == [8, 4]
+    assert r.commits == 4
+    assert r.state.weights[0] != 1
+
+
+def test_two_critic_updates_use_one_bound_method():
+    from AttentionNetwork import OperatorCritic
+    from BrickEngine import Engine, example
+    from ContinuousBrick import receive
+    from MLXTraining import BoundRing
+
+    engine = Engine(OperatorCritic(('move', 'write'), 8, normalized=False), .01)
+    ring, states, menus, costs, terminal = example(engine.page.critic, 2, 4)
+    states.uniform_(-1., 1.)
+    costs.uniform_()
+    ring.boundary[:, 1] = 1
+
+    def tick(r, *args):
+        return receive(engine(r, *args), torch.ones_like(r.read, dtype=torch.bool))
+
+    args = states, menus, costs, terminal
+    runner = BoundRing(tick, ring, args)
+    for _ in range(2):
+        actions, emitted = runner.submit(*args)
+        ring, expected, valid = tick(ring, *args)
+        assert torch.equal(actions, expected)
+        assert torch.equal(emitted, valid)
+        torch.testing.assert_close(runner.snapshot(), ring)
+    assert runner.snapshot().state.weights[-1].sum() == 8
+
+
 def test_runtime_reuses_method_with_fresh_weights():
     from MLXTraining import Runtime
 
@@ -96,6 +153,21 @@ def test_runtime_integer_quotient_addresses():
         assert torch.equal(value, reference)
 
 
+def test_equal_rank_indices_read_whole_blocks():
+    from MLXTraining import Runtime
+
+    class Select(torch.nn.Module):
+        def forward(self, table, positions):
+            return table[positions], table[:, positions]
+
+    table = torch.randn(6, 28)
+    positions = torch.randint(-6, 6, (8, 9))
+    graph = torch.fx.symbolic_trace(Select())
+    actual = Runtime()(graph, (table, positions))
+    for got, expected in zip(actual, graph(table, positions), strict=True):
+        assert torch.equal(got, expected)
+
+
 def test_lower_permuted_stm_slice(tmp_path):
     class Slice(torch.nn.Module):
         def forward(self, x):
@@ -128,6 +200,53 @@ def test_position_phases_use_integer_remainders_and_float32_on_device():
     expected = encoder.encode(position.double())
     assert torch.equal(phase, expected)
     assert not torch.equal(phase[-1], phase[-2])
+
+
+def test_zero_width_reservations_do_not_cross_runtime_boundary():
+    packet = BreakPacket()
+    reserved = torch.empty(24, 0, dtype=torch.long)
+    current = torch.arange(24)[:, None]
+    from MLXTraining import Runtime
+    runtime = Runtime()
+
+    def execute(graph, inputs):
+        assert all(t.numel() for t in inputs)
+        return runtime(graph, inputs)
+
+    with packet.training_brick(1, 'cpu', queued=True):
+        with Page(execute) as page:
+            joined = torch.cat((reserved, current), 1)
+            packet.require((joined >= 0).all(), 'invalid reservation')
+            packet.before_step()
+            page.flush(packet, {})
+    assert torch.equal(joined, current)
+
+
+def test_tiled_field_and_motor_workspace_writes(monkeypatch, tmp_path):
+    import Symbols
+
+    monkeypatch.setattr(Symbols, '_POOL_NOGRAD_VOLUME_LIMIT', 24)
+    x = torch.rand(4, 3, 1)
+    codes = torch.rand(4, 1, 7)
+    expected = Symbols._pool_field_nograd(x, codes)
+    packet = BreakPacket()
+
+    def replay(graph, inputs):
+        path = tmp_path / 'tiles.pte'
+        lower(graph, inputs, path)
+        assert path.stat().st_size
+        return torch.export.export(graph, inputs, strict=False).run_decompositions({}).module()(*inputs)
+
+    with packet.training_brick(1, 'cpu', queued=True):
+        with Page(replay) as page:
+            pooled = Symbols._pool_field_nograd(x, codes)
+            journal = torch.zeros(2, 3, 7)
+            torch.cat((pooled[:, :4], pooled[:, 4:]), dim=1, out=journal[1])
+            packet.require(pooled.isfinite().all(), 'bad pool')
+            packet.before_step()
+            page.flush(packet, {})
+    assert torch.equal(journal[1], expected)
+    assert not journal[0].any()
 
 
 def test_failed_page_does_not_publish_input_writes():
@@ -191,6 +310,31 @@ def test_page_rebinds_real_critic_and_publishes_only_after_validation():
     assert not torch.equal(actual.state.weights[2], critic.bias)
 
 
+@pytest.mark.parametrize("mode", ["off", "bf16"])
+def test_mlx_precision_choice_preserves_local_fp32(monkeypatch, mode):
+    import util
+    from MLXTraining import Runtime
+
+    monkeypatch.setenv("MODEL_COMPILE", "mlx")
+    monkeypatch.setattr(util, "MODEL_AMP", mode)
+    dtype = torch.bfloat16 if mode == "bf16" else torch.float32
+    assert util.witness_dtype() == dtype
+    packet = BreakPacket()
+    x = torch.eye(8)
+    with packet.training_brick(1, "cpu", queued=True):
+        with Page(Runtime()) as page, util.amp_context(scaler=False)[0]:
+            forward = x @ x
+            with torch.autocast("cpu", enabled=False):
+                local = forward.float() @ x
+            packet.require(local.isfinite().all(), "invalid local update")
+            packet.before_step()
+            page.flush(packet, {})
+    assert forward.dtype == dtype
+    assert local.dtype == torch.float32
+    assert torch.equal(forward.float(), x)
+    assert torch.equal(local, x)
+
+
 def test_runtime_switch_uses_cpu_staging_and_disables_dynamo(monkeypatch):
     import train
     import util
@@ -199,6 +343,10 @@ def test_runtime_switch_uses_cpu_staging_and_disables_dynamo(monkeypatch):
     train.apply_compile_target_env(args, env)
     assert env['MODEL_COMPILE'] == 'mlx'
     assert env['BASICMODEL_DEVICE'] == 'cpu'
+    assert env['MODEL_AMP'] == 'off'
+    mixed = {'MODEL_AMP': 'bf16'}
+    train.apply_compile_target_env(args, mixed)
+    assert mixed['MODEL_AMP'] == 'bf16'
     monkeypatch.setenv('MODEL_COMPILE', 'mlx')
     assert util.auto_compile_backend() == 'none'
     assert str(util.auto_device()) == 'cpu'
@@ -298,3 +446,49 @@ if __name__ == '__main__':
     from pathlib import Path
     import sys
     _training_probe(Path(sys.argv[1]))
+
+
+def test_runtime_bitwise_operands_and_empty_padding():
+    from MLXTraining import Runtime
+
+    class Flags(torch.nn.Module):
+        def forward(self, x, y):
+            quotient = x // 3
+            reserved = x.new_full((0,), 0)
+            padded = torch.nn.functional.pad(reserved, (0, 4), value=7)
+            return quotient & 255, quotient | (y // 2), padded + x
+
+    graph = torch.fx.symbolic_trace(Flags())
+    inputs = (torch.tensor([-23, 0, 255, 1024]), torch.arange(4))
+    for actual, expected in zip(Runtime()(graph, inputs), graph(*inputs), strict=True):
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+def test_serialized_writeback_is_a_result_without_portable_copy(tmp_path):
+    from BrickEngine import audit_delegate
+    from executorch.runtime import Runtime
+
+    class Write(torch.nn.Module):
+        def forward(self, state, delta):
+            state.add_(delta)
+            return state * 2
+
+    x, delta = torch.arange(6), torch.arange(6) + 1
+    path = tmp_path / "write.pte"
+    lower(torch.fx.symbolic_trace(Write()), (x, delta), path)
+    assert audit_delegate(path.read_bytes()) == ('forward', 'MLXBackend', 0)
+    program = Runtime.get().load_program(path.read_bytes())
+    result, updated = program.load_method('forward').execute([x, delta])
+    assert torch.equal(x, torch.arange(6))
+    assert torch.equal(updated, x + delta)
+    assert torch.equal(result, updated * 2)
+
+
+def test_serialized_audit_rejects_portable_kernel():
+    from BrickEngine import audit_delegate
+    from executorch import exir
+
+    unlowered = torch.export.export(torch.nn.ReLU(), (torch.arange(4),))
+    portable = exir.to_edge(unlowered).to_executorch().buffer
+    with pytest.raises(RuntimeError, match='portable kernels'):
+        audit_delegate(portable)

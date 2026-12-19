@@ -96,6 +96,24 @@ def integer_addresses(program):
     aten = torch.ops.aten
     graph = program.graph
     for node in list(graph.nodes):
+        # MLX full rejects zero dimensions. An empty view of a nonempty
+        # allocation preserves rank, dtype and all downstream padding.
+        if node.target in (aten.full.default, aten.new_full.default) and 0 in node.args[-2]:
+            shape = node.args[-2]
+            with graph.inserting_before(node):
+                size = [max(1, dim) for dim in shape]
+                value = graph.call_function(node.target, (*node.args[:-2], size, node.args[-1]), node.kwargs)
+                value.meta.update(node.meta)
+                value.meta['val'] = node.meta['val'].new_empty(size)
+                for axis, dim in enumerate(shape):
+                    if dim == 0:
+                        view = graph.call_function(aten.slice.Tensor, (value, axis, 0, 0))
+                        view.meta.update(node.meta)
+                        view.meta['val'] = value.meta['val'].narrow(axis, 0, 0)
+                        value = view
+            node.replace_all_uses_with(value)
+            graph.erase_node(node)
+            continue
         if node.target not in (aten.index.Tensor, aten.index_select.default,
                                aten.embedding.default):
             continue
@@ -114,7 +132,95 @@ def integer_addresses(program):
     program.validate()
 
 
-def write_delegate(program, path, *, native_layout=False):
+def _mask_operands(module):
+    """Restore mask types after Edge eliminates redundant ATen casts."""
+    from executorch.exir.dialects._ops import ops
+    from torch.fx.passes.infra.pass_base import PassResult
+    aten = ops.edge.aten
+    graph = module.graph
+    masks = {aten.bitwise_and.Tensor, aten.bitwise_and.Scalar,
+             aten.bitwise_or.Tensor, aten.bitwise_or.Scalar,
+             aten.bitwise_xor.Tensor, aten.bitwise_xor.Scalar,
+             aten.bitwise_not.default}
+    casts = {}
+    for node in list(graph.nodes):
+        if node.target not in masks:
+            continue
+        for i, arg in enumerate(node.args):
+            if not isinstance(arg, torch.fx.Node):
+                continue
+            val = arg.meta['val']
+            if val.dtype == torch.bool:
+                continue
+            if arg not in casts:
+                # Contiguous width conversion survives MLX's elimination
+                # of dtype-only casts. Keep both sides of the mask exact.
+                with graph.inserting_before(node):
+                    typed = graph.call_function(
+                        aten._to_copy.default, (arg,),
+                        {'dtype': val.dtype, 'memory_format': torch.contiguous_format})
+                    typed.meta.update(arg.meta)
+                    typed.meta['val'] = val.contiguous()
+                    casts[arg] = typed
+            node.update_arg(i, casts[arg])
+    if casts:
+        module.recompile()
+    return PassResult(module, bool(casts))
+
+
+def audit_delegate(binary):
+    """Check the serialized plan, including copy-backs inserted after Edge."""
+    from executorch.exir._serialize._program import deserialize_pte_binary
+    from executorch.exir.schema import DelegateCall, KernelCall
+
+    plans = deserialize_pte_binary(binary).program.execution_plan
+    if len(plans) != 1 or plans[0].name != 'forward':
+        raise RuntimeError('expected one forward execution plan')
+    plan = plans[0]
+    calls = [instruction.instr_args for chain in plan.chains for instruction in chain.instructions]
+    delegates = [plan.delegates[c.delegate_index].id for c in calls if isinstance(c, DelegateCall)]
+    kernels = [plan.operators[c.op_index].name for c in calls if isinstance(c, KernelCall)]
+    if delegates != ['MLXBackend'] or len(calls) != 1 or len(plan.delegates) != 1:
+        raise RuntimeError(f'{len(delegates)} delegate calls, {len(kernels)} portable kernels '
+                           f'{sorted(set(kernels))}, {len(calls)} instructions')
+    return plan.name, delegates[0], len(kernels)
+
+
+def _explicit_writes(program, *, prediction):
+    """Publish writebacks as trailing outputs, never portable copy_ instructions.
+
+    Live pages already return each modified input. Offline programs may have
+    other writes. Return those in signature order after the original results.
+    """
+    from torch.export.graph_signature import OutputKind, OutputSpec
+    from torch.utils._pytree import tree_flatten
+
+    specs = program.graph_signature.output_specs
+    output = next(n for n in program.graph.nodes if n.op == 'output')
+    pairs = list(zip(output.args[0], specs, strict=True))
+    writes = (OutputKind.USER_INPUT_MUTATION, OutputKind.BUFFER_MUTATION)
+    results = [(n, s) for n, s in pairs if s.kind not in writes]
+    if len(results) == len(pairs):
+        return
+    explicit = {n for n, _ in results}
+    for n, spec in pairs:
+        # The standalone head resets these scratch buffers to captured
+        # seeds on every call. Only its prediction is part of the ABI.
+        if (prediction and spec.kind == OutputKind.BUFFER_MUTATION
+                and spec.target.startswith('_model.stm._live_')):
+            continue
+        if spec.kind in writes and n not in explicit:
+            results.append((n, OutputSpec(OutputKind.USER_OUTPUT, spec.arg, None)))
+    output.args = (tuple(n for n, _ in results),)
+    specs[:] = [s for _, s in results]
+    signature = program.module_call_graph[0].signature
+    signature.out_spec = tree_flatten(output.args[0])[1]
+    program.graph.eliminate_dead_code()
+    program.graph_module.recompile()
+    program.validate()
+
+
+def write_delegate(program, path, *, prediction=False):
     """Never publish a partial lowering as an all-device engine."""
     from executorch import exir
     from executorch.backends.mlx.partitioner import MLXPartitioner, MLXOperatorSupport
@@ -131,15 +237,21 @@ def write_delegate(program, path, *, native_layout=False):
                 raise RuntimeError(f'MLX does not support {sorted(rejected)}')
             return [Partition(0, nodes)]
 
+    _explicit_writes(program, prediction=prediction)
     integer_addresses(program)
     # Keep native clone/to operators on the live page. The generic Edge
     # layout pass cannot represent a permuted four-axis STM slice (1,2,0,3).
-    config = exir.EdgeCompileConfig(_skip_dim_order=native_layout)
-    edge = exir.to_edge_transform_and_lower(program, partitioner=[CompletePump()], compile_config=config)
+    config = exir.EdgeCompileConfig(_skip_dim_order=True)
+    edge = exir.to_edge_transform_and_lower(program, transform_passes=[_mask_operands],
+                                            partitioner=[CompletePump()], compile_config=config)
     calls = [str(n.target) for n in edge.exported_program().graph.nodes if n.op == 'call_function']
     delegates = sum('executorch_call_delegate' in op for op in calls)
     remaining = {op for op in calls if 'getitem' not in op and 'executorch_call_delegate' not in op}
     if delegates != 1 or remaining:
         raise RuntimeError(f'{delegates} MLX partitions, remaining ops {remaining}')
+    binary = edge.to_executorch().buffer
+    audit_delegate(binary)
+    from pathlib import Path
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'wb') as stream:
-        stream.write(edge.to_executorch().buffer)
+        stream.write(binary)

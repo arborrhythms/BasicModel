@@ -1805,6 +1805,13 @@ def autocast_compute_dtype(device, fallback=None):
     return fallback
 
 
+def witness_dtype():
+    """Keep compact witnesses except for explicit full-precision MLX pages."""
+    if os.getenv("MODEL_COMPILE", "").lower() == "mlx" and MODEL_AMP == "off":
+        return torch.float32
+    return torch.bfloat16
+
+
 def amp_context(*, scaler=True):
     """Return ``(autocast_cm, scaler)`` for the current MODEL_AMP setting.
 

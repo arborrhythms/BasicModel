@@ -182,7 +182,8 @@ def apply_compile_target_env(args, env):
     if getattr(args, "mlx_runtime", False) or env.get("MODEL_COMPILE", "").lower() == "mlx":
         if args.compile_target == "mlx":
             raise ValueError("choose either live MLX training or export")
-        env.update(MODEL_COMPILE="mlx", BASICMODEL_DEVICE="cpu", MODEL_AMP="off")
+        env.update(MODEL_COMPILE="mlx", BASICMODEL_DEVICE="cpu")
+        env.setdefault("MODEL_AMP", "off")
     elif args.compile_target == "gpu":
         env.setdefault("BASICMODEL_DEVICE", "gpu")
         # Leave MODEL_COMPILE unset unless the caller supplied it.  util.py's
@@ -207,7 +208,8 @@ def export_mlx_local(args, proj, python, xml_path):
                   "MODEL_COMPILE": "eager"}
     pump = []
     if args.data:
-        export_env['MODEL_COMPILE'] = 'none'
+        export_env['MODEL_COMPILE'] = 'mlx'
+        export_env.setdefault('MODEL_AMP', 'off')
         pump = ['--pump-data', args.data, '--batch-size', str(args.batch_size or 1),
                 '--sentences-per-brick', str(args.mlx_depth or 1)]
     TheMessage(f"\n=== MLX export: {xml_path} -> {output_pte} ===")

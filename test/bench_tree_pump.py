@@ -1,5 +1,6 @@
 """Standalone space-cut training benchmark for single-pump graph execution."""
 from collections import Counter
+import os
 from pathlib import Path
 import argparse
 import json
@@ -268,6 +269,9 @@ def main():
                 if events:
                     begin, end = (torch.mps.event.Event(enable_timing=True) for _ in range(2))
                     begin.record()
+                load = os.getloadavg() if hasattr(os, 'getloadavg') else None
+                process_start = time.process_time()
+                thread_start = time.thread_time()
                 start = time.perf_counter()
                 result = orig(owner, *a, **kw)
                 submitted = time.perf_counter()
@@ -276,6 +280,8 @@ def main():
                 _sync(device)
                 finished = time.perf_counter()
                 wall = finished - start
+                thread_cpu = time.thread_time() - thread_start
+                process_cpu = time.process_time() - process_start
                 counts = owner._last_stream_completed if stream else [int(bool(t[0])) for t in texts]
                 words = sum(len(text.split()) for lane, n in zip(texts, counts, strict=True) for text in lane[:n])
                 mem = _memory_snapshot(device)
@@ -287,6 +293,10 @@ def main():
                     capacity=owner.occurrence_capacity, scheduled=owner._active_stream_budget if stream else None,
                     lane_rounds=owner._last_stream_rounds if stream else None, lane_counts=counts,
                     packed=list(map(len, texts)), seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
+                    process_cpu_s=process_cpu, caller_cpu_s=thread_cpu,
+                    cpu_core_equivalents=process_cpu/wall,
+                    sentences_per_cpu_second=sum(counts)/process_cpu if process_cpu else None,
+                    load_avg=load, logical_cpus=os.cpu_count(),
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})

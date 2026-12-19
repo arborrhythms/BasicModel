@@ -214,7 +214,8 @@ def test_pte_runtime_parity(tmp_path):
     assert pte.stat().st_size
     runtime = Runtime.get().load_program(pte)
     method = runtime.load_method("forward")
-    et_out = method.execute([staged.contiguous()])[0].to(ref_out)
+    et_out, = method.execute([staged.contiguous()])
+    et_out = et_out.to(ref_out)
     assert et_out.shape == ref_out.shape
     max_diff = (ref_out - et_out).abs().max().item()
     assert max_diff < 1e-2, (

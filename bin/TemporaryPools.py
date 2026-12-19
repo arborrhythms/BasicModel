@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any, Optional, NamedTuple
 
 import torch
+from util import witness_dtype
 from torch import nn
 
 
@@ -221,7 +222,7 @@ class BindSymbolLinks(nn.Module):
             self.register_buffer(name, torch.zeros(dims, device=device, dtype=torch.bool), persistent=False)
         self.register_buffer('link_mass_accum', torch.zeros(dims, device=device), persistent=False)
         self.register_buffer('link_target_features', torch.zeros((*dims, 14), device=device,
-                                                                 dtype=torch.bfloat16), persistent=False)
+                                                                 dtype=witness_dtype()), persistent=False)
         self.register_buffer("sigma_active", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
         self.register_buffer("sigma_order", torch.full((B, Kb), -1, device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_kind", torch.zeros((B, Kb), device=device, dtype=torch.long), persistent=False)
@@ -393,7 +394,7 @@ class BindSymbolLinks(nn.Module):
             best = mass.masked_fill(~candidates, -1).argmax(1)
             rejected = features[torch.arange(len(gate), device=gate.device), best]
             targets = torch.where(fresh[..., None], rejected[:, None], features)
-            self.link_target_features.copy_(torch.where(write[..., None], targets[:, :, None].bfloat16(),
+            self.link_target_features.copy_(torch.where(write[..., None], targets[:, :, None].to(self.link_target_features),
                                                        self.link_target_features))
             self.link_is_fresh.logical_or_(write & fresh[..., None])
             self.link_valid.logical_or_(write)

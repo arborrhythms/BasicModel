@@ -74,6 +74,7 @@ def staged_clauses(record):
              for k in range(valid.shape[1]) if bool(valid[b, k])]
             for b in range(valid.shape[0])]
 import torch
+from util import witness_dtype
 import GraphPump
 from HostReads import free
 from RoundTensors import choose_each
@@ -1666,7 +1667,7 @@ class Attends:
                 torch.full((B_init, rem_cap), -1, dtype=torch.long, device=dev0),
                 torch.cat((cover_loss(torch.zeros_like(open0), open0)[:, None].detach(),
                            open0.new_zeros((B_init, rem_cap))), 1),
-                open0.new_zeros((B_init, rem_cap, witness_width), dtype=torch.bfloat16),
+                open0.new_zeros((B_init, rem_cap, witness_width), dtype=witness_dtype()),
                 torch.zeros_like(open0),
             )
         else:

@@ -1,5 +1,6 @@
 """Birth witnesses and local edge credit for the temporal identity graph."""
 import torch
+from util import witness_dtype
 from AttentionNetwork import OperatorCritic
 
 
@@ -71,7 +72,7 @@ def configure(store, critic, session):
     if hasattr(store, 'ltm_settled'):
         return
     shape = (store.capacity, critic.inputs)
-    store.register_buffer('ltm_choose_witness', store.slots.new_zeros(shape, dtype=torch.bfloat16))
+    store.register_buffer('ltm_choose_witness', store.slots.new_zeros(shape, dtype=witness_dtype()))
     store.register_buffer('ltm_settled', store.slots.new_ones(store.capacity, dtype=torch.bool))
     store.columns = (*store.columns, 'ltm_choose_witness', 'ltm_settled')
 
@@ -153,7 +154,7 @@ def open_links(carry, links):
     valid = links.sigma_ledger[:b] & ~links.sigma_scheduled_delete[:b]
     seats = (links.sigma_occ[:b, :, 1:] == -1).sum(-1)
     return (*carry, valid.clone(), seats, tail.new_zeros(b, k, k, dtype=torch.float32),
-            tail.new_zeros(b, k, k, 14, dtype=torch.bfloat16),
+            tail.new_zeros(b, k, k, 14, dtype=witness_dtype()),
             tail.new_zeros(b, k, links.where_wires), tail.new_zeros(b, k, 2))
 
 
