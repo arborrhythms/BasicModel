@@ -167,6 +167,8 @@ def test_output_intensity(tmp_path, monkeypatch):
             # leaf on the tree for ``act`` to take and emit.
             from test_item16_scene_field import known
             known(model, [word_row()])
+            from reading_fixtures import say_the_present_unit
+            say_the_present_unit(model)
             readout = model.outputSpace.field_readout
             before = None if readout is None else [p.detach().clone() for p in readout.parameters()]
             construction, costs = asked(model, monkeypatch, word_row(), torch.tensor([[LEVEL]]))

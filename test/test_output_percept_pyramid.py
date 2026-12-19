@@ -112,6 +112,8 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
 
     try:
         nominate(model, ('Felix', '.', 'Felix.'))
+        from reading_fixtures import say_the_present_unit
+        say_the_present_unit(model)
         supplied(model, monkeypatch, ['act'])
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
         monkeypatch.setattr(model.inputSpace.data, 'text_answers', {'train': ['Felix.'], 'validation': []})
@@ -141,12 +143,13 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
     # (a6802ab33b; Alec, 2026-12-07: "if act() is not voluntary chosen, no
     # action happens"), so the test supplies the reading in source order,
     # the delimiter between the words a unit as they are, each unit's
-    # enqueue, and an act after each word's (once the individual words are
+    # enqueue, and an act after each (once the individual words are
     # nominated).
-    from reading_fixtures import UnitOrder
+    from reading_fixtures import UnitOrder, say_the_present_unit
     monkeypatch.setattr(model, '_attention_supplied_reading', UnitOrder(), raising=False)
     try:
         nominate(model, ('This', 'That'))
+        say_the_present_unit(model)
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': texts})
@@ -155,38 +158,37 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
         orig_choose = chooser.choose_look
         from reading_fixtures import push_action, pushing
         for index, text in enumerate(texts):
-            # Interleave act() right after each word is looked at and
-            # enqueued: ``act`` writes what is active, one stroke on the
-            # MotorCortex canvas. The delimiter between the words is pushed
-            # as a leaf like either, and no act is supplied after it.
+            # Interleave act() right after each unit is enqueued: ``act``
+            # writes what is active, one stroke on the MotorCortex canvas.
+            # The delimiter between the words is a unit like either.
             with monkeypatch.context() as reading:
                 painted_flag, pushed, acts = [0], [0], [0]
 
                 def interleave_act(key, can_look, **options):
                     push = pushing(chooser, options, can_look)
                     action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
-                    if not bool(push.any()) and painted_flag[0] > 0:
+                    # The pump offers a push at every round with a unit left:
+                    # the word just pushed is said before the next arrives.
+                    if painted_flag[0] > 0:
                         action = torch.full_like(action, push_action(chooser, options) + 1 + names.index('act'))
                         painted_flag[0] = 0
                         acts[0] += 1
                     elif bool(push.any()):
-                        # The units alternate: word, delimiter, word.
                         pushed[0] += 1
-                        painted_flag[0] = pushed[0] % 2
+                        painted_flag[0] = 1
                     options['replay_action'] = action
                     return orig_choose(key, can_look, **options)
 
                 reading.setattr(chooser, 'choose_look', interleave_act)
                 batch = echo(model, index, text, train=False, optimizer=None)
-            # The three units were pushed and two strokes painted, four
-            # bytes a stroke side by side: the two words in the order read.
-            said = lambda value: ''.join(value.split())
-            assert pushed[0] == 3 and acts[0] == 2
-            assert answer_text(batch.outputPred) == said(text)
+            # The three units were pushed and each was said: the words and
+            # the space between them, in the order read.
+            assert pushed[0] == 3 and acts[0] == 3
+            assert answer_text(batch.outputPred) == text
             answer = model._last_answer_construction
             with torch.no_grad():
                 exact = model._output_target_cost(answer, [text])
-                transposed = model._output_target_cost(_variant_answer(answer, said(texts[1 - index])), [text])
+                transposed = model._output_target_cost(_variant_answer(answer, texts[1 - index]), [text])
             assert exact.item() < transposed.item()
             model.End()
     finally:

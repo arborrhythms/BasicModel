@@ -150,6 +150,9 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
     col = torch.arange(width, device=scores.device)
     percept = (col == 0) | ((col >= 2) & (col < looks))
     motor = (col == 1) | (col == act)
+    # Rows whose supplied action is a stroke, where the motor is a drive
+    # beside the grammar and no column of its draw.
+    spoken = None
 
     def draw(mask, i, enabled):
         valid = legal & mask & enabled[:, None]
@@ -167,6 +170,9 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         if i == 1 and replay_action is not None:
             supplied = enabled & (replay_action >= 0) & (replay_action < width)
             action = torch.where(supplied, replay_action, action)
+            if spoken is not None:
+                # The grammar rests while the supplied stroke is made.
+                action = torch.where(spoken, width, action)
         def selected(x):
             return x.softmax(-1).gather(1, action[:, None])[:, 0]
         prob = selected(logits)
@@ -185,7 +191,14 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         rest = idle[:, 2]
         gain = (drive - rest).clamp(0, 1)
         admissible = opened if single_pump else opened & ~available & ~pending
-        gain = torch.where(admissible & legal[:, min(act, width-1)] & can_emit, gain, 0.)
+        strokes = admissible & legal[:, min(act, width-1)] & can_emit
+        gain = torch.where(strokes, gain, 0.)
+        if replay_action is not None and can_emit:
+            # A supplied stroke is made whole. The draw below has no column
+            # for it: without this it would end as a grammar action that
+            # nothing executes.
+            spoken = strokes & replay_action.eq(act)
+            gain = torch.where(spoken, 1., gain)
         grammar = ~percept & (col != act)
         if single_pump:
             # Sensory activation is automatic. The legacy look and fragment
