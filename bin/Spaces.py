@@ -2668,7 +2668,8 @@ class Codebook(Tensor):
             # ``sparse=True`` affects backward only: forward is the exact same
             # indexed row gather.  Repeated indices coalesce in RowLocalAdam;
             # no full-inventory gradient is ever materialized.
-            rows = _sparse_embedding_eager(idx, self.W)
+            rows = (_sparse_embedding_eager(idx, self.W) if torch.is_grad_enabled() and self.W.requires_grad
+                    else F.embedding(idx, self.W, sparse=False))
         else:
             rows = self.W[idx]
         if hasattr(self, '_property_identity_width'):
@@ -11965,6 +11966,10 @@ class PartSpace(Space):
                           _w_enc.encode_place(_w_enc.point(word_offset_grid.clamp(min=0))))
                 _stamp = _stamp * (word_offset_grid >= 0).unsqueeze(-1).to(
                     _stamp.dtype)
+                # Older radix layouts expose just the start point.
+                from architecture import POINT_WIRES
+                if len(_w_idx) == POINT_WIRES:
+                    _stamp = _stamp[..., :POINT_WIRES]
                 what_event[..., _w_idx] = _stamp
         if self.subspace.nWhen:
             from Occurrence import event_positions

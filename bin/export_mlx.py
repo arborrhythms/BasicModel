@@ -1,40 +1,12 @@
-"""Lower the BasicModel tensor core to an ExecuTorch .pte file (Tasks D2/D3).
+"""Export a staged BasicModel tensor program to an ExecuTorch .pte.
 
-Usage
------
     python bin/export_mlx.py data/MM_20M_xor.xml out.pte
+    python bin/export_mlx.py local-critic.xml page.pte --rounds 50
 
-The script has TWO clearly separated phases:
-
-  Phase 1 — torch.export (runs here, executorch NOT required)
-    Build the model, stage one batch, call ``torch.export.export`` on the
-    ``ExportCore`` adapter (defined in this script) whose ``forward`` IS
-    ``forward_core(model, .)``.  The export adapter lives HERE, not on
-    ``BasicModel`` -- the model keeps a single forward path; the only model
-    surfaces are the ordinary body and head. Symbol publication follows the
-    prediction and remains in the host path.
-
-  Phase 2 — ExecuTorch lowering (requires executorch + MLX/Apple delegate)
-    Lower the ExportedProgram to .pte via ``to_edge_transform_and_lower``
-    and write the binary.  ALL executorch imports are inside a try/except
-    so an absent executorch produces a clear message + exit(2) (the test
-    recognises exit(2) as "skip", NOT a hard failure).
-
-PARTITIONER IMPORT NOTE
------------------------
-This script was authored with ``executorch`` ABSENT from the venv, so the
-import paths below are best-effort and MUST be finalised against the
-installed executorch + delegate version before the lowering can actually
-run.  The strategy is:
-
-  1. Try the dedicated MLX delegate first (hypothetical path
-     ``executorch.backends.apple.mlx``).  An "MLXPartitioner" may exist
-     in a future executorch release or an Apple-side package.
-  2. Fall back to the shipping Apple MPS delegate
-     (``executorch.backends.apple.mps.partition.mps_partitioner.MPSPartitioner``).
-  3. If neither is available, exit(2) with a clear message.
-
-The torch.export portion (Phase 1) is FULLY EXERCISABLE without executorch.
+A single-pump no-backprop model with a cost critic uses BrickEngine.
+The caller supplies chooser features, legal menus, costs and ring state.
+Lowering requires one MLX delegate and fails on any unsupported compute.
+Other models use the staged body/head adapter, with publication by the host.
 """
 
 from __future__ import annotations
@@ -68,6 +40,7 @@ def _parse_args(argv=None):
                    help="Path to the model XML config (e.g. data/MM_20M_xor.xml)")
     p.add_argument("output_pte",
                    help="Destination path for the .pte binary")
+    p.add_argument('--rounds', type=int, help='number of staged decisions per ring window')
     return p.parse_args(argv)
 
 
@@ -106,6 +79,7 @@ def stage_for_core(model, x):
     """
     import torch
     if isinstance(x, torch.Tensor):
+        model.resize_streams(len(x))
         try:
             x = x.to(next(model.parameters()).device)
         except StopIteration:
@@ -374,6 +348,23 @@ def main(argv=None):
     # Phase 1 — always runs (torch.export only, no executorch needed)
     # -----------------------------------------------------------------------
     m = _build_model(args.model_xml)
+    critic = getattr(getattr(m, 'attention_network', None), 'critic', None)
+    if args.rounds is not None and critic is None:
+        raise ValueError('--rounds requires training.sigmaPiCostCritic')
+    if getattr(m, 'no_backprop', False) and getattr(m, 'single_pump', False) and critic is not None:
+        from BrickEngine import Engine, example, lower
+        from Language import round_cost, illegal_operator_cost
+        cfg = m.cfg['architecture']['training']
+        count = m.attention_budget if args.rounds is None else args.rounds
+        if count < 1:
+            raise ValueError('round count must be positive')
+        engine = Engine(critic, float(cfg['learningRate']), m.attention_budget,
+                        min(1., max(0., round_cost() + illegal_operator_cost())))
+        inputs = example(critic, int(cfg['batchSize']), count)
+        os.makedirs(os.path.dirname(os.path.abspath(args.output_pte)), exist_ok=True)
+        lower(engine, inputs, args.output_pte)
+        print(f'Wrote {count} staged Attention rounds and ring commit in one MLX partition')
+        return 0
     staged = _get_staged_input(m)
     ep = _run_torch_export(m, staged)
 

@@ -91,6 +91,7 @@ def parse_args(argv=None):
                         "MODEL_COMPILE is preserved. mlx exports the model "
                         "tensor core to an "
                         "ExecuTorch/MLX .pte and skips Phase 2 training.")
+    p.add_argument("--mlx-rounds", type=int, help="staged Attention decisions per MLX ring window")
     p.add_argument("--mlx-output", default=None,
                    help="Output .pte path for --compile-target mlx. "
                         "Defaults to output/mlx/<model-stem>.pte.")
@@ -203,6 +204,7 @@ def export_mlx_local(args, proj, python, xml_path):
         os.path.join(proj, "bin", "export_mlx.py"),
         xml_path,
         output_pte,
+        *(['--rounds', str(args.mlx_rounds)] if getattr(args, 'mlx_rounds', None) is not None else []),
     ], cwd=proj, env=export_env)
     return output_pte
 

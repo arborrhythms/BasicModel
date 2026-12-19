@@ -66,6 +66,9 @@ class LaneStreamPlan(NamedTuple):
     max_occurrences: int = 0   # byte and property seats for one sentence
     round_bound: int = 0      # latest possible drain, computed while packing
 
+    refill_until: int = 0
+    document_end: torch.Tensor | None = None
+
     def to(self, device) -> LaneStreamPlan:
         """Move tensor fields to ``device`` if needed."""
         if self.starts.device == device:
@@ -76,7 +79,8 @@ class LaneStreamPlan(NamedTuple):
             self.count.to(device=device),
             self.stops_brick.to(device=device),
             self.target,
-            self.max_packed, self.max_words, self.max_occurrences, self.round_bound,
+            self.max_packed, self.max_words, self.max_occurrences, self.round_bound, self.refill_until,
+            None if self.document_end is None else self.document_end.to(device),
         )
 
 
@@ -93,7 +97,12 @@ def can_split_stream_separator(unit_span_fn, separator: str = " ") -> bool:
     return bool(first and second and second[0] > first[-1])
 
 
-def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attention_budget=None) -> LaneStreamPlan:
+def refill_deadline(depth, attention_budget):
+    """Target 5/8 of the worst-case horizon including a 1/8 sentence drain."""
+    return max(1, (5 * depth - 1) * attention_budget // 8)
+
+
+def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attention_budget=None, ring=False) -> LaneStreamPlan:
     """Compute word-index ``[starts, ends)`` spans aligned to the live unit tiler."""
     import Meronomy
 
@@ -142,6 +151,17 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
                     max_occurrences = max(max_occurrences, interval_capacity(units, extent))
                 prev_end = e_idx
 
+    refill_until, documents = 0, None
+    if ring:
+        # Reserve the last slot of every lane for the drain. The final
+        # possible admission is the sum of the preceding sentence caps.
+        caps = [[min(attention_budget, 4*n+8) for n in row] for row in widths]
+        refill_until = max(refill_deadline(brick.target, attention_budget),
+                           1 + max(sum(row[:-1]) for row in caps))
+        stops_brick.zero_()
+        documents = torch.tensor([row + [False]*(S-len(row)) for row in brick.lane_hard_eos],
+                                 dtype=torch.bool)
+
     return LaneStreamPlan(
         starts=starts,
         ends=ends,
@@ -149,7 +169,8 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
         stops_brick=stops_brick,
         target=int(brick.target),
         max_packed=S, max_words=max_words, max_occurrences=max_occurrences,
-        round_bound=(drain_bound(widths, brick.stops_brick, attention_budget)
+        refill_until=refill_until, document_end=documents,
+        round_bound=(max(map(sum, caps)) if ring else drain_bound(widths, brick.stops_brick, attention_budget)
                      if attention_budget is not None else 0),
     )
 
