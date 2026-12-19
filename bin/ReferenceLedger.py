@@ -684,6 +684,7 @@ class ReferenceLedger(nn.Module):
         # bricks survive for pending references and checkpoint consumers.
         self._request_capacity = max(128, 4 * self.capacity)
         self._request_shapes = []
+        self._trial_requests = []
         self._request_start = 0
         self._saved_slots = []
         for key in self._request_fields:
@@ -773,6 +774,14 @@ class ReferenceLedger(nn.Module):
         self._request_shapes.append(tuple(shapes))
         return ('request_slot', slot)
 
+    def trial_request(self, request):
+        """The handle of a trial read's request, named below -1 and held only
+        until the batch's break. The read is discarded, so it takes no row: a
+        compiled break cannot recycle the slab, and one clause opens many menus."""
+        slot = -2 - len(self._trial_requests)
+        self._trial_requests.append({key: request.get(key) for key in self._request_fields})
+        return ('request_slot', slot)
+
     def request_payload(self, slot):
         """Read one request on its owning device, including absent operands."""
         if type(slot) is not int:
@@ -781,6 +790,11 @@ class ReferenceLedger(nn.Module):
             from BreakPacket import current
             if current() is not None:
                 return dict.fromkeys(self._request_fields)
+        if slot < -1:
+            if -2 - slot >= len(self._trial_requests):
+                raise KeyError(slot)
+            return {key: None if value is None else value.detach().clone()
+                    for key, value in self._trial_requests[-2 - slot].items()}
         old = slot < self._request_start
         row = bisect_left(self._saved_slots, slot) if old else slot - self._request_start
         if old and (row == len(self._saved_slots) or self._saved_slots[row] != slot):
@@ -808,6 +822,7 @@ class ReferenceLedger(nn.Module):
 
     def _reset_requests(self):
         self._request_shapes.clear()
+        self._trial_requests.clear()
         self._request_start = 0
         self._saved_slots = []
         for key in self._request_fields:
@@ -836,6 +851,8 @@ class ReferenceLedger(nn.Module):
         Direct inspection and migration can explicitly seal a page before
         publishing its owning meaning. Logical handles never name a reused row.
         """
+        if prune:
+            self._trial_requests.clear()
         ids = self._request_ids()
         old_count = len(self._saved_slots)
         count = len(ids) - old_count

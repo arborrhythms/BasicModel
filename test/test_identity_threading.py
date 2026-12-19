@@ -316,7 +316,29 @@ def test_kept_journal_commits_two_verbs_one_identity_and_immutable_occurrences(m
     clause = finish_clause(f.language, entry, registry=f.registry)
     resolver = f.cs.components.reference_close
     plan = resolver.preview(clause, chunk_context(resolver, ()))
+    # A trial read is discarded, so it takes no row of the request slab: a
+    # break can open many menus of one clause and cannot recycle the page.
+    ledger = f.cs.mtm.reference_ledger
+    held = len(ledger._request_shapes)
+    for _ in range(3):
+        trial = resolver.prepare(clause, plan, preview=True)
+    assert len(ledger._request_shapes) == held
     prepared = resolver.prepare(clause, plan)
+    assert len(ledger._request_shapes) == held + len(plan['items'])
+    def requests(meaning):
+        from ThoughtReferences import bindings
+        for role, site in bindings(meaning).get('_reference_sites', ()):
+            yield role, ledger.request_site(site, meaning.roles)
+        for child in meaning.constituents:
+            yield from requests(child)
+    tried, kept = list(requests(trial.meaning)), list(requests(prepared.meaning))
+    assert len(tried) == len(kept)
+    for (role, one), (other, two) in zip(tried, kept):
+        assert role == other
+        for key in ledger._request_fields:
+            assert (one.get(key) is None) == (two.get(key) is None)
+            if one.get(key) is not None:
+                assert torch.equal(one[key], two[key])
     assert not f.cs.mtm.entries
     # Runtime bind selects its introduction in compose. The former mint-only
     # menu is retired by §27.1; the empty MTM and selected identity still hold.
