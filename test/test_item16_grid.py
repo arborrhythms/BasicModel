@@ -364,3 +364,19 @@ def test_g9_four_wires_or_three(xor_model):
                          + ("" if p is None else f", any two {p:.3e}"))
     for line in lines:
         print("G9", line)
+
+
+@pytest.mark.parametrize('corners', [1, 2])
+def test_a_row_of_two_places_is_not_a_region(corners):
+    """Places side by side keep a code each, whatever their number; the two
+    corners of a region are encoded as a region."""
+    from architecture import POINT_WIRES
+    from Spaces import WhereEncoding
+    encoding = WhereEncoding(nWhere=corners * POINT_WIRES, nWhen=4, axes=3, places=corners).set_capacity(1024)
+    places = torch.tensor([[3., 1., 0.], [9., 4., 2.], [5., 0., 1.]])
+    every = encoding.encode_place(places)
+    assert every.shape == (3, corners * POINT_WIRES)
+    for count in (1, 2):
+        torch.testing.assert_close(encoding.encode_place(places[:count]), every[:count], rtol=0, atol=0)
+    region = encoding.encode_region(places[:2])
+    torch.testing.assert_close(region, every[:2, :POINT_WIRES].flatten(), rtol=0, atol=0)

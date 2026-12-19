@@ -806,19 +806,23 @@ class WhereEncoding(QuadratureEncoding):
                              self.div_lf, self.div_hf, self.where_origin)
 
     def encode_place(self, place):
-        """The code of a place ``[..., axes]`` or 2-place region ``[..., 2, axes]``:
-        each axis's code (:meth:`encode`) in order. A single corner repeated when
-        ``self.places == 2`` yields a zero-extent region ``[p, p]``."""
+        """The code of each place ``[..., axes]``: each axis's code
+        (:meth:`encode`) in order, repeated as the zero-extent region ``[p, p]``
+        when ``self.places == 2``. A region's two corners go to
+        :meth:`encode_region`: two places in a row are only two places."""
         if not isinstance(place, torch.Tensor):
             place = torch.as_tensor(place, device=TheDevice.get())
         if place.shape[-1] != self.axes:
             raise ValueError('a place has one number on each axis')
-        if place.ndim >= 2 and place.shape[-2] == 2:
-            start = torch.cat([self.encode(place[..., 0, a]) for a in range(self.axes)], -1)
-            end = torch.cat([self.encode(place[..., 1, a]) for a in range(self.axes)], -1)
-            return torch.cat((start, end), -1)
         code = torch.cat([self.encode(place[..., a]) for a in range(self.axes)], -1)
         return torch.cat((code, code), -1) if self.places == 2 else code
+
+    def encode_region(self, corners):
+        """The code of each region ``[..., 2, axes]``: its start corner's
+        wires, then its end corner's."""
+        if corners.shape[-2:] != (2, self.axes):
+            raise ValueError('a region has two corners, each with one number on each axis')
+        return torch.cat([self.encode(corners[..., c, a]) for c in range(2) for a in range(self.axes)], -1)
 
     def decode_place(self, encoded):
         """The start place ``[..., axes]`` of a point or 2-place code: each

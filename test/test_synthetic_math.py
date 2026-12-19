@@ -278,7 +278,7 @@ def test_generated_clauses_retain_ordered_operands_in_one_wff():
         if case.task != 'agreement':
             continue
         clauses = [clause.split() for clause in case.text.split(' and ')]
-        store = LTM0(22, capacity=32, percept_width=16, content_width=6)
+        store = LTM0(34, capacity=32, percept_width=28, content_width=6)
         records, roots = [], []
         for subject, verb, patient in clauses:
             # A clause is a tree: its root over who acted and who received.

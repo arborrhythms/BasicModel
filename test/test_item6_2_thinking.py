@@ -518,8 +518,8 @@ def test_expectation_trains_predictor_without_moving_departure_chooser(monkeypat
     model,registry,store,goal,menu=credit_chain_world(monkeypatch)
     # Isolate expectation's ownership from the episode's own work credit.
     monkeypatch.setattr(model, 'WHAT_STEP_COST', 0.)
-    discourse=SymbolExpectation(4,8,8,concept_dim=8)
-    discourse.set_symbol_bank(torch.eye(discourse.concept_dim))
+    discourse=SymbolExpectation(4,8,8,concept_dim=goal.roles.shape[-1])
+    discourse.set_symbol_bank(torch.eye(8,discourse.concept_dim))
     model.symbolSpace.expectation=discourse
     expose(discourse,goal.roles*.25)
     before=model.shared_grammar.thought_logits(goal,menu).detach().clone()

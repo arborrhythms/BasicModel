@@ -7755,7 +7755,7 @@ class BasicModel(BaseModel):
         _prev_refs = [(cs, cs.__dict__.get('_mtm_ref')) for cs in self.conceptualSpaces]
         temp_mtm = MediumTermMemory(caller_pool.capacity, horizon=caller_pool.horizon,
             n_vectors=identity_owner.nVectors, field_width=caller_pool.field_width,
-            match_part=caller_pool.match_part)
+            match_part=caller_pool.match_part, concept_dim=caller_pool.bind_links.width)
         temp_mtm._owner = weakref.ref(identity_owner)
         temp_mtm.bind_links.forest_order = caller_pool.bind_links.forest_order
         self.mtm = temp_mtm

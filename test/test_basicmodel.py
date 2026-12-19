@@ -1284,8 +1284,8 @@ class TestSymbolDimZero(unittest.TestCase):
         # Uniform-band convention (2026-06): WholeSpace carries the same
         # (nWhere, nWhen) band as every interior space_role -- the retired
         # SS=(0,0) special case is gone. 2026-07-09 multi-rung pass: (4, 4);
-        # 2026-11-23, three axes: (12, 4).
-        self.assertEqual(canonical_shape("WholeSpace"), (12, 4))
+        # 2026-11-23, three axes: 12 wires; a start and an end: (24, 4).
+        self.assertEqual(canonical_shape("WholeSpace"), (24, 4))
 
     def test_objectencoding_adds_canonical_overhead(self):
         """ObjectEncoding adds the canonical .where/.when overhead (objectSize)
@@ -2979,8 +2979,8 @@ class TestInputSpaceDemuxed(unittest.TestCase):
         self.assertTrue(result.is_demuxed)
         self.assertEqual(list(result.what.getW().shape), [2, nInput, _idim])
         # 2026-07-09 multi-rung pass: .where is the 4-dim 2-rung ladder;
-        # 2026-11-23: on each of three axes, 12 wires.
-        self.assertEqual(list(result.where.getW().shape), [2, nInput, 12])
+        # 2026-11-23: on each of three axes, 12 wires, for a start and an end.
+        self.assertEqual(list(result.where.getW().shape), [2, nInput, 24])
         # 2026-07-04 encoding pass: .when is the 4-dim start ladder.
         self.assertEqual(list(result.when.getW().shape), [2, nInput, 4])
 

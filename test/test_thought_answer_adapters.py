@@ -56,7 +56,7 @@ def test_code_answer_uses_the_checked_atom_and_keeps_its_reference(existence_gra
 
 def _stored_query(model, registry, part, whole):
     from Memory import LTM0
-    store=Ideas(16, percept_width=0,capacity=16, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store=Ideas(_D, percept_width=0,capacity=16, relation_capacity=8192, address_domain='stm-v1', working=True)
     model.symbolSpace.ltm_store=store
     source=registry.form('part',part,whole)
     from MemoryIndex import configure_model_index

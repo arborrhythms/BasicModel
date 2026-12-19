@@ -163,7 +163,7 @@ class WhereRegistry:
         ``min_place`` and ``max_place`` (``[..., axes]``). Negative corners read zero."""
         valid = (min_place >= 0).all(-1) & (max_place >= 0).all(-1)
         corners = torch.stack((min_place.clamp_min(0), max_place.clamp_min(0)), -2)
-        code = self.encoding.encode_place(corners).to(self.grid)
+        code = self.encoding.encode_region(corners).to(self.grid)
         return torch.where(valid[..., None], code, code.new_zeros(()))
 
     def band(self, addresses):

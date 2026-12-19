@@ -39,7 +39,7 @@ def built(tmp_path_factory):
 
 def _digest(value):
     value = value.detach()
-    data = value.cpu().contiguous().numpy().tobytes() if value.numel() else b''
+    data = value.cpu().contiguous().flatten().view(torch.uint8).numpy().tobytes() if value.numel() else b''
     return tuple(value.shape), str(value.dtype), hashlib.md5(data).hexdigest()
 
 

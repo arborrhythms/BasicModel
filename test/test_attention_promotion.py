@@ -174,7 +174,8 @@ def test_candidate_checkpoint_restores_counter_support_lanes_and_next_match():
     key = observe_candidate(cs, 1, {rows[0][1]: .7, rows[1][1]: .3}, pair=(.7,.2))
     _close(cs)
     state = cs.mtm.state()
-    restored = MediumTermMemory(cs.mtm.capacity, n_vectors=cs.nVectors, field_width=cs.mtm.field_width)
+    restored = MediumTermMemory(cs.mtm.capacity, n_vectors=cs.nVectors, field_width=cs.mtm.field_width,
+        concept_dim=cs.mtm.bind_links.width)
     pointers = restored.transient_ids.data_ptr(), restored.transient_used.data_ptr()
     restored.restore(state)
     restored._owner = cs.mtm._owner

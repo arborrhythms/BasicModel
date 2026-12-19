@@ -26,12 +26,12 @@ def field(term):
 
 
 def test_resolved_sentence_compresses_to_one_idea_without_composing_edges():
-    store, ids = native_store(width=16, points=torch.eye(_D)[:3], percept_width=16)
+    store, ids = native_store(width=_D, points=torch.eye(_D)[:3], percept_width=_D)
     leaves = [Composition(torch.eye(_D)[i], reference=ref) for i, ref in enumerate(ids)]
     vp = tree(torch.eye(_D)[3], leaves[1], leaves[2], 'verb')
     clause = field(tree(torch.eye(_D)[4], leaves[0], vp))
     row = store.write_clause(clause)
-    assert store.slots.shape == (32, 16)
+    assert store.slots.shape == (32, _D)
     assert len(store) == 1 and len(store.parts) == 0
     assert not hasattr(store, 'role_mask')
     assert not hasattr(store, '_semantic_rows')
@@ -41,7 +41,7 @@ def test_resolved_sentence_compresses_to_one_idea_without_composing_edges():
 
 
 def pending_chain():
-    store, (said,) = native_store(width=16, points=torch.eye(_D)[3:4], percept_width=16)
+    store, (said,) = native_store(width=_D, points=torch.eye(_D)[3:4], percept_width=_D)
     rows = [store.append_meaning(ConceptualMeaning.from_description(torch.eye(_D)[i]),
         ) for i in range(3)]
     owner = store._concept_owner()

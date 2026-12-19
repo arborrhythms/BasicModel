@@ -632,7 +632,8 @@ def test_unminted_value_and_anonymous_name_have_distinct_pending_state(pending):
     if not pending:
         assert read.role_refs[0]==token
         torch.testing.assert_close(read.roles[0],atoms[0])
-    restored=MediumTermMemory(pool.capacity,n_vectors=int(pool.transient_ids[0]),field_width=pool.field_width)
+    restored=MediumTermMemory(pool.capacity,n_vectors=int(pool.transient_ids[0]),field_width=pool.field_width,
+        concept_dim=pool.bind_links.width)
     restored._owner = pool._owner  # §50: restored references retain the existing owner.
     restored.restore(pool.state())
     assert restored.entries[token].pending==pending and restored.entries[token].kind is None

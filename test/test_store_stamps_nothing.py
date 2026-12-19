@@ -12,7 +12,7 @@ if str(ROOT / "bin") not in sys.path:
     sys.path.insert(0, str(ROOT / "bin"))
 
 
-WIDTH, PERCEPT = 24, 20
+WIDTH, PERCEPT = 32, 28
 
 
 def _clocked(store, tick):

@@ -153,10 +153,10 @@ def test_ltm_read_only_during_sentence_and_flushed_at_reset():
     import MemoryActivity
     from Language import SymbolSpace
 
-    store = LongTermMemory(nDim=20, capacity=16, percept_width=16, relation_capacity=32, episodic_concepts=2)
-    p0 = torch.zeros(20)
+    store = LongTermMemory(nDim=32, capacity=16, percept_width=28, relation_capacity=32, episodic_concepts=2)
+    p0 = torch.zeros(32)
     p0[0] = 1.0
-    p1 = torch.zeros(20)
+    p1 = torch.zeros(32)
     p1[1] = 1.0
     r0 = store.append_idea(p0, trust=0.8)
     n0 = store.row_name(r0)
@@ -201,7 +201,7 @@ def test_ltm_read_only_during_sentence_and_flushed_at_reset():
     assert float(store.activity[r0]) > act_before
 
     # Working Ideas stores are NOT made read-only even during read_only_sentence().
-    working = Ideas(20, capacity=16, percept_width=16, relation_capacity=32, episodic_concepts=2,
+    working = Ideas(32, capacity=16, percept_width=28, relation_capacity=32, episodic_concepts=2,
                     address_domain='stm-v1', working=True)
     with store.read_only_sentence():
         idx = working.append_idea(p1, trust=0.5)

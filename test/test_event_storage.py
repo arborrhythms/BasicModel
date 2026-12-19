@@ -89,7 +89,8 @@ def test_action_outcome_lands_in_durable_store_and_survives_mtm_restore(monkeypa
     pool.close(f.store, stream=0, references=(subject,))
     saved = pool.state()
     recovered = MediumTermMemory(pool.capacity, horizon=pool.horizon,
-                                 n_vectors=int(pool.transient_ids[0]), field_width=pool.field_width)
+                                 n_vectors=int(pool.transient_ids[0]), field_width=pool.field_width,
+                                 concept_dim=pool.bind_links.width)
     recovered._owner = pool._owner
     f.cs.mtm = recovered
     recovered.restore(saved)

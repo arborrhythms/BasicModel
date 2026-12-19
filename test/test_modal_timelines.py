@@ -304,7 +304,7 @@ def test_modal_aliases_preserve_actuality_after_restore_and_forgetting(monkeypat
     saved = f.cs.mtm.state()
     restored = MediumTermMemory(capacity=f.cs.mtm.capacity, horizon=f.cs.mtm.horizon,
         n_vectors=f.cs.nVectors, field_width=f.cs.mtm.field_width,
-        match_part=f.cs.mtm.match_part)
+        match_part=f.cs.mtm.match_part, concept_dim=f.cs.mtm.bind_links.width)
     restored._owner = f.cs.mtm._owner
     restored.restore(saved)
     torch.testing.assert_close(restored.value_of(token), actual)

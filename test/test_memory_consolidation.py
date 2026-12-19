@@ -98,7 +98,8 @@ def test_token_stays_pending_until_bound_and_keeps_its_state():
     consolidate(owner, store)
     torch.testing.assert_close(pool.value_of(token), atoms[3])
     torch.testing.assert_close(owner.similarity_codebook.W[owner.symbol_seat(known)], expected)
-    restored = MediumTermMemory(pool.capacity,pool.horizon,n_vectors=int(pool.transient_ids[0]), field_width=pool.field_width)
+    restored = MediumTermMemory(pool.capacity,pool.horizon,n_vectors=int(pool.transient_ids[0]), field_width=pool.field_width,
+        concept_dim=pool.bind_links.width)
     restored.restore(pool.state())
     assert restored.entries[token].symbol == entry.symbol and restored.names == pool.names
     assert restored.closes == pool.closes and restored.accesses == pool.accesses
@@ -217,7 +218,7 @@ def test_event_without_factored_refs_uses_the_captured_verb_reading(monkeypatch)
     from reading_fixtures import application
     entry, _, _ = recorded_identity_reading(f, application('action', ('bind', 'subject')))
     clause = finish_clause(f.language, entry, registry=f.registry)
-    verb = native(f.cs, torch.ones(16)*.25)
+    verb = native(f.cs, torch.ones(f.cs.similarity_codebook.W.shape[-1])*.25)
     from Spaces import _concept_alloc_of
     alloc = _concept_alloc_of(f.cs)
     word = alloc.new_concept()
