@@ -606,23 +606,11 @@ departure, so its prefix is computed again. Measure the time and memory of the
 prefix recomputed against a snapshot of the reading's state at the branching
 round, and keep the snapshot only if it saves significantly.
 
-## `.when` is redundant across the elements of one input (noted 2026-09-26)
+## Relative time in the sensory cortex
 
-Every element of a sentence carries a `.when` band that follows from the
-sentence's one tick. Carrying one shared bracket per sentence could avoid
-repeating it on every element. It must preserve located binding and the
-captured program. Not built.
-
-### Indexed sensory input and time relative to the present
-
-Keep every overlapping occurrence in the input bank as a percept reference
-and two endpoint indices. Repeated parts may share a percept but must retain
-distinct locations. Hold the observation tick once per input. Attention
-selects occurrences from this complete bank into a bounded sensory cortex.
-Only the selected rows are materialized by value, with their own `.what`
-and `.where`. Stamp `.when` from the source tick and `.state` from the
-current attention at that point. Reconsider the capacity after measuring
-coverage and reconstruction on long inputs.
+The [indexed text bank and bounded sensory cortex](Testing.md#indexed-text-bank-and-bounded-sensory-cortex)
+retain the source tick across reads. Only the relative time experiment
+remains open.
 
 **Open question.** Can cognition distinguish temporal differences while
 keeping the present stationary? Keep the existing clock and the original

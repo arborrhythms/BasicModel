@@ -396,8 +396,8 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     held = extent_of(bank, activity, width if pump else field.evidence.shape[2])
     extent = held[:, :width] & eligible.any(-1, keepdim=True)
     if pump:
-        # No word policy or spatial reranking. The winner is selected on
-        # the full field after restoring the sentence window.
+        # The pump selects a concept from this field, retaining its
+        # original location through the sensory address map.
         result = field, extent, own.new_zeros(eligible.shape), activity, lit, reading[1], reading[2][1], look_state
         return (*result, reading[6]) if len(reading) > 6 and reading[6] else result
     evidence = word_activity(field, concepts, known, extent, own, bank, general, eligible)
@@ -1915,6 +1915,9 @@ class Attends:
                     None if stream_carry is None else stream_carry[0], active,
                     (carry.seed, place))
                 if not parallel:
+                    if s.bank.indexed is not None:
+                        from SensoryCortex import local_position
+                        place = local_position(ascent[5], place)
                     grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
                 field = ascent[0]
                 eligible = cur_live & ~state.accepted & active[:, None]
@@ -2035,7 +2038,11 @@ class Attends:
                     inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
                 else:
                     from BasicPercepts import consume
-                    own, covered = consume(s.bank, inputs.own, peak.occurrence, pushing)
+                    occurrence = peak.occurrence
+                    if s.bank.indexed is not None:
+                        from SensoryCortex import source_position
+                        occurrence = source_position(ascent[5], occurrence)
+                    own, covered = consume(s.bank, inputs.own, occurrence, pushing)
                     state.record(word.clamp_min(0), covered)
                     inputs = inputs.with_own(own)._replace(
                         where=torch.where(pushing[:, None], peak.span, inputs.where))
@@ -2044,7 +2051,12 @@ class Attends:
                     if peak.occurrence is not None:
                         # The optional sensory archive alone is indexed by page.
                         from BasicPercepts import scoped_max
-                        observed = scoped_max(observed, reading_scope(s.bank, eligible.size(1)))
+                        scope = reading_scope(s.bank, eligible.size(1))
+                        if s.bank.indexed is not None:
+                            address = ascent[5].index
+                            scope = scope.gather(2, address.clamp_min(0)[:, None].expand(-1, scope.size(1), -1))
+                            scope = scope & (address >= 0)[:, None]
+                        observed = scoped_max(observed, scope)
                     surface = buffer.surface.observe(s.bank.row_ids, observed,
                                                      eligible, word, expected=carry.expected.detach())
                     buffer = buffer._replace(surface=surface)
@@ -3403,6 +3415,12 @@ class Attends:
         # of another bank.
         if self._forget is not None:
             self._forget(self.present)
+        if bank.cortex is not None:
+            from SensoryCortex import index_input
+            compact = index_input(bank, model.sensory_cortex)
+            if compact.indexed is not None:
+                self._walk_state.bank = compact
+                model.perceptualSpace.set_sentence_bank(compact, sid=self.sid)
 
     def _step_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
                     encoded=None, in_place=False, cur_live=None, focus=None, projected=None, sent_idx=None):
@@ -3851,7 +3869,8 @@ class Attends:
         owner, bank = s.owner, s.bank
         regions = None if s.compiling else s.regions
         stream_win = getattr(s, 'stream_window', None)
-        use_window = stream_win is not None and sent_idx is not None
+        indexed = bank.indexed is not None and projected is not None
+        use_window = indexed or (stream_win is not None and sent_idx is not None)
         use_ckpt = (
             os.environ.get('BASICMODEL_CHECKPOINT_NARROW', '1') != '0'
             and torch.is_grad_enabled()
@@ -3861,7 +3880,16 @@ class Attends:
         window = None
         if use_window:
             from StreamBrick import slice_stream_bank, unpad_stream_narrow
-            if use_ckpt and not regions and model.single_pump:
+            if indexed:
+                direction = None
+                capacity = stream_win.O_win if stream_win is not None else bank.token.size(1)
+                if capacity > bank.indexed.capacity:
+                    from Salience import event_band_asked
+                    direction = event_band_asked(owner, projected[1])
+                bank_arg, own_arg, w_idx, w_valid, o_idx, o_valid = slice_stream_bank(
+                    stream_win, bank, sent_idx, own, expected=projected[0], location=direction,
+                    attachment=projected[3] if len(projected) > 3 else None)
+            elif use_ckpt and not regions and model.single_pump:
                 # Hold the shared bank and this turn's addresses. A captured
                 # copy of every gathered table would live until backward.
                 window = stream_win, bank, sent_idx
@@ -3913,7 +3941,16 @@ class Attends:
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = result[:8]
             if len(result) > 8:
                 held = result[8]
-        if use_window:
+        if indexed:
+            # Retain local concept and percept tensors through descent. Only
+            # the two-lane cognitive record needs source-wide addressing.
+            from dataclasses import replace
+            from StreamBrick import _scatter_dim
+            perceived = replace(perceived, index=o_idx.masked_fill(~o_valid, -1),
+                                reading=bank.token.gather(1, o_idx).masked_fill(~o_valid, -1),
+                                selected_table=bank_arg.table)
+            looked = _scatter_dim(looked, o_idx, o_valid, own.size(1), dim=1)
+        elif use_window:
             look_field, extent, words, looked, perceived, look_state = unpad_stream_narrow(
                 stream_win, bank, owner, w_idx, w_valid, o_idx, o_valid,
                 look_field, extent, words, looked, perceived, look_state, focus)
@@ -3963,7 +4000,12 @@ class Attends:
         symbols = kernel(ascent[6], evidence, active, current)
         cog = inputs.state.with_symbols(symbols)
         if ascent[7] is not None:
-            cog = cog.light(ascent[3], ascent[7][0])
+            stamps = ascent[7][0]
+            if s.bank.indexed is not None:
+                from StreamBrick import _scatter_dim
+                address = ascent[5].index
+                stamps = _scatter_dim(stamps, address, address >= 0, inputs.own.size(1), dim=1)
+            cog = cog.light(ascent[3], stamps)
         return inputs._replace(state=cog), ascent
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,

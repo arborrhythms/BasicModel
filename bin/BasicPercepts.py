@@ -155,8 +155,9 @@ class PerceptBank:
     on one lane, then the where wires and the when wires, each wire ``c`` on
     the lanes ``c`` and ``1 - c``, :func:`muxed`), with its span, the
     reading that holds it and its time; and the code of each row of the
-    first Pi the lookup names (``codes``). A look reads a table of at
-    most ``attendedPercepts`` of them (:func:`attended`)."""
+    first Pi the lookup names (``codes``). A text pump retires the muxed
+    table after opening. Its indexed bank materializes only the selected
+    occurrences under the sensoryCortex bound."""
     rows: tuple
     codes: torch.Tensor             # [rows, width] each row's code
     span: torch.Tensor              # [B, occurrences, 2]
@@ -191,10 +192,11 @@ class PerceptBank:
     # Derived from this table’s spans. Replacing its geometry starts a fresh scope.
     scope: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     part_support: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
-    # Request-independent Pi reads, scoped to this sentence's opening:
-    # part, whole, live location factor, stored location factor.
-    # replace(bank, ...) deliberately drops these: another table is another read.
+    # The indexed source and its materialized windows have disjoint
+    # lifetimes. replace(bank, ...) deliberately drops derived reads.
+    indexed: object = field(default=None, init=False, repr=False, compare=False)
     cortex: tuple = field(default=None, init=False, repr=False, compare=False)
+    # Part, whole, live location factor, stored location factor.
     read_basis: tuple = field(default=None, init=False, repr=False, compare=False)
     place_axes: tuple = field(default=None, init=False, repr=False, compare=False)
     row_keys: tuple = field(default=(), init=False, repr=False, compare=False)
@@ -247,6 +249,7 @@ class PerceptBank:
         object.__setattr__(out, 'table', table)
         object.__setattr__(out, 'read_basis', read_basis)
         object.__setattr__(out, 'cortex', None)
+        object.__setattr__(out, 'indexed', None)
         return out
 
 
@@ -2969,7 +2972,9 @@ class BasicPercepts(nn.Module):
             # The bank stores detached location wires. An attended read
             # reconnects those wires to the registry; salience deliberately
             # reads the stored ones. Share each graph only with its own readers.
-            live = (stored if bank.registry is None else self.place_factor(
+            fixed_grid = (not torch.is_grad_enabled() and bank.shared_instant
+                          and bank.registry is not None and bank.registry._ranges['text'][0] == 0)
+            live = (stored if bank.registry is None or fixed_grid else self.place_factor(
                 attended(bank).table, bank.rows))
             basis = (*held_at(bank, bank.table), live, stored)
             object.__setattr__(bank, 'read_basis', basis)

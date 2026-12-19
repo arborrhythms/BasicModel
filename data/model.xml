@@ -74,8 +74,9 @@
     <candidateThings>128</candidateThings>
     <!-- The least value at which a structure is read. -->
     <structureReadThreshold>0.001</structureReadThreshold>
-    <!-- The rows of the table a look presents: the attended percepts, half
-         parts of the look's window and half wholes that hold it. -->
+    <!-- Located occurrences presented by value per lane per text pump. -->
+    <sensoryCortex>100</sensoryCortex>
+    <!-- Maximum first-Pi responses kept with an STM leaf and motor stroke. -->
     <attendedPercepts>256</attendedPercepts>
     <!-- The input's reconstruction, leaf by leaf: the sharpness of the match
          of a recreated .what against the percept codebook (on the cosine),

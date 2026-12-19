@@ -392,24 +392,37 @@ def build_stream_window(bank, full_live: torch.Tensor, occ_word_scope: torch.Ten
     )
 
 
-def slice_stream_bank(window: StreamBankWindow, bank, sent_idx: torch.Tensor, own: torch.Tensor):
-    """Gather each lane's active sentence slice of ``bank`` and ``own`` purely on device."""
+def slice_stream_bank(window, bank, sent_idx, own, *, expected=None, location=None, attachment=None):
+    """Gather the active sentence and select at most one cortex of occurrences."""
     from BasicPercepts import _PERCEPT_BANK_FIELDS
-
-    B = sent_idx.shape[0]
-    S = window.word_idx.shape[1]
-    safe_s = sent_idx.clamp(0, S - 1)
-    b_idx = torch.arange(B, device=sent_idx.device)
-
-    w_idx = window.word_idx[b_idx, safe_s]        # [B, W_win]
-    w_valid = window.word_valid[b_idx, safe_s]    # [B, W_win]
-    o_idx = window.occ_idx[b_idx, safe_s]         # [B, O_win]
-    o_valid = window.occ_valid[b_idx, safe_s]     # [B, O_win]
-    o_tok = window.occ_local_token[b_idx, safe_s] # [B, O_win]
+    if window is None:
+        w_idx = torch.arange(bank.where.size(1), device=own.device)[None].expand_as(bank.where[..., 0])
+        w_valid = bank.where[..., 1] > bank.where[..., 0]
+        o_idx = torch.arange(bank.token.size(1), device=own.device)[None].expand_as(bank.token)
+        o_valid = bank.span[..., 1] > bank.span[..., 0]
+    else:
+        safe_s = sent_idx.clamp(0, window.word_idx.shape[1] - 1)
+        lane = torch.arange(len(sent_idx), device=own.device)
+        w_idx, w_valid, o_idx, o_valid = (t[lane, safe_s] for t in window[:4])
+    if bank.indexed is not None:
+        from SensoryCortex import select
+        o_idx, o_valid = select(bank, own, expected, location, attachment, o_idx, o_valid,
+                                bank.indexed.capacity)
+    if window is None:
+        o_tok = bank.token.gather(1, o_idx)
+    elif bank.indexed is not None:
+        offset = bank.token.gather(1, o_idx) - w_idx[:, :1]
+        o_tok = torch.where(o_valid & (offset >= 0) & (offset < w_valid.long().sum(1, keepdim=True)), offset, -1)
+    else:
+        o_tok = window.occ_local_token[lane, safe_s]
 
     span = bank.span.gather(1, o_idx[..., None].expand(-1, -1, 2)).masked_fill(~o_valid[..., None], 0)
     time = bank.time.gather(1, o_idx).masked_fill(~o_valid, -1)
-    table = bank.table.gather(1, o_idx[..., None].expand(-1, -1, bank.table.shape[-1])) * o_valid[..., None]
+    if bank.indexed is None:
+        table = bank.table.gather(1, o_idx[..., None].expand(-1, -1, bank.table.shape[-1])) * o_valid[..., None]
+    else:
+        from SensoryCortex import materialize
+        table = materialize(bank, o_idx, o_valid, span, bank.token.gather(1, o_idx))
     activity = bank.activity.gather(1, o_idx) * o_valid
     win_own = own.gather(1, o_idx) * o_valid
 
@@ -423,18 +436,19 @@ def slice_stream_bank(window: StreamBankWindow, bank, sent_idx: torch.Tensor, ow
     scope = bank.scope
     if scope is not None:
         s_w = scope.gather(1, w_idx[..., None].expand(-1, -1, scope.shape[2]))
-        scope = s_w.gather(2, o_idx[:, None, :].expand(-1, window.W_win, -1))
+        scope = s_w.gather(2, o_idx[:, None, :].expand(-1, w_idx.size(1), -1))
         scope = scope & w_valid[:, :, None] & o_valid[:, None, :]
 
-    part_support = bank.part_support
+    part_support = bank.part_support if bank.indexed is None else None
     if part_support is not None:
         R_ps = part_support.shape[0]
         part_support = part_support.gather(2, o_idx[None].expand(R_ps, -1, -1)) & o_valid[None]
 
-    cortex = bank.cortex
+    cortex = bank.cortex if bank.indexed is None else bank.indexed.factors
     if cortex is not None:
-        cortex = tuple(t.gather(2, o_idx[None].expand(t.size(0), -1, -1)) * o_valid[None]
-                       for t in cortex)
+        from SensoryCortex import expand_factors
+        cortex = expand_factors(tuple(t.gather(2, o_idx[None].expand(t.size(0), -1, -1)) * o_valid[None]
+                                      for t in cortex))
     read_basis = bank.read_basis if cortex is None else None
     if read_basis is not None:
         sliced = []
@@ -456,6 +470,7 @@ def slice_stream_bank(window: StreamBankWindow, bank, sent_idx: torch.Tensor, ow
     win_bank = object.__new__(type(bank))
     for name in _PERCEPT_BANK_FIELDS:
         object.__setattr__(win_bank, name, getattr(bank, name))
+    object.__setattr__(win_bank, 'indexed', None)
     object.__setattr__(win_bank, 'span', span)
     object.__setattr__(win_bank, 'token', o_tok)
     object.__setattr__(win_bank, 'time', time)

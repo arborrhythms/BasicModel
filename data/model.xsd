@@ -69,6 +69,7 @@
       <xs:element name="candidatePenalty" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="candidateThings" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="structureReadThreshold" type="nonNegativeFloat" minOccurs="0"/>
+      <xs:element name="sensoryCortex" type="xs:positiveInteger" minOccurs="0" default="100"/>
       <xs:element name="attendedPercepts" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="reconstructionWhatSharpness" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="reconstructionWhereSharpness" type="nonNegativeFloat" minOccurs="0"/>

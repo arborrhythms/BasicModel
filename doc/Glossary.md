@@ -568,21 +568,23 @@ selects rows of it and looks nothing up again. In the source: `PerceptBank`.
 event, a word, a known form of several parts, a whole that covers them. One
 percept may occur at several places; each is an occurrence of its own.
 
-**Field of percepts.** Every occurrence of a sentence, at every level of the
-percept tower, has one row holding its code and the values of `.where` and
-`.when` for that occurrence. The field is made once, before the sentence is read,
-and it is the domain of the first Pi. A reference into the percept codebook
-would not do in its place, "because each percept needs an associated
-location".
+**Field of percepts.** The input bank keeps each occurrence at its own
+location. After the wide opening, a single-pump text walk can share a
+content reference across occurrences. Each occurrence keeps its own start
+and end addresses. The source supplies its observation time.
 
-**Attended percepts.** The rows of the field that one look presents, at most
-`attendedPercepts` of them (256, a sentence's capacity in words). They are
-the rows "at the basic level (the vertical level that defines approximately 1
-basic percept over the provided .where, along with the complete set of parts
-and wholes covered by and covering that location, if possible, but perhaps
-only a few layers in each direction". Within one attended
-percept a row of the first Pi joins its entries on the what, the where and
-the when by the product, so a what is read at its own where.
+**Sensory cortex.** The bounded set of occurrences presented by value
+during one pump. `architecture.sensoryCortex` defaults to 100 seats per
+lane. Each selected occurrence carries its `.what`, both endpoints of
+`.where`, the source `.when` and the current attention `.state`.
+Unselected occurrences remain available in the bank. See the original
+[attended table, §19.116](plans/2026-11-14-sigma-pi-layers.md).
+
+**Attended percepts.** The older setting `architecture.attendedPercepts`
+defaults to 256. It now sizes the list of first-Pi row IDs and strengths
+retained with a leaf and used by motor and tree reads. Several rows can
+respond to one selected occurrence. The change in meaning is recorded in
+[§9.17.5.10, part 3](plans/2026-11-23-item1-4-verbs-in-the-field.md).
 
 **Wire.** A connection with fixed endpoints. Its signal is the value carried
 on that connection. Two occurrences of the same word at different places

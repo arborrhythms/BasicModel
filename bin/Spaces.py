@@ -8018,9 +8018,10 @@ class Space(SpaceCarrierMixin, nn.Module):
 
     def sentence_bank(self, sid=None):
         """Return the held sentence PerceptBank for ``sid`` or the active sentence."""
+        from SensoryCortex import inspection
         if sid is not None:
-            return self._held_sentence_bank if int(sid) == self._held_sentence else None
-        return self._sentence_bank
+            return inspection(self._held_sentence_bank) if int(sid) == self._held_sentence else None
+        return inspection(self._sentence_bank)
 
     def release_sentence_banks(self):
         """Release and drop the held sentence PerceptBank and the active one."""
@@ -16587,8 +16588,7 @@ class ConceptualSpace(Space):
                                if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
             # A packed pump reads one sentence window at a time. The legacy
             # LookNetwork seat limit applies to its encoder, not the backing bank.
-            shared_encoding=not (getattr(model, 'single_pump', False)
-                                 and getattr(model, '_active_stream_plan', None) is not None),
+            shared_encoding=not getattr(model, 'single_pump', False),
             dtype=self.similarity_codebook.W.dtype, when=when,
             delivered=(getattr(isp, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),

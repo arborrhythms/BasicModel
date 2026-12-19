@@ -18140,6 +18140,9 @@ class BasicModel(BaseModel):
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=True)
+        self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=100))
+        if self.sensory_cortex < 1:
+            raise ValueError("architecture.sensoryCortex must be positive")
         self.refill_commit_every = int(TheXMLConfig.get("architecture.training.refillCommitEvery", default=0))
         self.refill_drain_first = bool(TheXMLConfig.get("architecture.training.refillDrainFirst", default=False))
         self.dynamic_batch_rounds = int(TheXMLConfig.get("architecture.training.dynamicBatchRounds", default=0))
@@ -23064,6 +23067,7 @@ class BasicModel(BaseModel):
                 # reading when it adds a modality with its own coordinate range.
                 text_only = (bank is not None and self._concept_owner()._cs_field_where is bank.where
                              and opened.where.shape == bank.where.shape)
+                del bank
                 text_width = (surface.shape[1] if text_only and surface is not None
                               and native.get('unit_spans') is not None else None)
                 regions = getattr(self, '_compiled_sentence_regions', None)

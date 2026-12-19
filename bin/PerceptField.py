@@ -30,6 +30,7 @@ class PerceptField:
     codes: torch.Tensor | None = None  # native [percept, what], aligned with values
 
     shared_instant: bool = False
+    selected_table: torch.Tensor | None = None  # only the cortex-sized inverse learning witness
 
     def active_what(self):
         """Sum the activity-scaled native products of alternative percepts."""
@@ -52,7 +53,8 @@ class PerceptField:
             ('values', 'events', 'spans', 'where', 'when', 'percept_where', 'when_band', 'boundaries')),
             self.parts, None if self.reading is None else self.reading.clone(),
             None if self.index is None else self.index.clone(),
-            self.narrowed, None if self.row_tensor is None else self.row_tensor.clone(), self.codes)
+            self.narrowed, None if self.row_tensor is None else self.row_tensor.clone(), self.codes,
+            self.shared_instant, None if self.selected_table is None else self.selected_table.clone())
 
     def select(self, batch, reading):
         """One stream's one reading: its attended percepts are those the
@@ -65,7 +67,8 @@ class PerceptField:
                           None if self.when_band is None else self.when_band[b, e],
                           None if self.boundaries is None else self.boundaries[:, :, b, e],
                           None, torch.where(held, 0, -1), None if self.index is None else self.index[b],
-                          self.narrowed, self.row_tensor, self.codes)
+                          self.narrowed, self.row_tensor, self.codes, self.shared_instant,
+                          None if self.selected_table is None else self.selected_table[b])
 
     def selected(self, keys):
         lookup = {key: i for i, key in enumerate(self.keys)}

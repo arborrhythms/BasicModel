@@ -26,6 +26,7 @@ def main():
     parser.add_argument('--sentences-per-brick', type=int, default=1)
     parser.add_argument('--occurrence-capacity', type=int,
                         help='Override the packing capacity in the temporary benchmark XML')
+    parser.add_argument('--sensory-cortex', type=int, help='Maximum attended occurrences per lane')
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--commit-every', type=int, default=0,
                         help='group N pages per lane per commit (--bricks counts commits)')
@@ -130,6 +131,10 @@ def main():
         config = config.replace('<training>', '<training><continuousRefill>true</continuousRefill>')
     if args.parallel_wff:
         config = config.replace('<architecture>', '<architecture><parallelWff>true</parallelWff>')
+    if args.sensory_cortex is not None:
+        if args.sensory_cortex < 1:
+            parser.error('--sensory-cortex must be positive')
+        config = config.replace('<architecture>', f'<architecture><sensoryCortex>{args.sensory_cortex}</sensoryCortex>')
     if args.occurrence_capacity is not None:
         config = config.replace('<occurrenceCapacity>64</occurrenceCapacity>',
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
@@ -463,7 +468,7 @@ def main():
                     submit_every=int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0')),
                     device=str(device), B=args.batch_size, S=args.sentences_per_brick,
                     graphs=graph_counts['stats']['unique_graphs'] - before_graphs,
-                    capacity=owner.occurrence_capacity, scheduled=owner._active_stream_budget if stream else None,
+                    sensory_cortex=owner.sensory_cortex, capacity=owner.occurrence_capacity, scheduled=owner._active_stream_budget if stream else None,
                     lane_rounds=owner._last_stream_rounds if stream else None, lane_counts=counts,
                     packed=list(map(len, texts)), seconds=wall, completed=sum(counts), sent_s=sum(counts)/wall,
                     process_cpu_s=process_cpu, caller_cpu_s=thread_cpu,

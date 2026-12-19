@@ -686,7 +686,9 @@ class LocalLearningSession(LocalTrainingStep):
         if field.index is None or field.events is None:
             return
         index = field.index.clamp_min(0)
-        table = bank.table.gather(1, index[..., None].expand(-1, -1, bank.table.size(-1)))
+        table = getattr(field, 'selected_table', None)
+        if table is None:
+            table = bank.table.gather(1, index[..., None].expand(-1, -1, bank.table.size(-1)))
         ids = bank.row_ids.clamp(0, len(basic.where_entries)-1)
         live = active[:, None] & (field.index >= 0)
         observed = field.events[..., 0] * live

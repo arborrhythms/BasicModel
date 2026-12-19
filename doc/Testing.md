@@ -10075,3 +10075,60 @@ intermittent identical-stroke assertion in the legacy serial motor test
 at `test/test_attention_look_act.py:442`. It also failed on 01bd47834.
 The final targeted run passed 240 tests covering the pump, direct reads,
 temporal articulation, location, WFF, gate helpers, compiler and docs.
+
+### Indexed text bank and bounded sensory cortex
+
+`architecture.sensoryCortex` caps occurrences per lane per single-pump text
+round. The default is 100. The full observation is still processed at
+opening for reconstruction. The prepared text bank then retains a device
+dictionary of content, occurrence references, spans, source time and Pi
+matches. Frozen sparse readers reuse one match matrix for both directions.
+The dictionary reserves worst-case storage for distinct content to avoid
+a host count. Equal graded codes can share indices, while independent
+autograd inputs keep their own slots. The full mux can be requested for
+inspection. Images, explicit parallel state tables and unsupported conjunction
+layouts keep their existing readers.
+
+When the active sentence exceeds the cap, the descending demand scores
+the cached Pi matches and spatial axes. Keep the strongest live occurrences
+in source order, reserving a requested grammar operand. Only the selected
+rows acquire the muxed coordinates and the current state. The inverse
+receives the same selected locations. The leaf uses its original input
+address on commit. No relative time conversion was introduced.
+
+ArborStudio MPS BF16 Inductor, math_chain, B=48 S=4, 160 rounds per brick.
+Run `make bench_graph BENCH_GRAPH_ARGS=--column-normalized-sigma-pi`
+and repeat with `--sensory-cortex 32` inside the same argument string.
+Each row excludes warmup, covers 467 completed sentences and 2,400 words
+in three steady bricks, and had zero new graphs. The parent value combines
+the two preceding runs. Completed-sentence throughput includes budget stops.
+
+| Text walk | Seconds per 2,400 words | Words/s | Highest sampled driver MiB |
+|---|---:|---:|---:|
+| Parent | 23.944 | 100.23 | 9000 |
+| Indexed, 100 seats | 21.611 | 111.05 | 9028 |
+| Indexed, 32 seats | 17.757 | 135.16 | 9028 |
+
+Lane rounds and completion counts agreed. The 100-seat reconstruction
+losses were 0.721774, 0.777467 and 0.746473. With 32 seats they were
+0.721771, 0.777475 and 0.746486. An earlier 32-seat trial before sharing
+the frozen match matrix ran at 119.37 words/s. These measurements do not
+establish a training-quality optimum or a reduction in peak driver usage.
+The 32-seat queue and ATen audit observed 0/0/0 producer reads, one
+queued packet, zero solves or decompositions, and zero post-init Jacobi
+calls in both batches.
+
+The fresh Teacher gate on MM_early with `--single-pump --epochs 2
+--min-age 1.00 --no-backprop --sigma-pi-cost-critic` reload-certified
+1.00 on ArborStudio MPS BF16 eager in 61.43 seconds with 100 seats and
+60.51 seconds with 32 seats. CPU also certified 1.00 with 32 seats in
+56.72 seconds. All scored 8/8 one word, 8/8
+recognise a form, 19/19 echo and 10/11 Felix.
+
+A separate diagnostic counted nonzero first-Pi responses on accepted
+leaves after the brick. With the default limit, the measured brick had
+153 padded source positions per lane, 53 positions in the active window
+and 82 referenced content codes across all 48 lanes. Of 189 accepted
+leaves, 3 held one response, 84 held two and 102 held three. The mean
+was 2.52 responses in the 256 slots reserved by `attendedPercepts`.
+This is one corpus trace, not an upper bound on the number of responses.
