@@ -8711,3 +8711,63 @@ Root cause:
 - Run 1/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`70.12s`**, `speed 1.29`, `chart_speed 3.86`.
 - Run 2/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`70.26s`**, `speed 1.25`, `chart_speed 3.76`.
 - Run 3/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`66.55s`**, `speed 1.40`, `chart_speed 4.07`.
+
+## Sparse pump work and ragged input replay
+
+The regression fix in `4183a1a2a` uses native scheduling for sparse
+single-pump local training. The exact field chart reaches the compiled
+pool, Pi and Sigma kernels. This retains the compiled refresh, deposit,
+bind and cost critic. The profiler guards the capturing path and counts
+graph banks at publication. Its matrix counts therefore exclude predictor
+operators and should not be compared with old constructor counts.
+
+On CPU, use one thread each for OMP and MKL, `BASIC_AUTOLOAD=0`,
+`MODEL_COMPILE=eager MODEL_AMP=off BASICMODEL_DEVICE=cpu PYTHONPATH=bin:test`.
+Run `test/bench_tree_pump.py --batch-size 16 --sentences-per-brick 4
+--seed 1 --sparse-graph --no-backprop --sigma-pi-cost-critic
+--no-branch-on-choice --profile-rounds`. CPU Dynamo eager is a capture
+and correctness check. The measurements include profiling overhead.
+The 53-sentence measured brick has 171 rounds. Counts include the opening
+and close as well as focused rounds where applicable.
+
+| Measured work | Exact caps only | With source and occurrence bounds | Reduction |
+|---|---:|---:|---:|
+| Pool elements | 29,105,086,464 | 22,473,547,776 | 6,631,538,688 |
+| Window sources | 58,816 | 11,840 | 46,976 |
+| Window products | 1,831,725,568 | 1,417,254,400 | 414,471,168 |
+
+The comparison above is between CPU runs. The prior ArborStudio profile
+had 350,848 sources and about 203.74 billion pooled elements. Matching
+the final CPU counts would remove 339,008 sources and roughly 181.27
+billion pooled elements there. The pre-change Metal element count is
+rounded, and the exact inventory differs by backend.
+
+The stream ring retains unconsumed bytes and accepts a new suffix only
+when the offered prefix agrees. It ties the read cursor to the validated
+completion receipt. A failed packet preserves the preceding cursor and
+blocks publication. The ordinary motor canvas stays in SentenceAttends.
+The loader still supplies a joined page, so a retained prefix is still
+transferred. The host consumes counts once per brick to rewind the dataset.
+The standalone tensor replay test does not establish full model execution
+in a single multi-brick submission.
+
+Both B=16 runs above produced exactly `0.7474102973937988` input
+reconstruction and zero new graphs on Brick 1. The final replay run with chooser masks captured
+31 graphs on Brick 0. Brick 1 took 107.275 s under CPU profiling. This does not establish MPS wall time or
+memory use.
+
+With the same architecture switches, `MODEL_COMPILE=none` and
+`test/probe_brick_host_boundary.py --tree-pump --batch-size 4
+--sentences-per-brick 2 --seed 1 --queue-audit --decomposition-audit
+--solve-audit`, the CPU queue producer recorded 0/0/0 reads. Both
+8-sentence batches recorded 0 direct solves, 0 iterative solves, 0 native
+decompositions and 0 post-init Jacobi calls. Initialization had 95 Jacobi
+calls. The measured queued packet carried 49,224 bytes.
+
+The B=8 S=1 capture with chooser masks had 31 warmup graphs, zero
+steady graphs and `0.7200815081596375` reconstruction. The CPU regression
+run passed 130 tests across sparse pump work, document covers, local
+compile, continuous brick, break packet, no backprop everywhere, sparse
+graph, two-place where and attention look/act. Another 140 link tests
+passed against the staged sources alongside the parent WikiOracle docs.
+The focused 26-test rerun after extraction also passed.

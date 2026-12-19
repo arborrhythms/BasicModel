@@ -97,6 +97,8 @@ def main():
             regions = []
             def timed(fn, *, rounds_only=False):
                 def measure(*a, **kw):
+                    if torch.compiler.is_compiling():
+                        return fn(*a, **kw)
                     if rounds_only and 'run' not in regions:
                         return fn(*a, **kw)
                     _sync(device)
@@ -136,6 +138,8 @@ def main():
                     # caches. Count actual graph work independently.
                     window = Sigma.window
                     def count_window(bank, *a, **kw):
+                        if torch.compiler.is_compiling():
+                            return window(bank, *a, **kw)
                         calls['window_reads'] += 1
                         calls['window_columns'] += len(bank.ids)
                         source, pooled = a[1], a[5]
@@ -144,13 +148,17 @@ def main():
                         calls['window_products'] += pooled.numel()
                         return window(bank, *a, **kw)
                     patch.setattr(Sigma, 'window', count_window)
-                    prepare = timed(Operator.__init__)
-                    def matrix(op, *a, **kw):
-                        prepare(op, *a, **kw)
+                    # Operator.__init__ is also instantiated in the captured
+                    # predictor. Count only the published graph banks.
+                    import SparseGraph
+                    prepare = timed(SparseGraph._bank)
+                    def matrix(*a, **kw):
+                        op = prepare(*a, **kw)
                         calls['matrices'] += 1
                         calls['narrow_rows'] += op.narrow
                         calls['wide_rows'] += len(op.weight) - op.narrow
-                    patch.setattr(Operator, '__init__', matrix)
+                        return op
+                    patch.setattr(SparseGraph, '_bank', matrix)
                 from LocalLearning import LocalLearningSession
                 import GradientProjection
                 import SentenceTraining
@@ -231,6 +239,8 @@ def main():
                 for module, name in ((SentenceAttends, 'narrow'), (Salience, 'above')):
                     def count(fn):
                         def counted(*a, **kw):
+                            if torch.compiler.is_compiling():
+                                return fn(*a, **kw)
                             calls[fn.__name__ + ('_replay' if getattr(model, '_sentence_backward', False) else '_forward')] += 1
                             return fn(*a, **kw)
                         return counted
