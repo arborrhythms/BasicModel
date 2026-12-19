@@ -14158,7 +14158,7 @@ class BasicModel(BaseModel):
         local = torch.where(binary, local_b, local_u).reshape_as(rule_ids)
         # A transpose remains a chooser event for its cost/diagnostics, and
         # owns no parse pair or operator application at the close.
-        parent = trace._parse_pairs[:, 1::2, 0, 0]
+        parent = trace._parse_pairs[:, 1:2*rule_ids.size(1):2, 0, 0]
         kind = torch.where((trace._parse_order >= 0) & (kind == 1) & (parent == 0), 3, kind)
         owners, word_owners, last = self._compose_round_owners(rule_ids)
         from STMParse import program

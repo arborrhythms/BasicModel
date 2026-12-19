@@ -75,6 +75,9 @@ def attach(model, chooser, rule, column, grammar, inputs):
         swapped = torch.cat((window[:, 1:2], window[:, :1], window[:, 2:]), 1)
         moved = torch.where(swap[:, None, None], swapped, folded)
         field = arrivals, torch.where(pair[:, None, None], moved, window), parts
+    if getattr(model, 'parallel_wff', False):
+        grammar = sub, sym, (tree, tuple(columns), feedback), latches, percept, field, lanes
+        return grammar, inputs, node, torch.zeros_like(inputs.current), missed
     current, seed = highlight(owner, inputs.current, tree, node)
     # Keep the restricted response in the head basis for the next ascent.
     head_row = C.gather(before[C.ROWS], source.clamp_min(0))
@@ -133,7 +136,8 @@ def _attach_tree(model, chooser, rule, column, before, lang):
     modifier = binary & lookup(journal.binary[:, 8]).bool()
     test = C.gather(before[C.BUFFER], top.clamp_min(0))
     restricted = ModifierLayer.restrict(value, test)
-    value = torch.where(modifier[:, None], restricted, value)
+    if not getattr(model, 'parallel_wff', False):
+        value = torch.where(modifier[:, None], restricted, value)
     contract = None
     if getattr(language, '_typed_orders', False):
         contract = torch.where(binary, lookup(language._binary_contracts), lookup(language._unary_contracts))

@@ -255,7 +255,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
     if pump and projected is not None:
         from GraphPump import Ascent
         reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
-                                       sal.row_lanes, model.expectation_beta, projected[2:4] or None,
+                                       sal.row_lanes, model.expectation_beta,
+                                       None if getattr(model, 'parallel_wff', False) else projected[2:4] or None,
                                        location=sal.where_when, region=projected[4] if len(projected) > 4 else None))
     else:
         reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
@@ -1460,7 +1461,11 @@ class Attends:
         sub, sym, path, latches, percept, field_state, symbol_state = grammar
         stm, lang, feedback = path
         if stm is not None:
-            stm = STMChunks.soft_reset_rows(stm, mask)
+            if getattr(self.model, 'parallel_wff', False):
+                import WffRound
+                stm, percept = WffRound.reset(stm, percept, mask)
+            else:
+                stm = STMChunks.soft_reset_rows(stm, mask)
         if lang is not None and len(lang) >= 31:
             scope = self.model.languageSpace.clause_scope
             wholes = ShortTermMemory.functional_wholes_reset(lang[7], mask)
@@ -1698,6 +1703,9 @@ class Attends:
             checkpoint.start()
         pump = getattr(self.model, 'single_pump', False)
         parallel = pump and getattr(self.model, 'parallel_wff', False)
+        if parallel:
+            import WffRound
+            grammar = WffRound.start(grammar)
         if pump:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
             if stream_carry is not None and buffer.painted is not None and s.has_act:
@@ -1880,7 +1888,8 @@ class Attends:
                 inputs, ascent = self._pump_up(state, incoming, inputs, carry, cur_live,
                     None if stream_carry is None else stream_carry[0], active,
                     (carry.seed, place))
-                grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
+                if not parallel:
+                    grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
                 field = ascent[0]
                 eligible = cur_live & ~state.accepted & active[:, None]
                 if self.supplied is not None:
@@ -1979,9 +1988,13 @@ class Attends:
                 pushed = {}
                 column = (rounds.turn - 1).expand_as(rule)
                 if parallel:
+                    edits = scheduled[12]
+                    if state.chooser.r_apply:
+                        grammar = WffRound.wrap(self.model, grammar, edits)
                     grammar, inputs, node, seed, missed = GraphTree.attach(
                         self.model, state.chooser, rule, column, grammar, inputs)
-                    pushing = pushing & STMChunks.room(grammar[2][0]) & (missed == 0)
+                    pushing = pushing & ~STMChunks.held(grammar[2][0]).all(-1) & (missed == 0)
+                    grammar = WffRound.spill(grammar, pushing)
                 grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
                 word = torch.where(pushing, peak.place, -1)
                 if peak.occurrence is None:
@@ -2636,6 +2649,8 @@ class Attends:
                 language, self._look_inputs.state, stm, self.present)
             self._look_inputs = self._look_inputs.with_cognitive(field)
             grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
+        if parallel:
+            grammar = WffRound.finish(grammar)
         close_state(grammar)
         if pump:
             self._field_count = 0
@@ -3610,6 +3625,14 @@ class Attends:
                     if getattr(self.model, 'parallel_wff', False):
                         options['pipeline'] += (True,)
                         push_open = push_open & words_left
+                        availability = rules
+                        rules = rules & (torch.arange(rules.size(1), device=rules.device) < chooser.r_reduce)
+                        # The new read gate owns conceptualize. Dequeue and apply
+                        # must never discard unfinished operands.
+                        tree_open = tree_open.clone()
+                        for name in ('conceptualize', 'dequeue', 'apply'):
+                            tree_open[:, language.TREE_OPERATORS.index(name)] = False
+                        learned = False
         rounds = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
@@ -3620,6 +3643,11 @@ class Attends:
         scheduled = (rounds, left, operator['fragment'], rows, rule, push, tree,
                 operator.get('penalties', operator['failed']), operator['reverse'], encoded, operator.get('acting'))
         if concept_ready is not None:
+            extra = ()
+            if getattr(self.model, 'parallel_wff', False):
+                import WffRound
+                extra = (WffRound.plan(self.model, chooser, held_stack, grammar[2][1], scores,
+                                       idle, push, rule, availability, open_rows & ~rounds.closed),)
             if (critic or hasattr(s.attention_network, 'local_cost')) and self.model.training:
                 # Read the actual masked draw, including the idle action. Map
                 # compact executable columns back to the permanent menu rows.
@@ -3637,7 +3665,7 @@ class Attends:
                     legal = torch.zeros_like(costs, dtype=torch.bool).scatter(
                         1, columns.expand_as(logits), torch.isfinite(logits))
                     stroke = torch.where(operator['stroke'], columns[stages.actions[:, 2]], -1)
-                    return (*scheduled, (costs, legal, chosen, features, stroke))
+                    return (*scheduled, (costs, legal, chosen, features, stroke), *extra)
                 q = scores.new_full((len(scores), len(s.attention_network.local_cost)), torch.inf,
                                     dtype=torch.float32)
                 q = q.scatter(1, columns.expand_as(logits), -logits.float())
@@ -3649,8 +3677,8 @@ class Attends:
                     empty = unseen & ~pending & ~painted
                     progress = torch.stack((empty, ~unseen & ~pending & ~painted, painted,
                                             empty, unseen & pending & ~painted, ~unseen & ~painted, painted), 1)
-                return (*scheduled, (q, torch.isfinite(q), chosen, torch.cat((attention.value, progress), 1)))
-            return (*scheduled, operator.get('replay'))
+                return (*scheduled, (q, torch.isfinite(q), chosen, torch.cat((attention.value, progress), 1)), *extra)
+            return (*scheduled, operator.get('replay'), *extra)
         if getattr(s.attention_network, 'synchronous_rounds', False):
             focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)
                      if committed is None else committed[1])
