@@ -204,6 +204,26 @@ def main():
             orig = BasicModel.runBatch
             results = []
             previous = last_event = None
+            jobs = []
+            if args.timeline:
+                from InputWorkers import InputWorkers, EncodedRows
+                deliveries = []
+                receive = EncodedRows.receive
+                def timed_receive(rows):
+                    staged = rows.delivery.done()
+                    start = time.perf_counter()
+                    answer = receive(rows)
+                    deliveries.append((staged, time.perf_counter() - start))
+                    return answer
+                patch.setattr(EncodedRows, 'receive', timed_receive)
+                from threading import current_thread
+                encode = InputWorkers._encode
+                def traced(pool, rows):
+                    start = time.perf_counter()
+                    slab = encode(pool, rows)
+                    jobs.append((current_thread().name, start, time.perf_counter(), len(rows)))
+                    return slab
+                patch.setattr(InputWorkers, '_encode', traced)
             if args.profile:
                 import SentenceAttends
                 import Salience
@@ -279,6 +299,12 @@ def main():
             with accelerator_rules():
                 model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=args.bricks)
             assert len(results) == args.bricks
+            if args.timeline:
+                print("INPUT", json.dumps(dict(delivered=len(deliveries),
+                    already_submitted=sum(int(done) for done, _ in deliveries),
+                    receive_ms=[round(ms*1000, 3) for _, ms in deliveries], workers=sorted({j[0] for j in jobs}),
+                    rows=sum(j[3] for j in jobs), overlap_rows=sum(n for _, a, b, n in jobs
+                        if any(a < r['end_clock'] and b > r['start_clock'] for r in results)))))
         finally:
             model.End()
 

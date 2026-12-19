@@ -8547,3 +8547,89 @@ Deferred `origin/codex/incremental-candidate-frames` (`7684d8938f`, branched 36 
 
 **Fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
 PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`88.05s`** (`real 89.82s`), `speed 1.00`, `chart_speed 2.84`.
+
+## Continuous execution from 3c6a7fa3aa
+
+### Stage 0
+
+Ported the candidate frames and packet queue in `485b8d6e7`.
+The CPU run of break packet, no-backprop, sparse graph, pre-GPU lock,
+identity credit and Step 4 solve-free tests passed 99/99 with one thread
+per numerical library and slow tests enabled.
+
+ArborStudio MPS bf16 eager, B=8 S=1, seed 1, sparse graph, no backprop
+and Sigma/Pi cost critic. The measured brick completed 8 sentences in
+3.300 s (2.425 sentences/s, 11.82 words/s), reconstruction 0.69476426,
+driver snapshot 4,896 MiB. Use `test/probe_brick_host_boundary.py --tree-pump
+--batch-size 8 --seed 1 --sparse-graph --no-branch-on-choice --no-backprop
+--sigma-pi-cost-critic --queue-audit --aten-census --solve-audit --decomposition-audit`.
+The producer counted 0/0/0. The separate queue audit saw one 51,592-byte
+copy, 0.075 ms submission, 54.32 ms until consumption, 0.052 ms wait
+plus decode. The direct, iterative and native decomposition counts were
+0/0/0. There were 95 initial Jacobi calls, zero subsequently and eight
+row-inverse calls per brick. With the optional bind critic the separate
+eager run measured 6.177 s and 0.68293482 reconstruction.
+
+### Stage 1 and inter-brick measurements
+
+On ArborStudio, use `MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 PYTORCH_ENABLE_MPS_FALLBACK=1
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30`
+with `test/bench_tree_pump.py --timeline --seed 1 --sparse-graph --no-backprop
+--sigma-pi-cost-critic --no-branch-on-choice`. These measurements precede
+the input-worker changes. The 24/28 policy uses 24 unique I/O buffers and
+a realization threshold of 28. Times include compilation. GPU percentage is
+the mean of system-wide AGX Device Utilization samples roughly 170 ms apart.
+The gap measures successive MPS events bracketing synchronized runBatch
+calls, including reporting, host preparation and dispatch. It is a proxy
+for the last-to-first kernel gap. Driver readings are end snapshots.
+
+| B × S | Brick | Graphs | Seconds | Sent/s | Words/s | Reconstruction | Driver MiB | Gap ms | GPU % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 × 1 | 0 | 16 | 66.590 | 0.120 | 0.601 | 0.619563 | 4892 | — | 5.5 |
+| 8 × 1 | 1 | 1 | 18.390 | 0.435 | 2.121 | 0.693885 | 4892 | 83.56 | 17.5 |
+| 8 × 1 | 2 | 0 | 3.903 | 2.050 | 10.504 | 0.703728 | 4892 | 66.55 | 78.0 |
+| 16 × 4 | 0 | 16 | 120.673 | 0.439 | 2.196 | 0.597339 | 4892 | — | 13.3 |
+| 16 × 4 | 1 | 1 | 48.847 | 1.085 | 5.405 | 0.744672 | 5404 | 204.98 | 50.1 |
+
+The 16-column spelling page removed the reverse specialization on width
+2 → 8. A fixed compiled product tile removed the third-brick split-count
+guard. Narrow still specialized on the number of percepts on brick 1 in
+these runs. The first 24/28 run with all axes static compiled two extra
+graphs on brick 1 and spent 51.871 s in it. The existing region wrappers
+now retain dynamic inventory axes. Newly isolated fixed-size regions
+use static capture.
+
+### Stage 2 queue and replay checks
+
+The B=8 S=1 five-brick eager MPS run with `--timeline --bricks 5` used both
+InputRows workers. All five transfers had been submitted by consumption.
+Receive took 0.045, 0.010, 0.016, 0.010 and 0.010 ms including ordering
+the stream on the completion event. All five reconstruction values exactly
+matched synchronous copies. Workers encoded 64 rows including read-ahead,
+40 consumed. No CPU encoding intervals overlapped runBatch in this sample.
+For S>1, lane rewind determines which input is next. The workers encode
+the current manifest alongside stage admission and planning.
+
+`ContinuousBrick` exercises bounded, functional tensor transitions in
+one captured graph. The parity checks include two successive Sigma/Pi
+frame updates, uneven lane input, stroke blocks, memory and addresses.
+The full Python training scheduler still drains its packet between batches.
+Its dynamic spelling admission, cursor rewind and Python publications have
+not been converted to the functional state protocol. No model-level
+multi-brick speedup or zero-read claim follows from these kernel tests.
+
+The duplex exchange drains available output, commits consumed input
+and emitted strokes together, then refills reclaimed input space. Sequence
+numbers reject stale refills. Output and input have independent counters.
+A full output slot conservatively blocks that lane before dispatch. A
+partial unit stays unread until its terminator arrives. Units must fit
+inside a lane's ring. Use an acknowledged restart at a stopped boundary.
+
+CPU receipts (overlapping suites, not additive): 99 Stage 0 tests, all
+six sentence fullgraph cases with `MODEL_COMPILE=eager`, two compiler-policy
+tests, eight continuous-brick tests, 140 document links in a tracked
+snapshot with WikiOracle parent docs, and twelve document-cover checks.
+A broader run including the stream dataset, corpus, identity credit and
+Item 10 sentence bricks passed 66 checks with seven Item 10 failures.
+All seven reproduced independently on a clean archive of `3c6a7fa3aa`.

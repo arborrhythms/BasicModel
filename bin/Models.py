@@ -17202,12 +17202,9 @@ class BasicModel(BaseModel):
         the per-tick CPU cost behind GPU compute (which releases the
         GIL while in CUDA / C++ kernels).
 
-        Single-threaded by design: ``next_tick`` is Python-bound and
-        the GIL serializes Python execution, so additional threads
-        would contend without speedup. The XML ``<numWorkers>`` knob
-        therefore controls *queue depth* (in-flight tick budget),
-        not thread count. Queue depth = ``queue_size``: at most one
-        tick consumed by main + ``queue_size - 1`` buffered ahead.
+        Cursor mutation stays serial. For text the producer also dispatches
+        independent CPU byte encoding to the configured input workers.
+        The bounded queue preserves batch order and limits outstanding work.
 
         The cursor callable is safe to call from this worker because it is a
         pure state machine over ``ds``'s internal cursor: no main-
@@ -17553,6 +17550,16 @@ class BasicModel(BaseModel):
             raise ValueError(
                 'Cannot resume multi-sentence training from a mid-epoch checkpoint '
                 'without lane positions. Restart from an epoch boundary.')
+        workers = None
+        if use_sentence_cursor and num_workers > 0 and self.inputSpace.reads_text:
+            from InputWorkers import InputWorkers
+            workers = InputWorkers(self.inputSpace.data.stringTensor, num_workers, TheDevice.get())
+            if not use_stream_bricks:
+                advance = sentence_next
+                def sentence_next():
+                    items, outputs, flags = advance()
+                    return workers.submit(items), outputs, flags
+
         prefetcher = (
             BasicModel._TickPrefetcher(
                 ds, queue_size=num_workers,
@@ -17589,7 +17596,12 @@ class BasicModel(BaseModel):
                 global_max = None
             if not hasattr(self, "_train_batches_seen"):
                 self.environment.train_batches_seen = 0
-        with ctx:
+        from contextlib import ExitStack
+        with ExitStack() as lifetime, ctx:
+            if workers is not None:
+                lifetime.callback(workers.close)
+            if prefetcher is not None:
+                lifetime.callback(prefetcher.close)
             step = int(self.environment.epoch_batches_seen) * B_eff if resuming_corpus else 0
             batches_run = 0
             sentences_run = 0
@@ -17669,10 +17681,11 @@ class BasicModel(BaseModel):
                     if brick is None:
                         break
                     from Corpus import admit_stage
+                    rows = workers.submit(brick.joined_texts) if workers else brick.joined_texts
                     admit_stage(self, ds, brick.all_sources)
                     plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
                                                   attention_budget=self.attention_budget)
-                    inputTensor = self.inputSpace.prepInput(brick.joined_texts)
+                    inputTensor = self.inputSpace.prepInput(rows)
                     outputTensor = sentence_stub_output
                     B_step = B_eff
                     teacher = self.environment.teacher
@@ -17934,13 +17947,6 @@ class BasicModel(BaseModel):
                     self._brick_grad_last = True
                     self._brick_grad_scale = 1.0
                     self._drop_brick_ltm = False
-
-        # Stop the prefetch worker now that the loop is done. The
-        # thread is daemon=True so an exception unwinding past this
-        # point will not leak a zombie thread; explicit close() lets
-        # us reclaim resources promptly on the normal-exit path.
-        if prefetcher is not None:
-            prefetcher.close()
 
         # The producer can reach EOF while unconsumed ticks are still queued.
         # Epoch completion and checkpoints must describe completed updates.

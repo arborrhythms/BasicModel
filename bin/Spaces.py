@@ -9467,10 +9467,16 @@ class InputSpace(Space):
 
         if isinstance(inputBatch, list):
             # A row of intensities a model does not read is read as no light.
-            tensors = [self.data.stringTensor(s) if isinstance(s, str)
-                       else s if self.reads_intensity else torch.zeros_like(torch.as_tensor(s))
-                       for s in inputBatch]
-            host = torch.stack(tensors, dim=0).unsqueeze(1)
+            from InputWorkers import EncodedRows
+            if isinstance(inputBatch, EncodedRows):
+                host, page = inputBatch.receive()
+                self._host_input_slab = host
+                return prepared_input(self, list(inputBatch), page)
+            else:
+                tensors = [self.data.stringTensor(s) if isinstance(s, str)
+                           else s if self.reads_intensity else torch.zeros_like(torch.as_tensor(s))
+                           for s in inputBatch]
+                host = torch.stack(tensors, dim=0).unsqueeze(1)
             # Stash the host copy (consumed once in _lex_batch) so the
             # lexer's _to_text `.tolist()` is a CPU op, not a
             # cudaMemcpyDtoH (residual A). It is exactly the tensor that

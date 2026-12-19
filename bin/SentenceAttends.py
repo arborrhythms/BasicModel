@@ -3691,6 +3691,14 @@ class Attends:
                 bank, own, concepts, state.known, unread)
         if regions:
             owner._mark_bank_dynamic(bank_arg)
+            # The prior reverse has the same inventory axis as bank.codes.
+            # Leaving it static specializes the product to the first brick.
+            if projected is not None and projected[0].size(0) >= 2:
+                torch._dynamo.maybe_mark_dynamic(projected[0], 0)
+                # The packed state also holds the variable-length occurrence
+                # mask. Isolate the fixed delay view from its changing stride.
+                if previous is not None and getattr(model, "no_backprop", False):
+                    previous = previous.contiguous()
             for _t in (own_arg, concepts_arg, known_arg, unread_arg):
                 if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, 1)
