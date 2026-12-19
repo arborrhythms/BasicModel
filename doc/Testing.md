@@ -7881,7 +7881,7 @@ Branch `claude/clear-remaining-bugs` from `207d93bbae`, CPU (`BASICMODEL_DEVICE=
 | `test_item18_places.py::test_65_67…` | 0/10 | 0/10 | 10/10 at `dc368b4f3b`; a pass-rate bisect names `8fb338f499`. Not traced. |
 | `test_brick_host_boundary.py` `[1-8]`, `[2-8]` | sweep only | sweep only | The file passes alone (38 passed). |
 
-Full sweep of `1bfaae291b` on ArborStudio (`test/test_report.py`, 5,461 s): 8,666 passed, 281 failed, 336 skipped, 6 xfailed, 3 xpassed; 9,289 of 9,358 cases completed (timed out in `test_reading_pretraining.py`). The 277 failures outside `test_doc_links.py` rerun alone with `-n 3`: 262 fail on the branch, 264 at `207d93bbae`. Only `test_item17_symbols.py::test_4_every_row_of_the_lesson_has_its_symbol_and_there_are_no_others` fails only on the branch. These failures arrived with `d7a8dadf2b`, `9f87fae7e1` and `207d93bbae`, after the 82-failure count.
+Full sweep of `1bfaae291b` on ArborStudio (`test/test_report.py`, 5,461 s): 8,666 passed, 281 failed, 336 skipped, 6 xfailed, 3 xpassed; 9,289 of 9,358 cases completed (timed out in `test_reading_pretraining.py`). The 277 failures outside `test_doc_links.py` rerun alone with `-n 3`: 262 fail on the branch, 264 at `207d93bbae`. Only `test_item17_symbols.py::test_4_every_row_of_the_lesson_has_its_symbol_and_there_are_no_others` fails only on the branch. These failures arrived with `d7a8dadf2b`, `9f87fae7e1` and `207d93bbae`, after the 82-failure count. Rerun alone at `09eeacc792`, the merge before them: 52 failed, 224 passed, so 212 of the 264 base failures arrived with those three merges.
 
 `test/test_doc_links.py`: 135 passed. Age gate (`make age_gate` command on ArborStudio, `1bfaae291b`): passed, achieved age 1.00 with reload, speed 1.04, chart speed 2.03, 114 s.
 
