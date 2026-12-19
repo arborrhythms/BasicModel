@@ -207,7 +207,7 @@ def test_retired_rules_have_no_active_face_in_complete_grammar():
     from Language import Grammar
     grammar = Grammar()
     grammar.load_from_grammar_file('complete.grammar')
-    retired = {'verb', 'change', 'modifier', 'preposition', 'isTrue', 'isPart', 'isWhole', 'isEqual'}
+    retired = {'verb', 'change', 'compound', 'preposition', 'isTrue', 'isPart', 'isWhole', 'isEqual'}
     assert retired.isdisjoint(rule.method_name for rule in grammar.rules)
     assert retired.isdisjoint(op.semantic_id for op in grammar.thought_operations)
 
@@ -327,7 +327,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     shared = table['Compose and generate']
     assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
     accepted_generate = set(("conjunction disjunction symbolize interpret part whole implies not non "
-                             "lift lower add subtract multiply divide compound surface swap marker").split())
+                             "lift lower add subtract multiply divide modifier surface swap marker").split())
     accepted_compose = accepted_generate | set("overlap underlap complement connected internalIdentity externalIdentity referentialIdentity sign bind measure pending".split())
     assert rules('compose') == accepted_compose
     assert rules('generate') == accepted_generate == shared
@@ -400,7 +400,7 @@ LINKED_BEHAVIOR = {
     'implies': 'test_closing_part_and_implies_never_ask_thought_authorization',
     'lift lower': 'test_72_lift_and_lower_have_opposite_orders_and_kernels',
     'add subtract multiply divide': 'test_71_arithmetic_is_in_the_chart_on_each_lane',
-    'compound': 'test_compound_inverse_search_is_bounded_by_the_supplied_primed_symbols',
+    'modifier': 'test_head_restriction_and_phase',
     'surface': 'test_surface_content_chart_and_witness_inverse',
     'swap': 'test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps',
     'marker': 'test_86_marker_preserves_form_and_has_an_exact_selected_inverse',

@@ -412,7 +412,7 @@ by section and spelling, including controls and percept operations.
 | --- | --- | --- |
 | 0 → 0 | `f()` | `look`, `enqueue`, `dequeue`, `remember`, `act`, `done` act on the current state |
 | 1 → 1 | `O1 = f(I1)` | `lift`, `not`, `recall` |
-| 2 → 1 | `O1 = f(I1, I2)` | `part`, `compound`, `synthesize` |
+| 2 → 1 | `O1 = f(I1, I2)` | `part`, `modifier`, `synthesize` |
 | 1 → 2 | `I1, I2 = f(O1)` | Generate the operands of `part` or analyze a synthesized percept |
 | 2 → 2 | `O1, O2 = f(I1, I2)` | `swap` in either direction |
 
@@ -453,7 +453,7 @@ The next generation work is to test exact recovery versus semantic replay for th
 | Signature | Operators |
 | --- | --- |
 | `O1 = f(I1)` | `symbolize`, `interpret`, `sign`, `not`, `non`, `pending`, `lift`, `lower`, `marker`, `measure` |
-| `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `conjunction`, `disjunction`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
+| `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `conjunction`, `disjunction`, `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
 | `O1, O2 = f(I1, I2)` | `swap` |
 | `U = f(U, U)` | `boundary`, `synthesize`, on percepts |
 
@@ -481,7 +481,7 @@ attempt an ill-typed reduction. It leaves the stack untouched and costs a failed
 
 ```text
 S    → IDEA | REL
-IDEA → event | pending(IDEA) | compound(S, S)
+IDEA → event | pending(IDEA)
      | add(IDEA, IDEA) | subtract(IDEA, IDEA)
      | multiply(IDEA, IDEA) | divide(IDEA, IDEA)
 REL  → part(S, S) | whole(S, S) | implies(S, S)
@@ -490,7 +490,7 @@ REL  → part(S, S) | whole(S, S) | implies(S, S)
      | conjunction(REL, REL) | disjunction(REL, REL) | not(REL)
 X    → non(X) | lift(X) | lower(X) | measure(X)
      | symbolize(X) | interpret(X) | sign(X) | marker(X)
-     | surface(S, X) | bind(X, S)
+     | surface(S, X) | bind(X, S) | modifier(X, S)
 ```
 
 `X` stands for either category. A leaf starts as an IDEA. `swap` permutes nodes.
