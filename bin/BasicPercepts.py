@@ -48,7 +48,12 @@ def form_geometry(basic, row):
     run = basic.runs.get(int(row))
     if run is None:
         texts = [basic._part_text(part) for part in basic.occurrences[int(row)][0]]
-        run = None if not texts or any(text is None for text in texts) else b''.join(texts)
+        run = None
+        if texts and not any(text is None for text in texts):
+            # Added one by one: a traced opening cannot call ``bytes.join``.
+            run = b''
+            for text in texts:
+                run = run + text
     return 0 if run is None else len(run), run, None
 
 

@@ -172,13 +172,17 @@ def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
         optimizer.zero_grad()
         loss = pi(x).mean() - layer.sigma.coefficients().mean()
         loss.backward()
-        for p in (pi.raw, layer.sigma.weight):
-            assert p.grad.max() <= 0 and p.grad.min() < 0
+        # Weights are drawn on both sides of zero and act by their size.
+        # Descent enlarges each one on the side it was drawn.
+        for weight, noise in ((pi.raw, pi.noise), (layer.sigma.weight, layer.sigma.noise)):
+            grad = weight.grad * noise(weight).detach().sign()
+            assert grad.max() <= 0 and grad.min() < 0
         optimizer.step()
         layer.paramUpdate()
     layer.eval()
     assert pi(x).mean() < 1
-    assert layer.sigma._nonneg_factors()[1].mean() > 0
+    # Without exploration the weights began at exactly zero.
+    assert layer.sigma.coefficients().mean() > 0
 
 
 @pytest.mark.usefixtures('serial_loop')

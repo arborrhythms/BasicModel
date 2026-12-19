@@ -1341,6 +1341,12 @@ class SparseSigma4(SelectedSigma):
             out = out + projected.to(out)
         return out
 
+    def back_columns(self, device):
+        """A full bank's way back answers for every input."""
+        if getattr(self, '_graph_matrix', None) is not None or hasattr(self, 'source_range'):
+            return index_range(self.nInput, device)
+        return super().back_columns(device)
+
     def back_lanes(self, sums, active_rows, known=None, *, full_routes=None, products=None):
         matrix = getattr(self, '_graph_matrix', None)
         if matrix is not None:

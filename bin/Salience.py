@@ -397,7 +397,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             rest = result[2 if return_delayed and has_delayed else 1:]
             if cond_branch:
                 error, inputs, logs, *fields = rest
-                changed = sigma._back_lanes_layout(device)[3]
+                changed = sigma.back_columns(device)
             else:
                 error, inputs, changed, logs, *fields = rest
             receipt_cols = cols
