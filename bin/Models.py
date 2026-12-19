@@ -22459,7 +22459,9 @@ class BasicModel(BaseModel):
                                    polarity=clause.meaning.polarity,
                                    sentence_kind='idea'))
                 refs = tuple(ref if type(ref) is int and ref not in (-1, 0) else -1 for ref in clause.refs)
-            parsed = clause.meaning
+            # An idea asks from its own value, as the preview's question does
+            # (SentencePath.fields); the working roles are a relation's.
+            parsed = clause.meaning if clause.relation is not None else meaning
             query = closing_question(meaning, clause, parsed, entries[b],
                                      store=store, written_rows=written_clauses[b], retained=question_root)
             from Output import witness
