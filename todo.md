@@ -41,6 +41,7 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
      - [ ] **Engine ExecuTorch/MLX deployment verification (`noBackprop=true`).**
        Extend `bin/export_mlx.py` / `bin/train.py --compile-target mlx` and `test/test_mlx_export.py` (building on `test/test_no_backprop_everywhere.py::test_export_functional_pump_for_executorch_mlx`) to export the real single-pump `noBackprop=true` engine step (including the per-lane ring / `ContinuousBrick` transition) through `torch.export` + `MLXPartitioner` into a `.pte` with minimal MLX delegate partitions and zero unlowered ops;
        execute the `.pte` on the ExecuTorch MLX runtime on ArborStudio Apple Silicon to verify exact numerical parity with PyTorch CPU/MPS on forward + local Sigma/Pi + Bellman updates and benchmark `sent/s`, `ms/round`, and memory directly against PyTorch MPS Inductor (`B=8 S=1` and `B=16 S=4`).
+       Clear two measured blockers from `a86eaeeb2c` ([MLX baseline](doc/Testing.md#integrated-speed-10sps-and-narrow-fix--post-integration-tier1-mps-bf16-verification-2026-12-18): 50-round `OperatorCritic` MLX **`2.910 ms`** vs MPS Inductor `4.466 ms` = **`1.53×`**): (1) `bin/export_mlx.py` Phase 1 `STM batch exceeds its constructed nStreams` + stale `executorch.backends.apple.mlx` import → `executorch.backends.mlx.partitioner.MLXPartitioner`; (2) `bin/ContinuousBrick.py`'s 4 `aten.gather.default` ops splitting MLX into 3 partitions.
    - **[Single pump by default](doc/Testing.md#single-pump-and-sparse-brick-costs).** Attention commits directly to motor cortex, followed by proprioceptive feedback on the next ascent. Steady sparse eager B=8 reached 1.58 sent/s. S=4 B=16 recovered from 0.488 to 2.10. Inductor reached 1.57 and 2.67 respectively after correcting profiler-induced padding, with zero steady captures. Reduce the remaining 13.6 s in compiled S=4 Attention. The 10 sent/s goal remains open.
    - **December 17 single-pump follow-up.** [Packed ascent and batched inverse learning](doc/Testing.md#packed-ascent-and-batched-inverse-learning) raised eager dispatch from 1.75 to 2.26 sentences/s at B=8. The 52 rounds took 2.345 s and the rest of the brick took 1.189 s. Both need to shrink. The [current device schedule](doc/Testing.md#device-only-choice-dispatch) supersedes eager host dispatch.
    - **Static-shape / zero-recompile Inductor regions:** Eliminate data-dependent `shape` / guard recompiles across warmup → steady bricks (including dynamic-allocation/layout guards and `LookForecast` `CheckpointError` at `B>4` plus `cprofile` late-objective gradient leak).
@@ -182,12 +183,13 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   `up.field` **`28×`** (`340 → 9,532 ms`), plus `+7.72s` from compiling `narrow`/`field_reverse`/`chunk_apply` with
   `pool_fn=None` (`bin/Spaces.py:17362`), `tile=32` (`bin/Symbols.py:292`), and untiled `field_factor` (`bin/BasicPercepts.py:428`).
   Meanwhile `_refresh_core` + `deposit` + `bind_round` + `OperatorCritic.forward` saved `1.62s`.
-  [Sparse pump CPU receipts](doc/Testing.md#sparse-pump-work-and-ragged-input-replay)
-  cover exact caps, source pages, compiled tensor kernels and queued ragged rewind.
-  Antigravity to check Metal throughput toward 10 sent/s, both censuses, fusion
-  limits and three age gates. The ordinary trainer still drains one packet per
-  brick for host admission, cursor and memory publication. Multi-brick execution
-  in one graph remains open.
+  [Integrated speed-10sps + tier1 MPS bf16 verification](doc/Testing.md#integrated-speed-10sps-and-narrow-fix--post-integration-tier1-mps-bf16-verification-2026-12-18)
+  (`ba332da5fe` + `0c11d809d2`, `4e08da366c`): `0` brick-1 graphs, `0/0/0` reads/decomps, `0` Jacobi;
+  `B=8 S=1` **`2.196s` (`3.642 sent/s`)**, `B=16 S=4` clean **`8.315s` (`6.374 sent/s`, `31.749 words/s`, `4,892 MiB`)**
+  — **`3.33×` faster** than `27.685s` (`c8d8376ec9`), **`1.57×`** from `10 sent/s` (`5.3s`);
+  `window_sources` `350,848 → 11,072` (`31.7×`), `pool_elements` `203.74B → 22.47B` (`9.1×`);
+  3× `age_gate` `1.00` in **`60.38–64.32s`**.
+  Remaining Item 1.0: Option 1 per-lane ring, Inductor/Metal codegen cleanup + remaining uncompiled per-round ops, and ExecuTorch/MLX deployment.
   The [CPU factorial comparison](doc/Testing.md#identity-credit-and-located-reading) leaves a residual shift beyond the inventory and final candidate bound. Repeat the ablations on MPS before attributing the `0.33544 → 0.72285` change.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.

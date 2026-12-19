@@ -8771,3 +8771,41 @@ compile, continuous brick, break packet, no backprop everywhere, sparse
 graph, two-place where and attention look/act. Another 140 link tests
 passed against the staged sources alongside the parent WikiOracle docs.
 The focused 26-test rerun after extraction also passed.
+
+### Integrated speed-10sps-and-narrow-fix + post-integration-tier1 MPS bf16 verification (2026-12-18)
+
+Merged onto `a86eaeeb2c`:
+- `origin/codex/speed-10sps-and-narrow-fix` (`ba332da5fe`, 5 commits: exact caps, active source/occurrence bounds, compiled round ops, queued ragged stream ring) — clean merge `1e66f5e00a`.
+- `origin/claude/post-integration-tier1` (`0c11d809d2`, 9 commits: exact rank-deficient inverse, row equilibration, retired `ask` migration, compiled sentence trace) — merge `87f77c97bd`, resolved 5 conflicts (`bin/BasicPercepts.py`, `bin/SigmaPi4.py`, `bin/SigmaPiOperator.py`, `bin/Spaces.py`, `doc/OperatorCatalogue.md`).
+- Reconciled stale `compound` → `modifier` docs/test in `doc/ModelLoop.md`, `doc/OperatorCatalogue.md`, and `test/test_operator_catalogue.py` (`4e08da366c`).
+
+**CPU verification (`BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`):**
+- 22-file suite: `493 passed, 14 failed` — 0 failures across Codex, core, `test_unified_operator.py`, `test_attention_look_act.py`, `test_item14_tree_operators.py`, `test_item18_extend.py`, `test_identity_credit.py`, `test_where_two_place.py`, `test_motor_cortex.py`, `test_doc_links.py`, `test_document_covers.py`.
+- Reconciled all 4 `test_operator_catalogue.py` failures (`4e08da366c`: `188/188` pass with doc checks).
+- Remaining 10 failures are pre-existing Tier-1 / pre-`cc6083b779` items (left for Claude's track): 7 `LTM0(16)` (`WHERE + WHEN = 28 > 16`) in `test_item18_trust.py` (3) and `test_retire_mode.py` (4), plus `test_single_pump.py::test_legacy_branch_setting_cannot_download_choices` (`3.8e-4` diff), `test_item18_trust.py::test_51_...[False]`, and `test_retire_mode.py::test_native_every_completed_field_reaches_the_chooser`.
+
+**Compiled native audits (`MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune`, `MPS bf16`, `--sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic --queue-audit --aten-census --solve-audit --decomposition-audit`):**
+- `B=8 S=1`: brick 0 `30` graphs `29.126s`, brick 1 **`0` graphs**, **`0/0/0` producer reads**, **`0/0/0` decompositions**, **`0` Jacobi**, `8` row inverses, **`2.196s` (`3.642 sent/s`, `17.757 words/s`)**, recon `0.694764`, driver `4,894 MiB`, queue `51,592 B` (`0.050 ms` submit / `0.097 ms` wait+decode).
+- `B=16 S=4`: brick 0 `30` graphs `24.221s`, brick 1 **`0` graphs**, **`0/0/0` producer reads**, **`0/0/0` decompositions**, **`0` Jacobi**, `8` row inverses, **`8.928s` (`5.936 sent/s`, `29.569 words/s`)**, recon `0.744185`, driver **`4,892 MiB`**, queue `439,816 B` (`0.090 ms` submit / `0.358 ms` wait+decode).
+
+**`B=16 S=4` Inductor benchmarks & profile (`bench_tree_pump.py`, brick 1, `53` sentences, `171` rounds, `0` graphs):**
+
+| Revision / Config | Brick 1 s | Sent/s | Words/s | Driver MiB | `pool_elements` | `window_sources` | `up.field` ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `c8d8376ec9` clean (`24/28`) | `27.685` | `1.914` | `9.536` | `5,404` | `203.74B` | `350,848` | `9,532` |
+| `3c6a7fa3aa` clean baseline | `14.085` | `3.763` | — | `4,460` | `29.11B` | `55,360` | `340` |
+| **`4e08da366c` clean (`24/28`)** | **`8.315`** | **`6.374`** | **`31.749`** | **`4,892`** | — | — | — |
+| **`4e08da366c` profiled** | **`11.606`** | **`4.567`** | **`22.748`** | **`4,892`** | **`22.47B`** | **`11,072`** | **`289`** |
+
+- Clean `8.315s` (`6.374 sent/s`) is **`3.33×` faster** than `c8d8376ec9` (`27.685s`) and **`1.69×` faster** than `3c6a7fa3aa` (`14.085s`) — just **`1.57×`** from `10 sent/s` (`5.3s`).
+- Brick-1 exclusive ms (`11,606 ms` profiled): `imagine` `1,281` (was `2,569`), `run` `1,089`, `_pump_up` `842`, `_choose_round` `816`, `count_window` `797`, `evaluate` `550`, `_run_sentence_word_bricks` `545`, `append` `543`, `up._field_pi_columns` `518`, `enqueue` `482`, `runBatch` `338`, `_compose_at_rows` `309`, `up.field` `289`, `attach` `285` (was `1,079`), `_prime_sentence_symbols` `273`, `forward` `265`, `_pending` `254` (was `737`), `read_bank` `215`, `choose` `191`, `up._field_codes` `184`, `down._field_codes` `172`, `given` `155`, `_bind_attended_concepts` `151`, `coordinates` `149`, `_concept_rung_presence` `127`, `register` `116`, `finish` `113`, `strongest_concept` `110`, `percepts` `110`, `_read_percept_rows` `100`, `_round_view` `84`, `_active_order_zero_rows` `52`, `act` `24`, `commit` `23`, `_sentence_path_cost` `18`, `_commit_sentence` `12`.
+
+**3× fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
+- Run 1/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`64.32s`**, `speed 1.48`, `chart_speed 4.10`.
+- Run 2/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`60.38s`**, `speed 1.49`, `chart_speed 4.39`.
+- Run 3/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`60.76s`**, `speed 1.46`, `chart_speed 4.29`.
+
+**ExecuTorch MLX vs PyTorch MPS benchmark (`a86eaeeb2c`, ArborStudio Apple Silicon):**
+- Single-kernel calls lose to MLX boundary overhead (`~0.18–0.20 ms`/call, CPU/unified-memory inputs only): `OperatorCritic` 1-round `0.247 ms` MLX vs `0.108 ms` MPS Inductor (`0.44×`); `FieldPi._field_pool_core` `bf16` `W=16` `0.324 ms` vs `0.185 ms` (`0.57×`), `W=47` `0.467 ms` vs `0.371 ms` (`0.79×`).
+- Multi-round calls win decisively with bit-exact `0.00` parity and `1` partition: `OperatorCritic` 10-round **`0.791 ms` MLX vs `0.906 ms` Inductor (`1.15×`)**; 50-round **`2.910 ms` MLX vs `4.466 ms` Inductor (`1.53×`, `0.054` vs `0.089 ms/round`)**.
+- Two blockers on `main`: (1) `bin/export_mlx.py` fails Phase 1 (`STM batch exceeds its constructed nStreams`) and still imports `executorch.backends.apple.mlx` instead of `executorch.backends.mlx.partitioner.MLXPartitioner`; (2) `ContinuousBrick.replay` splits into `3` partitions due to `4` `aten.gather.default` calls.
