@@ -17592,7 +17592,8 @@ class BasicModel(BaseModel):
             from InputWorkers import SentenceProducer, RefillProducer
             replay = SentenceReplay()
             producer_type = RefillProducer if getattr(self, 'continuous_refill', False) else SentenceProducer
-            options = (dict(commit_every=self.refill_commit_every, drain_on_first=self.refill_drain_first)
+            options = (dict(commit_every=self.refill_commit_every, drain_on_first=self.refill_drain_first,
+                            batch_rounds=self.dynamic_batch_rounds)
                        if producer_type is RefillProducer else {})
             producer = producer_type(ds, brick_sentences, workers, self.inputSpace.data.stringTensor, **options,
                 attention_budget=self.attention_budget,
@@ -18142,8 +18143,10 @@ class BasicModel(BaseModel):
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=True)
         self.refill_commit_every = int(TheXMLConfig.get("architecture.training.refillCommitEvery", default=0))
         self.refill_drain_first = bool(TheXMLConfig.get("architecture.training.refillDrainFirst", default=False))
-        self.continuous_refill = self.refill_drain_first or self.refill_commit_every > 0 or bool(
-            TheXMLConfig.get("architecture.training.continuousRefill", default=False))
+        self.dynamic_batch_rounds = int(TheXMLConfig.get("architecture.training.dynamicBatchRounds", default=0))
+        self.continuous_refill = (self.refill_drain_first or self.refill_commit_every > 0
+                                  or self.dynamic_batch_rounds > 0 or bool(
+                                      TheXMLConfig.get("architecture.training.continuousRefill", default=False)))
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))
         if self.parallel_wff and not self.single_pump:

@@ -897,6 +897,8 @@
       <!-- Refill bounded per-lane FIFOs across whole-sentence learning commits. -->
       <!-- Positive N admits up to N pages per lane under one weight version. -->
       <xs:element name="refillCommitEvery" type="xs:nonNegativeInteger" minOccurs="0" default="0"/>
+      <!-- Device-side whole-sentence admissions within a shared round window. -->
+      <xs:element name="dynamicBatchRounds" type="xs:nonNegativeInteger" minOccurs="0" default="0"/>
       <xs:element name="refillDrainFirst" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="continuousRefill" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="sentencesPerBrick" minOccurs="0" default="1">

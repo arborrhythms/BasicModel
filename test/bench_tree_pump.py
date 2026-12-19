@@ -27,6 +27,8 @@ def main():
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--commit-every', type=int, default=0,
                         help='group N pages per lane per commit (--bricks counts commits)')
+    parser.add_argument('--dynamic-batch-rounds', type=int, default=0,
+                        help='GPU lane refill window; commit-every bounds the available pages')
     parser.add_argument('--continuous-refill', action='store_true')
     parser.add_argument('--drain-first', action='store_true')
     parser.add_argument('--parallel-wff', action='store_true')
@@ -59,6 +61,11 @@ def main():
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
+    if args.dynamic_batch_rounds:
+        if args.dynamic_batch_rounds < 0 or args.drain_first:
+            parser.error('dynamic batching needs a positive window without --drain-first')
+        args.continuous_refill = True
+        config = config.replace('<training>', f'<training><dynamicBatchRounds>{args.dynamic_batch_rounds}</dynamicBatchRounds>')
     if args.drain_first:
         args.continuous_refill = True
         config = config.replace('<training>', '<training><refillDrainFirst>true</refillDrainFirst>')
@@ -358,6 +365,7 @@ def main():
                     if args.continuous_refill:
                         rounds = owner._last_stream_rounds
                         report.update(commit_every=args.commit_every, drain_first=args.drain_first,
+                                      dynamic_rounds=args.dynamic_batch_rounds, active_lane_rounds=sum(rounds),
                                       retained_unstarted=report['rewound'], rewound=0,
                                       packets=owner.environment.packet.enqueued - packets,
                                       pages=[-(-n // args.sentences_per_brick) for n in counts],

@@ -222,3 +222,82 @@ def test_first_finisher_keeps_unstarted_rows_in_order_through_wrap_and_restart()
             restored.restore_cursor(ds.cursor_state())
             assert make(restored).take('cpu')[0].all_sources == p.take('cpu')[0].all_sources
     assert seen == [list(range(12)), list(range(12, 24))]
+
+
+def test_device_batch_admits_exact_fit_and_defers_one_round_too_late():
+    rows = [f'x{i}' for i in range(16)]
+    ds = SentenceStreamDataset(rows, 2)
+    p = producer(ds, batch_rounds=24)
+    q = SentenceReplay()
+    delivery = p.take('cpu')
+    plan = inspect(q, delivery)
+    assert plan.round_bound == 24 and plan.max_packed == 4
+    assert plan.latest_start.tolist() == [[12]*4]*2
+    live = torch.ones(2, dtype=torch.bool)
+    idx = done = torch.zeros(2, dtype=torch.long)
+    stopped, stopping = ~live, torch.tensor(False)
+    step = torch.compile(step_stream_state, fullgraph=True, backend='eager')
+    for turn in range(1, 25):
+        close = torch.tensor([turn in (4, 8, 12, 24), turn in (7, 13)])
+        idx, done, stopped, stopping, advance, _ = step(
+            live, close, plan, idx, done, stopped, stopping, turn=torch.tensor(turn))
+        if turn == 12:
+            assert advance.tolist() == [True, False]
+        if turn == 13:
+            assert stopped.tolist() == [False, True]
+        assert not stopping
+    assert done.tolist() == [4, 2] and stopped.all()
+    packet = BreakPacket()
+    with packet.training_brick(2, 'cpu', queued=True):
+        q.propose(done, packet, lambda n: p.publish(delivery[3], delivery[0], n))
+        packet.before_step()
+    assert packet.reads == 1 and ds.cursor_state()['steps'] == [4, 2]
+    second = p.take('cpu')
+    assert second[0].all_sources == [[4, 5, 6, 7], [10, 11, 12, 13]]
+    inspect(q, second)
+
+
+def test_dynamic_batch_no_lane_must_exhaust_its_queue_and_restart_keeps_fifo():
+    rows = ['a b c d e'] + [f'w{i}' for i in range(19)]
+    ds = SentenceStreamDataset(rows, 2)
+    p = producer(ds, batch_rounds=20)
+    q = SentenceReplay()
+    seen = [[], []]
+    while (delivery := p.take('cpu')) is not None:
+        brick, _, _, cursor = delivery
+        plan = inspect(q, delivery)
+        if not seen[0]:
+            assert plan.round_bound == 28
+        live = plan.count > 0
+        idx = done = torch.zeros(2, dtype=torch.long)
+        stopped, drain = ~live, torch.tensor(False)
+        from StreamBrick import stream_sentence_limit
+        age = torch.zeros_like(done)
+        for tick in range(1, plan.round_bound + 1):
+            age = age + (~stopped).long()
+            close = age >= torch.tensor([14, 9])
+            idx, done, stopped, drain, advance, _ = step_stream_state(
+                live, close, plan, idx, done, stopped, drain, age,
+                stream_sentence_limit(32, plan, idx), turn=torch.tensor(tick))
+            age = torch.where(advance, 0, age)
+            if stopped.all():
+                break
+        assert stopped.all()
+        if not seen[0]:
+            assert (done < plan.count).all()
+            with pytest.raises(ValueError, match='incomplete sentence'):
+                confirm(p, q, delivery, [0, 2])
+            q.abort()
+            assert p.take('cpu') is delivery
+            inspect(q, delivery)
+        packet = BreakPacket()
+        with packet.training_brick(2, 'cpu', queued=True):
+            q.propose(done, packet, lambda n: p.publish(cursor, brick, n))
+            packet.before_step()
+        for target, ids in zip(seen, ds.last_source_indices, strict=True):
+            target.extend(ids)
+        if not ds.all_done():
+            restored = SentenceStreamDataset(rows, 2)
+            restored.restore_cursor(ds.cursor_state())
+            assert producer(restored, batch_rounds=20).take('cpu')[0].all_sources == p.take('cpu')[0].all_sources
+    assert seen == [list(range(10)), list(range(10, 20))]

@@ -311,6 +311,7 @@ class SentenceReplay:
     def stage(self, page, brick):
         if self.pending is not None:
             raise RuntimeError('sentence delivery pending')
+        self.dynamic = isinstance(page, Arrivals) and bool(brick.batch_rounds)
         self.drain_on_first = isinstance(page, Arrivals) and any(brick.stops_brick)
         if isinstance(page, Arrivals):
             return self._refill(page, brick)
@@ -382,7 +383,9 @@ class SentenceReplay:
         r, ok = self.pending
         n = counts.long()
         expected = r.written-r.read if self.admitted is None else self.admitted
-        if self.drain_on_first:
+        if self.dynamic:
+            ok = ok & (n >= expected.clamp_max(1)) & (n <= expected)
+        elif self.drain_on_first:
             # Each live lane finishes at least its current sentence. Only
             # a nonempty lane exhausting its offer may initiate the drain.
             drained = ((n == expected) & (expected > 0)).any()

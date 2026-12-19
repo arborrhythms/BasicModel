@@ -22,6 +22,7 @@ class StreamBrickBatch:
     target: int
     separator: str = " "
     continuous: bool = False
+    batch_rounds: int = 0
 
     @property
     def counts(self) -> list[int]:
@@ -69,6 +70,7 @@ class LaneStreamPlan(NamedTuple):
 
     refill_until: int = 0
     document_end: torch.Tensor | None = None
+    latest_start: torch.Tensor | None = None
 
     def to(self, device) -> LaneStreamPlan:
         """Move tensor fields to ``device`` if needed."""
@@ -82,6 +84,7 @@ class LaneStreamPlan(NamedTuple):
             self.target,
             self.max_packed, self.max_words, self.max_occurrences, self.round_bound, self.refill_until,
             None if self.document_end is None else self.document_end.to(device),
+            None if self.latest_start is None else self.latest_start.to(device),
         )
 
 
@@ -181,6 +184,18 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
         documents = torch.tensor([row + [False]*(S-len(row)) for row in brick.lane_hard_eos],
                                  dtype=torch.bool)
 
+    latest_start = None
+    if ring and not (brick.continuous and any(brick.stops_brick)):
+        bound = max(map(sum, caps))
+        if brick.batch_rounds:
+            # A lane owns its slot for a whole sentence. Its next start
+            # depends only on its own close tick and next sentence cap.
+            # Guarantee progress even for a long first sentence.
+            first = max(row[0] for row in caps if row)
+            bound = min(bound, max(first, brick.batch_rounds))
+            latest_start = bound - (4 * (ends-starts).clamp_min(1) + 8).clamp_max(attention_budget)
+    else:
+        bound = drain_bound(widths, brick.stops_brick, attention_budget) if attention_budget else 0
     return LaneStreamPlan(
         starts=starts,
         ends=ends,
@@ -189,9 +204,7 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
         target=int(brick.target),
         max_packed=S, max_words=max_words, max_occurrences=max_occurrences,
         refill_until=refill_until, document_end=documents,
-        round_bound=(max(map(sum, caps)) if ring and not (brick.continuous and any(brick.stops_brick))
-                     else drain_bound(widths, brick.stops_brick, attention_budget)
-                     if attention_budget is not None else 0),
+        round_bound=bound, latest_start=latest_start,
     )
 
 
@@ -257,16 +270,25 @@ def step_stream_state(present: torch.Tensor, rounds_closed: torch.Tensor, plan: 
                       sent_idx: torch.Tensor, completed: torch.Tensor,
                       lane_stopped: torch.Tensor, brick_stopping: torch.Tensor,
                       sent_rounds: torch.Tensor | None = None,
-                      sent_limit: torch.Tensor | None = None):
+                      sent_limit: torch.Tensor | None = None, turn=None):
     """Admit until the first target closes, then drain each in-flight sentence once."""
     closed_eff = rounds_closed
     if sent_rounds is not None and sent_limit is not None:
         closed_eff = closed_eff | (sent_rounds >= sent_limit)
     finished = present & ~lane_stopped & closed_eff
     next_completed = completed + finished.long()
-    hit_target = (finished & plan.stops_brick & (next_completed >= plan.count)).any()
-    next_stopping = brick_stopping | hit_target
-    can_advance = finished & ~next_stopping & (sent_idx + 1 < plan.count)
+    if plan.latest_start is None:
+        hit_target = (finished & plan.stops_brick & (next_completed >= plan.count)).any()
+        next_stopping = brick_stopping | hit_target
+        can_advance = finished & ~next_stopping & (sent_idx + 1 < plan.count)
+    else:
+        # Rebatch in place. A new sentence inherits its stream's physical
+        # row, avoiding an STM gather or a global fastest-lane predicate.
+        successor = sent_idx + 1
+        slot = successor.clamp_max(plan.max_packed - 1)
+        latest = plan.latest_start.gather(1, slot[:, None]).squeeze(1)
+        can_advance = finished & (successor < plan.count) & (turn <= latest)
+        next_stopping = brick_stopping
     next_sent_idx = sent_idx + can_advance.long()
     # Closing admission never interrupts a sentence already in progress.
     next_stopped = lane_stopped | (finished & ~can_advance)

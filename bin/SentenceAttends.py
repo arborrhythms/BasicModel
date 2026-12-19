@@ -1840,7 +1840,7 @@ class Attends:
                     brick_stopping = brick_stopping | (rounds.turn >= stream_plan.refill_until)
                 (sent_idx, completed, lane_stopped, brick_stopping, can_advance, next_closed) = step_stream_state(
                     self.present, rounds.closed, stream_plan, sent_idx, completed, lane_stopped, brick_stopping,
-                    sent_rounds=next_sent_rounds, sent_limit=sent_limit)
+                    sent_rounds=next_sent_rounds, sent_limit=sent_limit, turn=rounds.turn)
                 next_sent_rounds = torch.where(can_advance, next_sent_rounds.new_zeros(()), next_sent_rounds)
                 rounds = rounds._replace(closed=next_closed)
                 next_cur_live = stream_active_live(s.full_live, s.word_slots, stream_plan, sent_idx)

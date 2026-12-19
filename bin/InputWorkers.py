@@ -150,10 +150,17 @@ class RefillProducer(SentenceProducer):
     The host mirror is needed for lexical staging. Device copies of unconsumed
     rows stay in SentenceReplay. Only the admitted prefix reaches the model.
     """
-    def __init__(self, dataset, depth, workers, encode, *, commit_every=0, drain_on_first=False, **bounds):
+    def __init__(self, dataset, depth, workers, encode, *, commit_every=0, drain_on_first=False,
+                 batch_rounds=0, **bounds):
         super().__init__(dataset, depth, workers, encode, **bounds)
         self.drain_on_first = drain_on_first
+        if batch_rounds < 0 or (batch_rounds and drain_on_first):
+            raise ValueError('dynamic batching requires a positive round window without first-finisher drain')
+        self.batch_rounds = batch_rounds
+        self.partial = drain_on_first or bool(batch_rounds)
         self.group = depth * commit_every
+        if batch_rounds and not self.group:
+            self.group = min(16, 2 * depth)
         if not 0 <= self.group <= 16:
             raise ValueError('refillCommitEvery times sentencesPerBrick must be between 0 and 16')
         self.capacity = 2 * self.group if self.group else min(16, 2 * depth)
@@ -168,7 +175,7 @@ class RefillProducer(SentenceProducer):
         if self.pending is not None or (self.cursor._brick_boundary() and any(self.queues)):
             return
         free = [self.capacity - n for n in self.retained]
-        if self.drain_on_first and self.inflight is not None:
+        if self.partial and self.inflight is not None:
             # Reserve space even if the entire offered prefix stays unread.
             free = [n-len(g) for n, g in zip(free, self.groups, strict=True)]
         if self.group:
@@ -262,7 +269,7 @@ class RefillProducer(SentenceProducer):
         stops = [self.drain_on_first and bool(group) for group in groups]
         packed = StreamBrickBatch([], column(0), column(1), column(2), column(3),
                                    self.starts, self.stage, stops, self.depth,
-                                   continuous=True)
+                                   continuous=True, batch_rounds=self.batch_rounds)
         self.starts = [g[-1][3] if g else old for g, old in zip(groups, self.starts, strict=True)]
         cursor = self.cursor.cursor_state()
         cursor['steps'] = self.starts.copy()
@@ -278,7 +285,7 @@ class RefillProducer(SentenceProducer):
     def publish(self, cursor, brick, completed=None):
         if self.inflight is None or self.inflight[0] is not brick or self.inflight[3] is not cursor:
             raise ValueError('stale continuous sentence receipt')
-        if self.drain_on_first:
+        if self.partial:
             if completed is None:
                 raise ValueError('drain requires confirmed counts')
             for b, (n, group) in enumerate(zip(completed, self.groups, strict=True)):
@@ -286,7 +293,7 @@ class RefillProducer(SentenceProducer):
                 self.starts[b] = group[n-1][3] if n else brick.start_steps[b]
             cursor['steps'] = self.starts.copy()
         super().publish(cursor, brick)
-        if self.drain_on_first:
+        if self.partial:
             self.dataset.last_source_indices = [lane[:n] for lane, n in
                                                 zip(brick.all_sources, completed, strict=True)]
         self.groups = self.inflight = None
