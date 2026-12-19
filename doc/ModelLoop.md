@@ -189,6 +189,12 @@ lanes and preserves the winning pair. Thus a disputed event can be highly
 salient even when the difference of its two lanes is zero. The STM leaf
 holds the selected concept and retains its sensory support.
 
+On the [normalized sparse path](Architecture.md#sparse-conceptual-orders),
+Pi evaluates symbol conjunctions in the current conceptual space. Sigma
+alone raises order. The shared activation cap applies once per reading
+to the current contribution, before delay and bias. It leaves the stored
+vectors used for part and whole comparisons unchanged.
+
 ### Encoding and legacy look requests
 
 `.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept meets the observer, that is at `look`. `look` attends to `.state` as it does to `.where` and `.when`.

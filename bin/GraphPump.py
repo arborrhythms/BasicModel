@@ -290,7 +290,7 @@ def manifest(tick):
         if buffer.surface is None:
             take = take | (tree == names.index('imagine'))
         take = take & (buffer.unit < 0)
-        ids, power = strongest(rows, bottom)
+        ids, power = strongest(rows, bottom, buffer.percepts.size(1))
         buffer = buffer._replace(percepts=torch.where(take[:, None], ids, buffer.percepts),
                                  activity=torch.where(take[:, None], power, buffer.activity))
     field = down.squeeze(2)
@@ -425,17 +425,26 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
         replace_lowest_recency=len(tree) <= STMChunks.TYPES)
 
 
+def responses(rows, sensory, layout):
+    """Read the bank using the dynamic response axis of this opening."""
+    from SentenceAttends import strongest
+    return strongest(rows, sensory, layout.size(-1))
+
+
 def propose(reader, ascent, peak, tree, coordinates):
     """Read the winning occurrence once, before Attention chooses a command."""
-    from SentenceAttends import reading_scope, strongest
+    from SentenceAttends import reading_scope
     s = reader._walk_state
     place = (peak.place if peak.occurrence is None else peak.occurrence).clamp_min(0)
     values = ascent[5].values if peak.occurrence is None else ascent[5].events
     sensory = values[:, s.stream, place]
-    read = (s.regions or {}).get('enqueue_read', strongest) if not torch.compiler.is_compiling() else strongest
-    if read is not strongest and sensory.size(0) > 1:
+    from Memory import STMChunks
+    layout = tree[STMChunks.PERCEPTS]
+    read = (s.regions or {}).get('enqueue_read', responses) if not torch.compiler.is_compiling() else responses
+    if read is not responses:
         torch._dynamo.maybe_mark_dynamic(sensory, 0)
-    ids, activity = read(s.bank.row_ids, sensory)
+        torch._dynamo.maybe_mark_dynamic(layout, 2)
+    ids, activity = read(s.bank.row_ids, sensory, layout)
     stamp = None
     if ascent[7] is not None:
         stamps, _ = ascent[7]

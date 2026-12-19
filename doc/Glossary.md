@@ -19,19 +19,12 @@ supply.
 
 ## The layers
 
-**Pi.** A matrix whose rows are products. A row's value in a reading is the
-product of its members' values, each a number from 0 to 1, so a row is present
-only as far as every member is. Its entries are zero or above; it has no
-negative entry. The symbols' Pi reads two lanes per concept. Each product selects
-a lane from each member, so one symbol can join a cat's for lane with a
-dog's against lane. A request for that product goes back to the selected
-lanes. The first Pi, over percepts, reads presence. A row is a hypercone of the space beneath it: the Pi is
-"identity/generalization on a hypercone", and what falls
-inside the cone is the same thing. A Pi makes what needs all of its members: the *basic
-percepts* at order zero, and the *symbols* above it. Nothing is one to one: a
-row may be read by any number of concepts, and a concept reads up to
-`sigmaInputs` admitted rows (extended by tied concepts when full). It builds upward, from
-*parts*. In the source: `SparsePi4` / `PiLayer3` above order zero, and `SparsePositivePi` (on `SparsePositiveSVDLayer`) for basic percepts.
+**Pi.** A weighted product of memberships. The first Pi reads perceptual
+presence. Above order zero, a symbol's Pi reads concept activations at
+the same order. Its edges define a hypercone in that conceptual space.
+A sparse established row has up to eight inputs. A pass-through uses
+one. A missing mandatory factor blocks the product. The log chart
+implements multiplication with `membership_log`, a weighted sum and exp.
 
 **Not.** The parameter-free reduction of a selected Sigma's evidence.
 Its two piles sum to F for and A against. With `architecture.notScale` at
@@ -61,19 +54,16 @@ vector lies among the others, and its training. It is trained from the activatio
 and not from the surface context, so that concepts that are active together
 come to lie together.
 
-**Sigma.** A selected matrix of weighted sums. Its learned weights are held
-at zero or above. The wiring chooses up to `sigmaInputs` reads per concept.
-Each input lane has its own effective signed coefficient. A positive
-coefficient counts that lane toward F, and a negative one counts it toward A.
-The for lane starts with the signed LDU coefficient W. The against lane
-starts with −W. Two nonnegative learned weights on each selected connection
-adjust the against coefficient upward and downward. Both start at zero, so
-loading weights saved before this change reproduces the original read.
-At order zero a basic percept contributes only its presence, from 0 to 1.
-The *Not* determines how the two sums become the concept's output lanes. A Sigma makes *concepts*: what any one of its members can be
-enough for. A column divides the space beneath it by a hyperplane: the Sigma
-is "set creation / bifurcation on a hyperplane", and what lies on one side
-is the set. In the source: `SelectedSigma`.
+**Sigma.** A weighted sum that makes a concept. Above order zero it
+raises the order of its input symbols. The normalized sparse Sigma is
+linear. Positive edges preserve the evidence lane and negative edges
+exchange the lanes. Established rows have at most eight inputs.
+See [Sparse conceptual orders](Architecture.md#sparse-conceptual-orders).
+
+**Unused mass.** The share of an input column left after assigning
+established and candidate edges. It contributes no evidence. The
+separate activation cap at an order boundary allows weak readings to
+stay weak even when the symbol cones overlap.
 
 **Thing, kind.** What the two epistemic levels of an order make. A Pi makes a
 *thing*, a basic percept or a symbol: which are the same, by a region. A Sigma
@@ -580,10 +570,10 @@ lane. Each selected occurrence carries its `.what`, both endpoints of
 Unselected occurrences remain available in the bank. See the original
 [attended table, §19.116](plans/2026-11-14-sigma-pi-layers.md).
 
-**Attended percepts.** The older setting `architecture.attendedPercepts`
-defaults to 256. It now sizes the list of first-Pi row IDs and strengths
-retained with a leaf and used by motor and tree reads. Several rows can
-respond to one selected occurrence. The change in meaning is recorded in
+**Percept responses.** Several first-Pi rows can respond to one selected
+occurrence. The single pump sizes the leaf's row IDs and strengths from
+the current bank. The legacy separate-look path still accepts
+`architecture.attendedPercepts` (256 by default). For its history see
 [§9.17.5.10, part 3](plans/2026-11-23-item1-4-verbs-in-the-field.md).
 
 **Wire.** A connection with fixed endpoints. Its signal is the value carried

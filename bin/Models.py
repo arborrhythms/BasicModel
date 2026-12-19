@@ -8655,7 +8655,7 @@ class BasicModel(BaseModel):
             import IdentityCredit
             from ViterbiCredit import pump_transition
             self._compiled_sentence_regions.update(
-                pump_deposit=_compile_region(GraphPump.deposit, static=True),
+                pump_deposit=_compile_region(GraphPump.deposit),
                 bind_round=_compile_region(IdentityCredit.bind_round, static=True))
             critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
             if exact_pump:
@@ -8666,7 +8666,7 @@ class BasicModel(BaseModel):
                     pump_symbols=_compile_region(SentenceAttends.pump_symbols),
                     sigma_updates=_compile_region(LocalLearning.sigma_updates),
                     round_masks=_compile_region(SentenceAttends.round_masks),
-                    enqueue_read=_compile_region(SentenceAttends.strongest))
+                    enqueue_read=_compile_region(GraphPump.responses))
                 network = getattr(self, 'attention_network', None)
                 if network is not None:
                     network._compiled_nodes = _compile_region(TreeRead.node_rows, static=True)
@@ -24421,6 +24421,9 @@ class BasicModel(BaseModel):
             index = peak.place.clamp_min(0)
             if _compiled_regions and not torch.compiler.is_compiling():
                 deposit = _compiled_regions.get('pump_deposit', deposit)
+                for t in (current_stm[STMChunks.PERCEPTS], current_stm[STMChunks.PERCEPT_ACTIVITY],
+                          percepts, activity):
+                    torch._dynamo.maybe_mark_dynamic(t, t.ndim - 1)
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
                                  None, percepts, activity, stamp)
             committed = slot >= 0

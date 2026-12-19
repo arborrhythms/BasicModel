@@ -58,6 +58,9 @@ def attach(model, chooser, rule, column, grammar, inputs):
     owner = model._concept_owner()
     regions = None if torch.compiler.is_compiling() else getattr(model, '_compiled_sentence_regions', None)
     kernel = (regions or {}).get('attach_tree', _attach_tree)
+    if kernel is not _attach_tree:
+        for t in (before[C.PERCEPTS], before[C.PERCEPT_ACTIVITY]):
+            torch._dynamo.maybe_mark_dynamic(t, 2)
     if kernel is not _attach_tree and getattr(model, '_packed_replay', None) is not None:
         # The completed operation journal is as long as this brick's drain.
         # Parse nodes have two slots per operation. Even pass-through

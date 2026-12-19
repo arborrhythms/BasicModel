@@ -10134,3 +10134,40 @@ and 82 referenced content codes across all 48 lanes. Of 189 accepted
 leaves, 3 held one response, 84 held two and 102 held three. The mean
 was 2.52 responses in the 256 slots reserved by `attendedPercepts`.
 This is one corpus trace, not an upper bound on the number of responses.
+
+### Single-pump response storage
+
+The 64-seat sensory cortex is unchanged. Single-pump STM starts with zero
+response storage. A text opening counts the rows that can match each
+native span length and uses the largest group as the response width.
+This is an upper bound shared by the batch. It can include inactive
+entries and can exceed 256. The motor canvas also accounts for lexical
+and temporal addresses. Legacy separate-look tests retain their own
+`attendedPercepts` setting.
+
+On ArborStudio, repeating the B=48 S=4 normalized run above gave widths
+27 at warmup and 38, 40, 41 in the steady bricks. The widest steady
+response list used 84% fewer entries than the old fixed 256. A static
+compiler specialization initially recompiled as the width changed.
+With the response axis marked dynamic, all three steady bricks had zero
+new graphs. The 467 completed sentences and 2,400 words took 21.593 s
+with width logging and 21.705 s on the final uninstrumented run
+(110.58 words/s, previously 112.39). All four per-brick reconstruction
+losses matched exactly. Peak sampled driver memory remained 9,028 MiB.
+The fresh MM_early gate reload-certified 1.00 in 56.86 s with the same
+8/8, 8/8, 19/19 and 10/11 scores.
+
+The separate B=4 S=2 eager MPS BF16 queue and ATen audit reported
+0/0/0 producer reads. Warmup and measurement both reported zero direct
+solves, iterative solves, native decompositions and post-init Jacobi calls.
+
+CPU verification covered the sensory cortex, single pump, direct pump,
+sparse work bounds, Attention, temporal articulation, single output,
+parthood, STM and tree operators, defaults and documentation. The two
+groups reported 110 passed with three existing slow measurements excluded,
+and 203 passed with two failures. In the latter group, dequeue produced
+the same visualized ID on two reads, and a serial full-grammar motor
+replay changed from `p` to `l` after another read. Both tests passed
+when rerun together. The cause of the intermittent differences remains
+open. A separate run of the sensory, defaults and documentation checks
+passed all 167 tests.

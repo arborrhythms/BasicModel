@@ -123,10 +123,81 @@ def test_xml_limit_applies_before_ascent_and_until_descent(tmp_path, monkeypatch
             assert field.selected_table.size(1) == field.index.size(1) == 2
             assert field.events.size(2) == ascent[0].evidence.size(2) == 2
             observed.append(source.indexed)
-            return propose(reader, ascent, peak, *args)
+            leaf = propose(reader, ascent, peak, *args)
+            assert leaf.percepts.size(-1) == leaf.activity.size(-1) == source.response_width
+            assert 0 < source.response_width <= len(source.rows) < 256
+            return leaf
         monkeypatch.setattr(GraphPump, 'propose', trace)
         with torch.no_grad(), accelerator_rules():
             model.understand(model.inputSpace.prepInput(['alpha']))
         assert observed and all(index is observed[0] for index in observed)
     finally:
         model.End()
+
+
+def test_native_response_bound_preserves_companions_without_a_fixed_cap(monkeypatch):
+    import BasicPercepts
+    from SentenceAttends import strongest
+
+    # Different extents cannot respond to one located leaf. Every row of
+    # the same extent can, even when there are more than the old 256.
+    widths = [1, 3, 3, 5] + [7] * 257
+    bank = SimpleNamespace(rows=tuple(range(len(widths))), row_ids=torch.arange(len(widths)))
+    basic = SimpleNamespace(place_rows=set(), conjunctions={}, _retired_ephemeral_rows=set(),
+                            is_value=lambda row: False)
+    monkeypatch.setattr(BasicPercepts, 'form_geometry', lambda _, row, **kw: (widths[row],))
+    BasicPercepts.BasicPercepts.prepare_locations(basic, bank)
+    assert bank.response_width == 257
+    values = torch.rand(len(widths), 2).add_(1).requires_grad_()
+    active = bank.native_width[:, None] == torch.tensor([3, 7])
+    with accelerator_rules(), HostReads() as census:
+        ids, power = strongest(bank.row_ids, values * active, bank.response_width)
+    census.assert_boundary()
+    assert ids[0, :2].sort().values.tolist() == [1, 2]
+    assert ids[0, 2:].eq(-1).all()
+    assert ids[1].sort().values.tolist() == list(range(4, 261))
+    power.sum().backward()
+    assert torch.equal(values.grad, active.float())
+
+
+def test_inactive_stream_keeps_its_responses_when_another_batch_resizes():
+    from Memory import ShortTermMemory, STMChunks as C
+
+    stm = ShortTermMemory(batch=2, capacity=2, concept_dim=4)
+    assert stm.state[C.PERCEPTS].numel() == stm.state[C.PERCEPT_ACTIVITY].numel() == 0
+    tree = C.response_layout(stm.state, 3)
+    tree, _ = C.hold(tree, torch.tensor([[1, 2, 3], [4, 5, 6]]), torch.ones(2, 3),
+                     torch.ones(2, dtype=torch.bool), torch.zeros(2, dtype=torch.long))
+    stm.set_state(tree)
+    stm.set_state(C.response_layout(tuple(t[:1] for t in tree), 1))
+    stm.ensure_batch(2)
+    assert stm.state[C.PERCEPTS][:, 0].tolist() == [[1, -1, -1], [4, 5, 6]]
+    assert stm.state[C.PERCEPT_ACTIVITY][:, 0].tolist() == [[1, 0, 0], [1, 1, 1]]
+
+
+def test_narrower_opening_only_replaces_present_lane_responses():
+    from Memory import STMChunks as C
+    before = C.empty(2, 2, 4, percepts=3)
+    before, _ = C.hold(before, torch.tensor([[2, 4, 6], [1, 3, 5]]), torch.ones(2, 3),
+                       torch.ones(2, dtype=torch.bool), torch.zeros(2, dtype=torch.long))
+    present = torch.tensor([True, False])
+    after = C.response_layout(C.forget_percepts(before, present), 1)
+    after, _ = C.hold(after, torch.tensor([[8], [9]]), torch.ones(2, 1), present, torch.zeros(2, dtype=torch.long))
+    merged = C.restore_responses(before, after, present)
+    assert merged[C.PERCEPTS][:, 0].tolist() == [[8, -1, -1], [1, 3, 5]]
+    assert merged[C.PERCEPT_ACTIVITY][:, 0].tolist() == [[1, 0, 0], [1, 1, 1]]
+
+
+def test_output_can_mix_a_wide_stroke_with_a_narrow_held_leaf():
+    from SentenceAttends import Attends
+    power = torch.rand(2, 1, 3)
+    where = torch.rand(2, 1, 24)
+    painted = (torch.tensor([[[3, 2, 1]], [[-1, -1, -1]]]), power, where, torch.tensor([1, 0]))
+    held = (torch.tensor([[[4]], [[5]]]), torch.ones(2, 1, 1), -where)
+    reader = SimpleNamespace(_painted=painted, _held=held, _motor_output=False)
+    ids, strength, place = Attends.output_readings(reader)
+    assert ids.tolist() == [[[3, 2, 1]], [[5, -1, -1]]]
+    assert torch.equal(strength[0], power[0]) and strength[1].tolist() == [[1., 0., 0.]]
+    assert torch.equal(place[0], where[0]) and torch.equal(place[1], -where[1])
+    reader._motor_output = True
+    assert Attends.output_readings(reader)[0] is painted[0]

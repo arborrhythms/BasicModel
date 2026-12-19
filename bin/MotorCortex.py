@@ -29,14 +29,24 @@ from LookNetwork import (
 )
 
 
-def empty_canvas(batch, capacity, attended_width, where_wires=WHERE_WIRES, *, device, dtype):
+def stroke_width(width, articulation):
+    """Per-lane addresses reachable by a stroke, independent of batch size."""
+    lexical = getattr(articulation, 'lexical', None)
+    direct = articulation.percepts.flatten(1).size(1)
+    if lexical is not None:
+        direct += lexical.percepts.flatten(1).size(1)
+    return max(width, direct)
+
+
+def empty_canvas(batch, capacity, attended_width, where_wires=WHERE_WIRES, *, device, dtype,
+                 index_dtype=torch.long):
     """Allocate an empty motor-cortex brush-stroke canvas ``(percepts, activity, where, count)``."""
     B = int(batch)
     C = max(1, int(capacity))
     A = max(1, int(attended_width))
     W = int(where_wires)
     return (
-        torch.full((B, C, A), -1, dtype=torch.long, device=device),
+        torch.full((B, C, A), -1, dtype=index_dtype, device=device),
         torch.zeros((B, C, A), dtype=dtype, device=device),
         torch.zeros((B, C, W), dtype=torch.promote_types(dtype, torch.float32), device=device),
         torch.zeros((B,), dtype=torch.long, device=device),
@@ -323,6 +333,7 @@ class MotorNetwork(nn.Module):
         from SentenceAttends import strongest
 
         query, displacement = self._query(encoded)
+        responses = canvas[0].size(-1)
         temporal = isinstance(articulation, Temporal)
         cursor = self._cursor(displacement, grid, canvas[3], canvas[0].size(1),
                               at=articulation.end(canvas) if temporal and articulation.widths is not None else None)
@@ -338,7 +349,7 @@ class MotorNetwork(nn.Module):
             articulation, where = articulation.from_tree(tree), cursor
             rows, _, local = bottom_rows(slot[:0], articulation, capacity)
             activity = local.activity(query.new_zeros(len(rows), len(slot)))
-            ids, power = strongest(rows, activity)
+            ids, power = strongest(rows, activity, responses)
         else:
             ids = C.gather(tree[C.PERCEPTS], at)
             power = C.gather(tree[C.PERCEPT_ACTIVITY], at)
@@ -347,7 +358,11 @@ class MotorNetwork(nn.Module):
             if articulation is not None:
                 rows, _, local = bottom_rows(slot[:0], articulation, capacity)
                 activity = local.activity(power.new_zeros(len(rows), len(slot)))
-                spoken, strength = strongest(rows, activity)
+                spoken, strength = strongest(rows, activity, responses)
+                extra = responses - ids.size(1)
+                if extra > 0:
+                    ids = F.pad(ids, (0, extra), value=-1)
+                    power = F.pad(power, (0, extra))
                 lexical = strength.gt(0).any(-1, keepdim=True)
                 ids = torch.where(lexical, spoken, ids)
                 power = torch.where(lexical, strength, power)

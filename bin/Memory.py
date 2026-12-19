@@ -106,8 +106,8 @@ class STMChunks:
     TRUTH = 13
     HEADS = 14
     # The percepts a look returned (plan §9.17.5.10, 3): each chunk's rows
-    # of the first Pi (``-1`` none) and their activity, ``attendedPercepts``
-    # wide.
+    # of the first Pi (``-1`` none) and their activity. A pump sizes these
+    # at opening from the native rows that can share an extent.
     PERCEPTS, PERCEPT_ACTIVITY = 15, 16
     # The tree: each node's left and right child; whether a node holds its
     # identity's value.
@@ -1070,6 +1070,29 @@ class STMChunks:
         state[STMChunks.PERCEPT_ACTIVITY] = STMChunks.write(state[STMChunks.PERCEPT_ACTIVITY], slot,
             activity.to(state[STMChunks.PERCEPT_ACTIVITY]), live)
         return tuple(state), torch.where(live, slot, -1)
+
+    @staticmethod
+    def response_layout(state, width):
+        """Resize sentence-local responses without changing the STM node axis."""
+        out = list(state)
+        for field, fill in ((STMChunks.PERCEPTS, -1), (STMChunks.PERCEPT_ACTIVITY, 0)):
+            old = state[field]
+            if old.size(-1) < width:
+                out[field] = torch.nn.functional.pad(old, (0, width - old.size(-1)), value=fill)
+            elif old.size(-1) > width:
+                out[field] = old[..., :width].clone()
+        return tuple(out)
+
+    @staticmethod
+    def restore_responses(before, after, present):
+        """A narrower bank must not truncate responses in lanes without input."""
+        old = before[STMChunks.PERCEPTS].size(-1)
+        if old <= after[STMChunks.PERCEPTS].size(-1):
+            return after
+        out = list(STMChunks.response_layout(after, old))
+        for field in (STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY):
+            out[field] = torch.where(present[:, None, None], out[field], before[field])
+        return tuple(out)
 
     @staticmethod
     def forget_percepts(state, gate):
@@ -3862,8 +3885,10 @@ class ShortTermMemory(Memory, Layer):
             nodes = max(256, int(nodes))
         self._init_nodes = max(STMChunks.nodes(self._init_capacity), int(nodes))
         self._order_caps = tuple(order_caps)
+        self._response_width = 0 if TheXMLConfig.get('architecture.singlePump', default=True) else None
         for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
-                batch, self._init_capacity, concept_dim, nodes=self._init_nodes, order_caps=self._order_caps)):
+                batch, self._init_capacity, concept_dim, nodes=self._init_nodes,
+                percepts=self._response_width, order_caps=self._order_caps)):
             self.register_buffer('_live_'+name, value, persistent=False)
         self._live_capacity = self._init_capacity
         self._live_max_depth_host = 0
@@ -3900,7 +3925,8 @@ class ShortTermMemory(Memory, Layer):
             return
         dev = self._live_buffer.device if device is None else torch.device(device)
         for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
-                batch, self._init_capacity, self._init_concept_dim, nodes=self._init_nodes, order_caps=self._order_caps)):
+                batch, self._init_capacity, self._init_concept_dim, nodes=self._init_nodes,
+                percepts=self._response_width, order_caps=self._order_caps)):
             self.register_buffer('_live_' + name, value.to(dev), persistent=False)
         self._init_batch = self._active_batch = batch
         self._live_max_depth_host = 0
@@ -3944,13 +3970,22 @@ class ShortTermMemory(Memory, Layer):
     def set_state(self, state):
         if len(state) != len(STMChunks.FIELDS):
             raise ValueError('STM requires the complete shared chunk state')
+        if state[STMChunks.PERCEPTS].shape != state[STMChunks.PERCEPT_ACTIVITY].shape:
+            raise ValueError('STM percept IDs and activity must have the same layout')
         batch = state[0].shape[0]
         self.ensure_batch(batch)
         compiling = torch.compiler.is_compiling()
         for name, value in zip(STMChunks.FIELDS, state):
             previous = getattr(self, '_live_'+name)
             if value.shape[1:] != previous.shape[1:]:
-                raise ValueError('STM chunk shape exceeds its construction')
+                if (name not in ('chunk_percepts', 'chunk_percept_activity')
+                        or value.ndim != 3 or value.size(1) != previous.size(1)):
+                    raise ValueError('STM chunk shape exceeds its construction')
+                if batch < self._init_batch:
+                    width = max(value.size(-1), previous.size(-1))
+                    fill = -1 if name == 'chunk_percepts' else 0
+                    previous = torch.nn.functional.pad(previous, (0, width - previous.size(-1)), value=fill)
+                    value = torch.nn.functional.pad(value, (0, width - value.size(-1)), value=fill)
             if (name == 'chunk_truth' and not compiling
                     and value.device == previous.device and value.dtype == previous.dtype):
                 with torch.no_grad():

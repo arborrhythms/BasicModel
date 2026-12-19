@@ -202,6 +202,7 @@ class PerceptBank:
     row_keys: tuple = field(default=(), init=False, repr=False, compare=False)
     row_ids: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     where_meta: tuple = field(default=None, init=False, repr=False, compare=False)
+    response_width: int = field(default=0, init=False, repr=False, compare=False)
     native_width: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     rows_read_meta: tuple = field(default=None, init=False, repr=False, compare=False)
 
@@ -3015,6 +3016,11 @@ class BasicPercepts(nn.Module):
         widths = [0 if row in self.place_rows or row in self.conjunctions
                   or row in self._retired_ephemeral_rows or self.is_value(row)
                   else form_geometry(self, row, width_only=True)[0] for row in bank.rows]
+        # perceive() admits only native rows of the selected extent.
+        # Their largest equivalence class bounds a leaf without a GPU count.
+        from collections import Counter
+        counts = Counter(w for w in widths if w > 0)
+        object.__setattr__(bank, 'response_width', max(counts.values(), default=1))
         object.__setattr__(bank, 'native_width', bank.row_ids.new_tensor(widths))
 
     def sensory_cache(self, bank):

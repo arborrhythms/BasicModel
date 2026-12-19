@@ -1607,24 +1607,26 @@ class Attends:
         slots = (count - 1, count, count)
         buffer = self._open_buffer()
         B_init = len(self.present)
-        if grammar[2][0] is not None:
-            # Nothing is painted yet: readings of no node, and none counted.
-            tree = grammar[2][0]
-            none = STMChunks.held_percepts(tree, torch.zeros_like(STMChunks.held(tree)))
-            ids, activity, where = none
-            buffer = buffer._replace(painted=(ids, activity, where.to(torch.promote_types(where.dtype, torch.float32)),
-                                               torch.zeros_like(tree[STMChunks.DEPTH])))
-        elif s.has_act:
-            buffer = buffer._replace(
-                painted=empty_canvas(
-                    B_init,
-                    max(8, s.W),
-                    attended_capacity(),
-                    WHERE_WIRES,
-                    device=inputs.current.device,
-                    dtype=inputs.current.dtype,
-                )
-            )
+        opening_tree = tree = grammar[2][0]
+        if tree is not None or s.has_act:
+            if self.model.single_pump:
+                from MotorCortex import stroke_width
+                width = s.bank.response_width or max(1, len(s.bank.rows))
+                if tree is not None:
+                    tree = STMChunks.response_layout(tree, width)
+                    grammar = (*grammar[:2], (tree, *grammar[2][1:]), *grammar[3:])
+                if self.articulation is not None:
+                    width = stroke_width(width, self.articulation)
+            else:
+                width = attended_capacity()
+            # No node has painted yet. Avoid gathering the entire tree to
+            # manufacture a blank canvas, especially when its width differs.
+            columns = (min(tree[STMChunks.BUFFER].size(1), STMChunks.nodes(STMChunks.entries(tree)))
+                       if tree is not None else max(8, s.W))
+            like = tree[STMChunks.BUFFER] if tree is not None else inputs.current
+            buffer = buffer._replace(painted=empty_canvas(
+                B_init, columns, width, WHERE_WIRES, device=like.device, dtype=like.dtype,
+                index_dtype=tree[STMChunks.PERCEPTS].dtype if tree is not None else torch.long))
         bind_links = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None) if self.model.single_pump else None
@@ -1681,7 +1683,6 @@ class Attends:
         stream_plan = getattr(s, 'stream_plan', None)
         if programs:
             import PumpPrograms
-            from architecture import WHERE_WIRES
             stream_carry, empty_pump = PumpPrograms.start(
                 self.present, stream_plan.count, budget, inputs.current, len(s.bank.row_ids), WHERE_WIRES + 2)
         elif stream_plan is not None:
@@ -2456,8 +2457,9 @@ class Attends:
                     inspect = (scheduled[11] >= 0) & (tree == names.index('visualize'))
                     if free(inspect) and inspect.any():
                         ids, powers = self._visualize_entry(STMChunks.act(previous_stm, inspect))
-                        buffer = buffer._replace(percepts=torch.where(inspect[:, None], ids, buffer.percepts),
-                                                 activity=torch.where(inspect[:, None], powers, buffer.activity))
+                        ids, powers = select_readings(inspect, (ids, powers),
+                                                      (buffer.percepts, buffer.activity))
+                        buffer = buffer._replace(percepts=ids, activity=powers)
                 region = torch.zeros_like(carry.region)
                 if previous_stm is not None and ('visualize' in enabled_tree or 'imagine' in enabled_tree):
                     root = STMChunks.root(previous_stm)
@@ -2729,6 +2731,9 @@ class Attends:
                                     OverflowError, streams=True)
             self.wff = scheduled[1].compilation
             grammar = WffRound.finish(grammar)
+        if pump and opening_tree is not None:
+            final_tree = STMChunks.restore_responses(opening_tree, grammar[2][0], self.present)
+            grammar = (*grammar[:2], (final_tree, *grammar[2][1:]), *grammar[3:])
         close_state(grammar)
         if pump:
             self._field_count = 0
@@ -4358,9 +4363,14 @@ class Attends:
         (:meth:`Memory.STMChunks.held_percepts`)."""
         if self._painted is None:
             return self._held
-        acted = (self._painted[3] > 0) | getattr(self, '_motor_output', False)
-        return tuple(torch.where(acted.reshape(-1, *([1] * (whole.ndim - 1))), part.to(whole), whole)
-                     for part, whole in zip(self._painted[:3], self._held))
+        painted = self._painted[:3]
+        if getattr(self, '_motor_output', False):
+            return painted
+        # A lexical stroke may address more rows than a single native
+        # extent. Align the alternatives only for this mixed readout.
+        ids, activity = select_readings(self._painted[3] > 0, painted, self._held)
+        where = torch.where(self._painted[3][:, None, None] > 0, painted[2], self._held[2])
+        return ids, activity, where
 
     def end(self):
         """Close the path's looks: with the unit delay, its kept field is
@@ -4458,7 +4468,7 @@ def aligned(to, ids, evidence):
 
 def returned(bank, values):
     """What a look returned, as its STM slot holds it: the
-    ``attendedPercepts`` rows of the first Pi of greatest value under its
+    requested number of rows of the first Pi of greatest value under its
     map ``values`` ``[R, B]`` (of ``bank.rows``, :func:`lit_rows`), each
     row, ``index`` ``[B, A]`` (``-1`` for none), and its value, ``activity``
     ``[B, A]``, which keeps its gradient to the request that made the map.
@@ -4467,7 +4477,9 @@ def returned(bank, values):
     rows = bank.rows
     if not torch.is_tensor(rows) and values.numel():
         rows = row_table(bank, 'percepts', rows, values.device)
-    return strongest(rows, values)
+    # The opening spans all extents. Only the selected leaf is restricted
+    # to a single native length.
+    return strongest(rows, values, len(rows) if bank.response_width else None)
 
 
 def split_entry(language, stm, gate, choice):
@@ -4527,9 +4539,21 @@ def reversed_parts(module, value, **options):
     return tuple(parts) if isinstance(parts, (tuple, list)) else (parts,)
 
 
-def strongest(row_ids, values):
-    from BasicPercepts import attended_capacity
-    A = attended_capacity()
+def select_readings(mask, selected, other):
+    """Select complete first-Pi responses, aligning unequal widths only at the merge."""
+    width = max(selected[0].size(-1), other[0].size(-1))
+    def align(pair):
+        ids, power = pair[:2]
+        extra = width - ids.size(-1)
+        if not extra:
+            return ids, power
+        return F.pad(ids, (0, extra), value=-1), F.pad(power, (0, extra))
+    return tuple(torch.where(mask.reshape(-1, *([1] * (b.ndim - 1))), a.to(b), b)
+                 for a, b in zip(align(selected), align(other)))
+
+
+def strongest(row_ids, values, width=None):
+    A = attended_capacity() if width is None else width
     if values.ndim == 3 and values.shape[-1] == 2:
         values = values.clamp_min(0.).sum(-1)
     R, B = values.shape

@@ -904,9 +904,15 @@ order. Each seat carries the selected `.what` and `.where`, the original
 that selection. Attention can shift on the next pump without encoding
 the input again.
 
-The separate `architecture.attendedPercepts` limit (256) counts first-Pi
-responses retained with a leaf or motor stroke. Several responses can
-describe one occurrence. See the [sensory cortex measurements](Testing.md#indexed-text-bank-and-bounded-sensory-cortex).
+**What an STM leaf retains.** A located occurrence can activate several
+first-Pi rows. A text leaf can only carry rows of its own span length.
+At opening, count the bank rows for each positive length and take the
+largest count. This bounds the response list without reading activations
+back from the device. For example, a bank with three one-byte rows and
+two two-byte rows needs room for three responses per leaf. The motor
+canvas also allows for the addresses a lane can articulate. The older
+`architecture.attendedPercepts` setting applies to the separate-look path.
+See the [sensory cortex measurements](Testing.md#indexed-text-bank-and-bounded-sensory-cortex).
 
 **A look is an activity over the bank.** The match on what, where and
 when determines which requests reach an occurrence. Its mean openness
@@ -1694,6 +1700,50 @@ See [Thought-operator contracts](QueryContracts.md).
 
 ## Sigma and Pi Layers
 
+### Sparse conceptual orders
+
+On the sparse single pump, the graph reads activations at stable addresses.
+Above the sensory entry, one step is
+`concept[k] → Pi[k] → symbol[k] → Sigma[k] → concept[k+1]`.
+Pi stays at the same order. A symbol's hypercone lies in the conceptual
+space of its operands. It needs neither a separate coordinate space nor
+a coordinate formed by averaging its active members.
+
+An established Pi or Sigma row reads **at most eight** inputs. A
+pass-through symbol can use just one. Pi evaluates its conjunction as a
+weighted sum of log memberships followed by exp. An unused input position
+contributes the multiplicative identity. An absent mandatory member
+blocks the product. An entirely empty row is silent. Wide candidates
+retain their own weights until admission.
+
+With `architecture.columnNormalizedSigmaPi=true` two distinct limits apply.
+
+* **Edge mass at publication.** For each input column of either learned
+  bank, the sum of absolute weights plus unused mass is one. Established
+  edges take precedence, candidates can use the remainder, and any
+  unassigned mass stays unknown.
+* **Activation mass between orders.** Overlapping symbols can all respond
+  to one reading. Cap their combined activity across both poles at one,
+  leaving weaker totals alone. For example, two same-pole responses of
+  0.9 and 0.6 contribute approximately 0.6 and 0.4 after scaling.
+  Responses of 0.3 and 0.2 retain their values.
+
+The signed linear Sigma preserves the pole on positive edges and swaps
+poles on negative edges. The two nonnegative piles can coexist. In the
+local-learning window, `SparseGraph._window_core` divides the projected
+current contribution by the shared divisor before adding delay and bias.
+This avoids materializing a normalized symbol page. Mereological
+comparisons use the stored concept vectors on their common basis.
+Overlapping responses can compete for activation without changing those
+vectors. See the [order-boundary derivation](plans/2026-12-19-order-boundary-normalization.md)
+and [measurements](Testing.md#order-boundary-normalization).
+
+### Earlier signed layer formulation
+
+The following account describes the signed scalar formulation and its
+LDU parameterization. For the sparse paired-lane execution path use
+[Sparse conceptual orders](#sparse-conceptual-orders) above.
+
 The model has one structure at every order, order zero included: a Pi, then the Not, then a Sigma. A Pi makes rows that need all
 their members; the Not gives each row's value and its not-value; a Sigma
 weighs what it reads into concepts. **Evidence in perception is positive**: a basic
@@ -1793,16 +1843,9 @@ by least squares where there are as many concepts as inputs or more, and not
 otherwise; a signed value on the way back is replaced by its two unsigned
 parts before a percept or a symbol holds it.
 
-**Edge mass is normalized** (Alec, 2026-12-19). Read an input's outgoing
-weights as a probability distribution: the absolute weights on its edges sum
-to one at most, and what is left over is unknown, not an extra vote
-(`SigmaPiOperator.column_simplex`). A column already within its budget is
-left as it is, so one edge at .7 stays .7 with .3 unknown. Established edges
-take their mass first and candidates share the remainder. A Pi's output over
-all its rows and both lanes is held to a total of one in the same way
-(`partition`), without raising a smaller total, and the Sigma then reads
-without its `tanh`. `architecture.columnNormalizedSigmaPi` turns this on; it
-is false by default.
+**Normalized variant.** The optional column and activation budgets
+are described in [Sparse conceptual orders](#sparse-conceptual-orders).
+The XML default for `columnNormalizedSigmaPi` remains false.
 
 On the way down, the share of a request that an input receives is
 accordingly a fraction, never more than one: a request of 1 on a concept that

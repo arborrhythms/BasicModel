@@ -19,6 +19,8 @@
     <projectOnDemand>false</projectOnDemand>
     <!-- One matched graph pump per cognitive step (implies synchronous rounds). -->
     <singlePump>true</singlePump>
+    <parallelWff>false</parallelWff>
+    <wffAssignments>8</wffAssignments>
     <!-- Reserve promoted receptive-field rows, learned as SparseGraph banks. -->
     <sparseGraph>false</sparseGraph>
     <!-- At each local commit, the soft threshold (a share of each row's peak)
@@ -76,7 +78,7 @@
     <structureReadThreshold>0.001</structureReadThreshold>
     <!-- Located occurrences presented by value per lane per text pump. -->
     <sensoryCortex>64</sensoryCortex>
-    <!-- Maximum first-Pi responses kept with an STM leaf and motor stroke. -->
+    <!-- Legacy separate-look response limit. Single-pump leaves use the input bank. -->
     <attendedPercepts>256</attendedPercepts>
     <!-- The input's reconstruction, leaf by leaf: the sharpness of the match
          of a recreated .what against the percept codebook (on the cosine),
@@ -441,6 +443,11 @@
     </data>
 
     <training>
+      <refillCommitEvery>0</refillCommitEvery>
+      <roundsPerCommit>0</roundsPerCommit>
+      <dynamicBatchRounds>0</dynamicBatchRounds>
+      <refillDrainFirst>false</refillDrainFirst>
+      <continuousRefill>false</continuousRefill>
       <noBackprop>false</noBackprop>
       <sigmaPiCostCritic>false</sigmaPiCostCritic>
       <sigmaPiCostHidden>8</sigmaPiCostHidden>
