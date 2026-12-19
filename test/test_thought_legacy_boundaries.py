@@ -44,11 +44,10 @@ def test_legacy_checkpoint_return_underflow_is_rejected_atomically():
     assert restored.get_what_slots() == before
 
 
-def test_nonzero_return_support_requires_its_complete_proposition():
+def test_nonzero_finish_support_requires_its_complete_proposition():
     memory = WhatInteractionMemory(capacity=32)
     memory.begin_thought_episode(_meaning(), work_budget=8)
-    memory.descend_thought(_meaning())
     before = memory.thought_history()
     with pytest.raises(ValueError, match="proposition|meaning"):
-        memory.return_thought(support_true=0.5)
+        memory.finish_thought(support_true=0.5)
     assert memory.thought_history() == before

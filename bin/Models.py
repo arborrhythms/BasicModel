@@ -6402,7 +6402,7 @@ class BasicModel(BaseModel):
 
         Every checked result becomes a serial candidate slot. The shared
         grammar chooser selects the next operation, with conclude gated by
-        open references and the remaining work. Nested returns preserve
+        open references and the remaining work. Results preserve
         both evidence poles and the witnessing occurrence references.
         """
         if not isinstance(meaning, ConceptualMeaning):
@@ -6420,8 +6420,7 @@ class BasicModel(BaseModel):
             raise RuntimeError("selected thought has no installed grammatical thought registry")
         memory = self._what_memory()
         if memory is None or not all(hasattr(memory, name) for name in (
-                "begin_thought_episode", "commit_thought", "descend_thought",
-                "return_thought", "finish_thought", "thought_state",
+                "begin_thought_episode", "commit_thought", "finish_thought", "thought_state",
                 "thought_history", "thought_reference")):
             raise RuntimeError("selected thought requires the interaction memory owner")
         registry._thought_row = row
@@ -6541,10 +6540,6 @@ class BasicModel(BaseModel):
             if kind == "thought":
                 record = memory.commit_thought(
                     current, operation=operation, result=result, **keyword)
-            elif kind == "descend":
-                record = memory.descend_thought(current, **keyword)
-            elif kind == "return":
-                record = memory.return_thought(current, result=result, **keyword)
             elif kind == "finish":
                 record = memory.finish_thought(current, result=result, **keyword)
             else:  # pragma: no cover - private controller invariant
@@ -6571,17 +6566,17 @@ class BasicModel(BaseModel):
                     and meter.spent > recorded_spend):
                 # Context reads can spend the last unit before any executor
                 # runs. Record that already-paid work, inducing the ordinary
-                # cutoff; the subsequent return/finish drain costs nothing.
+                # cutoff; the subsequent finish costs nothing.
                 outcome["record"] = event("thought", current, outcome["evidence"],
                     operation="conclude", sources=refs(current))
             return outcome
 
         def candidates(current, state):
-            # Each context's begin/descent record already owns its question.
+            # The episode's begin record already owns its question.
             # A grammar what alternative refers to that occurrence directly.
             initiating = next(record for record in reversed(memory.thought_history(b=row))
                               if record.episode == episode and record.level == state.level
-                              and record.kind in ("begin", "descend"))
+                              and record.kind == "begin")
             history = tuple(record for record in memory.thought_history(b=row)
                             if record.episode == episode and record.level == state.level)
             return stream_candidates(registry, state.contexts[-1].initial, state.contexts[-1].meaning,
@@ -6697,8 +6692,6 @@ class BasicModel(BaseModel):
                     memory.cutoff_thought(b=row, reason="query_error")
                 state = memory.thought_state(b=row)
                 if state is not None and not state.finished:
-                    while memory.thought_state(b=row).level:
-                        memory.return_thought(current, b=row)
                     memory.finish_thought(current, b=row)
                 raise
             semantic_id = selected.semantic_id
@@ -6800,8 +6793,6 @@ class BasicModel(BaseModel):
             if state is not None and not state.finished:
                 if not state.forced:
                     memory.cutoff_thought(b=row, reason="controller_error")
-                while memory.thought_state(b=row).level:
-                    memory.return_thought(meaning, b=row)
                 memory.finish_thought(meaning, b=row)
             raise
         records = tuple(record for record in memory.thought_history(b=row)
