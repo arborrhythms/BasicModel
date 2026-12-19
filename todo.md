@@ -163,11 +163,16 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   [integrated tier1 + bind-credit MPS bf16 acceptance](doc/Testing.md#integrated-claudepost-integration-tier1--codexbind-credit-grammar-regions-mps-bf16-verification-2026-12-18)
   passed (`0/1/0` reads with and without `--bind-target-critic`, `age 1.00` in `88.05s`).
   [Continuous GPU execution](doc/plans/2026-12-18-continuous-gpu-execution.md)
-  has [frame, compilation and queue measurements](doc/Testing.md#continuous-execution-from-3c6a7fa3aa).
-  Finish model-level tensor publication and replay across ragged lane rewind,
-  rerun both compiled native censuses and three age gates. Both sizes reached
-  zero brick-1 graphs in separate runs. Profile the B=16 S=4 slowdown from
-  14.085 to 29.301 s inside the brick. The 208 ms gap cannot explain it.
+  (merged with `claude/post-integration-tier1` `19b11439fc` at `aac6856140`, `test_attention_look_act.py` reconciled at `0c0ba3d2dc`)
+  passed [integrated MPS bf16 verification](doc/Testing.md#integrated-post-integration-tier1--continuous-gpu-execution-mps-bf16-verification-2026-12-18):
+  `0` brick-1 graphs and `0/0/0` reads/decomps on both `B=8 S=1` (`4.206s`, `4,892 MiB`) and `B=16 S=4` (`28.433s`, `5,404 MiB`),
+  3× `age_gate` `1.00` in **`66.55–70.26s`** (down from `88.05s`).
+  Diagnosed the `14.085s → 27.685s` slowdown: `bin/Models.py:8650` flipped `_compiled_narrow=True`, switching to
+  `_bucketed_look_field_caps` (`bin/Spaces.py:16407-16420`), inflating `pool_elements` **`7.0×`** (`29.11B → 203.74B`) and
+  `up.field` **`28×`** (`340 → 9,532 ms`), plus `+7.72s` from compiling `narrow`/`field_reverse`/`chunk_apply` with
+  `pool_fn=None` (`bin/Spaces.py:17362`), `tile=32` (`bin/Symbols.py:292`), and untiled `field_factor` (`bin/BasicPercepts.py:428`).
+  Meanwhile `_refresh_core` + `deposit` + `bind_round` + `OperatorCritic.forward` saved `1.62s`.
+  Next round: fix `_bucketed_look_field_caps` + `narrow` regression, cut `imagine`/`FieldPi` padded volume, compile remaining per-round single-pump kernels toward `10 sent/s` (`≤ 5.3s`/brick), and wire `ContinuousBrick` duplex replay into `BasicModel`.
   The [CPU factorial comparison](doc/Testing.md#identity-credit-and-located-reading) leaves a residual shift beyond the inventory and final candidate bound. Repeat the ablations on MPS before attributing the `0.33544 → 0.72285` change.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.

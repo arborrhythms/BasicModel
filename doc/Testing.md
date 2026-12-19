@@ -8672,3 +8672,42 @@ The final combined CPU run passed 156 tests with one existing spawn
 guard in the DataLoader pickling test. That test passed alone in a fresh
 process. Antigravity should repeat both compiled native audits, measure
 driver peaks, capture kernel boundaries and run three fresh age gates.
+
+### Integrated post-integration-tier1 + continuous-gpu-execution MPS bf16 verification (2026-12-18)
+
+Merged onto `3c6a7fa3aa` (`main` → `aac6856140`, zero conflicts):
+- `origin/claude/post-integration-tier1` (`19b11439fc`, 3 commits: unwritten clause operands, closed idea values, serial loop tests).
+- `origin/codex/continuous-gpu-execution` (`b103c1b946`, 6 commits: Stages 0–2 frames, Metal regions, `InputWorkers`, `ContinuousBrick` duplex replay).
+- Reconciled `test/test_attention_look_act.py` (`0c0ba3d2dc`) to native 2-place `WHERE_WIRES = 24` (`POINT_WIRES = 12`, `span_band` on `_places()`), unblocked by Claude's `0d92ef746d`.
+
+**CPU verification (`BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`):**
+- 16-file core/merged/doc suite: `350 passed, 3 failed` (only the 3 stale 2-place `.where` assertions in `test/test_attention_look_act.py`); after `0c0ba3d2dc`, `test/test_attention_look_act.py` passed `22/22` (`353/353` total).
+
+**Compiled native audits (`MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune`, `MPS bf16`, `--sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic --queue-audit --aten-census --solve-audit --decomposition-audit`):**
+- `B=8 S=1`: brick 0 `16` graphs `73.095s` (compile-included), brick 1 **`0` graphs**, **`0/0/0` producer reads**, **`0/0/0` decompositions**, **`0` Jacobi**, `2` row inverses, `4.206s` (`1.902 sent/s`, `9.273 words/s`), recon `0.693885`, driver `4,892 MiB`. Queued delivery: `51,592 B`, `0.051 ms` submit, `61.33 ms` interval, `0.135 ms` wait+decode.
+- `B=16 S=4`: brick 0 `16` graphs `93.532s` (compile-included), brick 1 **`0` graphs**, **`0/0/0` producer reads**, **`0/0/0` decompositions**, **`0` Jacobi**, `2` row inverses, `28.433s` (`1.864 sent/s`, `9.285 words/s`), recon `0.744672`, driver `5,404 MiB`. Queued delivery: `439,816 B`, `0.088 ms` submit, `89.27 ms` interval, `0.722 ms` wait+decode.
+
+**`B=16 S=4` Inductor benchmarks & `14.085s → 27.685s` regression diagnosis (`bench_tree_pump.py`, brick 1, `0` graphs):**
+
+| Config | Brick 1 s | Sent/s | Driver MiB | Notes |
+|---|---:|---:|---:|---|
+| Prior `3c6a7fa3aa` clean | `14.085` | `3.763` | `4,460` | `up.field` `340 ms`, `pool_elements` `29.11B`, `window_sources` `55,360` |
+| `0c0ba3d2dc` clean (`IOBUF=24 REALIZE=28`) | `27.685` | `1.914` | `5,404` | Brick 0 warm cache `31.856s`; recon `0.744672` |
+| `0c0ba3d2dc` `IOBUF=16 REALIZE=8` A/B | `27.338` | `1.939` | `5,404` | Fusion caps account for only `~0.35s` |
+| `narrow`/`field_reverse`/`chunk_apply` eager | `19.961` | `2.655` | `5,916` | `-7.72s` (`+39%`); recon `0.744185` |
+| All 7 new regions eager | `21.583` | `2.456` | `5,916` | `_refresh_core` + `deposit` + `bind_round` + `OperatorCritic.forward` **saved `1.62s`** |
+| Profiled (`narrow`/`rev`/`chunk`/`refresh` eager) | `25.564` | `2.073` | `5,916` | `up.field` **`9,532 ms`**, `pool_elements` **`203.74B`** (`7.0×`), `window_sources` `350,848` (`6.34×`) |
+
+Root cause:
+1. `bin/Models.py:8650` turned `self._compiled_narrow = True` under `noBackprop=true`, switching `bin/SentenceAttends.py:3178-3181` from `_look_field_caps` to `_bucketed_look_field_caps` (`bin/Spaces.py:16407-16420`, `floor = 256 if order == 0 else 64` + power-of-2 rounding). That inflated `pool_elements` **exactly `7.0×`** (`29,105,086,464 → 203,735,605,248`), `window_sources` **`6.34×`** (`55,360 → 350,848`), and `up.field` **`28×`** (`340 ms → 9,532 ms`, `+9.19s`).
+2. Compiling `narrow`/`FieldReverse._reverse_core`/`ChunkJournal._apply_core` on those bloated tensors (with `pool_fn = None` inside `is_compiling()` at `bin/Spaces.py:17362`, `tile = 32` at `bin/Symbols.py:292`, and untiled `field_factor` at `bin/BasicPercepts.py:428`) added another **`+7.72s`** (`19.961s → 27.685s`).
+3. Every other phase in the brick-1 profile matched `3c6a7fa3aa` closely: `imagine` `2,569 ms` (vs `2,561`), `run` `1,113` (vs `1,128`), `attach` `1,079` (vs `1,084`), `_pump_up` `1,020` (vs `922`), `count_window` `878` (vs `861`), `up._field_pi_columns` `775` (vs `587`), `_pending` `737` (vs `734`), `append` `633` (vs `633`), `evaluate` `616` (vs `616`), `_choose_round` `551` (vs `565`), `enqueue` `485` (vs `619`), `stm` `398` (vs `399`), `_compose_at_rows` `382` (vs `324`), `adjust` `347` (vs `346`), `forward` `327` (vs `314`), `units` `316` (vs `356`), `refresh` `264` (vs `262`), `coordinates` `150` (vs `250`), `commit` `25` (vs `63`).
+4. `test/bench_tree_pump.py --profile-rounds` currently Dynamo-breaks because it wraps `BasicPercepts.read_bank` and `SparseGraph.Sigma.refresh`, which now execute inside compiled `SentenceAttends.narrow` and `Salience._refresh_core`.
+
+**Duplex replay smoke (`test/bench_duplex.py --device mps`):**
+- Exact match with CPU reference. Submit / tail sync / host snapshot ms: eager `0.3528 / 0.7172 / 2.4894`, compiled `0.1650 / 0.2318 / 2.4194`.
+
+**3× fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
+- Run 1/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`70.12s`**, `speed 1.29`, `chart_speed 3.86`.
+- Run 2/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`70.26s`**, `speed 1.25`, `chart_speed 3.76`.
+- Run 3/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`66.55s`**, `speed 1.40`, `chart_speed 4.07`.
