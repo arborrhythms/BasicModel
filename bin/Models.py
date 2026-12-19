@@ -8680,6 +8680,7 @@ class BasicModel(BaseModel):
                 self._compiled_sentence_regions.update(
                     attach_tree=_compile_region(GraphTree._attach_tree),
                     sigma_updates=_compile_region(LocalLearning.sigma_updates),
+                    round_masks=_compile_region(SentenceAttends.round_masks),
                     enqueue_read=_compile_region(SentenceAttends.strongest))
                 network = getattr(self, 'attention_network', None)
                 if network is not None:
@@ -17575,6 +17576,12 @@ class BasicModel(BaseModel):
                     items, outputs, flags = advance()
                     return workers.submit(items), outputs, flags
 
+        replay = None
+        if (use_stream_bricks and getattr(self, 'no_backprop', False)
+                and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
+                and not self.environment.packet.eager):
+            from ContinuousBrick import PackedReplay
+            replay = PackedReplay()
         prefetcher = (
             BasicModel._TickPrefetcher(
                 ds, queue_size=num_workers,
@@ -17729,7 +17736,10 @@ class BasicModel(BaseModel):
                     self._active_stream_plan = plan
                     self._active_stream_budget = plan.round_bound
                     self._last_stream_completed = None
+                    self._packed_replay = replay
                     try:
+                        if replay is not None:
+                            inputTensor = replay.stage(inputTensor, brick)
                         result, _ = self.runBatch(
                             train=training, batchNum=step,
                             batchSize=B_step, split=split,
@@ -17740,16 +17750,28 @@ class BasicModel(BaseModel):
                             trial_mode=_trial_mode,
                             source_rows=brick.all_sources,
                         )
+                        if replay is not None and replay.pending is not None:
+                            raise RuntimeError("missing stream completion receipt")
+                    except BaseException:
+                        if replay is not None:
+                            # A post-publication failure must not rewind an
+                            # already accepted memory and weight version.
+                            accepted = self._last_stream_completed
+                            replay.abort()
+                            ds.rewind_stream_brick(brick, accepted or [0] * B_eff)
+                        raise
                     finally:
+                        self._packed_replay = None
                         self._curriculum_generated_questions = False
                         self._active_stream_plan = None
                         self._active_stream_budget = None
                         self._drop_brick_ltm = False
                     completed = self._last_stream_completed
-                    if not completed or sum(int(c) for c in completed) == 0:
-                        completed = [1 if c > 0 else 0 for c in brick.counts]
-                    else:
-                        completed = [max(0, min(int(c), brick.counts[b])) for b, c in enumerate(completed)]
+                    if replay is None:
+                        if not completed or sum(int(c) for c in completed) == 0:
+                            completed = [1 if c > 0 else 0 for c in brick.counts]
+                        else:
+                            completed = [max(0, min(int(c), brick.counts[b])) for b, c in enumerate(completed)]
                     if result is not None:
                         record(result)
                     self._thought_document_ends = ()
