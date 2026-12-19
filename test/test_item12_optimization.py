@@ -170,7 +170,7 @@ def test_field_reverse_said_mask_gradient_parity():
 def test_mlp_transform_chooser_score_factored_parity():
     from Language import MLPTransformChooser
 
-    def ref_score(c, slot, cand, tool_rows, pos, order_ctx=None, reference_ctx=None, budget=None):
+    def ref_score(c, slot, cand, tool_rows, pos, order_ctx=None, budget=None):
         B, Npos = slot.shape[0], slot.shape[1]
         R = int(tool_rows.shape[0])
         slot_e = slot.unsqueeze(2).expand(B, Npos, R, c.d_model)
@@ -178,16 +178,12 @@ def test_mlp_transform_chooser_score_factored_parity():
         tool_e = tool_rows.view(1, 1, R, c.embed_dim).expand(B, Npos, R, c.embed_dim)
         pos_e = pos.view(1, Npos, 1, c.pos_dim).expand(B, Npos, R, c.pos_dim)
         feat = torch.cat([slot_e, cand_e, tool_e, pos_e], dim=-1)
-        if (c.operand_order is not None and order_ctx is not None) or reference_ctx is not None or budget is not None:
+        if (c.operand_order is not None and order_ctx is not None) or budget is not None:
             hidden = c.mlp[0](feat)
             if budget is not None:
                 hidden = hidden + c.budget_projection(budget.to(hidden.dtype))[:, None, None]
             if c.operand_order is not None and order_ctx is not None:
                 hidden = hidden + c.operand_order(order_ctx).unsqueeze(2).to(hidden.dtype)
-            if reference_ctx is not None:
-                if reference_ctx.shape[-1] == 2 * c.d_model:
-                    reference_ctx = F.pad(reference_ctx, (0, 2))
-                hidden = hidden + c.reference_choice(reference_ctx).to(hidden.dtype)
             for index, block in enumerate(c.mlp):
                 if index:
                     hidden = block(hidden)
@@ -210,8 +206,6 @@ def test_mlp_transform_chooser_score_factored_parity():
             sigma_pi=False,
         )
         with torch.no_grad():
-            if hasattr(chooser, "reference_choice"):
-                chooser.reference_choice.weight.normal_(0, 0.1)
             if chooser.operand_order is not None:
                 chooser.operand_order.weight.normal_(0, 0.1)
             chooser.budget_projection.weight.normal_(0, 0.1)
@@ -224,7 +218,6 @@ def test_mlp_transform_chooser_score_factored_parity():
             pos0 = torch.randn(Npos, 4)
             w0 = torch.randn(B, Npos, R)
             order_ctx = torch.randn(B, Npos, 16) if (use_opt and ordered) else None
-            ref_ctx = torch.randn(B, Npos, R, 32) if use_opt else None
             budget = torch.randn(B, chooser.budget_projection.in_features) if use_opt else None
 
             def run(fn):
@@ -243,8 +236,8 @@ def test_mlp_transform_chooser_score_factored_parity():
                     chooser.mlp[0].weight.grad.detach(),
                 ]
 
-            o1, g1 = run(lambda s, ca, tr, p: chooser._score(s, ca, tr, p, order_ctx=order_ctx, reference_ctx=ref_ctx, budget=budget))
-            o2, g2 = run(lambda s, ca, tr, p: ref_score(chooser, s, ca, tr, p, order_ctx=order_ctx, reference_ctx=ref_ctx, budget=budget))
+            o1, g1 = run(lambda s, ca, tr, p: chooser._score(s, ca, tr, p, order_ctx=order_ctx, budget=budget))
+            o2, g2 = run(lambda s, ca, tr, p: ref_score(chooser, s, ca, tr, p, order_ctx=order_ctx, budget=budget))
             assert (o1 - o2).abs().max().item() < 1e-5
             assert max((a - b).abs().max().item() for a, b in zip(g1, g2)) < 1e-5
 
@@ -1745,7 +1738,7 @@ def test_step5_compact_back_rows_and_salience_above_parity():
         room = st._room
         symbols = torch.arange(room)
         pi = st.symbol_table.pi
-        tiny = torch.finfo(values.dtype).tiny
+        tiny = 1e-8
         for order, sig in reversed(list(zip(st._order_of_sigma, st.orders))):
             lo = st.order_start(order)
             n = sig.nOutput
@@ -1765,10 +1758,20 @@ def test_step5_compact_back_rows_and_salience_above_parity():
             change = sig.back_rows(diff, columns)[:room]
             held = lanes[:room]
             given = held + signed_lanes(change)
-            logs = torch.log(given.clamp_min(tiny)) - torch.log(held.clamp_min(tiny))
-            moved = pi.back_logs(logs, symbols)
+            # A held factor moves by its ratio. A missing one has none: its
+            # absolute request goes down on its own (87574bc9d5), and the
+            # larger of the two routes is the row's value.
+            have, asked = held > tiny, given > 0
+            ratio = torch.where(have, torch.log(given.clamp_min(tiny)) - torch.log(held.clamp_min(tiny)), 0.)
+            request = torch.where(~have & asked, torch.log(given.clamp(tiny, 1.)), 0.)
+            moved, absolute, present = (pi.back_logs(x, symbols) for x in (
+                ratio, request, (~have & asked).to(values)))
             own = values[:room]
-            updated = torch.where(moved == 0, own, torch.exp(torch.log(own.clamp_min(tiny)) + moved))
+            # Uncharted, a share of a request is at most one.
+            relative = (torch.log(own.clamp_min(tiny)) + moved).clamp_max(12. if charted else 0.)
+            relative = torch.where(moved == 0, own, torch.exp(relative))
+            direct = torch.where(present != 0, torch.exp(absolute.clamp_max(0.)), 0.)
+            updated = torch.where(direct > relative, direct, relative)
             values = torch.cat((updated, values[room:]))
         return values
 

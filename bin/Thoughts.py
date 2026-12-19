@@ -72,19 +72,17 @@ class ThoughtRecord:
         if self.kind not in (
             "begin",
             "thought",
-            "descend",
-            "return",
             "cutoff",
             "finish",
         ):
             raise ValueError("unknown thought transition")
         if self.meaning is not None and not isinstance(self.meaning, ConceptualMeaning):
             raise TypeError("thought content requires a complete ConceptualMeaning")
-        if self.kind in ("begin", "thought", "descend") and self.meaning is None:
+        if self.kind in ("begin", "thought") and self.meaning is None:
             raise ValueError("thought content cannot be empty")
         from ThoughtReferences import has_open_slots
-        if self.kind in ("begin", "descend") and not (has_open_slots(self.meaning)
-                or (self.kind == "begin" and self.opened_by_chooser)):
+        if self.kind == "begin" and not (has_open_slots(self.meaning)
+                or self.opened_by_chooser):
             raise ValueError(
                 "a thinking context requires an open slot or a chooser-opened root"
             )
@@ -126,8 +124,8 @@ class ThoughtRecord:
         if self.result is not None:
             if not isinstance(self.result, ThoughtResult):
                 raise TypeError("thought result requires a checked ThoughtResult")
-            if self.kind not in ("thought", "return", "finish"):
-                raise ValueError("only executed/returned/finished thoughts carry a result")
+            if self.kind not in ("thought", "finish"):
+                raise ValueError("only executed/finished thoughts carry a result")
             if self.meaning is None:
                 raise ValueError("thought result requires its complete grammatical meaning")
             if self.result.request.roles.shape != self.meaning.roles.shape:
@@ -150,11 +148,10 @@ class ThoughtRecord:
 
 @dataclass(frozen=True)
 class ThoughtContextView:
-    """A derived view, with no parent pointer or independent mutable state."""
+    """A derived view, with no independent mutable state."""
 
     initial: ConceptualMeaning
     meaning: ConceptualMeaning
-    results: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -285,12 +282,12 @@ def advance(progress, record):
         else:
             if state.forced:
                 if (
-                    record.kind not in ("return", "finish")
+                    record.kind != "finish"
                     or record.cost
                     or not record.forced
                 ):
                     raise ValueError(
-                        "budget cutoff permits only one bounded return/finish drain"
+                        "budget cutoff permits only one finish"
                     )
                 state = replace(state, drain_count=state.drain_count + 1)
                 if state.drain_count > state.cutoff_depth + 1:
@@ -317,20 +314,9 @@ def advance(progress, record):
                         "ordinary thought cannot change execution level"
                     )
                 contexts[-1] = replace(contexts[-1], meaning=record.meaning)
-            elif record.kind == "descend":
-                if record.level != state.level + 1:
-                    raise ValueError("thought descent skipped a level")
-                contexts.append(ThoughtContextView(record.meaning, record.meaning))
-            elif record.kind == "return":
-                if state.level == 0 or record.level != state.level - 1:
-                    raise ValueError("thought return underflow or non-LIFO level")
-                contexts.pop()
-                contexts[-1] = replace(
-                    contexts[-1], results=contexts[-1].results + (record,)
-                )
             elif record.kind == "finish":
-                if state.level != 0 or record.level != 0:
-                    raise ValueError("only the root context can finish an episode")
+                if record.level != state.level:
+                    raise ValueError("thought finish changed the execution level")
                 if record.meaning is not None:
                     contexts[0] = replace(contexts[0], meaning=record.meaning)
                 state = replace(state, finished=True)
@@ -380,22 +366,17 @@ def _held_checkpoint(records, progress):
 
     The state's scalars are saved as they are. A context's ``initial`` and
     ``meaning`` are saved as ``{"record": id}`` when the meaning is the one
-    a record of the row holds, otherwise as ``{"meaning": value}``; its
-    results are saved as record ids."""
-    owners, meanings = {}, {}
+    a record of the row holds, otherwise as ``{"meaning": value}``. The
+    format's ``results`` list is empty: a context holds no nested results."""
+    meanings = {}
     for record in records:
         if isinstance(record, ThoughtRecord):
-            owners[id(record)] = record.id
             if record.meaning is not None:
                 meanings.setdefault(id(record.meaning), record.id)
     def meaning(value):
         if id(value) in meanings:
             return {"record": meanings[id(value)]}
         return {"meaning": _meaning_checkpoint(value)}
-    def result(record):
-        if id(record) not in owners:
-            raise ValueError("held thought result is not a record of its row")
-        return owners[id(record)]
     state = progress.state
     if state is not None:
         saved = {name.name: getattr(state, name.name) for name in fields(ThoughtState)
@@ -403,7 +384,7 @@ def _held_checkpoint(records, progress):
         saved["pressure"] = float(saved["pressure"])
         saved["contexts"] = [
             {"initial": meaning(context.initial), "meaning": meaning(context.meaning),
-             "results": [result(record) for record in context.results]}
+             "results": []}
             for context in state.contexts]
         state = saved
     return {
@@ -465,22 +446,16 @@ def _held_from_checkpoint(saved, records):
         if not isinstance(value.get("meaning"), dict):
             raise ValueError("invalid held thought meaning")
         return ConceptualMeaning(**value["meaning"]).detached()
-    def result(identifier):
-        found = record(identifier)
-        if found.kind != "return":
-            raise ValueError("held thought result names a record that is not a return")
-        return found
     contexts = raw["contexts"]
-    if not isinstance(contexts, list) or not contexts:
+    if not isinstance(contexts, list) or len(contexts) != 1:
         raise ValueError("invalid held thought contexts")
     views = []
     for context in contexts:
         if (not isinstance(context, dict) or set(context) != {"initial", "meaning", "results"}
-                or not isinstance(context["results"], list)):
+                or context["results"] != []):
             raise ValueError("invalid held thought context")
         views.append(ThoughtContextView(
-            meaning(context["initial"]), meaning(context["meaning"]),
-            tuple(result(identifier) for identifier in context["results"])))
+            meaning(context["initial"]), meaning(context["meaning"])))
     shape = views[0].initial.roles.shape
     if any(view.initial.roles.shape != shape or view.meaning.roles.shape != shape
            for view in views):
@@ -605,8 +580,7 @@ class LevelledThoughtHistory:
         def meaning(value):
             return meanings.get(id(value), value)
         contexts = tuple(
-            replace(context, initial=meaning(context.initial), meaning=meaning(context.meaning),
-                    results=tuple(records.get(id(record), record) for record in context.results))
+            replace(context, initial=meaning(context.initial), meaning=meaning(context.meaning))
             for context in state.contexts)
         return replace(progress, state=replace(state, contexts=contexts))
 
@@ -824,12 +798,8 @@ class LevelledThoughtHistory:
             and meaning.roles.shape != state.contexts[0].initial.roles.shape
         ):
             raise ValueError("thought meaning changed the episode conceptual width")
-        if kind == "return" and state.level == 0:
-            raise ValueError("thought return underflow at root level")
-        if kind == "finish" and state.level != 0:
-            raise ValueError("only root level can finish a thought episode")
-        if state.forced and kind not in ("return", "finish"):
-            raise RuntimeError("budget cutoff permits only return and finish")
+        if state.forced and kind != "finish":
+            raise RuntimeError("budget cutoff permits only finish")
         if type(work) is not int or work < 1:
             raise ValueError("ordinary thought work must be a positive integer")
         cost = 0 if state.forced or kind == "cutoff" else work
@@ -837,7 +807,7 @@ class LevelledThoughtHistory:
             raise RuntimeError(
                 "selected work exceeds the remaining shared thought budget"
             )
-        level = state.level + (kind == "descend") - (kind == "return")
+        level = state.level
         spent = state.work_spent + cost
         pressure = spent / max(1, state.work_budget)
         delta = 0.0
@@ -892,18 +862,12 @@ class LevelledThoughtHistory:
                 )
             )
             forced = True
-        # Room for one cutoff if needed, all LIFO returns and one root finish.
-        reserve = 0 if kind == "finish" else level + 1 + (not forced)
+        # Room for one cutoff if needed and the finish.
+        reserve = 0 if kind == "finish" else 1 + (not forced)
         return self._store_thought_events(events, b=b, reserve=reserve)
 
     def commit_thought(self, meaning, *, operation="refine", **kwargs):
         return self._thought_event("thought", meaning, operation=operation, **kwargs)
-
-    def descend_thought(self, meaning, **kwargs):
-        return self._thought_event("descend", meaning, operation="descend", **kwargs)
-
-    def return_thought(self, meaning=None, **kwargs):
-        return self._thought_event("return", meaning, operation="return", **kwargs)
 
     def finish_thought(self, meaning=None, **kwargs):
         return self._thought_event("finish", meaning, operation="finish", **kwargs)
@@ -1042,7 +1006,7 @@ class LevelledThoughtHistory:
             reserve = (
                 0
                 if state is None or state.finished
-                else state.level + 1 + (not state.forced)
+                else 1 + (not state.forced)
             )
             if len(records) + reserve > self.capacity:
                 raise OverflowError(

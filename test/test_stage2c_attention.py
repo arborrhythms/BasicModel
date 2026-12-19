@@ -1,4 +1,4 @@
-"""Stage 2C tests: flat-STM + codebook-geometry LookNetwork and retired answer_attention.scorer."""
+"""Stage 2C tests: flat-STM and codebook-geometry LookNetwork."""
 from types import SimpleNamespace
 import pytest
 import torch

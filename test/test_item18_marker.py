@@ -1,4 +1,4 @@
-"""Round B's learned unary family, separate from binary case selection."""
+"""Round B's learned unary family."""
 from pathlib import Path
 
 import pytest
@@ -18,9 +18,8 @@ def test_86_marker_preserves_form_and_has_an_exact_selected_inverse(paired):
     context = StructuralGrammarContext((), ConceptualSpaceCapability(12), None, 'compose')
     for index, candidate in enumerate(family.candidates):
         assert candidate.arity == 1 and candidate.kernel_index == index
-        assert not hasattr(candidate, 'compose_case_meaning') and not candidate.case_head_role
         assert torch.equal(candidate.compose(value), value)
-        # No case view or whole-form centroid is consulted by this operation.
+        # No whole-form centroid is consulted by this operation.
         with torch.no_grad():
             sigma = candidate.stack.stages[-1].sigma
             if hasattr(sigma, 'svd'):
@@ -74,19 +73,6 @@ def test_86_compose_and_generate_choose_each_kernel(tmp_path, monkeypatch):
     compiled = torch.compile(inverse, backend='eager', fullgraph=True)
     torch.testing.assert_close(compiled(parents), values, rtol=0, atol=1e-6)
     model.End(); model.symbolSpace.soft_reset()
-
-
-def test_86_retired_unary_case_has_no_grammar_and_compound_stays():
-    from Language import Grammar, GRAMMAR_LAYER_CLASSES, CompoundLayer
-    assert 'compound_unary' not in GRAMMAR_LAYER_CLASSES
-    for root in ('data', 'test/fixtures'):
-        for path in Path(root).rglob('*.grammar'):
-            assert 'compound_unary' not in path.read_text(), path
-    grammar = Grammar()
-    grammar.load_from_grammar_file('complete.grammar')
-    assert len([rule for rule in grammar.rules_upward if rule.method_name == 'compound']) == 1
-    assert callable(CompoundLayer.compose_case_meaning)
-
 
 
 def test_86_pinned_sentence_keeps_the_selected_kernel(tmp_path, monkeypatch):

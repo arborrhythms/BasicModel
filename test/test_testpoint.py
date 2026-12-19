@@ -522,7 +522,7 @@ class TestBlindSpot:
         # its concept inventory, occurrence history or priming.
         from reading_fixtures import take_binary_rules
         from Assessment import preserved
-        take_binary_rules(model, monkeypatch, operation='compound')
+        take_binary_rules(model, monkeypatch, operation='modifier')
         try:
             with preserved(model):
                 read(model, text)

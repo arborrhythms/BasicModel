@@ -115,16 +115,16 @@ def test_modifier_reverse_always_raises():
         layer.reverse(edited, basis=None)
 
 
-def test_default_has_verb_modifier_complete_and_shamatha_do_not():
+def test_each_grammar_declares_its_verb_and_modifier():
     up, down = _methods("default.grammar")
     assert {"verb", "modifier"} <= up
     assert {"verb", "modifier"} <= down
 
-    # complete.grammar retired verb and modifier (28e060c45e): an
-    # application of the pending cue composes what they composed.
+    # complete.grammar has no verb or change: a modifier takes the pending
+    # cue and its operand, and restricts a noun or an event's phase.
     up, down = _methods("complete.grammar")
-    assert not {"verb", "modifier", "change"} & up
-    assert not {"verb", "modifier", "change"} & down
+    assert "modifier" in up and not {"verb", "change"} & up
+    assert "modifier" in down and not {"verb", "change"} & down
 
     up, down = _methods("shamatha.grammar")
     assert "verb" not in up and "modifier" not in up

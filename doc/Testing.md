@@ -9383,3 +9383,42 @@ on parent `c54ba556b`. A sampled reading on this branch also hit a stale
 The N=2 queue/solve/decomposition probes with and without first-finisher drain
 exited 0 with 0/0/0 producer reads, 0/0/0 solves and decompositions,
 no post-init Jacobi calls and zero steady graphs (CPU eager).
+
+## Retired grammar tests and single-pump output (`claude/post-integration-tier2`, 2026-12-19)
+
+CPU on a Mac with 8 cores: `BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1`, six workers, unseeded. Code as committed in `76c08748c1`, on `main` at `ac7024daa3`.
+
+| Files | Before (`db6746f3e7`) | After |
+|---|---:|---:|
+| Affected test files | 111 failed, 620 passed, 33 skipped (63 files) | 12 failed, 721 passed, 21 skipped (61 files) |
+| `test_doc_links.py`, `test_document_covers.py` | not run | 154 passed |
+
+The two sets differ: five files that tested only removed code were deleted and other files joined. All 12 remaining failures also failed before. One of them, `test_item55_mechanisms.py::test_absences`, needs a git checkout and passes in one. The other 11 are listed in `todo.md`.
+
+**Defects fixed in `bin/` and `data/`.**
+
+- `ChunkJournal.apply`: since `094e60edb8` merged the `compound` column into `modifier`, every ordinary application was judged modal and its event left the token's actual timeline.
+- `data/lessons/age-chart.json`: age 1.75 opened the retired `compound`, so `modifier` was never offered to the chooser.
+- `Attention.stage_choices`: in the pump a supplied `act` became a grammar action that nothing executes. It now drives the motor at full gain while the grammar rests. `test_output_intensity` and `test_returned_words_pay_for_a_transposition_with_the_same_byte_counts` pass.
+
+**Salience at sub-eps values.** The reworked test holds a symbol of two factors at 1.5e-7. The word moves by its ratio (gradient 1 / (0.7 x 0.5)), and under `tiny` it takes the request alone (1 / 0.7). With `tiny = 1e-6` in a copy, the test fails.
+
+**Tried and not kept.** Adding a word's own choice to the pump's sentence-level drive silenced `say` in 4 of 4 runs of `test_item17_word_said_back.py`. `test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` then echoed 12, 7, 8 and 14 of 19, against 19, 19, 13 and 13 without it.
+
+## Speaking by word and the tier 2 rulings (`claude/post-integration-tier2`, 2026-12-19)
+
+Same CPU recipe as the previous section, on the branch at `c234758a3f` plus this change. Unseeded.
+
+- **`act` is chosen for the word held.** A word whose learned choice is to stay unsaid gets no support for `act` while the sentence holds a word to say. `test_item17_word_said_back.py::test_the_answer_depends_on_the_spoken_request` failed before and passed 3 of 3 repeats: after the lesson `say Felix` gives `Felix` and `say Ciao` gives `Ciao`.
+- **The output has its own places.** A stroke begins at the byte after the strokes already painted, not at its word's place in the input. The reconstruction keeps the places of the input.
+- **The output teaches the motor, the reconstruction teaches the order-zero Sigma.** The Sigma's gradient from the answer is no longer asserted in `test_output_percept_pyramid.py`.
+- **A confirmed `remember` enters the discourse context** as the brick ends, also in training. `test_step4_cross_brick_memory_carries_across_successive_bricks` passes.
+- **A training close keeps no reading.** `test_surface_inverses` reads an evaluation close. It and `test_real_sentence_bricks_train_and_carry_context` run the serial loop, whose rounds they supply.
+- **The Sigma/Pi binding choice** starts above zero. Its test requires that the first cost reaches readout and trunk and that one step lowers the cost. The linear choice still starts exactly uniform.
+- **A menu that masks** (`learnedLegality` off) offers `remember` only for a tree it accepts. With the check removed the new test fails. Learned legality is unchanged.
+
+`test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` requires 19 of 19. It gave 18, 15 and 18, against 19, 19, 13 and 13 before. It stays open as unstable.
+
+Files that touch speaking, `remember` or the discourse context: 855 passed, 21 failed, 15 skipped. Of the 21, 19 were run again on `c234758a3f` and on this change: 11 failed there and 10 here, all 10 among the 11. The other two are `test_absences`, which needs a git checkout, and the Sigma/Pi coverage bar. No full sweep was run, and nothing was run on MPS or with `parallelWff`.
+
+Final run of the affected files on this code: 164 passed, 1 skipped, and `test_absences`, which passes in a checkout.

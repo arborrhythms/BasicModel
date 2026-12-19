@@ -18,11 +18,8 @@ def test_numeric_head_does_not_call_learned_retrieval():
         inputShape = shape
         def __call__(self, carrier):
             return carrier
-    def forbidden(*args, **kwargs):
-        raise AssertionError('the numeric head called nonlinear retrieval')
     model = SimpleNamespace(outputSpace=Head(), word_brackets=True,
-        answer_synthesis=False, answer_attention=object(), answer_record_reader=None,
-        _answer_attention_step=forbidden, perceptualSpace=SimpleNamespace(subspace=sub))
+        answer_synthesis=False, answer_record_reader=None, perceptualSpace=SimpleNamespace(subspace=sub))
     state = (value[:, 0], value, torch.ones(1, dtype=torch.long))
     result = BasicModel._forward_head(model, sub, sentence_state=state)
     torch.testing.assert_close(result.materialize(), value)
@@ -155,7 +152,8 @@ def test_actual_numeric_routes_never_retrieve(monkeypatch, configuration):
     model, _, data = _fresh_model('data/' + configuration)
     def forbidden(*args, **kwargs):
         raise AssertionError('nonlinear reader reached a numeric gate')
-    monkeypatch.setattr(model.answer_attention, 'forward', forbidden)
+    import ThoughtFeatures
+    monkeypatch.setattr(ThoughtFeatures, 'attend_meanings', forbidden)
     raw, _ = next(iter(data.data_loader(split='train', num_streams=4)))
     with torch.no_grad():
         result = model.forward(model.inputSpace.prepInput(raw))
@@ -163,27 +161,19 @@ def test_actual_numeric_routes_never_retrieve(monkeypatch, configuration):
     model.End()
 
 
-def test_thought_retrieval_is_live_bounded_and_does_not_write_keys():
-    from Attention import PrimedSymbolReader
+def test_thought_retrieval_keeps_the_query_live_and_does_not_write_keys():
     from Queries import ConceptualMeaning
-    from QueryWork import QueryWorkBudget
     from ThoughtFeatures import attend_meanings
-    reader = PrimedSymbolReader()
-    query = ConceptualMeaning.from_description(torch.tensor([1., 1.]))
-    first = ConceptualMeaning.from_description(torch.tensor([1., 0.], requires_grad=True))
-    second = ConceptualMeaning.from_description(torch.tensor([0., 2.], requires_grad=True))
-    records = ((first, 1.), (second, .5))
-    base = attend_meanings(query, records)
-    with torch.no_grad():
-        reader.consume_gate.fill_(.5)
-    work = QueryWorkBudget(1)
-    fed = attend_meanings(query, records, reader=reader, work=work)
-    assert not torch.equal(fed, base) and work.spent == 1
-    torch.testing.assert_close(fed[-10:], base[-10:])
-    fed.square().sum().backward()
-    assert not hasattr(reader, 'scorer')
-    assert reader.consume_gate.grad.abs().sum() > 0
-    assert reader.space_bias.grad is not None
-    exhausted = attend_meanings(query, records, reader=reader, work=work)
-    torch.testing.assert_close(exhausted, base)
-    assert work.spent == 1
+    asked = torch.tensor([1., .5], requires_grad=True)
+    keys = [torch.tensor(value, requires_grad=True) for value in ([1., 0.], [0., 2.])]
+    query = ConceptualMeaning.from_description(asked)
+    records = tuple((ConceptualMeaning.from_description(key), trust) for key, trust in zip(keys, (1., .5)))
+    read = attend_meanings(query, records)
+    # The nearer record leads the read, and no record is copied whole.
+    assert read[0] > read[1] / 2 > 0
+    read.square().sum().backward()
+    assert asked.grad.abs().sum() > 0
+    assert all(key.grad is None for key in keys)
+    # With no record the read is empty but for the incomplete flag.
+    empty = attend_meanings(query, (), incomplete=True)
+    assert empty[-1] == 1 and not empty[:-1].any()

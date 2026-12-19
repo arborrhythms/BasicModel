@@ -45,8 +45,6 @@ def roles_of(language, kind, operation):
     op = getattr(op, 'gl', op)
     if getattr(op, 'field_operand', None) == 2:
         return ('record',)
-    if getattr(op, 'meaning_layout', None) is not None and callable(getattr(op, 'compose_case_meaning', None)):
-        return ('record', 'idea')
     if getattr(op, 'meaning_layout', None) is not None and (
             getattr(op, 'meaning_kernel', None) is not None or getattr(op, 'meaning_action', None) is not None or
             getattr(op, 'meaning_basis', None) is not None or op.meaning_rule == 'sum'):

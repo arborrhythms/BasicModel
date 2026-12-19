@@ -4,7 +4,7 @@
   {"age": 1.0, "measure": "test_echo_a_word_with_its_own_look", "opens": ["enqueue", "act", "surface"], "corpus": "words"},
   {"age": 1.5, "measure": "Felix", "opens": ["symbolize", "interpret"], "corpus": "first_ten", "cases": [{"text": "This is Felix.", "answer": "Felix", "prompt": "What is this?"}]},
   {"age": 1.7, "measure": "twenty words", "corpus": "words", "cases": ["cat"]},
-  {"age": 1.75, "measure": "test_echo_a_sentence_of_two_words", "opens": ["bind", "pending", "swap", "compound", "noun", "verb"], "corpus": "two"},
+  {"age": 1.75, "measure": "test_echo_a_sentence_of_two_words", "opens": ["bind", "pending", "swap", "modifier", "noun", "verb"], "corpus": "two"},
   {"age": 2.0, "measure": "Felix ran", "opens": ["not", "recall", "imagine"], "cases": [{"text": "Felix ran", "answer": "Felix", "prompt": "Who ran?"}, {"text": "Ciao ran", "answer": "Ciao", "prompt": "Who ran?"}]},
   {"age": 2.25, "measure": "what is cat ?", "cases": [{"text": "cat is animal", "answer": "animal", "prompt": "what is cat ?"}, {"text": "x is three", "answer": "three", "prompt": "what is x ?"}]},
   {"age": 2.25, "measure": "not", "cases": [{"text": "not true", "answer": "false"}, {"text": "not false", "answer": "true"}]},

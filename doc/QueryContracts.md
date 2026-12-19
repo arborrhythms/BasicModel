@@ -224,8 +224,7 @@ at the trust their premises give, the least on each lane. A conclusion with
 evidence on both lanes is written as two rows, and a question's open slots
 are held in MTM while they are pending. A row has no kind and no origin. The
 closing retains unresolved questions; thought operations have no generic LTM
-append capability. `descend` and `return` remain chronological trace records,
-not a separate planner stack.
+append capability.
 
 The grammar's operation scorer, the one compose uses, makes every thought
 choice. Thinking is part of the sentence's one path

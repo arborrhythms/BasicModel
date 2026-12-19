@@ -58,7 +58,6 @@ class FreeUndo:
         live = torch.ones(1, dtype=torch.bool, device=parent.device)
         return inverse_menu(self.language, parent, live, basis=bank.codes.detach(), basis_valid=bank.valid,
             priming=bank.weights, limit=self.model.reconstruction_basis_limit,
-            case_bank=None if bank.case_bank is None else bank.case_bank.detached(),
             require_symbols=self.require, terminal_valid=bank.terminal_valid, whole_bank=self.whole,
             action_candidates=self.proposed)
 

@@ -245,36 +245,6 @@ def test_order_zero_bind_keeps_its_introduction_and_event(monkeypatch, durable_m
     assert token is not None and len(f.cs.mtm.entries[token].events) == 1
 
 
-@pytest.mark.parametrize('pending', [False, True])
-def test_reading_event_cases_accept_native_part_rows_and_filter_open_questions(monkeypatch, pending):
-    from test_modal_timelines import fixture, recording, close, same
-    from CaseSelection import CaseBank, stage_event_cases
-    f, action, modifier = fixture(monkeypatch)
-    _, frame, _, _ = close(f, recording(f, ('change', ('lower_unary', 'subject'), 'move')),
-        actions=(action, modifier), evidence=(.8, .2))
-    token, entry = next(iter(f.cs.mtm.entries.items()))
-    event = entry.events[0]
-    verb = f.words['move'][1]
-    target = (recurrent_word(f.cs.interpret, (81,), (), form='unresolved-event') if pending else verb)
-    symbol = f.store.parts.add(f.words['subject'][1], target, truth_plus=.6, truth_minus=.4)
-    occurrence = ('sym', symbol)
-    assert f.store.location(occurrence) == occurrence
-    f.cs.mtm.event(token, occurrence, verb=verb, role=0, when=2,
-                   before=event.before)
-    code = f.cs.similarity_codebook.W[f.cs._concept_row_of(verb)].clone()
-    bank = CaseBank(torch.tensor([verb]), code[None, None], code.new_zeros(1, 1, 2),
-        code.new_zeros(1, 1, 2), torch.ones(1, 1, dtype=torch.bool))
-    before = copy.deepcopy(f.cs.mtm.state())
-    staged = stage_event_cases(bank, f.cs.components.reference_close, [(frame,)], limit=4)
-    assert staged.codes.shape == (1, 4, f.cs.nDim)
-    selected = event if pending else f.cs.mtm.entries[token].events[-1]
-    for actual, expected in zip(staged.codes[0, 1:], (event.before, code, f.cs.mtm.event_value(selected))):
-        torch.testing.assert_close(actual, expected)
-    expected = (.8, .2) if pending else (.6, .4)
-    torch.testing.assert_close(staged.cases[0, 0, 1:], code.new_tensor([expected]).expand(3, -1))
-    same(f.cs.mtm.state(), before)
-
-
 def test_forward_name_is_not_filled_by_its_own_defined_word():
     from dataclasses import replace
     from definition_fixtures import witness_object

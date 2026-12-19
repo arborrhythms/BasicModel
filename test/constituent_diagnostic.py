@@ -1,4 +1,4 @@
-"""Checkpoint-only stage 4e case and chooser probe; never continues the run."""
+"""Checkpoint-only stage 4e chooser probe; never continues the run."""
 import argparse
 import json
 from pathlib import Path
@@ -65,7 +65,6 @@ def probe(args):
                             view.student_states = model.languageSpace._compose_lesson_states.sentence(
                                 b, actual, width=width, closing_base=base, closing_width=closing_width,
                                 attempted=model._reconstruction_stack()._choice_attempted)
-                            view.case_bank = model.languageSpace._reference_bank.cases.detached()
                             programs.append(view)
                     return result
                 model._sentence_observation = capture
@@ -129,13 +128,9 @@ def probe(args):
                 delta = dict(chooser.named_parameters())[row['name']].detach()-before[row['name']]
                 row.update(change_norm=float(delta.norm()), change_max=float(delta.abs().max()))
             after_loss = compose_loss(model.languageSpace, programs, lessons)
-            cases, states = [], []
+            states = []
             for lesson, program in zip(lessons, programs):
-                bank = program.case_bank
                 examples = constituent_examples(model.languageSpace, program, lesson['tree'])
-                cases.append(dict(text=lesson['text'], ids=bank.ids.tolist(),
-                    cases_nonzero=int(bank.cases.count_nonzero()), observed_nonzero=int(bank.observed.count_nonzero()),
-                    examples=len(examples)))
                 for ex in examples:
                     route = routes[len(states)]
                     logits = route['logits'].detach()[ex['row']]
@@ -150,7 +145,7 @@ def probe(args):
             owner = model._concept_owner()
             store = owner._concept_allocator.layer(0)
             report = dict(checkpoint=str(args.checkpoint), student_states=None if args.states is None else str(args.states),
-                loader_drift=drift, case_bank=cases, states=states, parameters=stats,
+                loader_drift=drift, states=states, parameters=stats,
                 terms=registry.breakdown(), raw_score_gaps=raw_scores,
                 loss_before=float(loss.detach()), loss_after_one_step=float(after_loss.detach()),
                 first_linear=dict(min=float(h.min()), max=float(h.max()),

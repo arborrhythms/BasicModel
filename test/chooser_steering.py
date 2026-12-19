@@ -28,7 +28,7 @@ def stand_in(layer):
         return torch.cat((scorer.reduce, scorer.unary, scorer.bracket))
 
     def score_unary(self, x_score, applied_score, *, what_ctx=None, op_offset=0,
-                    op_indices=None, reference_ctx=None, budget=None):
+                    op_indices=None, budget=None):
         copy = torch.einsum('bnd,od->bno', x_score, scorer.stop.to(x_score))
         count = applied_score.shape[2] if applied_score.dim() == 4 else 0
         if not count:
@@ -38,7 +38,7 @@ def stand_in(layer):
         return copy, torch.einsum('bnad,ad->bna', applied_score, anchors)
 
     def score_binary(self, x_score, reduced_score, *, what_ctx=None, op_indices=None,
-                     reference_ctx=None, budget=None):
+                     budget=None):
         copy = torch.einsum('bnd,od->bno', x_score, scorer.stop.to(x_score))
         if reduced_score.dim() != 4 or not reduced_score.shape[1] or not reduced_score.shape[2]:
             count = int(reduced_score.shape[2]) if reduced_score.dim() == 4 else int(layer.r_reduce)

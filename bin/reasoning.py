@@ -209,61 +209,6 @@ class TruthGroundedReasoner:
     def expect(self, *args, **kwargs):
         raise ValueError('expect thought is retired; use sentenceExpectation and gain')
 
-    # == retained numerical .where-read ================================
-
-    @staticmethod
-    def _valid_space(s):
-        k = s.get("keys")
-        return (k is not None and torch.is_tensor(k) and k.dim() in (2, 3)
-                and int(k.shape[-2]) > 0)
-
-    @staticmethod
-    def _topk_candidates(spaces, obs, top_k, b=0):
-        """Reconstruct GlobalAttention's concatenated key layout (same usable-
-        space order) and return the top-``top_k`` attended keys as candidate
-        ideas: ``[{idea, space, alpha}]`` -- each a REAL stored key, so the
-        proposal stays on the manifold of known ideas."""
-        Dc = int(obs["content"].shape[-1])
-        alpha = obs["alpha"][b].detach()
-        cands = []
-        off = 0
-        for s in spaces:
-            if not TruthGroundedReasoner._valid_space(s):
-                continue
-            keys = s["keys"]
-            shared = keys.dim() == 2
-            M = int(keys.shape[0] if shared else keys.shape[1])
-            for m in range(M):
-                key = (keys[m] if shared else keys[b, m])[:Dc]
-                cands.append({"idea": key.detach(), "space": int(s["id"]),
-                              "alpha": float(alpha[off + m])})
-            off += M
-        cands.sort(key=lambda c: -c["alpha"])
-        return cands[:int(top_k)]
-
-    @staticmethod
-    def where_read(concept_q, spaces, *, ga, symbol_q=None,
-                   temperature=0.0, top_k=8):
-        """A numerical ``.where``-typed read over caller-supplied spaces.
-
-        Runs ``ga`` (a GlobalAttention) over the typed ``spaces`` and
-        returns ``{idea, where, space_id, candidates, alpha}`` where ``idea`` =
-        the soft-read ``Σ αₖ·keyₖ`` (a blend of REAL keys, grounded by
-        construction) and ``space_id`` is the typed provenance. Gradient flows
-        through ``α`` (and any query head) only -- the keys are detached, so the
-        recalled ideas are never softened. None when no space has candidates."""
-        cq = _as_vec(concept_q).unsqueeze(0)
-        sq = None if symbol_q is None else _as_vec(symbol_q).unsqueeze(0)
-        obs = ga(concept_q=cq, symbol_q=sq, spaces=spaces,
-                 temperature=temperature)
-        if obs is None:
-            return None
-        return {"idea": obs["content"][0], "where": obs["where"][0],
-                "space_id": int(obs["space_id"][0]),
-                "candidates": TruthGroundedReasoner._topk_candidates(
-                    spaces, obs, top_k, b=0),
-                "alpha": obs["alpha"][0]}
-
     # == reduction API (isTrue / isPart over the tools) =================
 
     def is_true(self, A):

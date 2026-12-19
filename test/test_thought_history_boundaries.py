@@ -23,7 +23,7 @@ def _meaning(value=1, *, width=8):
 def _memory():
     memory = WhatInteractionMemory(batch=2, capacity=32, detach_mode="episode")
     memory.begin_thought_episode(_meaning(), work_budget=12)
-    memory.descend_thought(_meaning(2))
+    memory.commit_thought(_meaning(2))
     return memory
 
 
@@ -47,7 +47,7 @@ def test_integrated_checkpoint_retains_the_one_memory_owner_and_active_history(t
     assert target.load_weights(path)
     assert target.symbolSpace.what_memory is memory
     state = memory.thought_state()
-    assert state is not None and state.level == 1 and state.work_spent == 1
+    assert state is not None and state.level == 0 and state.work_spent == 1
     assert __import__("ThoughtReferences").has_open_slots(memory.thought_history()[0].meaning)
     assert memory.thought_state(b=1) is None
 
@@ -194,7 +194,6 @@ def test_restored_active_episode_keeps_new_computations_live_until_optimizer_bou
     value = ConceptualMeaning(roles, torch.ones(3, dtype=torch.bool), sentence_kind="relation")
     memory.commit_thought(value, operation="refine")
     assert memory.thought_history()[-1].meaning.roles.requires_grad
-    memory.return_thought(value)
     memory.finish_thought(value)
     memory.thought_history()[-1].meaning.roles.square().sum().backward()
     assert roles.grad is not None and roles.grad.abs().sum() > 0
@@ -204,30 +203,28 @@ def test_credit_boundary_cannot_detach_an_unfinished_thought_episode():
     memory = _memory()
     with pytest.raises(RuntimeError, match="unfinished|finish|active"):
         memory.end_what_episode()
-    assert memory.in_episode() and memory.thought_state().level == 1
+    assert memory.in_episode() and not memory.thought_state().finished
 
 
-def test_nested_meaning_cannot_silently_change_concept_width():
+def test_later_meaning_cannot_silently_change_concept_width():
     memory = _memory()
     before = memory.thought_history()
     with pytest.raises(ValueError, match="width"):
-        memory.descend_thought(_meaning(width=4))
+        memory.commit_thought(_meaning(width=4))
     assert memory.thought_history() == before
 
 
-def _returned_memory():
-    """Row 0 mid-episode: descended, a result returned, descended again.
-    Row 1 finished after a budget cutoff and its bounded drain."""
+def _two_row_memory():
+    """Row 0 mid-episode. Row 1 finished after a budget cutoff."""
     memory = WhatInteractionMemory(batch=2, capacity=32, detach_mode="episode")
     memory.begin_thought_episode(_meaning(), work_budget=12)
-    memory.descend_thought(_meaning(2))
+    memory.commit_thought(_meaning(2))
     memory.commit_thought(_meaning(3), operation="refine")
-    memory.return_thought(_meaning(4), support_true=0.5)
-    memory.descend_thought(_meaning(5))
+    memory.commit_thought(_meaning(4), support_true=0.5)
+    memory.commit_thought(_meaning(5))
     memory.begin_thought_episode(_meaning(6), b=1, work_budget=2)
-    memory.descend_thought(_meaning(7), b=1)
+    memory.commit_thought(_meaning(7), b=1)
     memory.commit_thought(_meaning(8), b=1, operation="refine")
-    memory.return_thought(_meaning(9), b=1)
     memory.finish_thought(_meaning(10), b=1)
     memory.end_what_episode(b=1)
     return memory
@@ -238,21 +235,21 @@ def _held(memory, b):
 
 
 @pytest.mark.parametrize("corruption", [
-    "duplicate_id", "bad_namespace", "result_outside_row", "result_not_return",
+    "duplicate_id", "bad_namespace", "nested_result", "nested_context",
     "meaning_outside_row", "spent_as_text", "episode_not_begin", "previous_moved",
     "missing_held"])
 def test_malformed_history_load_is_atomic(corruption):
-    source = _returned_memory()
+    source = _two_row_memory()
     saved = source.thought_extras()
     held = saved["held"][0]["state"]
     if corruption == "duplicate_id":
         saved["rows"][0][1]["id"] = saved["rows"][0][0]["id"]
     elif corruption == "bad_namespace":
         saved["namespace"] = "z" * 32
-    elif corruption == "result_outside_row":
-        held["contexts"][0]["results"] = [saved["rows"][1][0]["id"]]
-    elif corruption == "result_not_return":
+    elif corruption == "nested_result":
         held["contexts"][0]["results"] = [saved["rows"][0][0]["id"]]
+    elif corruption == "nested_context":
+        held["contexts"].append(held["contexts"][0])
     elif corruption == "meaning_outside_row":
         held["contexts"][-1]["meaning"] = {"record": saved["rows"][1][0]["id"]}
     elif corruption == "spent_as_text":
@@ -273,7 +270,7 @@ def test_malformed_history_load_is_atomic(corruption):
 
 
 def test_version_6_thought_history_is_refused():
-    saved = _returned_memory().thought_extras()
+    saved = _two_row_memory().thought_extras()
     saved["version"] = 6
     saved.pop("held")
     target = WhatInteractionMemory(batch=2, capacity=32, detach_mode="episode")
@@ -309,13 +306,10 @@ def _same_progress(left, right):
     for old, new in zip(a.contexts, b.contexts):
         _same_meaning(old.initial, new.initial)
         _same_meaning(old.meaning, new.meaning)
-        assert len(old.results) == len(new.results)
-        for x, y in zip(old.results, new.results):
-            _same_record(x, y)
 
 
 def test_a_held_meaning_no_record_holds_is_saved_by_value():
-    source = _returned_memory()
+    source = _two_row_memory()
     saved = source.thought_extras()
     assert saved["held"][0]["state"]["contexts"][-1]["meaning"] == {
         "record": saved["rows"][0][-1]["id"]}
@@ -329,27 +323,24 @@ def test_a_held_meaning_no_record_holds_is_saved_by_value():
 
 
 def test_saved_progress_restores_the_held_state_and_the_next_step():
-    source = _returned_memory()
+    source = _two_row_memory()
     target = WhatInteractionMemory(batch=2, capacity=32, detach_mode="episode")
     target.load_thought_extras(source.thought_extras())
     for b in (0, 1):
         _same_progress(_held(source, b), _held(target, b))
     state = target.thought_state()
-    assert state.level == 1 and len(state.contexts[0].results) == 1
     # The restored contexts read the loaded records, not copies of them.
     history = target.thought_history()
-    assert state.contexts[0].results[0] is history[3]
     assert state.contexts[-1].meaning is history[4].meaning
     assert state.contexts[0].initial is history[0].meaning
     finished = target.thought_state(b=1)
-    assert finished.finished and finished.cutoff_depth == 1 and finished.drain_count == 2
+    assert finished.finished and finished.cutoff_depth == 0 and finished.drain_count == 1
     assert target.in_episode(b=0) and not target.in_episode(b=1)
     # Mid-episode row: the same next steps give the same records and state.
     for memory in (source, target):
         memory.commit_thought(_meaning(11), operation="refine")
-        memory.return_thought(_meaning(12))
         memory.finish_thought(_meaning(13))
-    for left, right in zip(source.thought_history()[-3:], target.thought_history()[-3:]):
+    for left, right in zip(source.thought_history()[-2:], target.thought_history()[-2:]):
         _same_record(left, right)
     _same_progress(_held(source, 0), _held(target, 0))
     # Finished row: no further thought is accepted on either.

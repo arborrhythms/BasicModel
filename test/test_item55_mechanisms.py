@@ -95,7 +95,6 @@ def _serial_read(tmp_path, clock=0, offset=0):
 def _stream_code_banks(tmp_path,monkeypatch):
     """Both streams read the same online word context and preserve their bank axes."""
     from identity_experiment import make_model
-    from CaseSelection import stage_case_bank,select_cases,fold_cases,search_cases
     from Meaning import ConceptualMeaning
     torch.manual_seed(20261010)
     model=make_model(tmp_path,monkeypatch)
@@ -140,27 +139,13 @@ def _stream_code_banks(tmp_path,monkeypatch):
             book.mereology.begin_forward()
             leaves=book.lookup_rows(torch.tensor([[row],[row]]),streams=True)
             torch.testing.assert_close(leaves[0],leaves[1],rtol=0,atol=0)
-            bank=stage_case_bank(owner,torch.tensor([[cid],[cid]]),limit=16)
-            position=(bank.ids==cid).nonzero().item()
-            assert torch.equal(bank.codes[:,position],leaves[:,0])
             assert torch.equal(model._grammar_target_word('cat',stream=1),leaves[1,0])
-            # Both the batched fold and its free inverse use their own codes.
-            from test_compound_cases import _bank
-            fixture=_bank()
-            codes=torch.stack((fixture.codes,fixture.codes*3))
-            fixture=fixture._replace(codes=codes,
-                eligible=torch.tensor([[True,False,False,True,False],[True,False,False,True,False]]))
-            parent=fold_cases(select_cases(fixture,torch.tensor([40,40]),torch.tensor([10,10])))
-            assert torch.equal(parent[1],parent[0]*3)
-            left,right,valid=search_cases(fixture,parent)
-            assert valid.all()
-            assert torch.equal(left,codes[:,3]) and torch.equal(right,codes[:,0])
     finally:
         model.End()
         model.symbolSpace.soft_reset()
 
 
-@pytest.mark.usefixtures('eager_reading')
+@pytest.mark.usefixtures('eager_reading', 'serial_loop')
 def test_clock_independence(tmp_path, eager_reading):
     baseline = None
     measurements = []
@@ -232,7 +217,7 @@ def test_clock_independence(tmp_path, eager_reading):
         differing_binding_row=None, clock_dependent_binding=False),indent=2))
 
 
-@pytest.mark.usefixtures('eager_reading')
+@pytest.mark.usefixtures('eager_reading', 'serial_loop')
 def test_offset_independence(tmp_path):
     first, second = (_serial_read(tmp_path,offset=offset) for offset in (0,7))
     same = (len(first['programs']) == len(second['programs'])
@@ -278,6 +263,8 @@ def test_preposition_idempotence(monkeypatch):
         torch.testing.assert_close(first.point,second.point,rtol=0,atol=0)
 
 
+# The supplied route pushes each unit the round after its look.
+@pytest.mark.usefixtures('serial_loop')
 @pytest.mark.usefixtures('eager_reading')
 @pytest.mark.usefixtures('taught_models')
 def test_surface_inverses(tmp_path, monkeypatch):
@@ -407,8 +394,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 # Five leaves are held at the close: four nodes make the tree.
                 closes = (('add',) * 4, ('add', extra, 'add', 'add', 'add'))
                 route = lambda b: ({}, closes[b])
-                # A training close writes no sentence by itself (9c9ec6de75,
-                # acd1b77703): each walk's tree is stored by remember(),
+                # Each walk's tree is stored by remember(),
                 # taken by both streams after their rules, before done.
                 language.make_available('remember')
             else:
@@ -494,7 +480,9 @@ def _native_step_comparison(tmp_path, monkeypatch):
                     nominated_forms(model, ('is Felix here', 'Felix is here'))
                 inputs = model.inputSpace.prepInput(['alpha alpha alpha'] * 2 if paired else
                     ['is Felix here','Felix is here','is Felix here'])
-                model.runBatch(train=paired, optimizer=model.getOptimizer(lr=0.) if paired else None,
+                # A program is kept at an evaluation close. A training close
+                # keeps none.
+                model.runBatch(train=False,
                     batchSize=batch,batch_override=(inputs,torch.empty(batch,0)),
                     document_keys=('plain','stepped') if paired else ('question','declarative','control'))
                 if not paired:

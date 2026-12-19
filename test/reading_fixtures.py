@@ -676,6 +676,16 @@ def remember_at_close(model, monkeypatch):
     return taken
 
 
+def say_the_present_unit(model):
+    """Supply the pump's learned choice to say the unit that is present, for
+    tests of what follows a stroke. The choice starts at indifference, where
+    an issued ``act`` says nothing; ``test_item17_word_said_back.py`` has its
+    lesson."""
+    from Articulation import SELECTION_SCALE
+    with torch.no_grad():
+        model.outputSpace.motor_network.temporal_selection[:, 0] = 8 * SELECTION_SCALE
+
+
 def take_no_rule(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of the looks
     and their words alone: ``look`` while a word is left, the ``enqueue`` of

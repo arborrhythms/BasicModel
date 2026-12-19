@@ -10,7 +10,7 @@ def _bounded_binary_reconstruction(op, parent, reference, on_right, known,
                                    left_valid=None, right_valid=None,
                                    left_priming=None, right_priming=None,
                                    left_basis=None, right_basis=None,
-                                   chooser=None, return_details=False, require_progress=False, whole_bank=None, case_bank=None):
+                                   chooser=None, return_details=False, require_progress=False, whole_bank=None):
     """Fixed joint-residual hard pair; no straight-through search gradient.
 
     At most K constituents per side, with words snapped only at leaves.
@@ -85,10 +85,7 @@ def _bounded_binary_reconstruction(op, parent, reference, on_right, known,
         # A child occupies at least one leaf; endpoints are not splits.
         allowed = allowed & (ratio > 0) & (ratio < 1)
         counts = (ratio, 1-ratio)
-    case_view = (case_bank.for_values(newer, form_width=form_width)
-                 if case_bank is not None and form_width is not None and
-                 callable(getattr(op, 'compose_case_meaning', None)) else None)
-    folded = (op.compose_blocks(op.compose, older, newer, counts=counts, whole=whole, case_view=case_view) if form_width is not None else
+    folded = (op.compose_blocks(op.compose, older, newer, counts=counts, whole=whole) if form_width is not None else
               older if getattr(op, 'reconstructs_left', False) else op.compose(older, newer))
     if form_width is None and getattr(op, 'same_reference_idempotent', False):
         same = left_indices[:, :, None] == right_indices[:, None, :]
@@ -147,8 +144,7 @@ def _bounded_binary_reconstruction(op, parent, reference, on_right, known,
         from MeaningCodes import recover_lanes
         hard_left, hard_right = recover_lanes(getattr(op, 'meaning_rule', None),
             parent, hard_left, hard_right, form_width)
-        if (not callable(getattr(op, 'compose_case_meaning', None)) and
-                (getattr(op, 'meaning_kernel', None) is not None or getattr(op, 'meaning_action', None) is not None)):
+        if getattr(op, 'meaning_kernel', None) is not None or getattr(op, 'meaning_action', None) is not None:
             fraction = ratio.flatten(1).gather(1, selected[:, None])[:, 0]
             right_known = op.meaning_head_role == 0 or getattr(op, 'meaning_action', None) is not None
             _, selected_whole = fit(parent[..., :form_width], hard_left, hard_right, whole_bank)

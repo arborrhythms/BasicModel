@@ -8,7 +8,7 @@ def test_complete_grammar_declares_sentence_predicate_lowering_and_implication()
     grammar = Grammar()
     grammar.load_from_grammar_file('complete.grammar')
     rules = {rule.method_name: rule for rule in grammar.rules_upward}
-    assert rules['pending'].arity == 1 and rules['compound'].arity == 2
+    assert rules['pending'].arity == 1 and rules['modifier'].arity == 2
     assert {'change', 'verb'}.isdisjoint(rules)
     assert 'exist' not in rules
     assert grammar.ws_absolute_starts == frozenset({'IDEA'})

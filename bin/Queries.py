@@ -328,10 +328,8 @@ class QueryContext:
     boundary controller passes one meter through preparation, readers, and
     nested executors. Standalone evidence audits may omit that meter and
     retain their explicit local limits.
-    ``schedule_subgoal`` hands the full question to that same controller.
     """
     reasoner: object
-    schedule_subgoal: Callable | None = None
     row: int = 0
     max_nodes: int = 256
     max_records: int = 1024

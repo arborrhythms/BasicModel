@@ -137,7 +137,7 @@ def test_cutoff_drains_the_episode_without_fresh_work(budget, with_expectation):
     if cutoff is not None:
         tail = result.records[result.records.index(cutoff) + 1:]
         assert len(tail) == cutoff.level + 1
-        assert all(record.cost == 0 and record.kind in ('return', 'finish') for record in tail)
+        assert all(record.cost == 0 and record.kind == 'finish' for record in tail)
     memory.end_what_episode()
 
 

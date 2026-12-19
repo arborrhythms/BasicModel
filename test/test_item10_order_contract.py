@@ -46,14 +46,15 @@ def test_operator_order_variables_and_reverse():
             '_': 'O1 = part(I1, I2)', 'sentence': 'S S:REL', 'orders': 'i j:k'}}}})
 
 
-def test_derived_type_changes_with_seats_and_ordered_operands_in_one_graph():
+@pytest.mark.parametrize('op,category', [('bind', 1), ('modifier', 2)])
+def test_derived_type_changes_with_seats_and_ordered_operands_in_one_graph(op, category):
     state = apply(tree([4, 7]), 'part')
     # The same live node can become an operand in another expression.
     state, _ = C.deposit(state, torch.ones(1, 6), torch.tensor([True]), row=torch.tensor([0]))
-    # Binary bind has the first operand's category and the second's
-    # order. Seat the idea first and the changing relation second.
-    state = C.with_roots(state, state[C.ROOTS][:, [1, 0, 2, 3]])
-    state = apply(state, 'bind')
+    if op == 'bind':
+        # Bind takes the first operand's category and the second's order.
+        state = C.with_roots(state, state[C.ROOTS][:, [1, 0, 2, 3]])
+    state = apply(state, op)
     assert state[C.RESERVED].numel() == 0
     assert C.positions(state)[0, :5].tolist() == [-1, -1, -1, -1, 0]
     compiled = torch.compile(tree_types, backend='eager', fullgraph=True)
@@ -62,7 +63,8 @@ def test_derived_type_changes_with_seats_and_ordered_operands_in_one_graph():
         eager = tree_types(state)
         torch.testing.assert_close(compiled(state), eager, atol=0, rtol=0)
         assert eager[0][0, [2, 4]].tolist() == [expected, expected]
-        assert eager[1][0, [2, 4]].tolist() == ([2, 1] if row >= 0 else [0, 0])
+        # The modifier keeps its head's category: the part's judgment.
+        assert eager[1][0, [2, 4]].tolist() == ([2, category] if row >= 0 else [0, 0])
     state[C.ROWS][0, 1] = 7
     state[C.CHILDREN][0, 2, 0] = 4
     assert C.orders(state)[0, [2, 4]].tolist() == [-1, -1]

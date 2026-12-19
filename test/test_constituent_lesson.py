@@ -129,7 +129,7 @@ def test_declared_forms_keep_distinct_targets_when_the_implementation_is_shared(
 
 
 @pytest.mark.slow
-def test_native_constituent_lesson_captures_student_states_without_cases(tmp_path, monkeypatch):
+def test_native_constituent_lesson_captures_student_states(tmp_path, monkeypatch):
     from identity_experiment import make_model
     import GrammarLessons
     from What import What
@@ -138,7 +138,6 @@ def test_native_constituent_lesson_captures_student_states_without_cases(tmp_pat
     native = GrammarLessons.compose_loss
     def check(language, programs, lessons, **kwargs):
         for program, lesson in zip(programs, lessons):
-            assert 'compound' not in str(lesson['tree'])
             states = constituent_examples(language, program, lesson['tree'])
             assert states and all(state['window'].shape[-2:] == (2, 232) for state in states)
             for state in states:
@@ -146,7 +145,7 @@ def test_native_constituent_lesson_captures_student_states_without_cases(tmp_pat
                     language._tree_layer(2), state), state['observed_probabilities'], rtol=1e-5, atol=1e-6)
             for state in states:
                 if state['target'] >= 0:
-                    # The native case-free corpus targets have valid actions,
+                    # The corpus targets have valid actions,
                     # even when a same-numbered expanded-menu slot is masked.
                     assert GrammarLessons.student_target_probability(language._tree_layer(2),
                         state, state['observed_probabilities']) > 0

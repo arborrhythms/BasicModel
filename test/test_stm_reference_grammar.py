@@ -13,10 +13,10 @@ def state():
 
 
 def choice(kind, position=0):
-    # A node's order is derived from its rule: the greater of a compound's
-    # two operands, and the operand's own for non.
+    # A node's order is derived from its rule: a modifier's head,
+    # the first operand, and the operand's own for non.
     from OrderContract import rule_id
-    rule = {0: -1, 1: rule_id('compound'), 2: rule_id('non')}[kind]
+    rule = {0: -1, 1: rule_id('modifier'), 2: rule_id('non')}[kind]
     return LanguageOperationChoice(torch.tensor([[7.]]), torch.tensor([kind]),
         torch.tensor([position]), torch.tensor([0]), torch.tensor([kind != 0]),
         torch.tensor([.5]), torch.tensor([0]), torch.tensor([True]),
@@ -53,7 +53,7 @@ def test_binary_shifts_surviving_reference_and_updates_orders():
     from Memory import STMChunks
     after = STMChunks.stack_view(after)
     assert after[1].tolist() == [2]
-    assert after[2].tolist() == [[2, 4, -1, -1]]
+    assert after[2].tolist() == [[1, 4, -1, -1]]
     torch.testing.assert_close(after[3], after[2], rtol=0, atol=0)
     assert after[4].tolist() == [[-1, 33, -1, -1]]
     torch.testing.assert_close(after[5], torch.tensor([[0., .3, 0., 0.]]))

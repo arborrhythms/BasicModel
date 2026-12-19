@@ -104,7 +104,7 @@ def build_model(config=None):
     return BaseModel.from_config(str(config), data=TheData)[0]
 
 
-@pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('taught_models', 'serial_loop')
 def test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged(tmp_path, monkeypatch, eager_reading):
     """With the looks supplied in reading order the math-chain model loads
     and trains: the words arrive by looks and are composed, and the looks
@@ -120,7 +120,7 @@ def test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged(tmp_path, m
     # the reading it charges to the meters.
     config = tmp_path / 'math.xml'
     config.write_text(_with_language((ROOT / 'data/MM_math_chain.xml').read_text(),
-                                     'look enqueue symbolize interpret pending compound'))
+                                     'look enqueue symbolize interpret pending modifier'))
     model = build_model(config)
     data = model.inputSpace.data
     texts, labels, addresses = flatten(MathChainCorpus().counting()[:2], supplied=False)

@@ -3,6 +3,10 @@ import torch
 import pytest
 
 
+# The supplied rounds are those of separate looks. In the pump an untaught
+# answer can reseat the joined node at another order, and ``remember``
+# refuses that tree.
+@pytest.mark.usefixtures('serial_loop')
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('compiled', [False, pytest.param(True, marks=pytest.mark.slow)])
 def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, compiled):
@@ -14,7 +18,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         architecture_overrides={'ltmConsolidation': True, 'conceptLayers': 2, 'omissionTarget': 1})
     # Completion is a fixture for this causal mechanism test. Both winners
     # must leave a real predecessor, regardless of the untrained chooser.
-    _select_completed_binary_path(model, operation='compound')
+    _select_completed_binary_path(model, operation='modifier')
     # Since the loop of looks a word is perceived when it arrives at a look,
     # so which words arrive, and when, is the chooser's draw. The words are
     # read in source order here so the count of perceptions is fixed.
@@ -85,20 +89,23 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     import ThoughtStream
     monkeypatch.setattr(ThoughtStream, 'resolve_fields', lambda *args, **kwargs: ())
     # The push of each word is supplied in the test only: the loop forces none.
-    take_binary_rules(model, monkeypatch, operation='compound')
+    take_binary_rules(model, monkeypatch, operation='modifier')
     original = model._sentence_train_step
     def step(loss):
         events.append(('step', float(loss.detach())))
         return original(loss)
     monkeypatch.setattr(model, '_sentence_train_step', step)
     commit = model._commit_sentence
-    committed = {}
     def observe(*args):
         b_idx = brick_index[0]
         events.append(('commit', b_idx))
         result = commit(*args)
         # Both streams' sentences were stored by remember().
         assert sum(remembered) == 2 * (b_idx + 1)
+        return result
+
+    def admitted(b_idx):
+        """What ``remember`` stored enters the discourse as the brick ends."""
         disc = model.symbolSpace.expectation
         context = tuple(tuple(row) for row in disc._inter_context_occurrences)
         # Each stream holds its kept sentence occurrences. Document covers
@@ -110,8 +117,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
             # dissolves; it does not retain the trial's wide operand array.
             stored = model.symbolSpace.ltm_store.meaning_of(
                 model.symbolSpace.ltm_store.location(context[b][-1]))
-            roles, occupied = stored.roles, stored.role_mask
-            committed[b_idx, b] = roles.detach().clone(), occupied.clone()
+            assert stored.role_mask.any()
             depth, payload, mask = disc._read_context(b)[0][-1]
             # Inter-sentence context carries the occurrence's regional point.
             # The retained field above still has the complete relation.
@@ -125,7 +131,6 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
             assert not payload[~mask].any()
         if b_idx == 0:
             prior_context.append(context)
-        return result
     monkeypatch.setattr(model, '_commit_sentence', observe)
     try:
         for b_idx, row_texts in enumerate(bricks):
@@ -133,17 +138,15 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
             raw = model.inputSpace.prepInput(row_texts)
             model.runBatch(train=True, optimizer=optimizer, batchSize=2,
                 batch_override=(raw, torch.empty(2, 0)), split='runtime')
+            admitted(b_idx)
             model.flush_word_buffers()
             model.dispatch_sentence_soft_reset([False, False] if b_idx == 0 else [True, True])
             model.dispatch_per_row_reset([False, False] if b_idx == 0 else [True, True])
             model.dispatch_soft_reset()
             model.post_tick_compact()
             for b in range(2):
-                actual = model._last_understanding.sentence_fields[0][b]
-                roles, occupied = committed[b_idx, b]
-                torch.testing.assert_close(actual.meaning.roles, roles)
-                torch.testing.assert_close(actual.meaning.role_mask, occupied)
-                assert not hasattr(actual, 'actions')
+                # A training close keeps no typed reading of its own.
+                assert model._last_understanding.sentence_fields[0][b] is None
         assert [e[0] for e in events] == ['commit', 'step'] * 2
         assert model.environment.training_step_count == 2
         assert set(scored) == {0, 1}

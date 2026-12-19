@@ -43,12 +43,12 @@ _REQUIRED_OPS = {
     "part", "whole",
     "not", "non",
     "conjunction", "disjunction", "add", "subtract", "multiply", "divide",
-    "lift", "surface", "swap", "lower_unary",
+    "lift", "surface", "swap", "lower_unary", "modifier",
 }
 
 # Retired from complete.grammar (commit 28e060c45e); a reading composes
 # their work as pending applications, so no face of theirs may remain.
-_RETIRED_COMPOSE_OPS = {"change", "verb", "modifier", "preposition"}
+_RETIRED_COMPOSE_OPS = {"change", "verb", "preposition"}
 
 
 def _load():

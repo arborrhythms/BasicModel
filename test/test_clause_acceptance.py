@@ -48,11 +48,7 @@ class SentenceFixture:
                     base = Language.GRAMMAR_LAYER_CLASSES[cls.marker_base](width, width)
                     self.ops[name] = cls(base)
                 else:
-                    self.ops[name] = cls(width, width) if name in ('change', 'verb', 'lower', 'surface', 'sum', 'implies') else cls()
-                if name == 'compound':
-                    # A point-only reading has no staged case bank. Use the
-                    # native meaning face for an ungrounded head.
-                    self.ops[name].meaning_layout = (0, width)
+                    self.ops[name] = cls(width, width) if name in ('change', 'verb', 'modifier', 'lower', 'surface', 'sum', 'implies') else cls()
             return self.ops[name]
         self.operation = operation
         self.language = SimpleNamespace(_compose_binary_rules=self.binary, _compose_unary_rules=self.unary,
@@ -141,7 +137,7 @@ def test_01_compound_vp_has_one_idea_and_readable_cat_chase_mouse(monkeypatch):
     assert not hasattr(f.store, 'refs')
     assert len(f.store.parts) == 0  # definitions take no relation row; no composing rows
     # The factored target belongs to the open reading; only the fused point
-    # survives. Its numeric operands are the actual compound NP/VP fields.
+    # survives. Its numeric operands are the actual NP/VP fields.
     assert clause.subject_word_id == f.words['cat'][0]
     torch.testing.assert_close(f.store.meaning_of(row).roles[0], clause.point)
     assert not f.store.meaning_of(row).roles[1:].any()

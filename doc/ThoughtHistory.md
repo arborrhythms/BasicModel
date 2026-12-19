@@ -1,7 +1,7 @@
 # Ordinary thought history
 
 `SymbolSpace.what_memory` owns the chronological history. `begin`, `thought`,
-`descend`, `return`, `cutoff` and `finish` records determine dependency order;
+`cutoff` and `finish` records determine dependency order;
 there is no separate planner stack. The owner's historical attribute name is
 not a callable thought operation: that operation is now `ask`.
 
@@ -10,12 +10,12 @@ with no open slot, not thinking is the chooser's free first choice: it spends
 no work and writes no `begin` or `conclude` record; an episode the chooser
 opens there records `opened_by_chooser` on its `begin`. A field with a free
 referent or relation always opens its episode. `(0,0)` is ignorance, not a
-slot. Each nested `ask` shares the same `attentionBudget`; no callback
-replenishes work. `conclude` requires every free variable bound while work
+slot. Every operation of an episode shares one `attentionBudget`, which
+nothing replenishes. `conclude` requires every free variable bound while work
 remains, unless the configured number of complete queries has exhausted the
 search or the menu holds only the self-inverse `not`. An exhausted declarative
 provisionally mints its forward referent; an exhausted question remains open.
-Cutoff drains at most the existing depth of returns and one finish. Stored open
+Cutoff permits only one finish. Stored open
 columns have stable row-and-role addresses that later binds can co-refer with
 and copulas can fill in place.
 
@@ -23,7 +23,7 @@ Every checked result is a serial slot carrying content, both evidence poles,
 witnessing rows and the operation that produced it. Later candidates can bind
 those slots. Two queries can therefore retrieve `a < b` and `b < c`, then
 conclude `a < c` with both references. Implication additionally requires its
-antecedent evidence. A nested answer returns the filled row.
+antecedent evidence.
 
 The kept walk writes a conclusion as an LTM0 row named by its time, at the
 trust its premises give; the row has no kind and no origin, and its witness
@@ -48,7 +48,7 @@ Checked results detach reader tensors. Policy probabilities retain only the
 chooser graph until the owning cost arrives; no target enters a request.
 Checkpoint history preserves full meanings, pairs and provenance;
 restoring it never replenishes work. The existing v3 result tags continue to
-carry nested meanings and typed results; checkpoint history is version 6 and
+carry nested meanings and typed results; checkpoint history is version 7 and
 older versions are rejected at load (`load_thought_extras`).
 
 Before a field with no open slot is offered its episode, an expectation image

@@ -57,7 +57,6 @@ def refusal(undo, parent, action):
         basis=bank.codes.detach() if undo.require else None,
         basis_valid=bank.valid if undo.require else None, basis_priming=bank.weights,
         candidate_limit=model.reconstruction_basis_limit, free=undo.require, return_status=True,
-        case_bank=None if bank.case_bank is None else bank.case_bank.detached(),
         whole_bank=undo.whole, action_candidates=undo.proposed)
     if bool(unavailable[0]):
         # Its operands are then zeros, and the tests below would only

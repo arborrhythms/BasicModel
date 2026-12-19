@@ -12,11 +12,9 @@ from thought_fold import fold
 
 def _steps(memory):
     return (lambda: memory.begin_thought_episode(_meaning(scope={"place": "root"}), work_budget=20),
-            lambda: memory.descend_thought(_meaning(1, scope={"place": "child"})),
+            lambda: memory.commit_thought(_meaning(1, scope={"place": "next"})),
             lambda: memory.commit_thought(_meaning(2), operation="refine"),
-            lambda: memory.descend_thought(_meaning(3)),
-            lambda: memory.return_thought(_meaning(4, question=False), support_true=.6, support_false=.2),
-            lambda: memory.return_thought(_meaning(5, question=False), support_true=.4),
+            lambda: memory.commit_thought(_meaning(4, question=False), support_true=.6, support_false=.2),
             lambda: memory.commit_thought(_meaning(6), operation="question"),
             lambda: memory.finish_thought(_meaning(7, question=False), support_true=0, support_false=0))
 

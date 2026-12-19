@@ -33,23 +33,6 @@ def test_old_attention_controls_are_rejected_at_ingestion(name):
         XMLConfig._apply_legacy_renames({'architecture':{name:1}},'probe.xml')
 
 
-def test_attention_modules_retire_after_the_answer_reader_takes_their_contract():
-    import Spaces
-    from Attention import PrimedSymbolReader
-    assert not hasattr(Spaces,'ReadingAttention') and not hasattr(Spaces,'GlobalAttention')
-    reader=PrimedSymbolReader()
-    keys=torch.tensor([[[1.,0.],[0.,1.]]],requires_grad=True)
-    result=reader(concept_q=torch.ones(1,2),symbol_q=None,
-                  spaces=[{'id':0,'keys':keys}])
-    base=torch.ones(1,2)
-    torch.testing.assert_close(reader.consume(base,result['content']),base)
-    reader.consume_gate.data.fill_(.5)
-    reader.consume(base,result['content']).square().sum().backward()
-    assert not hasattr(reader, 'scorer')
-    assert keys.grad is None
-    assert reader.consume_gate.grad is not None and reader.space_bias.grad is not None
-
-
 def test_word_expectation_is_a_trained_distribution_with_one_gain():
     from Layers import SymbolExpectation
     layer=SymbolExpectation(n_symbols=4,max_depth=4,n_dim=4,concept_dim=4)
@@ -194,32 +177,6 @@ def test_native_attention_keeps_every_complete_letter_run(tmp_path,monkeypatch,e
         'offsets':getattr(model.inputSpace,'_ar_word_part_offsets',None)}
 
 
-def test_answer_reader_empty_registry_rows_have_no_content_or_address():
-    from Attention import PrimedSymbolReader
-    reader=PrimedSymbolReader()
-    out=reader(concept_q=torch.ones(2,4),symbol_q=None,
-               spaces=[{'id':0,'keys':torch.ones(2,3,4),'valid':torch.zeros(2,3,dtype=torch.bool)}])
-    assert not out['alpha'].any() and not out['content'].any()
-    assert out['space_id'].tolist()==[-1,-1]
-
-
-def test_answer_space_choice_uses_shared_chooser_and_bracket_allowance():
-    from Attention import PrimedSymbolReader
-    from Language import OperationSelectionLayer
-    from QueryWork import QueryWorkBudget
-    reader=PrimedSymbolReader(); chooser=OperationSelectionLayer(d_model=4)
-    calls=[]; original=chooser.select_logits
-    def choose(*args,**kwargs):
-        calls.append(True);return original(*args,**kwargs)
-    chooser.select_logits=choose
-    work=(QueryWorkBudget(1),QueryWorkBudget(0))
-    out=reader(concept_q=torch.ones(2,4),symbol_q=None,
-        spaces=[{'id':5,'keys':torch.eye(4)}],chooser=chooser,work=work)
-    assert calls and work[0].spent==1 and work[1].spent==0
-    assert out['space_id'].tolist()==[5,-1]
-    assert not out['content'][1].any()
-
-
 def test_old_sentence_expectation_checkpoint_keeps_sentence_weights():
     from Layers import SymbolExpectation
     owner=SymbolExpectation(n_symbols=4,max_depth=4,n_dim=4,concept_dim=4)
@@ -362,4 +319,3 @@ def test_a_read_with_no_sentence_holds_every_word_place_and_reads_none():
         model._lex_embed_stem(model.inputSpace.prepInput(['hello world', 'hello']))
     assert model._attention_words.values.shape[:2] == model.inputSpace._word_active_mask.shape
     assert not model._attention_words.accepted.any()
-

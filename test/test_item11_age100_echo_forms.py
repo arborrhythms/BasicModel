@@ -519,40 +519,49 @@ def test_salience_above_ignores_single_width_percept_spans(tmp_path_factory):
         model.End()
 
 
-@pytest.mark.usefixtures('eager_reading')
-def test_salience_above_preserves_sub_eps_order_zero_values_and_gradients(tmp_path_factory):
+@pytest.mark.usefixtures('reduced_evidence')
+def test_salience_above_preserves_sub_eps_order_zero_values_and_gradients():
+    """A symbol held at 1.5e-7 is above ``tiny`` (1e-8), so a concept that
+    asks more of it moves the word by the ratio, which divides by the
+    symbol's other factor. A symbol held under ``tiny`` has no ratio and the
+    word takes the request itself. A floor of 1e-6 would clamp both and cut
+    every gradient."""
     from Salience import above
-    from test_word_store import _build
+    from symbol_fixtures import weigh
+    from test_cs_sparse_weights import _cs, _mint_row
 
-    model = _build(tmp_path_factory)
-    try:
-        owner = model._concept_owner()
-        oz = owner.install_order_zero()
-        store = owner._concept_allocator.layer(0)
-        assert oz.n_candidates > 0 and len(store.orders) > 0
-        s0, n0 = int(getattr(oz, 'full_start', 0)), int(oz.n_candidates)
-        hi_sigma = store.orders[0]
-        hi_row = int(store.order_start(1) + getattr(hi_sigma, 'full_start', 0))
+    owner = _cs(nS=16, order=3)
+    store = owner._concept_allocator.layer(0)
+    ids = [owner.new_concept() for _ in range(3)]
+    word, peer, upper = (_mint_row(owner, order, cid) for order, cid in zip((0, 0, 1), ids))
+    weight, factor = 0.7, 0.5
+    weigh(owner, owner.add_concept_edge(upper, word), weight)
+    store.symbol_table.admit(word, ids[1], 1.0)
 
-        # 1. Under active upper-order demand, sub-1e-6 Order-0 activations keep log-domain gradients.
-        seed = torch.zeros(int(owner.nVectors), 1, 1, 2)
-        seed[s0:s0 + n0, 0, 0, 0] = 3e-7
-        base = torch.zeros_like(seed)
-        base[hi_row, 0, 0, 0] = 1e-3
-        leaf = torch.zeros_like(seed, requires_grad=True)
-        prev = torch.zeros(int(owner.nVectors), 1, 2)
+    def read(amount, demand):
+        concepts = torch.zeros(store.nOutput, 1, 1, 2)
+        for row, value in ((word, amount), (peer, factor), (upper, demand)):
+            concepts[row, 0, 0, 0] = value
+        concepts.requires_grad_(True)
+        down = above(owner, concepts, charted=True)[word, 0, 0, 0]
+        down.backward()
+        grad = concepts.grad[:, 0, 0, 0]
+        assert torch.isfinite(down) and torch.isfinite(grad).all()
+        return down.item(), grad[word].item(), grad[peer].item(), grad[upper].item()
 
-        down = above(owner, base + leaf + seed, charted=True, previous=prev)
-        sub = down[s0:s0 + n0, 0, 0, 0]
-        assert torch.isfinite(sub).all()
-        sub.sum().backward()
-        grad = leaf.grad[s0:s0 + n0, 0, 0, 0]
-        assert torch.isfinite(grad).all()
-        # With tiny=1e-6, clamp_min severs gradients for 3e-7 (grad==0 whenever moved_log!=0).
-        assert (grad > 0.0).all()
-        assert (grad != 1.0).any()
-    finally:
-        model.End()
+    # Nothing asked: the word keeps its value and its own gradient.
+    assert read(3e-7, 0.) == pytest.approx((3e-7, 1., 0., 0.), rel=1e-5)
+    # The ratio: the word becomes demand / (weight * factor). That is the
+    # whole inverse, so what the word was no longer enters it.
+    demand = 3e-7
+    value, _, to_factor, to_demand = read(3e-7, demand)
+    assert value == pytest.approx(demand / (weight * factor), rel=1e-4)
+    assert to_demand == pytest.approx(1 / (weight * factor), rel=1e-4)
+    assert to_factor == pytest.approx(-demand / (weight * factor ** 2), rel=1e-4)
+    # Held under ``tiny``: the request alone, with no other factor in it.
+    value, _, to_factor, to_demand = read(1e-9, demand)
+    assert value == pytest.approx(demand / weight, rel=1e-4)
+    assert to_demand == pytest.approx(1 / weight, rel=1e-4) and to_factor == 0.
 
 
 @pytest.mark.usefixtures('eager_reading')

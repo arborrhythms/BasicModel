@@ -6402,7 +6402,7 @@ class BasicModel(BaseModel):
 
         Every checked result becomes a serial candidate slot. The shared
         grammar chooser selects the next operation, with conclude gated by
-        open references and the remaining work. Nested returns preserve
+        open references and the remaining work. Results preserve
         both evidence poles and the witnessing occurrence references.
         """
         if not isinstance(meaning, ConceptualMeaning):
@@ -6420,8 +6420,7 @@ class BasicModel(BaseModel):
             raise RuntimeError("selected thought has no installed grammatical thought registry")
         memory = self._what_memory()
         if memory is None or not all(hasattr(memory, name) for name in (
-                "begin_thought_episode", "commit_thought", "descend_thought",
-                "return_thought", "finish_thought", "thought_state",
+                "begin_thought_episode", "commit_thought", "finish_thought", "thought_state",
                 "thought_history", "thought_reference")):
             raise RuntimeError("selected thought requires the interaction memory owner")
         registry._thought_row = row
@@ -6541,10 +6540,6 @@ class BasicModel(BaseModel):
             if kind == "thought":
                 record = memory.commit_thought(
                     current, operation=operation, result=result, **keyword)
-            elif kind == "descend":
-                record = memory.descend_thought(current, **keyword)
-            elif kind == "return":
-                record = memory.return_thought(current, result=result, **keyword)
             elif kind == "finish":
                 record = memory.finish_thought(current, result=result, **keyword)
             else:  # pragma: no cover - private controller invariant
@@ -6571,17 +6566,17 @@ class BasicModel(BaseModel):
                     and meter.spent > recorded_spend):
                 # Context reads can spend the last unit before any executor
                 # runs. Record that already-paid work, inducing the ordinary
-                # cutoff; the subsequent return/finish drain costs nothing.
+                # cutoff; the subsequent finish costs nothing.
                 outcome["record"] = event("thought", current, outcome["evidence"],
                     operation="conclude", sources=refs(current))
             return outcome
 
         def candidates(current, state):
-            # Each context's begin/descent record already owns its question.
+            # The episode's begin record already owns its question.
             # A grammar what alternative refers to that occurrence directly.
             initiating = next(record for record in reversed(memory.thought_history(b=row))
                               if record.episode == episode and record.level == state.level
-                              and record.kind in ("begin", "descend"))
+                              and record.kind == "begin")
             history = tuple(record for record in memory.thought_history(b=row)
                             if record.episode == episode and record.level == state.level)
             return stream_candidates(registry, state.contexts[-1].initial, state.contexts[-1].meaning,
@@ -6697,8 +6692,6 @@ class BasicModel(BaseModel):
                     memory.cutoff_thought(b=row, reason="query_error")
                 state = memory.thought_state(b=row)
                 if state is not None and not state.finished:
-                    while memory.thought_state(b=row).level:
-                        memory.return_thought(current, b=row)
                     memory.finish_thought(current, b=row)
                 raise
             semantic_id = selected.semantic_id
@@ -6800,8 +6793,6 @@ class BasicModel(BaseModel):
             if state is not None and not state.finished:
                 if not state.forced:
                     memory.cutoff_thought(b=row, reason="controller_error")
-                while memory.thought_state(b=row).level:
-                    memory.return_thought(meaning, b=row)
                 memory.finish_thought(meaning, b=row)
             raise
         records = tuple(record for record in memory.thought_history(b=row)
@@ -15134,9 +15125,6 @@ class BasicModel(BaseModel):
             _ss._staged_unit_parent = None
             _ss._staged_word_primitive_counts = None
             _ss._staged_word_property_spans = None
-        # Drop the global-attention soft-read (consume-once; the consumer in
-        # Finish read it earlier this forward) so a stale obs can never leak
-        # into the next forward's head.
 
     def set_sentence_expectation(self, enabled):
         """Toggle expectation without replacing understanding or What memory.
@@ -15683,8 +15671,12 @@ class BasicModel(BaseModel):
                 yield
             # The packet has succeeded and closed. Resolve explicit trees
             # before the resident idea cache publishes this brick to LTM.
+            # A training close keeps no typed clauses for the discourse. The
+            # trees it remembered are its whole contribution.
+            discourse = getattr(self.symbolSpace, 'expectation', None)
+            situation = discourse if _keeps_recent_situation(discourse) else None
             for record, trust in self._confirmed_remembers:
-                self._write_remembered_trees(self.symbolSpace.ltm_store, record, trust)
+                self._write_remembered_trees(self.symbolSpace.ltm_store, record, trust, situation=situation)
         finally:
             self.__dict__.pop('_confirmed_remembers', None)
             self._opening_errors = None
@@ -22288,8 +22280,10 @@ class BasicModel(BaseModel):
                 for b, meaning in enumerate(view['meanings'])
                 if meaning is not None and bool(active[b])}
 
-    def _write_remembered_trees(self, store, pending_rem, trust, active=None):
-        # Each successful remember supplies its own root. LTM joins nothing.
+    def _write_remembered_trees(self, store, pending_rem, trust, active=None, situation=None):
+        """Each successful remember supplies its own root. LTM joins nothing.
+        Each root written enters ``situation``, the recent discourse, where
+        one is given."""
         from SentenceAttends import staged_clauses
         for b, clauses in enumerate(staged_clauses(pending_rem)):
             if (active is not None and not bool(active[b])) or not clauses:
@@ -22300,10 +22294,14 @@ class BasicModel(BaseModel):
             extra = {}
             if len(pending_rem) > REM_VALID + 1 and hasattr(store, 'ltm_settled'):
                 extra['witnesses'] = pending_rem[REM_VALID+1][b, pending_rem[REM_VALID][b]]
-            if (store.write_wff(clauses, trust=trust, owner=self._concept_owner(), **extra,
-                                limit=self.memories_per_sentence) is None
-                    and not store.__dict__.get('_writes_deferred', False)):
-                self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
+            written = store.write_wff(clauses, trust=trust, owner=self._concept_owner(), **extra,
+                                      limit=self.memories_per_sentence)
+            if written is None:
+                if not store.__dict__.get('_writes_deferred', False):
+                    self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
+            elif situation is not None:
+                for row in written['roots']:
+                    situation.include_occurrence(b, store.occurrence_of(row))
 
     @kept_close
     def _commit_sentence(self, state, sid, active, observation):

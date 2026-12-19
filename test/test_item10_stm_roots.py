@@ -37,7 +37,7 @@ def test_suspended_verb_resumes_on_a_new_operand_in_both_orders(monkeypatch):
     objects = torch.stack((bea, cam, alec)).requires_grad_()
     action = helps.expand_as(subjects)
     language = SimpleNamespace(parts_of_speech=SimpleNamespace(
-        operations=('pending', 'compound'), _operation_symbols=torch.tensor([8, 9])))
+        operations=('pending', 'modifier'), _operation_symbols=torch.tensor([8, 9])))
     gate = torch.ones(3, dtype=torch.bool)
     cog = CognitiveState.from_open(torch.zeros(3, 12, 2))
     state = C.empty(3, 4, 8, nodes=10, order_caps=(8, 4))

@@ -120,17 +120,17 @@ def reset(model, batch_size=4):
 def make_model(folder, patch):
     import Language, Models, util
     patch.setattr(util,'TheCompileBackend','none')
-    # Preserve the production distinction between the 104-coordinate form
+    # Preserve the production distinction between the 156-coordinate form
     # event and its meaning complement. The word-chunk parity fixture makes
     # them equal and therefore cannot measure independent components.
     tree=ET.parse(ROOT/'data/BasicModel.xml');root=tree.getroot()
     settings={
         'InputSpace/nOutput':128,'InputSpace/nDim':16,
         'PartSpace/nInput':128,'PartSpace/nInputDim':16,'PartSpace/nVectors':256,
-        'ConceptualSpace/nInputDim':240,'ConceptualSpace/nVectors':4096,
-        'ConceptualSpace/activeVectors':2048,'ConceptualSpace/nDim':240,
-        'ConceptualSpace/nOutputDim':240,'ConceptualSpace/meaningWidth':128,
-        'WholeSpace/nInputDim':240,'OutputSpace/nInputDim':240,
+        'ConceptualSpace/nInputDim':252,'ConceptualSpace/nVectors':4096,
+        'ConceptualSpace/activeVectors':2048,'ConceptualSpace/nDim':252,
+        'ConceptualSpace/nOutputDim':252,'ConceptualSpace/meaningWidth':128,
+        'WholeSpace/nInputDim':252,'OutputSpace/nInputDim':252,
         'SymbolSpace/ltmCapacity':8192,
         'architecture/occurrenceCapacity':64,
         'architecture/weightsPath':folder/'unused.ckpt',
@@ -569,7 +569,7 @@ def main():
         merges='A column with abs(cos)>=.9 to a normalized kind+property sum and <.9 to every single atom; no production columns are merged or removed.',
         retirement_gate='Off branch factorial identification >=.9 for all atoms and each kind, better than on; confounded off loses identification with at least one merged pair. Otherwise retain selected-mint rule.',
         identity_budgets=dict(prediction_vocabulary=16,pronoun=32,determiner=80,same_kind=8),
-        model=dict(percept_event_width=104,concept_event_width=232,meaning_pairs=64,
+        model=dict(percept_event_width=156,concept_event_width=284,meaning_pairs=64,
                    concept_rows=4096,part_rows=256,ltm_capacity=8192),
         warmup='Stages 1/2 recognition; 64 presentations each of stages 3 two/four words; 8 each stage 4a-d reconstruction and 8 supplied-answer lessons. Continue fixed diagnostic budget after a failed stage, without claiming a passed stage or retiring a rule.',
         source=source,corpus_sha256=corpus))

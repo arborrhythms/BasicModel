@@ -13,7 +13,7 @@ import ThoughtStream
 def test_interpret_calls_bind_and_bare_forward_choices_share_the_chooser(sigma_pi):
     from Interpret import InterpretLayer
     from Language import MLPTransformChooser
-    from chooser_fixtures import head_weight, module_weights, step_reached
+    from chooser_fixtures import head_weight, step_reached, trunk_weight
     owner = SimpleNamespace(bind=lambda value, **kw: InterpretLayer.bind(None, value, **kw))
     value = torch.randn(8, 1, 4).tanh()
     arguments = dict(identity=torch.full((8, 1), 19, dtype=torch.long),
@@ -27,11 +27,10 @@ def test_interpret_calls_bind_and_bare_forward_choices_share_the_chooser(sigma_p
     assert [int(item[1][0, 0]) for item in options] == [31, -1, 0, 19]
     assert [bool(item[3][0, 0]) for item in options] == [True, True, True, False]
     chooser = MLPTransformChooser(d_model=4, n_copy=1, n_op=1, binding_choices=True, sigma_pi=sigma_pi)
-    context = torch.cat((torch.stack((value, -value), 2), value.new_zeros(8, 1, 2, 4)), -1)
+    choices = torch.stack((value, -value), 2)
 
     def cost():
-        _, scores = chooser.score_unary(value, value[:, :, None].expand(-1, -1, 2, -1),
-                                        op_indices=torch.zeros(2, dtype=torch.long), reference_ctx=context)
+        _, scores = chooser.score_unary(value, choices, op_indices=torch.zeros(2, dtype=torch.long))
         probability = scores.softmax(-1)[..., 1]
         return scores, probability, -probability.log().mean()
 
@@ -39,20 +38,14 @@ def test_interpret_calls_bind_and_bare_forward_choices_share_the_chooser(sigma_p
     assert bool(((probability > .49) & (probability < .51)).all())
     loss.backward()
     if sigma_pi:
-        # The two choices differ only by the reference choice, whose
-        # Sigma/Pi stack starts at zero, and the head's top starts at zero:
-        # on a fresh chooser this cost reaches nothing. Another cost on
-        # the scores reaches the head's top; one step on it, and the
-        # choice's cost reaches the reference choice.
-        assert not any(bool(p.grad.ne(0).any()) for p in chooser.parameters() if p.grad is not None)
-        chooser.zero_grad(set_to_none=True)
-        cost()[0].mean().backward()
-        head = head_weight(chooser)
-        assert head.grad is not None and bool(head.grad.ne(0).any())
+        # The head's top starts at zero: the first cost reaches that top
+        # alone. One step on it, and the next cost reaches the trunk.
+        assert bool(head_weight(chooser).grad.ne(0).any())
         step_reached(chooser)
         cost()[2].backward()
-    grads = [p.grad for p in module_weights(chooser.reference_choice) if p.grad is not None]
-    assert grads and sum(float(g.norm()) for g in grads) > 0
+    grad = trunk_weight(chooser).grad
+    # The linear trunk reads the choice in its candidate columns.
+    assert bool((grad if sigma_pi else grad[:, 4:8]).ne(0).any())
     # Same backward lookup, with no declared surface class of any kind.
     found = InterpretLayer.forward(owner, value, binding=dict(arguments,
         associations=torch.tensor([[19, 31]])))

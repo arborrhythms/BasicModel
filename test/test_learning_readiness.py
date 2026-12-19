@@ -141,8 +141,8 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     # This is checkpoint/prediction plumbing with an explicitly supplied
     # absolute reading, not a measurement of the untrained parser.
     read_in_source_order(model, monkeypatch)
-    _select_completed_binary_path(model, operation='compound')
-    take_binary_rules(model, monkeypatch, operation='compound')
+    _select_completed_binary_path(model, operation='modifier')
+    take_binary_rules(model, monkeypatch, operation='modifier')
     data = model.inputSpace.data
     manifest = dict(dataset='text', corpus=FINEWEB_CORPUS,
                     shards=[dict(path='fixture.parquet', size=123)])
@@ -197,8 +197,8 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     monkeypatch.setattr(Data, 'load', heldout)
     loaded = load_model(tmp_path/'tiny_chunk_model.xml', path, minimum_sentences=3)
     read_in_source_order(loaded, monkeypatch)
-    _select_completed_binary_path(loaded, operation='compound')
-    take_binary_rules(loaded, monkeypatch, operation='compound')
+    _select_completed_binary_path(loaded, operation='modifier')
+    take_binary_rules(loaded, monkeypatch, operation='modifier')
     try:
         report = read_validation(loaded, sentences=4)
         assert len(report['observations']) == 4
