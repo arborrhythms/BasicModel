@@ -1,7 +1,7 @@
 """Case folding keeps an empty lane zero through the ordinary pullback."""
 import pytest
 import torch
-from CaseSelection import CaseView
+from Language import ModifierLayer
 from MeaningKernels import LaneKernel
 
 
@@ -15,7 +15,7 @@ def test_empty_case_lane_has_finite_zero_kernel_gradient(empty_lane, cotangent):
     codes = head.detach()[:, None].expand(1, 5, 32).clone()
     weights = torch.ones(1, 5, 2)
     test = layer(head)
-    actual = CaseView(codes, weights, test, torch.tensor([True])).fold(meaning_start=0)
+    actual = ModifierLayer.restrict_members(codes, weights, test)
     # On the occupied lane all five cases agree; the other lane is empty.
     torch.testing.assert_close(actual, head, rtol=0, atol=0)
     (actual.sum() * cotangent).backward()
@@ -28,7 +28,7 @@ def test_nonempty_case_lanes_retain_weighted_mean_and_native_derivative():
     codes = torch.tensor([[[.2, .4, .6, .8], [.8, .6, .4, .2]]], requires_grad=True)
     weights = torch.tensor([[[2., 3.], [4., 1.]]], requires_grad=True)
     test = torch.ones(1, 4, requires_grad=True)
-    actual = CaseView(codes, weights, test, torch.tensor([True])).fold(meaning_start=0)
+    actual = ModifierLayer.restrict_members(codes, weights, test)
     shaped = codes.unflatten(-1, (2, 2))
     expected = ((shaped * weights[..., None]).sum(-3) / weights.sum(-2)[..., None]).flatten(-2)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)

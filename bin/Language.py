@@ -684,10 +684,10 @@ class Grammar:
          'clause_form', 'head_role', 'surface_name', 'predicate_identity',
          'operand_kinds', 'effect_writes', 'relation_kind', 'scope_transparent',
          'polarity_effect', 'same_reference_idempotent',
-         'effect_reads', 'field_eligible', 'case_head_role',
+         'effect_reads', 'field_eligible',
          'footprint_reads', 'footprint_writes', 'determiner_mode', 'substrate', 'mandatory', 'semantic_operand', 'order_delta', 'kernel_index', 'stm_field', 'sentence', 'order_contract', 'rule_id'],
     )
-    RuleDef.__new__.__defaults__ = (0, 0, False, None, None, (), (), None, 0, None, None, (), (), None, False, None, False, (), False, 0, (), (), None, False, False, None, 0, None, False, None, None, -1)
+    RuleDef.__new__.__defaults__ = (0, 0, False, None, None, (), (), None, 0, None, None, (), (), None, False, None, False, (), False, (), (), None, False, False, None, 0, None, False, None, None, -1)
 
     @staticmethod
     def _declared_rule(rule):
@@ -700,7 +700,7 @@ class Grammar:
         implementation = implementation or {'pi': PiLayer, 'sigma': SigmaLayer}.get(rule.method_name, GrammarLayer)
         fields = ('clause_form', 'head_role', 'relation_kind', 'scope_transparent',
                   'polarity_effect', 'same_reference_idempotent',
-                  'predicate_identity', 'field_eligible', 'case_head_role', 'determiner_mode', 'reference_modes', 'substrate', 'mandatory', 'semantic_operand', 'order_delta')
+                  'predicate_identity', 'field_eligible', 'determiner_mode', 'reference_modes', 'substrate', 'mandatory', 'semantic_operand', 'order_delta')
         from Queries import THOUGHT_EXECUTORS
         from AccessibleMind import OperatorEffects, OperatorFootprint
         descriptor = THOUGHT_EXECUTORS.get(rule.method_name)
@@ -3581,87 +3581,6 @@ class ChangeLayer(BinaryOperation):
         return self.reverse(parent, gate=gate, **kwargs)
 
 
-class CompoundLayer(BinaryOperation):
-    """Select the right head's native sigma cases with the left modifier."""
-    rule_name = 'compound'
-    predicate_identity = 'compound'
-    head_role = 2
-    meaning_head_role = 1
-    case_head_role = 2
-    space_role = 'CS'
-    inverse_kind = 'case_search'
-    invertible = False
-    lossy = True
-    left_identity = 0.
-
-    def compose(self, modifier, head, *, selected_cases=None, case_view=None):
-        if self.meaning_layout is not None and modifier.shape[-1] == self.meaning_layout[1]:
-            return self.compose_blocks(None, modifier, head, case_view=case_view)
-        if selected_cases is None:
-            raise ValueError('compound requires the owner-staged native cases')
-        from CaseSelection import fold_cases
-        return fold_cases(selected_cases)
-
-    def select_view(self, modifier, view):
-        """Intersect the staged case field; an ungrounded row reads the kernel."""
-        from IdentityRows import meet_ratios
-        width = self.meaning_layout[0]
-        wanted = modifier[..., width:].unflatten(-1, (2, -1))
-        codes = view.codes[..., width:].unflatten(-1, (2, -1))
-        while codes.ndim < wanted.ndim+1:
-            codes = codes.unsqueeze(-4)
-        coverage, _ = meet_ratios(wanted.unsqueeze(-3).clamp_min(0), codes.clamp_min(0))
-        known = ((view.weights > 0) & (coverage > 0)).any(-1).any(-1)
-        weights = torch.minimum(view.weights, coverage)
-        origin = view.origin(meaning_start=width)
-        missing = (~known)[...,None]
-        # The fixed tensor body supplies only missing-field operands to the
-        # fallback. Grounded rows have no kernel test and retain a unit mask.
-        test = self.meaning_kernel(torch.where(missing,modifier[...,width:],0.),
-                                   torch.where(missing,origin,0.))
-        test = torch.where(missing,test,1.)
-        test = torch.cat((torch.ones_like(modifier[..., :width]), test), -1)
-        fallback = view.select(test)
-        return fallback._replace(weights=torch.where(known[...,None,None], weights, view.weights),
-            test=torch.where(known[...,None],view.test,fallback.test),
-            selected=torch.ones_like(view.selected))
-
-    def compose_case_meaning(self, modifier, head, *, view=None):
-        if view is None:
-            return head
-        width = self.meaning_layout[0]
-        padded = torch.nn.functional.pad(modifier, (width, 0))
-        selected = self.select_view(padded, view)
-        known = (view.weights > 0).any(-1).any(-1)
-        return torch.where(known[..., None], selected.fold(meaning_start=width), head)
-
-    def compose_from_grammar_context(self, operands, *, context):
-        from FormCentroids import selected
-        return self.compose_blocks(self.compose, *operands, selected_cases=context.selected_cases,
-            case_view=getattr(context, 'case_view', None),
-            counts=getattr(context, 'leaf_counts', None),
-            whole=selected(getattr(context, 'form_context', None), 2, operands[0], self))
-
-    def reverse(self, parent, *, case_bank=None, owner=None, previous=None, **kwargs):
-        if case_bank is None and owner is not None:
-            from IntensionProcess import decompose_pair
-            return decompose_pair(owner, parent, previous=previous)
-        if self.meaning_layout is not None and parent.shape[-1] == self.meaning_layout[1]:
-            self.raise_no_inverse('a meaning fold needs its context or the candidate search')
-        if case_bank is None:
-            self.raise_no_inverse('supply the primed native case bank')
-        from CaseSelection import search_cases
-        left, right, available = search_cases(case_bank, parent)
-        torch._assert_async(available.all(), 'compound has no admissible primed inverse pair')
-        return left, right
-
-    def reverse_blocks(self, parent, reference, **kwargs):
-        self.raise_no_inverse('case selection requires a candidate search')
-
-    def generate(self, parent, *, case_bank=None):
-        return self.reverse(parent, case_bank=case_bank)
-
-
 class VerbLayer(ChangeLayer):
     """Give a phrase the basis of its object's meaning, preserving its gain."""
     condition_role = 1  # The verb conditions its object.
@@ -3720,7 +3639,25 @@ class VerbLayer(ChangeLayer):
 
 
 class ModifierLayer(ChangeLayer):
-    """Multiplicative modifier, exactly invertible given its modifier operand."""
+    """Condition a head on a modifier in the head's own basis."""
+
+    @staticmethod
+    def restrict_members(members, poles, test):
+        """Project a live multiseat head without combining opposing poles."""
+        values = torch.minimum(members, test.unsqueeze(-2)).unflatten(-1, (2, -1))
+        weights = poles * values.ne(0).any(-1)
+        mass = weights.sum(-2).unsqueeze(-1)
+        return ((values * weights.unsqueeze(-1)).sum(-3) /
+                torch.where(mass > 0, mass, 1.)).flatten(-2)
+
+    @staticmethod
+    def restrict(head, test):
+        """Project the test onto the head ray, preserving both null and universal fields."""
+        overlap = (head * test).sum(-1, keepdim=True)
+        mass = head.sum(-1, keepdim=True)
+        projected = head * (overlap / mass.clamp_min(1.e-12))
+        return torch.where((head == 1).all(-1, keepdim=True), test, projected)
+
     inverse_kind = 'gain'
     witness_inverse = 'unapply_modifier'
     clause_form = None
@@ -3747,9 +3684,7 @@ class ModifierLayer(ChangeLayer):
         if self.meaning_layout is not None and left.shape[-1] == self.meaning_layout[1]:
             return self.compose_blocks(None, left, right)
         if self._sigma is None:
-            raise RuntimeError(
-                "ModifierLayer was constructed without operand-width "
-                "information; cannot run forward.")
+            return self.restrict(left, right)
         # The event is opaque here: concepts are full-width codes
         # (Alec, 2026-09-13); no split, no .when shift.
         return self.apply_modifier(left, right)
@@ -4996,7 +4931,6 @@ GRAMMAR_LAYER_CLASSES = {
     'change':         ChangeLayer,
     'lift':          LiftLayer,
     'verb':         VerbLayer,
-    'compound':     CompoundLayer,
     'modifier':       ModifierLayer,
     'lower':        LowerLayer,
     'swap': SwapLayer,
@@ -6492,8 +6426,6 @@ class MLPTransformChooser(nn.Module):
             self.sp_head = sigma_pi_stack(self.hidden, 1, proj_hidden, live=True)
             self.tool_to_hidden = sigma_pi_stack(self.embed_dim, self.hidden, proj_hidden)
             self.mlp = None
-            if binding_choices:
-                self.reference_choice = sigma_pi_stack(2 * self.d_model + 2, self.hidden, proj_hidden)
             self.operand_order = None
             self.copy_order = None
             if ordered_binary:
@@ -6522,10 +6454,6 @@ class MLPTransformChooser(nn.Module):
         if binding_choices:
             with torch.no_grad():
                 self.mlp[0].weight[:, self.d_model:2 * self.d_model].zero_()
-            self.reference_choice = nn.Linear(2 * self.d_model + 2, self.hidden,
-                                              bias=False, device='meta')
-            self.reference_choice.weight = nn.Parameter(
-                self.mlp[0].weight.new_zeros(self.hidden, 2 * self.d_model + 2))
         # The mean alone identifies (left, right) with (right, left).
         # Feed their signed difference into THIS MLP's first hidden layer;
         # together mean and difference retain both full-width operands and
@@ -6706,6 +6634,12 @@ class MLPTransformChooser(nn.Module):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        retired = [key for key in state_dict if key.startswith(prefix + 'reference_choice.')]
+        if retired:
+            import warnings
+            warnings.warn('Dropping retired reference chooser weights')
+            for key in retired:
+                state_dict.pop(key)
         # A table saved before the compose loop's fragment operators lacks
         # their rows, the last: they keep their initial values.
         tables = (('tool_embedding', self.tool_embedding),)
@@ -6743,12 +6677,6 @@ class MLPTransformChooser(nn.Module):
             saved = state_dict.get(prefix + name)
             if saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
                 state_dict[prefix + name] = own.detach().clone()
-        if hasattr(self, 'reference_choice') and prefix + 'reference_choice.weight' not in state_dict:
-            state_dict[prefix + 'reference_choice.weight'] = self.reference_choice.weight.detach().clone()
-        if hasattr(self, 'reference_choice'):
-            key = prefix + 'reference_choice.weight'
-            if state_dict[key].shape[-1] == 2 * self.d_model:
-                state_dict[key] = F.pad(state_dict[key], (0, 2))
         if self.copy_order is not None:
             marker, weight = prefix + "_copy_order_version", prefix + "copy_order.weight"
             if marker not in state_dict and weight not in state_dict:
@@ -6787,7 +6715,7 @@ class MLPTransformChooser(nn.Module):
         return pe[:, :self.pos_dim]
 
     def _score(self, slot, cand, tool_rows, pos, order_ctx=None,
-               order_projection=None, reference_ctx=None, budget=None, extra=None):
+               order_projection=None, budget=None, extra=None):
         """Score ``R`` candidates at each of ``Npos`` locations.
 
         ``slot`` / ``cand``: ``[B, Npos, D]`` (broadcast over R) or ``cand``
@@ -6814,15 +6742,11 @@ class MLPTransformChooser(nn.Module):
                 hidden = hidden + extra.to(hidden)
             if projection is not None and order_ctx is not None:
                 hidden = hidden + sigma_pi_read(projection, order_ctx).unsqueeze(2).to(hidden)
-            if reference_ctx is not None:
-                if reference_ctx.shape[-1] == 2 * self.d_model:
-                    reference_ctx = F.pad(reference_ctx, (0, 2))
-                hidden = hidden + sigma_pi_read(self.reference_choice, reference_ctx).to(hidden)
             return (sigma_pi_read(self.sp_head, hidden) * self.SIGMA_PI_LOGIT_SCALE).squeeze(-1).to(slot.dtype)
         # The context-free public head has a bitwise legacy contract.
         # Keep its single reduction order. Contextual scoring factors the
         # projection to avoid expanding the tree over every candidate.
-        if budget is None and extra is None and reference_ctx is None:
+        if budget is None and extra is None:
             slots = slot.unsqueeze(2).expand(B, Npos, R, -1)
             values = cand if cand.dim() == 4 else cand.unsqueeze(2).expand_as(slots)
             tools = tool_rows.view(1, 1, R, -1).expand(B, Npos, R, -1)
@@ -6851,10 +6775,6 @@ class MLPTransformChooser(nn.Module):
             hidden = hidden + extra.to(hidden.dtype)
         if projection is not None and order_ctx is not None:
             hidden = hidden + projection(order_ctx).unsqueeze(2).to(hidden.dtype)
-        if reference_ctx is not None:
-            if reference_ctx.shape[-1] == 2 * self.d_model:
-                reference_ctx = F.pad(reference_ctx, (0, 2))
-            hidden = hidden + self.reference_choice(reference_ctx).to(hidden.dtype)
         for index, block in enumerate(self.mlp):
             if index:
                 hidden = block(hidden)
@@ -6881,7 +6801,7 @@ class MLPTransformChooser(nn.Module):
         return self.what_projection(ctx).to(dtype)
 
     def score_unary(self, x_score, applied_score, *,
-                    what_ctx=None, op_offset=0, op_indices=None, reference_ctx=None, budget=None):
+                    what_ctx=None, op_offset=0, op_indices=None, budget=None):
         B, N, D = x_score.shape
         pos = self._pos_emb(N, x_score.device, x_score.dtype)
         copy_rows = self.tool_embedding[:self.n_copy]
@@ -6892,7 +6812,7 @@ class MLPTransformChooser(nn.Module):
             indices = indices + self.n_copy + op_offset
             apply_rows = self.tool_embedding.index_select(0, indices)
             apply_score = self._score(x_score, applied_score, apply_rows, pos,
-                                      reference_ctx=reference_ctx, budget=budget)
+                                      budget=budget)
         else:
             apply_score = x_score.new_zeros(B, N, 0)
         what_bias = self._what_bias(
@@ -6904,7 +6824,7 @@ class MLPTransformChooser(nn.Module):
         return copy_score, apply_score
 
     def score_binary(self, x_score, reduced_score, *,
-                     what_ctx=None, op_indices=None, reference_ctx=None, budget=None):
+                     what_ctx=None, op_indices=None, budget=None):
         B, N, D = x_score.shape
         pos = self._pos_emb(N, x_score.device, x_score.dtype)
         copy_rows = self.tool_embedding[:self.n_copy]
@@ -6933,7 +6853,7 @@ class MLPTransformChooser(nn.Module):
             reduce_rows = self.tool_embedding.index_select(0, indices)
             reduce_score = self._score(
                 pair_slot, reduced_score, reduce_rows, pos_pair,
-                order_ctx=order_ctx, reference_ctx=reference_ctx, budget=budget)
+                order_ctx=order_ctx, budget=budget)
         else:
             reduce_score = x_score.new_zeros(B, max(N - 1, 0), int(reduced_score.shape[2]) if reduced_score.dim() == 4 else self.n_op)
         what_bias = self._what_bias(
@@ -7253,9 +7173,6 @@ class OperationSelectionLayer(nn.Module):
             getattr(candidate, 'inverse_identity', None) is not None
             and getattr(candidate, 'inverse_identity', None) == getattr(previous, 'operation_identity', None)
             for candidate in declared) for previous in declared), dtype=torch.bool), persistent=False)
-        self.register_buffer('_needs_cases', torch.tensor([
-            bool(getattr(getattr(op, 'gl', op), 'case_head_role', 0)) for op in self.ops
-        ], dtype=torch.bool), persistent=False)
         self.structural_ops = tuple(operator_is_structural(op) for op in self.ops)
         self.unary_structural_ops = tuple(operator_is_structural(op) for op in self.unary_ops)
         from Expectation import unit, positive
@@ -7795,7 +7712,6 @@ class OperationSelectionLayer(nn.Module):
         binary_ok = torch.ones((B, max(0, N - 1), r_reduce), dtype=torch.bool, device=device)
         unary_ok = torch.ones((B, N, r_apply), dtype=torch.bool, device=device)
         if reference_data is None:
-            binary_ok = binary_ok & ~self._needs_cases[None, None]
             unary_ok = unary_ok & ~self._reference_leaf.index_select(0, ui)[None, None]
         else:
             binary_ok = binary_ok & reference_data['binary_valid']
@@ -7914,7 +7830,7 @@ class OperationSelectionLayer(nn.Module):
                 values = (self._stacked_reduced(x, grammar_context, data, activations, layout)
                           if kind == 1 else self._stacked_applied(x, grammar_context, data, layout))
                 return out.index_copy(2, index, values)
-            binary_keys = ('left', 'right', 'binary_refs', 'binary_valid', 'case_weights')
+            binary_keys = ('left', 'right', 'binary_refs', 'binary_valid')
             binary = selected_faces(1, binary_ops, binary_keys, operand_activations)
             unary = selected_faces(2, unary_ops, ('unary',))
         r_reduce, r_apply = len(binary_ops), len(unary_ops)
@@ -7944,30 +7860,6 @@ class OperationSelectionLayer(nn.Module):
         ranked_u = ranked_columns(2, unary_ops) if narrow else ()
         single_only_rule = narrow and not ranked_b and not ranked_u
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad is not False):
-            reference_contexts = ({}, {})
-            if (not single_only_rule and reference_data is not None and reference_data.get('binding_choices')
-                    and hasattr(self.chooser, 'reference_choice')):
-                def reference_context(label, kind, keys, columns, ids):
-                    if narrow and not columns:
-                        return {}
-                    index = self._columns(columns, x.device) if narrow else None
-                    def take(key):
-                        value = reference_data[key]
-                        return value if index is None else value.index_select(2, index)
-                    operands = tuple(take(key) for key in keys)
-                    if selected_ops is not None:
-                        local_ids = ids.index_select(0, index)
-                        operands = tuple(masked(value, kind, local_ids) for value in operands)
-                    if kind == 2:
-                        operands = (*operands, torch.zeros_like(operands[0]))
-                    choices = take(label + '_choices')
-                    signs = (choices == -2).to(x.dtype) - (choices == 0).to(x.dtype)
-                    parts = tuple(value[..., :self.d_model] * signs[..., i, None]
-                                  for i, value in enumerate(operands))
-                    return dict(reference_ctx=torch.cat((*parts, take(label + '_found').to(x.dtype)), -1))
-                reference_contexts = (
-                    reference_context('binary', 1, ('left', 'right'), ranked_b, bi),
-                    reference_context('unary', 2, ('unary',), ranked_u, ui))
             # The chooser reads how much is left of the budget in hand as a
             # sinusoidal code; the load left is a path cost it can learn.
             if single_only_rule:
@@ -7980,25 +7872,25 @@ class OperationSelectionLayer(nn.Module):
                           budget_code(self._budget_encoding, rounds_left, x.shape[0], device=x.device, dtype=x.dtype))
                 if narrow:
                     stop_scores = content.new_zeros(B, N, 1)
-                    def rank(values, ids, columns, context, score, source=content, **kwargs):
+                    def rank(values, ids, columns, score, source=content, **kwargs):
                         result = content.new_zeros(values.shape[:-1])
                         if not columns:
                             return result
                         index = self._columns(columns, x.device)
                         _, scores = score(source, values.index_select(2, index)[..., :self.d_model],
                                           what_ctx=score_context, op_indices=ids.index_select(0, index),
-                                          budget=budget, **kwargs, **context)
+                                          budget=budget, **kwargs)
                         return result.index_copy(2, index, scores.to(result))
-                    binary_scores = rank(binary, bi, ranked_b, reference_contexts[0], self.chooser.score_binary)
-                    unary_scores = rank(unary, ui, ranked_u, reference_contexts[1], self.chooser.score_unary,
+                    binary_scores = rank(binary, bi, ranked_b, self.chooser.score_binary)
+                    unary_scores = rank(unary, ui, ranked_u, self.chooser.score_unary,
                                         op_offset=self.r_reduce)
                 else:
                     stop_scores, binary_scores = self.chooser.score_binary(
                         content, binary[..., :self.d_model], what_ctx=score_context,
-                        op_indices=bi, budget=budget, **reference_contexts[0])
+                        op_indices=bi, budget=budget)
                     _, unary_scores = self.chooser.score_unary(
                         content, unary[..., :self.d_model], what_ctx=score_context,
-                        op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
+                        op_offset=self.r_reduce, op_indices=ui, budget=budget)
                 score_delta = None
                 if symbol_read is not None and symbol_read.strength > 0.:
                     # Identify before attenuation. Composed operands have presence
@@ -8024,17 +7916,17 @@ class OperationSelectionLayer(nn.Module):
                     if narrow:
                         stop_content = stop_scores
                         binary_content = rank(content_binary * binary_gain.detach()[..., None], bi, ranked_b,
-                                              reference_contexts[0], self.chooser.score_binary, dimmed)
+                                              self.chooser.score_binary, dimmed)
                         unary_content = rank(unary * unary_gain.detach()[..., None], ui, ranked_u,
-                                             reference_contexts[1], self.chooser.score_unary, dimmed,
+                                             self.chooser.score_unary, dimmed,
                                              op_offset=self.r_reduce)
                     else:
                         stop_content, binary_content = self.chooser.score_binary(dimmed,
                             content_binary[..., :self.d_model]*binary_gain.detach()[...,None], what_ctx=score_context,
-                            op_indices=bi, budget=budget, **reference_contexts[0])
+                            op_indices=bi, budget=budget)
                         _, unary_content = self.chooser.score_unary(dimmed,
                             unary[..., :self.d_model]*unary_gain.detach()[...,None], what_ctx=score_context,
-                            op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
+                            op_offset=self.r_reduce, op_indices=ui, budget=budget)
                     stop_delta = ((stop_content-stop_scores).squeeze(-1)*live).sum(-1)/depth.clamp_min(1)
                     score_delta = torch.cat(((binary_content-binary_scores).flatten(1),
                         (unary_content-unary_scores).flatten(1), stop_delta[:,None]), -1)
@@ -8081,7 +7973,6 @@ class OperationSelectionLayer(nn.Module):
             needs_reduction = required > 0
             deadline = required >= rounds_v
         if reference_data is None:
-            binary_scores = binary_scores.masked_fill(self._needs_cases[None, None], -torch.inf)
             unary_scores = unary_scores.masked_fill(self._reference_leaf.index_select(0, ui)[None, None], -torch.inf)
         if reference_data is not None:
             binary_scores = binary_scores.masked_fill(~reference_data['binary_valid'], -torch.inf)
@@ -8356,21 +8247,20 @@ class OperationSelectionLayer(nn.Module):
                 columns = self._variant_columns(operations, local, x.device)
                 count = len(columns)
                 implementation = getattr(self.ops[local], 'gl', self.ops[local])
-                if (callable(getattr(implementation, 'compose_with_context', None))
-                        or (grammar_context is not None and getattr(implementation, 'case_head_role', 0))):
+                if callable(getattr(implementation, 'compose_with_context', None)):
                     # Contextual operators index the original live slab by
                     # pair position. Keep that axis separate from variants.
                     for column in columns.unbind():
                         one = column.reshape(1)
                         selected = dict(reference_data, binary_ops=(local,))
-                        for key in ('left', 'right', 'binary_refs', 'binary_valid', 'case_weights'):
+                        for key in ('left', 'right', 'binary_refs', 'binary_valid'):
                             if key in reference_data:
                                 selected[key] = reference_data[key].index_select(2, one)
                         value = self._stacked_reduced(x, grammar_context, selected, activations)
                         result = result.index_copy(2, one, value)
                     continue
                 grouped = dict(reference_data, binary_ops=(local,))
-                for key in ('left', 'right', 'binary_refs', 'binary_valid', 'case_weights'):
+                for key in ('left', 'right', 'binary_refs', 'binary_valid'):
                     if key in reference_data:
                         value = reference_data[key].index_select(2, columns)
                         grouped[key] = value.reshape(B, P * count, 1, *value.shape[3:])
@@ -8386,18 +8276,6 @@ class OperationSelectionLayer(nn.Module):
             left = x[:, :-1] if reference_data is None else reference_data['left'][:, :, i]
             right = x[:, 1:] if reference_data is None else reference_data['right'][:, :, i]
             selected_context = grammar_context
-            if (getattr(getattr(op, 'gl', op), 'case_head_role', 0)
-                    and getattr(getattr(op, 'gl', op), 'meaning_layout', None) is None):
-                if (reference_data is None or grammar_context is None
-                        or reference_data.get('case_bank') is None):
-                    result.append(torch.zeros_like(left))
-                    continue
-                from dataclasses import replace
-                from CaseSelection import SelectedCases
-                selected_context = replace(grammar_context, selected_cases=SelectedCases(
-                    reference_data['case_bank'].codes,
-                    reference_data['case_weights'][:, :, i],
-                    reference_data['binary_valid'][:, :, i]))
             implementation = getattr(op, 'gl', op)
             if getattr(implementation,'rule_name',None) == 'bind' and reference_data is not None:
                 result.append(implementation.forward(left,right,dummy=reference_data['binary_refs'][:,:,i,1] == 0))
@@ -8493,14 +8371,6 @@ class OperationSelectionLayer(nn.Module):
                     continue
                 columns = self._variant_columns(operations, local, x.device)
                 implementation = getattr(self.unary_ops[local], 'gl', self.unary_ops[local])
-                if grammar_context is not None and getattr(implementation, 'case_head_role', 0):
-                    # Phase views index positions independently of lexical alternatives.
-                    for column in columns.unbind():
-                        one = column.reshape(1)
-                        values = operands.index_select(2, one)[:, :, 0]
-                        values = self._apply_op(self.unary_ops[local], values, grammar_context=grammar_context)
-                        result = result.index_copy(2, one, values[:, :, None])
-                    continue
                 values = operands.index_select(2,columns).reshape(B,N*len(columns),D)
                 values = self._apply_op(self.unary_ops[local],values,grammar_context=grammar_context)
                 result = result.index_copy(2,columns,values.reshape(B,N,len(columns),D))
@@ -13164,7 +13034,7 @@ class LanguageSpace(nn.Module):
                          sample=True,
                          allowance=None, rounds_left=None, reference_scope=None,
                          previous_unary=None, policy_grad=True, lesson_slot=None, occupation=None,
-                         form_spans=None, case_state=None, closing=False, symbol_read=None, only_rule=None,
+                         form_spans=None, closing=False, symbol_read=None, only_rule=None,
                          legality=False):
         """The shared compose layer reads the two newest stack chunks.
         ``only_rule``: the rule the loop's round took from the one menu (its
@@ -13335,11 +13205,6 @@ class LanguageSpace(nn.Module):
             gate = row_gate.reshape(B, 1).to(device=out.device, dtype=torch.bool)
             return torch.cat((out[:, :-1] & gate, out[:, -1:]), -1)
         structural_context = self._structural_context(phase='compose', input_stream=buffer)
-        if structural_context is not None and case_state is not None:
-            from dataclasses import replace
-            import CaseFlow
-            structural_context = replace(structural_context,
-                case_view=CaseFlow.view(case_state, self._reference_bank.cases, source[:, 1:]))
         form_bank = getattr(self, '_form_wholes', None)
         if structural_context is not None and form_bank is not None and form_spans is not None:
             from dataclasses import replace
@@ -14042,7 +13907,7 @@ class LanguageSpace(nn.Module):
                             inverses=None, reference_side="right", ops=None,
                             basis=None, basis_valid=None, candidate_limit=16,
                             basis_priming=None, return_status=False, *, free=False,
-                            left_basis=None, right_basis=None, case_bank=None,
+                            left_basis=None, right_basis=None,
                             left_valid=None, right_valid=None, whole_bank=None,action_candidates=None):
         """``(left, right)`` ``[B, D]`` of one recorded binary fold.
 
@@ -14102,7 +13967,7 @@ class LanguageSpace(nn.Module):
                     op, values[:, 0], values[:, 1] if has_reference else None,
                     W_inv, (side[:, 0], side[:, 1]), basis, candidate_valid,
                     candidate_limit, basis_priming=basis_priming, free=free,
-                    left_basis=left_basis, right_basis=right_basis, case_bank=case_bank,
+                    left_basis=left_basis, right_basis=right_basis,
                     left_valid=left_valid, right_valid=right_valid, whole_bank=whole_bank,
                     action_candidates=action_candidates)
                 return torch.stack((a, b, available[:, None].expand_as(a).to(a.dtype)), dim=1)
@@ -14124,7 +13989,7 @@ class LanguageSpace(nn.Module):
     def _reverse_of_binary_op(self, op, parent, reference, W_inv=None,
                               reference_side="right", basis=None, basis_valid=None,
                               candidate_limit=16, *, basis_priming=None, free=False,
-                              left_basis=None, right_basis=None, case_bank=None,
+                              left_basis=None, right_basis=None,
                               left_valid=None, right_valid=None, whole_bank=None,action_candidates=None):
         op = getattr(op, "gl", op)          # the reducer wraps grammar layers
         if hasattr(op, 'content_operand'):
@@ -14147,7 +14012,7 @@ class LanguageSpace(nn.Module):
                 has_kernel = getattr(op, 'meaning_kernel', None) is not None
                 has_action = getattr(op, 'meaning_action', None) is not None
                 has_basis = getattr(op, 'meaning_basis', None) is not None
-                if (reference is not None and not callable(getattr(op, 'compose_case_meaning', None))
+                if (reference is not None
                         and (has_kernel or has_action or has_basis or op.meaning_rule == 'sum')):
                     right_known = has_action or op.meaning_head_role == 0
                     from Generative import candidate_action_context
@@ -14161,13 +14026,7 @@ class LanguageSpace(nn.Module):
                 right_priming=basis_priming, left_basis=left_basis, right_basis=right_basis,
                 left_valid=left_valid, right_valid=right_valid,
                 chooser=self.decomposition_chooser, require_progress=free, whole_bank=whole_bank,
-                case_bank=case_bank,action_candidates=action_candidates)
-
-        if inverse == 'case_search':
-            if case_bank is None:
-                return torch.zeros_like(parent), torch.zeros_like(parent), ~yes
-            from CaseSelection import search_cases
-            return search_cases(case_bank, parent)
+                action_candidates=action_candidates)
 
         if reference is None and basis is not None and inverse is not None:
             # The input's free read-back has neither an occurrence operand
@@ -14294,7 +14153,7 @@ class LanguageSpace(nn.Module):
                                        left_priming=None, right_priming=None,
                                        left_basis=None, right_basis=None,
                                        chooser=None, return_details=False, require_progress=False, whole_bank=None,
-                                       case_bank=None,action_candidates=None):
+                                       action_candidates=None):
         """Fixed joint-residual hard pair; no straight-through search gradient.
 
         At most K constituents per side, with words snapped only at leaves.
@@ -14389,16 +14248,13 @@ class LanguageSpace(nn.Module):
                 # A child occupies at least one leaf; endpoints are not splits.
                 allowed = allowed & (ratio > 0) & (ratio < 1)
                 counts = (ratio, 1-ratio)
-            case_view = (case_bank.for_values(newer, form_width=form_width)
-                         if case_bank is not None and form_width is not None and
-                         callable(getattr(op, 'compose_case_meaning', None)) else None)
             from Generative import candidate_action_context
             # The right shortlist is shared by every left hypothesis.
             # Match its forms once, rather than materializing K² bank reads.
             action_context = candidate_action_context(op, newer[:, 0], action_candidates)
             if action_context is not None:
                 action_context = {name: value[:, None] for name, value in action_context.items()}
-            folded = (op.compose_blocks(op.compose, older, newer, counts=counts, whole=whole, case_view=case_view,
+            folded = (op.compose_blocks(op.compose, older, newer, counts=counts, whole=whole,
                       action_context=action_context) if form_width is not None else
                       older if getattr(op, 'reconstructs_left', False) else op.compose(older, newer))
             if form_width is None and getattr(op, 'same_reference_idempotent', False):
@@ -14467,9 +14323,8 @@ class LanguageSpace(nn.Module):
                                      for value in (hard_left, hard_right))
             hard_left, hard_right = recover_lanes(getattr(op, 'meaning_rule', None),
                 parent, hard_left, hard_right, form_width)
-            if (not callable(getattr(op, 'compose_case_meaning', None)) and
-                    (getattr(op, 'meaning_kernel', None) is not None or getattr(op, 'meaning_action', None) is not None
-                     or getattr(op, 'meaning_basis', None) is not None)):
+            if (getattr(op, 'meaning_kernel', None) is not None or getattr(op, 'meaning_action', None) is not None
+                    or getattr(op, 'meaning_basis', None) is not None):
                 fraction, selected_whole = fit(parent[..., :form_width], hard_left, hard_right, whole_bank)
                 right_known = op.meaning_head_role == 0 or getattr(op, 'meaning_action', None) is not None
                 left, right = op.reverse_blocks(parent, hard_right if right_known else hard_left,
@@ -14494,7 +14349,7 @@ class LanguageSpace(nn.Module):
 
     @staticmethod
     def decoder_eligibility(parent, lefts, rights, available, binary_ops,
-                            basis, basis_valid, *, case_bank=None,
+                            basis, basis_valid, *,
                             terminal_basis=None, terminal_valid=None, whole_bank=None,
                             details=False, unary_ops=(),action_candidates=None):
         """A supported pair takes precedence over a single-symbol projection.
@@ -14582,22 +14437,9 @@ class LanguageSpace(nn.Module):
             if form_width is not None:
                 from FormCentroids import fit
                 ratio, whole = fit(value, left, right, whole_bank)
-                view = (case_bank.for_values(right, form_width=form_width) if case_bank is not None and
-                        callable(getattr(op, 'compose_case_meaning', None)) else None)
                 from Generative import candidate_action_context
-                folded = op.compose_blocks(op.compose, left, right, counts=(ratio, 1-ratio), whole=whole, case_view=view,
+                folded = op.compose_blocks(op.compose, left, right, counts=(ratio, 1-ratio), whole=whole,
                     action_context=candidate_action_context(op, right, action_candidates))
-            elif getattr(op, 'inverse_kind', None) == 'case_search':
-                if case_bank is None:
-                    pair_masks.append(torch.zeros_like(singular))
-                    proposals[-1] = torch.zeros_like(singular)
-                    recomposed.append(parent)
-                    continue
-                from CaseSelection import select_cases, fold_cases
-                codes = case_bank.codes if case_bank.codes.ndim == 3 else case_bank.codes[None]
-                li = (codes - left[:, None]).square().sum(-1).argmin(-1)
-                ri = (codes - right[:, None]).square().sum(-1).argmin(-1)
-                folded = fold_cases(select_cases(case_bank, case_bank.ids[li], case_bank.ids[ri]))
             else:
                 folded = left if getattr(op, 'reconstructs_left', False) else op.compose(left, right)
                 if getattr(op, 'same_reference_idempotent', False):
@@ -14621,10 +14463,10 @@ class LanguageSpace(nn.Module):
             -1, 1, parent.shape[-1]))[:, 0]
         return eligibility_menu(parent, lefts, rights, available, binary_ops, unary_ops,
             proposals, recomposed, pairs, singular, terminal, terminal_mask.any(-1),
-            form_width, whole_bank=whole_bank, case_bank=case_bank,action_candidates=action_candidates)
+            form_width, whole_bank=whole_bank, action_candidates=action_candidates)
 
     def generate_unary_step(self, x, op_local, valid, *, return_status=False, whole_bank=None,
-                            case_bank=None, ops=None):
+                            ops=None):
         """Decode a unary through its declared generate face, never its journal."""
         result = x.clone()
         available = torch.zeros_like(valid, dtype=torch.bool)
@@ -14720,12 +14562,6 @@ class LanguageSpace(nn.Module):
                    sorted(set(local[live].detach().cpu().tolist())))
         for index in indices:
             op = ops[index]
-            # Fullgraph traces every conditional body, including impossible
-            # compound branches. A case-less replay has no eligible compound.
-            if (getattr(getattr(op,'gl',op),'meaning_layout',None) is None
-                    and bool(getattr(getattr(op,'gl',op),'case_head_role',0))) and (
-                    grammar_context is None or grammar_context.selected_cases is None):
-                continue
             selected = torch.logical_and(live, local == index)
 
             def apply(w, previous, row_mask):

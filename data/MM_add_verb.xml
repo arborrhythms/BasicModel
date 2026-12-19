@@ -50,17 +50,17 @@
   <InputSpace>
     <nOutput>512</nOutput>
     <nVectors>256</nVectors>
-    <nDim>72</nDim>
+    <nDim>84</nDim>
   </InputSpace>
 
   <PartSpace>
     <nInput>512</nInput>
-    <nInputDim>72</nInputDim>
+    <nInputDim>84</nInputDim>
     <nVectors>4096</nVectors>
     <basicPerceptCapacity>4096</basicPerceptCapacity>
-    <nDim>72</nDim>
+    <nDim>84</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>72</nOutputDim>
+    <nOutputDim>84</nOutputDim>
 
     <invertible>true</invertible>
     <synthesis>meronomy</synthesis>
@@ -72,9 +72,9 @@
     <nInputDim>0</nInputDim>
     <nVectors>8</nVectors>
     <stmCapacity>8</stmCapacity>
-    <nDim>200</nDim>
+    <nDim>212</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>200</nOutputDim>
+    <nOutputDim>212</nOutputDim>
 
     <invertible>true</invertible>
   </ConceptualSpace>
@@ -88,11 +88,11 @@
          serial loop is byte-grained (8 per-percept ideas, not 2 word-objects). -->
     <analysis>meronomy</analysis>
     <nInput>8</nInput>
-    <nInputDim>200</nInputDim>
+    <nInputDim>212</nInputDim>
     <nVectors>4096</nVectors>
-    <nDim>72</nDim>
+    <nDim>84</nDim>
     <nOutput>64</nOutput>
-    <nOutputDim>72</nOutputDim>
+    <nOutputDim>84</nOutputDim>
 
     <invertible>true</invertible>
     <codebook>quantize</codebook>
@@ -100,7 +100,7 @@
 
   <OutputSpace>
     <nInput>8</nInput>
-    <nInputDim>200</nInputDim>
+    <nInputDim>212</nInputDim>
     <nVectors>1</nVectors>
     <nDim>1</nDim>
     <nOutput>16</nOutput>

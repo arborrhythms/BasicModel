@@ -23,16 +23,16 @@
   </architecture>
   <InputSpace>
     <nVectors>2</nVectors>
-    <nDim>17</nDim>
+    <nDim>29</nDim>
     <nOutput>2</nOutput>
-    <nOutputDim>17</nOutputDim>
+    <nOutputDim>29</nOutputDim>
   </InputSpace>
   <PartSpace>
-    <nInputDim>17</nInputDim>
+    <nInputDim>29</nInputDim>
     <nInput>8</nInput>
     <nVectors>256</nVectors>
     <basicPerceptCapacity>256</basicPerceptCapacity>
-    <nDim>24</nDim>
+    <nDim>36</nDim>
     <nOutput>8</nOutput>
     <invertible>true</invertible>
     <synthesis>meronomy</synthesis>
@@ -41,7 +41,7 @@
   <ConceptualSpace>
     <nInput>8</nInput>
     <nVectors>8</nVectors>
-    <nDim>24</nDim>
+    <nDim>36</nDim>
     <nOutput>8</nOutput>
     <invertible>true</invertible>
   </ConceptualSpace>
@@ -49,7 +49,7 @@
     <lexer>word</lexer>
     <nInput>8</nInput>
     <nVectors>64</nVectors>
-    <nDim>24</nDim>
+    <nDim>36</nDim>
     <nOutput>8</nOutput>
   </WholeSpace>
   <OutputSpace>

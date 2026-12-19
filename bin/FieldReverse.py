@@ -455,6 +455,8 @@ def where_match(wires, grid, axes, sharpness):
     """Each leaf's match ``[..., addresses]`` of its ``.where`` wires against
     the grid's rows, axis by axis (each a slice of the wires), by distance:
     a softmax of the summed distances over the three axes."""
+    if wires.shape[-1] == 2 * grid.shape[-1]:
+        wires = wires[..., :grid.shape[-1]]
     def distances(rows, points):
         return sum((rows[..., None, lo:hi] - points[:, lo:hi]).norm(dim=-1) for lo, hi in axes)
 
@@ -725,7 +727,9 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     where_indices = ps._radix_where_indices
     if where_indices and where_indices[0] >= radix.dim:
         # A byte pasted at a place is at that place: the grid's row there.
-        code[..., where_indices] = (grid[t0:t0 + span] * amounts.sum(-1)[..., None]).to(code)
+        pt = grid[t0:t0 + span]
+        where_band = torch.cat((pt, pt), -1) if len(where_indices) == 2 * pt.shape[-1] else pt
+        code[..., where_indices] = (where_band * amounts.sum(-1)[..., None]).to(code)
     if when is not None:
         code[..., -ps.subspace.nWhen:] = when[:, :span].to(code)
     recovered = sub.carrier_like()
@@ -805,6 +809,10 @@ def reverse(model, sub, field, *, _core_fn=None):
     said, pull, table = general_inventory(getattr(field, 'said', None), pull, table, B, dev)
     reverse_input = _ReverseInput(
         field.where, field.when, field.wires, said, motor_activity, field.evidence, is_motor, is_held)
+    # The paste loop specializes on spelling width. Reserve a small
+    # common page for newly admitted forms. -1 contributes no bytes.
+    if getattr(model, 'no_backprop', False) and table.size(1) < 16:
+        table = F.pad(table, (0, 16 - table.size(1)), value=-1)
     def _md(t, *dims):
         if torch.is_tensor(t):
             for d in dims:

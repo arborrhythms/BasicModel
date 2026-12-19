@@ -588,11 +588,7 @@ class Consolidation:
                                       credit=(target, step.expectation))
                 if layers:
                     Consolidation._presentation_loss(cs, x, keys[:, 0], target[:, 0], layers, step)
-                updates = step.resolve()
-                if not torch.stack([t.isfinite().all() for t in updates.values()]).all():
-                    raise FloatingPointError('non-finite offline idea replay')
-                for parameter, value in updates.items():
-                    parameter.copy_(value)
+                step.publish_offline(getattr(reader.predictor, '_local_session', None))
             else:
                 with torch.enable_grad():
                     loss = reader.loss_concepts(keys, torch.zeros_like(target), target, context=context).mean()

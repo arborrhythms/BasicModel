@@ -350,8 +350,10 @@ class LocalTrainingStep:
         real_target(network.encoder, raw, torch.cat((dh, idle[None])), self.q)
 
     @torch.no_grad()
-    def publish_offline(self):
+    def publish_offline(self, session=None):
         updates = self.resolve()
+        if isinstance(session, LocalLearningSession):
+            session.stage_frames(updates)
         if updates and not torch.stack([v.isfinite().all() for v in updates.values()]).all():
             raise FloatingPointError('non-finite offline learning proposal')
         for p, value in updates.items():
@@ -419,21 +421,66 @@ class LocalLearningSession(LocalTrainingStep):
         self.only = None
         self.active = False
         model.requires_grad_(False)
+        self.predictors, self.pools = {}, {}
         self.bind(model)
 
     def bind(self, model):
         """Include late-built readers when the batch's answer heads are materialized."""
+        critic = getattr(getattr(model, 'attention_network', None), 'critic', None)
+        store = getattr(model, 'ltm', None)
+        if store is None:
+            store = getattr(getattr(model, 'symbolSpace', None), 'ltm_store', None)
+        if critic is not None and store is not None:
+            from IdentityCredit import configure
+            configure(store, critic, self)
         self.predictor_columns = set()
         for module in model.modules():
             if type(module).__name__ == "Sigma4" and module.normalized:
                 self.predictor_columns.add(module.weight)
             if type(module).__name__ in {
-                'MLPTransformChooser', 'ReferenceClose', 'PrimedSymbolReader',
+                'MLPTransformChooser', 'ReferenceClose',
                 'FieldReadout', 'ActivationPredictor', 'MotorNetwork', 'LookNetwork'
             }:
                 object.__setattr__(module, '_local_session', self)
             if type(module).__name__ in {'SparseSigma4', 'SparsePi4', 'OrderFieldPi'}:
                 module._inverse_local = True
+                module._factor_learning = True
+        self._bind_frames(model)
+
+    @torch.no_grad()
+    def _bind_frames(self, model):
+        from SigmaPi4 import Sigma4, Pi4
+        from SigmaPiOperator import initialize_frame
+        from SparseGraph import initialize_pool
+        for layer in model.modules():
+            if isinstance(layer, Sigma4) or (isinstance(layer, Pi4) and layer.free):
+                layer._factor_learning = True
+                p = layer.weight if isinstance(layer, Sigma4) else layer.raw
+                if p not in self.predictors:
+                    initialize_frame(layer, p if p.ndim == 2 else p[0].T)
+                    self.predictors[p] = layer
+            elif (getattr(layer, '_factor_learning', False) and
+                  getattr(layer, 'n_candidates', 0) and hasattr(layer, 'full_start')):
+                if layer.candidate_weight not in self.pools:
+                    initialize_pool(layer)
+                    self.pools[layer.candidate_weight] = layer
+
+    @torch.no_grad()
+    def stage_frames(self, updates):
+        from SigmaPiOperator import advance_frame, frame_of, stage_frame, materialize
+        from SparseGraph import stage_pool
+        for p, layer in self.predictors.items():
+            if p not in updates:
+                continue
+            delta = updates[p].float() - p.float()
+            triple = advance_frame(frame_of(layer), delta if p.ndim == 2 else delta[0].T)
+            stage_frame(layer, triple, updates)
+            w = materialize(triple)
+            updates[p] = (w if p.ndim == 2 else w.T[None]).to(p)
+        for p, layer in self.pools.items():
+            if layer._local_s not in updates and (p in updates or
+                    getattr(layer, 'candidate_against', None) in updates):
+                stage_pool(layer, updates)
 
     def clear(self):
         super().clear()
@@ -712,6 +759,7 @@ class LocalLearningSession(LocalTrainingStep):
                 if hasattr(pi, 'rf_live'):
                     banks.append(pi._graph_matrix)
                 adopt(banks, self.model.candidate_shrink, updates=updates)
+        self.stage_frames(updates)
         checks = [value.isfinite().all() for value in updates.values() if value.is_floating_point()]
         if loss is not None:
             checks.append(loss.isfinite().all())
@@ -726,8 +774,14 @@ class LocalLearningSession(LocalTrainingStep):
             if packet.device is not None:
                 sound = packet.sound().all()
                 updates = {p: torch.where(sound, value, p) for p, value in updates.items()}
-        for parameter, value in updates.items():
-            parameter.copy_(value)
+        @torch.no_grad()
+        def publish():
+            for parameter, value in updates.items():
+                parameter.copy_(value)
+        if packet is None:
+            publish()
+        else:
+            packet.after_checks(publish)
         self.active = False
         self.changes.clear()
         self.stats.clear()

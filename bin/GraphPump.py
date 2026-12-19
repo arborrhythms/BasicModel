@@ -13,6 +13,7 @@ class Pump(NamedTuple):
     completed: tuple | None = None
     node: torch.Tensor | None = None
     seed: torch.Tensor | None = None
+    region: torch.Tensor | None = None
 
     def reset(self, mask, opening):
         return Pump(torch.where(mask[None, :, None], opening.expected, self.expected),
@@ -20,7 +21,8 @@ class Pump(NamedTuple):
                     torch.where(mask[:, None], 0., self.feedback),
                     self.completed,
                     None if self.node is None else torch.where(mask, -1, self.node),
-                    None if self.seed is None else torch.where(mask[:, None, None], 0., self.seed))
+                    None if self.seed is None else torch.where(mask[:, None, None], 0., self.seed),
+                    None if self.region is None else torch.where(mask[:, None], 0, self.region))
 
 
 def opening(model, walk, inputs, live):
@@ -40,7 +42,8 @@ def opening(model, walk, inputs, live):
     focus = current.transpose(0, 1).detach().contiguous()
     return Pump(expected.to(current), focus,
                 current.new_zeros(len(current), WHERE_WIRES + 2),
-                node=current.new_full((len(current),), -1, dtype=torch.long), seed=torch.zeros_like(current))
+                node=current.new_full((len(current),), -1, dtype=torch.long), seed=torch.zeros_like(current),
+                region=current.new_zeros((len(current), 2), dtype=torch.long))
 
 
 def gate(percepts, expected, beta):
@@ -104,6 +107,7 @@ class Ascent(NamedTuple):
     location: torch.Tensor | None = None
     wires: torch.Tensor | None = None
     held: tuple = ()
+    region: torch.Tensor | None = None
 
 
 class HeldOrder(NamedTuple):
@@ -338,6 +342,7 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
     from architecture import WHERE_WIRES
     import torch.nn.functional as F
 
+    where = where[..., :WHERE_WIRES]
     width = tree[STMChunks.BUFFER].size(-1)
     value = F.pad(codes, (0, width - codes.size(-1)))
     if when_start is not None:
@@ -348,6 +353,8 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
         tree, value, rows & (peak.row >= 0), row=peak.row,
         activation=peak.evidence.sum(-1), truth=peak.evidence,
         where=where, when=when, chunk_state=stamp, replace_lowest_recency=True)
+    if peak.span is not None:
+        tree = STMChunks.put(tree, slot, {STMChunks.REGION: peak.span}, slot >= 0)
     tree, _ = STMChunks.hold(tree, percepts, activity, rows, slot)
     return tree, slot
 

@@ -70,9 +70,9 @@
     <nInputDim>512</nInputDim>
     <nVectors>262144</nVectors>
     <basicPerceptCapacity>262144</basicPerceptCapacity>
-    <nDim>112</nDim>
+    <nDim>124</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>112</nOutputDim>
+    <nOutputDim>124</nOutputDim>
     <invertible>true</invertible>
     <synthesis>meronomy</synthesis>
     <chunkPromotionThreshold>2</chunkPromotionThreshold>
@@ -80,31 +80,31 @@
   <ConceptualSpace>
     <attentionPromotion>true</attentionPromotion>
     <nInput>8</nInput>
-    <nInputDim>1008</nInputDim>
+    <nInputDim>1020</nInputDim>
     <nVectors>1048576</nVectors>
     <activeVectors>32768</activeVectors>
     <primingBridgeCapacity>8388608</primingBridgeCapacity>
     <stmCapacity>8</stmCapacity>
-    <nDim>1008</nDim>
+    <nDim>1020</nDim>
     <meaningWidth>896</meaningWidth>
     <nOutput>8</nOutput>
-    <nOutputDim>1008</nOutputDim>
+    <nOutputDim>1020</nOutputDim>
     <invertible>true</invertible>
   </ConceptualSpace>
   <WholeSpace>
     <analysis>meronomy</analysis>
     <butterfly>true</butterfly>
     <nInput>8</nInput>
-    <nInputDim>1008</nInputDim>
+    <nInputDim>1020</nInputDim>
     <nVectors>9</nVectors>
-    <nDim>112</nDim>
+    <nDim>124</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>112</nOutputDim>
+    <nOutputDim>124</nOutputDim>
     <invertible>true</invertible>
   </WholeSpace>
   <OutputSpace>
     <nInput>8</nInput>
-    <nInputDim>1008</nInputDim>
+    <nInputDim>1020</nInputDim>
     <nVectors>1</nVectors>
     <nDim>1</nDim>
     <nOutput>1</nOutput>

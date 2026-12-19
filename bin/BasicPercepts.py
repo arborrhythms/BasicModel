@@ -7,7 +7,7 @@ from torch.nn import functional as F
 
 
 #: The where wires, when wires, and state wires of an attended percept.
-from architecture import STATE_WIRES, WHERE_WIRES, WHEN_WIRES
+from architecture import POINT_WIRES, STATE_WIRES, WHERE_WIRES, WHEN_WIRES
 
 
 def attended_capacity():
@@ -25,7 +25,7 @@ def extent_members(spans, apertures):
     return live & (start >= lo) & (end <= hi), live & (start <= lo) & (end >= hi)
 
 
-def form_geometry(basic, row):
+def form_geometry(basic, row, *, width_only=False):
     """Native extent and ordered constituents, shared by perception and expression."""
     root = basic.form_root(row)
     if root in getattr(basic.native, 'part_groups', {}):
@@ -48,12 +48,13 @@ def form_geometry(basic, row):
     run = basic.runs.get(int(row))
     if run is None:
         texts = [basic._part_text(part) for part in basic.occurrences[int(row)][0]]
-        run = None
-        if texts and not any(text is None for text in texts):
-            # Added one by one: a traced opening cannot call ``bytes.join``.
-            run = b''
-            for text in texts:
-                run = run + text
+        if not texts or any(text is None for text in texts):
+            return 0, None, None
+        if width_only:
+            # A traced opening only needs the extent. Avoid materializing
+            # the host spelling (bytes.join is not a Dynamo operation).
+            return sum(len(text) for text in texts), None, None
+        run = b''.join(texts)
     return 0 if run is None else len(run), run, None
 
 
@@ -283,9 +284,20 @@ def where_of(table, width):
     return wires_of(table, width)[..., :WHERE_WIRES, :]
 
 
+def location_width(table, width):
+    # .where is natively a 2-place [start, end] vector of width WHERE_WIRES.
+    return WHERE_WIRES
+
+
+def region_of(table, width):
+    """Two occupied endpoints, each with its own independent evidence lanes."""
+    return where_of(table, width)
+
+
 def when_of(table, width):
     """The when wires of a muxed row, ``[..., WHEN_WIRES, 2]``."""
-    return wires_of(table, width)[..., WHERE_WIRES:WHERE_WIRES + WHEN_WIRES, :]
+    start = location_width(table, width)
+    return wires_of(table, width)[..., start:start + WHEN_WIRES, :]
 
 
 def muxed_with_state(what, wires, state_wires):
@@ -296,7 +308,7 @@ def muxed_with_state(what, wires, state_wires):
 def state_of(table, width):
     """Extract the ``.state`` 2-wire quadrature channel ``[..., STATE_WIRES, 2]``."""
     wires = wires_of(table, width)
-    start = WHERE_WIRES + WHEN_WIRES
+    start = location_width(table, width) + WHEN_WIRES
     if wires.shape[-2] < start + STATE_WIRES:
         raise ValueError(
             f"table carries {wires.shape[-2]} wire pairs after width {width}; "
@@ -307,7 +319,7 @@ def state_of(table, width):
 
 def has_state(table, width):
     """Whether ``table`` carries the trailing ``.state`` wire pair modality."""
-    return wires_of(table, width).shape[-2] >= WHERE_WIRES + WHEN_WIRES + STATE_WIRES
+    return wires_of(table, width).shape[-2] >= location_width(table, width) + WHEN_WIRES + STATE_WIRES
 
 
 def stamp_bank_state(bank, state_pair, *, basic=None, for_read=False):
@@ -328,7 +340,7 @@ def stamp_bank_state(bank, state_pair, *, basic=None, for_read=False):
     tail = s_lanes.flatten(-2)
     had_state = has_state(table, bank.width)
     if had_state:
-        prefix_cols = bank.width + 2 * (WHERE_WIRES + WHEN_WIRES)
+        prefix_cols = bank.width + 2 * (location_width(table, bank.width) + WHEN_WIRES)
         new_table = torch.cat((table[..., :prefix_cols], tail), dim=-1)
     else:
         new_table = torch.cat((table, tail), dim=-1)
@@ -366,8 +378,7 @@ def table_of(bank, index, filled):
     table = bank.table.gather(1, index[..., None].expand(-1, -1, bank.table.shape[2]))
     chosen = span.gather(1, index[..., None].expand(-1, -1, 2))
     if bank.registry is not None:
-        start = torch.where(filled, chosen[..., 0], -1)
-        wires = bank.registry.band(start).to(table)
+        wires = bank.registry.span_band(torch.where(filled[..., None], chosen, -1)).to(table)
         lanes = torch.stack((wires, 1 - wires), -1) * filled[..., None, None]
         table = muxed(what_of(table, bank.width),
                       torch.cat((lanes, wires_of(table, bank.width)[..., wires.shape[-1]:, :]), -2))
@@ -412,6 +423,10 @@ def field_factor(lanes, entries):
         denominator = torch.where(present, total, 1.)[:, None, None]
         shared = lesser(lanes[None], rows[:, None, None]).sum((-1, -2))
         return torch.where(present[:, None, None], shared / denominator, 1.).to(lanes)
+    # The compiled reduction fuses the wire comparison. Splitting the
+    # row axis in Python specializes narrow to the first inventory size.
+    if torch.compiler.is_compiling() and not torch.is_grad_enabled():
+        return factor(entries)
     if entries.shape[0] <= tile:
         return factor(entries)
     return torch.cat([factor(rows) for rows in entries.split(tile)])
@@ -2834,7 +2849,7 @@ class BasicPercepts(nn.Module):
         parallel_state = bool(options.get('parallel_state', self.parallel_state))
         state_width = max(1, int(options.get('parallel_state_width', self.parallel_state_width)))
         place = torch.where(real, spans[..., 0], -1)
-        wires = (registry.encode('text', place).detach().to(what) if registry is not None
+        wires = (registry.encode_span('text', torch.where(real[..., None], spans, -1)).detach().to(what) if registry is not None
                  else what.new_zeros(*place.shape, WHERE_WIRES))
         ticks = (when_encoding.encode(time.clamp_min(0)).to(what) * (time >= 0)[..., None]
                  if when_encoding is not None else what.new_zeros(*place.shape, WHEN_WIRES))
@@ -2952,7 +2967,7 @@ class BasicPercepts(nn.Module):
         """Align native Pi rows to their own extent, once at the sensory opening."""
         widths = [0 if row in self.place_rows or row in self.conjunctions
                   or row in self._retired_ephemeral_rows or self.is_value(row)
-                  else form_geometry(self, row)[0] for row in bank.rows]
+                  else form_geometry(self, row, width_only=True)[0] for row in bank.rows]
         object.__setattr__(bank, 'native_width', bank.row_ids.new_tensor(widths))
 
     def perceive(self, tick):
@@ -2970,13 +2985,21 @@ class BasicPercepts(nn.Module):
         if direction is not None:
             match = [spatial_match(bank, lane, activity=tick.activity) for lane in direction.unbind(-1)]
             location = 2 * torch.sigmoid(torch.stack(match, -1))
+        if tick.region is not None:
+            # An imagined phrase lights its entire extent, including each
+            # constituent. Leave ordinary sensory pumps untouched.
+            lo, hi = tick.region.unbind(-1)
+            start, end = bank.span.unbind(-1)
+            inside = (start >= lo[:, None]) & (end <= hi[:, None]) & (end > start)
+            aperture = torch.where((hi > lo)[:, None], inside, True)[..., None]
+            location = aperture if location is None else location * aperture
         events = occurrence_gate(field.events, tick.expectation, location, tick.beta)
         # Containment alone must not turn a union of parts into a new identity.
         # Only a witnessed row of this extent can be a native motor address.
         extent = bank.span[..., 1] - bank.span[..., 0]
         native = (bank.native_width[:, None, None] == extent[None]) & (extent > 0)[None]
         support = events * native[..., None]
-        wires = where_of(bank.table, bank.width)[..., 0]
+        wires = region_of(bank.table, bank.width)[..., 0]
         field = replace(field, values=events, events=support, shared_instant=bank.shared_instant)
         return tick._replace(percepts=field, wires=wires)
 
@@ -3239,7 +3262,7 @@ class BasicPercepts(nn.Module):
             interval = places.new_tensor([time, time + 1]).view(1, 1, 2)
         time = torch.where(real, interval[..., 0], -1)
         what = self.intensity_what(values) * real[..., None]
-        wires = registry.band(places[..., 0]).detach().to(what)
+        wires = registry.span_band(places).detach().to(what)
         ticks = when_encoding.encode(time.clamp_min(0)).to(what) * real[..., None]
         lanes = lambda c: torch.stack((c, 1 - c), -1) * real[..., None, None]
         wire_lanes = torch.cat((lanes(wires), lanes(ticks)), -2)
@@ -3359,7 +3382,7 @@ class BasicPercepts(nn.Module):
                     row, lo, hi, members, offsets = things[t]
                     rows[b, t] = row
                     what = what_of(bank.table[b, members], self.width).amax(0)
-                    wires = registry.band(torch.tensor(lo, device=bank.table.device)).detach().to(what)
+                    wires = registry.span_band(torch.tensor((lo, hi), device=bank.table.device)).detach().to(what)
                     table.append(muxed(what, torch.cat((torch.stack((wires, 1 - wires), -1),
                                                         wires_of(bank.table[b, members[0]], self.width)[WHERE_WIRES:]), 0)))
                     span.append((lo, hi))

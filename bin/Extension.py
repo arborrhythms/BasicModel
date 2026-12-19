@@ -76,7 +76,7 @@ class Context:
     stream: int = 0
 
 
-NARROW = frozenset(('intersection', 'compound', 'marker',
+NARROW = frozenset(('intersection', 'modifier', 'marker',
                     'conjunction', 'pi', 'min'))
 JOIN = frozenset(('union', 'disjunction', 'sigma', 'max'))
 DETERMINERS = frozenset(('definite', 'definite_unary', 'lower', 'lower_unary', 'universal', 'some'))

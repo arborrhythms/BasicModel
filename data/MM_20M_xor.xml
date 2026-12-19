@@ -63,17 +63,17 @@
   <InputSpace>
     <nOutput>8192</nOutput>
     <nVectors>256</nVectors>
-    <nDim>1032</nDim>
+    <nDim>1044</nDim>
   </InputSpace>
 
   <PartSpace>
     <nInput>8192</nInput>
-    <nInputDim>1032</nInputDim>
+    <nInputDim>1044</nInputDim>
     <nVectors>65536</nVectors>
     <basicPerceptCapacity>65536</basicPerceptCapacity>
-    <nDim>1032</nDim>
+    <nDim>1044</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>1032</nOutputDim>
+    <nOutputDim>1044</nOutputDim>
 
     <invertible>true</invertible>
     <butterfly>true</butterfly>
@@ -87,11 +87,11 @@
   <WholeSpace>
     <analysis>meronomy</analysis>
     <nInput>8</nInput>
-    <nInputDim>1032</nInputDim>
+    <nInputDim>1044</nInputDim>
     <nVectors>65536</nVectors>
-    <nDim>1032</nDim>
+    <nDim>1044</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>1032</nOutputDim>
+    <nOutputDim>1044</nOutputDim>
 
     <invertible>true</invertible>
     <butterfly>true</butterfly>
@@ -99,12 +99,12 @@
 
   <ConceptualSpace>
     <nInput>8</nInput>
-    <nInputDim>1032</nInputDim>
+    <nInputDim>1044</nInputDim>
     <nVectors>8</nVectors>
     <stmCapacity>8</stmCapacity>
-    <nDim>1032</nDim>
+    <nDim>1044</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>1032</nOutputDim>
+    <nOutputDim>1044</nOutputDim>
 
     <invertible>true</invertible>
     <butterfly>true</butterfly>
@@ -117,7 +117,7 @@
 
   <OutputSpace>
     <nInput>8</nInput>
-    <nInputDim>1032</nInputDim>
+    <nInputDim>1044</nInputDim>
     <nVectors>1</nVectors>
     <nDim>1</nDim>
     <nOutput>1</nOutput>

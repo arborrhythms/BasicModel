@@ -23,45 +23,45 @@
   </architecture>
   <InputSpace>
     <nVectors>2</nVectors>
-    <nDim>17</nDim>
+    <nDim>29</nDim>
     <nOutput>2</nOutput>
-    <nOutputDim>17</nOutputDim>
+    <nOutputDim>29</nOutputDim>
   </InputSpace>
   <PartSpace>
     <identityByParts>true</identityByParts>
     <nInput>8</nInput>
-    <nInputDim>17</nInputDim>
+    <nInputDim>29</nInputDim>
     <nVectors>200</nVectors>
     <basicPerceptCapacity>200</basicPerceptCapacity>
-    <nDim>22</nDim>
+    <nDim>34</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>22</nOutputDim>
+    <nOutputDim>34</nOutputDim>
     <invertible>true</invertible>
     <synthesis>meronomy</synthesis>
     <butterfly>true</butterfly>
   </PartSpace>
   <ConceptualSpace>
     <nInput>8</nInput>
-    <nInputDim>22</nInputDim>
+    <nInputDim>34</nInputDim>
     <nVectors>8</nVectors>
-    <nDim>22</nDim>
+    <nDim>34</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>22</nOutputDim>
+    <nOutputDim>34</nOutputDim>
     <invertible>true</invertible>
     <butterfly>true</butterfly>
   </ConceptualSpace>
   <WholeSpace>
     <analysis>meronomy</analysis>
     <nInput>8</nInput>
-    <nInputDim>22</nInputDim>
+    <nInputDim>34</nInputDim>
     <nVectors>64</nVectors>
-    <nDim>22</nDim>
+    <nDim>34</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>22</nOutputDim>
+    <nOutputDim>34</nOutputDim>
   </WholeSpace>
   <OutputSpace>
     <nInput>8</nInput>
-    <nInputDim>22</nInputDim>
+    <nInputDim>34</nInputDim>
     <nVectors>1</nVectors>
     <nOutput>1</nOutput>
   </OutputSpace>

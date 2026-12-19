@@ -28,7 +28,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `add`, `subtract`, `multiply`, `divide` | T2. Arithmetic in the chart, on each lane alone. | [test_71_arithmetic_is_in_the_chart_on_each_lane](../test/test_item18_operators_a.py) |
 | `part`, `whole` | T2 and S2. Ordered parthood, and its converse; in thought, graded containment. | [test_geometric_part_and_whole_restrict_the_first_operands_domain](../test/test_item13_stm_prediction.py) |
 | `implies` | T2 and S2. Ordered antecedent and consequent. Thought checks LTM conditional evidence and the chronology of occurrence endpoints. | [test_closing_part_and_implies_never_ask_thought_authorization](../test/test_sentence_identity.py) |
-| `compound` | T2. Two constituents as one, headed by the second. | [test_compound_inverse_search_is_bounded_by_the_supplied_primed_symbols](../test/test_compound_cases.py) |
+| `modifier` | T2. Restrict the first operand in its own basis. `swap` reverses the roles. | [Head and phase checks](../test/test_identity_credit.py) |
 | `surface` | T2. A surface form attached to its content. | [test_surface_content_chart_and_witness_inverse](../test/test_identity_cube.py) |
 | `swap` | T2. Exchange the children of a held binary node. | [test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps](../test/test_stm_parse.py) |
 | `bind` | T2 and S2. Fill an open reference with a chosen referent. | [test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents](../test/test_trust_round2.py) |
@@ -68,6 +68,6 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 
 ## Retired from the complete grammar
 
-`verb`, `change`, `modifier`, `preposition`, `isTrue`, `isPart`, `isWhole` and `isEqual` are commented out in their lists. A grammar that declares them can still use their implementations.
+`verb`, `change`, `preposition`, `isTrue`, `isPart`, `isWhole` and `isEqual` are commented out in their lists. A grammar that declares them can still use their implementations.
 
 `exist` (signed occurrence evidence, or the strongest trusted matches to the requested extension on each lane) is commented out of the default thought menu since 2026-12-16. Grammars that declare it, as the explicit test grammars do, still run it: [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py).

@@ -748,21 +748,27 @@ class WhereEncoding(QuadratureEncoding):
     """
     p = 0
 
-    def __init__(self, maxP=0, nWhere=4, nWhen=0, rung_ratio=_WHERE_RUNG_RATIO, axes=1):
+    def __init__(self, maxP=0, nWhere=4, nWhen=0, rung_ratio=_WHERE_RUNG_RATIO, axes=1, places=None):
         """Place the where-encoding's slots dynamically before the when slots.
 
         When ``nWhere`` is 0 the encoding is disabled (zero-width carrier),
         otherwise the slot index is computed so it stays adjacent to the
         when slots in the muxed ``[what, where, when]`` layout.
 
-        ``nWhere`` is the band's width and ``axes`` its axes: each axis is
-        ``nWhere // axes`` wires (``axis_wires``), the code of one number
-        (:meth:`encode`). A place is a number on each axis, its code the
-        axes' codes in order (:meth:`encode_place`).
+        ``nWhere`` is the band's width, ``places`` the number of corners
+        (1 for a point, 2 for a ``[start, end]`` region), and ``axes`` its
+        axes: each axis is ``(nWhere // places) // axes`` wires (``axis_wires``),
+        the code of one number (:meth:`encode`).
         """
+        from architecture import AXIS_WIRES
+        self.axes = int(axes)
+        if places is None:
+            places = (2 if (self.axes > 1 and int(nWhere) == 2 * AXIS_WIRES * self.axes)
+                      else 1)
+        self.places = max(1, int(places))
         if nWhere > 0:
-            if int(nWhere) % int(axes):
-                raise ValueError('a .where band is the same wires on every axis')
+            if int(nWhere) % (self.places * self.axes):
+                raise ValueError('a .where band is the same wires on every place and axis')
             # Dynamic: where sits at [-(nWhere+nWhen), ..., -(nWhen+1)]
             index = [-(nWhere + nWhen) + i for i in range(nWhere)]
             super().__init__(index, maxP)
@@ -770,8 +776,8 @@ class WhereEncoding(QuadratureEncoding):
         else:
             Encoding.__init__(self, [], 1)  # skip QuadratureEncoding div_term
             self.nDim = 0
-        self.axes = int(axes)
-        self.axis_wires = self.nDim // self.axes
+        self.point_dim = self.nDim // self.places if self.nDim else 0
+        self.axis_wires = self.point_dim // self.axes if self.point_dim else 0
         self.rung_ratio = max(1, int(rung_ratio))
         self.set_period(self.maxVal)
         self.p = 0
@@ -800,20 +806,41 @@ class WhereEncoding(QuadratureEncoding):
                              self.div_lf, self.div_hf, self.where_origin)
 
     def encode_place(self, place):
-        """The code of a place ``[..., axes]`` of whole numbers: each axis's
-        code (:meth:`encode`) in order, ``[..., nDim]``."""
+        """The code of a place ``[..., axes]`` or 2-place region ``[..., 2, axes]``:
+        each axis's code (:meth:`encode`) in order. A single corner repeated when
+        ``self.places == 2`` yields a zero-extent region ``[p, p]``."""
         if not isinstance(place, torch.Tensor):
             place = torch.as_tensor(place, device=TheDevice.get())
         if place.shape[-1] != self.axes:
             raise ValueError('a place has one number on each axis')
-        return torch.cat([self.encode(place[..., a]) for a in range(self.axes)], -1)
+        if place.ndim >= 2 and place.shape[-2] == 2:
+            start = torch.cat([self.encode(place[..., 0, a]) for a in range(self.axes)], -1)
+            end = torch.cat([self.encode(place[..., 1, a]) for a in range(self.axes)], -1)
+            return torch.cat((start, end), -1)
+        code = torch.cat([self.encode(place[..., a]) for a in range(self.axes)], -1)
+        return torch.cat((code, code), -1) if self.places == 2 else code
 
     def decode_place(self, encoded):
-        """The place ``[..., axes]`` of a code ``[..., nDim]``: each axis's
-        wires decoded to its number (:meth:`decode_index`)."""
+        """The start place ``[..., axes]`` of a point or 2-place code: each
+        axis's wires decoded to its number (:meth:`decode_index`)."""
+        if self.point_dim and encoded.shape[-1] == 2 * self.point_dim:
+            encoded = encoded[..., :self.point_dim]
         w = self.axis_wires
         return torch.stack([self.decode_index(encoded[..., a * w:(a + 1) * w])
                             for a in range(self.axes)], -1)
+
+    def decode_span_places(self, encoded):
+        """Both corner places ``[..., 2, axes]`` of a point or 2-place code."""
+        w = self.axis_wires
+        point_w = self.point_dim or (w * self.axes)
+        if encoded.shape[-1] == 2 * point_w:
+            lo, hi = encoded[..., :point_w], encoded[..., point_w:2 * point_w]
+        else:
+            lo = hi = encoded
+        def one(part):
+            return torch.stack([self.decode_index(part[..., a * w:(a + 1) * w])
+                                for a in range(self.axes)], -1)
+        return torch.stack((one(lo), one(hi)), -2)
 
     def point(self, position):
         """The place of a number on the first axis: zero on the others,
@@ -4658,7 +4685,8 @@ def _decode_where_offset(positions, batch_idx, vector_idx, subspace=None):
     if bool(where_encoding.decode_place(band.float())[1:].ne(0).any()):
         return None
     from WhereRegistry import TEXT_ORIGIN
-    return round(float(where_encoding.decode(band.float()))) - TEXT_ORIGIN[0]
+    corner = band[..., :where_encoding.point_dim] if getattr(where_encoding, 'point_dim', 0) and band.shape[-1] == 2 * where_encoding.point_dim else band
+    return round(float(where_encoding.decode(corner.float()))) - TEXT_ORIGIN[0]
 
 
 def _blind_active_slots(mags, ratio_guard=1.8, abs_floor=0.25):
@@ -9439,10 +9467,16 @@ class InputSpace(Space):
 
         if isinstance(inputBatch, list):
             # A row of intensities a model does not read is read as no light.
-            tensors = [self.data.stringTensor(s) if isinstance(s, str)
-                       else s if self.reads_intensity else torch.zeros_like(torch.as_tensor(s))
-                       for s in inputBatch]
-            host = torch.stack(tensors, dim=0).unsqueeze(1)
+            from InputWorkers import EncodedRows
+            if isinstance(inputBatch, EncodedRows):
+                host, page = inputBatch.receive()
+                self._host_input_slab = host
+                return prepared_input(self, list(inputBatch), page)
+            else:
+                tensors = [self.data.stringTensor(s) if isinstance(s, str)
+                           else s if self.reads_intensity else torch.zeros_like(torch.as_tensor(s))
+                           for s in inputBatch]
+                host = torch.stack(tensors, dim=0).unsqueeze(1)
             # Stash the host copy (consumed once in _lex_batch) so the
             # lexer's _to_text `.tolist()` is a CPU op, not a
             # cudaMemcpyDtoH (residual A). It is exactly the tensor that
@@ -16536,6 +16570,7 @@ class ConceptualSpace(Space):
                 torch._dynamo.maybe_mark_dynamic(t, d)
         _md(getattr(bank, 'row_ids', None), 0)
         _md(getattr(bank, 'codes', None), 0)
+        _md(getattr(bank, 'native_width', None), 0)
         _md(getattr(bank, 'part_support', None), 0)
         _md(getattr(bank, 'part_support', None), 2)
         _md(getattr(bank, 'scope', None), 1)
@@ -17323,16 +17358,12 @@ class ConceptualSpace(Space):
                     # Mux below needs the original lane count for the
                     # gradient of a tied maximum at a silent reading.
                     lanes_in = lanes if source_seats is None else lanes[source_seats]
-                    # A region that is being traced inlines these cores. It
-                    # can neither enter another region nor mark a shape.
-                    if torch.compiler.is_compiling():
-                        pool_fn = None
-                    elif lanes_in.ndim >= 3 and lanes_in.size(2) >= 2:
-                        pool_fn = getattr(self, '_compiled_field_pool_up', None)
+                    if lanes_in.ndim >= 3 and lanes_in.size(2) >= 2:
+                        pool_fn = None if torch.compiler.is_compiling() else getattr(self, '_compiled_field_pool_up', None)
                         if pool_fn is not None:
                             torch._dynamo.maybe_mark_dynamic(lanes_in, 2)
                     else:
-                        pool_fn = getattr(self, '_compiled_field_pool_down', None)
+                        pool_fn = None if torch.compiler.is_compiling() else getattr(self, '_compiled_field_pool_down', None)
                     if held is not None:
                         # A maximum over products would mix unrelated
                         # occurrences. Reduce each seat before applying Pi.
@@ -17353,10 +17384,8 @@ class ConceptualSpace(Space):
                     stated_cols = simultaneous(stated_cols, support)
             if window is not None:
                 matrix, seats = window
-                pi_core = window_core = None
-                if not torch.compiler.is_compiling():
-                    pi_core = getattr(self, '_compiled_sparse_pi_up', None)
-                    window_core = getattr(self, '_compiled_sparse_window', None)
+                pi_core = None if torch.compiler.is_compiling() else getattr(self, '_compiled_sparse_pi_up', None)
+                window_core = None if torch.compiler.is_compiling() else getattr(self, '_compiled_sparse_window', None)
                 if pi_core is not None and pooled.size(1) >= 2:
                     torch._dynamo.maybe_mark_dynamic(pooled, 1)
                 if window_core is not None and source.size(2) >= 2:
@@ -17580,7 +17609,7 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_wave_qe', None)
 
     @staticmethod
-    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None):
+    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None, salience=None):
         """One actual concept/reading pair per stream, across all orders.
 
         Rank by total For + Against activity. Keep both lanes of the same
@@ -17596,13 +17625,15 @@ class ConceptualSpace(Space):
         valid = (rows >= 0) & (rows < capacity)
         score = evidence.detach().clamp_min(0).sum(-1)
         strength, seat = score.masked_fill(~valid[..., None], 0.).max(0)
+        if salience is not None:
+            strength = strength * salience
         eligible = strength.masked_fill(~live, 0.)
         power, place = eligible.max(1)
         if support is not None:
             # Saturated concepts often tie. Resolve the tie by the joint
             # sensory support at the same location, never by a word label.
             best = live & (eligible == power[:, None])
-            place = support.detach().masked_fill(~best, -1.).argmax(1)
+            place = support.detach().masked_fill(~best, -torch.inf).argmax(1)
         stream = torch.arange(batch, device=place.device)
         at = seat[stream, place]
         ok = power > 0
@@ -17612,7 +17643,7 @@ class ConceptualSpace(Space):
                     torch.where(ok[:, None], evidence[at, stream, place], 0.))
 
 
-    def select_concept(self, field, inventory, sensory, live, *, located):
+    def select_concept(self, field, inventory, sensory, live, *, located, previous=None):
         """Select on concept × occurrence. Map to a grammar slot only after selection."""
         if not located:
             mask = torch.nn.functional.pad(live, (0, field.evidence.size(2) - live.size(1)))
@@ -17620,8 +17651,18 @@ class ConceptualSpace(Space):
         parent = sensory.reading
         observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
+        support = sensory.values.sum((0, 3))
+        salience = None
+        if previous is not None:
+            # Modulate selection only. Prefer nearby forward evidence and
+            # jointly supported extents, retaining each witness's own truth.
+            start = field.where[..., 0]
+            distance = start - previous[:, 1:].clamp_min(0)
+            distance = torch.where(distance >= 0, distance, start + start.amax(1, keepdim=True) + 1)
+            support = support.float()
+            salience = (support / (1 + support)) / (1 + distance.float().clamp_min(0))
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
-                                      support=sensory.values.sum((0, 3)))
+                                      support=support, salience=salience)
         batch = torch.arange(len(parent), device=parent.device)
         position = peak.place.clamp_min(0)
         return peak._replace(occurrence=peak.place, span=field.where[batch, position],

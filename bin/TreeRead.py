@@ -140,11 +140,11 @@ def prediction_operands(language, tree):
     slot = roots.gather(1, place.clamp_min(0)[:, None])[:, 0]
     building = (anchor < 0) & (place >= 0) & (place < tree[STMChunks.DEPTH] - 2)
     anchor = torch.where(building, slot, anchor)
-    if 'compound' in speech.operations:
+    if 'modifier' in speech.operations:
         # Once the two vine entries have been joined, the same references
-        # live under the phrase. A compound without a pending child is inert.
+        # live under the phrase. A modifier without a pending child is inert.
         left, right = children[rows, end.clamp_min(0)].unbind(-1)
-        kept = marked(end, 'compound') & marked(left, 'pending') & (right >= 0)
+        kept = marked(end, 'modifier') & marked(left, 'pending') & (right >= 0)
         anchor = torch.where(kept, left, anchor)
         operand = torch.where(kept, right, operand)
     cue = torch.where(anchor >= 0, children[rows, anchor.clamp_min(0), 0], -1)

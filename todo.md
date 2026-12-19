@@ -29,7 +29,18 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
      - [Local learning receipts and Stage 4 commands](doc/Testing.md#local-learning-cpu-checks-and-arborstudio-handoff). CPU sparse probes reached 0 / 1 / 0 at S=1 B=8 and S=2 B=4. The small exported tensor step lowers to one MLX partition. Keep the default off. Antigravity owns the three independent age admissions, native ATen and solve audits, held-out comparison, Assessment and eager/Inductor measurements. Track full-graph receipt coverage, codebook ablations and remaining lazy reader and composition targets separately.
      - [Stage 4 fixes](doc/Testing.md#no-backprop-stage-4-fixes-december-18) restored CPU reload age 1.00 and 19/19 echo. B=8 S=1 and B=16 S=4 passed 0 / 1 / 0. Keep Stage 4 open pending ArborStudio repeat admissions within 109 s and the steady brick comparison. B=16 S=4 still evaluates more window products after warmup.
      - [x] **[Per-operator Attention cost critic](doc/plans/2026-12-18-attention-sigma-pi-critic.md)** merged (`f0aecbc69b`, opt-in) and verified on [ArborStudio MPS bf16](doc/Testing.md#arborstudio-mps-bf16-verification) (0/1/0 reads, 0/0/0 solves, 0 steady graphs, Inductor B=16 S=4 11.824 s / 4.482 sent/s vs 12.609 s / 4.203 control, 3× reload age 1.00 in 70–76 s, Assessment 1.30 / 0.65 sent/s); fixed `bf16` autocast cancellation in `InverseLearning._paired_change` and `LocalLearning.delta`/`stage_target`. Keep defaults `false` pending held-out learning check.
-     - [ ] **[Minimalistic grammar retirement](doc/plans/2026-12-18-minimalistic-grammar-retirement.md):** retire `compound()` (`CompoundLayer`, `CaseSelection.py`, `CaseFlow.py` — ~50 refs across 9 files, replaced by non-commutative `ADJ(NP(everything))` subspace restriction in cognitive space using existing `everything`/`nothing`), `PrimedSymbolReader` (`self.answer_attention`, not in the grammar, `@torch.compiler.disable`), and `MLPTransformChooser.reference_choice` (legacy `mint`/`bind` rule ranker replaced by soft bind-everywhere + `swap()`).
+     - [x] [Minimalistic grammar retirement](doc/plans/2026-12-18-minimalistic-grammar-retirement.md) removes the compound dispatch, case banks, separate answer reader and reference ranker. Migrate remaining historical tests that directly construct retired classes.
+     - [ ] [Temporal identity and remember credit](doc/plans/2026-12-18-bind-and-remember-credit.md) has [CPU checks](doc/Testing.md#identity-credit-and-located-reading). Keep `bindTargetCritic` off pending held-out anaphora, determiner, recall and Stage 5 MPS assessment. Check sustained document traffic at the bounded hub capacity.
+     - [ ] **[Per-lane 1-active-sentence ring & no-refill drain (Option 1)](doc/plans/2026-12-18-per-lane-sentence-ring.md).** Replace concatenated multi-sentence bricks (`W=47`, `17.2%` rewound sentences, `15.1%` idle rounds, blocked `S>1` `InputWorkers` prefetch) with a per-lane device ring (`ContinuousBrick.Ring`) exposing 1 active sentence per lane (`W≈12–16`), independent per-lane in-loop sentence turnover, monotonic per-lane cursor/prefetch, and a no-refill 1-sentence drain at brick commit (keeping Bellman/inverse/`bind()` credit strictly inside one sentence and weight version).
+     - [ ] **Inductor/Metal codegen & region coverage cleanup (`noBackprop=true`).**
+       Fix `bin/CompilerEffects.py:65-66` (`realize_reads_threshold=28` recomputes shared intermediates instead of `min(realize, 4)`; drop legacy autograd `realize_acc_reads_size_threshold=0` under `noBackprop=true`);
+       pass `mode`/`metal` consistently across `_enable_sentence_regions` (`bin/Models.py:8593-8604`, all devices), `_reconstruct_sentences` (`bin/Models.py:13581-13595`), `_compiled_output_walk` (`bin/Models.py:14827-14836`, currently skipped when `_compiled_sentence_regions_only=True`), and `compile_word_brick` (`bin/SentenceCompose.py:15-16`, use `model_backend` and skip `retained_backend` under `noBackprop=true`);
+       lift global autograd handcuffs under `noBackprop=true` (`bin/util.py:914-916` `donated_buffer=False`, `bin/util.py:935` `force_nn_module_property_static_shapes=False` + static shapes so `mps.py` `simd_group_size=32` specializations trigger, `bin/Spaces.py:178-187` `@torch.compiler.disable` `_sparse_embedding_eager` → `sparse=False`);
+       fix compiled-`narrow` regressions (`bin/Spaces.py:16407-16420` `_bucketed_look_field_caps` `7×` bloat, `bin/Spaces.py:17362` `pool_fn=None`, `bin/Symbols.py:292` `tile=32`, `bin/BasicPercepts.py:428` untiled `field_factor`, `test/bench_tree_pump.py --profile-rounds` Dynamo break);
+       compile/fuse remaining per-round single-pump hot spots (`Salience.imagine`, `GraphTree.attach`, `AttentionNetwork._pending`/`units`, `LocalLearningSession.append`, `Attends._choose_round`/`run`, `GraphPump.enqueue`, `SharedEncoding.stm`) and sweep `aggressive_fusion` + `max_fusion_size` (`64` → `128`/`256`, `IOBUF <= 24`) on ArborStudio MPS `bf16`.
+     - [ ] **Engine ExecuTorch/MLX deployment verification (`noBackprop=true`).**
+       Extend `bin/export_mlx.py` / `bin/train.py --compile-target mlx` and `test/test_mlx_export.py` (building on `test/test_no_backprop_everywhere.py::test_export_functional_pump_for_executorch_mlx`) to export the real single-pump `noBackprop=true` engine step (including the per-lane ring / `ContinuousBrick` transition) through `torch.export` + `MLXPartitioner` into a `.pte` with minimal MLX delegate partitions and zero unlowered ops;
+       execute the `.pte` on the ExecuTorch MLX runtime on ArborStudio Apple Silicon to verify exact numerical parity with PyTorch CPU/MPS on forward + local Sigma/Pi + Bellman updates and benchmark `sent/s`, `ms/round`, and memory directly against PyTorch MPS Inductor (`B=8 S=1` and `B=16 S=4`).
    - **[Single pump by default](doc/Testing.md#single-pump-and-sparse-brick-costs).** Attention commits directly to motor cortex, followed by proprioceptive feedback on the next ascent. Steady sparse eager B=8 reached 1.58 sent/s. S=4 B=16 recovered from 0.488 to 2.10. Inductor reached 1.57 and 2.67 respectively after correcting profiler-induced padding, with zero steady captures. Reduce the remaining 13.6 s in compiled S=4 Attention. The 10 sent/s goal remains open.
    - **December 17 single-pump follow-up.** [Packed ascent and batched inverse learning](doc/Testing.md#packed-ascent-and-batched-inverse-learning) raised eager dispatch from 1.75 to 2.26 sentences/s at B=8. The 52 rounds took 2.345 s and the rest of the brick took 1.189 s. Both need to shrink. The [current device schedule](doc/Testing.md#device-only-choice-dispatch) supersedes eager host dispatch.
    - **Static-shape / zero-recompile Inductor regions:** Eliminate data-dependent `shape` / guard recompiles across warmup → steady bricks (including dynamic-allocation/layout guards and `LookForecast` `CheckpointError` at `B>4` plus `cprofile` late-objective gradient leak).
@@ -69,6 +80,11 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
 - GPU/MPS Inductor `bf16` fullgraph gates (`B=8`, `conflicts=0`, `0` OOM, `sent/s` tracking), Sleep/WikiOracle trust-set consolidation verification on MPS, and `Teacher`/`Assessment` end-to-end training runs on MPS.
 
 ### Implementation feedback for Gemini (2026-12-18)
+
+- [ ] Repeat the [four-pair CPU check](doc/Testing.md#cpu-reading-order-and-coverage)
+  after reload and on the full 122 cases. Live epoch 10 reached 4/4 ordered
+  pairs, 58/58 deterministic and 52/58 sampled validation. Keep the broader
+  free-reading issue open.
 
 - [ ] **Gemini — investigate and fix the free-reading regression.**
   Two December 12 ArborStudio runs (`20261212-135834-d845de` and
@@ -153,8 +169,21 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   and [integrated ArborStudio MPS bf16 acceptance](doc/Testing.md#integrated-clear-remaining-bugs--pre-gpu-lock-mps-bf16-verification-2026-12-18)
   cover the [cleanup plan](doc/plans/2026-12-18-pre-gpu-lock-cleanup.md) (`0/1/0` reads, `0/0/0` solves, `0` steady graphs, `B=16 S=4` Inductor `4.502 sent/s` / `-1,032 MiB` driver, 3× reload `age 1.00` in `64.80–73.93s`).
   Keep both experiments off until Stage 5. Section 7 is a separate round;
-  `test/test_unified_operator.py` has 2 clamp-bound follow-up failures from `87574bc9d5`,
-  and the `input_reconstruction` shift (`0.33544 → 0.72285`) remains open to attribute.
+  `test/test_unified_operator.py` is back to `11/11` (`c302b13970`), and
+  [integrated tier1 + bind-credit MPS bf16 acceptance](doc/Testing.md#integrated-claudepost-integration-tier1--codexbind-credit-grammar-regions-mps-bf16-verification-2026-12-18)
+  passed (`0/1/0` reads with and without `--bind-target-critic`, `age 1.00` in `88.05s`).
+  [Continuous GPU execution](doc/plans/2026-12-18-continuous-gpu-execution.md)
+  (merged with `claude/post-integration-tier1` `19b11439fc` at `aac6856140`, `test_attention_look_act.py` reconciled at `0c0ba3d2dc`)
+  passed [integrated MPS bf16 verification](doc/Testing.md#integrated-post-integration-tier1--continuous-gpu-execution-mps-bf16-verification-2026-12-18):
+  `0` brick-1 graphs and `0/0/0` reads/decomps on both `B=8 S=1` (`4.206s`, `4,892 MiB`) and `B=16 S=4` (`28.433s`, `5,404 MiB`),
+  3× `age_gate` `1.00` in **`66.55–70.26s`** (down from `88.05s`).
+  Diagnosed the `14.085s → 27.685s` slowdown: `bin/Models.py:8650` flipped `_compiled_narrow=True`, switching to
+  `_bucketed_look_field_caps` (`bin/Spaces.py:16407-16420`), inflating `pool_elements` **`7.0×`** (`29.11B → 203.74B`) and
+  `up.field` **`28×`** (`340 → 9,532 ms`), plus `+7.72s` from compiling `narrow`/`field_reverse`/`chunk_apply` with
+  `pool_fn=None` (`bin/Spaces.py:17362`), `tile=32` (`bin/Symbols.py:292`), and untiled `field_factor` (`bin/BasicPercepts.py:428`).
+  Meanwhile `_refresh_core` + `deposit` + `bind_round` + `OperatorCritic.forward` saved `1.62s`.
+  Next round: fix `_bucketed_look_field_caps` + `narrow` regression, cut `imagine`/`FieldPi` padded volume, compile remaining per-round single-pump kernels toward `10 sent/s` (`≤ 5.3s`/brick), and wire `ContinuousBrick` duplex replay into `BasicModel`.
+  The [CPU factorial comparison](doc/Testing.md#identity-credit-and-located-reading) leaves a residual shift beyond the inventory and final candidate bound. Repeat the ablations on MPS before attributing the `0.33544 → 0.72285` change.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
   Measure held-out learning, promotion frequency and conditioning over
@@ -168,7 +197,7 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   finish. MPS eager still schedules 15 idle rounds at B=4 S=4 and S=10.
   Implement device-side termination of the differentiable round and test
   gradients and the native read census. PyTorch 2.15 MPS while-loop
-  predicates synchronise with the host. The 10 sentences/s B=8 goal remains open.
+  predicates synchronise with the host. The 10 sentences/s B=8 goal remains open. Ragged-sentence elimination is specced as [Per-lane 1-active-sentence ring & no-refill drain (Option 1)](doc/plans/2026-12-18-per-lane-sentence-ring.md).
 - **Item 2 follow-up.** `S=2 B=8` reached `0 / 1 / 0` (exit `0`, parity `0.5381516218185425`) at `acd1b77703`, and [Packed training](doc/Testing.md#item-2-packed-training-and-metal-profile-2026-12-16) on `5cc3e39ae6` retains the chosen parse on device and publishes unbound points for mixed lanes across `S=1 B=8`, `S=2 B=4`, and `S=2 B=8` (`0 / 1 / 0` on both CPU and direct MPS `bf16`). Verify typed relation and reference publication, supervised thought episodes, `test_order0_unions_alternative_percept_conjunctions` signed-lane regression, and sustained B=8 Metal training separately. The 10 sent/s target remains open (`B=8` `1.746 sent/s`, `S=4 B=16` `2.069 sent/s` with `singlePump + GraphTree + log-chart Pi`).
 - **Cold callers after retiring grammar ask.** Migrate former ask tests
   in `test_item18_trust.py`, `test_item18_extend.py`, `test_item17_query.py`

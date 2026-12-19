@@ -1,0 +1,256 @@
+"""Birth witnesses and local edge credit for the temporal identity graph."""
+import torch
+from AttentionNetwork import OperatorCritic
+
+
+class BindTargetCritic(OperatorCritic):
+    """One normalized Sigma/Pi row shared across eligible identity hubs."""
+
+    def __init__(self):
+        super().__init__((), 14, normalized=True)
+        self.cost_sigma.fill_(.5)
+
+    def forward(self, features):
+        return super().forward(features.flatten(0, -2))[..., 0].view(features.shape[:-1])
+
+    def prior(self, features, eligible, fresh):
+        scores = self(features) * eligible
+        total = scores.sum(-1, keepdim=True)
+        # Keep a residual even for large menus, without a hard winner.
+        scores = scores / (1 + total)
+        return scores + fresh * (1 - scores.sum(-1, keepdim=True))
+
+    def distill(self, step, features, target, mask):
+        teach(step, self, 0, features.flatten(0, -2).float(), target.flatten(), mask.flatten())
+
+
+def teach(step, critic, index, features, target, active):
+    """Direct signed targets bypass the nonnegative Bellman horizon scaling."""
+    with torch.autocast(features.device.type, enabled=False):
+        actions = torch.full_like(active, index, dtype=torch.long)
+        dp, ds, db, _ = critic.corrections(features.float(), actions, target.float(), active)
+        scale = active.sum().clamp_min(1)
+        for param, change in zip((critic.cost_pi, critic.cost_sigma, critic.bias), (dp, ds, db)):
+            step.accumulator(param, 'Q')[index].add_(change.sum(0) / scale)
+        if critic.normalized:
+            step.simplex.add(critic.cost_sigma)
+
+
+def outcome(error, cost, rebate, alpha=.5):
+    if not rebate > cost >= 0:
+        raise ValueError('helpful use must have negative cost')
+    return torch.where(error < .5, cost - rebate, cost + alpha * error).clamp(-1., 1.)
+
+
+def stage(owner, step, fn):
+    """Stage graph mutations before local proposal validation.
+
+    The packet owns rollback. The scorer still contributes to the single
+    local publication even when no host report was requested.
+    """
+    from BreakPacket import current
+    packet = current()
+    if packet is not None:
+        def snapshot():
+            if hasattr(owner, 'ltm_settled'):
+                settled = owner.ltm_settled.clone()
+                return lambda: owner.ltm_settled.copy_(settled)
+            saved = owner.snapshot()
+            return lambda: owner.restore(saved)
+        packet.on_rejection(owner, snapshot)
+        if step is not None:
+            packet.on_rejection(step, lambda: step.clear)
+    fn()
+
+
+def configure(store, critic, session):
+    if 'remember' not in critic.names:
+        return
+    object.__setattr__(store, '_birth_session', session)
+    object.__setattr__(store, '_birth_critic', critic)
+    if hasattr(store, 'ltm_settled'):
+        return
+    shape = (store.capacity, critic.inputs)
+    store.register_buffer('ltm_choose_witness', store.slots.new_zeros(shape, dtype=torch.bfloat16))
+    store.register_buffer('ltm_settled', store.slots.new_ones(store.capacity, dtype=torch.bool))
+    store.columns = (*store.columns, 'ltm_choose_witness', 'ltm_settled')
+
+
+@torch.no_grad()
+def settle_birth(store, rows, *, used, cost=None, rebate=None):
+    if (not hasattr(store, 'ltm_settled') or store._birth_session is None
+            or not store._birth_critic.training):
+        return
+    from Language import round_cost
+    from LocalLearning import LocalTrainingStep
+    cost = round_cost() if cost is None else cost
+    rebate = 2 * cost + 1.e-3 if rebate is None else rebate
+    # These are already selected structural names, never a similarity shortlist.
+    rows = torch.as_tensor(tuple(dict.fromkeys(rows)), device=store.slots.device, dtype=torch.long)
+    if not rows.numel():
+        return
+    session = store._birth_session
+    critic = store._birth_critic
+    def settle():
+        active = ~store.ltm_settled.index_select(0, rows)
+        state = store.ltm_choose_witness.index_select(0, rows)
+        target = state.new_full(active.shape, cost - rebate if used else cost, dtype=torch.float32)
+        step = session if session.active else LocalTrainingStep(session.lr)
+        teach(step, critic, critic.names.index('remember'), state, target, active)
+        if step is not session:
+            step.publish_offline()
+        store.ltm_settled.index_fill_(0, rows, True)
+    if session.active:
+        stage(store, session, settle)
+    else:
+        from BreakPacket import current
+        packet = current()
+        if packet is None:
+            settle()
+        else:
+            packet.report_bit(packet.sound().all(), lambda ok: settle() if ok else None)
+
+
+def attach_mention(owner, site, choices, features, target, value, where, when, stream):
+    """Map the resolver's legal menu to resident identity seats at kept close."""
+    from TemporaryPools import _as_vec
+    from LocalLearning import local
+    pool = owner.mtm
+    links = pool.bind_links
+    resolver = owner.components.reference_close
+    entry = pool.entries[target]
+    identity = entry.transient if entry.transient is not None else entry.symbol
+    if identity is None:
+        return
+    ids = links.sigma_occ
+    batch = len(ids)
+    dev = ids.device
+    lane = torch.arange(batch, device=dev) == (stream or 0)
+    candidates = []
+    for key in choices:
+        other = pool.entries.get(pool.token_of(key))
+        name = None if other is None else (other.transient if other.transient is not None else other.symbol)
+        candidates.append(-1 if name is None else name)
+    names = ids.new_tensor(candidates + [-1])
+    match = (ids[..., 0, None] == names) & (names != -1)
+    phi = torch.nn.functional.pad(features, (0, 0, 0, 1))[match.long().argmax(-1)]
+    phi = torch.where(match.any(-1, keepdim=True), phi, 0.)
+    def vec(x, width):
+        return _as_vec(x, width, device=dev, dtype=links.sigma_intension.dtype).expand(batch, -1)
+    links.bind_everywhere(resolver.bind_target, lane, torch.as_tensor(identity, device=dev).expand(batch),
+        ids.new_full((batch,), pool.reference_ledger._codes.lookup(site.address)),
+        vec(value, links.width), vec(where, links.where_wires),
+        torch.as_tensor(when if when is not None else 0, device=dev).reshape(-1)[:1].expand(batch),
+        phi, match.any(-1), step=local(resolver))
+
+
+def open_links(carry, links):
+    """Extend the loop's existing slot reservation with bounded link proposals."""
+    tail, vectors, orders, written, reserved = carry
+    b, k = reserved.shape
+    if links.batch_size < b:
+        links.resize_streams(b)
+    valid = links.sigma_ledger[:b] & ~links.sigma_scheduled_delete[:b]
+    seats = (links.sigma_occ[:b, :, 1:] == -1).sum(-1)
+    return (*carry, valid.clone(), seats, tail.new_zeros(b, k, k, dtype=torch.float32),
+            tail.new_zeros(b, k, k, 14, dtype=torch.bfloat16),
+            tail.new_zeros(b, k, links.where_wires), tail.new_zeros(b, k, 2))
+
+
+def bind_round(carry, scorer, gate, value, where, truth, order):
+    """One mention per lane, addressed by its reserved fresh slot.
+
+    Compute native containment, compatibility and continuity in the same
+    14 positions as ReferenceClose. Unavailable role/time features are zero.
+    No replay of the choice or of the candidate scorer at publication.
+    """
+    tail, vectors, orders, written, reserved, hubs, seats, edges, phi, places, poles = carry
+    k = reserved.size(1)
+    fresh = gate[:, None] & ~reserved & ((~reserved).long().cumsum(-1) == 1)
+    eligible = hubs & (orders == order[:, None]) & (seats > 0) & fresh.any(-1, keepdim=True)
+    with torch.autocast(value.device.type, enabled=False):
+        x, y = value[:, None].float(), vectors.float()
+        intersection = torch.minimum(x, y).sum(-1)
+        features = torch.stack((intersection / y.sum(-1).clamp_min(1.e-8),
+            intersection / x.sum(-1).clamp_min(1.e-8),
+            (tail * truth[:, None]).sum(-1).float(), tail.amax(-1).float()), -1)
+        location = torch.minimum(places, where[:, None]).sum(-1)
+        features = torch.cat((features, features.new_zeros(len(value), k, 3), location[..., None],
+            features.new_zeros(len(value), k, 4), (x-y).square().mean(-1, keepdim=True),
+            hubs[..., None].float()), -1)
+        weights = scorer.prior(features, eligible, fresh)
+    def write(old, new):
+        return torch.where(fresh.reshape(*fresh.shape, *([1]*(old.ndim-2))), new[:, None].to(old), old)
+    tail = torch.maximum(tail, weights[..., None].to(tail) * truth[:, None])
+    return (tail, write(vectors, value), write(orders, order), written.clone(), reserved | fresh,
+            hubs | fresh, seats - eligible.long(), write(edges, weights),
+            write(phi, features), write(places, where), write(poles, truth))
+
+
+def publish_links(links, carry, scorer, step):
+    """Materialize [new mention, hub] into [hub, member] on a sound close."""
+    tail, vectors, orders, _, _, _, _, edges, phi, places, poles = carry
+    b, k = edges.shape[:2]
+    def apply():
+        links.sync_from_carry(carry[:5])
+        object.__setattr__(links, '_scorer', scorer)
+        object.__setattr__(links, '_credit_step', step)
+        fresh = edges.diagonal(dim1=1, dim2=2) > 0
+        links._clear_mask(fresh)
+        links.sigma_active[:b].logical_or_(fresh)
+        links.sigma_ledger[:b].logical_or_(fresh)
+        links.sigma_kind[:b].masked_fill_(fresh, links.KIND_BIND)
+        links.sigma_refcount[:b].masked_fill_(fresh, 1)
+        links.sigma_order[:b].copy_(torch.where(fresh, orders, links.sigma_order[:b]))
+        ids = links.sigma_occ[:b]
+        # Private seat namespace, distinct from ledger codes and empty -1.
+        keys = -(2**52) - torch.arange(k, device=ids.device)
+        ids[..., 0].copy_(torch.where(fresh, keys, ids[..., 0]))
+        empty = ids[..., 1:] == -1
+        free = empty.long().cumsum(-1)
+        use = (edges.transpose(1, 2) > 0) & ~torch.eye(k, device=ids.device, dtype=torch.bool)
+        ordinal = use.long().cumsum(-1)
+        assign = (free[..., None] == ordinal[:, :, None]) & empty[..., None] & use[:, :, None]
+        source = torch.cat((torch.arange(k, device=ids.device)[None, :, None].expand(b, -1, -1),
+                            assign.long().argmax(-1)), -1)
+        dest = torch.cat((fresh[..., None], assign.any(-1)), -1)
+        lane = torch.arange(b, device=ids.device)[:, None, None]
+        hub = torch.arange(k, device=ids.device)[None, :, None]
+        # A later query that reads an existing hub can settle only
+        # members already present before its attachment.
+        from Language import round_cost
+        cost = round_cost()
+        recalled = edges.masked_fill(torch.eye(k, device=ids.device, dtype=torch.bool), 0.)
+        routed = recalled.sum(1)
+        errors = ((1. - phi[..., 1].float()).clamp(0., 1.) * recalled).sum(1)
+        mass = torch.zeros_like(links.sigma_weight)
+        weights = links.sigma_weight[:b].float()
+        mass[:b] = routed[..., None] * weights / weights.sum(-1, keepdim=True).clamp_min(1.e-12)
+        answer = torch.zeros_like(links.sigma_weight)
+        answer[:b] = outcome(errors / routed.clamp_min(1.e-12), cost, 2 * cost + .001)[..., None]
+        links.settle_links(answer, mass, step=step)
+        prior = links.sigma_activations()[:b]
+        def put(buf, value):
+            mask = dest if buf.ndim == 3 else dest[..., None]
+            buf[:b].copy_(torch.where(mask, value.to(buf), buf[:b]))
+        put(links.sigma_occ, keys[source])
+        put(links.sigma_weight, edges[lane, source, hub])
+        put(links.sigma_intension, vectors[lane, source])
+        put(links.sigma_where, places[lane, source])
+        put(links.sigma_evidence, poles[lane, source])
+        rejected = edges.masked_fill(torch.eye(k, device=ids.device, dtype=torch.bool), -1).argmax(-1)
+        witness = torch.where(source == hub, rejected[lane, source], hub)
+        put(links.link_target_features, phi[lane, source, witness])
+        put(links.link_is_fresh, source == hub)
+        put(links.link_valid, torch.ones_like(dest))
+        # Charge only the added edge for a rise in disputed evidence.
+        evidence = torch.where(dest[..., None], poles[lane, source], 0.)
+        history = torch.cat((prior[:, :, None], evidence), 2).cummax(2).values
+        dispute = history.amin(-1)
+        spike = (dispute[..., 1:] - dispute[..., :-1]).clamp(0., 1.)
+        mass = torch.zeros_like(links.sigma_weight)
+        mass[:b] = dest * links.sigma_weight[:b]
+        error = torch.zeros_like(mass)
+        error[:b] = spike
+        links.settle_links(error, mass, step=step)
+    stage(links, step, apply)

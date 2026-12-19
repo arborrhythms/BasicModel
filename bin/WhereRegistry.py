@@ -59,9 +59,10 @@ class WhereRegistry:
         self.slices = MappingProxyType(slices)
         self.boxes = MappingProxyType(boxes)
         self.capacity = end
+        from architecture import POINT_WIRES
         from Spaces import WhereEncoding
-        self.encoding = WhereEncoding(nWhere=AXIS_WIRES * WHERE_AXES, nWhen=WHEN_WIRES,
-                                      axes=WHERE_AXES).set_capacity(end)
+        self.encoding = WhereEncoding(nWhere=POINT_WIRES, nWhen=WHEN_WIRES,
+                                      axes=WHERE_AXES, places=1).set_capacity(end)
         self.axes = tuple((a * AXIS_WIRES, (a + 1) * AXIS_WIRES) for a in range(WHERE_AXES))
         rows = [(lo, *self.boxes[name][0], *self.boxes[name][1])
                 for name, (lo, hi) in self.slices.items() if hi > lo]
@@ -138,8 +139,8 @@ class WhereRegistry:
             grid.masked_fill_((places[:, :1] < 0), 0.)
             return torch.nn.Parameter(grid.to(TheDevice.get()), requires_grad=True)
 
-    def band(self, addresses):
-        """The rows of the where wires at registry ``addresses`` (any shape);
+    def point_band(self, addresses):
+        """The single-corner ``POINT_WIRES`` rows at registry ``addresses``;
         an address below zero makes no location claim and reads nothing."""
         if self.grid.device != addresses.device:
             self.grid.data = self.grid.data.to(addresses.device)
@@ -147,16 +148,60 @@ class WhereRegistry:
         rows = rows.reshape(*addresses.shape, self.grid.shape[-1])
         return torch.where((addresses >= 0)[..., None], rows, rows.new_zeros(()))
 
+    def span_band(self, spans):
+        """The 2-place ``WHERE_WIRES`` rows for half-open ``[..., 2]`` spans
+        ``[start, stop)``: start corner followed by inclusive end corner
+        ``max(start, stop - 1)``. Invalid spans read zero."""
+        start, stop = spans.unbind(-1)
+        valid = (start >= 0) & (stop > start)
+        lo = torch.where(valid, start, -1)
+        hi = torch.where(valid, torch.maximum(start, stop - 1), -1)
+        return torch.cat((self.point_band(lo), self.point_band(hi)), -1)
+
+    def box_band(self, min_place, max_place):
+        """The 2-place ``WHERE_WIRES`` code for axis-aligned 2D/3D corners
+        ``min_place`` and ``max_place`` (``[..., axes]``). Negative corners read zero."""
+        valid = (min_place >= 0).all(-1) & (max_place >= 0).all(-1)
+        corners = torch.stack((min_place.clamp_min(0), max_place.clamp_min(0)), -2)
+        code = self.encoding.encode_place(corners).to(self.grid)
+        return torch.where(valid[..., None], code, code.new_zeros(()))
+
+    def band(self, addresses):
+        """The 2-place ``WHERE_WIRES`` rows for point registry ``addresses``
+        (zero-extent region ``[a, a]``); negative addresses read zero."""
+        point = self.point_band(addresses)
+        return torch.cat((point, point), -1)
+
     def encode(self, name, indices):
-        """Located percepts carry these bands, read from the where wires;
-        integers are decoded on demand by the encoding."""
-        return self.band(self.intervals(name, indices)[..., 0])
+        """Located percepts carry 2-place ``WHERE_WIRES`` bands for unit spans
+        ``[i, i + 1)`` within range ``name``."""
+        return self.span_band(self.intervals(name, indices))
+
+    def encode_span(self, name, spans):
+        """Located percepts carry 2-place ``WHERE_WIRES`` bands for half-open
+        offset spans ``[start, stop)`` within range ``name``."""
+        lo, hi = self._ranges[name]
+        start, stop = spans.unbind(-1)
+        valid = (start >= 0) & (stop > start)
+        torch._assert_async((~valid | ((start < hi - lo) & (stop <= hi - lo))).all(),
+                            'occurrence span exceeds its configured where-space capacity')
+        shifted = torch.stack((start.to(torch.int64) + lo, stop.to(torch.int64) + lo), -1)
+        return self.span_band(torch.where(valid[..., None], shifted, -1))
 
     def decode(self, wires):
-        """The address of each row of ``.where`` wires ``[..., wires]``: each
-        axis decoded to its number, the place's address (``-1`` for a place
-        in no range)."""
+        """The start address of each row of ``POINT_WIRES`` or 2-place
+        ``WHERE_WIRES`` wires (``-1`` for a place in no range)."""
         return self.address(self.encoding.decode_place(wires))
+
+    def decode_span(self, wires):
+        """Half-open ``[..., 2]`` ``[start, end + 1)`` addresses decoded from
+        2-place ``WHERE_WIRES`` (or single-point ``POINT_WIRES``) wires. Silent or
+        out-of-range wires decode to ``[-1, -1]``."""
+        corners = self.encoding.decode_span_places(wires)
+        lo = self.address(corners[..., 0, :])
+        hi = self.address(corners[..., 1, :])
+        live = wires.ne(0).any(-1) & (lo >= 0) & (hi >= lo)
+        return torch.where(live[..., None], torch.stack((lo, hi + 1), -1), -1)
 
     def __deepcopy__(self, memo):
         from copy import deepcopy

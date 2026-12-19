@@ -151,9 +151,9 @@
     <basicPerceptCapacity>4096</basicPerceptCapacity>
     <!-- Fixed physical reserve. Recurrence activates rows without replacing
          the parameter or its optimizer state; exhaustion names nVectors. -->
-    <nDim>112</nDim>
+    <nDim>124</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>112</nOutputDim>
+    <nOutputDim>124</nOutputDim>
 
     <invertible>true</invertible>
     <synthesis>meronomy</synthesis>
@@ -166,7 +166,7 @@
     <nInput>8</nInput>
     <!-- PS/WS sigma folds have already emitted conceptual codebook
          activations here. The CS boundary itself is width-preserving. -->
-    <nInputDim>1008</nInputDim>
+    <nInputDim>1020</nInputDim>
     <!-- Concept and downstream symbol-reference inventory. This is independent
          of PartSpace's allocated prefix, WholeSpace's small property basis,
          and the eight simultaneously live CS/WS locations. All four aligned
@@ -177,11 +177,11 @@
     <activeVectors>4096</activeVectors>
     <stmCapacity>8</stmCapacity>
     <stmNodes>128</stmNodes>
-    <nDim>1008</nDim>
+    <nDim>1020</nDim>
     <!-- Round 4a: the 896-D complement contains 448 pole pairs. -->
     <meaningWidth>896</meaningWidth>
     <nOutput>8</nOutput>
-    <nOutputDim>1008</nOutputDim>
+    <nOutputDim>1020</nOutputDim>
 
     <invertible>true</invertible>
   </ConceptualSpace>
@@ -198,11 +198,11 @@
          parallel CS mixing matrix and never mixes word/location slots. -->
     <butterfly>true</butterfly>
     <nInput>8</nInput>
-    <nInputDim>1008</nInputDim>
+    <nInputDim>1020</nInputDim>
     <nVectors>9</nVectors>
-    <nDim>112</nDim>
+    <nDim>124</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>112</nOutputDim>
+    <nOutputDim>124</nOutputDim>
 
     <invertible>true</invertible>
   </WholeSpace>
@@ -211,7 +211,7 @@
        directly; WholeSpace is not an intermediate output producer. -->
   <OutputSpace>
     <nInput>8</nInput>
-    <nInputDim>1008</nInputDim>
+    <nInputDim>1020</nInputDim>
     <nVectors>1</nVectors>
     <nDim>1</nDim>
     <nOutput>1</nOutput>

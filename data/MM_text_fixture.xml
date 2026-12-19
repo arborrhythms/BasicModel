@@ -39,7 +39,7 @@
     <!-- radix chunking consumes pre-lexed word tokens; pin word so it does
          not inherit the raw default (which targets analyse). -->
     <nVectors>8</nVectors>
-    <nDim>24</nDim>
+    <nDim>36</nDim>
     <nOutput>8</nOutput>
   </InputSpace>
 
@@ -49,7 +49,7 @@
     <basicPerceptCapacity>256</basicPerceptCapacity>
     <!-- The fixture begins tiny but several tests intentionally learn more
          than eight distinct byte/chunk percepts. -->
-    <nDim>24</nDim>
+    <nDim>36</nDim>
     <nOutput>8</nOutput>
     <invertible>true</invertible>
     <synthesis>meronomy</synthesis>
@@ -59,7 +59,7 @@
   <ConceptualSpace>
     <nInput>8</nInput>
     <nVectors>8</nVectors>
-    <nDim>24</nDim>
+    <nDim>36</nDim>
     <nOutput>8</nOutput>
     <invertible>true</invertible>
   </ConceptualSpace>
@@ -70,7 +70,7 @@
     <!-- Rows 0..7 are reserved; learned wholes and words require
          additional fixed capacity without replacing the live codebook. -->
     <nVectors>64</nVectors>
-    <nDim>24</nDim>
+    <nDim>36</nDim>
     <nOutput>8</nOutput>
   </WholeSpace>
 

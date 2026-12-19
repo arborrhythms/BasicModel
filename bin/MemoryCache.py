@@ -59,7 +59,12 @@ class IdeaCache:
                 percept_width=durable.percept_width, relation_capacity=2,
                 read_capacity=durable.ltm_window, episodic_concepts=durable.episodic_capacity)
             store.to(device=durable.slots.device)
+            if hasattr(durable, 'ltm_settled'):
+                from IdentityCredit import configure
+                configure(store, durable._birth_critic, durable._birth_session)
             for name in store.columns:
+                if name in ('ltm_choose_witness', 'ltm_settled'):
+                    continue
                 column = getattr(durable, name)
                 setattr(store, name, column.new_empty((store.capacity, *column.shape[1:])))
         store.reset()
@@ -110,7 +115,8 @@ class IdeaCache:
             yield
             return
         durable = model.ltm
-        if self.store is None or self.store.slots.device != durable.slots.device:
+        if (self.store is None or self.store.slots.device != durable.slots.device
+                or self.store.columns != durable.columns):
             self._build(durable)
         store = self.store
         if self._stamp is None or self._stamp != _version(durable):
@@ -180,6 +186,9 @@ class IdeaCache:
         gone = set(self._held) - set(names)
         self._close(durable)
         if gone:
+            if hasattr(durable, 'ltm_settled'):
+                # The resident eviction already charged these births.
+                durable.ltm_settled[[durable.index_of_row(name) for name in gone]] = True
             durable.compact_rows([row for row in range(len(durable)) if durable.row_name(row) not in gone])
         seats = [durable.index_of_row(name) for name in names]
         new = [row for row, seat in enumerate(seats) if seat is None]

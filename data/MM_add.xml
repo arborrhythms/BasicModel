@@ -33,20 +33,20 @@
 
   <InputSpace>
     <nVectors>8</nVectors>
-    <nDim>22</nDim>
+    <nDim>34</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>22</nOutputDim>
+    <nOutputDim>34</nOutputDim>
   </InputSpace>
 
   <PartSpace>
     <nInput>8</nInput>
-    <nInputDim>22</nInputDim>
+    <nInputDim>34</nInputDim>
     <!-- radix trie / percept rows promoted online from the corpus -->
     <nVectors>4096</nVectors>
     <basicPerceptCapacity>4096</basicPerceptCapacity>
-    <nDim>22</nDim>
+    <nDim>34</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>22</nOutputDim>
+    <nOutputDim>34</nOutputDim>
     <invertible>true</invertible>
     <synthesis>meronomy</synthesis>
     <butterfly>true</butterfly>
@@ -54,14 +54,14 @@
 
   <ConceptualSpace>
     <nInput>8</nInput>
-    <nInputDim>22</nInputDim>
+    <nInputDim>34</nInputDim>
     <!-- Every distinct numeral / whole allocates aligned CS/WS rows; the
          stochastic corpus needs thousands, and runtime growth cannot
          happen inside the word loop. -->
     <nVectors>512</nVectors>
-    <nDim>22</nDim>
+    <nDim>34</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>22</nOutputDim>
+    <nOutputDim>34</nOutputDim>
     <invertible>true</invertible>
     <butterfly>true</butterfly>
   </ConceptualSpace>
@@ -69,16 +69,16 @@
   <WholeSpace>
     <analysis>meronomy</analysis>
     <nInput>8</nInput>
-    <nInputDim>22</nInputDim>
+    <nInputDim>34</nInputDim>
     <nVectors>4096</nVectors>
-    <nDim>22</nDim>
+    <nDim>34</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>22</nOutputDim>
+    <nOutputDim>34</nOutputDim>
   </WholeSpace>
 
   <OutputSpace>
     <nInput>8</nInput>
-    <nInputDim>22</nInputDim>
+    <nInputDim>34</nInputDim>
     <nVectors>1</nVectors>
     <!-- R output vectors of width 1: the one-hot value over [0, R). -->
     <nOutput>32</nOutput>

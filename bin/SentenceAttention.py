@@ -84,11 +84,7 @@ class SentenceField:
 
     def enqueue(self, peak, where, rows, language):
         """Record the actual concept and evidence at the selected source."""
-        start = self.model.where_registry.decode(where).long()
-        extent = torch.where(where.ne(0).any(-1, keepdim=True),
-                             torch.stack((start, start + 1), -1), -1)
-        if peak.span is not None:
-            extent = torch.stack((start, start + peak.span[:, 1] - peak.span[:, 0]), -1)
+        extent = self.model.where_registry.decode_span(where).long()
         # A location can be visited by several constituent enqueues.
         # Count one admission per location, retaining the latest witness.
         at = (self.positions[None] == peak.place[:, None]) & rows[:, None]
@@ -133,9 +129,8 @@ class SentenceField:
         from PrependedSymbols import word_view
         all_band = word_view(self.model.inputSpace, 'symbol_where')
         band = all_band[ar, safe]
-        start = registry.decode(band).to(torch.long)
-        known = torch.where((identity >= 0)[:, None] & band.ne(0).any(-1, keepdim=True),
-                            torch.stack((start, start + 1), -1), -1)
+        decoded = registry.decode_span(band).to(torch.long)
+        known = torch.where((identity >= 0)[:, None], decoded, -1)
         poles = (self.model._attention_words if reading is None else reading).poles
         pair = poles[ar, safe]
         if native:

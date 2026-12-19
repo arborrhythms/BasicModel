@@ -238,14 +238,14 @@ def test_an_application_that_waits_for_its_operand_is_not_closed():
     pending, compound = torch.tensor(7), torch.tensor(9)
     waiting = _stm_tree([cue, application], [(-1, -1), (0, -1)], vine=[1], operators=[-1, 7])
     assert bool(STMChunks.closed(waiting)[0])                      # unseen without the grammar's operators
-    assert not bool(STMChunks.closed(waiting, pending=pending, compound=compound)[0])
+    assert not bool(STMChunks.closed(waiting, pending=pending, modifier=compound)[0])
     assert not bool(STMChunks.closed(waiting, pending=pending)[0])
     taken = _stm_tree([cue, application, operand, whole], [(-1, -1), (0, -1), (-1, -1), (1, 2)],
                       vine=[3], operators=[-1, 7, -1, 9])
-    assert bool(STMChunks.closed(taken, pending=pending, compound=compound)[0])
+    assert bool(STMChunks.closed(taken, pending=pending, modifier=compound)[0])
     # A compound with no operand on its right has taken nothing.
     alone = _stm_tree([cue, application, whole], [(-1, -1), (0, -1), (1, -1)], vine=[2], operators=[-1, 7, 9])
-    assert not bool(STMChunks.closed(alone, pending=pending, compound=compound)[0])
+    assert not bool(STMChunks.closed(alone, pending=pending, modifier=compound)[0])
     # A grammar without the operator sees nothing to wait for.
     assert bool(STMChunks.closed(waiting, pending=torch.tensor(-1))[0])
 
@@ -367,8 +367,8 @@ def test_an_idea_that_carries_a_time_is_found_by_its_content_and_written_anew():
     """A row is the idea it was given, its time with the rest: it is found
     by the whole of it. Finding is a read: a write of the same content is
     a new row."""
-    ltm = LTM0(24, capacity=8, percept_width=16, content_width=8)
-    point = torch.randn(24)
+    ltm = LTM0(36, capacity=8, percept_width=28, content_width=8)
+    point = torch.randn(36)
     assert bool(point[ltm.when_start:ltm.when_start + 4].any())
     row = ltm.append_idea(point, trust=0.5)
     assert torch.equal(ltm.slots[row], point)

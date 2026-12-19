@@ -58,16 +58,16 @@
   <InputSpace>
     <nOutput>128</nOutput>
     <nVectors>256</nVectors>
-    <nDim>72</nDim>
+    <nDim>84</nDim>
   </InputSpace>
   <PartSpace>
     <nInput>128</nInput>
-    <nInputDim>72</nInputDim>
+    <nInputDim>84</nInputDim>
     <nVectors>256</nVectors>
     <basicPerceptCapacity>256</basicPerceptCapacity>
-    <nDim>72</nDim>
+    <nDim>84</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>72</nOutputDim>
+    <nOutputDim>84</nOutputDim>
     <invertible>true</invertible>
     <synthesis>meronomy</synthesis>
     <chunkPromotionThreshold>2</chunkPromotionThreshold>
@@ -75,29 +75,29 @@
   <ConceptualSpace>
     <!-- Item 1.8: preserve the form width; allocate the declared meaning lanes. -->
     <nInput>8</nInput>
-    <nInputDim>200</nInputDim>
+    <nInputDim>212</nInputDim>
     <nVectors>2048</nVectors>
     <activeVectors>1024</activeVectors>
     <stmCapacity>8</stmCapacity>
-    <nDim>200</nDim>
+    <nDim>212</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>200</nOutputDim>
+    <nOutputDim>212</nOutputDim>
     <invertible>true</invertible>
   </ConceptualSpace>
   <WholeSpace>
     <analysis>meronomy</analysis>
     <butterfly>true</butterfly>
     <nInput>8</nInput>
-    <nInputDim>200</nInputDim>
+    <nInputDim>212</nInputDim>
     <nVectors>9</nVectors>
-    <nDim>72</nDim>
+    <nDim>84</nDim>
     <nOutput>8</nOutput>
-    <nOutputDim>72</nOutputDim>
+    <nOutputDim>84</nOutputDim>
     <invertible>true</invertible>
   </WholeSpace>
   <OutputSpace>
     <nInput>8</nInput>
-    <nInputDim>200</nInputDim>
+    <nInputDim>212</nInputDim>
     <nVectors>1</nVectors>
     <nDim>1</nDim>
     <nOutput>1</nOutput>

@@ -8400,7 +8400,7 @@ All ArborStudio runs used `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0
 | Inductor | `57b27db68b` | 17.123 (14) | 11.824 (0) | 4.482 | 22.33 | 0.33544 | 1410.4 / 5483.7 |
 | Inductor | Merged `main` | 16.060 (14) | 11.774 (0) | 4.502 | 22.42 | 0.72285 | 1411.6 / 4452.0 |
 
-Inductor steady driver memory dropped by **1,032 MiB** (`5,483.7 → 4,452.0 MiB`). The `input_reconstruction` baseline shift (`0.33544 → 0.72285`) matches the inventory change and nonnegative candidate bound documented above under Pre-GPU lock CPU checks.
+Inductor steady driver memory dropped by **1,032 MiB** (`5,483.7 → 4,452.0 MiB`). The `input_reconstruction` shift (`0.33544 → 0.72285`) needs a matched MPS ablation. The CPU comparison below identifies a residual beyond inventory and the candidate bound.
 
 **3× fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
 
@@ -8414,3 +8414,300 @@ Inductor steady driver memory dropped by **1,032 MiB** (`5,483.7 → 4,452.0 MiB
 `speed: 1.50 sentences/s (4 sentences in 2.67s)` (vs `1.30` / `3.07s` on `57b27db68b`), `age: 0.0`, `chart_speed: 0.73 sentences/s (8 sentences in 10.98s)` (vs `0.65` / `12.33s`).
 
 All MPS `bf16` acceptance gates passed (`0/1/0` reads, `0/0/0` solves, `0` steady graphs, driver `< 10.66 GiB`, 3× reload `age 1.00` well under `109s`, faster and `-1,032 MiB` leaner under Inductor). Defaults remain off pending the credit-assignment and minimalistic grammar rounds.
+
+## Two-place `.where` vector (`[start, end]`, 2026-12-18)
+
+Branch `antigravity/where-two-place-vector` from `80ebeca975`.
+`.where` is now natively a 2-place `[start, end]` region vector:
+`POINT_WIRES = AXIS_WIRES * WHERE_AXES = 12` (one corner) and
+`WHERE_WIRES = 2 * POINT_WIRES = 24` (`canonical_shape` returns `(24, 4)`
+for interior spaces).
+
+Explicit end/duration/double-where workarounds removed or collapsed:
+- `Proprioception.py`: `where` uses `WHERE_WIRES` (no longer `2 * WHERE_WIRES`), `where_code()` delegates directly to `registry.span_band(where).detach()`.
+- `SentenceAttention.py`: `enqueue()` decodes `[start, end)` straight from `registry.decode_span(where)` — removed the explicit `if peak.span is not None:` duration add-on; symbol enqueue uses `decode_span` directly.
+- `LookNetwork.py`: `place_axes()` splits `registry.span_band(spans)` at `POINT_WIRES`; `spatial_match()` reads `WHERE_WIRES` directly as `(position, extent)` instead of `2 * WHERE_WIRES`.
+- `ConceptEvidence.py`, `BasicPercepts.py`, `OutputOccurrences.py`, `SentenceAttends.py` (`look_place` returns `[min(start), max(stop))` via `span_band`, `motor_text_grid` uses `reg.band`), `ScalarPercepts.py`, `FieldReverse.py` (`where_match` matches start corner against `POINT_WIRES` grid; pasted byte repeats `[p, p]`), `SentenceField.py`, `checkpoint_migrations.py`.
+- 51 `data/*.xml` configs widened by `+12` (`+POINT_WIRES`), preserving `.what` widths across every space with zero cross-space mismatches.
+
+**CPU verification (`BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`):**
+- New `test/test_where_two_place.py` (`6/6`), `test_canonical_shape.py`, `test_coordinate_registry.py`, `test_stm_chunks.py`, `test_intension_attention_and_monotonicity.py`, `test_sparse_graph.py`, `test_item10_b8.py`, `test_doc_links.py`, `test_document_covers.py` passed on initial run (`273` passed).
+- After fixing `bin/FieldReverse.py:730` (repeating byte corner `[p, p]` for `WHERE_WIRES = 24`) and updating raw-grid/old-width expectations in `test_item16_grid.py` (`12/12`), `test_item17_where_trace.py` (`1/1`), and `test_motor_cortex.py` (`11/11`): `test_item14_parthood_imagine.py` (`7/7`), `test_item17_table.py`, `test_item17_sparse_ldu.py`, `test_item17_demuxed_way_back.py`, `test_pre_gpu_lock.py`, and `test_no_backprop_everywhere.py` all pass.
+- One pre-existing `singlePump=True` test (`test_item17_places.py::test_the_request_for_a_place_at_an_untaught_start`) fails because `look_network.look` is not called under `singlePump=True`.
+
+**ArborStudio `MPS bf16` acceptance (strictly sequential, `--no-backprop --sigma-pi-cost-critic`):**
+
+| Check | Reads (before/at/after) | Solves (direct/iter/SVD) | Warmup / Steady graphs | Brick 1 s | sent/s | Input recon | Alloc / Driver MiB |
+|---|---|---|---:|---:|---:|---:|---:|
+| `B=8 S=1` Inductor census | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `3.744` | `2.137` | `0.72912` | `948.2 / 2,357.7` |
+| `B=16 S=4` Inductor census | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `14.564` | `3.639` | `0.65839` | `1,427.2 / 4,468.0` |
+| `B=16 S=4` Inductor clean | — | — | `14 / 0` | `13.758` | `3.852` | `0.65839` | `1,424.8 / 5,484.0` |
+
+**Fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
+PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`79.35s`** (`real 81.38s`), `speed 1.04`, `chart_speed 2.94`.
+
+## Identity credit and located reading
+
+Branch `codex/bind-credit-grammar-regions` starts at `80ebeca975`.
+CPU eager, AMP off, autoload off, OMP and MKL one thread each. The new
+`architecture.bindTargetCritic` defaults to false. The cost critic, column
+normalization and inverse-chain loss keep their previous defaults.
+
+### Reconstruction ablation
+
+Ran `test/bench_tree_pump.py --batch-size 16 --sentences-per-brick 4 --seed 1 --sparse-graph --no-backprop --sigma-pi-cost-critic --no-branch-on-choice`
+in isolated source copies. Values are brick 1 on CPU fp32. The inventory
+control restores the old grammar files, ask registration, thought contracts
+and part-of-speech flow on the newer code. The bound control removes only
+the final nonnegative strongest-edge limit on the correction in
+`SparseSigma4._complete_inverse`.
+
+| Code | Inventory | Final bound off | Final bound on |
+|---|---|---:|---:|
+| `57b27db68b` | 8104 | 0.3303831816 | — |
+| `80ebeca975` | restored 8104 | 0.5615260601 | 0.6758577824 |
+| `80ebeca975` | 8100 | 0.6835687757 | 0.7590090036 |
+
+At the new inventory the bound adds 0.07544023. At the old inventory it
+adds 0.11433172. The interaction is −0.03889149. Averaging the two
+orders of intervention assigns 0.10259697 (23.94%) to inventory and
+0.09488598 (22.14%) to the bound. The remaining 0.23114288 (53.93%)
+was already present with both controls restored. These percentages apply
+only to this CPU delta of 0.42862582. The historical MPS delta is 0.38741.
+
+Restoring the entire previous completion method with the new inventory
+gave 0.68356884. Restoring the previous absent-factor Pi descent with
+the old inventory and the bound off gave 0.56152606. Neither explains
+the residual. The registered slot count alone cannot identify all
+inventory effects, since the sampled training path also depends on
+initialization and operator order.
+
+Disabling ascent reuse as well gave 0.56152666. The historical MPS
+shares still need the same four interventions on ArborStudio.
+
+### CPU reading order and coverage
+
+Using the eager reading fixture, install a freshly taught cut on
+`data/XOR_grammar.xml`, run `Teacher.train_reader` with the ordinary lesson,
+then call `TeachingMaterials.presentation` in eval mode. After ten epochs,
+validation scored 52/58 sampled and 58/58 deterministic. In the live model,
+the observed enqueue sources and the reported actions agreed on all four
+pairs. Index 1 is the separator.
+
+| Pair | Sources in order | Score |
+|---|---|---:|
+| hello world | 0, 1, 2 | 1/1 |
+| hello there | 0, 1, 2 | 1/1 |
+| loving world | 0, 1, 2 | 1/1 |
+| loving there | 0, 1, 2 | 1/1 |
+
+The chooser breaks neutral ties toward a ready enqueue. The selector
+uses a soft preference for proximity ahead of the previous region.
+No target order or word nominations were supplied in the trained run.
+Cut training alone scored 0/4 with repeated byte pushes. A separate
+diagnostic with nominated training vocabulary scored 4/4. The four-pair
+result does not certify the 122-case chart or checkpoint reload.
+
+CPU pytest passed 113 checks across pre-GPU cleanup, no-backprop, sparse
+graph, Item 10 B=8, located ascent, identity credit, BreakPacket, Sigma/Pi
+coverage, document covers, empty lanes and four projection cases. Item 14
+parthood/imagination passed 7/7 separately. Historical tests constructing
+the removed case banks and reader still need migration. This was a focused
+run, not a full-suite result.
+
+With both critics enabled, `test/probe_brick_host_boundary.py --tree-pump --batch-size 8 --seed 1 --sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic --bind-target-critic`
+reported **0 / 1 / 0** reads, 8/8 complete sentences, 0 graphs (eager)
+and 0.78427666 reconstruction on the measured brick.
+
+The final identity, reference-ledger and packet rerun passed 32 checks
+(overlapping the earlier group). Document links passed 139 checks in a
+tracked-file mirror with the WikiOracle parent documentation linked.
+
+## Integrated claude/post-integration-tier1 + codex/bind-credit-grammar-regions MPS bf16 verification (2026-12-18)
+
+Base `2b46548e1d` = `cc6083b779` (2-place `.where`) +
+`origin/claude/post-integration-tier1` (`a2e4883fcc`, merge `4615451f9c`; subsumes `origin/claude/clear-remaining-bugs` `901f89ffdf`) +
+`origin/codex/bind-credit-grammar-regions` (`094e60edb8`, merge `2b46548e1d`).
+Reconciled Codex's `2 * WHERE_WIRES` compatibility shims onto native 2-place `WHERE_WIRES = 24` (`POINT_WIRES = 12`) in `Proprioception.py`, `AttentionNetwork.py`, `BasicPercepts.py`, `ConceptEvidence.py`, and `test/test_identity_credit.py`.
+Deferred `origin/codex/incremental-candidate-frames` (`7684d8938f`, branched 36 commits back at `207d93bbae`) into [Continuous GPU Execution](plans/2026-12-18-continuous-gpu-execution.md).
+
+**CPU 20-file suite (`BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`):**
+- `382 passed, 38 failed, 2 skipped` in `600.84s`.
+- **All merged/core suites passed:** `test_identity_credit.py`, `test_where_two_place.py`, `test_unified_operator.py` (`11/11`, Claude's `c302b13970` fixed both clamp failures), `test_case_empty_lane_finite.py`, `test_mtm_remember_and_states.py`, `test_pre_gpu_lock.py`, `test_no_backprop_everywhere.py`, `test_sparse_graph.py`, `test_item14_parthood_imagine.py`, `test_item10_b8.py`, `test_motor_cortex.py`, `test_doc_links.py`, `test_document_covers.py`.
+- The 38 failures are `test_case_views.py` (6 tests importing retired `CompoundLayer` / `CaseSelection` / `case_values`) and pre-existing Tier-1 failures (`test_ltm_consolidation.py` 9, `test_item10_stage3.py` 7, `test_item10_sentence_bricks.py` 7, `test_item11_state_and_wff.py` 7, `test_item115_stm_cognition_bind.py` 1, `test_item18_expect.py` 1).
+
+**ArborStudio `MPS bf16` acceptance (strictly sequential, `MODEL_COMPILE=inductor`, `max-autotune`):**
+
+| Check | Flags | Reads (before/at/after) | Solves (direct/iter/SVD) | Warmup / Steady graphs | Brick 1 s | sent/s | Input recon | Alloc / Driver MiB |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| `B=8 S=1` census | `--no-backprop --sigma-pi-cost-critic` | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `4.013` | `1.993` | `0.70952` | `942.9 / 2,357.7` |
+| `B=16 S=4` census | `--no-backprop --sigma-pi-cost-critic` | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `15.409` | `3.440` | `0.75707` | `1,412.4 / 4,452.0` |
+| `B=16 S=4` clean | `--no-backprop --sigma-pi-cost-critic` | — | — | `14 / 0` | `14.085` | `3.763` | `0.75707` | `1,412.2 / 4,459.7` |
+| `B=8 S=1` census | `+ --bind-target-critic` | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `4.153` | `1.926` | `0.69147` | `942.9 / 2,357.7` |
+
+**Fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
+PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`88.05s`** (`real 89.82s`), `speed 1.00`, `chart_speed 2.84`.
+
+## Continuous execution from 3c6a7fa3aa
+
+### Stage 0
+
+Ported the candidate frames and packet queue in `485b8d6e7`.
+The CPU run of break packet, no-backprop, sparse graph, pre-GPU lock,
+identity credit and Step 4 solve-free tests passed 99/99 with one thread
+per numerical library and slow tests enabled.
+
+ArborStudio MPS bf16 eager, B=8 S=1, seed 1, sparse graph, no backprop
+and Sigma/Pi cost critic. The measured brick completed 8 sentences in
+3.300 s (2.425 sentences/s, 11.82 words/s), reconstruction 0.69476426,
+driver snapshot 4,896 MiB. Use `test/probe_brick_host_boundary.py --tree-pump
+--batch-size 8 --seed 1 --sparse-graph --no-branch-on-choice --no-backprop
+--sigma-pi-cost-critic --queue-audit --aten-census --solve-audit --decomposition-audit`.
+The producer counted 0/0/0. The separate queue audit saw one 51,592-byte
+copy, 0.075 ms submission, 54.32 ms until consumption, 0.052 ms wait
+plus decode. The direct, iterative and native decomposition counts were
+0/0/0. There were 95 initial Jacobi calls, zero subsequently and eight
+row-inverse calls per brick. With the optional bind critic the separate
+eager run measured 6.177 s and 0.68293482 reconstruction.
+
+### Stage 1 and inter-brick measurements
+
+On ArborStudio, use `MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 PYTORCH_ENABLE_MPS_FALLBACK=1
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30`
+with `test/bench_tree_pump.py --timeline --seed 1 --sparse-graph --no-backprop
+--sigma-pi-cost-critic --no-branch-on-choice`. These measurements precede
+the input-worker changes. The 24/28 policy uses 24 unique I/O buffers and
+a realization threshold of 28. Times include compilation. GPU percentage is
+the mean of system-wide AGX Device Utilization samples roughly 170 ms apart.
+The gap measures successive MPS events bracketing synchronized runBatch
+calls, including reporting, host preparation and dispatch. It is a proxy
+for the last-to-first kernel gap. Driver readings are end snapshots.
+
+| B × S | Brick | Graphs | Seconds | Sent/s | Words/s | Reconstruction | Driver MiB | Gap ms | GPU % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 × 1 | 0 | 16 | 66.590 | 0.120 | 0.601 | 0.619563 | 4892 | — | 5.5 |
+| 8 × 1 | 1 | 1 | 18.390 | 0.435 | 2.121 | 0.693885 | 4892 | 83.56 | 17.5 |
+| 8 × 1 | 2 | 0 | 3.903 | 2.050 | 10.504 | 0.703728 | 4892 | 66.55 | 78.0 |
+| 16 × 4 | 0 | 16 | 120.673 | 0.439 | 2.196 | 0.597339 | 4892 | — | 13.3 |
+| 16 × 4 | 1 | 1 | 48.847 | 1.085 | 5.405 | 0.744672 | 5404 | 204.98 | 50.1 |
+
+The 16-column spelling page removed the reverse specialization on width
+2 → 8. A fixed compiled product tile removed the third-brick split-count
+guard. Narrow still specialized on the number of percepts on brick 1 in
+these runs. The first 24/28 run with all axes static compiled two extra
+graphs on brick 1 and spent 51.871 s in it. The existing region wrappers
+now retain dynamic inventory axes. Newly isolated fixed-size regions
+use static capture.
+
+### Stage 2 queue and replay checks
+
+The B=8 S=1 five-brick eager MPS run with `--timeline --bricks 5` used both
+InputRows workers. All five transfers had been submitted by consumption.
+Receive took 0.045, 0.010, 0.016, 0.010 and 0.010 ms including ordering
+the stream on the completion event. All five reconstruction values exactly
+matched synchronous copies. Workers encoded 64 rows including read-ahead,
+40 consumed. No CPU encoding intervals overlapped runBatch in this sample.
+For S>1, lane rewind determines which input is next. The workers encode
+the current manifest alongside stage admission and planning.
+
+`ContinuousBrick` exercises bounded, functional tensor transitions in
+one captured graph. The parity checks include two successive Sigma/Pi
+frame updates, uneven lane input, stroke blocks, memory and addresses.
+The full Python training scheduler still drains its packet between batches.
+Its dynamic spelling admission, cursor rewind and Python publications have
+not been converted to the functional state protocol. No model-level
+multi-brick speedup or zero-read claim follows from these kernel tests.
+
+The duplex exchange drains available output, commits consumed input
+and emitted strokes together, then refills reclaimed input space. Sequence
+numbers reject stale refills. Output and input have independent counters.
+A full output slot conservatively blocks that lane before dispatch. A
+partial unit stays unread until its terminator arrives. Units must fit
+inside a lane's ring. Use an acknowledged restart at a stopped boundary.
+
+CPU receipts (overlapping suites, not additive): 99 Stage 0 tests, all
+six sentence fullgraph cases with `MODEL_COMPILE=eager`, two compiler-policy
+tests, eight continuous-brick tests, 140 document links in a tracked
+snapshot with WikiOracle parent docs, and twelve document-cover checks.
+A broader run including the stream dataset, corpus, identity credit and
+Item 10 sentence bricks passed 66 checks with seven Item 10 failures.
+All seven reproduced independently on a clean archive of `3c6a7fa3aa`.
+
+### Follow-up with queued input delivery
+
+On `5406be4da`, the prior expectation now shares the percept inventory
+axis and the previous state has a contiguous delay view. B=8 S=1
+Inductor captured 16 graphs on the opening brick (36.258 s including
+compilation), then **0 and 0**. Brick 1 took 4.410 s, 1.814 sentences/s,
+8.844 words/s, 0.69388473 reconstruction. Brick 2 took 4.210 s,
+1.900 sentences/s, 9.738 words/s, 0.70372808 reconstruction. Both
+snapshots were 4,892 driver MiB. Event gaps were 79.82 and 72.16 ms,
+with 67.8% and 70.5% mean device utilization respectively. All three
+ordered input transfers were submitted before demand. Receive times
+were 0.059, 0.023 and 0.012 ms. They measure issuing the stream wait,
+not the transfer duration. This compares different compiler cache states,
+so opening times are not isolated compiler benchmarks.
+
+On `892ebb75f`, the B=16 S=4 no-grad reduction crosses the 27 → 314
+inventory change without specializing a Python split. The opening
+captured 16 graphs in 50.268 s. Brick 1 captured **zero** graphs and
+completed 53 sentences in 29.301 s (1.809 sentences/s, 9.010 words/s,
+0.74467194 reconstruction, 5,404 driver MiB). Mean GPU utilization was
+83.5%, event gap 208.47 ms and host gap 207.96 ms. Both transfers had
+been submitted before demand (0.014 and 0.010 ms receive). The recorded
+main clean run was 14.085 s at 3.763 sentences/s, so the throughput
+regression remains substantial. The gap accounts for less than 1% of
+the new wall time. These are separate runs with different instrumentation.
+
+The post-queue B=8 S=1 eager ATen audit confirmed 0/0/0 producer reads,
+one separate transfer (0.109 ms submit, 64.96 ms interval, 0.059 ms
+wait and decode), 0/0/0 solves and decompositions and zero post-init
+Jacobi calls. The small `test/bench_duplex.py --device mps` smoke matched
+the CPU reference exactly. Single observations in ms for submission,
+tail synchronization and a separate full host snapshot were 0.482 /
+0.580 / 2.998 eager and 0.229 / 0.233 / 2.659 Inductor.
+
+The final combined CPU run passed 156 tests with one existing spawn
+guard in the DataLoader pickling test. That test passed alone in a fresh
+process. Antigravity should repeat both compiled native audits, measure
+driver peaks, capture kernel boundaries and run three fresh age gates.
+
+### Integrated post-integration-tier1 + continuous-gpu-execution MPS bf16 verification (2026-12-18)
+
+Merged onto `3c6a7fa3aa` (`main` → `aac6856140`, zero conflicts):
+- `origin/claude/post-integration-tier1` (`19b11439fc`, 3 commits: unwritten clause operands, closed idea values, serial loop tests).
+- `origin/codex/continuous-gpu-execution` (`b103c1b946`, 6 commits: Stages 0–2 frames, Metal regions, `InputWorkers`, `ContinuousBrick` duplex replay).
+- Reconciled `test/test_attention_look_act.py` (`0c0ba3d2dc`) to native 2-place `WHERE_WIRES = 24` (`POINT_WIRES = 12`, `span_band` on `_places()`), unblocked by Claude's `0d92ef746d`.
+
+**CPU verification (`BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`):**
+- 16-file core/merged/doc suite: `350 passed, 3 failed` (only the 3 stale 2-place `.where` assertions in `test/test_attention_look_act.py`); after `0c0ba3d2dc`, `test/test_attention_look_act.py` passed `22/22` (`353/353` total).
+
+**Compiled native audits (`MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune`, `MPS bf16`, `--sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic --queue-audit --aten-census --solve-audit --decomposition-audit`):**
+- `B=8 S=1`: brick 0 `16` graphs `73.095s` (compile-included), brick 1 **`0` graphs**, **`0/0/0` producer reads**, **`0/0/0` decompositions**, **`0` Jacobi**, `2` row inverses, `4.206s` (`1.902 sent/s`, `9.273 words/s`), recon `0.693885`, driver `4,892 MiB`. Queued delivery: `51,592 B`, `0.051 ms` submit, `61.33 ms` interval, `0.135 ms` wait+decode.
+- `B=16 S=4`: brick 0 `16` graphs `93.532s` (compile-included), brick 1 **`0` graphs**, **`0/0/0` producer reads**, **`0/0/0` decompositions**, **`0` Jacobi**, `2` row inverses, `28.433s` (`1.864 sent/s`, `9.285 words/s`), recon `0.744672`, driver `5,404 MiB`. Queued delivery: `439,816 B`, `0.088 ms` submit, `89.27 ms` interval, `0.722 ms` wait+decode.
+
+**`B=16 S=4` Inductor benchmarks & `14.085s → 27.685s` regression diagnosis (`bench_tree_pump.py`, brick 1, `0` graphs):**
+
+| Config | Brick 1 s | Sent/s | Driver MiB | Notes |
+|---|---:|---:|---:|---|
+| Prior `3c6a7fa3aa` clean | `14.085` | `3.763` | `4,460` | `up.field` `340 ms`, `pool_elements` `29.11B`, `window_sources` `55,360` |
+| `0c0ba3d2dc` clean (`IOBUF=24 REALIZE=28`) | `27.685` | `1.914` | `5,404` | Brick 0 warm cache `31.856s`; recon `0.744672` |
+| `0c0ba3d2dc` `IOBUF=16 REALIZE=8` A/B | `27.338` | `1.939` | `5,404` | Fusion caps account for only `~0.35s` |
+| `narrow`/`field_reverse`/`chunk_apply` eager | `19.961` | `2.655` | `5,916` | `-7.72s` (`+39%`); recon `0.744185` |
+| All 7 new regions eager | `21.583` | `2.456` | `5,916` | `_refresh_core` + `deposit` + `bind_round` + `OperatorCritic.forward` **saved `1.62s`** |
+| Profiled (`narrow`/`rev`/`chunk`/`refresh` eager) | `25.564` | `2.073` | `5,916` | `up.field` **`9,532 ms`**, `pool_elements` **`203.74B`** (`7.0×`), `window_sources` `350,848` (`6.34×`) |
+
+Root cause:
+1. `bin/Models.py:8650` turned `self._compiled_narrow = True` under `noBackprop=true`, switching `bin/SentenceAttends.py:3178-3181` from `_look_field_caps` to `_bucketed_look_field_caps` (`bin/Spaces.py:16407-16420`, `floor = 256 if order == 0 else 64` + power-of-2 rounding). That inflated `pool_elements` **exactly `7.0×`** (`29,105,086,464 → 203,735,605,248`), `window_sources` **`6.34×`** (`55,360 → 350,848`), and `up.field` **`28×`** (`340 ms → 9,532 ms`, `+9.19s`).
+2. Compiling `narrow`/`FieldReverse._reverse_core`/`ChunkJournal._apply_core` on those bloated tensors (with `pool_fn = None` inside `is_compiling()` at `bin/Spaces.py:17362`, `tile = 32` at `bin/Symbols.py:292`, and untiled `field_factor` at `bin/BasicPercepts.py:428`) added another **`+7.72s`** (`19.961s → 27.685s`).
+3. Every other phase in the brick-1 profile matched `3c6a7fa3aa` closely: `imagine` `2,569 ms` (vs `2,561`), `run` `1,113` (vs `1,128`), `attach` `1,079` (vs `1,084`), `_pump_up` `1,020` (vs `922`), `count_window` `878` (vs `861`), `up._field_pi_columns` `775` (vs `587`), `_pending` `737` (vs `734`), `append` `633` (vs `633`), `evaluate` `616` (vs `616`), `_choose_round` `551` (vs `565`), `enqueue` `485` (vs `619`), `stm` `398` (vs `399`), `_compose_at_rows` `382` (vs `324`), `adjust` `347` (vs `346`), `forward` `327` (vs `314`), `units` `316` (vs `356`), `refresh` `264` (vs `262`), `coordinates` `150` (vs `250`), `commit` `25` (vs `63`).
+4. `test/bench_tree_pump.py --profile-rounds` currently Dynamo-breaks because it wraps `BasicPercepts.read_bank` and `SparseGraph.Sigma.refresh`, which now execute inside compiled `SentenceAttends.narrow` and `Salience._refresh_core`.
+
+**Duplex replay smoke (`test/bench_duplex.py --device mps`):**
+- Exact match with CPU reference. Submit / tail sync / host snapshot ms: eager `0.3528 / 0.7172 / 2.4894`, compiled `0.1650 / 0.2318 / 2.4194`.
+
+**3× fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
+- Run 1/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`70.12s`**, `speed 1.29`, `chart_speed 3.86`.
+- Run 2/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`70.26s`**, `speed 1.25`, `chart_speed 3.76`.
+- Run 3/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`66.55s`**, `speed 1.40`, `chart_speed 4.07`.

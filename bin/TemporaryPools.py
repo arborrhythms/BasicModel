@@ -76,7 +76,7 @@ class TreeSymbols(NamedTuple):
             where=g[C.WHERE], when=g[C.WHEN], valid=self.held,
             children=self.children, refs=g[C.REFS], op=g[C.OPERATOR], vine=self.roots,
             depth=g[C.DEPTH], state=g[C.STATE], recency=g[C.RECENCY],
-            remembered=g[C.REMEMBERED])
+            remembered=g[C.REMEMBERED], region=g[C.REGION])
 
     def detached(self):
         return TreeSymbols(self.base, tuple(x.detach() for x in self.graph), self.evidence.detach(), self.held)
@@ -215,6 +215,12 @@ class BindSymbolLinks(nn.Module):
         self.register_buffer("sigma_when", torch.zeros((B, Kb, M, wn), device=device, dtype=dtype), persistent=False)
         self.register_buffer("sigma_tick", torch.full((B, Kb, M), -1, device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_predicates", torch.zeros((B, Kb, M, D), device=device, dtype=dtype), persistent=False)
+        dims = (B, Kb, M)
+        for name in ('link_valid', 'link_is_fresh', 'link_settled'):
+            self.register_buffer(name, torch.zeros(dims, device=device, dtype=torch.bool), persistent=False)
+        self.register_buffer('link_mass_accum', torch.zeros(dims, device=device), persistent=False)
+        self.register_buffer('link_target_features', torch.zeros((*dims, 14), device=device,
+                                                                 dtype=torch.bfloat16), persistent=False)
         self.register_buffer("sigma_active", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
         self.register_buffer("sigma_order", torch.full((B, Kb), -1, device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_kind", torch.zeros((B, Kb), device=device, dtype=torch.long), persistent=False)
@@ -247,6 +253,7 @@ class BindSymbolLinks(nn.Module):
         """Reset all (or indexed) streams back to zero membership."""
         neg_one_bufs = ("sigma_occ", "sigma_tick", "sigma_order")
         if streams is None:
+            self._expire_links(self.sigma_active)
             for name, buf in self.named_buffers():
                 buf.fill_(-1 if name in neg_one_bufs else 0)
             return
@@ -254,6 +261,9 @@ class BindSymbolLinks(nn.Module):
             self._clear_mask(streams.to(self.sigma_active).reshape(-1, 1).expand(-1, self.bind_slots))
             return
         idx = streams
+        selected = torch.zeros_like(self.sigma_active)
+        selected[idx] = True
+        self._expire_links(selected)
         for name, buf in self.named_buffers():
             buf[idx] = -1 if name in neg_one_bufs else 0
 
@@ -269,6 +279,12 @@ class BindSymbolLinks(nn.Module):
                 buf.copy_(snap[name].to(device=buf.device, dtype=buf.dtype))
 
     def _clear_slot(self, s: int, slot: int) -> None:
+        selected = torch.zeros_like(self.sigma_active)
+        selected[s, slot] = True
+        self._expire_links(selected)
+        for name, buf in self.named_buffers():
+            if name.startswith('link_'):
+                buf[s, slot].zero_()
         self.sigma_weight[s, slot].zero_()
         self.sigma_occ[s, slot].fill_(-1)
         self.sigma_intension[s, slot].zero_()
@@ -337,6 +353,100 @@ class BindSymbolLinks(nn.Module):
         self.sigma_refcount.masked_fill_(fresh, 1)
         self.sigma_scheduled_delete.masked_fill_(fresh, False)
         return torch.where((add | (select & same.any(-1))).any(-1), slot, -1)
+
+    @torch.no_grad()
+    def bind_everywhere(self, critic, gate, identities, occurrences, vectors, locations,
+                        ticks, features, eligible, *, evidence=None, step=None):
+        """Reserve the new identity before allocating any competing edge.
+
+        A hub is a ledger identity. Member zero names it, subsequent seats
+        carry the same occurrence across all of its candidate hubs.
+        """
+        from IdentityCredit import stage
+        def attach():
+            object.__setattr__(self, '_scorer', critic)
+            object.__setattr__(self, '_credit_step', step)
+            slot = self.bind_batch(gate, identities, occurrences, vectors, locations, ticks)
+            cols = torch.arange(self.max_members, device=gate.device)
+            fresh = torch.arange(self.bind_slots, device=gate.device) == slot[:, None]
+            ids = self.sigma_occ
+            same = (ids == occurrences[:, None, None]) & (cols > 0)
+            free = (ids == -1) & (cols > 0)
+            pos = self.first_slot(torch.where(fresh[..., None], same, free))
+            candidates = eligible & ~fresh & self.sigma_ledger & ~self.sigma_scheduled_delete
+            candidates &= ~same.any(-1) & (pos >= 0) & (slot >= 0)[:, None]
+            write = (candidates | fresh)[..., None] & (cols == pos[..., None])
+            mass = critic.prior(features, candidates, fresh)
+            poles = self.sigma_evidence
+            earlier = (poles * (~write & ~fresh[..., None])[..., None]).amax(2)
+            data = vectors.new_zeros(len(gate), 2)
+            data[:, 0] = 1
+            if evidence is not None:
+                data = evidence.to(data)
+            for buf, value in ((self.sigma_weight, mass[..., None]), (ids, occurrences[:, None, None]),
+                               (self.sigma_tick, ticks[:, None, None])):
+                buf.copy_(torch.where(write, value, buf))
+            for buf, value in ((self.sigma_intension, vectors), (self.sigma_where, locations), (poles, data)):
+                buf.copy_(torch.where(write[..., None], value[:, None, None], buf))
+            poles[:, :, 0].copy_(torch.where(fresh[..., None], data[:, None], poles[:, :, 0]))
+            best = mass.masked_fill(~candidates, -1).argmax(1)
+            rejected = features[torch.arange(len(gate), device=gate.device), best]
+            targets = torch.where(fresh[..., None], rejected[:, None], features)
+            self.link_target_features.copy_(torch.where(write[..., None], targets[:, :, None].bfloat16(),
+                                                       self.link_target_features))
+            self.link_is_fresh.logical_or_(write & fresh[..., None])
+            self.link_valid.logical_or_(write)
+            spike = (torch.maximum(earlier, data[:, None]).amin(-1) - earlier.amin(-1)).clamp(0., 1.)
+            self.settle_links(write * spike[..., None], write * self.sigma_weight, step=step)
+        stage(self, step, attach)
+
+    @torch.no_grad()
+    def route(self, mass, error, *, cost, rebate, step=None):
+        """Distribute actual query mass over the hub, including its original member."""
+        from IdentityCredit import outcome, stage
+        def apply():
+            w = self.sigma_weight.float()
+            mu = mass[..., None] * w / w.sum(-1, keepdim=True).clamp_min(1.e-12)
+            self.settle_links(outcome(error, cost, rebate)[..., None], mu, step=step)
+        stage(self, step, apply)
+
+    @torch.no_grad()
+    def settle_links(self, outcome, mass, *, step=None, rate=.5):
+        valid = self.link_valid
+        routed = valid & (mass > 0) & (outcome != 0)
+        self.link_mass_accum.add_(torch.where(routed, mass, 0.))
+        self.link_settled.logical_or_(routed)
+        w = self.sigma_weight.float()
+        # The same occurrence can have one edge in each hub. Normalize
+        # within that mention only, never across its earlier siblings.
+        ids = self.sigma_occ.flatten(1)
+        same = (ids[:, :, None] == ids[:, None, :]) & valid.flatten(1)[:, None]
+        changed = valid & (same & routed.flatten(1)[:, None]).any(-1).view_as(valid)
+        next_w = (w - rate * torch.where(routed, mass * outcome, 0.)).clamp_min(0.)
+        total = (same * next_w.flatten(1)[:, None]).sum(-1).view_as(w)
+        normalized = torch.where(total > 0, next_w / total.clamp_min(1.e-12), w)
+        self.sigma_weight.copy_(torch.where(changed, normalized, w))
+        if step is not None and step.active:
+            self._scorer.distill(step, self.link_target_features, normalized, changed & ~self.link_is_fresh)
+
+    def _expire_links(self, slots):
+        step = getattr(self, '_credit_step', None)
+        if step is None or not self._scorer.training:
+            return
+        from BreakPacket import current
+        from LocalLearning import LocalTrainingStep
+        offline = not step.active
+        if offline:
+            if current() is not None:
+                return
+            step = LocalTrainingStep(step.lr)
+        from Language import round_cost
+        dead = torch.zeros_like(self.sigma_active)
+        dead[:len(slots)] = slots
+        unused = self.link_valid & ~self.link_settled & dead[..., None]
+        self.settle_links(self.sigma_weight.new_tensor(round_cost()), unused.float(), step=step)
+        if offline:
+            step.publish_offline()
 
     @torch.no_grad()
     def release_identity(self, identity):
@@ -587,6 +697,7 @@ class BindSymbolLinks(nn.Module):
     @torch.no_grad()
     def _clear_mask(self, mask):
         """Clear selected slots, including every member and its provenance."""
+        self._expire_links(mask)
         for name, buf in self.named_buffers():
             fill = -1 if name in ("sigma_occ", "sigma_tick", "sigma_order") else 0
             buf[:len(mask)].masked_fill_(mask.view(*mask.shape, *([1] * (buf.ndim - 2))), fill)

@@ -808,9 +808,8 @@ def place_axes(bank):
         return None
     spans_obs, spans_where = bank.span, bank.where
     def endpoints(spans):
-        start, stop = spans.unbind(-1)
-        places = torch.stack((start, torch.maximum(start, stop - 1)), -1)
-        return bank.registry.band(places).detach().unbind(-2)
+        from architecture import POINT_WIRES
+        return bank.registry.span_band(spans).detach().split(POINT_WIRES, -1)
     def normalize(value, live):
         center = (value * live[..., None]).sum(1, keepdim=True) / live.sum(1)[:, None, None].clamp_min(1)
         scale = ((value - center) * live[..., None]).abs().amax(1, keepdim=True)
@@ -848,20 +847,20 @@ def prepare_place_axes(bank):
 
 def spatial_match(bank, direction, *, readings=None, choose_extent=True, activity=None):
     """Apply the request to observed parts, or to the first requested reading spans."""
-    from BasicPercepts import WHERE_WIRES, when_of
+    from BasicPercepts import POINT_WIRES, WHERE_WIRES, when_of
     size = bank.span.shape[1] if readings is None else readings
     score = direction.new_zeros((len(direction), size))
     if not direction.shape[-1]:
         return score
-    if direction.shape[-1] >= 2 * WHERE_WIRES:
-        position, extent = direction[:, :2 * WHERE_WIRES].split(WHERE_WIRES, -1)
-        time = direction[:, 2 * WHERE_WIRES:]
+    if direction.shape[-1] >= WHERE_WIRES:
+        position, extent = direction[:, :WHERE_WIRES].split(POINT_WIRES, -1)
+        time = direction[:, WHERE_WIRES:]
     else:
-        position = direction[:, :min(WHERE_WIRES, direction.shape[-1])]
+        position = direction[:, :min(POINT_WIRES, direction.shape[-1])]
         extent = position
-        time = direction[:, WHERE_WIRES:] if direction.shape[-1] > WHERE_WIRES else direction.new_empty((len(direction), 0))
+        time = direction[:, POINT_WIRES:] if direction.shape[-1] > POINT_WIRES else direction.new_empty((len(direction), 0))
     axes = bank.place_axes if bank.place_axes is not None else place_axes(bank)
-    if axes is not None and position.shape[-1] == WHERE_WIRES:
+    if axes is not None and position.shape[-1] == POINT_WIRES:
         start, end = axes[0 if readings is None else 1]
         if activity is not None and bank.span.shape[1]:
             # A consumed occurrence has no activity. Express both the

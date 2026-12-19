@@ -3,7 +3,7 @@
 A physical node belongs to one stream, occurrence, timeline and binding.
 Sharing is by that address only. No equality test on intensions coalesces
 different uses. Pure grammar applications read the incoming node bank and
-publish to a fresh bank at the boundary. Contextual results (bind, compound)
+publish to a fresh bank at the boundary. Contextual results (bind, modifier)
 keep the value staged by the grammar, as in TreeEvaluation.
 """
 from typing import NamedTuple
@@ -146,8 +146,8 @@ class RootExecutor:
         self.rules = tuple(ids.get(name, rule_id(name)) for _, _, _, name in self.table)
         if len({key for key, _, _, _ in self.table}) != len(self.table):
             raise ValueError("ambiguous tree operation")
-        self.pending, self.compound, self.bind, self.marker = (
-            ids.get(name, rule_id(name)) for name in ('pending', 'compound', 'bind', 'marker'))
+        self.pending, self.modifier, self.bind, self.marker = (
+            ids.get(name, rule_id(name)) for name in ('pending', 'modifier', 'bind', 'marker'))
 
     @classmethod
     def from_language(cls, language, *, batch_trainable=False):
@@ -189,7 +189,7 @@ class RootExecutor:
         seat = rows.gather(1, index)
         matched = []
         primitive = (operators < 0) & (rules < 0) & (left < 0) & (right < 0)
-        contextual = (rules == self.bind) | (rules == self.compound) | (rules == self.pending) | (rules == self.marker)
+        contextual = (rules == self.bind) | (rules == self.modifier) | (rules == self.pending) | (rules == self.marker)
         supported = primitive | contextual
         for (concept, arity, _, _), rule in zip(self.table, self.rules):
             match = ((operators == concept) & (rules == rule) & (rules >= 0) & (left >= 0)
@@ -212,13 +212,13 @@ class RootExecutor:
                 permitted = permitted & (ranks < orders)
             invalid = invalid | (source < -1) | ((source >= 0) & ~permitted)
         # Never commit a partial update under an invalid root. A pending
-        # subtree can feed a compound, but as a root it stays suspended.
+        # subtree can feed a modifier, but as a root it stays suspended.
         # Pass distinct masks across the higher-order boundary. The
         # unbound child columns alias one another's underlying storage.
         has_left, has_right = left >= 0, right >= 0
 
         pending = rules == self.pending
-        consumed = (rules == self.compound) & pending.gather(1, a) & has_right
+        consumed = (rules == self.modifier) & pending.gather(1, a) & has_right
 
         def propagate(old, waiting, changed):
             bad = old | (has_left & old.gather(1, a)) | (has_right & old.gather(1, b))

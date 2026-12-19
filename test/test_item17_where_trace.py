@@ -28,7 +28,7 @@ def matched(registry, wires):
         d = (c - v[None]).norm(dim=-1)
         two = d.topk(2, largest=False)
         return int(two.indices[0]), round(float(two.values[1] - two.values[0]), 4)
-    v = wires.detach().float().reshape(-1)
+    v = wires.detach().float().reshape(-1)[:code.shape[-1]]
     return nearest(v, code), nearest(v[:2], code[:, :2]), nearest(v[2:4], code[:, 2:4])
 
 

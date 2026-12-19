@@ -845,6 +845,14 @@ class Layer(nn.Module):
         self.layers       = []  # child layers; populate in subclass __init__
         self.n_candidates = 0
 
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if prefix + '_local_s' in state_dict or hasattr(self, '_local_s'):
+            from SigmaPiOperator import prepare_frame_load
+            prepare_frame_load(self, state_dict, prefix)
+        self.__dict__.pop('_published', None)
+        self.__dict__.pop('_rf_operator', None)
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
     @staticmethod
     def random_start(shape, *, inputs=1, scale=None, device=None, dtype=None):
         """The start of a learned number: drawn from a normal of standard
@@ -3268,7 +3276,6 @@ class GrammarLayer(Layer):
     footprint_reads = ('form', 'meaning', 'poles')
     footprint_writes = ('form', 'meaning')
     field_eligible = False
-    case_head_role = 0
     inverse_kind = None
     clause_form = None
     head_role = 0
@@ -3319,8 +3326,6 @@ class GrammarLayer(Layer):
         from MeaningCodes import compose
         if self.meaning_rule is not None:
             meaning = compose(self.meaning_rule, *meanings)
-        elif callable(getattr(self, 'compose_case_meaning', None)):
-            meaning = self.compose_case_meaning(*meanings, view=kwargs.get('case_view'))
         elif getattr(self, 'meaning_action', None) is not None:
             context = {} if action_context is None or self.rule_name == 'modifier' else dict(action_context)
             if context.get('object_value') is not None:

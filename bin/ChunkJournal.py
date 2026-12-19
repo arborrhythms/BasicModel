@@ -272,8 +272,7 @@ class ChunkJournal(nn.Module):
                 bool(getattr(rule, 'order_delta', 0)),
                 TRUTH_ACTION.get(rule.method_name, 0),
                 rule.method_name == 'pending',
-                rule.method_name == 'compound',
-            ) for rule in rules] or [(0,)*13], dtype=torch.long)
+            ) for rule in rules] or [(0,)*12], dtype=torch.long)
         self.register_buffer('binary',table(binary),persistent=False)
         self.register_buffer('unary',table(unary),persistent=False)
 
@@ -440,7 +439,7 @@ class ChunkJournal(nn.Module):
         # SOURCE is one-based for operations and negative for shifted words.
         source = left[:, SOURCE]
         marked = chunks.gather(records[:, :, PENDING_CUE], (source - 1).clamp(0, records.shape[1]-1)[:, None])[:, 0]
-        application = pair & rule[:, 12].bool() & (source > 0) & marked.eq(CUE_PENDING) & (right[:, IDENTITY] >= 0)
+        application = pair & rule[:, 8].bool() & (source > 0) & marked.eq(CUE_PENDING) & (right[:, IDENTITY] >= 0)
         # Reopening a completed VP binds its previous participant as the object.
         curried = active & rule[:, 11].bool() & (source > 0) & marked.eq(CUE_APPLIED)
         sentence = sentence | application

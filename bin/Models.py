@@ -142,7 +142,7 @@ from Spaces import Basis, Tensor, Codebook, Embedding
 from Spaces import (SubSpace, SubSpaceView, guard_peer_views, Space, InputSpace,
                     PartSpace, ModalSpace, ConceptualSpace, WholeSpace,
                     OutputSpace, ShortTermMemory)
-from Attention import BracketKeys, PrimedSymbolReader
+from Attention import BracketKeys
 # ``normalize_codebook_mode`` moved onto ``Space`` as a staticmethod
 # (2026-05-21) so the parsing logic stays namespaced; callers below
 # read it as ``Space.normalize_codebook_mode(...)``.
@@ -2222,11 +2222,6 @@ class BaseModel(Mereology, nn.Module):
         # Default off -> no table, no raising (byte-identical).
         self.mereology_raise = bool(TheXMLConfig.get(
             "architecture.mereologyRaise"))
-        # The learned reader belongs to the answer. Its zero gate preserves
-        # the initial answer; the keys and all source dictionaries are detached.
-        with torch.random.fork_rng(devices=[]):
-            self.answer_attention = PrimedSymbolReader()
-
         # Relevance integration gate (Architecture sec C); default false.
         self.priming_decay = float(TheXMLConfig.get("architecture.primingDecay"))
         if not math.isfinite(self.priming_decay) or not 0 <= self.priming_decay <= 1:
@@ -2725,7 +2720,6 @@ class BaseModel(Mereology, nn.Module):
             *(getattr(cs, 'idea_stack', None) for cs in getattr(self, 'conceptualSpaces', ()))])
         look, motor = look_and_act_networks(self)
         output = parameters([getattr(self, 'outputSpace', None),
-            getattr(self, 'answer_attention', None),
             motor,
             *(getattr(cs, 'intuition', None) for cs in getattr(self, 'conceptualSpaces', ())),
             *(getattr(cs, 'intuit_map', None) for cs in getattr(self, 'conceptualSpaces', ()))])
@@ -3001,7 +2995,7 @@ class BaseModel(Mereology, nn.Module):
         # explicitly (deduped). Absent / gate-off => the attr is None => no
         # extra params => byte-identical optimizer state.
         look, motor = look_and_act_networks(self)
-        for _att in (getattr(self, "answer_attention", None), getattr(self, "shared_encoding", None),
+        for _att in (getattr(self, "shared_encoding", None),
                      look, getattr(self, "attention_network", None),
                      motor, getattr(self, "percept_expectation", None)):
             if _att is not None:
@@ -4782,6 +4776,15 @@ class BaseModel(Mereology, nn.Module):
                         if isinstance(entry, dict):
                             entry['name'] = moved_key(str(entry.get('name', '')))
 
+        # Declare the learned frames before reader migration compares
+        # module state keys. Legacy checkpoints import dense weights once.
+        from SigmaPiOperator import prepare_frame_load
+        for name, layer in self.named_modules(remove_duplicate=False):
+            if name + '._local_s' in state or hasattr(layer, '_local_s'):
+                prepare_frame_load(layer, state, name + '.')
+                if getattr(self, 'no_backprop', False):
+                    layer._factor_learning = True
+
         retired_readers = [key for key in state if key.startswith('comparison_reader.')]
         for key in retired_readers:
             state.pop(key)
@@ -4839,7 +4842,8 @@ class BaseModel(Mereology, nn.Module):
                     state[key] = target.detach().clone()
                     attention_transforms[key] = None
                     warnings.warn(f'Reset shape-migrated LookNetwork checkpoint key {key}')
-        for key in [k for k in list(state) if k.startswith('answer_attention.scorer.')]:
+        for key in [k for k in list(state) if k.startswith('answer_attention.') or '.reference_choice.' in k]:
+            warnings.warn(f'Dropping retired grammar parameter {key}')
             state.pop(key)
             attention_transforms[key] = None
         for key in retired_attention:
@@ -6312,11 +6316,9 @@ class BasicModel(BaseModel):
             if not work.consume("context_record"):
                 break
             long.append((frame['meaning'], float(frame['trust'])))
-        reader = getattr(self, 'answer_attention', None)
-        return (attend_meanings(active, short, incomplete=not limit,
-                    reader=reader, work=work, space_id=PrimedSymbolReader.SPACE_STM),
-                attend_meanings(active, long, incomplete=not limit,
-                    reader=reader, work=work, space_id=PrimedSymbolReader.SPACE_LTM))
+
+        return (attend_meanings(active, short, incomplete=not limit),
+                attend_meanings(active, long, incomplete=not limit))
 
     _repeated_read = object()
 
@@ -7264,18 +7266,10 @@ class BasicModel(BaseModel):
         weights = heat.gather(1, selected.clamp_min(0)).detach().clone()
         weights = torch.where(valid, weights, torch.zeros_like(weights))
         identity = getattr(getattr(self.perceptualSpace, 'percept_store', None), 'identity', None)
-        case_bank = None
-        if any(getattr(rule, 'case_head_role', 0) for rule in self.languageSpace._compose_binary_rules):
-            from CaseSelection import stage_case_bank
-            from FieldProjection import seated_names
-            names, _ = seated_names(owner._concept_allocator, owner.nVectors, selected)
-            native = names[torch.where(valid, selected, owner.nVectors)]
-            native = torch.where(native != 0, native, -1)
-            case_bank = stage_case_bank(owner, native, limit=self.reconstruction_basis_limit, padded=True)
         from Generative import primed_type_families
         types = primed_type_families(owner, heat, limit=limit)
         self._sentence_primed_bank = PrimedSymbols(selected, codes, weights, own,
-            data.to(rows.device), byte_valid.to(rows.device), case_bank,
+            data.to(rows.device), byte_valid.to(rows.device),
             getattr(self, '_readback_percept_width', None), sparse_forms if identity is not None else None,
             getattr(getattr(owner.similarity_codebook, 'mereology', None), 'percept_event_width', None),
             bool(TheXMLConfig.space('ConceptualSpace', 'readerBlockNormalization', True)), types,
@@ -8591,21 +8585,25 @@ class BasicModel(BaseModel):
     def _enable_sentence_regions(self, compile_backend, device_type):
         """Compile the verified fullgraph tensor regions for this model."""
         _is_inductor = compile_backend in ("auto", "inductor")
+        local = getattr(self, 'no_backprop', False)
         if _is_inductor:
-            import torch._functorch.config as _aot_config
-            _aot_config.donated_buffer = False
-            if device_type == "mps":
-                os.environ.setdefault("BASICMODEL_MPS_IOBUF", "16")
-                os.environ.setdefault("BASICMODEL_MPS_FUSE", "64")
-                os.environ.setdefault("BASICMODEL_MPS_REALIZE", "8")
+            if not local:
+                import torch._functorch.config as _aot_config
+                _aot_config.donated_buffer = False
             from CompilerEffects import compile_inductor, retained_backward_compiler
             compiler = compile_inductor
             if device_type == "mps":
                 from functools import partial
                 # torch.compile does not pass mode to a callable backend.
                 mode = _util._effective_compile_mode(_util.TheCompileMode, device_type)
-                compiler = partial(compiler, mode=mode)
-            _region_backend = retained_backward_compiler(compiler)
+                # Apply per graph. Two models in one process can use different
+                # backward policies without inheriting each other's fusion caps.
+                io = int(os.getenv("BASICMODEL_MPS_IOBUF", "24" if local else "16"))
+                realize = int(os.getenv("BASICMODEL_MPS_REALIZE", "28" if local else "8"))
+                if not 0 < io < 31 or not 0 < realize < 31:
+                    raise ValueError("Metal fusion and realization caps must be in [1, 30]")
+                compiler = partial(compiler, mode=mode, metal=(io, realize))
+            _region_backend = compiler if local else retained_backward_compiler(compiler)
         else:
             _region_backend = compile_backend
         self._compiled_region_backend = _region_backend
@@ -8624,13 +8622,14 @@ class BasicModel(BaseModel):
         # unused writers stay inactive and the narrow tape can be released.
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
                   ChunkJournal.ChunkJournal._apply_core) if (
-            _is_inductor and device_type == "mps") else ()
+            _is_inductor and device_type == "mps" and not local) else ()
         first_region = True
-        def _compile_region(fn):
+        def _compile_region(fn, *, static=False):
             nonlocal first_region
             if fn in native:
                 return fn
-            compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend)
+            compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend,
+                                     dynamic=False if static else None)
             first_region = False
             return compiled
         for _cs in (getattr(self, "conceptualSpaces", None) or ()):
@@ -8646,6 +8645,9 @@ class BasicModel(BaseModel):
             _cs._compiled_sparse_pi_up = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_window = _compile_region(SparseGraph._window_core)
+            if local:
+                import Salience
+                _cs._compiled_refresh = _compile_region(Salience._refresh_core, static=True)
         # Native widths are independent of profiling wrappers around narrow.
         self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {
@@ -8665,8 +8667,16 @@ class BasicModel(BaseModel):
             'stm_parse_apply': _compile_region(STMParse._apply_core),
         }
         if getattr(self, 'no_backprop', False):
+            import GraphPump
+            import IdentityCredit
             from ViterbiCredit import pump_transition
-            self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition)
+            self._compiled_sentence_regions.update(
+                pump_deposit=_compile_region(GraphPump.deposit, static=True),
+                bind_round=_compile_region(IdentityCredit.bind_round, static=True))
+            critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
+            if critic is not None:
+                critic._compiled_cost = _compile_region(type(critic).forward, static=True)
+            self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition, static=True)
         _lang = getattr(self, "languageSpace", None)
         if _lang is not None and hasattr(_lang, "sync_enabled_tree_ops"):
             _lang.sync_enabled_tree_ops()
@@ -8758,7 +8768,7 @@ class BasicModel(BaseModel):
         _peer_pipeline = bool(getattr(self, "_peer_pipeline_enabled", True))
         _aligned_serial_stage_bodies = bool(
             self._aligned_serial_sparse_bank_mode()
-            and getattr(_util, "TheCompileBackend", "none") != "none")
+            and _util.model_backend(self) != "none")
         # K=1/K=2 cells contain the legacy monolithic word body and therefore
         # cannot express the cross-word dependency lanes. Peer mode uses the
         # fixed W-loop graph below; its explicit fallback still compiles the
@@ -8849,7 +8859,7 @@ class BasicModel(BaseModel):
             self._compiled_word_steps = {}
             self._compiled_step = self.forward
             self._compiled_sentence_regions_only = True
-            _compile_backend = getattr(_util, "TheCompileBackend", "none")
+            _compile_backend = _util.model_backend(self)
             if _compile_backend != "none":
                 self._enable_sentence_regions(_compile_backend, _compiled_device_type)
             else:
@@ -8938,7 +8948,7 @@ class BasicModel(BaseModel):
             # CPU's fallback keeps the scheduler eager and compiles the
             # independent numerical bodies. MPS takes the W-loop branch above,
             # where the same fixed FIFO is part of the fullgraph.
-            _compile_backend = getattr(_util, "TheCompileBackend", "none")
+            _compile_backend = _util.model_backend(self)
             if _aligned_serial_stage_bodies:
                 self._enable_fullgraph_perception(_compile)
             else:
@@ -9370,8 +9380,6 @@ class BasicModel(BaseModel):
                     _l0._active_owner_cols(device)
                 _l0.spread_indices(int(_space.nVectors), device)
                 _l0.concept_rows(torch.empty(0, dtype=torch.long, device=device))
-                from CaseSelection import case_edges
-                case_edges(_l0, device)
                 # The entries on concepts one step back, found on the host.
                 _l0.delayed_entries(device)
             if hasattr(_space, 'prepare_delay'):
@@ -9442,7 +9450,7 @@ class BasicModel(BaseModel):
                             self._sentence_done_fields = {}
                             self._modules['_sentence_order_zero_reverse'] = None
                             self._sentence_backward_done = False
-                            for _name in ('_answer_attention_obs',
+                            for _name in (
                                           '_last_output_walk_trace', '_sentence_answer_cost',
                                           '_sentence_answer_predictions', '_sentence_answer_raw_cost',
                                           '_sentence_close_errors', '_path_thinking',
@@ -9467,7 +9475,7 @@ class BasicModel(BaseModel):
                                               '_choice_log_probabilities', '_forward_losses',
                                               '_forward_loss_mask', '_choice_rule_ids',
                                               '_choice_arities', '_choice_mask',
-                                              '_chunk_state', '_case_state',
+                                              '_chunk_state',
                                               '_parse_order', '_parse_word_events',
                                               '_parse_depths'):
                                     _trace.__dict__[_name] = None
@@ -10189,11 +10197,11 @@ class BasicModel(BaseModel):
         if current_fields and understanding.sentence_records and not once:
             record = understanding.sentence_records[-1]
             materialized = self._materialize_answer_idea(understanding, derivation, questions)
-            root = self._generation_read(materialized[0], record=record)
+            root = materialized[0]
             from Generative import walk_bank
             bank = walk_bank(self, root, record.primed)
             object.__setattr__(derivation, 'generation', PreparedGeneration(
-                materialized, root, bank, getattr(self, '_answer_attention_obs', None),
+                materialized, root, bank, None,
                 torch.is_grad_enabled()))
         return derivation
 
@@ -10851,8 +10859,7 @@ class BasicModel(BaseModel):
             params.extend(conditioner.parameters())
         for chooser in self._selected_thought_chooser_modules():
             params.extend(chooser.parameters())
-        for module in (getattr(self, "ltm_attention", None),
-                       getattr(self, "answer_attention", None)):
+        for module in (getattr(self, "ltm_attention", None),):
             if module is not None:
                 params.extend(module.parameters())
         for space in (getattr(self, "conceptualSpace", None),
@@ -10880,17 +10887,8 @@ class BasicModel(BaseModel):
             budget = min(budget, work.remaining // streams)
             if budget == 0:
                 work.require('generate', streams)
-        if prepared is not None:
-            object.__setattr__(self, '_answer_attention_obs', prepared.attention)
-            if prepared.with_grad or not torch.is_grad_enabled():
-                idea = prepared.root
-            elif prepared.attention is not None:
-                # The original read ran under no_grad. Its acquired
-                # content is fixed, while today's consumer is live.
-                idea = self.answer_attention.consume(idea, prepared.attention['content'])
-        else:
-            idea = self._generation_read(idea, record=structure,
-                charge=walk_options is None)
+        if prepared is not None and (prepared.with_grad or not torch.is_grad_enabled()):
+            idea = prepared.root
         # A prepared answer may be trained after a no-grad capture,
         # without entering forward/runBatch's anchor setup first.
         _ensure_grad_anchors(idea.device, (idea.dtype,))
@@ -10936,8 +10934,6 @@ class BasicModel(BaseModel):
                 None if bank is None else bank.valid, self.reconstruction_basis_limit,
                 terminal_valid=None if bank is None else bank.terminal_valid,
                 basis_priming=None if bank is None else bank.weights,
-                case_bank=(None if bank is None or bank.case_bank is None
-                           else bank.case_bank.detached()),
                 whole_bank=None if bank is None else bank.form_wholes,
                 verb_groups=None if bank is None else bank.verb_groups,
                 initial_depth=occupied.long().sum(-1),
@@ -13561,7 +13557,7 @@ class BasicModel(BaseModel):
         if cached is not None:
             return cached
         import util as _util
-        backend = getattr(_util, "TheCompileBackend", "none")
+        backend = _util.model_backend(self)
         fn = self._reconstruct_sentences
         placement = self._recon_placement()
         # Sentence endings are eager optimizer boundaries. A reconstruction
@@ -13589,7 +13585,7 @@ class BasicModel(BaseModel):
                 compiler = compile_inductor
 
             from CompilerEffects import retained_backward_compiler
-            compile_reconstruction = retained_backward_compiler(compiler)
+            compile_reconstruction = compiler if getattr(self, 'no_backprop', False) else retained_backward_compiler(compiler)
 
             # These are bounded traversals of this model's fixed word/stack
             # geometry. Specialize the shapes: automatic shape generalization
@@ -13604,7 +13600,7 @@ class BasicModel(BaseModel):
 
     def _decode_conceptual_sentence(self, root, end_slots, end_depth, codes, valid, weights,
                                     *, kept_actions=None,
-                                    return_candidates=False, case_bank=None,
+                                    return_candidates=False,
                                     constituents=None, constituent_valid=None, constituent_families=None,
                                     terminal_valid=None, whole_bank=None,verb_groups=None):
         """Decode from the idea, words and an unordered structural snapshot."""
@@ -13617,7 +13613,7 @@ class BasicModel(BaseModel):
             basis=codes, basis_valid=valid, basis_priming=weights,
             candidate_limit=self.reconstruction_basis_limit, return_trace=True,
             kept_actions=kept_actions,
-            return_candidates=return_candidates, case_bank=case_bank, terminal_valid=terminal_valid,
+            return_candidates=return_candidates, terminal_valid=terminal_valid,
             whole_bank=whole_bank,verb_groups=verb_groups,
             constituents=constituents, constituent_valid=constituent_valid,
             constituent_families=constituent_families)
@@ -13694,8 +13690,6 @@ class BasicModel(BaseModel):
             decoder_options = ({} if understanding is None else
                                dict(terminal_valid=bank.terminal_valid, whole_bank=bank.form_wholes,
                                     verb_groups=bank.verb_groups))
-            if understanding is not None and bank.case_bank is not None:
-                decoder_options['case_bank'] = bank.case_bank
             if understanding is not None and understanding.constituents is not None:
                 decoder_options.update(constituents=understanding.constituents,
                     constituent_valid=understanding.constituent_valid,
@@ -14282,7 +14276,6 @@ class BasicModel(BaseModel):
         chunk_state = getattr(self._reconstruction_stack(), '_chunk_state', None)
         chunk_scope = getattr(self._reconstruction_stack(), '_chunk_scope', None)
         transactions = getattr(self._reconstruction_stack(), '_choice_transactions', None)
-        case_state = getattr(self._reconstruction_stack(), '_case_state', None)
         # Nonoperations keep -1: no SHIFT or transpose reads a choice row.
         columns = torch.where(operations, columns, -1)
         # The legacy clause reader consumes the selected lexical positions.
@@ -14417,10 +14410,6 @@ class BasicModel(BaseModel):
                 from FormCentroids import form_witnesses
                 forms = form_witnesses(action_index, form_bank, b, source_positions[:n], leaf_slab,
                                        selected_leaf_orders, identity_record.get('timeline_actions'), self.languageSpace)
-            case_bank = getattr(getattr(self.languageSpace, '_reference_bank', None), 'cases', None)
-            if case_bank is not None:
-                case_bank = type(case_bank)(*(value.clone() if torch.is_tensor(value) else value
-                    for value in case_bank.for_stream(b)))
             entry = Reading(
                 held_initial=(None if getattr(self, '_sentence_initial_concepts', None) is None else
                               self._sentence_initial_concepts.for_stream(b)),
@@ -14454,9 +14443,7 @@ class BasicModel(BaseModel):
                 close_references=bool(getattr(self, '_component_reading', False)),
                 interpret_forced=interpret_forced,
                 operation_probabilities=None if probabilities is None else probabilities[b, :L],
-                case_bank=case_bank, **forms, **identity_record,
-                case_values=None if case_state is None else operation_rows(case_state[3]),
-                case_selected=None if case_state is None else operation_rows(case_state[4]),
+                **forms, **identity_record,
                 **{name: value[b].index_select(0, pos.to(value.device))
                    for name, value in (
                        ('staged_object_ids', word_view(getattr(self, 'inputSpace', None), 'object_ids')),
@@ -14493,7 +14480,7 @@ class BasicModel(BaseModel):
                               basis=None, basis_valid=None, candidate_limit=16,
                               *, basis_priming=None, return_trace=False,
                               kept_actions=None, kept_taken=False,
-                              kept_operands=None, return_candidates=False, case_bank=None,
+                              kept_operands=None, return_candidates=False,
                               initial_depth=None, require_symbols=True,
                               initial_references=None, return_references=False, reference_orders=None,
                               constituents=None, constituent_valid=None, constituent_families=None,
@@ -14539,8 +14526,6 @@ class BasicModel(BaseModel):
         basis, basis_valid, basis_priming = map(own, (basis, basis_valid, basis_priming))
         constituents, constituent_valid = map(own, (constituents, constituent_valid))
         terminal_valid, n_live0 = own(terminal_valid), own(n_live0)
-        if case_bank is not None:
-            case_bank = type(case_bank)(*(own(value) for value in case_bank))
         if whole_bank is not None:
             whole_bank = type(whole_bank)(*(own(value) for value in whole_bank))
         if kept_actions is not None:
@@ -14613,7 +14598,7 @@ class BasicModel(BaseModel):
             with torch.no_grad():
                 menu_options = dict(
                     basis=basis, basis_valid=basis_valid, priming=basis_priming,
-                    limit=candidate_limit, case_bank=case_bank,
+                    limit=candidate_limit,
                     constituents=constituents, constituent_valid=constituent_valid,
                     constituent_families=constituent_families,
                     require_symbols=require_symbols, terminal_valid=terminal_valid, whole_bank=whole_bank,
@@ -14712,7 +14697,7 @@ class BasicModel(BaseModel):
                 # off it keeps the menu's children.
                 chosen_left, chosen_right = selected_inverse(language, parent, choice, live & ~off_menu & ~followed,
                     basis=basis, basis_valid=basis_valid, priming=basis_priming,
-                    limit=candidate_limit, case_bank=case_bank, constituents=constituents,
+                    limit=candidate_limit, constituents=constituents,
                     constituent_valid=constituent_valid, require_symbols=require_symbols, whole_bank=whole_bank,
                     action_candidates=proposed_actions)
                 on_menu = (~off_menu)[:, None]
@@ -14731,7 +14716,7 @@ class BasicModel(BaseModel):
             exact_path1=exact_path & (~used | followed | menu.exact.gather(1,choice[:,None])[:,0])
             if selected_graph:
                 step_residual=selected_residual(language,parent,left,right,choice,used,
-                    form_width=form_width,whole_bank=whole_bank,case_bank=case_bank,numeric=not require_symbols,
+                    form_width=form_width,whole_bank=whole_bank,numeric=not require_symbols,
                     action_candidates=proposed_actions)
             else:
                 errors=torch.cat((menu.form_residual[...,None],menu.meaning_residual),-1)
@@ -14740,7 +14725,7 @@ class BasicModel(BaseModel):
                 if kept_operands is not None:
                     # No menu was read at a step given its operands.
                     step_residual=torch.where(followed[:,None],selected_residual(language,parent,left,right,
-                        choice,used & followed,form_width=form_width,whole_bank=whole_bank,case_bank=case_bank,
+                        choice,used & followed,form_width=form_width,whole_bank=whole_bank,
                         numeric=not require_symbols,action_candidates=proposed_actions),step_residual)
             step_residual = torch.where((t >= starts)[:, None], step_residual,
                 residuals.gather(1, t.reshape(1,1,1).expand(B,1,3))[:, 0])
@@ -14839,7 +14824,7 @@ class BasicModel(BaseModel):
         if cached is not None:
             return cached
         import util as _util
-        backend = getattr(_util, "TheCompileBackend", "none")
+        backend = _util.model_backend(self)
         fn = self._output_generate_walk
         if not backend or backend == "none" or getattr(self, "_compiled_sentence_regions_only", False):
             self.__dict__["_output_walk_compiled"] = fn
@@ -14849,7 +14834,8 @@ class BasicModel(BaseModel):
             from CompilerEffects import retained_backend
             backend = _util._COMPILE_BACKENDS[0] if backend == "auto" else backend
             fn = guarded_compile(fn, initial_phase=output_walk_phase,
-                                 backend=retained_backend(backend), fullgraph=True, dynamic=False)
+                                 backend=backend if getattr(self, 'no_backprop', False) else retained_backend(backend),
+                                 fullgraph=True, dynamic=False)
         from functools import wraps
         @wraps(fn)
         def with_forecast(*args, **kwargs):
@@ -15144,8 +15130,6 @@ class BasicModel(BaseModel):
         # Drop the global-attention soft-read (consume-once; the consumer in
         # Finish read it earlier this forward) so a stale obs can never leak
         # into the next forward's head.
-        if getattr(self, "answer_attention", None) is not None:
-            self._answer_attention_obs = None
 
     def set_sentence_expectation(self, enabled):
         """Toggle expectation without replacing understanding or What memory.
@@ -15758,7 +15742,8 @@ class BasicModel(BaseModel):
         with SparseGraph.prepared(self), self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
-                self.environment.packet.training_brick(streams, TheDevice.get()):
+                self.environment.packet.training_brick(streams, TheDevice.get(),
+                    queued=bool(call['train'] and getattr(self, 'no_backprop', False))):
             result = self._run_batch_once(**call)
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
@@ -16704,6 +16689,10 @@ class BasicModel(BaseModel):
                             self._inverse_session.commit(self.environment.packet, totalLoss)
                     else:
                         self._inverse_session.commit()
+                if self.no_backprop:
+                    # Sentence cleanup overlaps the packet transfer. Projection
+                    # is the first consumer of the newly published parameters.
+                    self.environment.packet.drain()
                 self._project_sentence_parameters(optimizer)
                 if _fineweb_step_performed and getattr(self, '_placement_openings', None):
                     self._place_observations()
@@ -16890,7 +16879,7 @@ class BasicModel(BaseModel):
         trace = self._reconstruction_stack()
         if trace is not None:
             trace.detach_live()
-            for name in ('_chunk_state', '_case_state'):
+            for name in ('_chunk_state',):
                 if name in vars(trace):
                     setattr(trace, name, released(getattr(trace, name)))
         # These owners do not go through Space.End's plain tensor cleanup.
@@ -16946,6 +16935,11 @@ class BasicModel(BaseModel):
             self._clear_recall_history()
         if not hard_eos:
             return
+        links = getattr(getattr(self, 'mtm', None), 'bind_links', None)
+        if links is not None and hasattr(links, '_scorer'):
+            ended = [b for b, done in enumerate(hard_eos) if done and b < links.batch_size]
+            if ended:
+                links.reset(ended)
         store = getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None)
         if isinstance(store, LTM0):
             # A hard reset of a stream begins its chain of kept ideas anew.
@@ -17210,12 +17204,9 @@ class BasicModel(BaseModel):
         the per-tick CPU cost behind GPU compute (which releases the
         GIL while in CUDA / C++ kernels).
 
-        Single-threaded by design: ``next_tick`` is Python-bound and
-        the GIL serializes Python execution, so additional threads
-        would contend without speedup. The XML ``<numWorkers>`` knob
-        therefore controls *queue depth* (in-flight tick budget),
-        not thread count. Queue depth = ``queue_size``: at most one
-        tick consumed by main + ``queue_size - 1`` buffered ahead.
+        Cursor mutation stays serial. For text the producer also dispatches
+        independent CPU byte encoding to the configured input workers.
+        The bounded queue preserves batch order and limits outstanding work.
 
         The cursor callable is safe to call from this worker because it is a
         pure state machine over ``ds``'s internal cursor: no main-
@@ -17561,6 +17552,16 @@ class BasicModel(BaseModel):
             raise ValueError(
                 'Cannot resume multi-sentence training from a mid-epoch checkpoint '
                 'without lane positions. Restart from an epoch boundary.')
+        workers = None
+        if use_sentence_cursor and num_workers > 0 and self.inputSpace.reads_text:
+            from InputWorkers import InputWorkers
+            workers = InputWorkers(self.inputSpace.data.stringTensor, num_workers, TheDevice.get())
+            if not use_stream_bricks:
+                advance = sentence_next
+                def sentence_next():
+                    items, outputs, flags = advance()
+                    return workers.submit(items), outputs, flags
+
         prefetcher = (
             BasicModel._TickPrefetcher(
                 ds, queue_size=num_workers,
@@ -17597,7 +17598,12 @@ class BasicModel(BaseModel):
                 global_max = None
             if not hasattr(self, "_train_batches_seen"):
                 self.environment.train_batches_seen = 0
-        with ctx:
+        from contextlib import ExitStack
+        with ExitStack() as lifetime, ctx:
+            if workers is not None:
+                lifetime.callback(workers.close)
+            if prefetcher is not None:
+                lifetime.callback(prefetcher.close)
             step = int(self.environment.epoch_batches_seen) * B_eff if resuming_corpus else 0
             batches_run = 0
             sentences_run = 0
@@ -17677,10 +17683,11 @@ class BasicModel(BaseModel):
                     if brick is None:
                         break
                     from Corpus import admit_stage
+                    rows = workers.submit(brick.joined_texts) if workers else brick.joined_texts
                     admit_stage(self, ds, brick.all_sources)
                     plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
                                                   attention_budget=self.attention_budget)
-                    inputTensor = self.inputSpace.prepInput(brick.joined_texts)
+                    inputTensor = self.inputSpace.prepInput(rows)
                     outputTensor = sentence_stub_output
                     B_step = B_eff
                     teacher = self.environment.teacher
@@ -17942,13 +17949,6 @@ class BasicModel(BaseModel):
                     self._brick_grad_last = True
                     self._brick_grad_scale = 1.0
                     self._drop_brick_ltm = False
-
-        # Stop the prefetch worker now that the loop is done. The
-        # thread is daemon=True so an exception unwinding past this
-        # point will not leak a zombie thread; explicit close() lets
-        # us reclaim resources promptly on the normal-exit path.
-        if prefetcher is not None:
-            prefetcher.close()
 
         # The producer can reach EOF while unconsumed ticks are still queued.
         # Epoch completion and checkpoints must describe completed updates.
@@ -21475,8 +21475,9 @@ class BasicModel(BaseModel):
                     and not getattr(self, '_preflight_active', False) and optimizer.active):
                 losses = [v.float().sum() for v in self._single_sentence_objectives.values()
                           if torch.is_tensor(v)]
-                optimizer.commit(self.environment.packet, sum(losses) if losses else None)
-                self._advance_codebook_parameter_versions()
+                packet = self.environment.packet
+                optimizer.commit(packet, sum(losses) if losses else None)
+                packet.after_checks(self._advance_codebook_parameter_versions)
             self._sentence_backward_done = True
             return
         if optimizer is None:
@@ -21564,7 +21565,6 @@ class BasicModel(BaseModel):
         trace._parse_pairs, trace._parse_roots = lang[25:27]
         trace._parse_order = lang[27]
         trace._parse_word_events, trace._parse_depths = lang[28:30]
-        trace._case_state = lang[31:] or None
         self._sentence_roots = lang[6]
         self._tensor_sentence_roots_live = lang[10]
         self._tensor_sentence_roots_depth = lang[11]
@@ -22205,7 +22205,11 @@ class BasicModel(BaseModel):
                 continue
             # The writer plans before it writes, and writes nothing
             # where the store has not the room.
-            if (store.write_wff(clauses, trust=trust, owner=self._concept_owner(),
+            from SentenceAttends import REM_VALID
+            extra = {}
+            if len(pending_rem) > REM_VALID + 1 and hasattr(store, 'ltm_settled'):
+                extra['witnesses'] = pending_rem[REM_VALID+1][b, pending_rem[REM_VALID][b]]
+            if (store.write_wff(clauses, trust=trust, owner=self._concept_owner(), **extra,
                                 limit=self.memories_per_sentence) is None
                     and not store.__dict__.get('_writes_deferred', False)):
                 self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
@@ -22236,8 +22240,9 @@ class BasicModel(BaseModel):
                 if pending is not None and store is not None and not getattr(self, '_drop_brick_ltm', False):
                     # Successful remembers form a prefix per stream. Keep
                     # their device records alive only through this break.
-                    valid = pending[-1] & active[:, None]
-                    trees = (*pending[:-1], valid)
+                    from SentenceAttends import REM_VALID
+                    valid = pending[REM_VALID] & active[:, None]
+                    trees = (*pending[:REM_VALID], valid, *pending[REM_VALID+1:])
                     trust = observation['incoming_trust']
 
                     def confirm(any_valid):
@@ -22821,23 +22826,6 @@ class BasicModel(BaseModel):
             retained_ids.update(item[0] for item in entries)
             queries.append(query)
         types = self._sentence_reference_types(like)
-        cases = None
-        if any(getattr(rule, 'case_head_role', 0) for rule in self.languageSpace._compose_binary_rules):
-            from CaseSelection import stage_case_bank
-            required = self._word_symbol_concept_ids()
-            if types is not None:
-                required = torch.cat((required, types.identities.flatten(1)), 1)
-            # Event inspection appends existing MTM entries into the free
-            # tail. Only the plain training bank can reserve padding there.
-            events = self.languageSpace.verb_action() is not None and components is not None
-            cases = stage_case_bank(self._concept_owner(), required, limit=self.reconstruction_basis_limit,
-                                    padded=getattr(self, '_sentence_training', False) and not events)
-            if events:
-                from CaseSelection import stage_event_cases
-                frames = [() if not active_streams[b] else
-                          tuple(disc.situation_references(b))[-window:] for b in range(B)]
-                cases = stage_event_cases(cases, components.reference_close, frames,
-                                          limit=self.reconstruction_basis_limit)
         inventory = ids.new_tensor(sorted(retained_ids.union(
             () if components is None else components.individual_ids)))
         interpreter, associations, lexical_capacity, literals = None, None, 0, None
@@ -22861,7 +22849,7 @@ class BasicModel(BaseModel):
         # Only unseated discourse objects need a grammatical witness.
         orders = torch.where(concept_rows >= 0, -1, orders)
         return ReferenceBank(ids, values, valid, relations, torch.stack(queries), predicted,
-                             types, cases, inventory, interpreter, associations, orders,
+                             types, inventory, interpreter, associations, orders,
                              concept_rows=concept_rows, ends=inventory_ends(owner, ids),
                              close_references=bool(getattr(self, '_component_reading', False)),
                              lexical_capacity=lexical_capacity, literal_ids=literals,
@@ -23067,13 +23055,6 @@ class BasicModel(BaseModel):
                 discourse._prepare_expectation_documents(
                     self._expectation_documents_for_slot(sid, B), present, B)
             reference_bank = self._sentence_reference_bank(present, before[0][0])
-            if any(getattr(getattr(op, 'gl', op), 'case_head_role', 0) and
-                   getattr(getattr(op, 'gl', op), 'meaning_layout', None) is not None
-                   for op in self.languageSpace._tree_layer(2).ops):
-                import CaseFlow
-                cases = CaseFlow.empty(before[0][0], cases=len(reference_bank.cases.ids),
-                                       journal=before[1][19].shape[1])
-                before = (before[0], (*before[1][:31], *cases), before[2])
             reducer = self._stm_reducer()
             if reducer is not None and not self.single_pump:
                 from Expectation import OrderPrime
@@ -23678,18 +23659,19 @@ class BasicModel(BaseModel):
                     # last the row's charge.
                     from SentenceAttends import REM_VALID
                     r_valid, r_charge = remembered[REM_VALID], remembered[-1]
-                    # ``ℓ_K`` once for the row's whole WFF, and ``ℓ_0``
-                    # for a row that remembered nothing.
+                    # Price reconstruction only for rows that actually wrote.
                     close_errors.error(
                         'memory.remember_reconstruction',
                         r_charge,
                         1.0,
-                        mask=present,
+                        mask=present & r_valid.any(-1),
                         category='reconstruction',
                     )
                     if not torch.compiler.is_compiling() and (observation.get('_tensor_only') or bool(r_valid.any())):
                         self._pending_direct_remembers = tuple(
                             t.detach() for t in remembered[:REM_VALID + 1])
+                        if self.training and getattr(self.attention_network, 'sigma_pi_critic', False):
+                            self._pending_direct_remembers += (remembered[-3].detach(),)
                 chosen = self._commit_sentence(chosen, sid, present, observation)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:
@@ -24078,13 +24060,6 @@ class BasicModel(BaseModel):
             # A direct graph attachment has no identity or timeline event.
             # Keep the -1 sentinels for absent references and idea writes.
             cs_lang_state[20][..., 2:12].zero_()
-        case_start = len(cs_lang_state)
-        case_enabled = any(getattr(getattr(op, 'gl', op), 'case_head_role', 0) and
-                           getattr(getattr(op, 'gl', op), 'meaning_layout', None) is not None
-                           for op in language._tree_layer(2).ops)
-        import CaseFlow
-        if case_enabled:
-            cs_lang_state = (*cs_lang_state, *CaseFlow.empty(stm._buffer, cases=1, journal=record_width))
         empty_cs_sub = (
             zero_concept.clone(),
             torch.full(
@@ -24307,11 +24282,7 @@ class BasicModel(BaseModel):
                 current_cs_lang[28], index.reshape(-1).expand(B).clamp(0, width - 1),
                 current_cs_lang[27], final_stm[STMChunks.DEPTH], commit.reshape(B))
             current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
-            case_state = current_cs_lang[case_start:] if case_enabled else ()
-            if case_enabled and sentence_transactions:
-                case_state = CaseFlow.push(case_state, language._reference_bank.cases,
-                                           word_ids, commit.reshape(B))
-            return final_stm, current_cs_lang, clause_state, case_state
+            return final_stm, current_cs_lang, clause_state
 
         def direct_leaf(peak, rows, percepts, activity, stamp, current_stm, lang):
             """Place the winning physical concept without a lexical re-interpretation."""
@@ -24326,10 +24297,12 @@ class BasicModel(BaseModel):
             where = band('symbol_where', STMChunks.WHERE) if peak.where is None else peak.where
             when = band('symbol_when', STMChunks.WHEN)
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
+            if _compiled_regions and not torch.compiler.is_compiling():
+                deposit = _compiled_regions.get('pump_deposit', deposit)
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
                                  self.symbolSpace.ltm_store.when_start, percepts, activity, stamp)
             committed = slot >= 0
-            tree, lang, clause, cases = register_leaf(
+            tree, lang, clause = register_leaf(
                 tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None)
             columns = list(lang)
             columns[0] = STMChunks.write(lang[0], index, peak.evidence.sum(-1, keepdim=True).to(lang[0]), committed)
@@ -24341,9 +24314,7 @@ class BasicModel(BaseModel):
             occupation = _gather_word(occupations, index).reshape(B, 1, -1)
             columns[24] = torch.where(committed[:, None, None],
                                       torch.cat((occupation, lang[24][:, :-1]), 1), lang[24])
-            if case_enabled:
-                columns[case_start:] = cases
-            return tree, tuple(columns), slot, where
+            return tree, tuple(columns), slot, where[:, :WHERE_WIRES]
 
         def lexical_leaf(cs_sym_payload, index, current_cs_lang, current_stm, attended_concept):
             from Memory import STMChunks
@@ -24426,10 +24397,10 @@ class BasicModel(BaseModel):
             native_ids = word_view(isp, 'concept_ids')
             word_ids = (_gather_word(native_ids, index).reshape(B) if torch.is_tensor(native_ids)
                         else torch.full_like(current_stm[1], -1))
-            final_stm, current_cs_lang, clause_state, case_state = register_leaf(
+            final_stm, current_cs_lang, clause_state = register_leaf(
                 resolved, current_cs_lang, index, commit, word_ids, object_gate,
                 word_ids if torch.is_tensor(native_ids) else None)
-            return final_stm, current_cs_lang, clause_state, case_state, wholes, commit, word_idea
+            return final_stm, current_cs_lang, clause_state, wholes, commit, word_idea
 
         def stage_cs_lang(cs_sym_payload, index, _live,
                           current_cs_lang, current_stm, *, at_close=None, symbol_read=None, word_occupation=None, round_log=None,
@@ -24494,11 +24465,10 @@ class BasicModel(BaseModel):
             if direct_round:
                 final_stm = current_stm
                 clause_state = current_cs_lang[17]
-                case_state = current_cs_lang[case_start:] if case_enabled else ()
                 wholes = current_cs_lang[7]
                 word_idea = symbolic_event[:, 0, :]
             else:
-                (final_stm, current_cs_lang, clause_state, case_state,
+                (final_stm, current_cs_lang, clause_state,
                  wholes, commit, word_idea) = lexical_leaf(
                     cs_sym_payload, index, current_cs_lang, current_stm, attended_concept)
             pre_op = torch.full_like(current_stm[1], -1)
@@ -24527,8 +24497,6 @@ class BasicModel(BaseModel):
             round_turns = (None if turns_left is None else
                            round_rows(turns_left))
             journal_place = torch.zeros((), dtype=torch.long, device=words.device)
-            if case_enabled and sentence_transactions:
-                case_state = CaseFlow.local(case_state, journal_columns)
             if sentence_transactions:
                 # Read by index, not gather: the backward keeps the columns
                 # and not a copy of the whole journal at every word.
@@ -24607,7 +24575,7 @@ class BasicModel(BaseModel):
                  working_reference_relations, working_unary_history,
                  working_log_probability_slab,
                  working_post_op, working_unary_op, working_post_valid,
-                 working_unary_valid, working_occupation_words, working_case_state) = carry
+                 working_unary_valid, working_occupation_words) = carry
                 working_stm, _, refresh = STMChunks.refresh(
                     working_stm, STMChunks.stack_indices(working_stm)[:, :2],
                     working_active[:, None], witness=True)
@@ -24633,7 +24601,6 @@ class BasicModel(BaseModel):
                     op_prior=self._chunk_structural_prior(working_wholes, B, before_stm[0]),
                     reference_scope=working_clause_state if sentence_transactions else None,
                     form_spans=working_wholes,
-                    case_state=working_case_state if case_enabled and sentence_transactions else None,
                     previous_unary=working_unary_history, lesson_slot=slot,
                     occupation=working_occupation_words,
                     policy_grad=True, symbol_read=symbol_read, **rule_options)
@@ -24657,11 +24624,6 @@ class BasicModel(BaseModel):
                         (working_cs_lang[19], working_operation_values, journal_columns),
                         column=j_col, free_ids=language._free_transient_ids, clause_scope=scope,
                         id_cursor=working_id_cursor, free_count=getattr(language, '_free_transient_count', None))
-                    if case_enabled:
-                        working_case_state = CaseFlow.apply(working_case_state, language._reference_bank.cases, choice,
-                            operands, language._compose_binary_rules, language._compose_unary_rules,
-                            language._tree_layer(2).ops, column=j_col_idx.expand(B),
-                            unary_ops=language._tree_layer(1).unary_ops)
                 else:
                     working_id_cursor = working_cs_lang[30]
                 working_occupation_words = update_flow(
@@ -24703,7 +24665,7 @@ class BasicModel(BaseModel):
                     working_reference_relations, working_unary_history,
                     working_log_probability_slab,
                     working_post_op, working_unary_op, working_post_valid,
-                    working_unary_valid, working_occupation_words, working_case_state,
+                    working_unary_valid, working_occupation_words,
                 )
 
             if legal:
@@ -24729,7 +24691,6 @@ class BasicModel(BaseModel):
                     op_prior=self._chunk_structural_prior(wholes, B, before[0]),
                     reference_scope=clause_state if sentence_transactions else None,
                     form_spans=wholes,
-                    case_state=case_state if case_enabled and sentence_transactions else None,
                     previous_unary=unary_history, occupation=occupation_words,
                     policy_grad=False, symbol_read=symbol_read, legality=True)
             if torch.compiler.is_compiling():
@@ -24749,7 +24710,7 @@ class BasicModel(BaseModel):
                     closing_events, operation_values, operation_refs,
                     reference_relations, unary_history,
                     log_probability_slab, post_op, unary_op, post_valid,
-                    unary_valid, occupation_words, case_state,
+                    unary_valid, occupation_words,
                 ))
                 if at_close is not True and word_count > 0:
                     for _ri in range(word_count):
@@ -24767,7 +24728,7 @@ class BasicModel(BaseModel):
                  closing_events, operation_values, operation_refs,
                  reference_relations, unary_history,
                  log_probability_slab, post_op, unary_op, post_valid,
-                 unary_valid, occupation_words, case_state) = carry
+                 unary_valid, occupation_words) = carry
                 end_stm = final_stm
                 closing_active = intermediate_end
                 if at_close is not False and closing_count > 0:
@@ -24778,7 +24739,7 @@ class BasicModel(BaseModel):
                         closing_events, operation_values, operation_refs,
                         reference_relations, unary_history,
                         log_probability_slab, post_op, unary_op, post_valid,
-                        unary_valid, occupation_words, case_state,
+                        unary_valid, occupation_words,
                     ))
                     for _ci in range(closing_count):
                         ci_t = index.new_full((), _ci)
@@ -24795,7 +24756,7 @@ class BasicModel(BaseModel):
                      closing_events, operation_values, operation_refs,
                      reference_relations, unary_history,
                      log_probability_slab, post_op, unary_op, post_valid,
-                     unary_valid, occupation_words, case_state) = closing_carry
+                     unary_valid, occupation_words) = closing_carry
             else:
                 working_log = None
                 if round_log is not None:
@@ -24818,7 +24779,6 @@ class BasicModel(BaseModel):
                         op_prior=self._chunk_structural_prior(wholes, B, before[0]),
                         reference_scope=clause_state if sentence_transactions else None,
                         form_spans=wholes,
-                        case_state=case_state if case_enabled and sentence_transactions else None,
                         previous_unary=unary_history, lesson_slot=slot, occupation=occupation_words,
                         policy_grad=True, symbol_read=symbol_read, **rule_options)
                     choice = proposal[0] if sentence_transactions else proposal
@@ -24843,11 +24803,6 @@ class BasicModel(BaseModel):
                             free_count=getattr(language,'_free_transient_count',None),
                             _regions=_compiled_regions)
                         current_cs_lang = (*current_cs_lang[:30], next_cursor, *current_cs_lang[31:])
-                        if case_enabled:
-                            case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
-                                operands, language._compose_binary_rules, language._compose_unary_rules,
-                                language._tree_layer(2).ops, column=journal_slot.expand(B),
-                                unary_ops=language._tree_layer(1).unary_ops)
                     occupation_words = update_flow(occupation_words, choice, language._occupation_binary_flow, language._occupation_unary_flow)
                     if not sentence_transactions:
                         final_stm = apply_language_choice(before, choice)
@@ -24901,7 +24856,6 @@ class BasicModel(BaseModel):
                         op_prior=self._chunk_structural_prior(wholes, B, pre_closing[0]),
                         reference_scope=clause_state if sentence_transactions else None,
                         form_spans=wholes,
-                        case_state=case_state if case_enabled and sentence_transactions else None,
                         previous_unary=unary_history, lesson_slot=slot, occupation=occupation_words,
                         policy_grad=True, symbol_read=symbol_read, **rule_options)
                     choice = proposal[0] if sentence_transactions else proposal
@@ -24926,11 +24880,6 @@ class BasicModel(BaseModel):
                             free_count=getattr(language,'_free_transient_count',None),
                             _regions=_compiled_regions)
                         current_cs_lang = (*current_cs_lang[:30], next_cursor, *current_cs_lang[31:])
-                        if case_enabled:
-                            case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
-                                operands, language._compose_binary_rules, language._compose_unary_rules,
-                                language._tree_layer(2).ops, column=journal_slot.expand(B),
-                                unary_ops=language._tree_layer(1).unary_ops)
                     occupation_words = update_flow(occupation_words, choice, language._occupation_binary_flow, language._occupation_unary_flow)
                     if not sentence_transactions:
                         end_stm = apply_language_choice(pre_closing, choice)
@@ -25006,8 +24955,6 @@ class BasicModel(BaseModel):
             final_stm = FunctionalPeerSTM.soft_reset_rows(end_stm, reset)
             wholes = ShortTermMemory.functional_wholes_reset(wholes, reset)
             clause_state = scope.reset(clause_state, reset)
-            if case_enabled and sentence_transactions:
-                case_state = CaseFlow.publish(current_cs_lang[case_start:], case_state, journal_columns)
 
             next_cs_lang = (
                 next_symbol_activations, *trace_state, next_sentence_roots,
@@ -25019,8 +24966,7 @@ class BasicModel(BaseModel):
                 torch.where(reset[:, None, None], 0., occupation_words),
                 current_cs_lang[25], next_parse_roots, current_cs_lang[27],
                 current_cs_lang[28], current_cs_lang[29],
-                torch.where(reset, 0, current_cs_lang[30]),
-                *(CaseFlow.reset(case_state, reset) if case_enabled else ()))
+                torch.where(reset, 0, current_cs_lang[30]))
             language_feedback = language.feedback_from_local_choices(
                 (pre_op, post_op), (pre_valid, post_valid),
                 unary_op, unary_valid, like=word_idea)
@@ -25199,7 +25145,6 @@ class BasicModel(BaseModel):
             trace._parse_word_events, trace._parse_depths = final_cs_lang[28:30]
             trace._chunk_state = final_stm if sentence_transactions else None
             trace._chunk_scope = final_cs_lang[17] if sentence_transactions else None
-            trace._case_state = final_cs_lang[case_start:] if sentence_transactions and case_enabled else None
         stm._clause_state = final_cs_lang[17].clone()
         stm._last_unary = final_cs_lang[22].clone()
         stm._unary_history_depth = stm._depth.clone()
@@ -25996,145 +25941,6 @@ class BasicModel(BaseModel):
     # combine, and ``ws.sigma`` round-trips are exercised directly. The
     # generalization step now lives IN the combine (option B, on the full
     # muxed event), not in a separate content-only operator.
-
-    def _addressable_spaces(self, prevCS_forSS, ps_stage0):
-        """Gather the TYPED addressable spaces global attention ranges over
-        (doc/specs/reading-attention.md "(B)"; Alec: input window / STM / LTM /
-        symbolic codebook). Each entry is a ``PrimedSymbolReader`` space dict with
-        DETACHED keys -- per-batch ``[B, M, D]`` (input window, STM) or shared
-        ``[M, D]`` (LTM, codebook). Absent spaces are simply omitted."""
-        GA = PrimedSymbolReader
-        spaces = []
-        # INPUT window: the staged word brackets pooled to per-span percept
-        # content (the same keys reading uses); else the per-slot percept.
-        ws0 = getattr(self, "wholeSpace", None)
-        percept_ev = (ps_stage0.materialize()
-                      if ps_stage0 is not None else None)
-        if (percept_ev is not None and torch.is_tensor(percept_ev)
-                and percept_ev.dim() == 3 and int(percept_ev.shape[1]) > 0):
-            N = int(percept_ev.shape[1])
-            spans = getattr(ws0, "_staged_analysis_spans", None) if ws0 else None
-            if spans is not None and torch.is_tensor(spans):
-                keys = BracketKeys._span_keys(percept_ev, spans)  # [B,K,D]
-                spans_f = spans.to(percept_ev.dtype)
-                where = (spans_f / float(max(N, 1)))[..., :2]          # [B,K,2]
-                valid = (spans_f[..., 1] - spans_f[..., 0]).clamp_min(0.0) > 0
-                spaces.append({"id": GA.SPACE_INPUT, "keys": keys.detach(),
-                               "where": where.detach(), "valid": valid})
-            else:
-                spaces.append({"id": GA.SPACE_INPUT,
-                               "keys": percept_ev.detach()})
-        # STM: the live short-term-memory rows.
-        stm = (self.conceptualSpace.stm
-               if self.conceptualSpace is not None else None)
-        stm_snap = stm.snapshot(detach=True) if stm is not None else None
-        if (stm_snap is not None and torch.is_tensor(stm_snap)
-                and stm_snap.dim() == 3 and int(stm_snap.shape[1]) > 0):
-            spaces.append({"id": GA.SPACE_STM, "keys": stm_snap})
-        # LTM: the consolidated LTM0 rows (present only under
-        # <ltmConsolidation>); each idea is already one content key.
-        ss = getattr(self, "symbolSpace", None)
-        ltm = getattr(ss, "ltm_store", None) if ss is not None else None
-        if ltm is not None and hasattr(ltm, "slots"):
-            cnt = int(getattr(ltm, "count", torch.tensor(0)).item()) \
-                if torch.is_tensor(getattr(ltm, "count", None)) else 0
-            if cnt > 0:
-                # Every retained row is an idea; estimates and covers have no rows.
-                spaces.append({"id": GA.SPACE_LTM, "keys": ltm.slots[:cnt].detach()})
-        # The three tower codebooks, emitted as distinct address spaces (PART,
-        # WHOLE, SYMBOL). Was previously one lumped SPACE_CODEBOOK (ws0-or-PS).
-        concept_q = BracketKeys._pool(prevCS_forSS)
-
-        def _codebook_rows(_sp):
-            sub = getattr(_sp, "subspace", None) if _sp is not None else None
-            cb = (sub.codebook()
-                  if sub is not None and hasattr(sub, "codebook") else None)
-            getW = getattr(cb, "getW", None) if cb is not None else None
-            rows = getW() if callable(getW) else None
-            if (rows is not None and torch.is_tensor(rows)
-                    and rows.dim() == 2 and int(rows.shape[0]) > 0):
-                return rows
-            return None
-
-        # PART codebook (PartSpace part-percepts).
-        ps_rows = _codebook_rows(getattr(self, "perceptualSpace", None))
-        if ps_rows is not None:
-            spaces.append({"id": GA.SPACE_PART, "keys": ps_rows.detach()})
-        # WHOLE codebook (WholeSpace) -- carries the intent-priming boosts.
-        ws_rows = _codebook_rows(ws0)
-        if ws_rows is not None:
-            ws_boosts = ws0.intent_boosts() if ws0 is not None else None
-            if ws_boosts is None and concept_q is not None:
-                from Spaces import intent_priming_weights
-                ws_boosts = intent_priming_weights(concept_q.detach(), ws_rows)
-            spaces.append({"id": GA.SPACE_WHOLE, "keys": ws_rows.detach(),
-                           "boosts": ws_boosts})
-        return spaces, concept_q
-
-    @torch.compiler.disable
-    def _answer_attention_step(self, prevCS_forSS, ps_stage0, *, record=None, charge=True):
-        """Generation-owned read of the registry and the primed symbol bank.
-
-        Space candidates use 7.5's categorical law. Costing a generate trial
-        gets a copy of the common meter; only the concluded answer charges it.
-        """
-        ga=self.answer_attention
-        if ga is None:return
-        spaces,concept_q=self._addressable_spaces(prevCS_forSS,ps_stage0)
-        bank=getattr(record,'primed',None) if record is not None else getattr(self,'_sentence_primed_bank',None)
-        if bank is not None:
-            spaces=[s for s in spaces if s['id'] != ga.SPACE_SYMBOL]
-            spaces.append(dict(id=ga.SPACE_SYMBOL,keys=bank.codes.detach(),
-                               valid=bank.valid,boosts=bank.weights.detach()))
-        stm=getattr(self.conceptualSpace,'stm',None)
-        symbol_q=BracketKeys._pool(stm.snapshot(detach=True) if stm is not None else None)
-        work=getattr(self,'_attention_meters',()) or None
-        if work is not None and not charge:
-            from copy import copy
-            from QueryWork import AttentionWork
-            if isinstance(work, AttentionWork):
-                work = copy(work)
-            else:
-                work = tuple(copy(meter) for meter in work)
-                for meter in work:
-                    meter._counts = meter._counts.copy()
-        obs=ga(concept_q=concept_q,symbol_q=symbol_q,spaces=spaces,
-               chooser=self._stm_reducer(),work=work)
-        object.__setattr__(self,'_answer_attention_obs',obs)
-
-    def _generation_read(self, idea, *, record=None, charge=True, identity=True):
-        """Retrieve into an owned generation operand, preserving its source."""
-        reader = getattr(self, 'answer_attention', None)
-        if reader is None or not torch.is_tensor(idea):
-            return idea
-        event = idea[:, None] if idea.ndim == 2 else idea
-        shape = tuple(event.shape[1:])
-        carrier = SubSpace.from_tensor(event, inputShape=shape, outputShape=shape,
-                                      nInputDim=shape[-1], nOutputDim=shape[-1])
-        self._answer_attention_step(carrier, self.perceptualSpace.subspace,
-                                    record=record, charge=charge)
-        observation = getattr(self, '_answer_attention_obs', None)
-        # Sleep can describe one claim while the last sentence has several
-        # streams. Their attention has no row correspondence to that claim.
-        if record is None and observation is not None and observation['content'] is not None:
-            if observation['content'].shape[0] != idea.shape[0]:
-                self._answer_attention_obs = None
-                return idea
-        return reader.consume(idea, None if observation is None else observation['content'], identity=identity)
-
-    @torch.compiler.disable
-    def _reasoning_spaces(self):
-        """Gather the typed truth-space the reasoner ranges over -- STM, LTM, and
-        the PART/WHOLE/SYMBOL codebooks -- via the SAME registry the forward's
-        global attention uses (``_addressable_spaces``), minus the live input
-        window. Built from PERSISTENT state, so it is callable outside a forward
-        pass (at query/serve time)."""
-        try:
-            spaces, _ = self._addressable_spaces(None, None)
-        except Exception:
-            spaces = []
-        return spaces or []
-
 
     def _run_public_thought(self, meaning, *, row=0, work_budget=32):
         """Admit a completed meaning to the one normal controller.

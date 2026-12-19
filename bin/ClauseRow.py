@@ -88,7 +88,7 @@ class Composition:
     @property
     def applied(self):
         """A completed application retains its operand as the participant."""
-        return (self.operation == 'compound' and len(self.children) == 2
+        return (self.operation == 'modifier' and len(self.children) == 2
                 and self.children[0].operation == 'pending')
 
 

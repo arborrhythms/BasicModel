@@ -13,9 +13,8 @@ round computes every node whose children are known, and its result does not
 depend on an order. A compiled step that walks the tree walks it in preorder.
 
 An operator whose value is not a function of its children alone keeps the
-value its node holds: ``bind`` (its referent is what MTM reaches) and
-``compound`` (its cases are staged for the sentence), and a node that names
-no operator.
+value its node holds. This covers ``bind`` (the referent comes from MTM)
+and nodes with no operator.
 """
 import torch
 
@@ -58,8 +57,6 @@ def _cached_kernels_state(language):
             last = len(table_cpu) - 1
             for place, (rule, adapter) in enumerate(zip(rules, adapters, strict=True)):
                 if kind == 1 and (layer.pair_rewrites[place] or layer.bind_rules[place]):
-                    continue
-                if rule.method_name == 'compound':
                     continue
                 concept = int(sym_cpu[table_cpu[min(place, last)]])
                 if concept >= 0:
@@ -213,7 +210,7 @@ def swapped_root_value(language, tree, root):
         return result
     concepts = symbols.to(root.device)[table.to(root.device)]
     for i, (rule, adapter) in enumerate(zip(language._compose_binary_rules, layer.ops, strict=True)):
-        if layer.pair_rewrites[i] or layer.bind_rules[i] or rule.method_name == 'compound':
+        if layer.pair_rewrites[i] or layer.bind_rules[i]:
             continue
         match = (root >= 0) & (operator >= 0) & (operator == concepts[i])
         impl = getattr(adapter, 'gl', adapter)

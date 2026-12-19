@@ -47,7 +47,7 @@ def place_row(owner, *, admit=False):
     if key is None or admit:
         if key is None and not admit and torch.compiler.is_compiling():
             return None
-        where = registry.grid[ranges['scalar'][0]].to(owner.similarity_codebook.W)
+        where = registry.band(torch.tensor(ranges['scalar'][0], device=registry.grid.device)).to(owner.similarity_codebook.W)
         if key is None:
             key, = definition_keys(where[None], (1 - where)[None], None)
             if not torch.compiler.is_compiling():
@@ -252,7 +252,7 @@ def join(model, sid, field):
     # native place for every scalar independently of its value.
     from Places import admit
     start, _ = owner.where_registry.slices['scalar']
-    where = owner.where_registry.grid[start].to(points)
+    where = owner.where_registry.band(torch.tensor(start, device=owner.where_registry.grid.device)).to(points)
     place = admit(owner, where, 1 - where)
     rows = sorted({item['percept'] for item in (present or {}).values()})
     if place is not None:

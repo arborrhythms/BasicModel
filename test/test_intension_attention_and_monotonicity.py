@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import torch
 
-from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+from BasicPercepts import POINT_WIRES, WHERE_WIRES, WHEN_WIRES
 from CandidateBudget import l1_ball, project
 from ConceptEvidence import coincidence, colocate, simultaneous
 from LookNetwork import LookNetwork
@@ -77,8 +77,8 @@ def test_intension_attention_discriminates_concurrent_stimuli_before_pooling():
         with torch.no_grad():
             reader.ask.weight.zero_()
             reader.ask_against.weight.zero_()
-            reader.ask.weight[pw:pw + WHERE_WIRES, 0].copy_(3. * left_dir)
-            reader.ask_against.weight[pw:pw + WHERE_WIRES, 0].copy_(3. * right_dir)
+            reader.ask.weight[pw:pw + POINT_WIRES, 0].copy_(3. * left_dir)
+            reader.ask_against.weight[pw:pw + POINT_WIRES, 0].copy_(3. * right_dir)
         intent_left = reader.intension(h)
         req_left = reader.request(h, intension=intent_left)
         sal_left = salience(owner, bank, req_left, intension=intent_left, activity=activity)
@@ -87,8 +87,8 @@ def test_intension_attention_discriminates_concurrent_stimuli_before_pooling():
 
         # Shift intension .where band RIGHT (sought) and LEFT (avoided).
         with torch.no_grad():
-            reader.ask.weight[pw:pw + WHERE_WIRES, 0].copy_(3. * right_dir)
-            reader.ask_against.weight[pw:pw + WHERE_WIRES, 0].copy_(3. * left_dir)
+            reader.ask.weight[pw:pw + POINT_WIRES, 0].copy_(3. * right_dir)
+            reader.ask_against.weight[pw:pw + POINT_WIRES, 0].copy_(3. * left_dir)
         intent_right = reader.intension(h)
         req_right = reader.request(h, intension=intent_right)
         sal_right = salience(owner, bank, req_right, intension=intent_right, activity=activity)
@@ -98,8 +98,8 @@ def test_intension_attention_discriminates_concurrent_stimuli_before_pooling():
         # Live gradients reach both ask and ask_against from salience output.
         loss = (sal_right.state[0, 1, 0] - sal_right.state[0, 0, 0]) + sal_right.state[0, 0, 1]
         g_for, g_against = torch.autograd.grad(loss, (reader.ask.weight, reader.ask_against.weight))
-        assert g_for[pw:pw + WHERE_WIRES].abs().sum() > 0
-        assert g_against[pw:pw + WHERE_WIRES].abs().sum() > 0
+        assert g_for[pw:pw + POINT_WIRES].abs().sum() > 0
+        assert g_against[pw:pw + POINT_WIRES].abs().sum() > 0
     finally:
         _Sal.rows_read = orig_read
 

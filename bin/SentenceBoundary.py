@@ -89,7 +89,7 @@ def finish(model, sub, sym, perception_sub, perception_sym, written, perception_
     """Only sentence-produced state is severed; pre-loop slabs remain live."""
     trace = model._reconstruction_stack()
     for owner, names in ((trace, ('_choice_values', '_choice_action_records',
-            '_choice_log_probabilities', '_forward_losses', '_chunk_state', '_case_state')),
+            '_choice_log_probabilities', '_forward_losses', '_chunk_state')),
         (model, ('_tensor_pushed_ideas', '_tensor_sentence_roots_live', '_sentence_roots',
             '_attention_words', '_attention_greedy', '_word_expectation',
             '_last_decoder_trace', '_last_output_walk_trace',

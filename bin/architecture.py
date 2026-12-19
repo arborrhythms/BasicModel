@@ -26,18 +26,21 @@ encoding BEFORE the input or AFTER the output. OutputSpace (the terminal
 prediction / answer) is one — a scalar/answer has no .where/.when to mux,
 and the loss would otherwise slice empty where/when segments and NaN.
 
-The `.where` is a space of three dimensions (sigma-pi §19.132): a place is
-(x, y, z), each axis the four wires of the ladder, so the band's `.where` is
-``WHERE_WIRES = AXIS_WIRES * WHERE_AXES`` wide. That product is computed here
-and nowhere else; ``architecture.whereAxes`` is read from ``data/model.xml``."""
+The `.where` is a 2-place ``[start, end]`` region in a space of three
+dimensions (sigma-pi §19.132): each place is ``(x, y, z)``, each axis the four
+wires of the ladder (``POINT_WIRES = AXIS_WIRES * WHERE_AXES``), so the band's
+`.where` is ``WHERE_WIRES = 2 * POINT_WIRES`` wide. Those products are computed
+here and nowhere else; ``architecture.whereAxes`` is read from ``data/model.xml``."""
 from util import TheXMLConfig
 
 #: The wires of one axis of a place: the two rungs of the ladder.
 AXIS_WIRES = 4
 #: The axes of the `.where` (``architecture.whereAxes``).
 WHERE_AXES = int(TheXMLConfig.get('architecture.whereAxes'))
-#: The width of a place's code: the wires of an axis on every axis.
-WHERE_WIRES = AXIS_WIRES * WHERE_AXES
+#: The width of one place corner ``(x, y, z)``: the wires of an axis on every axis.
+POINT_WIRES = AXIS_WIRES * WHERE_AXES
+#: The width of a 2-place ``[start, end]`` `.where` code.
+WHERE_WIRES = 2 * POINT_WIRES
 #: The width of the `.when` band.
 WHEN_WIRES = 4
 #: The width of the `.state` quadrature channel (`state` in `[0, 1]`).

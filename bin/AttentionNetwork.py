@@ -103,6 +103,11 @@ class OperatorCritic(nn.Module):
         old = bytes(state[key].detach().cpu().tolist()).decode().split('\0')
         if len(set(old)) != len(old):
             raise ValueError('ambiguous cost critic checkpoint')
+        pi = state[prefix + 'cost_pi']
+        from architecture import WHERE_WIRES
+        if self.inputs == pi.size(-1) + WHERE_WIRES:
+            state[prefix + 'cost_pi'] = torch.cat((pi[..., :-3],
+                pi.new_zeros(*pi.shape[:-1], WHERE_WIRES), pi[..., -3:]), -1)
         if tuple(old) == self.names:
             return
         positions = {name: i for i, name in enumerate(old)}
@@ -177,7 +182,7 @@ class OperatorCritic(nn.Module):
                 # A zero column is free to take mass on its first encounter.
                 features = torch.where(sigma < 0, -neg, pos)
                 z = (sigma * features).sum(-1)
-                desired = target.clamp(0., 1.)
+                desired = target.clamp(-1., 1.)  # deferred recall can earn a signed rebate
             else:
                 features = pos - neg
                 z = (features * sigma).sum(-1) + bias[:, 0] - bias[:, 1]
@@ -320,7 +325,9 @@ class AttentionNetwork(nn.Module):
             names = operation_layer._rule_owner.rule_names
             if len(names) != menu_size:
                 raise ValueError('Attention menu and cost critic disagree')
-            self.critic = OperatorCritic(names, self.width + own + 3,
+            from architecture import WHERE_WIRES
+            self.region_width = WHERE_WIRES
+            self.critic = OperatorCritic(names, self.width + own + self.region_width + 3,
                 int(TheXMLConfig.training('sigmaPiCostHidden', 8)))
         if self.use_sigma_pi:
             self._own = own
@@ -592,7 +599,7 @@ class AttentionNetwork(nn.Module):
             return (sigma_pi_read(self.value_head, h).to(h.dtype) * self.SIGMA_PI_VALUE_SCALE).squeeze(-1)
         return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
 
-    def decide(self, encoded, stm, phase=None):
+    def decide(self, encoded, stm, phase=None, region=None):
         """Score a shared committed encoding without running the encoder twice."""
         h = self.units(encoded)
         if self.sigma_pi_critic:
@@ -600,8 +607,11 @@ class AttentionNetwork(nn.Module):
                 phase = h.new_zeros(len(h), 3)
             # Retain a direct read of the previous write for local credit.
             prior = encoded.proprio[:, -self.own:]
-            state = torch.cat((h, prior, phase.to(h)), 1).detach().float()
-            q = self.critic(state)
+            if region is None:
+                region = h.new_zeros(len(h), self.region_width)
+            state = torch.cat((h, prior, region.to(h), phase.to(h)), 1).detach().float()
+            cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
+            q = self.critic(state) if cost is None else cost(self.critic, state)
             logits = -self.SIGMA_PI_LOGIT_SCALE * q
             scores = self._read_pending(logits[:, :-1], stm)
             return AttentionRound(scores, self.percepts(h), encoded,
@@ -653,4 +663,8 @@ def install(model):
             projection[:, layout['stroke']] = stroke[:, None]
             net.first.bias.copy_(-2 * (words + pending + stroke + 2))
     model.attention_network = net
+    if net.sigma_pi_critic and getattr(model, 'ltm', None) is not None:
+        # Install columns before checkpoint import, even for evaluation.
+        from IdentityCredit import configure
+        configure(model.ltm, net.critic, getattr(model, '_inverse_session', None))
     return net

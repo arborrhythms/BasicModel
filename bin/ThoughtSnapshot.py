@@ -54,7 +54,7 @@ class ThoughtSnapshot:
             owners = []
         else:
             owners=[(memory,('_what_slots','_what_closure_pressure','_thought_held','_episode_live','_thought_next_id','_address_sources')),
-                    (model,('expectation_gain', '_answer_attention_obs', '_last_answer_construction',
+                    (model,('expectation_gain', '_last_answer_construction',
                             '_last_output_walk_trace',
                             '_sentence_answer_cost', '_sentence_answer_predictions',
                             '_sentence_answer_raw_cost'))]

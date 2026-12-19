@@ -145,7 +145,6 @@
            lower = DET. -->
       <rule>O1 = change(I1, I2)</rule>
       <rule>O1 = verb(I1, I2)</rule>
-      <rule>O1 = compound(I1, I2)</rule>
       <rule>O1 = modifier(I1, I2)</rule>
       <rule>O1 = lower(I1, I2)</rule>
 
@@ -203,7 +202,6 @@
 
       <rule>I1, I2 = change(O1)</rule>
       <rule>I1, I2 = verb(O1)</rule>
-      <rule>I1, I2 = compound(O1)</rule>
       <rule>I1, I2 = modifier(O1)</rule>
       <rule>I1, I2 = lower(O1)</rule>
 

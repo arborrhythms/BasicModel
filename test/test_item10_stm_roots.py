@@ -44,7 +44,7 @@ def test_suspended_verb_resumes_on_a_new_operand_in_both_orders(monkeypatch):
     state, _ = put(state, action, 3)
     state, _ = put(state, subjects, 0)
     state = join(state, verb.apply_verb(subjects, action), 8)
-    assert not C.closed(state, pending=8, compound=9).any()
+    assert not C.closed(state, pending=8, modifier=9).any()
     _, view = cog.with_tree(state)
     suspended = view.symbols(view.roots[:, 0])
     # Build the second phrase separately while the application waits.
@@ -77,7 +77,7 @@ def test_suspended_verb_resumes_on_a_new_operand_in_both_orders(monkeypatch):
     operand = view.read(view.symbols(current))
     assert not torch.equal(phrase[0], phrase[2])
     state = join(state, verb.apply_verb(operand, phrase), 9)
-    assert C.closed(state, pending=8, compound=9).all()
+    assert C.closed(state, pending=8, modifier=9).all()
     clause = C.clause(state)
     rows = torch.arange(3)
     root = clause['root']
