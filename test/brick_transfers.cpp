@@ -44,22 +44,25 @@ extern "C" long read_count(int p, int i) { return counts[p][i]; }
 // Count native events, including internal
 // entry points too (any non-zero count fails the audit).
 namespace {
-std::atomic<long> direct{0}, svds{0};
+std::atomic<long> direct{0}, decompositions{0};
 at::CallbackHandle solver_handle;
 std::unique_ptr<at::ObserverContext> solver_event(const at::RecordFunction& event) {
     const char* n = event.name();
-    if (std::strstr(n, "svd")) ++svds;
+    if (std::strstr(n, "svd") || std::strstr(n, "linalg_eig") ||
+        std::strstr(n, "linalg_qr") || std::strstr(n, "geqrf") ||
+        std::strstr(n, "aten::qr") || std::strstr(n, "linalg_ldl") ||
+        std::strstr(n, "linalg_lu") || std::strstr(n, "cholesky") ||
+        std::strstr(n, "lu_factor")) ++decompositions;
     else if ((std::strstr(n, "solve") && !std::strstr(n, "resolve")) ||
              std::strstr(n, "lstsq") || std::strstr(n, "pinv") ||
-             std::strstr(n, "inverse") || std::strstr(n, "linalg_inv") ||
-             std::strstr(n, "cholesky") || std::strstr(n, "lu_factor")) ++direct;
+             std::strstr(n, "inverse") || std::strstr(n, "linalg_inv")) ++direct;
     return nullptr;
 }
 }
 extern "C" void begin_solver_audit() {
     direct = 0;
-    svds = 0;
+    decompositions = 0;
     solver_handle = at::addGlobalCallback(at::RecordFunctionCallback(&solver_event));
 }
 extern "C" void end_solver_audit() { at::removeCallback(solver_handle); }
-extern "C" long solver_count(int kind) { return kind == 0 ? direct.load() : svds.load(); }
+extern "C" long solver_count(int kind) { return kind == 0 ? direct.load() : decompositions.load(); }

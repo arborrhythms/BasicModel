@@ -845,6 +845,14 @@ class Layer(nn.Module):
         self.layers       = []  # child layers; populate in subclass __init__
         self.n_candidates = 0
 
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if prefix + '_local_s' in state_dict or hasattr(self, '_local_s'):
+            from SigmaPiOperator import prepare_frame_load
+            prepare_frame_load(self, state_dict, prefix)
+        self.__dict__.pop('_published', None)
+        self.__dict__.pop('_rf_operator', None)
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
     @staticmethod
     def random_start(shape, *, inputs=1, scale=None, device=None, dtype=None):
         """The start of a learned number: drawn from a normal of standard

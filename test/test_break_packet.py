@@ -233,3 +233,83 @@ def test_checkpoint_worker_checks_rejoin_only_the_originating_brick():
     assert packet.reads == 1
     with packet.brick(2, 'cpu'):
         Context().run(worker, None)
+
+
+def test_device_queue_holds_a_snapshot_until_publication():
+    from HostReads import accelerator_rules
+    packet = BreakPacket()
+    counts = _accelerator([2, 3]).long()
+    reports = []
+    with packet.training_brick(2, 'cpu', queued=True):
+        packet.require(counts > 0, 'bad counts', streams=True)
+        packet.report_counts(counts, reports.extend)
+        with accelerator_rules(), HostReads() as reads:
+            packet.before_step()
+            packet.after_checks(lambda: reports.append('published'))
+            counts.zero_()
+        assert not reads.count() and not reports and current() is None
+        assert packet.enqueued == 1 and packet.reads == 0
+        packet.drain()
+        assert reports == [2, 3, 'published']
+    packet.settle()
+    assert packet.reads == 1 and packet.enqueued == 1
+
+
+def test_device_queue_failure_stops_publication_and_recovers():
+    packet, published, normalized = BreakPacket(), [], []
+    with pytest.raises(ValueError, match=r'invalid \(streams \[1\]\)'):
+        with packet.training_brick(2, 'cpu', queued=True):
+            packet.report_identity(torch.tensor(17), normalized.append)
+            packet.report_bit(torch.tensor(True), published.append)
+            packet.require(torch.tensor([True, False]), 'invalid', streams=True)
+            packet.before_step()
+            packet.after_checks(lambda: published.append('bad step'))
+    assert normalized == [17] and not published
+    with packet.training_brick(1, 'cpu', queued=True):
+        packet.report_counts(torch.tensor([5]), published.extend)
+        packet.before_step()
+        packet.after_checks(lambda: published.append('good step'))
+    assert published == [5, 'good step'] and packet.reads == 2
+
+
+def test_device_queue_exception_discards_pending_step_and_preserves_first_failure():
+    packet, writes = BreakPacket(), []
+    with pytest.raises(KeyError, match='bad seat') as failure:
+        with packet.training_brick(1, 'cpu', queued=True):
+            packet.require(torch.tensor(False), 'bad seat', KeyError)
+            packet.before_step()
+            packet.after_checks(lambda: writes.append(1))
+            raise RuntimeError('later')
+    assert isinstance(failure.value.__cause__, RuntimeError)
+    with pytest.raises(RuntimeError, match='abort'):
+        with packet.training_brick(1, 'cpu', queued=True):
+            packet.require(torch.tensor(True), 'ok')
+            packet.before_step()
+            packet.after_checks(lambda: writes.append(2))
+            raise RuntimeError('abort')
+    assert not writes and packet.reads == 2
+
+
+def test_device_queue_barrier_keeps_checks_before_parameter_publication():
+    from LocalLearning import LocalLearningSession
+    model = torch.nn.Module()
+    model.weight = torch.nn.Parameter(torch.ones(2))
+    learner = LocalLearningSession(model, .25)
+    packet = BreakPacket()
+    before = model.weight.detach().clone()
+    with pytest.raises(FloatingPointError, match='non-finite local proposal'):
+        with packet.training_brick(1, 'cpu', queued=True):
+            learner.clear()
+            learner.answer(model.weight, torch.tensor([1., float('inf')]))
+            learner.commit(packet)
+            assert torch.equal(model.weight, before)
+            packet.settle()
+    assert torch.equal(model.weight, before)
+    with packet.training_brick(1, 'cpu', queued=True):
+        learner.clear()
+        learner.answer(model.weight, torch.ones_like(before))
+        learner.commit(packet)
+        assert torch.equal(model.weight, before)
+        packet.settle()
+        torch.testing.assert_close(model.weight, before + .25)
+    assert packet.reads == packet.enqueued == 2
