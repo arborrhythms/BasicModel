@@ -115,21 +115,26 @@ def _factors(w):
     live = s > cutoff
     v = v / s.clamp_min(cutoff)
     # Complete null directions with a projected coordinate. Only the
-    # supported directions contribute to the reciprocal.
-    cols = []
+    # supported directions contribute to the reciprocal. Every column lies in
+    # the row space, so once the true directions are placed a further one
+    # projects to rounding, however far the fixed sweeps left its gain above
+    # the cutoff. An independent one keeps its length.
+    cols, kept = [], []
     for i in range(len(s)):
-        vec = v[:, i]
+        vec, held = v[:, i], live[i]
         if i:
             prior = torch.stack(cols, 1)
+            vec = vec - prior @ (prior.T @ vec)
+            held = held & (vec.norm() > .5)
             index = prior.square().sum(1).argmin().view(1)
             unit = torch.zeros_like(vec).scatter(0, index, 1.)
-            vec = torch.where(live[i], vec, unit)
-            vec = vec - prior @ (prior.T @ vec)
+            vec = torch.where(held, vec, unit - prior @ (prior.T @ unit))
         else:
-            vec = torch.where(live[i], vec, torch.zeros_like(vec).index_fill(0, at.new_zeros(1), 1.))
+            vec = torch.where(held, vec, torch.zeros_like(vec).index_fill(0, at.new_zeros(1), 1.))
         cols.append(F.normalize(vec, dim=0))
+        kept.append(held)
     v = orthogonalize(torch.stack(cols, 1))
-    s = torch.where(live, s, 0.)
+    s = torch.where(torch.stack(kept), s, 0.)
     return (v, s, u) if transposed else (u, s, v)
 
 

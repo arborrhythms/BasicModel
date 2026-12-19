@@ -1,4 +1,5 @@
 """Small reference problems for the shared paired operator."""
+import pytest
 import torch
 from HostReads import HostReads, accelerator_rules
 from SigmaPiOperator import Operator, paired
@@ -176,3 +177,20 @@ def test_numeric_support_varies_by_lane_and_extent():
     torch.testing.assert_close(actual.movedim(0, -1), expected)
     actual.sum().backward()
     assert torch.isfinite(w.grad).all()
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
+@pytest.mark.parametrize('rows,columns,rank', [(16, 65, 1), (16, 65, 2), (16, 65, 9), (40, 12, 3), (8, 8, 2)])
+def test_inverse_of_a_map_restricted_to_few_columns_is_its_pseudo_inverse(rows, columns, rank, dtype):
+    """Rounding in the null directions is not a supported direction. Counted
+    as one, it lies in the span of the true ones, and completing the frame
+    then turned them: an exact two-column solve lost half its answer."""
+    from SigmaPiOperator import factors, inverse_matrix
+    kept = torch.rand(64, columns).argsort(-1) < rank
+    w = torch.randn(64, rows, columns, dtype=dtype) * kept[:, None]
+    u, s, v = torch.vmap(factors)(w)
+    assert ((s > 0).sum(-1) == rank).all()
+    torch.testing.assert_close((u * s[:, None]) @ v.mT, w, rtol=0, atol=2e-5)
+    # Read through the map, so a draw's conditioning is not the measure.
+    back = torch.vmap(lambda a: inverse_matrix(factors(a)))(w)
+    torch.testing.assert_close(w @ back @ w, w, rtol=0, atol=2e-3)
