@@ -609,10 +609,6 @@ def take_binary_rules(model, monkeypatch, operation=None):
             if rules is not None:
                 for column in reversed(columns):
                     action = torch.where(rules[:, column], looks + column, action)
-            # The pump offers a push beside the rules: there a rule that joins
-            # two goes first, or a long sentence outgrows the vine unjoined.
-            if getattr(model, 'single_pump', False):
-                push = push & (action < looks)
             options['replay_action'] = torch.where(push, push_action(chooser, options), action)
         return choose_look(key, can_look, **options)
 

@@ -39,6 +39,26 @@ def test_attention_cap_resizes_across_batches_and_preserves_replay(monkeypatch):
         assert model._attention_open(sentence=0).limit.tolist() == [2, turns]
 
 
+def test_the_pump_is_allowed_the_readings_inside_one_tile(monkeypatch):
+    """A tiler that has learned no boundary gives a sentence as one tile. The
+    pump admits the readings inside it, so its allowance is the reserved bound."""
+    model = prepared_model(monkeypatch, sentence=True)
+    model.single_pump = True
+    model.inputSpace._ar_embedded_N = torch.ones(2, 10, 2)
+    model.perceptualSpace._forward_input = {
+        'word_texts': [['a'] * 10] * 2,
+        'word_intervals': [[(i, i + 1) for i in range(10)]] * 2,
+    }
+    for units, turns in [(1, 32), (0, 8)]:
+        active = torch.zeros(2, 10, dtype=torch.bool)
+        active[:, :units] = True
+        model.inputSpace._word_active_mask = active
+        ModelAttention.stage_input(model)
+        walk = model._attention_open(sentence=0)
+        assert walk.limit.tolist() == [turns, turns]
+        assert walk.history.actions.shape == (2, 32)
+
+
 @pytest.mark.parametrize('capacity', [4096, 8192])
 def test_developmental_config(capacity):
     data = Path(__file__).resolve().parents[1] / 'data'
