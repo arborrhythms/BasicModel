@@ -91,7 +91,10 @@ def parse_args(argv=None):
                         "MODEL_COMPILE is preserved. mlx exports the model "
                         "tensor core to an "
                         "ExecuTorch/MLX .pte and skips Phase 2 training.")
-    p.add_argument("--mlx-rounds", type=int, help="staged Attention decisions per MLX ring window")
+    p.add_argument("--mlx-runtime", action="store_true",
+                   help="Use ExecuTorch MLX for live no-backprop training")
+    p.add_argument("--mlx-rounds", type=int, help="per-sentence budget for export or staged decision count")
+    p.add_argument("--mlx-depth", type=int, help="sentence slots for a training export with --data")
     p.add_argument("--mlx-output", default=None,
                    help="Output .pte path for --compile-target mlx. "
                         "Defaults to output/mlx/<model-stem>.pte.")
@@ -176,7 +179,11 @@ def default_mlx_output_path(proj, xml_path):
 
 def apply_compile_target_env(args, env):
     """Populate compile-target defaults without clobbering caller overrides."""
-    if args.compile_target == "gpu":
+    if getattr(args, "mlx_runtime", False) or env.get("MODEL_COMPILE", "").lower() == "mlx":
+        if args.compile_target == "mlx":
+            raise ValueError("choose either live MLX training or export")
+        env.update(MODEL_COMPILE="mlx", BASICMODEL_DEVICE="cpu", MODEL_AMP="off")
+    elif args.compile_target == "gpu":
         env.setdefault("BASICMODEL_DEVICE", "gpu")
         # Leave MODEL_COMPILE unset unless the caller supplied it.  util.py's
         # device-aware selector uses the Dynamo eager backend on MPS (where
@@ -198,12 +205,18 @@ def export_mlx_local(args, proj, python, xml_path):
                   "PYTHONUNBUFFERED": "1",
                   "BASICMODEL_DEVICE": "cpu",
                   "MODEL_COMPILE": "eager"}
+    pump = []
+    if args.data:
+        export_env['MODEL_COMPILE'] = 'none'
+        pump = ['--pump-data', args.data, '--batch-size', str(args.batch_size or 1),
+                '--sentences-per-brick', str(args.mlx_depth or 1)]
     TheMessage(f"\n=== MLX export: {xml_path} -> {output_pte} ===")
     run([
         python,
         os.path.join(proj, "bin", "export_mlx.py"),
         xml_path,
         output_pte,
+        *pump,
         *(['--rounds', str(args.mlx_rounds)] if getattr(args, 'mlx_rounds', None) is not None else []),
     ], cwd=proj, env=export_env)
     return output_pte
@@ -512,6 +525,11 @@ def train_remote(args):
         remote_args += ["--compile-target", args.compile_target]
     if args.compile_mode is not None:
         remote_args += ["--compile-mode", args.compile_mode]
+    for key in ("mlx_depth", "mlx_rounds"):
+        if getattr(args, key, None) is not None:
+            remote_args += ["--" + key.replace("_", "-"), str(getattr(args, key))]
+    if args.mlx_runtime:
+        remote_args += ["--mlx-runtime"]
     if args.mlx_output is not None:
         remote_args += ["--mlx-output", args.mlx_output]
     if args.random_shards:

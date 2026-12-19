@@ -792,6 +792,8 @@ class LocalLearningSession(LocalTrainingStep):
             if packet.device is not None:
                 sound = packet.sound().all()
                 updates = {p: torch.where(sound, value, p) for p, value in updates.items()}
+        if packet is not None and getattr(packet, 'mlx_page', None) is not None:
+            packet.mlx_page.flush(packet, updates)
         if packet is not None and getattr(packet, 'capture', None) is not None:
             # Everything after the queued publication is host inspection.
             # The export model returns the proposal without publishing.

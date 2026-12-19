@@ -8880,3 +8880,28 @@ To convert a saved training capture without reconstructing the model, run
 The converter checks CPU replay against the original outputs and mutated inputs before lowering. For the guarded two-sentence example this check passed with 97,222 nodes after rewriting, including prefix extrema and scratch allocation. The Edge operator preflight reported zero unsupported calls. The combined export, ring, compiler, sparse-work, packet, engine and document-cover group passed 88 tests. MLX device execution and timing belong to the ArborStudio handoff.
 
 The guarded training capture converted successfully with `7acd25c7f`. ExecuTorch serialized one MLX delegate and zero remaining compute calls to a 6,203,012-byte ET12 file (SHA-256 `b111cef997a014aad5fcadcf0b7c3b51dd57575d186dfeeedc3d53e5a2fa1113`). This includes sensory, grammar and motor execution, local proposals and checked ring publication. The 602 tensor inputs include external state and weights. Use the matching saved program for example inputs. The parity comparison ran before delegate serialization on CPU. It does not establish on-device parity, throughput, or correct output across successive pages.
+
+## Live MLX training pages
+
+Branch `codex/mlx-training-engine` merges the speed work onto `54660665f`. Use a local copy of dev4096 with `singlePump`, `sparseGraph`, `noBackprop` and `sigmaPiCostCritic` enabled. Set the batch and sentence budget conservatively. No XML defaults changed.
+
+```sh
+# Capture one admitted training page for inspection.
+.venv/bin/python bin/train.py --model CONFIG.xml --compile-target mlx --data math_chain \
+  --batch-size 1 --mlx-depth 4 --mlx-rounds 1 --mlx-output /tmp/page.pt2
+.venv/bin/python bin/export_mlx.py /tmp/page.pt2 /tmp/page.pte
+
+# Run training. The configuration sets sentencesPerBrick and the attention budget.
+.venv/bin/python bin/train.py --model CONFIG.xml --data math_chain --mlx-runtime --batch-size 1 --batches 2
+```
+
+`MODEL_COMPILE=mlx` also selects the live backend. The host stages CPU tensors and the ExecuTorch delegate owns Metal. Corpus admission, workers, checkpoints and sleep stay on the host. The live adapter builds ATen metadata up to the queued packet, lifts current weights, stage inputs and draws, then calls the loaded method once. It checks the packet before copying any changes back. The checkpoint retains model tensors and discards the method cache. The offline inspection artifact has its own fixed signature. A live page binds the host's surviving tensors, including memory and report callbacks.
+
+**Cost of specialization.** Only an identical FX computation and ordered input layout can reuse a loaded method. Real pages change shape and topology. The first two CPU pages required different signatures. Shape tracing and conversion are expensive. Report cold build, cache hits and method execution separately, including the full end-to-end wall time. A rebuild on every page currently makes this unsuitable as a speed default.
+
+On CPU, two short math_chain training bricks (B=1, S=4, budget 1) consumed four sentences. The live adapter with a CPU FX executor agreed bit-for-bit with ordinary eager execution on input bytes, the four motor tensors, read/written/reset/commit state and all 349 named parameters after each brick. In a diagnostic run, the eager loop took 1.54 s and the CPU graph binding and replay loop took 14.67 s before MLX conversion. This is a transport and learning check, not evidence of speech proficiency. A second test checks nonzero emitted strokes and byte counts through a wrap, and a separate two-page check exercises the real cost critic and Bellman proposals. Antigravity owns full training delegate execution parity and ArborStudio timing against MPS Inductor at B=8 S=1 and B=16 S=4.
+
+CPU receipts with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test RUN_SLOW=1 RUN_SLOW_FRACTION=1`:
+
+- 103 passed across `test_mlx_training`, `test_continuous_brick`, `test_no_backprop_everywhere`, `test_document_covers`, `test_sentence_ring`, `test_pump_export`, `test_brick_engine` and `test_train_compile_target` plus two targeted question-coordinate checks. The small runtime check executes a two-call arithmetic method with fresh weights. The real two-brick training comparison uses the CPU FX executor.
+- 5 passed in `test_mlx_export`. The old expected failure compared separately initialized models. Comparing the identical arrival state exposed an invalid zero-width mutable STM reservation at load. Removing empty copies before lowering let the same reference pass its existing runtime tolerance.

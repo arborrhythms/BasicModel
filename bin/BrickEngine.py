@@ -86,7 +86,35 @@ def lower(engine, inputs, path):
     return program
 
 
-def write_delegate(program, path):
+def integer_addresses(program):
+    """Reassert integer addresses at the MLX read/write boundary.
+
+    MLX floor division promotes integers to float, even when the ATen
+    result type is long. Casting to the other legal index width survives
+    redundant-cast elimination. No table larger than int32 is narrowed.
+    """
+    aten = torch.ops.aten
+    graph = program.graph
+    for node in list(graph.nodes):
+        if node.target not in (aten.index.Tensor, aten.index_select.default,
+                               aten.embedding.default):
+            continue
+        position = 1 if node.target in (aten.index.Tensor, aten.embedding.default) else 2
+        def cast(index):
+            value = index.meta['val']
+            if value.dtype != torch.long or max(node.args[0].meta['val'].shape, default=0) >= 2**31:
+                return index
+            with graph.inserting_before(node):
+                result = graph.call_function(aten._to_copy.default, (index,), {'dtype': torch.int32})
+                result.meta.update(index.meta)
+                result.meta['val'] = value.int()
+            return result
+        node.update_arg(position, torch.fx.map_arg(node.args[position], cast))
+    program.graph_module.recompile()
+    program.validate()
+
+
+def write_delegate(program, path, *, native_layout=False):
     """Never publish a partial lowering as an all-device engine."""
     from executorch import exir
     from executorch.backends.mlx.partitioner import MLXPartitioner, MLXOperatorSupport
@@ -103,7 +131,11 @@ def write_delegate(program, path):
                 raise RuntimeError(f'MLX does not support {sorted(rejected)}')
             return [Partition(0, nodes)]
 
-    edge = exir.to_edge_transform_and_lower(program, partitioner=[CompletePump()])
+    integer_addresses(program)
+    # Keep native clone/to operators on the live page. The generic Edge
+    # layout pass cannot represent a permuted four-axis STM slice (1,2,0,3).
+    config = exir.EdgeCompileConfig(_skip_dim_order=native_layout)
+    edge = exir.to_edge_transform_and_lower(program, partitioner=[CompletePump()], compile_config=config)
     calls = [str(n.target) for n in edge.exported_program().graph.nodes if n.op == 'call_function']
     delegates = sum('executorch_call_delegate' in op for op in calls)
     remaining = {op for op in calls if 'getitem' not in op and 'executorch_call_delegate' not in op}

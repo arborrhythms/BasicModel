@@ -11718,15 +11718,14 @@ class BasicModel(BaseModel):
             detailed.append(context)
             encoder = self._what_where_encoder(question.split)
             *relations, offset, _magnitude, where, target_where = question.context_values()
-            # Coded in double precision on the host (Metal has no float64),
-            # then moved to the device.
-            codes = encoder.encode(torch.tensor((
-                offset, where, target_where,
-                float(sum(context["input_mask"])),
-                float(sum(context["output_mask"])),
-                float(context["open_depth"]),
-                float(context["closure_pressure"]),
-            ), dtype=torch.float64, device='cpu')).flatten().to(device=device, dtype=dtype)
+            # These six positions are integral. Keep their low bits through
+            # both modular reductions, even beyond the float32 integer range.
+            positions = torch.tensor((int(offset), int(where), int(target_where),
+                                      sum(context["input_mask"]), sum(context["output_mask"]),
+                                      int(context["open_depth"])), dtype=torch.long, device=device)
+            pressure = torch.tensor([context["closure_pressure"]], dtype=torch.float32, device=device)
+            codes = torch.cat((encoder.encode_positions(positions),
+                               encoder.encode(pressure))).flatten().to(dtype=dtype)
             input_summary = self._what_representation_summary(
                 context["input_representations"], device=device, dtype=dtype)
             output_summary = self._what_representation_summary(
@@ -15756,7 +15755,11 @@ class BasicModel(BaseModel):
             capture = getattr(self, '_pump_capture', None)
             if capture is not None:
                 capture.trace(self, call)
-            result = self._run_batch_once(**call)
+            if call['train'] and os.getenv('MODEL_COMPILE', '').lower() == 'mlx':
+                from MLXTraining import run
+                result = run(self, call)
+            else:
+                result = self._run_batch_once(**call)
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
                 keep(self, training=call['train'])
@@ -17557,7 +17560,9 @@ class BasicModel(BaseModel):
         consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
 
         from StreamBrick import can_split_stream_separator
-        multi = use_sentence_cursor and training and split == "train" and brick_sentences > 1
+        multi = use_sentence_cursor and training and split == "train" and (
+            brick_sentences > 1 or getattr(self, "_pump_capture", None) is not None
+            or os.getenv("MODEL_COMPILE", "").lower() == "mlx")
         ring_training = (multi and getattr(self, 'no_backprop', False)
                          and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
                          and not self.environment.packet.eager)
@@ -27634,7 +27639,7 @@ class ModelFactory:
         # The process-wide device is restored on exit so in-process
         # callers (tests, probes) are not left on the fixture's device.
         prev_device = None
-        if not os.environ.get("BASICMODEL_DEVICE"):
+        if not os.environ.get("BASICMODEL_DEVICE") and os.getenv("MODEL_COMPILE", "").lower() != "mlx":
             xml_device = arch.get("device")
             if xml_device:
                 prev_device = str(TheDevice.get())

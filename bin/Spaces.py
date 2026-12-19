@@ -865,6 +865,21 @@ class WhereEncoding(QuadratureEncoding):
         ``maxVal`` after construction-time capacity selection."""
         return max(1, int(self.maxVal) // 64) if self.nDim > 0 else 0
 
+    def encode_positions(self, positions):
+        """Fold integer dataset addresses before converting phases to FP32.
+
+        The short period can be fractional. Reduce the scaled numerator
+        modulo the integral long period before dividing by the rung ratio.
+        """
+        shifted = (positions + self.where_origin) % self.maxVal
+        lo = shifted.float() * self.div_lf
+        parts = [lo.sin(), lo.cos()]
+        if self.axis_wires >= 4:
+            numerator = (shifted * self.rung_ratio) % self.maxVal
+            hi = (numerator.float() / self.rung_ratio) * self.div_hf
+            parts.extend((hi.sin(), hi.cos()))
+        return unsigned_phase(torch.stack(parts, dim=-1))
+
     def encode(self, start):
         """Encode byte position(s) to the two-pair ladder (ONE quantity, the
         origin-shifted START; the end is content-terminated, not banded).

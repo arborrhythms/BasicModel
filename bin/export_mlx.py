@@ -189,7 +189,16 @@ def _run_torch_export(m, staged):
 
     print("[export_mlx] Phase 1 — torch.export.export ...", flush=True)
     ep = torch.export.export(ExportCore(m), (staged,))
-    print(f"[export_mlx] torch.export OK: {ep}", flush=True)
+    # A zero-width reservation is an empty view, never a write. Keeping
+    # copy_ would turn it into an invalid mutable MLX buffer at load time.
+    for node in list(ep.graph.nodes):
+        if node.target == torch.ops.aten.copy_.default and not node.meta['val'].numel():
+            node.replace_all_uses_with(node.args[0])
+            ep.graph.erase_node(node)
+    ep.graph.eliminate_dead_code()
+    ep.graph_module.recompile()
+    ep.validate()
+    print(f"[export_mlx] torch.export OK, {len(ep.graph.nodes)} nodes", flush=True)
     return ep
 
 

@@ -196,6 +196,9 @@ def auto_device():
     can ``.optimized()`` on the result.
     """
     override = os.environ.get("BASICMODEL_DEVICE", "").strip().lower()
+    if os.environ.get("MODEL_COMPILE", "").strip().lower() == "mlx":
+        # The ExecuTorch delegate owns Metal. Host staging uses CPU pointers.
+        return DeviceHandle("cpu")
     target = override if override else "gpu"
     return DeviceHandle(str(resolve_device(target)))
 
@@ -557,6 +560,9 @@ def auto_compile_backend(*, no_backprop=False):
         if _dev.startswith("mps"):
             return "inductor" if no_backprop else "eager"
         return "auto"
+    # MLX executes a whole admitted training brick outside Dynamo.
+    if override == "mlx":
+        return "none"
     if override in _COMPILE_OFF:
         return "none"
     if override == "auto":
