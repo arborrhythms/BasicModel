@@ -8618,9 +8618,12 @@ class BasicModel(BaseModel):
         # Compiling the multi-output journal update also connects unused
         # outputs to the two backwards. Keep its native autograd edges so
         # unused writers stay inactive and the narrow tape can be released.
+        # Sparse single-pump traversal owns an exact seat list per brick.
+        # Keep the orchestration native and compile its tensor kernels.
+        exact_pump = local and getattr(self, 'single_pump', False) and getattr(self, 'sparse_graph', False)
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
                   ChunkJournal.ChunkJournal._apply_core) if (
-            _is_inductor and device_type == "mps" and not local) else ()
+            exact_pump or (_is_inductor and device_type == "mps" and not local)) else ()
         first_region = True
         def _compile_region(fn, *, static=False):
             nonlocal first_region
@@ -8685,7 +8688,7 @@ class BasicModel(BaseModel):
         TheMessage(
             f"Whole-sentence region compile ({compile_backend} on {device_type}): "
             f"{_compiled_count} fullgraph tensor regions enabled"
-            + (f", native MPS narrow, field reverse and journal apply, mode={mode}" if native else ""))
+            + (f", native MPS narrow, field reverse and journal apply, mode={mode}" if native and _is_inductor and device_type == "mps" else ""))
 
     def enable_compiled_step(self):
         """Compile the per-batch forward and route runBatch through it.
