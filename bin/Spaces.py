@@ -16564,6 +16564,7 @@ class ConceptualSpace(Space):
                 torch._dynamo.maybe_mark_dynamic(t, d)
         _md(getattr(bank, 'row_ids', None), 0)
         _md(getattr(bank, 'codes', None), 0)
+        _md(getattr(bank, 'native_width', None), 0)
         _md(getattr(bank, 'part_support', None), 0)
         _md(getattr(bank, 'part_support', None), 2)
         _md(getattr(bank, 'scope', None), 1)
