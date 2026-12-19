@@ -290,10 +290,14 @@ class MotorNetwork(nn.Module):
                     (value, -value), dim=-2).clamp_min(0.)
         return value.split((self.query_width, WHERE_WIRES), dim=-1)
 
-    def _cursor(self, displacement, grid, count, capacity):
+    def _cursor(self, displacement, grid, count, capacity, at=None):
+        """The next stroke's ``.where``: the byte ``at`` where it is known,
+        else one stride of bytes for each stroke painted."""
         B, dev, net_dtype = len(displacement), displacement.device, self.select_bias.dtype
         if grid is not None:
-            if count is None:
+            if at is not None:
+                c_idx = at.clamp(0, grid.shape[0] - 1)
+            elif count is None:
                 c_idx = torch.zeros((B,), dtype=torch.long, device=dev)
             else:
                 stride = max(1, min(4, int(grid.shape[0]) // max(1, int(capacity))))
@@ -319,16 +323,19 @@ class MotorNetwork(nn.Module):
         from SentenceAttends import strongest
 
         query, displacement = self._query(encoded)
-        cursor = self._cursor(displacement, grid, canvas[3], canvas[0].size(1))
+        temporal = isinstance(articulation, Temporal)
+        cursor = self._cursor(displacement, grid, canvas[3], canvas[0].size(1),
+                              at=articulation.end(canvas) if temporal and articulation.widths is not None else None)
         slot = C.at(tree)
         at = slot.clamp_min(0)
         code = C.gather(tree[C.BUFFER], at)
         width = min(query.size(1), code.size(1))
         alignment = F.cosine_similarity(query[:, :width].float(), code[:, :width].float(), dim=1)
         pressure = acting * torch.sigmoid(self.select_bias + alignment)
-        if isinstance(articulation, Temporal):
-            # Delayed recall owns the cursor. A present leaf owns its place.
-            articulation, where = articulation.from_tree(tree, cursor)
+        if temporal:
+            # The output has a place of its own. Only the reconstruction
+            # keeps the places of the input.
+            articulation, where = articulation.from_tree(tree), cursor
             rows, _, local = bottom_rows(slot[:0], articulation, capacity)
             activity = local.activity(query.new_zeros(len(rows), len(slot)))
             ids, power = strongest(rows, activity)

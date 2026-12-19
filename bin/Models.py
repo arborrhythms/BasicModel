@@ -15672,8 +15672,12 @@ class BasicModel(BaseModel):
                 yield
             # The packet has succeeded and closed. Resolve explicit trees
             # before the resident idea cache publishes this brick to LTM.
+            # A training close keeps no typed clauses for the discourse. The
+            # trees it remembered are its whole contribution.
+            discourse = getattr(self.symbolSpace, 'expectation', None)
+            situation = discourse if _keeps_recent_situation(discourse) else None
             for record, trust in self._confirmed_remembers:
-                self._write_remembered_trees(self.symbolSpace.ltm_store, record, trust)
+                self._write_remembered_trees(self.symbolSpace.ltm_store, record, trust, situation=situation)
         finally:
             self.__dict__.pop('_confirmed_remembers', None)
             self._opening_errors = None
@@ -22252,8 +22256,10 @@ class BasicModel(BaseModel):
                 for b, meaning in enumerate(view['meanings'])
                 if meaning is not None and bool(active[b])}
 
-    def _write_remembered_trees(self, store, pending_rem, trust, active=None):
-        # Each successful remember supplies its own root. LTM joins nothing.
+    def _write_remembered_trees(self, store, pending_rem, trust, active=None, situation=None):
+        """Each successful remember supplies its own root. LTM joins nothing.
+        Each root written enters ``situation``, the recent discourse, where
+        one is given."""
         from SentenceAttends import staged_clauses
         for b, clauses in enumerate(staged_clauses(pending_rem)):
             if (active is not None and not bool(active[b])) or not clauses:
@@ -22264,10 +22270,14 @@ class BasicModel(BaseModel):
             extra = {}
             if len(pending_rem) > REM_VALID + 1 and hasattr(store, 'ltm_settled'):
                 extra['witnesses'] = pending_rem[REM_VALID+1][b, pending_rem[REM_VALID][b]]
-            if (store.write_wff(clauses, trust=trust, owner=self._concept_owner(), **extra,
-                                limit=self.memories_per_sentence) is None
-                    and not store.__dict__.get('_writes_deferred', False)):
-                self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
+            written = store.write_wff(clauses, trust=trust, owner=self._concept_owner(), **extra,
+                                      limit=self.memories_per_sentence)
+            if written is None:
+                if not store.__dict__.get('_writes_deferred', False):
+                    self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
+            elif situation is not None:
+                for row in written['roots']:
+                    situation.include_occurrence(b, store.occurrence_of(row))
 
     @kept_close
     def _commit_sentence(self, state, sid, active, observation):

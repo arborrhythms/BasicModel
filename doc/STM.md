@@ -1021,6 +1021,9 @@ field read during the read. What carries from one sentence to the next is
 each stream's recent situation. At a kept close each row the close wrote is
 admitted to it by its address, with the symbols and activations the close
 gave it (`SymbolExpectation.include_occurrence`), up to a window of eight. A
+training close types no clauses. It admits only the root of each confirmed
+`remember`, by its address alone, once the tree is written to LTM after the
+brick (`BasicModel._write_remembered_trees`). A
 frame read from the situation carries one point, an idea's vector or the
 head of a sentence stored as a relation chain (`SituationFrame.from_row`);
 the stored row keeps both tagged endpoints for a relational read. Its

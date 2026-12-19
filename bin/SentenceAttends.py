@@ -3479,6 +3479,13 @@ class Attends:
                            & (rem_carry[0] < rem_carry[REM_VALID].shape[1]))
                           if rem_carry is not None else torch.zeros_like(rooted)),
             )
+            if (rem_carry is not None and getattr(language, '_typed_orders', False)
+                    and not getattr(language, 'learned_legality', False)):
+                # A menu that masks offers only what the operator accepts: a
+                # refusal leaves it as it was. Learned legality leaves every
+                # operator open and charges the refusal.
+                ready['remember'] = ready['remember'] & admissible_clause(
+                    STMChunks.clause(held_stack), held_stack[STMChunks.BLOCK_ENDS])
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
         reverse_open = None
@@ -3576,7 +3583,8 @@ class Attends:
             if isinstance(self.articulation, Temporal):
                 scores = self.articulation.menu(
                     chooser, scores, buffer.painted, left, pending_unit,
-                    pushes=inputs.history.decisions['pushed'].long().sum(0), available=concept_ready)
+                    pushes=inputs.history.decisions['pushed'].long().sum(0), available=concept_ready,
+                    tree=held_stack)
             else:
                 scores = self.articulation.menu(chooser, scores, buffer.painted, left, pending_unit)
         options = {}

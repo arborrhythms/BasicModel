@@ -263,7 +263,9 @@ expectations: no forecast survives its sentence and no estimate row is
 written. What the kept close writes is the sentence's own row, and the same
 close admits that row, once, to its stream's recent situation
 (`SymbolExpectation.include_occurrence`), by its occurrence with the row's
-symbols and activations. The situation holds the address and reads the row
+symbols and activations. A training close writes no sentence row: each tree
+a confirmed `remember` stored is admitted instead, by its address alone, after
+the brick. The situation holds the address and reads the row
 from the store when the word read runs; it is bounded, and cleared when a new
 document begins. Provisioned truths, speculative paths and internal thoughts
 are not admitted.

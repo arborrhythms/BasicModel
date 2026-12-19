@@ -263,6 +263,8 @@ def test_preposition_idempotence(monkeypatch):
         torch.testing.assert_close(first.point,second.point,rtol=0,atol=0)
 
 
+# The supplied route pushes each unit the round after its look.
+@pytest.mark.usefixtures('serial_loop')
 @pytest.mark.usefixtures('eager_reading')
 @pytest.mark.usefixtures('taught_models')
 def test_surface_inverses(tmp_path, monkeypatch):
@@ -392,8 +394,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 # Five leaves are held at the close: four nodes make the tree.
                 closes = (('add',) * 4, ('add', extra, 'add', 'add', 'add'))
                 route = lambda b: ({}, closes[b])
-                # A training close writes no sentence by itself (9c9ec6de75,
-                # acd1b77703): each walk's tree is stored by remember(),
+                # Each walk's tree is stored by remember(),
                 # taken by both streams after their rules, before done.
                 language.make_available('remember')
             else:
@@ -479,7 +480,9 @@ def _native_step_comparison(tmp_path, monkeypatch):
                     nominated_forms(model, ('is Felix here', 'Felix is here'))
                 inputs = model.inputSpace.prepInput(['alpha alpha alpha'] * 2 if paired else
                     ['is Felix here','Felix is here','is Felix here'])
-                model.runBatch(train=paired, optimizer=model.getOptimizer(lr=0.) if paired else None,
+                # A program is kept at an evaluation close. A training close
+                # keeps none.
+                model.runBatch(train=False,
                     batchSize=batch,batch_override=(inputs,torch.empty(batch,0)),
                     document_keys=('plain','stepped') if paired else ('question','declarative','control'))
                 if not paired:

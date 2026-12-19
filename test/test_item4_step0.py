@@ -24,7 +24,9 @@ def test_inverse_recovers_each_lane_from_an_against_only_candidate(name, stance)
 
 @pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
 @pytest.mark.parametrize('count', (2, 7, 33))
-def test_initial_reference_candidates_are_uniform_and_the_difference_can_learn(count, sigma_pi):
+def test_initial_reference_choice_can_learn_and_the_linear_one_starts_uniform(count, sigma_pi):
+    """The Sigma/Pi readout starts above zero, since a null readout has no
+    inverse path to the tools (3170c302b0). Its start is not uniform."""
     from Language import MLPTransformChooser
     from chooser_fixtures import trunk_weight
     chooser = MLPTransformChooser(d_model=8, n_copy=1, n_op=1, binding_choices=True, sigma_pi=sigma_pi)
@@ -36,25 +38,28 @@ def test_initial_reference_candidates_are_uniform_and_the_difference_can_learn(c
         return chooser.score_unary(source, candidates,
             op_indices=torch.zeros(count, dtype=torch.long))[1]
     logits = scored()
-    torch.testing.assert_close(logits.softmax(-1), torch.full_like(logits, 1 / count),
-                               rtol=0, atol=0)
-    (-logits.log_softmax(-1)[..., 0].mean()).backward()
+    assert torch.isfinite(logits).all()
+    if not sigma_pi:
+        torch.testing.assert_close(logits.softmax(-1), torch.full_like(logits, 1 / count),
+                                   rtol=0, atol=0)
+    cost = -logits.log_softmax(-1)[..., 0].mean()
+    cost.backward()
     if sigma_pi:
-        # The Sigma/Pi head's last stage starts at zero: the first cost
-        # reaches that top alone. One step on it, and the next cost reaches
-        # the trunk below.
+        # The first cost reaches the readout and the trunk below it.
         top = chooser.sp_head.stages[-1].sigma.weight
         assert bool(top.grad.ne(0).any())
-        with torch.no_grad():
-            top.sub_(top.grad)
-        chooser.zero_grad(set_to_none=True)
-        (-scored().log_softmax(-1)[..., 0].mean()).backward()
-    if sigma_pi:
         # One trunk reads the slot and the candidate together.
         assert bool(trunk_weight(chooser).grad.ne(0).any())
     else:
         # The candidate's columns of the first layer.
         assert bool(trunk_weight(chooser).grad[:, 8:16].ne(0).any())
+    # A short step down the gradient makes the wanted candidate likelier.
+    moved = [p for p in chooser.parameters() if p.grad is not None]
+    size = torch.stack([p.grad.norm() for p in moved]).norm()
+    with torch.no_grad():
+        for p in moved:
+            p.sub_(p.grad / size * 1e-3)
+        assert -scored().log_softmax(-1)[..., 0].mean() < cost
 
 
 @pytest.mark.parametrize('count', (2, 7, 257))

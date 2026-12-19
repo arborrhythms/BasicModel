@@ -61,24 +61,51 @@ def test_motor_and_lexical_candidates_share_addresses_without_cross_lane_writes(
     assert not result[1][1].any()
 
 
-def test_temporal_motor_uses_one_accepted_leaf_and_preserves_delayed_address():
+def test_temporal_motor_uses_one_accepted_leaf_or_the_delayed_percept():
     from Memory import STMChunks as C
 
     tree = C.empty(3, 1, 4, percepts=2)
-    origin = torch.ones_like(tree[C.WHERE][:, 0])
-    where = torch.zeros_like(origin)
     accepted = torch.tensor([True, True, False])
-    tree, at = C.deposit(tree, torch.ones(3, 4), accepted, where=origin)
+    tree, at = C.deposit(tree, torch.ones(3, 4), accepted)
     tree, _ = C.hold(tree, torch.tensor([[4, 2], [5, 3], [6, 7]]),
                      torch.ones(3, 2), accepted, at)
     path = Temporal(torch.tensor([[[10], [11]], [[12], [13]], [[14], [15]]]),
                     torch.tensor([[3., 1.], [1., 3.], [3., 1.]]),
                     torch.tensor([[True, True], [True, True], [True, False]]))
-    spoken, place = path.from_tree(tree, where)
+    spoken = path.from_tree(tree)
     assert spoken.live.tolist() == [[True, False], [False, True], [False, False]]
     assert spoken.percepts[spoken.live].flatten().tolist() == [4, 13]
-    assert torch.equal(place[0], origin[0])
-    assert torch.equal(place[1:], where[1:])
+
+
+def test_an_answer_is_written_after_its_own_strokes_whatever_the_input_places():
+    from MotorCortex import empty_canvas
+    path = Temporal(torch.zeros(2, 2, 1, dtype=torch.long), torch.zeros(2, 2), torch.ones(2, 2, dtype=torch.bool),
+                    widths=torch.tensor([5, 1, 4]))
+    canvas = empty_canvas(2, 3, 2, device='cpu', dtype=torch.float32)
+    assert path.end(canvas).tolist() == [0, 0]
+    canvas[0][0, 0], canvas[0][0, 1] = torch.tensor([0, 1]), torch.tensor([1, -1])
+    assert path.end(canvas).tolist() == [6, 0]
+
+
+def test_a_word_is_declined_only_where_the_sentence_holds_one_to_say():
+    """Rows: ``say`` unsaid beside ``Felix`` wanted, then ``say`` alone."""
+    from Articulation import Articulation
+    from Memory import STMChunks as C
+    live = torch.tensor([[True, True], [True, False]])
+    words = Articulation(torch.tensor([[8, 9], [8, 9]]), torch.tensor([[[2, -1], [4, -1]]] * 2),
+                         torch.tensor([[-8., 4.], [-8., 4.]]), live, torch.zeros_like(live))
+    path = Temporal(torch.zeros(2, 2, 1, dtype=torch.long), torch.zeros(2, 2), torch.ones(2, 2, dtype=torch.bool),
+                    words, wanted=torch.tensor([True, False]))
+    declined = path.declined()
+    assert declined.tolist() == [[True, False], [False, False]]
+
+    def top(percepts):
+        every = torch.ones(2, dtype=torch.bool)
+        tree, at = C.deposit(C.empty(2, 1, 4, percepts=2), torch.ones(2, 4), every)
+        return C.hold(tree, torch.tensor([percepts] * 2), torch.ones(2, 2), every, at)[0]
+    assert path.holds_declined(top([7, 2]), declined).tolist() == [True, False]
+    assert path.holds_declined(top([7, 4]), declined).tolist() == [False, False]
+    assert path.holds_declined(C.empty(2, 1, 4, percepts=2), declined).tolist() == [False, False]
 
 
 def test_source_arbitration_retains_equal_delayed_evidence_before_saturation():

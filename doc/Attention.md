@@ -115,6 +115,10 @@ At the choice boundary, `CognitiveState.for_attention()` clears the base rows of
 
 [Articulation](../bin/Articulation.py) supplies a second source of evidence for seated words. Each word learns a gain for its own response and a gain for other words in its context. The strongest remaining drive changes the log odds of looking, pushing, acting or finishing according to the unread words and pending unit. These adjustments start at zero. The ordinary chooser still selects the action. A text stroke needs a push of the corresponding word to use this projection. A single intensity can supply the same coordinates through an unambiguous reciprocal definition. A stroke spends evidence at the addresses it painted. The output objective grades these gains after rendering, including on trials where the chooser made no stroke.
 
+In the single pump `act` is chosen at each round for the word then held. A word whose learned choice is to stay unsaid gets no support for `act` while the sentence holds a word to say, and it leaves nothing pending. Strokes accumulate on the canvas until `done`.
+
+The output and the reconstruction have separate targets and separate places. For `say Felix` the reconstruction is `say Felix` at the places of the input. The output is `Felix`, written from the start of its own canvas: each stroke begins at the byte after the strokes already painted, plus the motor's learned displacement. The cost of the output teaches the motor. The cost of the reconstruction teaches the order-zero Sigma.
+
 ## Optimizer ownership
 
 [BaseModel.objective_parameter_groups](../bin/Models.py) assigns `look_network` to the attention group, `attention_network` to the compose group with the pending-structure reader, and `motor_network` to the output group. Each consumer owns its tree input weights.

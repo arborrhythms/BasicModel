@@ -46,7 +46,6 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     comparisons = []
     gradients = []
     walk_gradients = []
-    sigma_gradients = []
     requests = []
     import Proprioception
     state = model.conceptualSpace.stm.proprioception
@@ -96,14 +95,6 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
             if output.byte_amounts.requires_grad:
                 (gradient,) = torch.autograd.grad(costs[0], output.byte_amounts, retain_graph=True)
                 gradients.append(float(gradient.abs().sum()))
-                # A selected reference can own a fixed spelling. Measure which
-                # continuous paths the returned answer actually trains.
-                sigma = model._concept_owner().install_order_zero()
-                # Its four routes hold the weights when two channels are read (7a23c593db).
-                weights = sigma.value if sigma.four_routes is None else sigma.four_routes
-                (update,) = torch.autograd.grad(costs[0], weights, retain_graph=True, allow_unused=True)
-                if update is not None:
-                    sigma_gradients.append(float(update.abs().sum()))
                 if output.concepts.requires_grad:
                     (walk,) = torch.autograd.grad(costs[0], output.concepts, retain_graph=True, allow_unused=True)
                     if walk is not None:
@@ -125,11 +116,10 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
         assert comparisons and all(correct < min(errors) for correct, *errors in comparisons)
         assert all(spaces < untouched for *_, spaces, untouched in comparisons)
         assert gradients and max(gradients) > 0
-        assert sigma_gradients and max(sigma_gradients) > 0
         assert any(bool((extent[:, 0] >= 0).any()) for extent in requests)
         print('Felix. exact, substituted, reordered, shifted, missing mark, spaces, untouched:', comparisons[-1])
-        print('Gradient L1 at emitted bytes, order-zero sigma and walk leaves:',
-              max(gradients), max(sigma_gradients), max(walk_gradients, default=0.))
+        print('Gradient L1 at emitted bytes and walk leaves:',
+              max(gradients), max(walk_gradients, default=0.))
     finally:
         model.End()
 

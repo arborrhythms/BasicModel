@@ -634,6 +634,69 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
         model.End()
 
 
+@pytest.mark.parametrize('typed', (True, False))
+def test_remember_is_offered_only_for_a_tree_it_accepts(tmp_path, monkeypatch, typed):
+    """The pump's answer can seat a node at an order its rule does not give.
+    ``remember`` refuses that tree, so a menu that masks must not hold it
+    open: a refusal changes nothing, and it could be taken at every round."""
+    import Attention
+    import GraphTree
+    from Memory import STMChunks as C
+    from test_item18_expect import lesson
+    from test_item17_places import nominate
+    from Assessment import begin_echo_lesson
+
+    model = lesson(tmp_path, monkeypatch, 'look enqueue sign act remember done',
+                   dict(singlePump=True))
+    try:
+        begin_echo_lesson(model)
+        model.eval()
+        nominate(model, ('alpha',))
+        language = model.languageSpace
+        assert language._typed_orders
+        monkeypatch.setattr(language, 'learned_legality', False)
+        rule = len(language._compose_binary_rules) + next(
+            i for i, op in enumerate(language._compose_unary_rules) if op.method_name == 'sign')
+        remember = language.TREE_OPERATORS.index('remember')
+        choose, finish = Attention.stage_choices, GraphTree.finish
+        offered, seated = [], []
+
+        def forced(scores, legal, idle, pending, available, opened, push_open,
+                   looks, pushes, trees, reverses, act, temperature, *options, **named):
+            if len(offered) < 3:
+                offered.append(bool(legal[0, trees + remember]))
+            action = (pushes, looks + rule, 1)[len(offered) - 1]
+            forced_scores = torch.full_like(scores, -8.)
+            forced_scores[:, action] = 8.
+            return choose(forced_scores, legal, torch.zeros_like(idle), pending, available, opened,
+                          push_open, looks, pushes, trees, reverses, act, 0., *options, **named)
+
+        def answered(model, grammar, node, place, ascent, seed):
+            grammar = finish(model, grammar, node, place, ascent, seed)
+            if (node < 0).all():
+                return grammar
+            tree = grammar[2][0]
+            # An unseated node has its rule's type alone.
+            row = torch.full_like(node, -1)
+            if not typed:
+                ends = tree[C.BLOCK_ENDS][0]
+                order = int(C.orders(C.put(tree, node, {C.ROWS: row}, node >= 0))[0, node[0]])
+                other = (order + 1) % len(ends)
+                row = torch.full_like(node, int(ends[other - 1]) if other else 0)
+            seated.append(int(row[0]))
+            tree = C.put(tree, node, {C.ROWS: row}, node >= 0)
+            return (*grammar[:2], (tuple(tree), *grammar[2][1:]), *grammar[3:])
+
+        monkeypatch.setattr(Attention, 'stage_choices', forced)
+        monkeypatch.setattr(GraphTree, 'finish', answered)
+        with torch.no_grad(), accelerator_rules():
+            model.understand(model.inputSpace.prepInput(['alpha']))
+        assert seated and len(offered) == 3
+        assert offered == [False, True, typed]
+    finally:
+        model.End()
+
+
 def test_attached_operator_cannot_outvote_its_own_graph_response():
     from types import SimpleNamespace
     from GraphTree import result_peak

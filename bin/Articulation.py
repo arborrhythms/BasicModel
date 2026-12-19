@@ -169,6 +169,10 @@ class Temporal(NamedTuple):
     live: torch.Tensor
     lexical: Articulation | None = None
     context: torch.Tensor | None = None
+    #: ``[B]``: some word of the sentence, read or not, is a learned answer.
+    wanted: torch.Tensor | None = None
+    #: ``[capacity]``: the bytes each percept spells.
+    widths: torch.Tensor | None = None
 
     @classmethod
     def project(cls, weights, current, previous, rows, live, containment=None):
@@ -201,30 +205,60 @@ class Temporal(NamedTuple):
         now, prior = self.scores.detach().unbind(1)
         return self.live[:, 0] & (now > 0) & (~self.live[:, 1] | (now > prior))
 
-    def from_tree(self, tree, where):
-        """The last accepted concept supplies both the percept and its address."""
+    def declined(self):
+        """The words read ``[B, W]`` whose learned choice is to stay unsaid in
+        a sentence that holds a word to say."""
+        words = self.lexical
+        return words.live & ~words.sensory & (words.scores.detach() < 0) & self.wanted[:, None]
+
+    def holds_declined(self, tree, declined):
+        """Whether the leaf ``act`` would say ``[B]`` is such a word. The leaf
+        may hold companion percepts beside the word's own."""
+        from Memory import STMChunks as C
+        slot = C.at(tree)
+        at = slot.clamp_min(0)
+        held = C.gather(tree[C.PERCEPTS], at)
+        present = (C.gather(tree[C.PERCEPT_ACTIVITY], at) > 0) & (held >= 0) & (slot >= 0)[:, None]
+        match = ((self.lexical.percepts[..., :1] == held[:, None]) & present[:, None]).any(-1)
+        return (match & declined).any(-1) & ~(match & self.lexical.live & ~declined).any(-1)
+
+    def end(self, canvas):
+        """The byte after the strokes painted ``[B]``: an answer is written on
+        its own canvas, whatever the places of its words in the input."""
+        ids = canvas[0]
+        spelled = torch.where(ids >= 0, self.widths[ids.clamp_min(0)], 0)
+        return spelled.amax(-1).sum(-1)
+
+    def from_tree(self, tree):
+        """The last accepted concept supplies the percept of the present."""
         from Memory import STMChunks as C
         slot = C.at(tree)
         at = slot.clamp_min(0)
         row = C.gather(tree[C.PERCEPTS], at)[:, 0]
         power = C.gather(tree[C.PERCEPT_ACTIVITY], at)[:, 0]
-        source = C.gather(tree[C.WHERE], at)
         ready = (slot >= 0) & (row >= 0) & (power > 0)
         # Coincident sources must not paint the entire prior stimulus over
         # every current constituent. Arbitrate the two learned drives once.
         now = self.current_drive() & ready
         valid = torch.stack((now, self.live[:, 1] & ~now), -1)
         ids = torch.stack((row, self.percepts[:, 1, 0]), 1)
-        return self._replace(percepts=ids[..., None], live=valid), torch.where(now[:, None], source.to(where), where)
+        return self._replace(percepts=ids[..., None], live=valid)
 
     def activity(self, broad):
         if self.lexical is not None:
             broad = self.lexical.activity(broad)
         return Articulation.activity(self, broad)
 
-    def menu(self, chooser, menu, painted, left, pending, *, pushes, available):
+    def menu(self, chooser, menu, painted, left, pending, *, pushes, available, tree=None):
+        mute = torch.zeros_like(available)
         if self.lexical is not None:
             menu = self.lexical.menu(chooser, menu, painted, left, pending)
+            if self.wanted is not None and tree is not None:
+                # ``act`` is chosen at each round for the word held there. A
+                # declined word is passed over and leaves nothing to say.
+                declined = self.declined()
+                mute = self.holds_declined(tree, declined)
+                pushes = pushes - declined.long().sum(-1)
         evidence = self.scores.detach().tanh().masked_fill(~self.live, -1.)
         drive = torch.where(self.live.any(-1), evidence.amax(-1), 0.)
         # A synchronous motor can retire the preceding STM leaf while
@@ -232,14 +266,14 @@ class Temporal(NamedTuple):
         current = self.current_drive()
         backlog = pushes > painted[3]
         seek = (pushes == 0) | (current & available)
-        speak = backlog & (current | (painted[3] == 0))
+        speak = backlog & ~mute & (current | (painted[3] == 0))
         strength = drive.relu()
         stop = torch.where(seek | speak, (-drive).relu(), drive.abs())
         acquire = strength * seek
         emit = strength * speak
         delta = torch.stack((stop - acquire - emit,
                              acquire + torch.where(seek, emit, -emit) - stop,
-                             emit - acquire * ~speak - stop), -1)
+                             emit - torch.maximum(acquire * ~speak, strength * mute) - stop), -1)
         columns = torch.cat((chooser._look_menu_columns[1:2], chooser._push_menu_column,
                              chooser._tree_menu_columns[:1]))
         return menu.index_add(1, columns, delta.to(menu) * (2 * math.log(menu.size(1))))
@@ -283,10 +317,16 @@ def temporal(model, live, lexical):
     now, prior = owner._percept_delay_current, owner._percept_delay_previous
     if weights is None or now is None or prior is None or now.size(1) != len(live):
         return lexical
-    rows, table, pull = _spelling_inventory(owner.basic_percepts)
+    basic = owner.basic_percepts
+    rows, table, pull = _spelling_inventory(basic)
     if not rows:
         return lexical
     ids = table.new_tensor(rows)
     def read(values):
         return values.index_select(0, ids).amax(-1).T
-    return Temporal.project(weights, read(now), read(prior), ids, live, (*pull, len(now)))._replace(lexical=lexical)
+    widths = table.new_zeros(basic.capacity).index_copy(0, ids, (table >= 0).sum(-1))
+    # Every word of the sentence is perceived before the first is read.
+    wanted = (None if lexical is None else
+              (lexical.scores.detach().masked_fill(~lexical.live | lexical.sensory, -1.) > 0).any(-1))
+    return Temporal.project(weights, read(now), read(prior), ids, live, (*pull, len(now)))._replace(
+        lexical=lexical, wanted=wanted, widths=widths)
