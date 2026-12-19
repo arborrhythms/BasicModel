@@ -9088,3 +9088,26 @@ A new admission can change vocabulary, selected rows, read widths and the close 
 For a full CPU BF16 comparison at B=16 S=4, the same seed-1 packed benchmark ran twice, once directly and once with the page's FX executor. Input bytes, the four motor outputs, consumed lane cursors and the digest of all named parameters matched after both bricks. The 269-word and 266-word bricks reconstructed at 0.6778002977371216 and 0.7158211469650269. The FX round body contained 10,180 nodes on both. The outer signatures had 826 and 1,400 tensors, and the outer graphs had 96,663 and 118,178 nodes. The second binding could not safely reuse the first. The added `mlx.rebuilt`, `mlx.prepare_s` and `mlx.execute_s` fields distinguish this from Dynamo's graph count.
 
 **ArborStudio conversion diagnostic.** The first complete B=16 BF16 scan export took 1,032 s after binding and contained one MLX delegate, one native scan and zero portable calls. Three zero-width allocations still failed at runtime. A diagnostic rewrite to empty slices ran all 160 rounds and produced the CPU lane counts (269 words). Its two warm delegate calls took 14.137 and 14.277 s (18.93 words/s combined). Process CPU time exceeded wall time and system GPU utilization averaged about 52%. This isolated replay could not publish into a fresh model with different output bindings. It is excluded from the steady training table. The source fix covers the zeros and ones factories as well as full. Unknown output layouts remain errors.
+
+## Integrated `codex/mlx-training-engine` (`2328a6432f`) verification (2026-12-19)
+
+Fast-forwarded `main` cleanly from `db6746f3e7` to `2328a6432f` (zero conflicts; adds `bin/MLXScan.py`, serialized MLX dispatch audit, fixed ring binding, BF16 preservation, and `BASICMODEL_MPS_SUBMIT_EVERY`).
+
+**CPU receipts (`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`):**
+- `test_mlx_training`, `test_pump_export`, `test_brick_engine`, `test_sentence_ring`, `test_continuous_brick`, `test_no_backprop_everywhere`, `test_single_pump`, `test_doc_links`, `test_document_covers`: **278 passed** in `175.67s`.
+- Apple Silicon `RUN_SLOW=1 RUN_SLOW_FRACTION=1` `test/test_mlx_export.py`: **5 passed** (`test_pte_runtime_parity` green) in `110.30s`.
+
+**3× fresh `MPS bf16` `age_gate` (`MODEL_COMPILE=none`, `--no-backprop --sigma-pi-cost-critic`):**
+- Run 1/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall `77.23s`, `speed 1.29`, `chart_speed 4.57`.
+- Run 2/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`57.51s`**, `speed 1.56`, `chart_speed 4.58`.
+- Run 3/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`57.18s`**, `speed 1.59`, `chart_speed 4.58`.
+
+**`MPS bf16` Inductor `B=16 S=4` (`max-autotune-no-cudagraphs`, `FUSE=64 IOBUF=24 AGGRESSIVE=1`, `--bricks 2 --seed 1 --sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic`):**
+
+| Config | Brick-0 s (40 graphs) | Brick-1 s (0 graphs) | `sent/s` | `words/s` | Alloc MiB | Driver MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| `--submit-every 0` | `15.640` | **`6.874`** | **`7.710`** | **`38.70`** | `1,436.1` | `4,892.0` |
+| `--submit-every 2` | **`12.823`** | **`4.451`** | **`11.908`** | **`59.77`** | `1,434.2` | `4,904.0` |
+
+**`MPS bf16` queue/solve/decomp audit (`MODEL_COMPILE=none`, `BASICMODEL_MPS_SUBMIT_EVERY=2`, `B=16 S=4`):**
+- Producer reads **`0/0/0`**, direct/iterative/native decomps **`0/0/0`** (both bricks), post-init Jacobi **`0`** (`8` resident row inverse calls), `graphs: 0`, `54 + 53` completed (`rewound: 0`, `drain_rounds: 8/4`, `input_reconstruction: 0.713`), driver **`4,891.7 MiB`**.
