@@ -18140,7 +18140,7 @@ class BasicModel(BaseModel):
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=True)
-        self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=100))
+        self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:
             raise ValueError("architecture.sensoryCortex must be positive")
         self.refill_commit_every = int(TheXMLConfig.get("architecture.training.refillCommitEvery", default=0))

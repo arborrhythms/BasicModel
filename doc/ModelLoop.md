@@ -244,7 +244,18 @@ Three operators, `act`, `remember` and `done`, compute nothing new and exist for
 
 ### Sensory operators
 
-`look` fills the sensory cortex from the input. The graph operator `imagine` fills it from the other side, from the active conceptual state. `analyse` and `synthesize` guide the percepts in work they already do with primitive guidance.
+In single-pump reading, attention selects from the indexed input on
+each round. The [sensory cortex](Architecture.md#one-attention) holds
+up to 64 located percepts per lane by default. A word and its parts can
+occupy several seats. If the sentence has more than 64 occurrences,
+attention can bring other occurrences into view on later rounds.
+
+The ascent proposes a leaf. An accepted `enqueue` commits the leaf using
+its original bank address and updates the reading position in
+proprioception. Discarding a proposal leaves the occurrence available.
+A seat can therefore be reused without losing the reader's place.
+
+On the explicit look path, `look` fills the sensory cortex from the input. The graph operator `imagine` fills it from the other side, from the active conceptual state. `analyse` and `synthesize` guide the percepts in work they already do with primitive guidance.
 
 | Operator | Definition |
 | --- | --- |

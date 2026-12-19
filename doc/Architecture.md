@@ -881,12 +881,32 @@ in [Language](Language.md#the-looks); this section gives the mechanism.
 **The percept bank.** At a sentence's start one lookup reads its percepts
 into one bank, on the device. For each event the bank holds its row of the
 first Pi, which is what the event is (a form's row where the store knows the
-form, and the rows of the form's parts); its place, which is its start; its
-band of where wires; the clock's stamp; the token it belongs to; and its activity on
+form, and the rows of the form's parts), its start and end on the
+where wires, the clock's stamp, the token it belongs to and its activity on
 two lanes. The events are the lookup's rows, not bytes. A known form that
 spans several tokens (`ice cream`) is an event of its own at its start. The
 first Pi is read only on the rows the lookup names, and nothing on a look's
 path reads a span of the input again.
+
+**Sensory cortex in single-pump reading.** The opening uses the full
+observation for reconstruction. The indexed text bank then keeps content
+references, spans, observation times and cached Pi matches on the device.
+Two occurrences of the same form can share content while retaining distinct
+locations. Overlapping parts can compete with a whole.
+
+Each lane presents up to **64 percept occurrences** by value per pump
+(`architecture.sensoryCortex`). When the active window is larger, attention
+scores the live occurrences using their activity, the downward content
+request and, when available, both endpoints of the spatial request. It
+reserves a requested grammar operand and presents the selection in source
+order. Each seat carries the selected `.what` and `.where`, the original
+`.when` and the current attention `.state`. The ascent and descent share
+that selection. Attention can shift on the next pump without encoding
+the input again.
+
+The separate `architecture.attendedPercepts` limit (256) counts first-Pi
+responses retained with a leaf or motor stroke. Several responses can
+describe one occurrence. See the [sensory cortex measurements](Testing.md#indexed-text-bank-and-bounded-sensory-cortex).
 
 **A look is an activity over the bank.** The match on what, where and
 when determines which requests reach an occurrence. Its mean openness

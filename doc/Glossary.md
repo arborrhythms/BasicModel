@@ -541,10 +541,10 @@ meets the observer, at `look` (Alec, 2026-12-10). It is the percept's *use*
 at that time: how much the concepts then active use it as positive evidence,
 and how much as negative. The two are kept in separate lanes, each from 0 to
 1, and are never netted. Nothing on both is unattended, the open round; the
-first alone is sought; the second alone is avoided; both is conflict. A
-percept is admitted to the sensory cortex by the sum of the two lanes, so
-strong evidence either way makes it important, and the direction travels
-with it without deciding whether it is seen. The look stamps the two lanes in the source
+first alone is sought; the second alone is avoided; both is conflict. In
+single-pump text selection, positive demand illuminates matching positive
+percepts. Opposing demand stays on its own lane. Both lanes travel with
+the selected percept. The look stamps the two lanes in the source
 (`BasicPercepts.stamp_bank_state`), and state attention is on by default
 (`architecture.openStateAttention`); the
 [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) lists what remains
@@ -574,7 +574,7 @@ content reference across occurrences. Each occurrence keeps its own start
 and end addresses. The source supplies its observation time.
 
 **Sensory cortex.** The bounded set of occurrences presented by value
-during one pump. `architecture.sensoryCortex` defaults to 100 seats per
+during one pump. `architecture.sensoryCortex` defaults to 64 seats per
 lane. Each selected occurrence carries its `.what`, both endpoints of
 `.where`, the source `.when` and the current attention `.state`.
 Unselected occurrences remain available in the bank. See the original

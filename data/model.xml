@@ -75,7 +75,7 @@
     <!-- The least value at which a structure is read. -->
     <structureReadThreshold>0.001</structureReadThreshold>
     <!-- Located occurrences presented by value per lane per text pump. -->
-    <sensoryCortex>100</sensoryCortex>
+    <sensoryCortex>64</sensoryCortex>
     <!-- Maximum first-Pi responses kept with an STM leaf and motor stroke. -->
     <attendedPercepts>256</attendedPercepts>
     <!-- The input's reconstruction, leaf by leaf: the sharpness of the match

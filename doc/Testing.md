@@ -10079,7 +10079,7 @@ temporal articulation, location, WFF, gate helpers, compiler and docs.
 ### Indexed text bank and bounded sensory cortex
 
 `architecture.sensoryCortex` caps occurrences per lane per single-pump text
-round. The default is 100. The full observation is still processed at
+round. The default is 64. The full observation is still processed at
 opening for reconstruction. The prepared text bank then retains a device
 dictionary of content, occurrence references, spans, source time and Pi
 matches. Frozen sparse readers reuse one match matrix for both directions.
@@ -10098,7 +10098,7 @@ address on commit. No relative time conversion was introduced.
 
 ArborStudio MPS BF16 Inductor, math_chain, B=48 S=4, 160 rounds per brick.
 Run `make bench_graph BENCH_GRAPH_ARGS=--column-normalized-sigma-pi`
-and repeat with `--sensory-cortex 32` inside the same argument string.
+and repeat with `--sensory-cortex 100` or `--sensory-cortex 32` inside the same argument string.
 Each row excludes warmup, covers 467 completed sentences and 2,400 words
 in three steady bricks, and had zero new graphs. The parent value combines
 the two preceding runs. Completed-sentence throughput includes budget stops.
@@ -10107,10 +10107,12 @@ the two preceding runs. Completed-sentence throughput includes budget stops.
 |---|---:|---:|---:|
 | Parent | 23.944 | 100.23 | 9000 |
 | Indexed, 100 seats | 21.611 | 111.05 | 9028 |
+| Indexed, 64 seats (default) | 21.354 | 112.39 | 9028 |
 | Indexed, 32 seats | 17.757 | 135.16 | 9028 |
 
 Lane rounds and completion counts agreed. The 100-seat reconstruction
-losses were 0.721774, 0.777467 and 0.746473. With 32 seats they were
+losses were 0.721774, 0.777467 and 0.746473. With 64 seats they were
+0.721774, 0.778343 and 0.748673. With 32 seats they were
 0.721771, 0.777475 and 0.746486. An earlier 32-seat trial before sharing
 the frozen match matrix ran at 119.37 words/s. These measurements do not
 establish a training-quality optimum or a reduction in peak driver usage.
@@ -10120,13 +10122,13 @@ calls in both batches.
 
 The fresh Teacher gate on MM_early with `--single-pump --epochs 2
 --min-age 1.00 --no-backprop --sigma-pi-cost-critic` reload-certified
-1.00 on ArborStudio MPS BF16 eager in 61.43 seconds with 100 seats and
-60.51 seconds with 32 seats. CPU also certified 1.00 with 32 seats in
+1.00 on ArborStudio MPS BF16 eager in 60.80 seconds with 64 seats,
+61.43 seconds with 100 seats and 60.51 seconds with 32 seats. CPU also certified 1.00 with 32 seats in
 56.72 seconds. All scored 8/8 one word, 8/8
 recognise a form, 19/19 echo and 10/11 Felix.
 
 A separate diagnostic counted nonzero first-Pi responses on accepted
-leaves after the brick. With the default limit, the measured brick had
+leaves after the brick. With the original 100-seat limit, the measured brick had
 153 padded source positions per lane, 53 positions in the active window
 and 82 referenced content codes across all 48 lanes. Of 189 accepted
 leaves, 3 held one response, 84 held two and 102 held three. The mean

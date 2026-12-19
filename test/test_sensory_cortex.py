@@ -1,5 +1,7 @@
 """A bounded sensory field over a complete indexed opening."""
+from pathlib import Path
 from types import SimpleNamespace
+import xml.etree.ElementTree as ET
 
 import pytest
 import torch
@@ -10,6 +12,14 @@ from SensoryCortex import dictionary, index_input, inspection, local_position, s
 from StreamBrick import slice_stream_bank
 from WhereRegistry import WhereRegistry
 from architecture import WHEN_WIRES
+
+
+def test_text_cortex_default_matches_the_schema():
+    data = Path(__file__).resolve().parents[1] / 'data'
+    model = ET.parse(data / 'model.xml')
+    schema = ET.parse(data / 'model.xsd')
+    capacity = schema.find(".//{http://www.w3.org/2001/XMLSchema}element[@name='sensoryCortex']")
+    assert model.findtext('.//architecture/sensoryCortex') == capacity.get('default') == '64'
 
 
 def opening():
