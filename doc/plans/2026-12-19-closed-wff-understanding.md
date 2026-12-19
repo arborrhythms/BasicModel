@@ -87,24 +87,28 @@ into `SharedEncoding.stm` / `act()` when invoked mid-sentence).
 
 ```text
 ready = is_leaf | (has_cached_idea & closed_binders)
-while not ready[target] (device-only, up to max_steps per round):
-    frontier = (~ready) & ready[left] & ready[right]
-    idea[frontier] = shared_op(idea[left], idea[right], op, evidence)
-    apply body-local lane flip (NOT) or LCA binder marginalization
-    ready |= frontier
+torch.while_loop(
+    cond: (~ready[target]).any() & (step < max_nodes),
+    body:
+        frontier = (~ready) & ready[left] & ready[right]
+        idea[frontier] = shared_op(idea[left], idea[right], op, evidence)
+        apply body-local lane flip (NOT) or LCA binder marginalization
+        ready |= frontier
+        step += 1,
+)
 if ready[target]:
     cache idea[target] (and publish to cognitive field on sentence close)
 ```
 
 ### Simple rules & device guardrails
 
-1. **Zero host syncs in the loop:** Never use a host Python `while` that calls
-   `.item()` or `bool()`. Benchmark `torch.while_loop` on MPS Inductor first;
-   if it breaks Metal fusion or adds graph breaks, fall back to a fixed
-   `for _ in range(max_steps)` (`max_steps = 8`) over the compact frontier
-   tensor. Any rare tree with uncached height `> max_steps` simply keeps its
-   newly cached closed frontier in STM and continues on the next pump — no
-   separate deferred-overflow subsystem required.
+1. **Use `torch.while_loop` (zero host syncs, native compiler op):** Never
+   use a host Python `while` calling `.item()` / `bool()`, and do not replace
+   the loop with a fixed unrolled `for` loop. Use `torch.while_loop` with the
+   device-only termination condition `(~ready[target]).any() & (step <
+   max_nodes)` so PyTorch Inductor, CUDA, Metal and ExecuTorch see the loop as
+   a first-class control-flow operator, execute only the actual uncached
+   height, and stay guaranteed finite with zero separate height-overflow queue.
 2. **Two fixed role ports (`Order`):** After minimalistic grammar retirement
    (`094e60edb8`), every binary rule has exactly two ordered children (with
    `swap` for reordering). Passing `(port_0, port_1)` (`2D` input) into the
@@ -134,8 +138,8 @@ if ready[target]:
   keep `SharedEncoding.stm` stack visibility and drop destructive mid-parse
   `highlight` / `finish`.
 - **Phase 3:** Optional parallel `understand(node)` + non-destructive per-node
-  cache + compact frontier loop (`torch.while_loop` vs. `max_steps = 8` on MPS
-  Inductor, 2 role ports, `A = 1` / `A_max = 8` LCA binding). Record issued
+  cache + compact `torch.while_loop` frontier loop (2 role ports, `A = 1` /
+  `A_max = 8` LCA binding). Record issued
   commands and node IDs on the sentence tape; charge pump + per-op costs;
   apply Bellman credit to executed choices and local reconstruction credit at
   matched graph orders; publish updates only at brick commit.
@@ -145,7 +149,8 @@ if ready[target]:
   lanes against a small sequential WFF reference interpreter covering: partial
   mid-sentence cache reuse, open-binder cache bypass (`loves(x, y)`), role
   swaps, nested negation, quantifier scope, shadowing, correlated `loves(x,
-  x)`, disputed evidence, multi-pump continuation past `max_steps`, and
+  x)`, disputed evidence, a deep uncached chain completing in one
+  `torch.while_loop` pass with `0` host reads and `0` graph breaks, and
   explicit `A > A_max` flagging.
 - **Metrics & gates:** Report acknowledged **words/s** (projected SWAG on M4
   Max `MPS bf16` Inductor `--submit-every 2` once trained with low parse
