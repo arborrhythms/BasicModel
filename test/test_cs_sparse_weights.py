@@ -27,7 +27,8 @@ from test_basicmodel import _populate_test_config
 from symbol_fixtures import weigh
 
 # The fixture's concept is one percept band wide (.where and .when).
-_D = 16
+from architecture import WHEN_WIRES, WHERE_WIRES
+_D = WHERE_WIRES + WHEN_WIRES
 
 
 def _cs(nS=64, order=3, dim=_D, *, batch_size=1, order_limit=None, order_reservations=()):

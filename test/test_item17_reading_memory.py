@@ -6,6 +6,8 @@ import torch
 
 from test_item17_one_reconstruction import _grammar_free_text_model
 from test_item17_places import nominate
+from architecture import POINT_WIRES
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 
@@ -297,9 +299,8 @@ def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkey
         def requested_at(x, rows=None):
             # The place of the last look reaches ``look`` on proprioception's rows.
             if observed:
-                wanted = state.last_where[0].clone()
-                wanted[1] -= 1
-                torch.testing.assert_close(x.proprio[0, place], model.where_registry.band(wanted).flatten().to(x.proprio))
+                wanted = model.where_registry.span_band(state.last_where[0])
+                torch.testing.assert_close(x.proprio[0, place], wanted.to(x.proprio))
                 requested.append(tuple(state.last_where[0].tolist()))
             return units(x, rows)
 
@@ -334,7 +335,7 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
                 desired = (bank.span == bank.span.new_tensor([start, start + 1])).all(-1)
                 assert desired.sum() == 1
                 index = desired.int().argmax(-1)
-                place = bank.registry.encode('text', bank.span[..., 0]).detach()
+                place = bank.registry.encode('text', bank.span[..., 0])[..., :POINT_WIRES].detach()
                 direction = place[0, index] - place.mean(1)
                 rows, width = model.inputSpace.look_network.rows, direction.shape[-1]
                 tail = request.new_zeros(2 * width, *request.shape[1:])
@@ -382,12 +383,12 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
 def test_reduced_head_copies_only_reachable_payload_and_original_stamp():
     from Memory import LTM0, Ideas, OCCURRENCE, RELATION, SYMBOL
     from ReadingMemory import commit
-    source = Ideas(16, capacity=4, relation_capacity=32, address_domain='stm-v1', working=True)
-    source.append_idea(torch.ones(16))
-    row = source.append_idea(torch.arange(16.), referent=('sym', 7), trust=.75)
+    source = Ideas(_D, capacity=4, relation_capacity=32, address_domain='stm-v1', working=True)
+    source.append_idea(torch.ones(_D))
+    row = source.append_idea(torch.arange(float(_D)), referent=('sym', 7), trust=.75)
     name = source.row_name(row)
     root = OCCURRENCE, name
-    destination = LTM0(16, capacity=1, relation_capacity=8)
+    destination = LTM0(_D, capacity=1, relation_capacity=8)
     kept, = commit([source], [root], destination)
     assert kept == (OCCURRENCE, destination.row_name(0))
     assert len(destination) == 1 and not len(destination.parts)
@@ -397,7 +398,7 @@ def test_reduced_head_copies_only_reachable_payload_and_original_stamp():
     # The same occurrence used twice must still have just one physical copy.
     pair = source.parts.add(root, root, truth_plus=.5, truth_minus=.25)
     application = source.parts.add((SYMBOL, 9), (RELATION, pair), truth_plus=1.)
-    destination = LTM0(16, capacity=1, relation_capacity=8)
+    destination = LTM0(_D, capacity=1, relation_capacity=8)
     kept, = commit([source], [(RELATION, application)], destination)
     assert kept[0] == RELATION and len(destination) == 1 and len(destination.parts) == 2
     operator, operands = destination.parts.references(kept[1])
@@ -406,32 +407,32 @@ def test_reduced_head_copies_only_reachable_payload_and_original_stamp():
     assert destination.parts.references(operands[1]) == (copied, copied)
     assert destination.parts.truth_minus[operands[1]] == .25
     source.expire()
-    assert torch.equal(destination.slots[0], torch.arange(16.))
+    assert torch.equal(destination.slots[0], torch.arange(float(_D)))
 
 
 def test_retained_occurrence_references_survive_stm_expiry_and_restore():
     import weakref
     from Memory import LTM0, Ideas, OCCURRENCE
     from ReadingMemory import commit
-    destination = LTM0(16, capacity=4, relation_capacity=16)
-    previous = destination.append_idea(torch.ones(16), referent=('sym', 12))
+    destination = LTM0(_D, capacity=4, relation_capacity=16)
+    previous = destination.append_idea(torch.ones(_D), referent=('sym', 12))
     from SentenceStrata import IdeaStack
-    source = IdeaStack(16, capacity=8, relation_capacity=16)
+    source = IdeaStack(_D, capacity=8, relation_capacity=16)
     source.address_domain = destination.address_domain
     source._external_memory = weakref.ref(destination)
     durable_name = destination.row_name(previous)
-    first = source.append_idea(torch.arange(16.), name=10, referent=('ltm', source.address_domain, durable_name))
-    second = source.append_idea(-torch.arange(16.), referent=source.occurrence_of(first))
+    first = source.append_idea(torch.arange(float(_D)), name=10, referent=('ltm', source.address_domain, durable_name))
+    second = source.append_idea(-torch.arange(float(_D)), referent=source.occurrence_of(first))
     leaf = OCCURRENCE, source.row_name(second)
     root, = commit([source], [leaf], destination)
     assert len(destination) == 3
     assert destination.referent_of(1) == ('ltm', destination.address_domain, durable_name)
     assert destination.referent_of(2) == destination.occurrence_of(1)
     source.expire()
-    restored = LTM0(16, capacity=4, relation_capacity=16)
+    restored = LTM0(_D, capacity=4, relation_capacity=16)
     restored.load_state_dict(destination.state_dict())
     row = restored.index_of_row(root[1])
-    assert torch.equal(restored.slots[row], -torch.arange(16.))
+    assert torch.equal(restored.slots[row], -torch.arange(float(_D)))
     assert restored.referent_of(row) == restored.occurrence_of(1)
 
 
@@ -439,9 +440,9 @@ def test_bad_head_in_later_stream_cannot_partly_commit_batch():
     import pytest
     from Memory import LTM0, Ideas, OCCURRENCE
     from ReadingMemory import commit
-    source = Ideas(16, capacity=2, relation_capacity=8, address_domain='stm-v1', working=True)
-    row = source.append_idea(torch.ones(16))
-    target = LTM0(16, capacity=2, relation_capacity=8)
+    source = Ideas(_D, capacity=2, relation_capacity=8, address_domain='stm-v1', working=True)
+    row = source.append_idea(torch.ones(_D))
+    target = LTM0(_D, capacity=2, relation_capacity=8)
     with pytest.raises(ValueError, match="unavailable"):
         commit([source, source], [(OCCURRENCE, source.row_name(row)), (OCCURRENCE, 999)], target)
     assert len(target) == 0 and int(target.names_issued) == 0
@@ -450,9 +451,9 @@ def test_bad_head_in_later_stream_cannot_partly_commit_batch():
 def test_retaining_shared_relation_reuses_last_seat_across_streams():
     from Memory import LTM0, Ideas, RELATION, SYMBOL
     from ReadingMemory import commit
-    first = Ideas(16, capacity=1, relation_capacity=8, address_domain='stm-v1', working=True)
-    second = Ideas(16, capacity=1, relation_capacity=8, address_domain='stm-v1', working=True)
-    target = LTM0(16, capacity=1, relation_capacity=3)
+    first = Ideas(_D, capacity=1, relation_capacity=8, address_domain='stm-v1', working=True)
+    second = Ideas(_D, capacity=1, relation_capacity=8, address_domain='stm-v1', working=True)
+    target = LTM0(_D, capacity=1, relation_capacity=3)
     roots = []
     for source, handle in ((first, 2), (second, 4)):
         child = source.parts.add((SYMBOL, 20), (SYMBOL, 30), symbol=handle, surprise=.75)
@@ -469,10 +470,10 @@ def test_reserved_relation_handle_overflow_leaves_earlier_stream_untouched():
     import pytest
     from Memory import LTM0, Ideas, OCCURRENCE, RELATION, SYMBOL
     from ReadingMemory import commit
-    source = Ideas(16, capacity=1, relation_capacity=8, address_domain='stm-v1', working=True)
-    idea = source.append_idea(torch.ones(16))
+    source = Ideas(_D, capacity=1, relation_capacity=8, address_domain='stm-v1', working=True)
+    idea = source.append_idea(torch.ones(_D))
     link = source.parts.add((SYMBOL, 7), (SYMBOL, 8))
-    target = LTM0(16, capacity=2, relation_capacity=3)
+    target = LTM0(_D, capacity=2, relation_capacity=3)
     target.parts.add((SYMBOL, 2), (SYMBOL, 4), symbol=1)
     with pytest.raises(OverflowError, match='relation capacity'):
         commit((source, source), ((OCCURRENCE, source.row_name(idea)), (RELATION, link)), target)
@@ -482,8 +483,8 @@ def test_reserved_relation_handle_overflow_leaves_earlier_stream_untouched():
 def test_retained_pairs_follow_a_store_supplied_handle_allocator():
     from Memory import LTM0, Ideas, SYMBOL, RELATION
     from ReadingMemory import commit
-    source = Ideas(16, capacity=2, relation_capacity=16, address_domain='stm-v1', working=True)
-    target = LTM0(16, capacity=2, relation_capacity=16)
+    source = Ideas(_D, capacity=2, relation_capacity=16, address_domain='stm-v1', working=True)
+    target = LTM0(_D, capacity=2, relation_capacity=16)
     child = source.parts.add((SYMBOL, 20), (SYMBOL, 21))
     root = source.parts.add((RELATION, child), (SYMBOL, 42))
     target.parts.allocate = iter((12, 5)).__next__
@@ -495,10 +496,10 @@ def test_retained_pairs_follow_a_store_supplied_handle_allocator():
 
 def test_completed_idea_uses_the_winning_value_and_the_closing_clock():
     from Memory import Ideas, LTM0
-    working = Ideas(16, capacity=1, address_domain='stm-v1', working=True)
-    value = torch.arange(16.) / 12
+    working = Ideas(_D, capacity=1, address_domain='stm-v1', working=True)
+    value = torch.arange(float(_D)) / 12
     source = working.append_idea(value)
-    expected, actual = (LTM0(16, capacity=2) for _ in range(2))
+    expected, actual = (LTM0(_D, capacity=2) for _ in range(2))
     for store in (expected, actual):
         store._model_present = lambda: 37
     pair = (.75, .25)
@@ -517,10 +518,10 @@ def test_per_stream_roots_survive_restore_and_forget_reused_handles():
     from Memory import LTM0, SYMBOL
     from Proprioception import CarriedState
     from Occurrence import operand_name
-    memory = LTM0(16, capacity=4, percept_width=16, relation_capacity=8)
+    memory = LTM0(_D, capacity=4, percept_width=_D, relation_capacity=8)
     state = CarriedState()
     memory._temporal_owner = weakref.ref(state)
-    idea = memory.append_idea(torch.zeros(16))
+    idea = memory.append_idea(torch.zeros(_D))
     name = operand_name(memory.row_name(idea))
     relation = memory.parts.add((SYMBOL, 4), (SYMBOL, 5))
     state.publish_heads(16, [name, relation])

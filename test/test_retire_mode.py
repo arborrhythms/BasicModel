@@ -12,6 +12,7 @@ from Meaning import ConceptualMeaning
 from Models import BasicModel
 from ThoughtReferences import bindings, evidence_pair, has_open_slots, open_slots, with_slots
 from What import What, WhatAnswer
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def _open_whole(registry, part, whole):
@@ -233,7 +234,7 @@ def test_chooser_opened_read_reuses_unchanged_chain_and_stamp(monkeypatch, budge
     from meaning_fixtures import replay_thought_plan
     from test_normal_thought_controller import _catalog_world
     model, registry, memory, part, whole = _catalog_world(grammar_file=existence_grammar)
-    store = LTM0(16, capacity=8)
+    store = LTM0(_D, capacity=8)
     attach_clause_index(model, store, model.conceptualSpace)
     model.symbolSpace.ltm_store = store
     row = store.append_relation(part[1], whole[1], truth_plus=1.)

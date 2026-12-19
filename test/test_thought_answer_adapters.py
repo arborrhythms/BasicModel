@@ -9,6 +9,7 @@ import torch
 from Queries import ThoughtResult
 from QueryWork import QueryWorkBudget
 from test_normal_thought_controller import _catalog_world
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def test_bound_answer_preserves_the_three_roles_in_their_supplied_order():
@@ -95,7 +96,7 @@ def _open_goal(model, registry, part, whole):
     from ClauseRow import attach_clause_index
     from Meaning import ConceptualMeaning
     from ThoughtReferences import with_slots
-    store = LTM0(16, capacity=16)
+    store = LTM0(_D, capacity=16)
     attach_clause_index(model, store, model.conceptualSpace)
     model.symbolSpace.ltm_store = store
     store.append_relation(part[1], whole[1], truth_plus=1.)

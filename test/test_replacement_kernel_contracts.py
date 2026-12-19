@@ -9,6 +9,7 @@ from Memory import LTM0
 from test_cs_symbol_table import _cs
 from order_fixtures import force_order
 from test_thought_model_fixture import model_for
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def _world():
@@ -25,7 +26,7 @@ def _world():
         row = cs._csw_concept_row(cs._concept_source_order(ref[1]), ref[1])
         with torch.no_grad():
             cs.similarity_codebook.W[row].copy_(torch.eye(cs.nDim)[index])
-    store = LTM0(16, capacity=32)
+    store = LTM0(_D, capacity=32)
     model = model_for(cs, store)
     return model, model.grammatical_thoughts, store, refs
 

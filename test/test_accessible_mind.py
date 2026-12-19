@@ -41,7 +41,7 @@ def test_thought_effect_uses_cached_row_identity(monkeypatch):
     model = install(SimpleNamespace(conceptualSpace=cs, _concept_owner=lambda: cs))
     from ClauseRow import attach_clause_index
     from dataclasses import replace
-    store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store = Ideas(_D, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     attach_clause_index(SimpleNamespace(), store, cs)
     meaning = replace(_meaning(),role_refs=(('sym',member),None,None))
     address = store.append_meaning(meaning)
@@ -63,7 +63,7 @@ def test_thought_effect_uses_cached_row_identity(monkeypatch):
 
 def test_cue_fan_is_charged_and_scope_filters_before_ranking():
     from QueryWork import QueryWorkBudget
-    store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store = Ideas(_D, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     for i in range(12):
         store.append_meaning(_meaning(scope={"region": "selected" if i in (2, 3) else "elsewhere"}))
     work = QueryWorkBudget(5)
@@ -114,7 +114,7 @@ def test_query_retrieves_an_addressed_old_frame_without_an_implicit_write():
     from dataclasses import replace
     from test_cs_symbol_table import _cs
     from test_query_vp_boundaries import _context, _signature
-    store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store = Ideas(_D, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     fact = _meaning()
     oldest = store.append_meaning(fact, trust=.2)
     for _ in range(20):
@@ -157,14 +157,14 @@ def test_thought_retrieval_keeps_history_and_restores_episode_knowing(monkeypatc
     from test_normal_thought_controller import _catalog_world
     from Queries import ThoughtResult
     model, registry, memory, part, whole = _catalog_world()
-    store = model.symbolSpace.ltm_store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
-    fact = replace(ConceptualMeaning.from_description(torch.eye(16)[0]),
+    store = model.symbolSpace.ltm_store = Ideas(_D, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
+    fact = replace(ConceptualMeaning.from_description(torch.eye(_D)[0]),
                    role_refs=(part, None, None))
     from MemoryIndex import configure_model_index
     configure_model_index(model, store)
     oldest = append_content(store, fact, trust=.7)
     for _ in range(20):
-        append_content(store, ConceptualMeaning.from_description(torch.eye(16)[1]), trust=.1)
+        append_content(store, ConceptualMeaning.from_description(torch.eye(_D)[1]), trust=.1)
     cue = replace(fact, role_refs=(store.occurrence_of(oldest), None, None))
     cue_row = store.append_meaning(cue)
     with model._query_boundary_scope((0,)):
@@ -222,13 +222,13 @@ def test_higher_order_retrieval_seeds_discontinuous_members_only():
     higher = class_over(cs, [('sym', members[0]), ('sym', members[2])])
     cs._csw_concept_row(1, higher)
     meaning = _meaning()
-    held = ConceptualMeaning.from_description(torch.ones(16))
+    held = ConceptualMeaning.from_description(torch.ones(_D))
     from dataclasses import replace
     held = replace(held, role_refs=(('sym', higher), None, None))
     from clock_fixtures import install
     model = install(SimpleNamespace(conceptualSpace=cs, _concept_owner=lambda: cs))
     from ClauseRow import attach_clause_index
-    store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store = Ideas(_D, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     attach_clause_index(SimpleNamespace(), store, cs)
     address = store.append_meaning(held)
     assert not store.push_recalled(store.row(address),stream=0,work=QueryWorkBudget(32))
@@ -292,7 +292,7 @@ def test_nested_writes_are_shared_across_batch_positions():
     from dataclasses import replace
     child = _meaning()
     parent = child
-    store = Ideas(16, percept_width=0, capacity=4, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store = Ideas(_D, percept_width=0, capacity=4, relation_capacity=8192, address_domain='stm-v1', working=True)
     index = store.append_meaning(parent, )
     assert not hasattr(store, 'index_stream')
     first = store.cued_rows(child, references=(store.occurrence_of(index),), stream=0)['value']
@@ -309,17 +309,17 @@ def test_executor_cannot_emit_outside_its_declared_write_scope():
     signature = replace(signature, descriptor=replace(signature.descriptor,
         executor=lambda *args: {'write_target': S.PERCEPT.value}))
     with pytest.raises(ValueError, match='write scope'):
-        signature.invoke(_context(_cs()), torch.ones(16), torch.ones(16))
+        signature.invoke(_context(_cs()), torch.ones(_D), torch.ones(_D))
 
 
 def test_unnamed_vectors_cannot_offer_open_taxonomy_candidates():
     from test_normal_thought_controller import _catalog_world
     model, registry, _, _, _ = _catalog_world()
-    query = registry.form('part', torch.ones(16), torch.ones(16))
+    query = registry.form('part', torch.ones(_D), torch.ones(_D))
     candidates = registry.controller_candidates(query, query, query)
     assert any(candidate.semantic_id == 'part' for candidate in candidates)
     assert not any(candidate.semantic_id == 'part' and candidate.open_roles
                    for candidate in candidates)
     # ``part`` has no open-role form at all, so no vector can open one.
     with pytest.raises(ValueError, match='open-role'):
-        registry.form('part', torch.ones(16), open_roles=('argin2',))
+        registry.form('part', torch.ones(_D), open_roles=('argin2',))

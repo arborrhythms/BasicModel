@@ -14,6 +14,7 @@ from Meaning import ConceptualMeaning
 from QueryWork import QueryWorkBudget
 from RowTime import encoder
 from part_fixtures import native_store, symbol
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def tree(point, left, right, operation='change'):
@@ -25,10 +26,10 @@ def field(term):
 
 
 def test_resolved_sentence_compresses_to_one_idea_without_composing_edges():
-    store, ids = native_store(width=16, points=torch.eye(16)[:3], percept_width=16)
-    leaves = [Composition(torch.eye(16)[i], reference=ref) for i, ref in enumerate(ids)]
-    vp = tree(torch.eye(16)[3], leaves[1], leaves[2], 'verb')
-    clause = field(tree(torch.eye(16)[4], leaves[0], vp))
+    store, ids = native_store(width=16, points=torch.eye(_D)[:3], percept_width=16)
+    leaves = [Composition(torch.eye(_D)[i], reference=ref) for i, ref in enumerate(ids)]
+    vp = tree(torch.eye(_D)[3], leaves[1], leaves[2], 'verb')
+    clause = field(tree(torch.eye(_D)[4], leaves[0], vp))
     row = store.write_clause(clause)
     assert store.slots.shape == (32, 16)
     assert len(store) == 1 and len(store.parts) == 0
@@ -40,17 +41,17 @@ def test_resolved_sentence_compresses_to_one_idea_without_composing_edges():
 
 
 def pending_chain():
-    store, (said,) = native_store(width=16, points=torch.eye(16)[3:4], percept_width=16)
-    rows = [store.append_meaning(ConceptualMeaning.from_description(torch.eye(16)[i]),
+    store, (said,) = native_store(width=16, points=torch.eye(_D)[3:4], percept_width=16)
+    rows = [store.append_meaning(ConceptualMeaning.from_description(torch.eye(_D)[i]),
         ) for i in range(3)]
     owner = store._concept_owner()
     owner.mtm.open(store.occurrence_of(rows[2]), kind=None, value=store.slots[rows[2]], when=0, pending=True)
     he, she, unknown = [Composition(store.slots[row].clone(), reference=operand_name(store.row_name(row))) for row in rows]
-    word = Composition(torch.eye(16)[3], reference=said)
-    inner = tree(torch.eye(16)[4], word, unknown, 'part')
-    middle = tree(torch.eye(16)[5], she, inner, 'part')
-    outer = tree(torch.eye(16)[6], word, middle, 'part')
-    root = field(tree(torch.eye(16)[7], he, outer, 'part'))
+    word = Composition(torch.eye(_D)[3], reference=said)
+    inner = tree(torch.eye(_D)[4], word, unknown, 'part')
+    middle = tree(torch.eye(_D)[5], she, inner, 'part')
+    outer = tree(torch.eye(_D)[6], word, middle, 'part')
+    root = field(tree(torch.eye(_D)[7], he, outer, 'part'))
     written = {}
     result = store.write_clause(root, written_rows=written)
     return store, rows, said, root, written, result
@@ -101,7 +102,7 @@ def test_declared_nested_part_chain_preserves_typed_occurrences():
     owner = store._concept_owner()
     token = store.occurrence_of(rows[2])
     owner.mtm.open(token, kind=None, value=store.slots[rows[2]], when=0, pending=True)
-    changed = store.append_idea(torch.eye(16)[8])
+    changed = store.append_idea(torch.eye(_D)[8])
     owner.mtm.event(token, store.occurrence_of(changed), verb=said, role=0, when=1,
         before=store.slots[rows[2]])
     for name, value in before.items():
@@ -164,9 +165,9 @@ def test_content_recall_reenters_retained_identities_under_the_work_meter():
 
 
 def test_layout_checkpoint_is_versioned_and_never_resizes():
-    store = LTM0(16, capacity=4)
-    store.append_idea(torch.zeros(16))
-    restored = LTM0(16, capacity=4)
+    store = LTM0(_D, capacity=4)
+    store.append_idea(torch.zeros(_D))
+    restored = LTM0(_D, capacity=4)
     pointers = tuple(value.data_ptr() for value in restored.buffers())
     restored.load_state_dict(store.state_dict())
     assert tuple(value.data_ptr() for value in restored.buffers()) == pointers
@@ -174,7 +175,7 @@ def test_layout_checkpoint_is_versioned_and_never_resizes():
     with pytest.raises(ValueError, match='layout'):
         restored.load_state_dict(state)
     with pytest.raises(ValueError, match='capacity'):
-        LTM0(16, capacity=5).load_state_dict(store.state_dict())
+        LTM0(_D, capacity=5).load_state_dict(store.state_dict())
     parts = LTM1(capacity=8); parts.add((OCCURRENCE, 20), (SYMBOL, 2))
     other = LTM1(capacity=8); other.load_state_dict(parts.state_dict())
     state = copy.deepcopy(parts.state_dict()); state['ref_kinds'][1, 0] = 0
@@ -302,8 +303,8 @@ def test_kept_thought_writes_identity_value_and_inference_without_rewriting_chai
     identity = store.occurrence_of(rows[0])
     owner = store._concept_owner()
     owner.mtm.open(identity, kind=None, value=store.slots[rows[0]], when=0, pending=True)
-    value = torch.eye(16)[8]
-    meaning = ConceptualMeaning(torch.stack((store.slots[rows[0]], torch.zeros(16), value)),
+    value = torch.eye(_D)[8]
+    meaning = ConceptualMeaning(torch.stack((store.slots[rows[0]], torch.zeros(_D), value)),
         torch.ones(3, dtype=torch.bool), role_refs=(identity, ('sym', 42), store.occurrence_of(rows[1])),
         bindings={'_equality': True, '_producing_operation': 'recall', '_bound_roles': (('referent', 2),)},
         sentence_kind='relation')

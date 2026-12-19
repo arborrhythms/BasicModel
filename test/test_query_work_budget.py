@@ -15,6 +15,7 @@ from test_taxonomy_view import _ref, _world
 from test_cs_symbol_table import _cs
 from order_fixtures import force_order
 from test_query_vp_boundaries import _context
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def budget(limit):
@@ -58,7 +59,7 @@ def test_selected_operation_is_charged_before_its_executor():
     signature = ThoughtSignature(
         SimpleNamespace(semantic_id='recall', operand_roles=('argin1',)),
         descriptor, ('argin1',))
-    question = ConceptualMeaning.from_description(torch.ones(16))
+    question = ConceptualMeaning.from_description(torch.ones(_D))
     context = _context(_cs(), work=budget(0))
     result = signature.invoke(context, question)
     assert calls == [] and "work_budget" in result["incomplete"]
@@ -89,9 +90,9 @@ def test_addressed_truth_reads_share_one_budget_without_renewal(monkeypatch):
     ref = ('sym', cs.new_concept())
     force_order(cs, ref[1], 0)
     cs._csw_concept_row(0, ref[1])
-    meaning = replace(ConceptualMeaning.from_description(torch.ones(16)),
+    meaning = replace(ConceptualMeaning.from_description(torch.ones(_D)),
                       role_refs=(ref, None, None))
-    store = Ideas(16, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store = Ideas(_D, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
     append_content(store, meaning, trust=.6)
     append_content(store, meaning, trust=-.4)
     read, original = [], store.row

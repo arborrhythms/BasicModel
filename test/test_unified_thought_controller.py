@@ -5,6 +5,7 @@ import torch
 
 from Models import SelectedThoughtResult
 from test_normal_thought_controller import _catalog_world
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def _part_support(registry, x, y):
@@ -105,7 +106,7 @@ def test_cutoff_drains_the_episode_without_fresh_work(budget, with_expectation):
     from Layers import SymbolExpectation
     from Memory import LTM0
     model, registry, memory, part, whole = _catalog_world()
-    model.symbolSpace.ltm_store = LTM0(16, capacity=32)
+    model.symbolSpace.ltm_store = LTM0(_D, capacity=32)
     from ClauseRow import attach_clause_index
     from dataclasses import replace
     from ThoughtReferences import bindings
@@ -117,8 +118,8 @@ def test_cutoff_drains_the_episode_without_fresh_work(budget, with_expectation):
         _query_occurrence=store.occurrence_of(source)))
     if with_expectation:
         from test_sentence_expectation import admit
-        discourse = SymbolExpectation(4, 8, 8, concept_dim=8)
-        discourse.set_symbol_bank(torch.eye(discourse.concept_dim))
+        discourse = SymbolExpectation(4, 8, 8, concept_dim=_D)
+        discourse.set_symbol_bank(torch.eye(8, discourse.concept_dim))
         model.symbolSpace.expectation = discourse
         admit(discourse, question.roles)
         admit(discourse, question.roles)

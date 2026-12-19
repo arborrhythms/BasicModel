@@ -3,6 +3,7 @@ import copy
 import pytest
 import torch
 from architecture import WHERE_WIRES, WHEN_WIRES
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 # The percept band (.where and .when); in fixture(percept=True) the first
 # wire past it (8 -> 16) is the first of its four content wires.
@@ -104,9 +105,9 @@ def test_23_9_all_retained_occurrences_supply_exclusion_after_mtm_expires():
 
 def test_43_writes_at_one_present_take_distinct_names_and_no_time():
     from Memory import LTM0
-    store = LTM0(16, capacity=4)
+    store = LTM0(_D, capacity=4)
     store._model_present = lambda: 9
-    points = torch.rand(2, 16)
+    points = torch.rand(2, _D)
     rows = [store.append_idea(point) for point in points]
     for i, row in enumerate(rows):
         assert torch.equal(store.slots[row], points[i])
@@ -207,15 +208,15 @@ def test_43_63_time_and_concept_with_the_same_integer_keep_their_native_orders()
 @pytest.mark.parametrize('clock', (False, True))
 def test_47_a_checkpoint_of_before_the_one_clock_is_refused_without_loading(clock):
     from Memory import LTM0
-    source = LTM0(16, capacity=4)
+    source = LTM0(_D, capacity=4)
     for i in range(2):
-        source.append_idea(torch.eye(16)[i])
+        source.append_idea(torch.eye(_D)[i])
     checkpoint = copy.deepcopy(source.state_dict())
     checkpoint['truth_schema'] = torch.tensor(18)
     if clock:
         checkpoint['model_clock'] = checkpoint.pop('names_issued')
     before = {key: value.clone() for key, value in checkpoint.items() if torch.is_tensor(value)}
-    restored = LTM0(16, capacity=4)
+    restored = LTM0(_D, capacity=4)
     with pytest.raises(ValueError, match='before the one clock is refused'):
         restored.load_state_dict(checkpoint)
     assert len(restored) == 0
@@ -238,13 +239,13 @@ def test_41_relations_keep_pair_trust_activity_and_operand_position():
 
 def test_41_44_52_ideas_keep_flat_entries_and_immutable_signed_trust():
     from Memory import LTM0
-    store = LTM0(16, capacity=4, episodic_concepts=2)
+    store = LTM0(_D, capacity=4, episodic_concepts=2)
     # The tree columns hold the durable STM roots (eaeed6868d).
     assert set(store.columns) == {'slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names',
                                   'tree_links', 'tree_bands'}
     assert store.episodic_concepts.shape == (4, 2)
-    first = store.append_idea(torch.ones(16), trust=-.6)
-    second = store.append_idea(torch.ones(16), trust=-.6)
+    first = store.append_idea(torch.ones(_D), trust=-.6)
+    second = store.append_idea(torch.ones(_D), trust=-.6)
     assert (first, second, len(store)) == (0, 1, 2)
     torch.testing.assert_close(store.trust[:2], torch.full((2,), -.6))
     assert float(store.activity[first]) == pytest.approx(.5)
@@ -275,12 +276,12 @@ def legacy_idea_state(store):
 def test_47_an_old_layout_is_refused_before_any_destination_changes(model_load):
     from Memory import LTM0
     from MemoryCheckpoint import prepare
-    source = LTM0(16, capacity=4, episodic_concepts=2)
-    source.append_idea(torch.eye(16)[0], trust=.7)
+    source = LTM0(_D, capacity=4, episodic_concepts=2)
+    source.append_idea(torch.eye(_D)[0], trust=.7)
     checkpoint = legacy_idea_state(source)
     checkpoint['truth_minus'][0] = .3
-    target = LTM0(16, capacity=4, episodic_concepts=2)
-    target.append_idea(torch.eye(16)[1], trust=-.6)
+    target = LTM0(_D, capacity=4, episodic_concepts=2)
+    target.append_idea(torch.eye(_D)[1], trust=-.6)
     destination = target
     if model_load:
         destination = torch.nn.Module()
@@ -337,8 +338,8 @@ def test_42_activity_promotes_a_row_once_and_keeps_its_native_order():
 def test_42_discarded_trial_reads_leave_activity_unchanged_and_selected_reads_apply_once():
     from Memory import LTM0
     from MemoryActivity import accessed, trial_activity, snapshot, restore, read_stream
-    store = LTM0(16, capacity=4)
-    rows = [store.append_idea(torch.eye(16)[i]) for i in range(2)]
+    store = LTM0(_D, capacity=4)
+    rows = [store.append_idea(torch.eye(_D)[i]) for i in range(2)]
     before = store.activity.clone()
     @read_stream('stream')
     def read(*, stream, row):
@@ -432,9 +433,9 @@ def test_42_activity_drives_both_store_passes_and_permanent_rows_survive():
     from Memory import LTM0
     from MemoryActivity import accessed
     from Forgetting import ForgettingConfig, forget
-    store = LTM0(16, capacity=4, relation_capacity=4)
+    store = LTM0(_D, capacity=4, relation_capacity=4)
     for i, surprise in enumerate((.2, .4, 1., .8)):
-        store.append_idea(torch.eye(16)[i], surprise=surprise)
+        store.append_idea(torch.eye(_D)[i], surprise=surprise)
         if i < 3:
             store.parts.add(10+i, 20+i, surprise=surprise)
         else:
@@ -457,9 +458,9 @@ def test_42_activity_drives_both_store_passes_and_permanent_rows_survive():
 def test_43_time_named_relation_survives_other_occurrences_forgetting():
     from Memory import LTM0, OCCURRENCE, SYMBOL
     from Forgetting import ForgettingConfig, forget
-    store = LTM0(16, capacity=4)
+    store = LTM0(_D, capacity=4)
     for i in range(4):
-        store.append_idea(torch.eye(16)[i], surprise=.1 if i < 2 else .8)
+        store.append_idea(torch.eye(_D)[i], surprise=.1 if i < 2 else .8)
     reference = store.occurrence_of(2)
     relation = store.parts.add((OCCURRENCE, reference[-1]), (SYMBOL, 10), truth_plus=.6)
     assert store.parts.find((OCCURRENCE, reference[-1]), (SYMBOL, 10)) == relation
@@ -529,7 +530,7 @@ def test_selected_activity_rounds_once_after_combining_stream_counts(device):
     from MemoryActivity import Activity, ReadEffect, apply
     if device == 'mps' and not torch.backends.mps.is_available():
         pytest.skip('requires Metal')
-    store = LTM0(16, capacity=128).to(device)
+    store = LTM0(_D, capacity=128).to(device)
     start = torch.rand(128, generator=torch.Generator().manual_seed(1505))
     start[:4] = torch.tensor([0., .5, 1., .125])
     for step in (.1, 2.**-25, .009999999999999998, 1e-310):

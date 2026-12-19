@@ -22,6 +22,7 @@ from What import What
 from reasoning import TruthGroundedReasoner
 from test_cs_symbol_table import _cs
 from test_query_vp_boundaries import _context
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def _model():
@@ -63,7 +64,7 @@ def _fixture():
 
     def invoke(row=0):
         return signature.invoke(
-            replace(context, row=row), torch.ones(16), torch.ones(16)
+            replace(context, row=row), torch.ones(_D), torch.ones(_D)
         )
 
     return model, invoke, calls
@@ -208,7 +209,7 @@ def test_every_input_execution_entry_masks_checked_queries(monkeypatch, entry):
         boundary=model._assert_query_boundary)
 
     def query(*args, **kwargs):
-        signature.invoke(context, torch.ones(16), torch.ones(16))
+        signature.invoke(context, torch.ones(_D), torch.ones(_D))
         raise AssertionError("input execution escaped its phase mask")
 
     if entry == "explicit_state":
@@ -289,7 +290,7 @@ def test_reconstruction_completion_keeps_query_executors_masked(monkeypatch):
     import SentenceField
     model.word_brackets = True
     monkeypatch.setattr(SentenceField, "completed",
-        lambda *args: signature.invoke(context, torch.ones(16), torch.ones(16)))
+        lambda *args: signature.invoke(context, torch.ones(_D), torch.ones(_D)))
     with pytest.raises(RuntimeError, match="sentence|query|queries"):
         model._complete_input_reconstruction()
     assert calls == []
@@ -381,7 +382,7 @@ def test_compiled_input_cannot_execute_queries_during_trace_or_eager_island(
         boundary=model._assert_query_boundary)
 
     def body(value, **kwargs):
-        signature.invoke(context, torch.ones(16), torch.ones(16))
+        signature.invoke(context, torch.ones(_D), torch.ones(_D))
         return value.sin()
 
     if eager_island:

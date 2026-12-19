@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,7 +22,7 @@ def test_55a_one_clock_and_no_second_counter_is_read_as_time():
         for name in names:
             assert name not in text, (file, name)
     # A store names its rows by a count and keeps no clock of its own.
-    for store in (LTM0(20, capacity=2, percept_width=16), Ideas(12, 2, address_domain='stm-v1', working=True)):
+    for store in (LTM0(_D + 4, capacity=2, percept_width=_D), Ideas(12, 2, address_domain='stm-v1', working=True)):
         assert 'names_issued' in dict(store.named_buffers())
         assert not any('clock' in name for name, _ in store.named_buffers())
 
@@ -181,12 +182,12 @@ def test_55e_a_row_promoted_to_a_concept_keeps_the_time_its_idea_holds():
     from Memory import LTM0
     from MemoryConsolidation import _content
     from RowTime import encoder
-    store = LTM0(20, capacity=2, percept_width=16)
+    store = LTM0(_D + 4, capacity=2, percept_width=_D)
     store._model_present = lambda: 9
-    idea = torch.ones(20)
-    idea[12:16] = encoder().encode(4)
+    idea = torch.ones(_D + 4)
+    idea[_D - 4:_D] = encoder().encode(4)
     row = store.append_idea(idea)
-    torch.testing.assert_close(_content(store, row)[12:16], encoder().encode(4).float(), rtol=0, atol=0)
+    torch.testing.assert_close(_content(store, row)[_D - 4:_D], encoder().encode(4).float(), rtol=0, atol=0)
 
 
 def test_55f_the_code_on_the_model_follows_every_advance_of_the_clock():

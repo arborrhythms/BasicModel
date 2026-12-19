@@ -5,6 +5,7 @@ import pytest
 import torch
 
 from test_normal_thought_controller import _catalog_world
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 @pytest.mark.parametrize('change', [
@@ -79,7 +80,7 @@ def test_memory_attention_is_bounded_metered_and_row_local():
     model, registry, _, part, whole = _catalog_world()
     memory = WhatInteractionMemory(batch=2, capacity=64, detach_mode='episode')
     model.symbolSpace.what_memory = memory
-    store = model.symbolSpace.ltm_store = LTM0(16, capacity=16)
+    store = model.symbolSpace.ltm_store = LTM0(_D, capacity=16)
     from ThoughtReferences import with_slots
     from test_item6_2_thinking import open_part
     question = open_part(registry, whole, 0)

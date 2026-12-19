@@ -10,6 +10,7 @@ from Meaning import ConceptualMeaning
 from Queries import GrammaticalThoughtRegistry, _existing_row
 from test_cs_symbol_table import _cs
 from test_query_vp_boundaries import _context
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def _request():
@@ -32,7 +33,7 @@ def _request():
     # no fixture call seats the Part operand to form its thought request.
     vp = registry._reference(('symbolic-definition', 'isEqual'))
     request = ConceptualMeaning(
-        torch.stack((torch.ones(16), registry._payload(vp), torch.ones(16))),
+        torch.stack((torch.ones(_D), registry._payload(vp), torch.ones(_D))),
         torch.ones(3, dtype=torch.bool),
         role_refs=(('sym', inner), vp, ('sym', right)))
     return cs, registry, request, witness

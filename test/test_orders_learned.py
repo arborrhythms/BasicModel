@@ -13,14 +13,14 @@ from nomination_fixtures import recurrent_word
 def equality_fixture():
     from test_cs_sparse_weights import _cs
     from Spaces import _concept_alloc_of
-    cs = _cs(nS=128, order=3, dim=24)
+    cs = _cs(nS=128, order=3, dim=36)
     return cs, cs._fixture_occurrences, _concept_alloc_of(cs)
 
 
 def event(cs, store, place, *, order=0, value=.5, token=False):
     from Meaning import ConceptualMeaning
     from architecture import WHERE_WIRES
-    point = torch.zeros(24)
+    point = torch.zeros(36)
     point[0] = value
     point[-(WHERE_WIRES + 4)] = place
     meaning = ConceptualMeaning.from_description(point)

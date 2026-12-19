@@ -11957,7 +11957,9 @@ class PartSpace(Space):
         # claim. Input-determined (byte positions), so eval forwards stay bit-identical.
         _w_enc = self.subspace.whereEncoding
         if self._meronomy_words and _w_enc.nDim > 0:
-            _w_idx = [int(i) for i in _w_enc.resolve(muxed_width)]
+            # The space's band holds a start and an end. The registry's encoder,
+            # installed later, is one point wide and would name half of it.
+            _w_idx = list(self._radix_where_indices)
             # Only stamp when the band lies past the percept content columns.
             if _w_idx and content_width <= _w_idx[0] < muxed_width:
                 registry = getattr(self, 'where_registry', None)

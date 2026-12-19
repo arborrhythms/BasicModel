@@ -4,6 +4,7 @@ import torch
 from torch.nn import functional as F
 
 from PerceptProperties import counts_in_spans
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 @pytest.mark.parametrize('device', ['cpu', 'mps'])
@@ -553,9 +554,9 @@ def test_meaning_shares_only_validated_metadata_and_keeps_its_roles():
 def test_occupied_row_names_follow_compaction_checkpoint_and_external_writes():
     from copy import deepcopy
     from Memory import LTM0
-    store = LTM0(16, capacity=4)
+    store = LTM0(_D, capacity=4)
     for _ in range(3):
-        store.append_idea(torch.ones(16))
+        store.append_idea(torch.ones(_D))
     names = [store.row_name(i) for i in range(3)]
     saved = deepcopy(store.state_dict())
     store.compact_rows([2, 0])

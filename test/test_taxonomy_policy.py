@@ -8,6 +8,7 @@ from reasoning import QuerySpec
 from test_cs_symbol_table import _cs
 from order_fixtures import force_order
 from test_thought_model_fixture import model_for
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def _part_support(model, x, y):
@@ -18,7 +19,7 @@ def _part_support(model, x, y):
 
 def _setup():
     cs = _cs(nS=128)
-    store = LTM0(16, capacity=32)
+    store = LTM0(_D, capacity=32)
     model = model_for(cs, store)
     bases = tuple(cs.new_concept() for _ in range(3))
     for base in bases:
@@ -32,7 +33,7 @@ def _setup():
 
 def test_numeric_world_evidence_cannot_establish_taxonomic_inclusion():
     cs, (a, b, _), store, model = _setup()
-    store.append_meaning(ConceptualMeaning.from_description(torch.eye(16)[0]), trust=1)
+    store.append_meaning(ConceptualMeaning.from_description(torch.eye(_D)[0]), trust=1)
     # The registered part relation reads conceptual containment; the world
     # row neither supports nor refutes it.
     result = model.reason_about(QuerySpec.from_surface('part', a, b))
@@ -59,7 +60,7 @@ def test_unrelated_true_episode_cannot_establish_the_next_parent_relation():
         addressed = context.ltm.end_evidence(store.occurrence_of(row),
             max_records=context.max_records, work=context.work)
     assert addressed['support_true'] == 1
-    model.symbolSpace.ltm_store=LTM0(16,capacity=32)
+    model.symbolSpace.ltm_store=LTM0(_D,capacity=32)
     cs._concept_allocator.parts.remove(a[1], b[1])
     result = model.reason_about(QuerySpec.from_surface('part', a, b))
     # The true episode does not enter the conceptual part read.

@@ -10,6 +10,7 @@ from reasoning import QuerySpec, TruthGroundedReasoner, TRUE, UNKNOWN
 from test_thought_model_fixture import model_for
 from test_cs_symbol_table import _cs
 from order_fixtures import force_order
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def _world():
@@ -21,7 +22,7 @@ def _world():
                  for base in bases)
     for ref in refs:
         cs._csw_concept_row(cs._concept_source_order(ref[1]), ref[1])
-    cs._ltm_store = LTM0(16, capacity=16)
+    cs._ltm_store = LTM0(_D, capacity=16)
     return cs, refs, TruthGroundedReasoner(model_for(cs, cs._ltm_store),
                                           store=cs._ltm_store)
 
@@ -76,7 +77,7 @@ def test_normal_entry_does_not_verify_generated_vectors_as_taxonomy():
     edge = cs._ltm_store.parts.find(a[1], b[1])
     assert len(cs._ltm_store) == 0 and cs._ltm_store.parts.contains(edge)
     assert cs._ltm_store.parts.truth_plus[edge] == 1
-    vectors = QuerySpec.from_surface("part", torch.eye(16)[0], torch.ones(16))
+    vectors = QuerySpec.from_surface("part", torch.eye(_D)[0], torch.ones(_D))
     anonymous = reasoner.model.reason_about(vectors)
     assert anonymous.result.domain == "conceptual-containment"
     assert anonymous.support_true == 1
@@ -88,7 +89,7 @@ def test_normal_controller_does_not_certify_a_world_row_as_taxonomy():
     cs, (a, b, _), reasoner = _world()
     from Meaning import ConceptualMeaning
     cs._ltm_store.append_meaning(ConceptualMeaning.from_description(
-        torch.eye(16)[0]),  trust=1)
+        torch.eye(_D)[0]),  trust=1)
     result = reasoner.model.reason_about(QuerySpec.from_surface("part", a, b))
     # The registered part relation reads conceptual containment only; the
     # world row does not enter it.
@@ -106,7 +107,7 @@ def test_budget_cutoff_and_missing_identity_are_unknown_with_diagnostics():
     result = reasoner.evaluate(QuerySpec.from_surface("part", a, c), max_steps=1)
     assert result["posture"] == UNKNOWN
     assert "traversal_limit" in result["incomplete"]
-    result = reasoner.evaluate(QuerySpec.from_surface("part", torch.zeros(16), torch.zeros(16)))
+    result = reasoner.evaluate(QuerySpec.from_surface("part", torch.zeros(_D), torch.zeros(_D)))
     assert result["posture"] == UNKNOWN
     assert "unbound_concept_reference" in result["incomplete"]
 

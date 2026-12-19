@@ -13,10 +13,11 @@ from order_fixtures import force_order
 from Language import Grammar
 from Queries import GrammaticalThoughtRegistry, THOUGHT_EXECUTORS, ThoughtSignature, _existing_row
 from test_query_vp_boundaries import _context, _signature
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def _meaning():
-    return replace(ConceptualMeaning.from_description(torch.eye(16)[0]),
+    return replace(ConceptualMeaning.from_description(torch.eye(_D)[0]),
                    scope={"place": "workshop"})
 
 
@@ -26,7 +27,7 @@ def test_content_query_keeps_all_roles_and_conflicting_fact_sources():
     for ref in refs:
         force_order(cs, ref[1], 0)
         cs._csw_concept_row(0, ref[1])
-    store = Ideas(16, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store = Ideas(_D, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
     from index_fixtures import one_hot_unfold
     idea = replace(_meaning(), role_refs=(refs[0], None, None))
     first = store.append_meaning(idea,  trust=0.6)
@@ -86,8 +87,8 @@ def test_removed_quantize_raises_without_symbol_snapping():
 def test_query_does_not_fill_an_unconstrained_name_from_a_held_row():
     from meaning_fixtures import unsupported as question
     cs = _cs()
-    store = Ideas(16, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
-    retained = ConceptualMeaning.from_description(torch.ones(16))
+    store = Ideas(_D, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
+    retained = ConceptualMeaning.from_description(torch.ones(_D))
     row = store.append_meaning(retained,  evidence=(1., 0.))
     memory = SimpleNamespace(retrieved_frames=lambda **kwargs: (store.row(row),))
     context = _context(cs, store=store, memory=memory)
@@ -116,14 +117,14 @@ def test_wrong_domain_and_types_fail_before_execution():
 def test_equality_executor_rejects_width_truncation_and_nonfinite_values():
     context = _context(_cs())
     result = _signature('equal', 'argin1', 'argin2').invoke(
-        context, torch.ones(16), torch.ones(16))
+        context, torch.ones(_D), torch.ones(_D))
     assert result["support_true"] == 1
     with pytest.raises(ValueError, match="width"):
         _signature('equal', 'argin1', 'argin2').invoke(
-            context, torch.ones(16), torch.ones(4))
+            context, torch.ones(_D), torch.ones(4))
     with pytest.raises((ValueError, FloatingPointError), match="finite"):
         _signature('equal', 'argin1', 'argin2').invoke(
-            context, torch.ones(16), torch.full((16,), float("nan")))
+            context, torch.ones(_D), torch.full((_D,), float("nan")))
 
 
 

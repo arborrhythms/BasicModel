@@ -15,6 +15,7 @@ from test_cs_sparse_weights import _cs, _mint_row
 from test_item17_places import model_for
 from test_query_vp_boundaries import _context, _signature
 from symbol_fixtures import readable, weigh
+from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 def test_boundary_thought_finds_contiguous_whole_and_rejects_intruder():
@@ -179,7 +180,7 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
     assert not torch.allclose(encoded[0], encoded[-1], atol=0.5)
 
     state = STMChunks.empty(2, 4, 8, percepts=2)
-    assert len(state) == len(STMChunks.FIELDS) == 24
+    assert len(state) == len(STMChunks.FIELDS) == 25
     assert STMChunks.STATE == 21
     assert STMChunks.RECENCY == 22
     assert STMChunks.REMEMBERED == 23
@@ -194,8 +195,8 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
 
     # No row is reused: a repeated write is a new row, and no label beside
     # the store tells two readings apart.
-    ltm = LTM0(16, 16, percept_width=16)
-    vec = torch.zeros(16); vec[0] = 0.8; vec[2] = 0.4
+    ltm = LTM0(_D, 16, percept_width=_D)
+    vec = torch.zeros(_D); vec[0] = 0.8; vec[2] = 0.4
     m = ConceptualMeaning.from_description(vec)
     other = ConceptualMeaning.from_description(vec.roll(1))
     r0 = ltm.append_meaning(m, trust=0.7)
