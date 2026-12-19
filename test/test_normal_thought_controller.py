@@ -74,15 +74,6 @@ def _catalog_world(grammar_file='complete.grammar'):
     return model, registry, memory, part, whole
 
 
-def _with_what_wrapper(language, entry):
-    """Mark a completed structural program interrogative through grammar."""
-    local = next(
-        index for index, rule in enumerate(language._compose_unary_rules)
-        if rule.method_name == "ask")
-    return replace(entry, actions=torch.cat((entry.actions, torch.tensor(
-        [[2, local, -1]], dtype=entry.actions.dtype))))
-
-
 def test_normal_controller_selects_a_catalog_operation_not_used_by_the_parse(monkeypatch):
     """An unparsed action enters the stream but cannot close an unrelated goal."""
     model, registry, memory, part, whole = _catalog_world()
@@ -224,54 +215,6 @@ def test_typed_prediction_result_is_detached_before_history_or_checkpoint():
     assert not replayed.result.value.presence_logits.requires_grad
 
 
-def test_what_subgoal_descends_executes_returns_and_causally_carries_evidence(monkeypatch):
-    from test_item6_2_thinking import chain_world
-    model, registry, store, (part, whole, last), chosen = chain_world(monkeypatch)
-    memory = model._what_memory()
-    from QueryWork import QueryWorkBudget
-
-    from meaning_fixtures import unsupported
-    inner = registry.form('part', part, last)
-    inner = unsupported(replace(inner, role_refs=(part, None, last),
-        bindings={'_query_relation': 'part'}), (('relation', 1),))
-    prior = memory.begin_thought_episode(inner, work_budget=2)
-    memory.finish_thought(inner, support_true=0.0, evidence_kind="subgoal")
-    memory.end_what_episode()
-    # Recall supplies premises; the child explicitly infers their conclusion.
-    choose_chain = model._choose_selected_thought_action
-    entered = []
-    def choose(root, active, actions, **kwargs):
-        if not entered:
-            entered.append(True)
-            return next(action for action in actions if action is not None and action.semantic_id == 'ask')
-        return choose_chain(root, active, actions, **kwargs)
-    monkeypatch.setattr(model, '_choose_selected_thought_action', choose)
-    with model._query_boundary_scope((0,)):
-        outer = registry.form(
-            "ask", memory.thought_reference(memory.thought_history()[0]),
-            context=model._thought_grammar_context(
-                inner, row=0, work=QueryWorkBudget(8), continuation=None),
-        )
-        result = model.run_selected_thought(outer, row=0, work_budget=64)
-
-    state = memory.thought_state()
-    assert state.finished and state.level == 0
-    assert result.evidence["support_true"] == 1
-    assert result.work.spent == state.work_spent
-    records = memory.thought_history()
-    latest = records[-10:]
-    assert [record.kind for record in latest] == [
-        "begin", "thought", "descend", "thought", "thought", "thought", "thought", "return", "thought", "finish",
-    ]
-    assert latest[1].meaning.role_refs == outer.role_refs
-    assert latest[2].meaning.role_refs == inner.role_refs
-    assert latest[7].support_true == 1
-    assert any(ref[0] == "thought" for ref in latest[7].sources)
-    assert [record.operation for record in latest if record.kind == "thought"] == [
-        "ask", "recall", "recall", "infer", "conclude", "conclude"]
-    memory.end_what_episode()
-
-
 def test_selected_controller_requires_the_completed_boundary_before_any_read():
     model, registry, _memory, part, whole = _world()
     question = registry.form("part", part, whole)
@@ -288,7 +231,7 @@ def test_completed_compose_program_enters_normal_controller_before_legacy_thinki
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, _leaves, program, _part, _whole = (
-        _program_owner(monkeypatch, interrogative=True))
+        _program_owner(monkeypatch))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []
@@ -440,7 +383,7 @@ def test_selected_program_resolution_releases_completed_eval_episode(monkeypatch
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, _leaves, program, _part, _whole = (
-        _program_owner(monkeypatch, interrogative=True))
+        _program_owner(monkeypatch))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []
@@ -495,7 +438,7 @@ def test_normal_boundary_refuses_unproved_semantic_meaning_as_its_answer_seed(mo
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, _leaves, program, _part, _whole = (
-        _program_owner(monkeypatch, interrogative=True))
+        _program_owner(monkeypatch))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []
@@ -546,7 +489,7 @@ def test_normal_boundary_keeps_selected_prediction_provisional(
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, _leaves, program, _part, _whole = (
-        _program_owner(monkeypatch, interrogative=True))
+        _program_owner(monkeypatch))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []
@@ -620,7 +563,7 @@ def test_normal_boundary_retains_the_unproved_controller_selected_operation(monk
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, _leaves, program, _part, _whole = (
-        _program_owner(monkeypatch, interrogative=True))
+        _program_owner(monkeypatch))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []
@@ -679,7 +622,7 @@ def test_selected_program_precedes_the_legacy_surface_reasoner(monkeypatch):
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, _leaves, program, _part, _whole = (
-        _program_owner(monkeypatch, interrogative=True))
+        _program_owner(monkeypatch))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []
@@ -738,7 +681,7 @@ def test_normal_boundary_never_falls_back_to_the_legacy_surface_reasoner(
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, _leaves, program, _part, _whole = (
-        _program_owner(monkeypatch, interrogative=False))
+        _program_owner(monkeypatch))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []
@@ -798,7 +741,7 @@ def test_normal_what_uses_the_selected_thought_without_a_legacy_slot(monkeypatch
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, _leaves, program, _part, _whole = (
-        _program_owner(monkeypatch, interrogative=True))
+        _program_owner(monkeypatch))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []
@@ -844,7 +787,7 @@ def test_normal_what_uses_the_selected_thought_without_a_legacy_slot(monkeypatch
             concepts=produced, percepts=produced, surface=produced, texts=('',), trace=())
     monkeypatch.setattr(model, "reverseOutput", rendered)
 
-    answer = model.ask(WhatQuestion.inference(0), execution=execution)
+    answer = model._answer_batch(WhatQuestion.inference(0), execution=execution)
 
     assert answer.available and answer.ltm_slot is None
     assert len(memory.get_what_slots()) == 0
@@ -859,7 +802,7 @@ def test_selected_row_cannot_open_a_second_controller_for_another_row(monkeypatc
     from test_selected_relation_meaning import _program_owner
 
     cs, grammar, _legacy_registry, language, _leaves, program, _part, _whole = (
-        _program_owner(monkeypatch, interrogative=True))
+        _program_owner(monkeypatch))
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     model = BasicModel()
     model.spaces = []

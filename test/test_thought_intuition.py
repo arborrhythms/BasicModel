@@ -618,7 +618,7 @@ def test_retained_mtm_transient_operand_uses_its_working_value_and_rejects_unkno
 
 
 @pytest.mark.parametrize('source_pair', [(1., 0.), (.3, .8)])
-def test_returned_intuition_proof_does_not_certify_an_unchanged_parent(source_pair, monkeypatch):
+def test_empty_intuition_proof_does_not_certify_an_unchanged_open_goal(source_pair, monkeypatch):
     from test_item6_2_thinking import world, run
     from ThoughtReferences import with_slots, evidence_pair, open_slots
     from thought_fold import fold
@@ -628,45 +628,37 @@ def test_returned_intuition_proof_does_not_certify_an_unchanged_parent(source_pa
         (('referent', 0), ('referent', 2)), pair=source_pair)
     chosen = []
     def choose(root, active, actions, **kwargs):
-        if chosen and None in actions:
-            return None
-        operation = 'ask' if not chosen else 'infer'
-        value = next(action for action in actions if action is not None and action.semantic_id == operation
-                     and (operation != 'infer' or action.open_roles == ('argin2',)))
-        chosen.append(operation)
-        return value
+        # Empty intuition is a recorded result, but cannot close an open goal.
+        assert None not in actions
+        chosen.append('infer')
+        return next(action for action in actions if action is not None
+                    and action.semantic_id == 'infer' and action.open_roles == ('argin2',))
     monkeypatch.setattr(model, '_choose_selected_thought_action', choose)
-    # Empty intuition is a recorded result, but cannot close an open child
-    # (§3.6). The next attempt exhausts the same work budget; the caller and
-    # the empty proof retain their own propositions.
-    result = run(model, goal, work_budget=13)
-    assert chosen == ['ask', 'infer', 'infer'] and result.work.spent == 13
-    assert result.meaning.role_refs == goal.role_refs and open_slots(result.meaning)
+    result = run(model, goal, work_budget=11)
+    assert chosen == ['infer', 'infer'] and result.work.spent == 11
+    assert result.meaning.role_refs == goal.role_refs and open_slots(result.meaning) == open_slots(goal)
     assert evidence_pair(result.meaning) == source_pair
-    returned = next(record for record in result.records if record.kind == 'return')
     proof = next(record for record in result.records if record.result is not None
                  and 'intuition_derivation' in record.result.evidence)
     assert proof.result.evidence['intuition_derivation'] == ()
     assert (proof.support_true, proof.support_false) == (0., 0.)
-    assert 'intuition_derivation' not in returned.result.evidence
-    assert (returned.support_true, returned.support_false) == source_pair
-    assert result.result.semantic_id == 'ask'
-    assert 'intuition_derivation' not in result.records[-1].result.evidence
-    assert model._what_memory().thought_reference(returned) in result.records[-1].sources
+    # The finish keeps the goal's own pair and carries no proof of it.
+    assert result.records[-1].kind == 'finish' and result.records[-1].result is None
+    assert (result.records[-1].support_true, result.records[-1].support_false) == source_pair
     assert fold(result.records).finished
     corrupt = tuple(replace(record, support_true=.5) if record is proof else record
                     for record in result.records)
     with pytest.raises(ValueError, match='intuition pair differs'):
         fold(corrupt)
     # A changed pair on the same proposition still carries its proof and is
-    # checked by replay. Only the unrelated parent/child attribution is removed.
+    # checked by replay. Only the unrelated goal's attribution is removed.
     from ThoughtStream import completion_result
-    child = proof.result.evidence['meaning']
-    assert completion_result(with_slots(child, (), pair=(.5, 0.)), proof.result) is proof.result
+    concluded = proof.result.evidence['meaning']
+    assert completion_result(with_slots(concluded, (), pair=(.5, 0.)), proof.result) is proof.result
 
 
 @pytest.mark.parametrize('dtype', (torch.float32, torch.float64))
-def test_finish_keeps_an_empty_child_proof_off_an_open_zero_referent(dtype, request):
+def test_finish_keeps_an_empty_proof_off_an_open_zero_referent(dtype, request):
     if dtype == torch.float64:
         request.getfixturevalue('on_the_host')
     from types import MappingProxyType
@@ -678,14 +670,14 @@ def test_finish_keeps_an_empty_child_proof_off_an_open_zero_referent(dtype, requ
     child = with_slots(empty, (), pair=(0., 0.))
     caller = with_slots(replace(empty, sentence_kind='idea'), (('referent', 0),),
                         pair=(1., 1.), source_evidence=(1., 1.))
-    proof = ThoughtResult('ask', 'conceptual-subgoal', 'idea', 'unverified', child,
+    proof = ThoughtResult('infer', 'symbolic-derivation', 'concept', 'inference', child,
         MappingProxyType({'meaning': child, 'intuition_derivation': (), 'support_true': 0., 'support_false': 0.}))
     assert torch.equal(caller.roles, child.roles) and torch.equal(caller.role_mask, child.role_mask)
     assert completion_result(caller, proof) is None
     assert completion_result(with_slots(child, (), pair=(1., 1.)), proof) is proof
 
 
-def test_empty_child_proof_does_not_certify_a_zero_valued_witnessed_caller():
+def test_empty_proof_does_not_certify_a_zero_valued_witnessed_goal():
     from types import MappingProxyType
     from Meaning import ConceptualMeaning
     from Queries import ThoughtResult
@@ -694,15 +686,15 @@ def test_empty_child_proof_does_not_certify_a_zero_valued_witnessed_caller():
     empty = ConceptualMeaning.from_description(torch.zeros(392))
     child = with_slots(replace(empty, bindings={'_thought_witnesses': ()}), (), pair=(0., 0.))
     caller = with_slots(replace(empty, bindings={'_thought_witnesses': (('sym', 7),)}), (), pair=(.3, 0.))
-    proof = ThoughtResult('ask', 'conceptual-subgoal', 'idea', 'unverified', child,
+    proof = ThoughtResult('infer', 'symbolic-derivation', 'concept', 'inference', child,
         MappingProxyType({'meaning': child, 'intuition_derivation': (), 'support_true': 0., 'support_false': 0.}))
     assert completion_result(caller, proof) is None
     assert completion_result(with_slots(child, (), pair=(.3, 0.)), proof) is proof
 
 
-def test_exhausted_ask_child_without_result_keeps_its_evidence(monkeypatch):
+def test_exhausted_read_without_a_result_keeps_the_goals_evidence(monkeypatch):
     from test_item6_2_thinking import world
-    from ThoughtReferences import evidence_pair, with_slots
+    from ThoughtReferences import evidence_pair, open_slots, with_slots
     from thought_fold import fold
     model, registry, store, (a, b, c) = world()
     pair = (.75, .25)
@@ -711,26 +703,27 @@ def test_exhausted_ask_child_without_result_keeps_its_evidence(monkeypatch):
                       (('referent', 0), ('referent', 2)), pair=pair)
     chosen = []
     def choose(root, active, actions, **kwargs):
-        chosen.append('ask')
+        chosen.append('recall')
         assert len(chosen) == 1
-        return next(action for action in actions if action is not None and action.semantic_id == 'ask')
+        return next(action for action in actions if action is not None and action.semantic_id == 'recall')
     monkeypatch.setattr(model, '_choose_selected_thought_action', choose)
-    # Six native units pay for ask's reads and its descent. The descent
-    # exhausts the shared meter before a child operation can produce a result.
     with model._query_boundary_scope((0,)):
-        result = model._run_selected_thought_once(goal, work_budget=6)
-    assert chosen == ['ask'] and result.work.spent == 6
-    returned = next(record for record in result.records if record.kind == 'return')
-    assert evidence_pair(returned.meaning) == pair
-    assert (returned.support_true, returned.support_false) == pair
-    assert returned.result.evidence['incomplete'] == ('work_budget',)
-    assert returned.result.evidence['value'] is None
-    assert evidence_pair(returned.result.evidence['meaning']) == pair
+        result = model._run_selected_thought_once(goal, work_budget=3)
+    assert chosen == ['recall'] and result.work.spent == 3
+    read = next(record for record in result.records if record.operation == 'recall')
+    assert read.result.evidence['incomplete'] == ('work_budget',)
+    assert read.result.evidence['value'] is None
+    assert read.result.evidence.get('meaning') is None
+    assert (read.support_true, read.support_false) == (0., 0.)
+    assert evidence_pair(result.meaning) == pair
+    assert result.meaning.role_refs == goal.role_refs and open_slots(result.meaning) == open_slots(goal)
+    finish = result.records[-1]
+    assert finish.kind == 'finish' and (finish.support_true, finish.support_false) == pair
     assert fold(result.records).finished
 
 
 @pytest.mark.parametrize('dtype', (torch.float32, torch.float64))
-def test_nested_return_keeps_empty_proof_off_known_referent_fallback(dtype, monkeypatch, request):
+def test_empty_proof_is_kept_off_a_goal_with_a_known_referent(dtype, monkeypatch, request):
     if dtype == torch.float64:
         request.getfixturevalue('on_the_host')
     from test_item6_2_thinking import world
@@ -746,7 +739,7 @@ def test_nested_return_keeps_empty_proof_off_known_referent_fallback(dtype, monk
         role_refs=(None, None, known), sentence_kind='relation',
         bindings=dict(_chain_view=True, _unresolved_operands=((2, known),))),
         (('referent', 0), ('referent', 1)), pair=source_pair, source_evidence=source_pair)
-    sequence = ('ask', 'ask', 'bind', 'infer')
+    sequence = ('bind', 'infer')
     chosen = []
     def choose(root, active, actions, **kwargs):
         assert len(chosen) < len(sequence), ('unexpected extra thought', chosen, kwargs['work'].spent)
@@ -757,35 +750,21 @@ def test_nested_return_keeps_empty_proof_off_known_referent_fallback(dtype, monk
         chosen.append(operation)
         return selected
     monkeypatch.setattr(model, '_choose_selected_thought_action', choose)
-    # The captured lesson spends 32 units; this smaller store needs 23 for
-    # the same four choices. Exhaust at the intuition so both asks drain.
-    # Exercise the native episode through finish, before the separate durable
-    # close: the captured error occurs here, before a sentence row is committed.
+    # Exhaust at the intuition. Exercise the native episode through finish,
+    # before the separate durable close: the captured error occurred here,
+    # before a sentence row is committed.
     with model._query_boundary_scope((0,)):
-        result = model._run_selected_thought_once(goal, work_budget=23)
-    assert chosen == list(sequence) and result.work.spent == 23
+        result = model._run_selected_thought_once(goal, work_budget=9)
+    assert chosen == list(sequence) and result.work.spent == 9
     assert result.meaning.role_refs == goal.role_refs
     assert open_slots(result.meaning) == open_slots(goal)
-    assert evidence_pair(result.meaning) == source_pair
-    returns = [record for record in result.records if record.kind == 'return']
-    assert len(returns) == 2
-    inner, outer = returns
+    assert evidence_pair(result.meaning) == (0., 0.)
     proof = next(record for record in result.records if record.result is not None
                  and 'intuition_derivation' in record.result.evidence)
     assert proof.result.evidence['intuition_derivation'] == ()
     assert proof.result.evidence['meaning'].role_refs == (None, None, None)
-    assert 'intuition_derivation' not in inner.result.evidence
-    assert inner.result.evidence['value'].evidence['intuition_derivation'] == ()
-    assert inner.result.evidence['value'].evidence['meaning'].role_refs == (None, None, None)
-    assert inner.result.evidence['meaning'].role_refs == goal.role_refs
-    assert (inner.support_true, inner.support_false) == (0., 0.)
-    assert 'intuition_derivation' not in outer.result.evidence
-    assert 'intuition_derivation' not in outer.result.evidence['value'].evidence
-    assert outer.result.evidence['value'].evidence['value'].evidence['intuition_derivation'] == ()
-    assert outer.result.evidence['meaning'].role_refs == goal.role_refs
-    assert (outer.support_true, outer.support_false) == source_pair
-    assert 'intuition_derivation' not in result.records[-1].result.evidence
-    assert model._what_memory().thought_reference(inner) in outer.sources
+    assert result.result.semantic_id == 'infer'
+    assert result.records[-1].kind == 'finish' and result.records[-1].result is None
     assert fold(result.records).finished
     # The original same-proposition proof remains checked at its own thought.
     # Altering that pair must not become another reason to drop the proof.

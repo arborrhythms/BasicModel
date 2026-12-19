@@ -194,16 +194,3 @@ def test_ordinary_recall_reads_both_wff_clauses_and_keeps_their_evidence(agree, 
     assert set(read) == set(roots)
     assert (read[roots[0]][0] == read[roots[1]][0]) == agree
     assert [read[row][1] for row in roots] == [(.75, 0.), (.25, 0.)]
-
-
-def test_ask_does_not_cache_a_reference_in_mtm():
-    from types import SimpleNamespace
-    from QueryWork import QueryWorkBudget
-    from ThoughtFaces import ask
-    w = world()
-    idea = w.idea(w.objects[:2])
-    context = SimpleNamespace(ltm=w.reader(), operand_references=(), operand_values=(),
-                              max_records=8, work=QueryWorkBudget(256), continuation=None)
-    result = ask(context, {'argin1': idea})
-    assert result['pushed']
-    assert w.owner.mtm.token_of(result['frames'][0]['occurrence']) is None

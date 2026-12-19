@@ -34,7 +34,6 @@ def _stamped_event(m, rule_name, N=4):
     gl = language._generate_binary_ops[idx]
     cw = int(m.symbolSpace.subspace.nWhat)                 # the stamp channel
     D = int(m.conceptualSpace.stm.concept_dim)
-    torch.manual_seed(0)
     event = torch.zeros(1, N, D)
     live = 2
     event[0, :live, :cw] = (1 + torch.tanh(torch.randn(live, cw) * 0.5)) / 2
@@ -327,9 +326,9 @@ def test_output_ignores_input_derivation_on_conceptual_slots(monkeypatch):
         idea = m._walk_operand(m._sentence_end_state(None))
         _stop(m)
         for sample in (False, True):
-            torch.manual_seed(13)
+            drawn = torch.get_rng_state()
             with_targets = m._output_generate_walk(idea, T, False, targets, sample)
-            torch.manual_seed(13)
+            torch.set_rng_state(drawn)
             without = m._output_generate_walk(idea, T, False, None, sample)
             for a, b in zip(with_targets, without):
                 torch.testing.assert_close(a, b, rtol=0, atol=0)
@@ -920,7 +919,6 @@ def test_held_answer_idea_ignores_later_staging_and_memory_context():
             u = _capture_program_probe(m, ["12 plus 1", "3 plus 4"])
             D = int(m.conceptualSpace.stm.concept_dim)
             module = m._question_conditioner(D, device=torch.device("cpu"), dtype=torch.float32)
-            torch.manual_seed(19)
             module.weight.normal_(0, 0.04)  # zero init must not hide live context reads
             d = m.resolveAnswer(u, questions)
             before = m._materialize_answer_idea(u, d, questions)[0].clone()
@@ -1032,7 +1030,7 @@ def test_compiled_understanding_captures_explicit_sentence_products():
             assert len(u.execution) == 4
             m._last_understanding = u
             _stop(m)
-            m.ask(What.supervised(0), execution=u.execution, record=False, iteration=1)
+            m._answer_batch(What.supervised(0), execution=u.execution, record=False, iteration=1)
             assert m._last_understanding is u
             for b, record in enumerate(u.sentence_states):
                 assert record is not None

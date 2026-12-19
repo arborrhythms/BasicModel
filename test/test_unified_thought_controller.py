@@ -74,67 +74,6 @@ def test_candidate_payloads_are_detached_from_the_hard_choice():
                for parameter in chooser.parameters())
 
 
-def test_child_context_can_refine_before_returning_its_causal_result(monkeypatch):
-    from QueryWork import QueryWorkBudget
-    model, registry, memory, part, whole = _catalog_world()
-    from test_thought_answer_adapters import _open_goal
-    _open_goal(model, registry, part, whole)
-    from test_item6_2_thinking import contained_pair, pending_part
-    contained_pair(registry, part, whole)
-    child = pending_part(registry, part, whole)
-    record = memory.begin_thought_episode(child, work_budget=2, opened_by_chooser=True)
-    reference = memory.thought_reference(record)
-    memory.finish_thought(child)
-    memory.end_what_episode()
-    # This controller fixture declares its checked System-2 filling. Recall
-    # now loads STM only; its no-return contract is tested separately.
-    import ThoughtStream
-    from Queries import GrammarRequest
-    from ThoughtReferences import has_open_slots
-    candidates = ThoughtStream.candidates
-    def menu(registry, root, active, current, records, descriptions=(), *, stm):
-        result = candidates(registry, root, active, current, records, descriptions, stm=stm)
-        if root.role_refs == child.role_refs and has_open_slots(current):
-            result = (*result, GrammarRequest(registry.operation_spec('part'), registry.form('part', part, whole), ()))
-        return result
-    monkeypatch.setattr(ThoughtStream, 'candidates', menu)
-    child_choices = []
-
-    def choose(_root, _active, actions, *, level, evidence=None, **_kwargs):
-        if level == 0:
-            if evidence is not None:
-                return None
-            return next(action for action in actions
-                        if action is not None and action.semantic_id == "ask")
-        child_choices.append(evidence)
-        if len(child_choices) > 2:
-            return None
-        target = "part" if len(child_choices) == 1 else "define"
-        if len(child_choices) == 1:
-            assert not any(action is not None and action.semantic_id == 'define' for action in actions)
-        return next(action for action in actions
-                    if action is not None and action.semantic_id == target)
-
-    monkeypatch.setattr(model, "_choose_selected_thought_action", choose)
-    with model._query_boundary_scope((0,)):
-        outer = registry.form("ask", reference, context=model._thought_grammar_context(
-            child, row=0, work=QueryWorkBudget(8), continuation=None))
-        selected = model.run_selected_thought(outer, work_budget=128)
-    assert len(child_choices) == 3
-    assert child_choices[1]["support_true"] == 1.0
-    assert selected.result.value.semantic_id == "define"
-    child_ops = [record.operation for record in selected.records
-                 if record.level == 1 and record.kind == "thought"]
-    assert child_ops == ["part", "define", "conclude"]
-    returned = next(record for record in selected.records if record.kind == "return")
-    conclusion = next(record for record in selected.records
-                      if record.level == 0 and record.operation == "conclude")
-    assert memory.thought_reference(returned) in conclusion.sources
-    assert selected.work.spent == memory.thought_state().work_spent <= 128
-    assert memory.thought_state().level == 0 and memory.thought_state().finished
-    memory.end_what_episode()
-
-
 def test_retired_controllers_cannot_be_constructed_or_restored():
     import reasoning
     from Models import BasicModel
@@ -162,7 +101,7 @@ def test_policy_records_work_but_departure_uses_reconstruction_and_answer(monkey
 
 @pytest.mark.parametrize('budget', [0, 1, 6, 12, 24])
 @pytest.mark.parametrize('with_expectation', [False, True])
-def test_nested_cutoff_drains_the_actual_depth_without_fresh_work(budget, with_expectation):
+def test_cutoff_drains_the_episode_without_fresh_work(budget, with_expectation):
     from Layers import SymbolExpectation
     from Memory import LTM0
     model, registry, memory, part, whole = _catalog_world()
@@ -183,10 +122,7 @@ def test_nested_cutoff_drains_the_actual_depth_without_fresh_work(budget, with_e
         model.symbolSpace.expectation = discourse
         admit(discourse, question.roles)
         admit(discourse, question.roles)
-    for _ in range(4):
-        question = registry.form('ask', question)
-        question = replace(question, bindings=dict(bindings(question),
-            _query_occurrence=store.occurrence_of(source)))
+    question = registry.form('recall', question)
     # A controller read is over its existing durable occurrence. Cutoff does
     # not invent another entry containing the working request's role table.
     question = replace(question, bindings=dict(bindings(question),

@@ -17,11 +17,11 @@ def test_grammar_rejects_retired_query_catalogue(declaration):
         grammar.configure({"Queries": {"query": [declaration]}})
 
 
-def test_complete_grammar_declares_the_general_what_subgoal():
+def test_complete_grammar_declares_recall_as_its_one_description_read():
     grammar = Grammar()
     grammar.configure(load_grammar("complete.grammar"))
     operations = {operation.semantic_id for operation in grammar.thought_operations}
-    assert {'ask', 'recall'}.issubset(operations) and 'lookup' not in operations
+    assert 'recall' in operations and {'ask', 'lookup'}.isdisjoint(operations)
 
 
 def test_checked_operations_share_grammar_owned_identity_and_explicit_roles():
@@ -39,7 +39,7 @@ def test_checked_operations_share_grammar_owned_identity_and_explicit_roles():
     assert set(registry.descriptors['part'].write_scope) == {
         Mind.SERIAL, Mind.SYMBOLIC, Mind.KNOWING}
     assert 'gain' not in registry.descriptors  # §27.1 retires the thought face.
-    assert registry.descriptors['ask'].result_kind == 'subgoal'
+    assert registry.descriptors['recall'].result_kind == 'set'
     assert 'part' in registry.executable_operation_ids and 'isPart' not in registry.executable_operation_ids
     for descriptor in registry.descriptors.values():
         assert descriptor.read_scope

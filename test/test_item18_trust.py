@@ -232,8 +232,6 @@ def test_55_served_truths_forget_nothing_and_sleep_brings_the_store_down(truth_m
     [(conversation, 'look enqueue symbolize interpret conjunction') for conversation in (False, True)],
     indirect=['truth_model'], ids=['False', 'True'])
 def test_51_training_and_serving_keep_the_same_open_answer_and_different_authority(truth_model, monkeypatch, conversation):
-    from Extension import Context, Node
-    from Language import AskLayer
     from Queries import ThoughtLTMCapability, QueryWorkBudget
     from ThoughtReferences import with_slots
     from What import What
@@ -284,9 +282,8 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     complete = reader.best_match(cue, max_records=8, work=QueryWorkBudget(128))
     assert (complete['support_true'], complete['support_false']) == pytest.approx(
         (0., 0.) if conversation else (certainty, 0.))
-    ask, context = AskLayer(), Context(name='ask', open=True)
-    hole = Node(ask.compose_extend(root.children[1].field, context=context),
-                (root.children[1],), ask, context)
+    from test_item18_extend import open_node
+    hole = open_node(root.children[1])
     children = (root.children[0], hole)
     requested = replace(root, children=children, field=root.operator.compose_extend(
         *(child.field for child in children), context=root.context))

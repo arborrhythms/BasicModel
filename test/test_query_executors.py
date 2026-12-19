@@ -98,21 +98,6 @@ def test_query_does_not_fill_an_unconstrained_name_from_a_held_row():
     assert len(store) == 1
 
 
-def test_ask_preserves_the_complete_open_question_and_schedules_same_controller():
-    from meaning_fixtures import unsupported as opened
-    question=opened(_meaning(),(('referent',0),))
-    calls=[]
-    result=_signature('ask','argin1').invoke(_context(_cs(),continuation=lambda value:
-        calls.append(value) or dict(value=value,meaning=value,support_true=0.,support_false=0.,result_kind='subgoal')),question)
-    assert len(calls)==1
-    torch.testing.assert_close(calls[0].roles,question.roles)
-    torch.testing.assert_close(result['value'].roles,question.roles)
-    assert result['result_kind']=='subgoal'
-    store = Ideas(16, percept_width=0, capacity=16, relation_capacity=32, address_domain='stm-v1', working=True)
-    empty=_signature('ask','argin1').invoke(_context(_cs(), store=store),question)
-    assert empty['frames']==() and empty['support_true']==empty['support_false']==0.
-
-
 def test_wrong_domain_and_types_fail_before_execution():
     from dataclasses import replace
     calls = []

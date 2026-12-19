@@ -109,35 +109,6 @@ def _open_goal(model, registry, part, whole):
     return with_slots(opened, (('referent', 0),), pair=(0., 0.))
 
 
-def test_subgoal_carries_the_typed_child_result_into_the_answer(monkeypatch):
-    from Output import thought_answer_meanings
-    model, registry, memory, part, whole = _catalog_world()
-    inner = _open_goal(model, registry, part, whole)
-    from meaning_fixtures import replay_thought_plan
-    from itertools import chain, repeat
-    replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('recall')))
-    entry = memory.begin_thought_episode(inner, work_budget=2)
-    reference = memory.thought_reference(entry)
-    memory.finish_thought(inner)
-    memory.end_what_episode()
-    with model._query_boundary_scope((0,)):
-        outer = registry.form(
-            "ask", reference,
-            context=model._thought_grammar_context(
-                inner, row=0, work=QueryWorkBudget(8), continuation=None))
-        selected = model.run_selected_thought(outer, work_budget=128)
-    assert selected.result.result_kind == "subgoal"
-    assert isinstance(selected.result.value, ThoughtResult)
-    assert selected.result.value.semantic_id == "recall"
-    answers = thought_answer_meanings(selected)
-    assert answers == ()  # §48: recalled subgoals still need a subsequent binding.
-    assert selected.meaning.scope == inner.scope
-    stored = ThoughtResult.from_checkpoint(selected.result.checkpoint())
-    assert isinstance(stored.value, ThoughtResult)
-    assert stored.value.request.role_refs == selected.result.value.request.role_refs
-    memory.end_what_episode()
-
-
 def test_missing_code_is_incomplete_rather_than_a_zero_or_request_answer(existence_grammar):
     from Output import thought_answer_meanings
     from types import MappingProxyType, SimpleNamespace
@@ -151,7 +122,7 @@ def test_missing_code_is_incomplete_rather_than_a_zero_or_request_answer(existen
 
 
 
-@pytest.mark.parametrize('kind', ['set', 'concept', 'subgoal'])
+@pytest.mark.parametrize('kind', ['set', 'concept'])
 def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch, kind, existence_grammar):
     from contextlib import nullcontext
     from types import SimpleNamespace
@@ -165,13 +136,8 @@ def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch
         from itertools import repeat
         from meaning_fixtures import replay_thought_plan
         replay_thought_plan(model, monkeypatch, repeat('recall'))
-    elif kind == 'concept':
-        query = registry.form('exist', registry._payload(part))
     else:
-        query = registry.form('ask', _open_goal(model, registry, part, whole))
-        from meaning_fixtures import replay_thought_plan
-        from itertools import chain, repeat
-        replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('recall')))
+        query = registry.form('exist', registry._payload(part))
     entry = Reading(rows=torch.tensor([1]), word_rows=torch.tensor([1]),
         concept_ids=torch.tensor([part[1]]), activations=torch.ones(1),
         leaves=registry._payload(part)[None], actions=torch.tensor([[0, -1, 0]]),
@@ -222,7 +188,7 @@ def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch
     derivation = model.resolveAnswer(understanding, What.supervised(0))
     assert derivation.source == 'thought-' + kind
     # Presence remains an executable operation, but its pair is not a proof
-    # accepted by the answer boundary. Recall and a recalled subgoal are.
+    # accepted by the answer boundary. A recall loads STM and answers nothing.
     assert len(derivation.answer_meanings[0]) == 0
     assert not derivation.resolved
     monkeypatch.setattr(registry, 'execute', lambda *_a, **_k: pytest.fail('output executed a query'))

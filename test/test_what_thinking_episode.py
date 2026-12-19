@@ -36,7 +36,6 @@ def _build(config_path=None):
     init_config(path=config_path, defaults_path=str(_DATA / "model.xml"))
     Language.TheGrammar._configured = False
     TheData.load("math", dat=dict(_MATH_DAT))
-    torch.manual_seed(0)
     m, _ = Models.BaseModel.from_config(config_path, data=TheData)
     return m.to("cpu")
 
@@ -94,7 +93,7 @@ def test_neutral_chooser_is_single_step_and_iterations_one_builds_no_chooser(mod
     m_off = _build(path)
     assert not m_off._thinking_enabled()
     with torch.no_grad():
-        m_off.ask(What.supervised(0), _batch(m_off, rows=1)[0])
+        m_off._answer_batch(What.supervised(0), _batch(m_off, rows=1)[0])
     assert not any(k.startswith("what_step_chooser") for k in m_off.state_dict())
     assert m_off._last_answer_construction is None
 

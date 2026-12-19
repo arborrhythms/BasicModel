@@ -173,7 +173,7 @@ def test_not_exchanges_both_poles_and_preserves_content():
 def test_operations_all_declare_pairs_and_ast_never_returns_scalar():
     # Check both the installed grammar and all compatibility descriptors.
     _, registry, _, _ = world()
-    active = {'ask', 'bind', 'recall', 'not', 'part', 'infer', 'intuit', 'implies',
+    active = {'bind', 'recall', 'not', 'part', 'infer', 'intuit', 'implies',
               'non', 'define', 'act', 'measure', 'is-a', 'has-a', 'boundary', 'internalIdentity',
               'externalIdentity', 'referentialIdentity'}
     assert set(registry.executable_operation_ids) == active
@@ -187,22 +187,20 @@ def test_operations_all_declare_pairs_and_ast_never_returns_scalar():
                         and node.value.func.id in ('float','int','bool'))
 
 
-def test_nested_ask_shares_budget_but_recall_returns_no_binding(monkeypatch):
+def test_recall_shares_the_episode_budget_but_returns_no_binding(monkeypatch):
     model,registry,store,(a,b,c)=world()
     model.conceptualSpace.add_whole(a[1],b)
     store.append_relation(a[1],b[1],truth_plus=1.)
     store._concept_owner()._concept_allocator.singletons.add(b[1])
-    child=open_part(registry,b,0)
-    outer=registry.form('ask',child)
+    question=open_part(registry,b,0)
     from meaning_fixtures import replay_thought_plan
-    from itertools import chain, repeat
-    replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('recall')))
-    result=run(model,outer,work_budget=64)
+    from itertools import repeat
+    replay_thought_plan(model, monkeypatch, repeat('recall'))
+    result=run(model,question,work_budget=64)
+    assert {r.operation for r in result.records if r.kind=='thought'} >= {'recall'}
     assert open_slots(result.meaning)
     assert evidence_pair(result.meaning)==(0.,0.)
     assert result.work.spent==model._what_memory().thought_state().work_spent
-    assert [r.kind for r in result.records].count('descend')==1
-    assert [r.kind for r in result.records].count('return')==1
     assert result.work.spent > 0
 
 
@@ -496,7 +494,7 @@ def test_thought_nested_writer_is_restricted_and_preflights_capacity():
     from ThoughtStream import write
     model,registry,store,(a,b,c)=world()
     child=registry.form('part',a,b)
-    parent=registry.form('ask',child)
+    parent=registry.form('recall',child)
     with pytest.raises(ValueError, match='multi-role thought'):
         write(model,parent,row=0)
     store.reset()

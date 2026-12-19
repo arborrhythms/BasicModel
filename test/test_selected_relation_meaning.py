@@ -13,7 +13,7 @@ from Understanding import Reading
 from test_query_vp_boundaries import _world
 
 
-def _program_owner(monkeypatch, *, face="part", interrogative=False, order_limit=None,
+def _program_owner(monkeypatch, *, face="part", order_limit=None,
                    grammar_file='complete.grammar'):
     cs, grammar, _legacy_registry, a, b, _context = _world(
         capacity=160, order_limit=order_limit, reserve_grammar=True, grammar_file=grammar_file)
@@ -34,7 +34,7 @@ def _program_owner(monkeypatch, *, face="part", interrogative=False, order_limit
     def bank(ids):
         return SimpleNamespace(ops=tuple(
             Language.GRAMMAR_LAYER_CLASSES[grammar.rules_upward[index].method_name]()
-            if grammar.rules_upward[index].method_name in (face, 'whole', 'ask') else None
+            if grammar.rules_upward[index].method_name in (face, 'whole') else None
             for index in ids))
 
     operations=SimpleNamespace(ops=bank(binary).ops,unary_ops=bank(unary).ops,
@@ -50,10 +50,6 @@ def _program_owner(monkeypatch, *, face="part", interrogative=False, order_limit
     owner = Language.LanguageSpace(SimpleNamespace(
         subspace=SimpleNamespace(languageLayer=layer, muxedSize=0)))
     local = binary.index(selected)
-    what_local = (next(
-        index for index, rule in enumerate(
-            tuple(grammar.rules_upward[rule_id] for rule_id in unary))
-        if rule.method_name == "ask") if interrogative else None)
     leaves = torch.stack((
         .25 * registry._payload(a), .75 * registry._payload(b)
     )).detach().requires_grad_()
@@ -65,9 +61,6 @@ def _program_owner(monkeypatch, *, face="part", interrogative=False, order_limit
     def program(values=leaves, refs=(a, b)):
         actions = torch.tensor(
             [[0, -1, 0], [0, -1, 1], [1, local, -1]], dtype=torch.long)
-        if what_local is not None:
-            actions = torch.cat((actions, torch.tensor(
-                [[2, what_local, -1]], dtype=actions.dtype)))
         return Reading(
             rows=torch.tensor([3, 5]), word_rows=torch.tensor([7, 9]),
             activations=torch.tensor([.25, .75]), leaves=values,
@@ -80,11 +73,10 @@ def _program_owner(monkeypatch, *, face="part", interrogative=False, order_limit
 
 @pytest.mark.parametrize(
     "face,order", [("part", (0, 1)), ("whole", (1, 0))])
-@pytest.mark.parametrize("interrogative", [False, True])
 def test_selected_binary_relation_preserves_signed_operands_middle_vp_and_mode(
-        monkeypatch, face, order, interrogative):
+        monkeypatch, face, order):
     _cs, _grammar, registry, owner, leaves, program, a, b = _program_owner(
-        monkeypatch, face=face, interrogative=interrogative)
+        monkeypatch, face=face)
     entry = program()
     before = entry.actions.clone()
     meaning = owner.program_meaning(entry, registry)
@@ -343,7 +335,7 @@ def test_native_addresses_do_not_become_semantic_operand_values(monkeypatch):
 def test_owned_local_rule_meaning_survives_global_grammar_reconfiguration(
         monkeypatch):
     _cs, grammar, registry, owner, leaves, program, a, b = _program_owner(
-        monkeypatch, interrogative=True)
+        monkeypatch)
     entry = program()
     grammar.configure({'Symbolic': {"compose": {"rule": ["S = sum(S, S)"]}}})
     meaning = owner.program_meaning(entry, registry)
@@ -357,7 +349,7 @@ def test_selected_relation_preserves_declared_outer_polarity(
         monkeypatch, wrapper, expected):
     """Negation flips polarity; exclusion belongs to the closing evidence."""
     _cs, _grammar, registry, owner, leaves, program, a, b = _program_owner(
-        monkeypatch, interrogative=True)
+        monkeypatch)
     unary = next(
         index for index, rule in enumerate(owner._compose_unary_rules)
         if rule.method_name == wrapper)
@@ -383,7 +375,7 @@ def test_observation_boundary_uses_selected_relation_before_prediction_and_ltm(
     from reading_fixtures import commit_reading
 
     cs, _grammar, registry, owner, leaves, program, _a, _b = _program_owner(
-        monkeypatch, interrogative=False)
+        monkeypatch)
     entry = program()
     calls = []
     discourse = SymbolExpectation(n_symbols=8, max_depth=8, n_dim=cs.nDim,

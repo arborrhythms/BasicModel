@@ -14,24 +14,17 @@ from test_selected_relation_meaning import _program_owner
 from reading_fixtures import commit_reading, sentence_state
 
 
-def _nested(monkeypatch, *, outer="whole", question=False):
+def _nested(monkeypatch, *, outer="whole"):
     cs, grammar, registry, language, leaves, program, part, whole = _program_owner(monkeypatch)
-    unary = {rule.method_name: i for i, rule in enumerate(language._compose_unary_rules)}
     binary = {rule.method_name: i for i, rule in enumerate(language._compose_binary_rules)}
     entry = program()
-    actions = entry.actions.tolist()
-    if outer == "ask":
-        actions += [[2, unary["ask"], -1], [2, unary["ask"], -1]]
-    else:
-        actions += [[0, -1, 2], [1, binary[outer], -1]]
-        if question:
-            actions += [[2, unary["ask"], -1]]
-        entry = replace(entry,
-            rows=torch.tensor([3, 5, 3]), word_rows=torch.tensor([7, 9, 7]),
-            activations=torch.tensor([-.25, .75, -.25]),
-            leaves=torch.cat((leaves, leaves[:1])),
-            concept_ids=torch.tensor([part[1], whole[1], part[1]]),
-            lexical_forms=(None, None, None))
+    actions = entry.actions.tolist() + [[0, -1, 2], [1, binary[outer], -1]]
+    entry = replace(entry,
+        rows=torch.tensor([3, 5, 3]), word_rows=torch.tensor([7, 9, 7]),
+        activations=torch.tensor([-.25, .75, -.25]),
+        leaves=torch.cat((leaves, leaves[:1])),
+        concept_ids=torch.tensor([part[1], whole[1], part[1]]),
+        lexical_forms=(None, None, None))
     return cs, registry, language, replace(entry, actions=torch.tensor(actions)), leaves
 
 
@@ -99,8 +92,9 @@ def test_10_packed_pending_and_eager_ends_write_identical_rows(monkeypatch):
                                        stores[0].meaning_of(row).roles)
 
 
-def test_completed_ask_program_offers_the_same_controller_without_inventing_holes(monkeypatch):
-    cs, registry, language, entry, _leaves = _nested(monkeypatch, outer="ask")
+def test_completed_program_offers_the_same_controller_without_inventing_holes(monkeypatch):
+    cs, _grammar, registry, language, _leaves, program, _part, _whole = _program_owner(monkeypatch)
+    entry = program()
     model = BasicModel()
     model.spaces = []
     store = LTM0(cs.nDim, capacity=16)  # the world's concept width (_D)
@@ -124,7 +118,6 @@ def test_completed_ask_program_offers_the_same_controller_without_inventing_hole
     result = results[0][1]
     assert result.result.result_kind == "concept"
     assert result.result.semantic_id == "part"
-    assert not any(record.kind == "descend" for record in result.records)
     assert result.work.spent == memory.thought_state().work_spent
     memory.end_what_episode()
 

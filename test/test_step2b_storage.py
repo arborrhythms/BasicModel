@@ -68,39 +68,6 @@ def test_zero_trust_is_kept_without_a_mode_or_kind_column():
         assert not hasattr(owner, 'KINDS')
 
 
-@pytest.mark.parametrize('relation', (False, True))
-def test_held_content_without_a_thought_signature_has_no_expectation_holes(relation):
-    from dataclasses import replace
-    from Queries import QueryWorkBudget
-    from test_normal_thought_controller import _catalog_world
-    from Layers import SymbolExpectation
-    from MemoryIndex import configure_model_index
-    model, registry, _, part, whole = _catalog_world()
-    meaning = registry.form('part', part, whole)
-    from test_cs_symbol_table import _D  # the world's concept width
-    store = Ideas(_D, capacity=64, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
-    model.symbolSpace.ltm_store = store
-    configure_model_index(model, store)
-    discourse = SymbolExpectation(4, 8, _D, concept_dim=_D)
-    discourse.set_symbol_bank(torch.eye(_D))
-    discourse._ltm_store = store
-    model.symbolSpace.expectation = discourse
-    held = ConceptualMeaning.from_description(meaning.roles[0])
-    prior = store.append_meaning(held)
-    discourse.include_occurrence(0, store.occurrence_of(prior))
-    # A stored pair exposes actual operands, without a grammatical VP slot.
-    index = (store.append_relation(part[1], whole[1]) if relation else
-             store.append_meaning(held))
-    with model._query_boundary_scope((0,)):
-        context = model._thought_grammar_context(meaning, row=0,
-            work=QueryWorkBudget(64), continuation=None)
-        request = registry.form('ask', store.occurrence_of(index), context=context)
-        work = QueryWorkBudget(64)
-        result = model._selected_thought_expectation(request, row=0, work=work)
-    assert result[-4:-1].tolist() == [0., 0., 0.]
-    assert work.spent == 1
-
-
 def test_negative_trust_derived_pair_reverses_only_on_the_relation_edge():
     from dataclasses import replace
     from test_clause_storage import clause_store, part_clause

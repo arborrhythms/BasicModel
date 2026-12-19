@@ -26,7 +26,7 @@ def test_saved_construction_binds_and_writes_the_child():
     supplied = replace(child, role_refs=(('constituent', 0), None, None),
                        constituents=(child,))
     goal = question(child, (('referent', 0),))
-    resolved = fill(goal, supply(supplied), operation='ask')
+    resolved = fill(goal, supply(supplied), operation='exist')
     assert resolved.constituents == (child,)
     assert not open_slots(resolved)
     assert evidence_pair(resolved) == (.8, .2)

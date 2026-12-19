@@ -24,6 +24,7 @@ def rounds(monkeypatch):
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
     """Each look is a round of the one loop: the rounds recorded hold one
     look for each look and end with done. A round between may push the
@@ -88,6 +89,7 @@ def test_c_with_the_reading_operators_three_words_are_read_to_the_end_and_closed
         model.End()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_d_with_done_running_the_round_is_chosen_and_recorded(tmp_path, monkeypatch):
     """With done raised, the compose chooser chooses between look and done
     at a round where both can be taken, no fragment running; the choice and
@@ -155,9 +157,9 @@ def test_f_push_and_a_thought_operator_not_running_are_not_taken(tmp_path, monke
                 assert not bool(decision['pushed'].any())
         offered = tuple(SimpleNamespace(semantic_id=name, operation=SimpleNamespace(semantic_id=name),
                                         request=None, open_roles=())
-                        for name in ('act', 'ask'))
+                        for name in ('act', 'recall'))
         monkeypatch.setattr(ThoughtStream, '_candidates', lambda *args, **kwargs: offered)
         taken = ThoughtStream.candidates(model.grammatical_thoughts, None, None, None, (), stm=None)
-        assert tuple(request.semantic_id for request in taken) == ('ask',)
+        assert tuple(request.semantic_id for request in taken) == ('recall',)
     finally:
         model.End()

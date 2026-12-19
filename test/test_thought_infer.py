@@ -575,8 +575,8 @@ def test_chain_integration_reads_the_execution_workspace_in_an_unshared_model():
         put(execution_space.stm, with_slots(value, (), pair=(.7, 0.)), row=0)
         witnesses.append(frame['occurrence'])
     goal = with_slots(registry.form('part', a, c), (), pair=(0., 0.))
-    result = ThoughtResult('ask', 'conceptual-subgoal', 'idea', 'unverified',
-        registry.form('ask', goal), MappingProxyType({}))
+    result = ThoughtResult('define', 'conceptual-definition', 'concept', 'equality',
+        registry.form('define', a, c), MappingProxyType({}))
     resolved = integrate(registry, goal, result, (), stm=execution_space.stm)
     assert evidence_pair(resolved) == pytest.approx((.7, 0.))
     assert bindings(resolved)['_thought_witnesses'] == tuple(witnesses)

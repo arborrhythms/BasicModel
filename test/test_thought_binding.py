@@ -297,21 +297,15 @@ def test_unchanged_read_chain_still_reuses_its_witness(monkeypatch, producer):
     assert (len(store), len(store.parts)) == before
 
 
-#: The operation of the open goal an ``ask`` answers in the two tests below:
-#: a registered binary thought operation that is not a relation
-#: (``ThoughtStream.relation``), so the goal takes no chain path and what the
-#: ``ask`` returned is what binds it. It was ``part`` until 7b757effb1 made
-#: ``part`` a relation; ``ask`` and ``part`` have no a priori connection
-#: (Alec, 2026-12-08: "part() is computing a formula on the extension of two
-#: symbols, in cognition, and ask() is a method to transform a sentence into a
-#: query about the region in conceptual space specified by that sentence.").
+#: The operation of the open goal in the two tests below: a registered binary
+#: thought operation that is not a relation (``ThoughtStream.relation``), so
+#: the goal takes no chain path and only the result given can bind it.
 GOAL_OPERATION = 'define'
 
 
-@pytest.mark.parametrize('producer', ('ask', 'recall'))
 @pytest.mark.parametrize('incomplete', ((), ('work_budget',)))
-def test_empty_read_does_not_bind_its_temporary_question_address(producer, incomplete):
-    """Captured native Part crash: a cutoff ask materialized its own request."""
+def test_empty_read_does_not_bind_its_temporary_question_address(incomplete):
+    """Captured native Part crash: a cutoff read materialized its own request."""
     from Queries import ThoughtResult, _freeze_boundary_value
     from ThoughtReferences import open_slots, validate_local_references
     from ThoughtStream import integrate as integrate_thought, materialize, write
@@ -321,7 +315,7 @@ def test_empty_read_does_not_bind_its_temporary_question_address(producer, incom
         pair=(1., 1.), source_evidence=(1., 1.))
     request = ConceptualMeaning(torch.eye(3), torch.tensor([True, True, False]),
         role_refs=(('thought', 'address-v1', 123), ('sym', 1), None))
-    raw = ThoughtResult(producer, 'conceptual-subgoal', 'subgoal', 'subgoal', request,
+    raw = ThoughtResult('recall', 'conceptual-lookup', 'set', 'retrieval', request,
         _freeze_boundary_value(dict(value=None, frames=(), support_true=0., support_false=0.,
                                     incomplete=incomplete, records_scanned=0)))
     materialized = materialize(raw)
@@ -331,14 +325,14 @@ def test_empty_read_does_not_bind_its_temporary_question_address(producer, incom
         if value.role_refs[1] is None:
             raise ValueError('a point is not a registered relation')
         return SimpleNamespace(operation=SimpleNamespace(
-            semantic_id=GOAL_OPERATION if value.role_refs[1] == ('sym', 99) else producer))
+            semantic_id=GOAL_OPERATION if value.role_refs[1] == ('sym', 99) else 'recall'))
     registry = SimpleNamespace(signature_for=signature,
         space=SimpleNamespace(mtm=SimpleNamespace(entries={})))
     result = integrate_thought(registry, goal, materialized, (), stm=None)
     assert result.role_refs == goal.role_refs and open_slots(result) == (('referent', 0),)
     torch.testing.assert_close(result.roles, goal.roles, rtol=0, atol=0)
     assert evidence_pair(result) == (1., 1.)
-    assert bindings(result).get('_producing_operation') == (None if producer == 'recall' else producer)
+    assert bindings(result).get('_producing_operation') is None
     assert not bindings(result).get('_bound_roles')
     store = SimpleNamespace(episodic_capacity=0, _validate_local_references=validate_local_references,
         write_clause=lambda clause, **kwargs: (clause, kwargs),
@@ -348,9 +342,11 @@ def test_empty_read_does_not_bind_its_temporary_question_address(producer, incom
     assert clause.refs[0] == ('clause', 0) and clause.refs[2] == 75
 
 
+@pytest.mark.parametrize('producer,domain,kind', (('infer', 'symbolic-derivation', 'inference'),
+    ('bind', 'situated-reference', 'reference')))
 @pytest.mark.parametrize('payload', ('meaning', 'frames'))
 @pytest.mark.parametrize('pair', ((0., .7), (.4, .7)))
-def test_returned_ask_content_keeps_both_evidence_poles(payload, pair):
+def test_returned_content_keeps_both_evidence_poles(producer, domain, kind, payload, pair):
     from dataclasses import replace
     from Queries import ThoughtResult, _freeze_boundary_value
     from ThoughtReferences import open_slots
@@ -363,7 +359,7 @@ def test_returned_ask_content_keeps_both_evidence_poles(payload, pair):
     evidence = dict(support_true=pair[0], support_false=pair[1], witnesses=(('ltm', 'test', 3),))
     evidence[payload] = returned if payload == 'meaning' else (
         dict(meaning=returned, occurrence=('ltm', 'test', 3), evidence=pair),)
-    result = materialize(ThoughtResult('ask', 'conceptual-subgoal', 'subgoal', 'subgoal',
+    result = materialize(ThoughtResult(producer, domain, 'concept', kind,
         request, _freeze_boundary_value(evidence)))
     registry = SimpleNamespace(signature_for=lambda *args, **kwargs:
         SimpleNamespace(operation=SimpleNamespace(semantic_id=GOAL_OPERATION)), space=SimpleNamespace())
