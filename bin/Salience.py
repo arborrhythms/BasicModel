@@ -342,7 +342,10 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     relative = (own.to(log_dtype).clamp_min(tiny).log() + shift).clamp(-88., 12.).exp()
                     relative = torch.where(shift == 0, own, relative.to(own))
                     direct = torch.where(present != 0, absolute.clamp(-88., 0.).exp(), 0.)
-                    return torch.maximum(relative, direct.to(own))
+                    # A tie keeps the row's own route whole. ``maximum`` halves it,
+                    # at every order, on each empty row the compiled path visits.
+                    direct = direct.to(own)
+                    return torch.where(direct > relative, direct, relative)
 
                 if compiling or geometry is not None:
                     valid = (in_rows >= 0) & (in_rows < room)
