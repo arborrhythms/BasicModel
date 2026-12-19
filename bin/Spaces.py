@@ -16761,7 +16761,8 @@ class ConceptualSpace(Space):
             self._mark_owner_sparse_dynamic(bank.table.device)
             # Native Metal narrow reuses the opening geometry. Avoid
             # retaining padded order pages through checkpoint replay.
-            field_caps = (self._look_field_caps(bank.rows) if bank.table.device.type == 'mps'
+            exact = bank.table.device.type == 'mps' or getattr(self._model, 'no_backprop', False)
+            field_caps = (self._look_field_caps(bank.rows) if exact
                           else self._bucketed_look_field_caps(bank.rows))
             out = compiled(self, bank, activity, publish=publish, fixation=fixation, keep=keep,
                            field_caps=field_caps)

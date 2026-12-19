@@ -8847,10 +8847,10 @@ Branch `codex/finish-item10-speed` starts at `ab6660d605` and integrates the ori
 | Rewound | 0 | 0 |
 | Dynamo graphs, eager backend | 40 | 0 |
 | Pool elements | 14,478,213,120 | 17,477,271,552 |
-| Window sources | 11,136 | 10,880 |
+| Window sources | 10,368 | 10,112 |
 | Input reconstruction | 0.6775772572 | 0.7158377767 |
 
-Two input workers prefetched the next delivery. The measured queue audit recorded 0/0/0 reads, and both bricks reported zero direct or iterative solves, native decompositions and post-init Jacobi. Steady drain was 4/156 rounds (2.56%). Idle lane-rounds were 6.25%. Warm-up remained 64 sources above 11,072. The same CPU schedule with separator tokens previously measured 0.6883557439 steady reconstruction. Removing the separator and changing byte addresses changes the objective. Sequential parity for learned parameters, memory and motor strokes is still open. These CPU checks do not establish MPS timing, memory or accuracy.
+Two input workers prefetched the next delivery. The measured queue audit recorded 0/0/0 reads, and both bricks reported zero direct or iterative solves, native decompositions and post-init Jacobi. Steady drain was 4/156 rounds (2.56%). Idle lane-rounds were 6.25%. Using exact opening widths under noBackprop removed 768 sources from each CPU brick with bit-identical reconstruction relative to padded opening widths. The same CPU schedule with separator tokens previously measured 0.6883557439 steady reconstruction. Removing the separator and changing byte addresses changes the objective. Sequential parity for learned parameters, memory and motor strokes is still open. These CPU checks do not establish MPS timing, memory or accuracy.
 
 The core group passed 113 checks across break packets, no-backprop, sparse graph, two-place locations, Attention, Sigma/Pi and stream checkpoints. The original serial snapshot failure remains assigned to the separate harness follow-up.
 
