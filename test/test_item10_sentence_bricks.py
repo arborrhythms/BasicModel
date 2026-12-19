@@ -232,6 +232,7 @@ def test_one_slot_preserves_forward_and_gradients():
     torch.testing.assert_close(actual, grads, atol=0, rtol=0)
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_serial_checkpoint_loads_with_zero_idle_heads(monkeypatch):
     from AttentionNetwork import AttentionNetwork
     from util import TheXMLConfig
@@ -378,6 +379,7 @@ def test_pipelined_stage_selection_and_progress_idle_aot_fullgraph():
                                torch.autograd.grad(ref[1], params, allow_unused=True), rtol=0, atol=0)
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_eager_compose_skips_inactive_field_operators_with_fixed_parity(monkeypatch):
     from Assessment import begin_echo_lesson
     from Attention import ComposeRounds
@@ -554,6 +556,7 @@ def test_sentence_stream_brick_packing_capacity_and_rewind():
 
 
 @pytest.mark.parametrize('policy', ['serial', 'three', 'four'])
+@pytest.mark.usefixtures('serial_loop')
 def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp_path, policy):
     from pathlib import Path
     from Assessment import begin_echo_lesson
@@ -934,6 +937,7 @@ def test_stream_brick_synchronous_rounds_rollover(monkeypatch, tmp_path):
         model.End()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_stream_brick_window_parity_and_host_reads(monkeypatch, tmp_path, eager_reading):
     """Active-sentence bank windowing matches unwindowed narrow() and adds zero in-loop host reads."""
     from pathlib import Path

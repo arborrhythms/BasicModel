@@ -4,6 +4,7 @@ import torch
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_first_and_later_words_keep_the_same_grad_carry_contract(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     import util

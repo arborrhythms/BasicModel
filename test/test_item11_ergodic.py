@@ -21,6 +21,7 @@ def task(motor, enabled):
 
 
 @pytest.mark.parametrize('motor', [False, True])
+@pytest.mark.usefixtures('serial_loop')
 def test_parameter_draw_escapes_zero_symmetry_and_learns_clean_target(motor):
     target = torch.tensor([[.25, -.25], [-.25, .25]])
     for enabled in (False, True):
@@ -59,6 +60,7 @@ def test_parameter_draw_escapes_zero_symmetry_and_learns_clean_target(motor):
 
 
 @pytest.mark.parametrize('motor', [False, True])
+@pytest.mark.usefixtures('serial_loop')
 def test_disabled_zero_sigma_and_eval_are_bit_exact_including_gradients(motor):
     clean, _, base = task(motor, False)
     noisy, stage, observed = task(motor, True)
@@ -117,6 +119,7 @@ def test_compiled_draw_is_reusable_without_retracing(enabled):
     assert count.frame_count == 1
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_xml_and_cached_model_step_reach_motor_and_stack_once(monkeypatch):
     from Models import BaseModel
     from SigmaPi4 import SigmaPi4Stack
@@ -145,6 +148,7 @@ def test_xml_and_cached_model_step_reach_motor_and_stack_once(monkeypatch):
     assert first.offset.any() and pi.offset.any()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_motor_query_fullgraph_keeps_parameter_gradients():
     network, _, read = task(True, True)
     compiled = torch.compile(read, backend='aot_eager', fullgraph=True)
@@ -177,6 +181,7 @@ def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
     assert layer.sigma._nonneg_factors()[1].mean() > 0
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_sigma_cache_follows_installation_and_replacement():
     from Models import BaseModel
     owner = torch.nn.Module()

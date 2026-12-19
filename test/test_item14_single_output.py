@@ -138,6 +138,7 @@ def test_a_generate_rule_alone_cannot_produce_a_spoken_answer(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
+@pytest.mark.usefixtures('serial_loop')
 def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, eager_reading, sigma_pi):
     """A supplied read and act carry answer loss to the attention request.
     A Sigma/Pi look network learns locally: its credit is the error its
@@ -192,6 +193,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
         model.End()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_reading):
     """With ``look``, ``enqueue`` and ``done`` running, the answer of a path
     with no look and of one with one look whose unit is pushed
@@ -282,8 +284,7 @@ def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
     from Assessment import begin_echo_lesson, _text_row
     from test_item17_echo import echo, answer_text
     from test_item17_places import nominate
-    start = int.from_bytes(os.urandom(6), 'little')
-    torch.manual_seed(start)
+    start = torch.seed()
     began = time.time()
     count = int(os.environ.get('ECHO_WORDS', '3'))
     rounds = int(os.environ.get('ROUNDS', '3'))
@@ -577,6 +578,7 @@ def _one_look(tmp_path, monkeypatch, *, push):
         model.End()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_j_a_look_and_then_enqueue_leave_one_leaf_at_the_end_of_the_vine(tmp_path, monkeypatch, eager_reading):
     """A look and the ``enqueue`` after it leave one leaf, at the end of the
     vine, that holds the word's value, with the percepts the look returned
@@ -602,6 +604,7 @@ def test_j_a_look_and_then_enqueue_leave_one_leaf_at_the_end_of_the_vine(tmp_pat
     assert int((stack[STMChunks.PERCEPTS][0] >= 0).any(-1).sum()) == 1
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_k_a_look_with_no_enqueue_leaves_the_vine_as_it_was(tmp_path, monkeypatch, eager_reading):
     """A look no ``enqueue`` follows writes nothing to STM: no node on the
     tree, no percepts held, and the unit it took unread."""

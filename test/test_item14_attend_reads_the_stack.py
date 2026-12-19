@@ -2,6 +2,7 @@
 (plan §9.6, 1: "just pass the whole stack"). The tree is read once a
 round in the shared encoding (``LookNetwork.SharedEncoding.stm``); ``look``
 reads that readout through its own weight, which starts at zero."""
+import pytest
 import torch
 
 from Memory import STMChunks
@@ -39,6 +40,7 @@ def recorded(model, monkeypatch):
     return rounds, looks
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_a_the_round_reads_the_stack_the_last_round_left(tmp_path, monkeypatch):
     """(a) The STM state Attention is given at a round is the one the loop
     holds at it, and the round's ``look`` reads the same tree.
@@ -109,6 +111,7 @@ def test_b_the_read_is_the_whole_stack():
             assert change > 0
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_c_at_its_start_the_request_is_the_same_whatever_the_stack_holds(tmp_path, monkeypatch):
     """(c) With look's weight of the stack at zero the request is exactly
     the request whatever the stack holds, at each look of a sentence, bit

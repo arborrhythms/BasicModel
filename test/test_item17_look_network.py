@@ -146,6 +146,7 @@ def test_a_field_is_placed_at_its_concepts_rows_and_spread_once():
     assert not held[0, [0, 2, 3]].any()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatch):
     """Measure whether ordinary sentence training reaches the attention request."""
     import SentenceAttends
@@ -192,6 +193,7 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('grammar', (True, False), ids=('sentence', 'grammar-free'))
 @predictors
+@pytest.mark.usefixtures('serial_loop')
 def test_two_observed_fixations_train_the_shared_request(tmp_path, monkeypatch, eager_reading, grammar, sigma_pi):
     from LookForecast import OccurrenceCredit
     from test_item17_places import model_for, nominate

@@ -29,6 +29,7 @@ def test_blink_and_rollover_have_distinct_ownership():
 
 
 @pytest.mark.parametrize('pi', [.1, 1.])
+@pytest.mark.usefixtures('serial_loop')
 def test_look_imagine_blink_and_real_enqueue(tmp_path, monkeypatch, pi):
     from test_item18_expect import lesson, read
     from test_item17_places import nominate
@@ -167,6 +168,7 @@ def test_enabling_blink_preserves_checkpoint_menu_and_feedback(tmp_path, monkeyp
         old.End()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_model_retains_both_sources_after_on_demand_look_and_imagination(tmp_path, monkeypatch):
     import Salience
     from test_item18_expect import lesson, read

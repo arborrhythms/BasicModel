@@ -51,6 +51,7 @@ def test_register_checkpoint_stale_lane_and_issue_tick():
 
 @pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
 @pytest.mark.parametrize('lagged,sync', [(False, False), (True, False), (False, True)])
+@pytest.mark.usefixtures('serial_loop')
 def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync, sigma_pi):
     """Run all orders on identical snapshots with the normal grammar, look and motor."""
     import Attention
@@ -130,6 +131,7 @@ def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync, sig
         model.End()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_committed_schedule_gradients_and_registered_restart(monkeypatch):
     from Assessment import begin_echo_lesson
     from Attention import ComposeRounds

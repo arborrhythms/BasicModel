@@ -4,6 +4,7 @@ on the way up at the reading's start, passed down by their entries onto the
 band, asked for by the request as any concept is."""
 import os
 
+import pytest
 import torch
 
 
@@ -260,6 +261,7 @@ def test_a_place_concept_asked_lights_its_own_readings_band(tmp_path, monkeypatc
         model.End()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
     """Measure the request and its gradient over place concepts after one training presentation."""
     import SentenceAttends
@@ -353,8 +355,7 @@ def test_reading_in_order_before_and_after_the_lesson(tmp_path, monkeypatch):
     runs = int(os.environ.get('PLACES_RUNS', '3'))
     records = []
     for run in range(runs):
-        start = int.from_bytes(os.urandom(6), 'little')
-        torch.manual_seed(start)
+        start = torch.seed()
         (tmp_path / str(run)).mkdir()
         model = model_for(tmp_path / str(run), monkeypatch)
         seen = observe_runs(monkeypatch)

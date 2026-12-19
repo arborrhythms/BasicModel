@@ -4,6 +4,7 @@ taken by the round's chooser once it runs (``rulesAvailable`` names it or
 ``*Fragment``; ``*`` names none); taking it reads what the look returned as
 one idea, which stands in the syntax as that operation's result, with its
 seat ``<op>_argout1``; System 2 teaches it whether or not it runs."""
+import pytest
 import torch
 
 import FragmentRead
@@ -176,6 +177,7 @@ def test_50b_an_untaught_chooser_gives_no_fragment_more_than_another_operator(tm
         model.End(); model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_path, monkeypatch):
     assert not hasattr(FragmentRead, 'complete')
     model, taught = taught_lower(tmp_path, monkeypatch)
@@ -221,6 +223,7 @@ def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_
         model.End(); model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed(tmp_path, monkeypatch):
     model, taught = taught_lower(tmp_path, monkeypatch)
     try:
@@ -246,6 +249,7 @@ def test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed
         model.End(); model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch):
     model, _ = taught_lower(tmp_path, monkeypatch)
     try:

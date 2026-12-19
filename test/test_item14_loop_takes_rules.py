@@ -110,6 +110,7 @@ def composing(monkeypatch, model):
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_the_grammar_runs_one_round_for_each_rule_the_loop_took(tmp_path, monkeypatch):
     from SentenceAttends import Attends
     from reading_fixtures import SourceOrder
@@ -266,6 +267,7 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_a_sentence_ends_by_done_though_done_does_not_run(tmp_path, monkeypatch):
     """Under the default ``* -done`` the row's last action is ``done`` and
     no round before it is: with every rule taken that is offered, the rules
@@ -283,6 +285,7 @@ def test_a_sentence_ends_by_done_though_done_does_not_run(tmp_path, monkeypatch)
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_a_row_out_of_turns_ends_by_done(tmp_path, monkeypatch):
     """With two turns for three units the row's third action is ``done``,
     forced with a word still unread: the row does not leave the loop
@@ -295,6 +298,7 @@ def test_a_row_out_of_turns_ends_by_done(tmp_path, monkeypatch):
     assert bool(path._compose_rounds.closed.all())
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
     """The loop of rounds is the one path of a sentence's looks, for a
     model without native support as for the canonical one: no arrival runs

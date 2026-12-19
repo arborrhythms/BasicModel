@@ -52,6 +52,7 @@ def test_7_incremental_word_forecast_follows_arrival_order(monkeypatch):
 
 @pytest.mark.usefixtures('eager_reading', 'taught_models')
 @pytest.mark.parametrize('leave_first', [False, True])
+@pytest.mark.usefixtures('serial_loop')
 def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     import Attention
     import ModelAttention

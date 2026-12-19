@@ -127,6 +127,7 @@ def test_thought_trial_restores_its_native_store_before_applying_activity():
     assert float(store.parts.activity[relation]) == pytest.approx(.6)
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_1_word_deposit_keeps_its_value_row_and_order(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     from Memory import ShortTermMemory, STMChunks
@@ -186,6 +187,7 @@ def test_1_word_deposit_keeps_its_value_row_and_order(tmp_path, monkeypatch, eag
         model.End()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_negated_sigma_reads_keep_unsigned_word_deposits_and_ideas(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     from Layers import SigmaConceptsFromPercepts
