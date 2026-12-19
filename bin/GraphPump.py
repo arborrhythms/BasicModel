@@ -281,13 +281,12 @@ def manifest(tick):
 def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn):
     """Publish prior command, motor feedback and cognitive time together."""
     from Proprioception import SEATS, last_round, seated, where_code
-    from RowTime import encoder
     if not getattr(state.chooser, 'use_proprioception', False):
         return rounds
     model = reader.model
     step = rounds.turn.expand_as(active) if sent_turn is None else sent_turn
     clock = model.conceptualSpace.stm.model_state
-    now = encoder().encode(clock.when_time + step)
+    now = clock.when_code
     canvas = buffer.painted
     critic = getattr(reader._walk_state.attention_network, 'sigma_pi_critic', False)
     record = last_round(rounds, words_left=(live & ~state.accepted).any(-1),

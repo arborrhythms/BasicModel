@@ -29,7 +29,8 @@ def _order_zero(cs, *entries):
 def test_a_request_over_concepts_reaches_the_percepts_in_a_model_with_no_symbols():
     """A model with no symbols: the way back has no symbols' Pi, and a
     request for a concept reaches the basic percept its entry reads, by the
-    order-zero Sigma's way back (the inverse of the entry, 1 / .5)."""
+    order-zero Sigma's way back (edge mass is normalized, so its one
+    input takes the whole request, 1.)."""
     import ConceptSpread
     cs = _cs(nS=64, order=2)
     x = _mint_row(cs, 0, 9001)
@@ -39,7 +40,7 @@ def test_a_request_over_concepts_reaches_the_percepts_in_a_model_with_no_symbols
     request[x, 0, 0, 0] = 1.
     rows = Salience.reverse(cs, request, [0, 1])
     print(dict(rows=rows[:, 0, 0].tolist()))
-    assert float(rows[0, 0, 0]) == 2. and float(rows[1].abs().sum()) == 0.
+    assert float(rows[0, 0, 0]) == 1. and float(rows[1].abs().sum()) == 0.
 
 
 def _kind():

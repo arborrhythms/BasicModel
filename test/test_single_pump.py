@@ -526,9 +526,11 @@ def test_legacy_branch_setting_cannot_download_choices(tmp_path, monkeypatch):
         model.eval()
         nominate(model, ('alpha',))
         monkeypatch.setattr(Attends, '_run_compose_loop_body', checked)
+        tick = int(model.when_time)
         with accelerator_rules(), torch.no_grad():
             first = model.understand(model.inputSpace.prepInput(['alpha']))
             assert calls == [0]
+            model.set_present(tick)
             second = model.understand(model.inputSpace.prepInput(['alpha']))
             assert calls == [0, 0]
         for key, a in first.__dict__.items():
@@ -743,3 +745,47 @@ def test_extension_uses_the_parse_addresses_even_when_a_lexical_filter_omits_a_l
     field = NS(concept_ids=torch.tensor([4]), evidence=torch.arange(6.).view(1, 1, 3, 2))
     roots = reading(model, program, field, 0, torch.tensor([0, 1]))
     assert torch.equal(torch.cat([r.field.values for r in roots]), field.evidence[0, 0, positions])
+
+
+def test_tensor_only_training_charges_silence_for_unjoined_trees():
+    from types import SimpleNamespace as NS
+    from Interpret import SilenceLayer
+    from Models import BasicModel
+
+    B, W, D, R = 2, 1, 2, 1
+    lang = [None] * 30
+    lang[6] = torch.zeros(B, W, D)
+    lang[10] = torch.zeros(B, W, 3 * D)
+    # Row 0: one joined tree (depth 1); row 1: three unjoined trees (depth 3).
+    lang[11] = torch.tensor([[1], [3]])
+    lang[15] = torch.zeros(B, R, dtype=torch.long)
+    lang[27] = torch.full((B, R), -1, dtype=torch.long)
+    lang[28] = torch.zeros(B, R, 3, dtype=torch.long)  # word arrived on both rows
+    lang[29] = torch.zeros(B, R, dtype=torch.long)
+    state = ((torch.zeros(B, 1, D),), tuple(lang), None)
+    active = torch.tensor([True, True])
+    model = NS(
+        single_pump=True,
+        _sentence_training=True,
+        answer_synthesis=True,
+        equality_loss_weight=0.,
+        reconstruct_in_loop=False,
+        _tensor_pushed_ideas=torch.zeros(B, W, D),
+        _publish_sentence_scratch=lambda _state: None,
+        _trial_understanding=lambda _state, _sid, _active: None,
+        _compose_round_owners=lambda owners: (owners, owners, None),
+        _has_answer_supervision=lambda: False,
+        _sentence_operators=None,
+        _concept_owner=lambda: NS(components=NS(reference_close=None)),
+        inputSpace=NS(data=NS()),
+        environment=NS(open_packet=lambda: NS(_training_scope=True)),
+    )
+    model._sentence_observation = BasicModel._sentence_observation.__get__(model, NS)
+    with HostReads() as census:
+        obs = model._sentence_observation(state, 0, active)
+        silent = (SilenceLayer.silent(lang[11][:, 0], active) | (active & obs['rejected_literals'])) & (obs['arrival_count'] > 0)
+    assert census.count() == 0
+    assert obs['_tensor_only'] is True
+    assert obs['mask'].tolist() == [True, False]
+    assert obs['rejected_literals'].tolist() == [False, True]
+    assert silent.tolist() == [False, True]

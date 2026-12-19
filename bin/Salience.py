@@ -142,9 +142,9 @@ def inverse_logs(held, delta, valid, log_dtype, tiny):
     target = torch.where(direct, given.clamp(tiny, 1.).log(), 0.)
     return torch.cat((relative, target, direct.to(log_dtype)), 2)
 
-def updated_lanes(own, routed, log_dtype, tiny):
+def updated_lanes(own, routed, log_dtype, tiny, max_log=12.):
     shift, absolute, present = routed.to(log_dtype).chunk(3, 2)
-    relative = (own.to(log_dtype).clamp_min(tiny).log() + shift).clamp(-88., 12.).exp()
+    relative = (own.to(log_dtype).clamp_min(tiny).log() + shift).clamp(-88., max_log).exp()
     relative = torch.where(shift == 0, own, relative.to(own))
     direct = torch.where(present != 0, absolute.clamp(-88., 0.).exp(), 0.)
     # A tie keeps the row's own route whole. ``maximum`` halves it,
@@ -360,6 +360,8 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             logs_sub = logs_sub[:, :, :values.size(2)]
             if in_rows.shape[0]:
                 update = updated_lanes if compiling else getattr(owner, '_compiled_updated_lanes', updated_lanes)
+                # Hold every share of a request (not charted) to at most one,
+                # matching direct and rows_asked_lanes; keep exact inverse for reconstruction.
                 if compiling or geometry is not None:
                     valid = (in_rows >= 0) & (in_rows < room)
                     width = room if geometry is None else V
@@ -368,11 +370,13 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     moved_full = values.new_zeros(width + 1, *moved_sub.shape[1:], dtype=log_dtype).index_add(
                         0, torch.where(valid, local, width), moved_sub.to(log_dtype))[:width]
                     own = values[:width]
-                    updated = update(own, moved_full, log_dtype, tiny)
+                    updated = (update(own, moved_full, log_dtype, tiny) if charted
+                               else updated_lanes(own, moved_full, log_dtype, tiny, max_log=0.))
                     next_values = updated if geometry is not None else torch.cat((updated, values[room:]))
                 else:
                     own_sub = values.index_select(0, in_rows)
-                    upd_sub = update(own_sub, moved_sub, log_dtype, tiny)
+                    upd_sub = (update(own_sub, moved_sub, log_dtype, tiny) if charted
+                               else updated_lanes(own_sub, moved_sub, log_dtype, tiny, max_log=0.))
                     next_values = values.index_put((in_rows,), upd_sub)
             result = (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
             if learning is not None:
@@ -470,13 +474,15 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None, checkpointed
         sums = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:])
         linear = getattr(sigma, "normalized", False)
         sums[:n] = bounded_atanh(concepts[:n], EPS_LOG) if charted and not linear else concepts[:n]
-        return sigma.back_presence(sums, rows, known, checkpointed=checkpointed)
+        asked = sigma.back_presence(sums, rows, known, checkpointed=checkpointed)
+        return asked if charted else asked.clamp(-1., 1.)
     every = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:-1])
     if charted and not getattr(sigma, "normalized", False):
         every[:n] = sigma.negation.unchart(concepts[:n], nonlinear=sigma.nonlinear)
     else:
         every[:n] = concepts[:n, ..., 0] - concepts[:n, ..., 1]
-    return sigma.back_rows(every, rows, known, checkpointed=checkpointed)
+    asked = sigma.back_rows(every, rows, known, checkpointed=checkpointed)
+    return asked if charted else asked.clamp(-1., 1.)
 
 
 def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=False):

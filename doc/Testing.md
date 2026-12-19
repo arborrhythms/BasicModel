@@ -8935,3 +8935,40 @@ CPU receipts with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_
 
 - 103 passed across `test_mlx_training`, `test_continuous_brick`, `test_no_backprop_everywhere`, `test_document_covers`, `test_sentence_ring`, `test_pump_export`, `test_brick_engine` and `test_train_compile_target` plus two targeted question-coordinate checks. The small runtime check executes a two-call arithmetic method with fresh weights. The real two-brick training comparison uses the CPU FX executor.
 - 5 passed in `test_mlx_export`. The old expected failure compared separately initialized models. Comparing the identical arrival state exposed an invalid zero-width mutable STM reservation at load. Removing empty copies before lowering let the same reference pass its existing runtime tolerance.
+
+## Integrated `cb35bd8cc2` + `codex/mlx-training-engine`, Rulings 1–2 & MPS bf16 verification (2026-12-19)
+
+Merged `origin/main` (`cb35bd8cc2`) and `origin/codex/mlx-training-engine` (`10186733b4`) on `ArborStudio.local` (`62336b993b`, single append-only conflict in `doc/Testing.md` resolved keeping both sections). Implemented both rulings and fixed the `0.00038` time-wire mismatch:
+
+- **Ruling 1 (`bin/Salience.py`):** Added `max_log=12.` parameter to `updated_lanes`, passing `max_log=0.` when `not charted` (keeping the 4-arg `_compiled_updated_lanes` signature untouched for `charted=True` reconstruction), and clamped `rows_asked` to `(-1., 1.)` when `not charted`. Added seed-free `test_56d_request_share_is_capped_at_one_regardless_of_own_value` (`test/test_item17_looks.py`) and updated missed `test/test_open_attend.py:42` (`2. → 1.`).
+- **Ruling 2 (`bin/Models.py`):** On the single pump's `_tensor_only` training path in `_sentence_observation`, added pure device ops `unjoined = depths > 1`, `mask = active & (depths == 1)`, `rejected_literals=active & unjoined`, and masked `semantic_depth` to `0` for unjoined lanes so `compose.silence` charges `1` when a word arrived and nothing was spoken. Added seed-free `test_tensor_only_training_charges_silence_for_unjoined_trees` (`test/test_single_pump.py`, `0` host reads).
+- **Time wire (`0.00038`):** Changed `bin/GraphPump.py:290` from `encoder().encode(clock.when_time + step)` to `clock.when_code` (matching serial `SentenceAttends.py:3384` and `Proprioception.py`) and restored `model.set_present(tick)` before the second `understand()` call in `test_single_pump.py::test_legacy_branch_setting_cannot_download_choices`.
+- **Traced, left open:** `test_item11_age100_echo_forms.py::test_salience_above_preserves_sub_eps_order_zero_values_and_gradients` (`87574bc9d5` intentionally selects `direct` when `held <= tiny` and `direct > own`, giving `d(out)/d(own) == 0`); `test_salience_work.py::test_batched_forecast_queries_isolate_placement_and_coincidence[2]` (pre-existing `9.11e-9` vs `9.23e-9` across `max_log=12.`/`0.`); `test_output_percept_pyramid.py::test_emitted_percepts_charge_content_place_and_silence` cleared the `0.00038` time-wire check and stops at the known separate `outputPred` `b"" != b"Felix."` assertion.
+
+**CPU receipts (`BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0`):**
+- Codex merged suite (`test_mlx_training`, `test_mlx_export`, `test_pump_export`, `test_brick_engine`, `test_sentence_ring`, `test_continuous_brick`, `test_no_backprop_everywhere`): **81 passed, 5 skipped** (`test_mlx_export.py` skips require `RUN_SLOW=1`) in `88.82s`.
+- Ruling 1 Group B (`test_intension_attention_and_monotonicity`, `test_item14_parthood_imagine`, `test_output_synthesis`, `test_unified_operator`): **66 passed** in `213.01s`.
+- Ruling 1 Group A (`test_item17_looks`, `test_open_attend`, `test_sigma4`, `test_item11_retention`, `test_salience_work`): **59 passed, 1 xfailed, 2 failed** (`test_open_attend.py:42` subsequently updated and `test_open_attend.py` re-ran **12 passed** in `21.78s`; `test_salience_work.py:132` pre-existing).
+- Ruling 2 & time wire: `test_tensor_only_training_charges_silence_for_unjoined_trees` (`0` host reads) and `test_legacy_branch_setting_cannot_download_choices` **2 passed** in `7.66s`.
+- Doc gates (`test_doc_links.py`, `test_document_covers.py`): **153 passed** in `12.01s` (re-run after doc updates below).
+
+**3× fresh `MPS bf16` `age_gate` (`MODEL_COMPILE=none`, `--no-backprop --sigma-pi-cost-critic`):**
+- Run 1/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`58.72s`**, `speed 1.53`, `chart_speed 4.53`.
+- Run 2/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`61.37s`**, `speed 1.52`, `chart_speed 4.28`.
+- Run 3/3: PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`61.99s`**, `speed 1.52`, `chart_speed 4.28`.
+
+**`MPS bf16` queue/solve/decomposition audits (`MODEL_COMPILE=none`, `probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit --sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic`):**
+- `B=8 S=1`: producer reads **`0/0/0`** (both bricks), direct/iterative/native decomps **`0/0/0`**, Jacobi **`0`** (`8` resident row inverse calls), `graphs: 0`, driver **`4,891.7 MiB`**, `input_reconstruction: 0.695`.
+- `B=16 S=4`: producer reads **`0/0/0`** (both bricks), direct/iterative/native decomps **`0/0/0`**, Jacobi **`0`** (`8` resident row inverse calls), `graphs: 0`, completed **`54 + 53`** (`rewound: 0`, `drain_rounds: 8/4`, `active_words: 11`, `backing_words: 33`, `input_workers: 2`, `prefetched: true`), driver **`4,891.7 MiB`**, `input_reconstruction: 0.713`.
+
+**`MPS bf16` Inductor Metal fusion sweep (`MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune-no-cudagraphs`, `--bricks 2 --seed 1 --sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic`):**
+
+| Config | Brick-0 s (40 graphs) | Brick-1 s (0 graphs) | `sent/s` | `words/s` | Alloc MiB | Driver MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| `B=8 S=1` default | `33.812` | **`1.929`** | **`4.148`** | **`20.22`** | `999.4` | `4,894.0` |
+| `B=16 S=4` `AGGRESSIVE=0` | `37.251` | **`7.129`** | **`7.434`** | **`37.31`** | `1,435.6` | `4,892.0` |
+| `B=16 S=4` `AGGRESSIVE=1 FUSE=64 IOBUF=24` | **`33.141`** | **`7.137`** | **`7.426`** | **`37.27`** | `1,435.6` | `4,892.0` |
+| `B=16 S=4` `AGGRESSIVE=1 FUSE=128 IOBUF=24` | **`33.130`** | **`7.161`** | **`7.401`** | **`37.15`** | `1,434.3` | `4,892.0` |
+| `B=16 S=4` `AGGRESSIVE=1 FUSE=256 IOBUF=24` | `34.439` | `7.320` | `7.240` | `36.34` | `1,435.6` | `4,892.0` |
+
+Live ExecuTorch MLX runtime parity/benchmark deferred to Codex's next MLX integration per Alec (2026-12-19).

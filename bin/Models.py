@@ -21674,7 +21674,8 @@ class BasicModel(BaseModel):
         )
         if tensor_only:
             depths = lang[11][:, sid]
-            mask = active & (depths > 0)
+            unjoined = depths > 1
+            mask = active & (depths == 1)
             owners, word_owners, _ = self._compose_round_owners(lang[15])
             applied = (lang[27] >= 0) & (owners == sid)
             arrived = (lang[28][..., 0] >= 0) & (word_owners == sid)
@@ -21684,12 +21685,13 @@ class BasicModel(BaseModel):
                              torch.where(arrived, lang[28][..., 2], 0).sum(-1)) * mask)
             result = dict(payloads=(None,) * B, depths=None, mask=mask, entries=(None,) * B,
                         **parse_costs,
+                        rejected_literals=active & unjoined,
                         partial=(None,) * B, comprehensions=None,
                         meanings=(None,) * B, observed=None, observed_depths=None,
                         layout=None, roles=None, clauses=(None,) * B, symbol_ids=(None,) * B,
                         reference_plans=(), incoming_trust=incoming_trust, _tensor_only=True)
             if record is not None:
-                semantic_depth = torch.where(active, depths.clamp_min(0), -1)
+                semantic_depth = torch.where(active, torch.where(unjoined, 0, depths.clamp_min(0)), -1)
                 from SentenceField import end_points
                 semantic_slots, _ = end_points(record, active)
                 semantic_root = torch.where(mask[:, None], record.root, 0.)

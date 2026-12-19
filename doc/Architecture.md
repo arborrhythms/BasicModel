@@ -1789,9 +1789,9 @@ On the way down, the share of a request that an input receives is
 accordingly a fraction, never more than one: a request of 1 on a concept that
 reads one input gives that input 1, whatever the edge's weight, not 1 divided
 by the weight. This is the rule for requests. It does not change the exact
-inverse that reconstruction uses. `Salience.above` follows it only for an
-input whose own value is zero; the two gaps left are listed for integration
-in `todo.md`.
+inverse that reconstruction uses. `Salience.above` (`updated_lanes`, `max_log=0.`) and `Salience.rows_asked`
+both clamp shares of a request (`charted=False`) to at most one, matching
+`rows_asked_lanes`; reconstruction (`charted=True`) keeps the exact inverse.
 
 **Pi, Not, Sigma** ("Pi reads perceptual space, its two
 lanes get passed to Not, and those are combined into on signed lane for

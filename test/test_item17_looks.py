@@ -195,6 +195,23 @@ def test_56d_the_one_percept_a_concept_reads_takes_the_whole_request():
     assert float(asked[1].abs().sum()) == 0.
 
 
+def test_56d_request_share_is_capped_at_one_regardless_of_own_value():
+    from symbol_fixtures import only_stated, readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+    for own in (0., .1, .5):
+        cs = _cs(nS=64, order=2)
+        x, A = _mint_row(cs, 0, 9001), _mint_row(cs, 1, 9101)
+        readable(cs, x)
+        weigh(cs, cs.add_concept_edge(A, x), .7)
+        only_stated(cs._concept_allocator.layer(0), A)
+        request = torch.zeros(int(cs.nVectors), 1, 1, 2)
+        request[x, 0, 0, 0] = own
+        request[A, 0, 0, 0] = 1.
+        down = Salience.above(cs, request)
+        assert float(down[x, 0, 0, 0]) == pytest.approx(1.)
+        assert float(down[x, 0, 0, 1]) == 0.
+
+
 def test_56e_the_pi_analyses_by_wholes_as_it_synthesizes_by_parts():
     """(e) A row of a part and two properties reads the least of the two
     properties' degrees, the meeting of the two classes, and nothing

@@ -510,10 +510,10 @@ literal with no rule to take it ends so.
 The same cost is due in training (Alec, 2026-12-19). A sentence that read a
 word and ended with two or more trees left unjoined pays one for silence,
 whichever loop read it: `cat`, `is` and `animal` left as three trees pay it,
-and `part(cat, animal)`, one tree, does not. The single pump's tensor-only
-training pass does not charge it yet, because it records how many trees are
-left and not that the close turned them down; `todo.md` lists this for
-integration.
+and `part(cat, animal)`, one tree, does not. The single pump's tensor-only training pass (`_sentence_observation`)
+detects `depths > 1` on device, clears `mask` and `semantic_depth` for those
+lanes, and reports `rejected_literals=active & unjoined` so `compose.silence`
+charges one when a word arrived and nothing was spoken.
 
 Words are admitted only inside a sentence run (`BasicModel._sentence_run`),
 where the sentence owns the read. A read with no sentence is attention's walk
