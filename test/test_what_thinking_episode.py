@@ -59,8 +59,12 @@ def _problem(m, row):
 def test_neutral_chooser_is_single_step_and_iterations_one_builds_no_chooser(model, tmp_path, monkeypatch):
     # A slot is stored only for a row whose compose completed, and the 1.4
     # loop forces no enqueue (bdbb1d3453): the test supplies the reading.
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch)
+    # The pump reads an unknown word by its letters.
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, [text for text in next(iter(
+        model.inputSpace.data.data_loader(split='train', num_streams=2)))[0] if isinstance(text, str)])
     x, _ = _batch(model, rows=2)
     with torch.no_grad():
         result = model.think((What.supervised(0), What.supervised(1)), x)

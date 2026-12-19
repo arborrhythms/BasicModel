@@ -3,11 +3,13 @@ words "are words still: an interpret node sits above each, uncompiled";
 "the WFF is not compiled/reduce until the end"). A round that takes it makes
 its node above the node the ``enqueue`` left and computes nothing: the node
 holds what is under it. The tree is computed once, when the rounds end."""
+import pytest
 import torch
 
 from Memory import STMChunks as C
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done(tmp_path, monkeypatch):
     from SentenceAttends import Attends
     from reading_fixtures import take_named_rules

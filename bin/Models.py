@@ -21915,7 +21915,13 @@ class BasicModel(BaseModel):
             spoke = torch.zeros_like(active)
         else:
             spoke = ((ans[0] if isinstance(ans, tuple) else ans) > 0).to(active.device, dtype=torch.bool)
-        silent = SilenceLayer.silent(lang[11][:, sid], active) & (observation['arrival_count'] > 0) & (~spoke)
+        silent = SilenceLayer.silent(lang[11][:, sid], active)
+        # The close turned down these trees (roots left unjoined, or a word no
+        # rule took); ``lang`` itself says so only once the sentence commits.
+        rejected = observation.get('rejected_literals')
+        if rejected is not None:
+            silent = silent | (active & rejected)
+        silent = silent & (observation['arrival_count'] > 0) & (~spoke)
         errors.add('compose.silence', silent.to(root), category='reconstruction',
                    objective='reconstruction', side='R', kind='relative')
         record = observation['record']
@@ -22129,6 +22135,12 @@ class BasicModel(BaseModel):
             # over its wires here (Alec, 2026-12-11).
             if clause is not None and clause.point is not None:
                 point[b] = clause.point.detach()
+                # A one-leaf program gives its dictionary code, which has no
+                # place. The place is the node's own, from its percept.
+                start = None if store is None else getattr(store, 'when_start', None)
+                if start is not None and start >= WHERE_WIRES:
+                    place = slice(start - WHERE_WIRES, start)
+                    point[b, place] = held(values[0].detach(), point[b])[place]
             else:
                 fallback = (field[-1].detach() if field is not None else
                             store.slots[location].detach().to(point) if isinstance(location, int) else 0)

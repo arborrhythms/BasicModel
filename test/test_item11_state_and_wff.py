@@ -617,6 +617,12 @@ def test_segment_score_function_credits_each_round_with_its_own_difference():
     assert record['mask'].tolist() == [[True, True, False], [False, False, False]]
 
 
+def _concept_credit(looks, value):
+    """One value a round. The pump credits its three stages side by side; the
+    first two take the concept's, which is the sentence's credit."""
+    return value.unflatten(1, (looks._round_count, -1))[..., 0]
+
+
 def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path, monkeypatch):
     """ΔC = (ℓ_1 − ℓ_0) + the cost of the rounds up to the remember; none after it. A second remember fails."""
     from SentenceAttends import REM_LOSS, REM_ROUND, REM_VALID
@@ -649,6 +655,7 @@ def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path,
         read(model, "alpha beta", training=True)
         assert kept
         looks, cost, (difference, mask) = kept[0]
+        difference, mask = _concept_credit(looks, difference), _concept_credit(looks, mask)
         records = looks._remember_records
         valid, at, loss = records[REM_VALID][0], records[REM_ROUND][0], records[REM_LOSS][0]
         # The failed repeat keeps the first record and costs one failed action.
@@ -672,9 +679,11 @@ def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path,
         details = model._last_clause_score_function
         chance = looks.round_column('probability').detach()
         drawn = looks.round_column('proposal').to(chance)
-        assert bool((mask & difference.ne(0) & (chance > 0)).any())
+        # The pump holds a supplied command as its stage's only choice, so it
+        # leaves nothing to credit there.
+        assert bool((mask & difference.ne(0) & (chance > 0)).any()) == (looks._compose_rounds.stages is None)
         want = mask & difference.ne(0) & (chance > 0) & (drawn > 0)
-        assert torch.equal(details['mask'], want)
+        assert torch.equal(_concept_credit(looks, details['mask']), want)
         assert not bool(drawn.any()) and not bool(details['mask'].any())
         assert 'output.clause_score_function' in seen_terms
     finally:
@@ -1167,6 +1176,7 @@ def test_a_row_that_remembers_nothing_is_credited_against_the_batch(tmp_path, mo
         read(model, "alpha beta", training=True)
         assert kept
         looks, cost, (difference, mask) = kept[0]
+        difference, mask = _concept_credit(looks, difference), _concept_credit(looks, mask)
         records = looks._remember_records
         assert not bool(records[10].any())
         charge, present = records[-1], looks.present
@@ -1176,6 +1186,10 @@ def test_a_row_that_remembers_nothing_is_credited_against_the_batch(tmp_path, mo
         want = float(charge[0]) - baseline + cost * int(taken[0].sum())
         for r in range(looks._round_count):
             assert float(difference[0, r]) == pytest.approx(want, rel=1e-5, abs=1e-6)
-        assert torch.equal(mask, taken & looks.round_column('eligible'))
+        stages = looks._compose_rounds.stages
+        # The pump credits a stage only where that stage had an alternative.
+        open_ = (torch.ones_like(taken) if stages is None else
+                 stages.logits[:looks._round_count, :, 0].isfinite().sum(-1).gt(1).T)
+        assert torch.equal(mask, taken & looks.round_column('eligible') & open_)
     finally:
         model.End()

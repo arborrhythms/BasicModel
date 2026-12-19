@@ -240,7 +240,8 @@ class TestReconstructConceptsLoss(unittest.TestCase):
         original = m.reverse
 
         def spy(x, *, field):
-            seeds.append(field)
+            if field is not None:  # a pump's own command opens no field
+                seeds.append(field)
             return original(x, field=field)
 
         m.reverse = spy

@@ -577,6 +577,7 @@ def test_unified_temporary_concepts_allocate_for_novel_apply_dequeue_without_qua
     torch.testing.assert_close(rec2["intension"], unquantized)
 
 
+@pytest.mark.usefixtures('serial_loop')  # the pump's field holds what it reads
 def test_live_loop_novel_apply_lights_pass_through_symbol_without_base_quantization(tmp_path, monkeypatch):
     """On a novel composed STM idea (root_row=-1), nothing() -> apply() activates ONLY its temporary
     concept + pass-through symbol in CognitiveState.bind_slice (no forced base-concept quantization)."""

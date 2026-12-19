@@ -386,6 +386,7 @@ def test_cost_certificate_has_no_pairwise_or_three_axis_union_workspace():
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_native_lesson_certificate(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     # An untaught reader can repeat bind or non until the close. Let it

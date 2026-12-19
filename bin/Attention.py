@@ -172,6 +172,9 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         prob = selected(logits)
         proposal = (selected(sampling.detach()).clamp_min(torch.finfo(logits.dtype).tiny).reciprocal()
                     if temperature > 0 else torch.zeros_like(prob))
+        if i == 1 and replay_action is not None:
+            # A supplied choice was not drawn and has no chance to correct for.
+            proposal = torch.where(supplied, 0., proposal)
         return action, logits, prob, proposal
 
     if synchronous:

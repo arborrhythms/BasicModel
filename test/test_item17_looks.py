@@ -573,6 +573,9 @@ def test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence(monkeypat
     Language.TheGrammar._configured = False
     model, _ = Models.BasicModel.from_config(str(config))
     install(model, cut)
+    # The pump reads an unknown word by its letters.
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, ['alpha gamma'])
     from reading_fixtures import take_no_rule
     take_no_rule(model, monkeypatch)
     TheData.load('xor')

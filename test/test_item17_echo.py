@@ -318,6 +318,7 @@ def test_echo_a_sentence_of_two_words(tmp_path, monkeypatch):
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
     """Item 11: the state a two-word sentence leaves, counted on the model
     as it runs, against what two words need: the looks taken, the open

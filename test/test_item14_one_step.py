@@ -57,6 +57,7 @@ def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_c_with_the_reading_operators_three_words_are_read_to_the_end_and_closed_by_done(
         tmp_path, monkeypatch):
     """With the reading operators (``test_item18_expect.READING``) running: the words are read to the end and the

@@ -30,8 +30,9 @@ def test_native_program_captures_the_symbol_band_and_one_field_time(tmp_path, mo
     from nomination_fixtures import nominated_forms
     nominated_forms(model, ['the cat sat'])
     raw = model.inputSpace.prepInput(['the cat sat'])
-    from reading_fixtures import capture_readings, read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # A reading left with unjoined roots publishes no program.
+    from reading_fixtures import capture_readings, take_binary_rules
+    take_binary_rules(model, monkeypatch)
     with capture_readings(model) as readings, torch.no_grad():
         model.runBatch(train=False, split='validation', batchSize=1,
             batch_override=(raw, torch.empty(1, 0)),
@@ -43,10 +44,14 @@ def test_native_program_captures_the_symbol_band_and_one_field_time(tmp_path, mo
     starts = model.inputSpace._ar_word_part_offsets[0,
         model.inputSpace._ar_grammar_leaf_mask[0], 0]
     expected = model.where_registry.intervals('text', starts)[..., 0]
-    torch.testing.assert_close(addresses, expected)
+    # The units arrive strongest first. A word carries its own start; a space
+    # has no symbol to carry one.
+    words = program.rows >= 0
+    torch.testing.assert_close(addresses[words].sort().values, torch.tensor([0, 4, 8]))
+    assert set(addresses[words].tolist()) <= set(expected.tolist())
     assert program.symbol_when.shape == (*program.rows.shape, 4)
-    torch.testing.assert_close(program.symbol_when,
-        model.when_encoding.encode(1).expand_as(program.symbol_when))
+    torch.testing.assert_close(program.symbol_when[words],
+        model.when_encoding.encode(1).expand_as(program.symbol_when[words]))
 
 
 def test_native_percepts_encode_input_starts_and_share_time(tmp_path):
@@ -161,19 +166,24 @@ def test_input_symbols_keep_their_word_starts_even_when_the_word_repeats(reading
     # The forms are words, nominated by MTM before this reading.
     from nomination_fixtures import nominated_forms
     nominated_forms(model, [text])
-    from reading_fixtures import capture_readings, read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # A reading left with unjoined roots publishes no program.
+    from reading_fixtures import capture_readings, take_binary_rules
+    take_binary_rules(model, monkeypatch)
     with capture_readings(model) as readings, torch.no_grad():
         model.runBatch(train=False, split='validation', batchSize=1,
             batch_override=(model.inputSpace.prepInput([text]), torch.empty(1, 0)),
             questions=(What.present(0, split='validation'),))
     program, = readings[0]
-    # Whitespace stays in perception; the grammar holds only the three words.
-    assert len(program.rows) == 3
-    torch.testing.assert_close(model.where_registry.decode(program.symbol_where),
-                               torch.tensor([0, 4, 8]))
-    torch.testing.assert_close(program.symbol_when,
-        model.when_encoding.encode(1).expand_as(program.symbol_when))
+    # The pump takes the strongest unit first, and a space as any unit. The
+    # words are the units with a concept; each keeps its own start.
+    words = program.rows >= 0
+    assert int(words.sum()) == 3
+    starts = model.where_registry.decode(program.symbol_where[words])
+    torch.testing.assert_close(starts.sort().values, torch.tensor([0, 4, 8]))
+    cat = program.rows[words][starts.argsort()]
+    assert cat[0] == cat[1] != cat[2]
+    torch.testing.assert_close(program.symbol_when[words],
+        model.when_encoding.encode(1).expand_as(program.symbol_when[words]))
 
 
 @pytest.mark.usefixtures('eager_reading')

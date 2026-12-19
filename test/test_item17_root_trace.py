@@ -132,6 +132,7 @@ def table(trace, codes, width):
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_the_word_from_its_look_to_the_walks_leaf(tmp_path, monkeypatch):
     from reading_fixtures import use_eager_reading
     from test_item18_expect import read

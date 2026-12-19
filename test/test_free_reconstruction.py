@@ -34,7 +34,9 @@ def test_free_trial_uses_no_reference_or_offsets_and_keeps_identity_audit(monkey
     original = model.reverse
     calls=[]
     def observe(carrier, *, field):
-        assert field is not None and field.percepts is None
+        if field is None:  # a pump's own command, not the reconstruction
+            return original(carrier, field=None)
+        assert field.percepts is None
         # No saved leaves, journal or input spans enter the decoder. The
         # two faces are a pure function of this explicitly supplied field.
         returned = original(carrier, field=field)

@@ -101,8 +101,9 @@ def test_production_operands_are_available_before_the_answer_is_scored(tmp_path,
     model = model_for(tmp_path, monkeypatch, rules=CANONICAL_READING)
     # The operands are the words the reading enqueued, and the loop forces
     # no enqueue (572b84e38b): the reading is supplied.
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # Both words are joined: unjoined roots publish no program.
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch)
     try:
         nominate(model, ('say', 'Felix', 'say Felix'))
         owner = model._concept_owner()

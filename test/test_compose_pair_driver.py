@@ -68,11 +68,14 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
     steps0 = int(m.environment.training_step_count)
     observed = []
     commits = []
+    commits_state = []
+    from Memory import STMChunks
     commit = m._commit_sentence
     def capture_commit(state, *args, **kwargs):
         selected = state[0][0].detach().clone()
         result = commit(state, *args, **kwargs)
         commits.append((selected, result[0][0].detach().clone(), result[0][1].clone()))
+        commits_state.append(result[0])
         return result
     monkeypatch.setattr(m, '_commit_sentence', capture_commit)
     import SentencePath
@@ -113,8 +116,11 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         ws = int(m.symbolSpace.ltm_store.when_start)
         kept = torch.ones(committed.shape[-1], dtype=torch.bool)
         kept[ws:ws + 4] = False
-        for b, depth in enumerate(depths.tolist()):
-            torch.testing.assert_close(committed[b, :depth][..., kept], chosen[b, :depth][..., kept])
+        # The end of the vine is wherever its last node was made, not slot 0.
+        tops = STMChunks.at(commits_state[0]).tolist()
+        for b, (depth, top) in enumerate(zip(depths.tolist(), tops)):
+            if depth:
+                torch.testing.assert_close(committed[b, top][kept], chosen[b, top][kept])
         assert (m._reconstruction_stack()._choice_actions == -1).all()
         assert not m._reconstruction_stack()._choice_mask.any()
     finally:

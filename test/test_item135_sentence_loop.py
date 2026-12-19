@@ -16,6 +16,9 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
     model = lesson(tmp_path, monkeypatch, READING, architecture_overrides={'sigmaPiPredictors': sigma_pi})
     assert model.attention_network.use_sigma_pi is sigma_pi
     model._attention_supplied_reading = SourceOrder()
+    # The pump reads an unknown word by its letters.
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, ['cat dog'])
     # The rounds are supplied in the test only: the loop forces no push, and
     # an untaught chooser offered every operator (unmasked by legality since
     # item 1.2) need not look again. Each word is looked at and enqueued, a
@@ -57,10 +60,11 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
             read(model, 'cat dog')
         path, = paths
         assert path._compose_rounds.closed.all()
-        assert path.rounds[-1]['action'].eq(1).all()
+        # The pump issues its last command a round before it retires.
+        issued = [int(choice['action'][0]) for choice in path.rounds if int(choice['action'][0]) >= 0]
+        assert issued[-1] == 1 and issued.count(1) == 1
         assert path.source_orders() == ([0, 2],)
-        assert path._field_count == int(path.walk.history.turn)
-        assert path._round_count == path._field_count + 1
+        assert path._round_count == path._decision_count + 1
     finally:
         model.End()
 
@@ -75,6 +79,9 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
     from test_item18_expect import READING
     model = lesson(tmp_path, monkeypatch, READING)
     model._attention_supplied_reading = SourceOrder()
+    # The pump reads an unknown word by its letters.
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, ['cat dog'])
     # The rounds are supplied in the test only: the loop forces no push, and
     # an untaught chooser offered every operator (unmasked by legality since
     # item 1.2) need not look again. Each word is looked at and enqueued, a
@@ -147,6 +154,9 @@ def test_captured_compose_graph_contains_the_complete_reading(tmp_path, monkeypa
     from test_item18_expect import READING
     model = lesson(tmp_path, monkeypatch, READING)
     model._attention_supplied_reading = SourceOrder()
+    # The pump reads an unknown word by its letters.
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, ['cat dog'])
     # The rounds are supplied in the test only: the loop forces no push, and
     # an untaught chooser offered every operator (unmasked by legality since
     # item 1.2) need not look again. Each word is looked at and enqueued, a
@@ -246,6 +256,7 @@ def test_native_history_reserves_only_reachable_seats_at_production_capacity():
         assert columns['evidence'].nbytes == 5505024
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypatch, taught_models):
     from LookForecast import LookForecast
     from SentenceAttends import Attends
@@ -258,6 +269,9 @@ def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypat
     model = lesson(tmp_path, monkeypatch, READING)
     model.eval()
     model._attention_supplied_reading = SourceOrder()
+    # The pump reads an unknown word by its letters.
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, ['cat dog'])
     # The rounds are supplied in the test only: the loop forces no push, and
     # an untaught chooser offered every operator (unmasked by legality since
     # item 1.2) need not look again. Each word is looked at and enqueued, a

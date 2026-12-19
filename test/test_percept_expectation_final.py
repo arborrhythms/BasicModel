@@ -191,6 +191,7 @@ def test_residual_loss_identity_signed_omissions_and_detached_observation():
     assert observed.grad is None and expected.grad is None and recovered.grad is not None
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_word_bricks(monkeypatch):
     import util
     import SentenceCompose

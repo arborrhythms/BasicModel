@@ -560,6 +560,7 @@ def take_named_rules(model, monkeypatch, names):
     choose_look = chooser.choose_look
     unary = [rule.method_name for rule in model.languageSpace._compose_unary_rules]
     columns = [chooser.r_reduce + unary.index(name) for name in names]
+    held = {}
 
     def round_choice(key, can_look, **options):
         rules = options.get('rules')
@@ -567,7 +568,18 @@ def take_named_rules(model, monkeypatch, names):
             looks = 2 + len(chooser.fragment_kinds)
             push = pushing(chooser, options, can_look)
             action = torch.where(can_look, 0, 1)
-            if rules is not None:
+            if rules is not None and getattr(model, 'single_pump', False):
+                # The pump offers a rule without asking whether it applies:
+                # take each name once above the unit that has just arrived.
+                due = held.get('due')
+                if due is None or len(due) != len(can_look):
+                    due = torch.full_like(action, len(columns))
+                naming = due < len(columns)
+                named = torch.tensor(columns, device=action.device)[due.clamp_max(len(columns) - 1)]
+                action = torch.where(naming, looks + named, action)
+                push = push & ~naming
+                held['due'] = torch.where(push, 0, torch.where(naming, due + 1, due))
+            elif rules is not None:
                 for column in reversed(columns):
                     action = torch.where(rules[:, column], looks + column, action)
             options['replay_action'] = torch.where(push, push_action(chooser, options), action)

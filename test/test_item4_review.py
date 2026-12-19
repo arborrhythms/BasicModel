@@ -66,6 +66,7 @@ def test_non_marks_do_not_change_default_activity_without_an_estimate():
 
 
 @pytest.mark.parametrize('percept_gain',[0.,.75])
+@pytest.mark.usefixtures('serial_loop')
 def test_native_s_gain_uses_raw_arrival_and_p_preserves_the_full_payload(tmp_path,monkeypatch,eager_reading,percept_gain):
     from test_compiled_word_chunk import _tiny_canonical_model,_stage_fullgraph_tensor_peer
     from SymbolField import SymbolField

@@ -55,7 +55,10 @@ def test_interpret_sits_above_symbolize_and_symbolize_above_a_word(tmp_path, mon
         language = model.languageSpace
         symbolize, interpret = _concept(language, 'symbolize'), _concept(language, 'interpret')
         above = _nodes(tree, interpret)
-        assert len(above) == 3 and len(_nodes(tree, symbolize)) == 3
+        # One above each unit the reading put in the tree: the three words, and
+        # under the pump the spaces between them.
+        leaves = (C.held(tree)[0] & (tree[C.CHILDREN][0, :, 0] < 0)).sum()
+        assert len(above) == len(_nodes(tree, symbolize)) == int(leaves) >= 3
         for node in above:
             child, other = tree[C.CHILDREN][0, node].tolist()
             assert other < 0 and int(tree[C.OPERATOR][0, child]) == symbolize

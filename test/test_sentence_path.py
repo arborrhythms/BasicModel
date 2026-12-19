@@ -514,6 +514,7 @@ def test_thought_preview_keeps_scored_reference_arrivals_unchanged():
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
     """The two operands reach grammar right to left through native decisions."""
     from pathlib import Path

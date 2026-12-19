@@ -90,6 +90,7 @@ def test_stage_boundary_pads_then_resumes():
     assert len(ticks2) == 1 and ticks2[0][0] == ['c', 'd']
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_snapshot_consumes_previous_unit_and_keeps_replacement(monkeypatch):
     from test_item11_joint_candidates import student
     from SentenceAttends import Attends
