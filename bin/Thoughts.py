@@ -23,6 +23,8 @@ from What import LTMSlot, WhatSlotOperation
 _RECORD_EVIDENCE_KINDS = frozenset(d.evidence_kind for d in THOUGHT_EXECUTORS.values()) | {
     "fact", "question", "observation", "estimate", "concept-codebook", "implication",
     "conceptual-presence", "pervasion", "existence",
+    # An exhausted context, and a premise backward inference still seeks.
+    "subgoal",
 }
 
 

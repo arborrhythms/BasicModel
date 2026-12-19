@@ -9,7 +9,7 @@ import ThoughtStream
 
 from Layers import WhatInteractionMemory
 from Memory import LTM0
-from Models import BasicModel, _append_observed_meaning
+from Models import BasicModel
 from test_selected_relation_meaning import _program_owner
 from reading_fixtures import commit_reading, sentence_state
 

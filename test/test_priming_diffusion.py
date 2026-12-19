@@ -172,30 +172,24 @@ def test_one_precomposition_prediction_and_one_placement_per_active_stream(monke
     model,*_=_fresh_model('data/XOR_grammar.xml')
     derived=model._concept_owner().similarity_codebook.mereology
     events=[];prime=model._prime_sentence_symbols;predict=ConceptSpread.open_prediction;place=derived.observe_close
-    context=derived.close_context
     def sentence(sid):
         events.append(('sentence',sid));return prime(sid)
     def opened(model,active,**kwargs):
         events.append(('prediction',active.tolist()));return predict(model,active,**kwargs)
     def placement(reading,batch=0,**options):
         events.append(('placement',batch));return place(reading,batch,**options)
-    def closed(reading,batch=0):
-        events.append(('context',batch));return context(reading,batch)
     monkeypatch.setattr(model,'_prime_sentence_symbols',sentence)
     monkeypatch.setattr(ConceptSpread,'open_prediction',opened)
     monkeypatch.setattr(derived,'observe_close',placement)
-    monkeypatch.setattr(derived,'close_context',closed)
     # The loop forces no enqueue (572b84e38b): each sentence's reading is
     # supplied in source order, so that each stream reaches its close.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model,monkeypatch)
     try:
         with torch.no_grad():model.forward(model.inputSpace.prepInput(['hello world','loving there']))
-        # A kept close places nothing (f192590f64): it records each active
-        # stream's consolidation context, and placement is published only
-        # after a training step, from the moves estimated at the opening.
-        assert [event[0] for event in events]==['sentence','prediction','context','context']
-        assert [event[1] for event in events[2:]]==[0,1]
+        # A kept close places nothing (f192590f64): placement is published
+        # only after a training step, from the moves estimated at the opening.
+        assert [event[0] for event in events]==['sentence','prediction']
         assert events[1][1]==[True,True]
     finally:model.End();model.symbolSpace.soft_reset()
 

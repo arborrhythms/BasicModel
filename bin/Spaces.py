@@ -17612,7 +17612,7 @@ class ConceptualSpace(Space):
             mask = torch.nn.functional.pad(live, (0, field.evidence.size(2) - live.size(1)))
             return self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors)
         parent = sensory.reading
-        observed = sensory.events.amax((0, 3)) > 0
+        observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
                                       support=sensory.values.sum((0, 3)))

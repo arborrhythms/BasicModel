@@ -167,7 +167,6 @@ def episode_fixture(monkeypatch, capacity=2):
 
 
 def test_thought_write_during_input_close_does_not_take_the_input_episode(monkeypatch):
-    from Models import _append_observed_meaning
     from ThoughtStream import write
     f, entry = episode_fixture(monkeypatch)
     clause = f.clause('alpha')
@@ -180,7 +179,7 @@ def test_thought_write_during_input_close_does_not_take_the_input_episode(monkey
                 bindings=dict(clause.meaning.bindings, _producing_operation='recall')), row=0))
         return original(*args, **kwargs)
     monkeypatch.setattr(f.store, 'write_clause', close)
-    own = _append_observed_meaning(f.store, clause, stream=0, episode=entry)
+    own = f.store.write_clause(clause, stream=0, episode=entry)
     assert thoughts and all(row != own for row in thoughts)
     assert torch.equal(f.store.episodic_concepts[own], entry[0])
     for row in thoughts:

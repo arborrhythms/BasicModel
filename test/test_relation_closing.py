@@ -195,14 +195,17 @@ def test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats(monke
     # The same native writer also closes thoughts produced after the
     # reading. Those can introduce new descriptions of their own. Measure
     # each presented clause as it enters the writer, one per source row.
-    import Models
-    append_observed = Models._append_observed_meaning
-    def observed_clause(*args, **kwargs):
-        with monkeypatch.context() as scoped:
-            scoped.setattr(PartClosing, 'preflight', observe)
-            scoped.setattr(PartClosing, 'close', observe_seats)
-            return append_observed(*args, **kwargs)
-    monkeypatch.setattr(Models, '_append_observed_meaning', observed_clause)
+    from reading_fixtures import wrap_ltm_method
+    def observed_write(write, _store):
+        def observed_clause(clause, **kwargs):
+            if kwargs.get('written_rows') is None:
+                return write(clause, **kwargs)      # a thought's, not a reading's
+            with monkeypatch.context() as scoped:
+                scoped.setattr(PartClosing, 'preflight', observe)
+                scoped.setattr(PartClosing, 'close', observe_seats)
+                return write(clause, **kwargs)
+        return observed_clause
+    wrap_ltm_method(model.symbolSpace.ltm_store, 'write_clause', observed_write, monkeypatch)
     from Comprehension import Evaluation
     finish, objects = Evaluation.finish, []
     def observe_objects(evaluation, **kwargs):

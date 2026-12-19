@@ -61,8 +61,10 @@ def test_native_runtime_reports_pairs_without_accumulating_or_updating(tmp_path,
     model.inputSpace.data.has_supervised_outputs = False  # Input/storage probe has no answer target.
     model._chart_compose_per_word = lambda: None
     model._install_unit_span_fn()
-    from reading_fixtures import read_in_source_order
+    from reading_fixtures import read_in_source_order, take_binary_rules
     read_in_source_order(model, monkeypatch)
+    # Only a joined sentence closes a clause; an untaught chooser may end it apart.
+    take_binary_rules(model, monkeypatch, operation='sum')
     model.train()  # the runtime call must apply its own declared training gate
     discourse = model.symbolSpace.expectation
     # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
@@ -173,18 +175,21 @@ def test_expectation_off_keeps_every_sentence_closing_in_ltm(tmp_path, monkeypat
     assert not model.symbolSpace.expectation.expectation_enabled
     store = model.symbolSpace.ltm_store
     written, sources = [], []
-    append = Models._append_observed_meaning
+    from reading_fixtures import wrap_ltm_method
 
-    def capture(target, clause, **kwargs):
-        written_rows = kwargs.setdefault('written_rows', {})
-        row = append(target, clause, **kwargs)
-        if target is model.symbolSpace.ltm_store:  # the store in use: a brick's resident rows
-            written.append(written_rows['root_occurrence'])
-            from Occurrence import source_at
-            sources.append(source_at(model,kwargs['stream'],0))
-        return row
+    def captured(write, target):
+        def capture(clause, **kwargs):
+            row = write(clause, **kwargs)
+            # A reading's close alone asks for the rows it wrote; the store
+            # in use is a brick's resident rows.
+            if kwargs.get('written_rows') is not None and target is model.symbolSpace.ltm_store:
+                written.append(kwargs['written_rows']['root_occurrence'])
+                from Occurrence import source_at
+                sources.append(source_at(model,kwargs['stream'],0))
+            return row
+        return capture
 
-    monkeypatch.setattr(Models, '_append_observed_meaning', capture)
+    wrap_ltm_method(store, 'write_clause', captured, monkeypatch)
     try:
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_sentences; nominated_sentences(model, ["1 plus 2", "3 plus 4"])

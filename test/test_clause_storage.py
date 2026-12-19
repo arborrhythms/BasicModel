@@ -230,9 +230,8 @@ def test_invalid_parent_never_partially_writes_its_child():
 
 
 def test_observation_writer_accepts_a_completed_field_without_a_program():
-    from Models import _append_observed_meaning
     store,_=clause_store();field=part_clause()
-    row=_append_observed_meaning(store,field)
+    row=store.write_clause(field)
     assert len(store)==0 and len(store.parts)==1 and store.row(row)['refs'].tolist()==[1,2]
 
 

@@ -2801,6 +2801,10 @@ class BasicPercepts(nn.Module):
             seats, limit, *window = torch.stack(sizes).tolist()
             stream_occurrences = window[0] if window else 0
         spans = spans[:, :seats]
+        if not spans.shape[1]:
+            # A presentation with no text holds one empty occurrence, as a
+            # row with no text does beside one that has some.
+            spans = F.pad(spans, (0, 0, 0, 1))
         real = spans[..., 1] > spans[..., 0]
         holds, containing = extent_members(spans, brackets)
         token = (torch.where(holds.any(1), holds.int().argmax(1), -1) if holds.shape[1]
