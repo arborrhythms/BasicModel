@@ -4774,6 +4774,15 @@ class BaseModel(Mereology, nn.Module):
                         if isinstance(entry, dict):
                             entry['name'] = moved_key(str(entry.get('name', '')))
 
+        # Declare the learned frames before reader migration compares
+        # module state keys. Legacy checkpoints import dense weights once.
+        from SigmaPiOperator import prepare_frame_load
+        for name, layer in self.named_modules(remove_duplicate=False):
+            if name + '._local_s' in state or hasattr(layer, '_local_s'):
+                prepare_frame_load(layer, state, name + '.')
+                if getattr(self, 'no_backprop', False):
+                    layer._factor_learning = True
+
         retired_readers = [key for key in state if key.startswith('comparison_reader.')]
         for key in retired_readers:
             state.pop(key)
@@ -8574,21 +8583,25 @@ class BasicModel(BaseModel):
     def _enable_sentence_regions(self, compile_backend, device_type):
         """Compile the verified fullgraph tensor regions for this model."""
         _is_inductor = compile_backend in ("auto", "inductor")
+        local = getattr(self, 'no_backprop', False)
         if _is_inductor:
-            import torch._functorch.config as _aot_config
-            _aot_config.donated_buffer = False
-            if device_type == "mps":
-                os.environ.setdefault("BASICMODEL_MPS_IOBUF", "16")
-                os.environ.setdefault("BASICMODEL_MPS_FUSE", "64")
-                os.environ.setdefault("BASICMODEL_MPS_REALIZE", "8")
+            if not local:
+                import torch._functorch.config as _aot_config
+                _aot_config.donated_buffer = False
             from CompilerEffects import compile_inductor, retained_backward_compiler
             compiler = compile_inductor
             if device_type == "mps":
                 from functools import partial
                 # torch.compile does not pass mode to a callable backend.
                 mode = _util._effective_compile_mode(_util.TheCompileMode, device_type)
-                compiler = partial(compiler, mode=mode)
-            _region_backend = retained_backward_compiler(compiler)
+                # Apply per graph. Two models in one process can use different
+                # backward policies without inheriting each other's fusion caps.
+                io = int(os.getenv("BASICMODEL_MPS_IOBUF", "24" if local else "16"))
+                realize = int(os.getenv("BASICMODEL_MPS_REALIZE", "28" if local else "8"))
+                if not 0 < io < 31 or not 0 < realize < 31:
+                    raise ValueError("Metal fusion and realization caps must be in [1, 30]")
+                compiler = partial(compiler, mode=mode, metal=(io, realize))
+            _region_backend = compiler if local else retained_backward_compiler(compiler)
         else:
             _region_backend = compile_backend
         self._compiled_region_backend = _region_backend
@@ -8607,13 +8620,14 @@ class BasicModel(BaseModel):
         # unused writers stay inactive and the narrow tape can be released.
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
                   ChunkJournal.ChunkJournal._apply_core) if (
-            _is_inductor and device_type == "mps") else ()
+            _is_inductor and device_type == "mps" and not local) else ()
         first_region = True
-        def _compile_region(fn):
+        def _compile_region(fn, *, static=False):
             nonlocal first_region
             if fn in native:
                 return fn
-            compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend)
+            compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend,
+                                     dynamic=False if static else None)
             first_region = False
             return compiled
         for _cs in (getattr(self, "conceptualSpaces", None) or ()):
@@ -8629,6 +8643,9 @@ class BasicModel(BaseModel):
             _cs._compiled_sparse_pi_up = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_window = _compile_region(SparseGraph._window_core)
+            if local:
+                import Salience
+                _cs._compiled_refresh = _compile_region(Salience._refresh_core, static=True)
         # Native widths are independent of profiling wrappers around narrow.
         self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {
@@ -8648,8 +8665,16 @@ class BasicModel(BaseModel):
             'stm_parse_apply': _compile_region(STMParse._apply_core),
         }
         if getattr(self, 'no_backprop', False):
+            import GraphPump
+            import IdentityCredit
             from ViterbiCredit import pump_transition
-            self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition)
+            self._compiled_sentence_regions.update(
+                pump_deposit=_compile_region(GraphPump.deposit, static=True),
+                bind_round=_compile_region(IdentityCredit.bind_round, static=True))
+            critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
+            if critic is not None:
+                critic._compiled_cost = _compile_region(type(critic).forward, static=True)
+            self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition, static=True)
         _lang = getattr(self, "languageSpace", None)
         if _lang is not None and hasattr(_lang, "sync_enabled_tree_ops"):
             _lang.sync_enabled_tree_ops()
@@ -8741,7 +8766,7 @@ class BasicModel(BaseModel):
         _peer_pipeline = bool(getattr(self, "_peer_pipeline_enabled", True))
         _aligned_serial_stage_bodies = bool(
             self._aligned_serial_sparse_bank_mode()
-            and getattr(_util, "TheCompileBackend", "none") != "none")
+            and _util.model_backend(self) != "none")
         # K=1/K=2 cells contain the legacy monolithic word body and therefore
         # cannot express the cross-word dependency lanes. Peer mode uses the
         # fixed W-loop graph below; its explicit fallback still compiles the
@@ -8832,7 +8857,7 @@ class BasicModel(BaseModel):
             self._compiled_word_steps = {}
             self._compiled_step = self.forward
             self._compiled_sentence_regions_only = True
-            _compile_backend = getattr(_util, "TheCompileBackend", "none")
+            _compile_backend = _util.model_backend(self)
             if _compile_backend != "none":
                 self._enable_sentence_regions(_compile_backend, _compiled_device_type)
             else:
@@ -8921,7 +8946,7 @@ class BasicModel(BaseModel):
             # CPU's fallback keeps the scheduler eager and compiles the
             # independent numerical bodies. MPS takes the W-loop branch above,
             # where the same fixed FIFO is part of the fullgraph.
-            _compile_backend = getattr(_util, "TheCompileBackend", "none")
+            _compile_backend = _util.model_backend(self)
             if _aligned_serial_stage_bodies:
                 self._enable_fullgraph_perception(_compile)
             else:
@@ -13530,7 +13555,7 @@ class BasicModel(BaseModel):
         if cached is not None:
             return cached
         import util as _util
-        backend = getattr(_util, "TheCompileBackend", "none")
+        backend = _util.model_backend(self)
         fn = self._reconstruct_sentences
         placement = self._recon_placement()
         # Sentence endings are eager optimizer boundaries. A reconstruction
@@ -13558,7 +13583,7 @@ class BasicModel(BaseModel):
                 compiler = compile_inductor
 
             from CompilerEffects import retained_backward_compiler
-            compile_reconstruction = retained_backward_compiler(compiler)
+            compile_reconstruction = compiler if getattr(self, 'no_backprop', False) else retained_backward_compiler(compiler)
 
             # These are bounded traversals of this model's fixed word/stack
             # geometry. Specialize the shapes: automatic shape generalization
@@ -14797,7 +14822,7 @@ class BasicModel(BaseModel):
         if cached is not None:
             return cached
         import util as _util
-        backend = getattr(_util, "TheCompileBackend", "none")
+        backend = _util.model_backend(self)
         fn = self._output_generate_walk
         if not backend or backend == "none" or getattr(self, "_compiled_sentence_regions_only", False):
             self.__dict__["_output_walk_compiled"] = fn
@@ -14807,7 +14832,8 @@ class BasicModel(BaseModel):
             from CompilerEffects import retained_backend
             backend = _util._COMPILE_BACKENDS[0] if backend == "auto" else backend
             fn = guarded_compile(fn, initial_phase=output_walk_phase,
-                                 backend=retained_backend(backend), fullgraph=True, dynamic=False)
+                                 backend=backend if getattr(self, 'no_backprop', False) else retained_backend(backend),
+                                 fullgraph=True, dynamic=False)
         from functools import wraps
         @wraps(fn)
         def with_forecast(*args, **kwargs):
@@ -15714,7 +15740,8 @@ class BasicModel(BaseModel):
         with SparseGraph.prepared(self), self._concept_owner().mtm.resident_ideas(self), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
-                self.environment.packet.training_brick(streams, TheDevice.get()):
+                self.environment.packet.training_brick(streams, TheDevice.get(),
+                    queued=bool(call['train'] and getattr(self, 'no_backprop', False))):
             result = self._run_batch_once(**call)
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
@@ -16660,6 +16687,10 @@ class BasicModel(BaseModel):
                             self._inverse_session.commit(self.environment.packet, totalLoss)
                     else:
                         self._inverse_session.commit()
+                if self.no_backprop:
+                    # Sentence cleanup overlaps the packet transfer. Projection
+                    # is the first consumer of the newly published parameters.
+                    self.environment.packet.drain()
                 self._project_sentence_parameters(optimizer)
                 if _fineweb_step_performed and getattr(self, '_placement_openings', None):
                     self._place_observations()
@@ -17171,12 +17202,9 @@ class BasicModel(BaseModel):
         the per-tick CPU cost behind GPU compute (which releases the
         GIL while in CUDA / C++ kernels).
 
-        Single-threaded by design: ``next_tick`` is Python-bound and
-        the GIL serializes Python execution, so additional threads
-        would contend without speedup. The XML ``<numWorkers>`` knob
-        therefore controls *queue depth* (in-flight tick budget),
-        not thread count. Queue depth = ``queue_size``: at most one
-        tick consumed by main + ``queue_size - 1`` buffered ahead.
+        Cursor mutation stays serial. For text the producer also dispatches
+        independent CPU byte encoding to the configured input workers.
+        The bounded queue preserves batch order and limits outstanding work.
 
         The cursor callable is safe to call from this worker because it is a
         pure state machine over ``ds``'s internal cursor: no main-
@@ -17522,6 +17550,16 @@ class BasicModel(BaseModel):
             raise ValueError(
                 'Cannot resume multi-sentence training from a mid-epoch checkpoint '
                 'without lane positions. Restart from an epoch boundary.')
+        workers = None
+        if use_sentence_cursor and num_workers > 0 and self.inputSpace.reads_text:
+            from InputWorkers import InputWorkers
+            workers = InputWorkers(self.inputSpace.data.stringTensor, num_workers, TheDevice.get())
+            if not use_stream_bricks:
+                advance = sentence_next
+                def sentence_next():
+                    items, outputs, flags = advance()
+                    return workers.submit(items), outputs, flags
+
         prefetcher = (
             BasicModel._TickPrefetcher(
                 ds, queue_size=num_workers,
@@ -17558,7 +17596,12 @@ class BasicModel(BaseModel):
                 global_max = None
             if not hasattr(self, "_train_batches_seen"):
                 self.environment.train_batches_seen = 0
-        with ctx:
+        from contextlib import ExitStack
+        with ExitStack() as lifetime, ctx:
+            if workers is not None:
+                lifetime.callback(workers.close)
+            if prefetcher is not None:
+                lifetime.callback(prefetcher.close)
             step = int(self.environment.epoch_batches_seen) * B_eff if resuming_corpus else 0
             batches_run = 0
             sentences_run = 0
@@ -17638,10 +17681,11 @@ class BasicModel(BaseModel):
                     if brick is None:
                         break
                     from Corpus import admit_stage
+                    rows = workers.submit(brick.joined_texts) if workers else brick.joined_texts
                     admit_stage(self, ds, brick.all_sources)
                     plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
                                                   attention_budget=self.attention_budget)
-                    inputTensor = self.inputSpace.prepInput(brick.joined_texts)
+                    inputTensor = self.inputSpace.prepInput(rows)
                     outputTensor = sentence_stub_output
                     B_step = B_eff
                     teacher = self.environment.teacher
@@ -17903,13 +17947,6 @@ class BasicModel(BaseModel):
                     self._brick_grad_last = True
                     self._brick_grad_scale = 1.0
                     self._drop_brick_ltm = False
-
-        # Stop the prefetch worker now that the loop is done. The
-        # thread is daemon=True so an exception unwinding past this
-        # point will not leak a zombie thread; explicit close() lets
-        # us reclaim resources promptly on the normal-exit path.
-        if prefetcher is not None:
-            prefetcher.close()
 
         # The producer can reach EOF while unconsumed ticks are still queued.
         # Epoch completion and checkpoints must describe completed updates.
@@ -21436,8 +21473,9 @@ class BasicModel(BaseModel):
                     and not getattr(self, '_preflight_active', False) and optimizer.active):
                 losses = [v.float().sum() for v in self._single_sentence_objectives.values()
                           if torch.is_tensor(v)]
-                optimizer.commit(self.environment.packet, sum(losses) if losses else None)
-                self._advance_codebook_parameter_versions()
+                packet = self.environment.packet
+                optimizer.commit(packet, sum(losses) if losses else None)
+                packet.after_checks(self._advance_codebook_parameter_versions)
             self._sentence_backward_done = True
             return
         if optimizer is None:
@@ -24245,6 +24283,8 @@ class BasicModel(BaseModel):
             where = band('symbol_where', STMChunks.WHERE) if peak.where is None else peak.where
             when = band('symbol_when', STMChunks.WHEN)
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
+            if _compiled_regions and not torch.compiler.is_compiling():
+                deposit = _compiled_regions.get('pump_deposit', deposit)
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
                                  self.symbolSpace.ltm_store.when_start, percepts, activity, stamp)
             committed = slot >= 0

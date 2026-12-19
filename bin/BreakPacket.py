@@ -3,13 +3,15 @@
 Inside a brick a failed check does not stop the program. It sets one bit of
 the stream it concerns (:meth:`BreakPacket.require`), and that stream is left
 out of what the brick commits (:meth:`BreakPacket.sound`). The environment
-reads the whole packet once, before the parameters move, and raises the first
-failure. A check made after that read waits for the next brick's packet, or for
+consumes the whole packet once before publishing updates. Local training
+queues its device snapshot and overlaps the copy with sentence cleanup.
+Failures are raised on the model thread before any queued writes. A check made after that read waits for the next brick's packet, or for
 :meth:`BreakPacket.settle`, which the environment calls before it ends an epoch
 or writes a checkpoint. With ``eager`` a check raises where it stands.
 """
 from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 
 import torch
 
@@ -42,11 +44,50 @@ def _code(message, error):
     return _codes.setdefault((message, error), len(_codes))
 
 
+@dataclass
+class _Delivery:
+    """One immutable device snapshot, owned until its transfer completes."""
+    payload: torch.Tensor
+    streams: int
+    width: int
+    flags: list
+    identities: list
+    reports: list
+    publications: list = field(default_factory=list)
+    host: torch.Tensor | None = None
+    ready: object = None
+
+    def prefetch(self):
+        """Order one asynchronous copy after the producer on its own stream."""
+        device = self.payload.device
+        if device.type == 'mps':
+            ready = torch.mps.event.Event()
+            host = self.payload.to('cpu', non_blocking=True)
+            ready.record()
+        elif device.type == 'cuda':
+            ready = torch.cuda.Event()
+            host = torch.empty_like(self.payload, device='cpu', pin_memory=True)
+            host.copy_(self.payload, non_blocking=True)
+            ready.record(torch.cuda.current_stream(device))
+        else:
+            return
+        self.host, self.ready = host, ready
+
+    def values(self):
+        if self.ready is not None:
+            self.ready.synchronize()
+        return (self.payload if self.host is None else self.host).tolist()
+
+
 class BreakPacket:
     def __init__(self, *, eager=False):
         self.eager = eager
         self._transaction = None
-        self.reads = 0
+        self.reads = self.enqueued = 0
+        # Completion counts and new addresses are inputs to the next
+        # brick. One slot gives backpressure at that dependency.
+        self._delivery = None
+        self._queue_on_close = False
         self.streams, self.device = 0, None
         self._pending, self._flags, self._failed = [], [], None
         self._late, self._was_read = [], False
@@ -55,18 +96,30 @@ class BreakPacket:
         self._rollback = {}
 
     @contextmanager
-    def training_brick(self, streams, device):
+    def training_brick(self, streams, device, *, queued=False):
         """End the training transaction before the optimizer mutates parameters."""
         if self.eager or self.device is not None:
             yield self
             return
-        with ExitStack() as stack:
-            stack.enter_context(self.brick(streams, device))
-            self._training_scope = stack
+        try:
+            with ExitStack() as stack:
+                stack.enter_context(self.brick(streams, device))
+                self._training_scope = stack
+                self._queue_on_close = queued
+                try:
+                    yield self
+                finally:
+                    self._training_scope = None
+        except Exception as exc:
             try:
-                yield self
-            finally:
-                self._training_scope = None
+                self.drain(abort=True)
+            except Exception as recorded:
+                raise recorded from exc
+            raise
+        else:
+            self.drain()
+        finally:
+            self._queue_on_close = False
 
     def on_rejection(self, owner, snapshot):
         """Keep one device undo operation per mutable graph, not per edge."""
@@ -76,7 +129,27 @@ class BreakPacket:
     def before_step(self):
         scope = getattr(self, '_training_scope', None)
         if scope is not None:
+            self._training_scope = None
             scope.close()
+            if self._delivery is not None:
+                self._delivery.prefetch()
+
+    def after_checks(self, publish):
+        """Keep reports and writes in program order on the model thread."""
+        if self._delivery is None:
+            publish()
+        else:
+            self._delivery.publications.append(publish)
+
+    def drain(self, *, abort=False):
+        delivery, self._delivery = self._delivery, None
+        if delivery is None:
+            return
+        self.reads += 1
+        self._decode(delivery, delivery.values(), abort=abort)
+        if not abort:
+            for publish in delivery.publications:
+                publish()
 
     @contextmanager
     def brick(self, streams, device):
@@ -84,6 +157,7 @@ class BreakPacket:
         if self.eager or self.device is not None:
             yield self
             return
+        self.drain()
         self.streams, self.device = int(streams), torch.device(device)
         self._pending, self._late, self._was_read = self._late, [], False
         self._transaction = object()
@@ -100,7 +174,13 @@ class BreakPacket:
                     raise recorded from exc
                 raise
             if not self._was_read:
-                self.read()
+                if self._queue_on_close:
+                    self._queue_on_close = False
+                    self._delivery = self._pack()
+                    if self._delivery is not None:
+                        self.enqueued += 1
+                else:
+                    self.read()
             self._late = [(code, condition.all()) for code, condition in self._pending]
         except BaseException:
             for undo in reversed(self._rollback.values()):
@@ -117,6 +197,7 @@ class BreakPacket:
 
     def settle(self):
         """Read what was recorded after the last brick's break."""
+        self.drain()
         if self.device is None and self._late:
             with self.brick(1, self._late[0][1].device):
                 pass
@@ -195,6 +276,13 @@ class BreakPacket:
 
     def read(self):
         """The one host read of the packet. Raises the first recorded failure."""
+        self.drain()
+        delivery = self._pack()
+        if delivery is not None:
+            self.reads += 1
+            self._decode(delivery, delivery.values())
+
+    def _pack(self):
         failed, flags = self._fold(), self._flags
         width = 0 if failed is None else failed.numel()
         parts = [] if failed is None else [failed.reshape(-1)]
@@ -208,24 +296,33 @@ class BreakPacket:
         self._failed, self._flags, self._was_read = None, [], True
         if not parts:
             return
-        self.reads += 1
-        values = torch.cat(parts).tolist()
+        return _Delivery(torch.cat(parts), self.streams, width,
+                         [raises for _, raises in flags],
+                         [decode for _, decode in identities],
+                         [(report.numel(), publish) for report, publish in reports])
+
+    @staticmethod
+    def _decode(delivery, values, *, abort=False):
+        width, flags = delivery.width, delivery.flags
+        identities, reports = delivery.identities, delivery.reports
         # Normalize already assigned handles for either rollback or success.
         # No entry is created here. Only successful bricks publish reports.
         offset = width + len(flags)
-        for _, decode in identities:
+        for decode in identities:
             decode(values[offset])
             offset += 1
-        for (_, raises), value in zip(flags, values[width:width + len(flags)], strict=True):
+        for raises, value in zip(flags, values[width:width + len(flags)], strict=True):
             if value:
                 raises()
         if not any(values[:width]):
-            for report, publish in reports:
-                stop = offset + report.numel()
+            if abort:
+                return
+            for size, publish in reports:
+                stop = offset + size
                 publish(values[offset:stop])
                 offset = stop
             return
-        words = width // self.streams
+        words = width // delivery.streams
         checks = {code: key for key, code in _codes.items()}
         found = {}
         for at, value in enumerate(values[:width]):
@@ -234,4 +331,4 @@ class BreakPacket:
                     found.setdefault(at % words * _BITS + bit, []).append(at // words)
         code, streams = min(found.items())
         message, error = checks[code]
-        raise error(message if len(streams) == self.streams else f'{message} (streams {streams})')
+        raise error(message if len(streams) == delivery.streams else f'{message} (streams {streams})')

@@ -4,8 +4,10 @@ Forward arguments to bench_sentence_speed.py, or pass --tree-pump to run
 bench_tree_pump.py with its own arguments. Use --cpu-shortcuts
 only for the separate CPU schedule diagnostic. For MPS Inductor,
 --aten-census observes runtime operators without changing Dynamo guards.
+Add --queue-audit to require zero producer reads and one asynchronous delivery.
 Add --solve-audit to guard every full training batch including admission.
-It requires Python 3.12 or newer, the Xcode command line tools and a release build of PyTorch.
+Use --decomposition-audit on CPU or MPS to count the custom Jacobi path.
+The native audit requires Python 3.12 or newer, the Xcode command line tools and a release build of PyTorch.
 The default follows accelerator rules on CPU. No parameters or optimizer
 choices are changed by this probe.
 """
@@ -19,7 +21,7 @@ from HostReads import HostReads, accelerator_rules
 import bench_sentence_speed
 
 
-def metal_observer(directory):
+def native_observer(directory, *, metal=True):
     import ctypes
     from pathlib import Path
     import subprocess
@@ -33,6 +35,8 @@ def metal_observer(directory):
                     '-ltorch_cpu', '-lc10', str(source), '-o', str(library)], check=True)
     observer = ctypes.CDLL(str(library))
     observer.read_count.restype = ctypes.c_long
+    if not metal:
+        return observer
     # Fail closed if this version of ATen stops reporting native reads.
     sample = torch.ones(2, device='mps')
     check = HostReads()
@@ -92,19 +96,24 @@ def solver_audit(observer):
     def record(code, offset):
         seen.append(code.co_qualname)
 
-    original = BasicModel._run_sentence_batch
+    original = BasicModel.runBatch
+    running = False
+    def counts():
+        return (observer.solver_count(0), len(seen), observer.solver_count(1))
+
     def audited(model, *args, **kwargs):
-        seen.clear()
-        observer.begin_solver_audit()
-        try:
-            result = original(model, *args, **kwargs)
-        finally:
-            observer.end_solver_audit()
-        counts = (observer.solver_count(0), len(seen), observer.solver_count(1))
-        print('Full batch direct / iterative / SVD', *counts, flush=True)
-        if any(counts):
-            raise AssertionError((counts, set(seen)))
-        batches.append(counts)
+        nonlocal running
+        if not running:
+            seen.clear()
+            observer.begin_solver_audit()
+            running = True
+        before = counts()
+        result = original(model, *args, **kwargs)
+        change = tuple(end - start for end, start in zip(counts(), before))
+        print('Full batch direct / iterative / native decompositions', *change, flush=True)
+        if any(change):
+            raise AssertionError((change, set(seen)))
+        batches.append(change)
         return result
 
     try:
@@ -121,18 +130,119 @@ def solver_audit(observer):
                         codes.add(inspect.unwrap(func).__code__)
         for code in codes:
             mon.set_local_events(tool, code, mon.events.PY_START)
-        with patch.object(BasicModel, '_run_sentence_batch', audited):
+        with patch.object(BasicModel, 'runBatch', audited):
             yield
+        if running and any(counts()):
+            raise AssertionError(('post-initialization calls including consolidation', counts(), set(seen)))
         if len(batches) < 2:
             raise AssertionError('expected at least warmup and steady training batches')
     finally:
+        if running:
+            observer.end_solver_audit()
         for code in codes:
             mon.set_local_events(tool, code, 0)
         mon.register_callback(tool, mon.events.PY_START, None)
         mon.free_tool_id(tool)
 
 
+@contextmanager
+def decomposition_audit(*, local_only=False):
+    """Include preparation, learning, admission and work between bricks.
+
+    A Python profile hook at the actual rotation routine catches aliases
+    and the eager body of a compiled custom op. Initialization is reported
+    separately, never exempt the first training batch.
+    """
+    import SigmaPiOperator
+    from Models import BasicModel
+    mon = sys.monitoring
+    tool = next(i for i in range(5, -1, -1) if mon.get_tool(i) is None)
+    mon.use_tool_id(tool, 'BasicModel decomposition audit')
+    code = SigmaPiOperator._basis.__code__
+    view_code = SigmaPiOperator.row_inverse.__code__
+    views = 0
+    calls = 0
+    started = None
+    batches = 0
+    def enter(code, offset):
+        nonlocal calls, views
+        if code is view_code:
+            views += 1
+        else:
+            calls += 1
+    original = BasicModel.runBatch
+    def audited(model, *args, **kw):
+        nonlocal batches, started
+        if local_only and not getattr(model, 'no_backprop', False):
+            return original(model, *args, **kw)
+        if started is None:
+            started = calls
+            print('Initialization Jacobi calls', started, flush=True)
+        before, before_views = calls, views
+        result = original(model, *args, **kw)
+        batches += 1
+        print('Full batch Jacobi calls', calls - before, 'row inverse calls', views - before_views, flush=True)
+        return result
+    try:
+        mon.register_callback(tool, mon.events.PY_START, enter)
+        mon.set_local_events(tool, code, mon.events.PY_START)
+        mon.set_local_events(tool, view_code, mon.events.PY_START)
+        with patch.object(BasicModel, 'runBatch', audited):
+            yield
+        if local_only and started is None:
+            return
+        if batches < 2:
+            raise AssertionError('expected warmup and steady batches')
+        if calls != started:
+            raise AssertionError(f'{calls-started} Jacobi calls after initialization')
+    finally:
+        mon.set_local_events(tool, code, 0)
+        mon.set_local_events(tool, view_code, 0)
+        mon.register_callback(tool, mon.events.PY_START, None)
+        mon.free_tool_id(tool)
+
+
+@contextmanager
+def queue_audit(observer):
+    """Measure the consumer independently, including the actual MPS copy."""
+    from time import perf_counter_ns
+    from BreakPacket import _Delivery
+    submit, receive = _Delivery.prefetch, _Delivery.values
+    transfers = []
+    def prefetch(delivery):
+        census = HostReads()
+        with runtime_reads(census, observer) if observer else nullcontext():
+            start = perf_counter_ns()
+            submit(delivery)
+            end = perf_counter_ns()
+        if observer and (census.count() != 1 or census.reads['brick', 'ATen', 'copy_to_cpu'] != 1):
+            raise AssertionError(('expected one queued device copy', census.reads))
+        if delivery.payload.device.type in ('mps', 'cuda') and delivery.ready is None:
+            raise AssertionError('missing asynchronous completion event')
+        transfers.append((id(delivery), start, end))
+    def values(delivery):
+        if not transfers or transfers[0][0] != id(delivery):
+            raise AssertionError('synchronous or out-of-order delivery')
+        _, start, end = transfers.pop(0)
+        wait = perf_counter_ns()
+        data = receive(delivery)
+        done = perf_counter_ns()
+        print('Queued delivery bytes / submit ms / interval ms / wait+decode ms',
+              delivery.payload.nbytes, (end-start)/1e6, (wait-end)/1e6, (done-wait)/1e6)
+        return data
+    with patch.object(_Delivery, 'prefetch', prefetch), patch.object(_Delivery, 'values', values):
+        yield
+    if transfers:
+        raise AssertionError('undrained device queue')
+
+
 def main():
+    queued = '--queue-audit' in sys.argv
+    if queued:
+        sys.argv.remove('--queue-audit')
+    check_frames = '--decomposition-audit' in sys.argv
+    if check_frames:
+        sys.argv.remove('--decomposition-audit')
     tree = '--tree-pump' in sys.argv
     if tree:
         sys.argv.remove('--tree-pump')
@@ -143,8 +253,7 @@ def main():
     audit = '--solve-audit' in sys.argv
     if audit:
         sys.argv.remove('--solve-audit')
-        if not aten:
-            raise ValueError('--solve-audit requires --aten-census')
+
     cpu = '--cpu-shortcuts' in sys.argv
     if cpu:
         sys.argv.remove('--cpu-shortcuts')
@@ -165,6 +274,7 @@ def main():
                 yield self
             return
         census = HostReads()
+        submitted = self.enqueued
 
         def transfer():
             if observer:
@@ -183,21 +293,26 @@ def main():
         with patch.object(self, 'read', transfer), (nullcontext() if cpu else accelerator_rules()), reads:
             with original(self, streams, device):
                 yield self
+        if queued and (self.enqueued != submitted + 1 or census.reads):
+            raise AssertionError(('expected one queued packet and no producer reads', census.reads))
         counts.append(census)
         print('Reads before / at / after packet', *(census.count(p) for p in ('brick', 'packet', 'after')))
         for site, n in census.reads.most_common():
             print(n, *site)
 
     with TemporaryDirectory() as output, patch.object(BreakPacket, 'brick', measured):
-        observer = metal_observer(output) if aten else None
+        observer = native_observer(output) if aten else None
+        solver = observer if aten else native_observer(output, metal=False) if audit else None
         args = list(sys.argv)
         defaults = () if tree else (('--output', output), ('--mode', 'steady'))
         for key, value in defaults:
             if not any(arg == key or arg.startswith(key + '=') for arg in args):
                 args.extend((key, value))
-        with patch.object(sys, 'argv', args), (solver_audit(observer) if audit else nullcontext()):
+        with patch.object(sys, 'argv', args), (solver_audit(solver) if audit else nullcontext()):
             benchmark = bench_tree_pump if tree else bench_sentence_speed
-            benchmark.main()
+            with decomposition_audit(local_only=not check_frames) if check_frames or audit else nullcontext():
+                with queue_audit(observer) if queued else nullcontext():
+                    benchmark.main()
     if not counts:
         raise AssertionError('No training brick measured after warmup')
     for census in counts:

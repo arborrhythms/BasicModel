@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 
-from SigmaPiOperator import Operator, factors, paired
+from SigmaPiOperator import Operator, factors, paired, frame_of, materialize, row_inverse
 
 from RoundTensors import index_range, as_index
 import torch
@@ -372,6 +372,28 @@ class WeightNoise(nn.Module):
 
 def _published(layer, parameter, chart):
     """Publish one operator per weight version. Never retain a differentiable graph."""
+    if getattr(layer, '_factor_learning', False) and hasattr(layer, '_local_s'):
+        frame = frame_of(layer)
+        def published():
+            w = materialize(frame)
+            noise = getattr(layer, 'noise', None)
+            if noise is not None and layer.training:
+                w = w + (noise.offset[0].T if chart == 'pi' else noise.offset)
+            nonneg = getattr(layer, 'nonneg', False)
+            op = Operator(w.abs() if nonneg else w, chart=chart, frame=frame,
+                          projected=nonneg or (noise is not None and layer.training))
+            op.local_frame = True
+            return op
+        if torch.compiler.is_compiling():
+            return published()
+        noise = getattr(layer, 'noise', None)
+        key = (tuple((id(p), p._version, p.device) for p in frame),
+               layer.training, None if noise is None else noise.offset._version)
+        cached = layer.__dict__.get('_published')
+        if cached is None or cached[0] != key:
+            layer._published = key, published()
+        return layer._published[1]
+
     def build():
         return Operator(layer.coefficients(), chart=chart, lazy=True)
     if (torch.compiler.is_compiling() or parameter.is_inference()
@@ -1432,7 +1454,17 @@ class SparseSigma4(SelectedSigma):
             # Powers of two: the scaling itself rounds nothing.
             norm = w.detach().norm(dim=0)
             scale = torch.where(norm > 0, torch.exp2(torch.log2(norm.clamp_min(2. ** -126)).round()), 1.)
-            delta = Operator(w / scale, lazy=True).restricted_inverse(residual, allowed)
+            if getattr(self, '_factor_learning', False):
+                matrix = w / scale
+                if allowed.ndim == 1:
+                    delta = row_inverse(matrix * allowed) @ residual.flatten(1)
+                else:
+                    masks = allowed.expand(*residual.shape[1:], matrix.size(1)).flatten(0, -2)
+                    inv = torch.vmap(row_inverse)(matrix * masks[:, None])
+                    delta = (inv @ residual.flatten(1).T.unsqueeze(-1)).squeeze(-1).T
+                delta = delta.reshape_as(base)
+            else:
+                delta = Operator(w / scale, lazy=True).restricted_inverse(residual, allowed)
             delta = delta / scale.reshape(-1, *([1] * (delta.ndim - 1)))
             if nonneg_both_lanes:
                 # A sensory presence cannot exceed the evidence available

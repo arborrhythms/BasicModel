@@ -529,7 +529,7 @@ def parse(data, lex="words"):
 _COMPILE_BACKENDS = ("inductor", "eager", "aot_eager")
 _COMPILE_OFF      = frozenset({"none", "off", "false", "0", "no"})
 
-def auto_compile_backend():
+def auto_compile_backend(*, no_backprop=False):
     """Select the compilation backend from MODEL_COMPILE env var.
 
     Recognised values (case-insensitive):
@@ -555,7 +555,7 @@ def auto_compile_backend():
         except Exception:
             _dev = "cpu"
         if _dev.startswith("mps"):
-            return "eager"
+            return "inductor" if no_backprop else "eager"
         return "auto"
     if override in _COMPILE_OFF:
         return "none"
@@ -570,6 +570,15 @@ def auto_compile_backend():
 
 # The canonical compilation backend for this process.
 TheCompileBackend = auto_compile_backend()
+_backend_explicit = False
+
+
+def model_backend(model):
+    """Resolve the MPS default after XML parsing, respecting explicit overrides."""
+    if (getattr(model, 'no_backprop', False) and TheCompileBackend == 'eager'
+            and not _backend_explicit and not os.getenv('MODEL_COMPILE', '').strip()):
+        return auto_compile_backend(no_backprop=True)
+    return TheCompileBackend
 
 
 def init_compile_backend(backend=None):
@@ -578,7 +587,8 @@ def init_compile_backend(backend=None):
     Mutates the module-level ``TheCompileBackend`` global. Subsequent
     calls to ``compile()`` use the new value.
     """
-    global TheCompileBackend
+    global TheCompileBackend, _backend_explicit
+    _backend_explicit = backend is not None
     TheCompileBackend = auto_compile_backend() if backend is None else backend
 
 

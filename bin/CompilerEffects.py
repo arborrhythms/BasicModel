@@ -41,7 +41,7 @@ def unlift_dead_tokens(graph, inputs):
     graph.recompile()
 
 
-def compile_inductor(graph, inputs, *, mode=None):
+def compile_inductor(graph, inputs, *, mode=None, metal=None):
     from torch._inductor.compile_fx import compile_fx, compile_fx_inner
     import torch.utils._sympy.functions as _tsf
 
@@ -55,10 +55,16 @@ def compile_inductor(graph, inputs, *, mode=None):
         unlift_dead_tokens(module, arguments)
         return compile_fx_inner(module, arguments, *args, **kwargs)
 
-    if mode is not None:
-        from torch._inductor import list_mode_options
-        return compile_fx(graph, inputs, inner_compile=inner, config_patches=list_mode_options(mode))
-    return compile_fx(graph, inputs, inner_compile=inner)
+    from torch._inductor import list_mode_options
+    options = dict(list_mode_options(mode)) if mode else {}
+    if metal:
+        import os
+        io, realize = metal
+        options.update(max_fusion_unique_io_buffers=io,
+                       max_fusion_size=int(os.getenv("BASICMODEL_MPS_FUSE", "64")),
+                       realize_acc_reads_threshold=realize, realize_reads_threshold=realize,
+                       realize_acc_reads_size_threshold=0)
+    return compile_fx(graph, inputs, inner_compile=inner, config_patches=options)
 
 
 def retained_backward_compiler(compiler):

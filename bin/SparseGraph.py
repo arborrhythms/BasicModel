@@ -4,7 +4,74 @@ from contextlib import contextmanager
 import torch
 from torch.nn import functional as F
 
-from SigmaPiOperator import DelayedColumns, K, Operator, paired
+from SigmaPiOperator import (DelayedColumns, K, Operator, paired, advance_frame,
+                             frame_of, initialize_frame, materialize, stage_frame)
+
+
+def initialize_pool(layer):
+    """Reserve dormant rows in U. Fixed grammar edges are topology, not candidates."""
+    w = layer.candidate_weight
+    if hasattr(layer, 'candidate_against'):
+        w = w - layer.candidate_against
+    if hasattr(layer, 'source_range'):
+        w = w * _source_mask(layer, w)
+    initialize_frame(layer, w, getattr(layer, 'rf_capacity', 0))
+
+
+def stage_pool(layer, updates, samples=None):
+    """Advance the learned frame before applying the bank's support constraints."""
+    p = layer.candidate_weight
+    proposed = updates.get(p, p)
+    if hasattr(layer, 'candidate_against'):
+        neg = layer.candidate_against
+        proposed = proposed - updates.get(neg, neg)
+    count = getattr(layer, 'rf_capacity', 0)
+    frame = frame_of(layer)
+    decoded = materialize(frame)
+    # Carry the last support projection (including shrinkage) into the
+    # next local correction instead of reviving pruned coefficients.
+    change = proposed - decoded[count:]
+    if hasattr(layer, 'source_range'):
+        change = change * _source_mask(layer, change)
+    if samples is not None:
+        x, y = samples
+        current = Operator(decoded, frame=frame)
+        with torch.autocast(x.device.type, enabled=False):
+            frame = current.oja_frame(x, y[-len(frame[0]):], .01)
+    triple = advance_frame(frame, F.pad(change, (0, 0, count, 0)))
+    stage_frame(layer, triple, updates)
+    weights = materialize(triple)
+    if count:
+        rf = weights[:count].gather(1, layer.rf_indices.clamp_min(0))
+        if not hasattr(layer, 'candidate_against'):
+            rf = rf.clamp_min(0)
+        updates[layer.rf_weights] = rf.masked_fill(layer.rf_indices < 0, 0.)
+    pool = weights[count:]
+    if hasattr(layer, 'source_range'):
+        pool = pool * _source_mask(layer, pool)
+    updates[p] = pool.relu()
+    if hasattr(layer, 'candidate_against'):
+        updates[layer.candidate_against] = (-pool).relu()
+
+
+def promote_frame(layer, updates, dest):
+    """Rotate the promoted U rows into the unused seats, leaving a small seed.
+
+    The disjoint two-row rotations preserve U.T @ U even when the selected
+    candidate shares its modes with other rows. V and gains do not change.
+    """
+    u, s, v = (updates[p] for p in frame_of(layer))
+    count = layer.rf_capacity
+    reserved, pool = u[:count], u[count:]
+    pick = dest.to(u)
+    sine = (torch.rand(len(pool), 1, device=u.device) + .5) / 256
+    cosine = (1. - sine.square()).sqrt()
+    promoted = pick @ (cosine * pool) - (pick @ sine) * reserved
+    fresh = sine * pool + cosine * (pick.T @ reserved)
+    u = torch.cat((torch.where(dest.any(1, keepdim=True), promoted, reserved),
+                   torch.where(dest.any(0)[:, None], fresh, pool)))
+    updates[layer._local_u] = u
+    return materialize((fresh, s, v))
 
 
 def reserve(layer, start, count):
@@ -53,7 +120,11 @@ def _bank(layer, rows, fixed, pool, delay, *, nonneg=False):
         op = cached[1]
         op.samples = [] if record else None
         return op
+    # The legal support, fixed routes and gain gates form an execution
+    # view of the learned frame. Its inverse must respect that projection.
+    local = getattr(layer, '_factor_learning', False)
     op = Operator(w, rows, held=held, narrow=narrow, record=record,
+                  frame=frame_of(layer) if local and hasattr(layer, '_local_s') else None, projected=local,
                   chart='pi' if hasattr(layer, 'coordinates') else 'sigma', nonneg=nonneg)
     if getattr(layer, 'normalized', False):
         op.unknown = unknown
@@ -432,15 +503,27 @@ def narrow_pool(layer, weights, active, shrink):
     return shrunk, indices, values, layer.rf_stability >= 2
 
 
+def _source_mask(layer, w):
+    lo, hi = layer.source_range
+    cols = torch.arange(layer.nInput, device=w.device)
+    return ((cols >= lo) & (cols < hi)) | (cols >= layer._bias_column)
+
+
 @torch.no_grad()
 def adopt(banks, shrink, *, updates=None):
     """Sigma and its Pi share the same concept seat and move together."""
+    originals = [b.layer for b in banks]
+    if any(not b.op.samples for b in banks):
+        return
     if updates is not None:
         # Admission touches topology as well as candidate values. Build a
         # private version so the packet can reject the entire publication.
         import copy
         staged = []
         for bank in banks:
+            if hasattr(bank.layer, '_local_s'):
+                samples = bank.op.sample_matrices()
+                stage_pool(bank.layer, updates, samples)
             shadow = copy.copy(bank)
             layer = shadow.layer = copy.copy(bank.layer)
             layer._parameters = layer._parameters.copy()
@@ -463,34 +546,36 @@ def adopt(banks, shrink, *, updates=None):
         banks = staged
     layers = [b.layer for b in banks]
     first = layers[0]
-    if any(not b.op.samples for b in banks):
-        return
     plans = []
     for b in banks:
         layer, op = b.layer, b.op
-        x, y = op.sample_matrices()
-        active = y[op.narrow:].ne(0).any(1)
-        old = op.weight
-        proposed = op.oja(x, y, .01, defer_refresh=True)
-        delta = proposed[op.narrow:] - old[op.narrow:]
-        if layer.rf_capacity:
-            # Previously adopted rows keep their support while their signed
-            # weights learn on it. Never update unused padding slots.
-            rf = proposed[op.narrow-layer.rf_capacity:op.narrow]
-            updates = rf.gather(1, layer.rf_indices.clamp_min(0))
+        if updates is not None and hasattr(layer, '_local_s'):
+            active = torch.cat([y[-layer.n_candidates:] for x, y in op.samples], 1).ne(0).any(1)
+            w = layer.candidate_weight
+            if isinstance(b, Sigma):
+                w = w - layer.candidate_against
+        else:
+            x, y = op.sample_matrices()
+            active = y[op.narrow:].ne(0).any(1)
+            old = op.weight
+            proposed = op.oja(x, y, .01, defer_refresh=True)
+            delta = proposed[op.narrow:] - old[op.narrow:]
+            if layer.rf_capacity:
+                # Previously adopted rows keep their support while their signed
+                # weights learn on it. Never update unused padding slots.
+                rf = proposed[op.narrow-layer.rf_capacity:op.narrow]
+                selected = rf.gather(1, layer.rf_indices.clamp_min(0))
+                if isinstance(b, Pi):
+                    selected = selected.clamp_min(0)
+                layer.rf_weights.copy_(selected.masked_fill(layer.rf_indices < 0, 0.))
+            current = layer.candidate_weight
+            if isinstance(b, Sigma):
+                current = current.clamp_min(0) - layer.candidate_against.clamp_min(0)
+            w = current + delta * active[:, None]
             if isinstance(b, Pi):
-                updates = updates.clamp_min(0)
-            layer.rf_weights.copy_(updates.masked_fill(layer.rf_indices < 0, 0.))
-        current = layer.candidate_weight
-        if isinstance(b, Sigma):
-            current = current.clamp_min(0) - layer.candidate_against.clamp_min(0)
-        w = current + delta * active[:, None]
-        if isinstance(b, Pi):
-            w = w.clamp_min(0)
-        if hasattr(layer, 'source_range'):
-            lo, hi = layer.source_range
-            cols = torch.arange(layer.nInput, device=w.device)
-            w = w * (((cols >= lo) & (cols < hi)) | (cols >= layer._bias_column))
+                w = w.clamp_min(0)
+            if hasattr(layer, 'source_range'):
+                w = w * _source_mask(layer, w)
         plans.append(narrow_pool(layer, w, active, shrink))
     eligible = torch.stack([p[-1] for p in plans]).all(0)
     free = ~first.rf_live
@@ -498,7 +583,7 @@ def adopt(banks, shrink, *, updates=None):
     dest = free[:, None] & take[None, :] & (free.long().cumsum(0)[:, None] == take.long().cumsum(0)[None])
     write = dest.any(1)
     source = dest.long().argmax(1)
-    for b, (w, indices, values, _) in zip(banks, plans):
+    for original, b, (w, indices, values, _) in zip(originals, banks, plans):
         layer = b.layer
         layer.rf_indices.copy_(torch.where(write[:, None], indices[source], layer.rf_indices))
         layer.rf_weights.copy_(torch.where(write[:, None], values[source], layer.rf_weights))
@@ -507,11 +592,27 @@ def adopt(banks, shrink, *, updates=None):
         layer.rf_previous.masked_fill_(take[:, None], -1)
         layer.candidate_gain.masked_fill_(take, 0.)
         layer._candidate_activity.masked_fill_(take, 0.)
-        fresh = torch.randn_like(w)
+        # Promotion consumes a reserved seat. Reuse the same small random
+        # mode initialization as row growth, without extending U twice.
+        # The bank applies its own support and exponent constraints before
+        # publishing the simultaneously pruned and updated weights.
+        if updates is not None and hasattr(original, '_local_s'):
+            with torch.autocast(w.device.type, enabled=False):
+                fresh = promote_frame(original, updates, dest)
+            amplitude = 1. / 256
+        else:
+            _, amplitude, fresh = b.op.candidate_rows(len(w))
+        if isinstance(b, Pi):
+            from architecture import WHERE_WIRES, WHEN_WIRES
+            if layer.nInput >= WHERE_WIRES + WHEN_WIRES:
+                fresh[:, -WHEN_WIRES:] = 0.
+        elif hasattr(layer, 'source_range'):
+            fresh = fresh * _source_mask(layer, w)
+        # A chosen mode can live entirely outside the admitted domain.
+        # The just-promoted row already has nonempty legal support.
+        fresh = torch.where(fresh.abs().amax(1, keepdim=True) > 0, fresh, amplitude * w)
         if isinstance(b, Pi):
             fresh = F.normalize(fresh.abs(), p=1, dim=1) * .25
-        else:
-            fresh *= layer._candidate_init_scale()
         w = torch.where(take[:, None], fresh, w)
         layer.candidate_weight.copy_(w.relu())
         if isinstance(b, Sigma):

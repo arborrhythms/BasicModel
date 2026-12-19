@@ -29,6 +29,9 @@ def main():
     parser.add_argument('--no-backprop', action='store_true')
     parser.add_argument('--no-branch-on-choice', action='store_true',
                         help='Compatibility spelling. Dispatch always stays on device.')
+    parser.add_argument('--bricks', type=int, default=2)
+    parser.add_argument('--timeline', action='store_true',
+                        help='Measure dispatch, tail synchronization and synchronized host gap')
     parser.add_argument('--profile', action='store_true')
     parser.add_argument('--profile-rounds', action='store_true',
                         help='Synchronize at each round region and report exclusive times')
@@ -200,6 +203,27 @@ def main():
                     patch.setattr(FieldPi, name, staticmethod(timed(getattr(FieldPi, name), rounds_only=True)))
             orig = BasicModel.runBatch
             results = []
+            previous = last_event = None
+            jobs = []
+            if args.timeline:
+                from InputWorkers import InputWorkers, EncodedRows
+                deliveries = []
+                receive = EncodedRows.receive
+                def timed_receive(rows):
+                    staged = rows.delivery.done()
+                    start = time.perf_counter()
+                    answer = receive(rows)
+                    deliveries.append((staged, time.perf_counter() - start))
+                    return answer
+                patch.setattr(EncodedRows, 'receive', timed_receive)
+                from threading import current_thread
+                encode = InputWorkers._encode
+                def traced(pool, rows):
+                    start = time.perf_counter()
+                    slab = encode(pool, rows)
+                    jobs.append((current_thread().name, start, time.perf_counter(), len(rows)))
+                    return slab
+                patch.setattr(InputWorkers, '_encode', traced)
             if args.profile:
                 import SentenceAttends
                 import Salience
@@ -213,6 +237,8 @@ def main():
                     patch.setattr(module, name, count(getattr(module, name)))
             calls = Counter()
             def batch(owner, *a, **kw):
+                nonlocal previous, last_event
+                entered = time.perf_counter()
                 context = sys._getframe(1).f_locals
                 stream = getattr(owner, '_active_stream_plan', None) is not None
                 texts = context['brick'].lane_texts if stream else [[t] for t in context['inp_items']]
@@ -228,10 +254,18 @@ def main():
                 _sync(device)
                 from torch._dynamo.utils import counters as graph_counts
                 before_graphs = graph_counts['stats']['unique_graphs']
+                events = args.timeline and device.type == 'mps'
+                if events:
+                    begin, end = (torch.mps.event.Event(enable_timing=True) for _ in range(2))
+                    begin.record()
                 start = time.perf_counter()
                 result = orig(owner, *a, **kw)
+                submitted = time.perf_counter()
+                if events:
+                    end.record()
                 _sync(device)
-                wall = time.perf_counter() - start
+                finished = time.perf_counter()
+                wall = finished - start
                 counts = owner._last_stream_completed if stream else [int(bool(t[0])) for t in texts]
                 words = sum(len(text.split()) for lane, n in zip(texts, counts, strict=True) for text in lane[:n])
                 mem = _memory_snapshot(device)
@@ -246,14 +280,31 @@ def main():
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
+                if args.timeline:
+                    # Wall markers include internal waits. Use Metal System
+                    # Trace for kernel boundaries and actual GPU residency.
+                    report.update(start_clock=start, end_clock=finished,
+                                  dispatch_s=submitted-start, tail_sync_s=finished-submitted,
+                                  inter_batch_s=None if previous is None else entered-previous,
+                                  setup_s=start-entered)
+                if events:
+                    report['event_gap_ms'] = None if last_event is None else last_event.elapsed_time(begin)
+                    last_event = end
+                previous = finished
                 results.append(report)
                 print("TREE", json.dumps(report), flush=True)
                 return result
             patch.setattr(BasicModel, 'runBatch', batch)
             model.train()
             with accelerator_rules():
-                model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=2)
-            assert len(results) == 2
+                model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=args.bricks)
+            assert len(results) == args.bricks
+            if args.timeline:
+                print("INPUT", json.dumps(dict(delivered=len(deliveries),
+                    already_submitted=sum(int(done) for done, _ in deliveries),
+                    receive_ms=[round(ms*1000, 3) for _, ms in deliveries], workers=sorted({j[0] for j in jobs}),
+                    rows=sum(j[3] for j in jobs), overlap_rows=sum(n for _, a, b, n in jobs
+                        if any(a < r['end_clock'] and b > r['start_clock'] for r in results)))))
         finally:
             model.End()
 
