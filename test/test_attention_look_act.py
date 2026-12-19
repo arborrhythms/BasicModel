@@ -14,6 +14,7 @@ from types import SimpleNamespace
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 os.environ.setdefault("BASICMODEL_DEVICE", "cpu")
 
+import pytest
 import torch
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -36,6 +37,21 @@ from reading_fixtures import use_eager_reading  # noqa: E402
 from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 
 B, V, D, CAPACITY, MENU = 2, 6, 5, 4, 7
+
+# The serial loop: a ``look`` and an ``act`` are choices of the menu, and
+# the motor is the dense ``MotorNetwork`` with a weight on each part of the
+# shared encoding. The single pump replaces all three, so a test of their
+# own parts names the loop it is about.
+SERIAL = {'singlePump': False, 'synchronousRounds': False}
+
+
+def _settings(monkeypatch, **held):
+    """Give ``architecture`` these settings, whatever configuration is read."""
+    from util import TheXMLConfig
+    read = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        held[key.partition('.')[2]] if key.startswith('architecture.') and key.partition('.')[2] in held
+        else read(key, *args, **kwargs)))
 
 
 class _Held:
@@ -192,7 +208,7 @@ def test_6_attentions_percepts_are_read_the_next_round_and_by_look_and_act_in_th
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False, **SERIAL},
                                   training_overrides={'inverseSigmaPi': False})
     try:
         attention, reader = model.attention_network, model.inputSpace.look_network
@@ -306,7 +322,8 @@ def test_8_the_request_is_formed_only_for_the_rows_that_look():
     torch.testing.assert_close(again, request, rtol=0, atol=0)
 
 
-def test_9_acts_stroke_reads_stm_once_its_projection_is_not_zero():
+def test_9_acts_stroke_reads_stm_once_its_projection_is_not_zero(monkeypatch):
+    _settings(monkeypatch, **SERIAL)
     net = _networks()
     state, canvas = _state(), _canvas()
     held = net.act.stm_scale.detach().clone()
@@ -332,6 +349,7 @@ def test_10_acts_stroke_reads_the_last_place_only_on_proprioceptions_rows(monkey
     rows alone changes the stroke once ``act``'s projection of the rows is
     not zero, and cannot at its zero start."""
     from SentenceAttends import Attends, LookInputs
+    _settings(monkeypatch, **SERIAL)
     net = _networks()
     for method in (MotorNetwork.stroke, MotorNetwork.project_concepts):
         assert not {'where', 'last'} & set(inspect.signature(method).parameters)
@@ -470,16 +488,20 @@ def test_the_record_holds_the_carried_state_on_rows_of_its_own():
         raise AssertionError('a record past its seats was seated')
 
 
-def test_attentions_own_percepts_are_counted_on_the_network_and_not_at_import(monkeypatch):
-    """R1: ``architecture.attentionPercepts`` set after ``Proprioception``
+# Each loop sizes Attention's own percepts by a setting of its own.
+OWN_PERCEPTS = pytest.mark.parametrize('setting, loop', [
+    ('attentionPercepts', SERIAL), ('synchronousAttentionPercepts', {'singlePump': True})], ids=['serial', 'pump'])
+
+
+@OWN_PERCEPTS
+def test_attentions_own_percepts_are_counted_on_the_network_and_not_at_import(monkeypatch, setting, loop):
+    """R1: the loop's count of own percepts, set after ``Proprioception``
     was imported sizes the write head, the seats' layout and a round."""
     import Proprioception
-    from util import TheXMLConfig
     assert not hasattr(Proprioception, 'OWN')
+    _settings(monkeypatch, **loop, **{setting: 16})
     default = _networks().attention.own
-    read = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        8 if key == 'architecture.attentionPercepts' else read(key, *args, **kwargs)))
+    _settings(monkeypatch, **loop, **{setting: 8})
     net = _networks()
     own = net.attention.own
     assert own == 8 != default and net.attention.write.out_features == 8
@@ -504,14 +526,15 @@ def test_attentions_own_percepts_are_counted_on_the_network_and_not_at_import(mo
     assert grad.shape[0] == 8 and bool(grad.abs().gt(0).any())
 
 
-def test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them(tmp_path, monkeypatch):
-    """R1 in a model: ``architecture.attentionPercepts`` at 8, set after
+@OWN_PERCEPTS
+def test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them(tmp_path, monkeypatch, setting, loop):
+    """R1 in a model: the loop's count of own percepts at 8, set after
     ``Proprioception`` was imported, gives a write head of eight, the last
     eight seats to Attention's percepts, and rounds that read them."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'attentionPercepts': 8, 'sigmaPiPredictors': False})
+                                  ltm_capacity=32, architecture_overrides={setting: 8, 'sigmaPiPredictors': False, **loop})
     try:
         attention = model.attention_network
         assert attention.own == 8 and attention.write.weight.shape[0] == 8
@@ -520,14 +543,16 @@ def test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them(tmp_path,
         menu = int(model._stm_reducer()._menu_rows.shape[0])
         place = record_rows(menu)
         assert record_width(menu) <= SEATS - 8
-        calls, forward = [], attention.forward
+        calls, decide = [], attention.decide
 
-        def spied(state):
-            out = forward(state)
-            calls.append((state.proprio_slice[..., 0], out))
+        def spied(encoded, *args):
+            # Both loops score the round's encoding here; the pump's never
+            # goes through ``forward``.
+            out = decide(encoded, *args)
+            calls.append((encoded.proprio, out))
             return out
 
-        monkeypatch.setattr(attention, 'forward', spied)
+        monkeypatch.setattr(attention, 'decide', spied)
         model.understand(model.inputSpace.prepInput(["alpha beta"]))
         assert calls
         written, followed = None, 0
@@ -546,11 +571,12 @@ def test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them(tmp_path,
         model.End()
 
 
-def test_the_three_networks_read_one_encoding_and_look_alone_reads_the_percepts():
+def test_the_three_networks_read_one_encoding_and_look_alone_reads_the_percepts(monkeypatch):
     """R3: ``act`` has no encoder of its own; Attention and ``act`` read
     the fields, the binding seats, proprioception and STM; the percepts'
     rows move ``look`` alone; and a state with more occurrences than the
     encoding seats is refused, not cut short."""
+    _settings(monkeypatch, **SERIAL)
     net = _networks()
     assert net.act.fields_width == net.shared.fields_width == net.look.first.in_features
     with torch.no_grad():
@@ -602,11 +628,9 @@ def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(m
     """``architecture.sharedEncodingGradient``: true, Attention's loss,
     ``look``'s and ``act``'s all reach the tree readout; false,
     ``look`` and ``act`` read it detached and Attention's alone does."""
-    from util import TheXMLConfig
+    _settings(monkeypatch, **SERIAL)
     assert _stm_gradients(_networks()) == dict(attention=True, look=True, act=True)
-    read = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        False if key == 'architecture.sharedEncodingGradient' else read(key, *args, **kwargs)))
+    _settings(monkeypatch, **SERIAL, sharedEncodingGradient=False)
     net = _networks()
     assert _stm_gradients(net) == dict(attention=True, look=False, act=False)
     # Each network's own layers are still moved by its own loss alone.
@@ -623,7 +647,7 @@ def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(m
 def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
     tmp_path.mkdir(parents=True, exist_ok=True)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False, **SERIAL},
                                   training_overrides={'inverseSigmaPi': False})
     try:
         optimizer = model.getOptimizer()
@@ -675,12 +699,13 @@ def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
         model.End()
 
 
-def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows():
+def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monkeypatch):
     """The place weights of ``look`` and ``act`` saved as inputs of their
     own become columns of their projections of proprioception's rows; a
     projection saved at 128 seats keeps its record columns and Attention's
     own. The motor network retires incompatible dense projections."""
     from architecture import WHEN_WIRES
+    _settings(monkeypatch, **SERIAL)
     net = _networks()
     own, width, place = net.attention.own, net.look.width, record_rows(MENU)
     old_seats = 128
@@ -851,6 +876,7 @@ def test_16_a_look_that_lands_on_a_delimiter_returns_its_percepts_and_changes_th
     from taught_cut import install, taught_cut
     from test_mm_xor import _fresh_model
     use_eager_reading(monkeypatch)
+    _settings(monkeypatch, **SERIAL)
     model, _, _ = _fresh_model(str(Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'))
     try:
         install(model, taught_cut())
