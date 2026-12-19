@@ -31,12 +31,16 @@ def column_simplex(weights, candidates=0):
     return fixed, room.squeeze(-2)
 
 
-def partition(products, dims):
-    """Cap total pole mass without amplifying an incomplete observation."""
+def partition_divisor(products, dims):
+    """One common divisor per observation, including both evidence poles."""
     mass = products.sum(dims, keepdim=True)
     # Leave enough headroom for a reduction in the caller's lane order.
-    scale = torch.where(mass > 1., mass * (1. + 4 * torch.finfo(products.dtype).eps), 1.)
-    return products / scale
+    return torch.where(mass > 1., mass * (1. + 4 * torch.finfo(products.dtype).eps), 1.)
+
+
+def partition(products, dims):
+    """Cap total pole mass without amplifying an incomplete observation."""
+    return products / partition_divisor(products, dims)
 
 
 class DelayedColumns(NamedTuple):

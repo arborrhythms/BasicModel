@@ -265,20 +265,40 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
         # Unbound callers supply the principal rows alone.
         stated = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(y)))
     current = write_products(stated, y, replace, gain)
-    if normalized:
-        from SigmaPiOperator import partition
-        current = partition(current, (0, -1))
     with torch.autocast(current.device.type, enabled=False):
-        total = paired(current_weight, current.float()) + paired(suffix_weight, suffix.float())
+        projected = paired(current_weight, current.float())
+        if normalized:
+            from SigmaPiOperator import partition_divisor
+            # The scale belongs to this reading only. Delay and bias do
+            # not compete with this order's symbols for activation mass.
+            divisor = partition_divisor(current, (0, -1))
+            projected = projected / divisor
+            # Reduce the normalized inputs without writing a normalized
+            # page. Each column of the small reduction matrix selects one
+            # pole. The held reading is excluded from the learning sample.
+            inv = divisor.flatten().float().reciprocal()
+            if capture:
+                inv = F.pad(inv.view(current.size(1), -1)[:, :-1], (0, 1)).flatten()
+            zero = torch.zeros_like(inv)
+            scale = torch.stack((inv, zero, zero, inv), -1).reshape(-1, 2)
+            count = current.size(1) * (current.size(2) - int(capture))
+            mean = (current.float().flatten(1) @ scale / count).to(current)
+        total = projected + paired(suffix_weight, suffix.float())
     selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
     selected = selected * valid_mask.view(*valid_mask.shape, *([1] * (selected.ndim - valid_mask.ndim)))
     if capture:
         # The final reading is the reduction used by at_rows. It is not
         # another occurrence for the Oja sample or for attention.
-        return (selected[:, :, :-1].to(stated), current[:, :, :-1].mean((1, 2)),
-                total[:, :, :-1].mean((1, 2)), current[:, :, -1:].contiguous(),
-                total[:, :, -1:].contiguous())
-    return selected.to(stated), current.flatten(1, 2).mean(1), total.flatten(1, 2).mean(1)
+        held = current[:, :, -1:]
+        if normalized:
+            held = held / divisor[:, :, -1:]
+        else:
+            mean = current[:, :, :-1].mean((1, 2))
+        return (selected[:, :, :-1].to(stated), mean, total[:, :, :-1].mean((1, 2)),
+                held.contiguous(), total[:, :, -1:].contiguous())
+    if not normalized:
+        mean = current.flatten(1, 2).mean(1)
+    return selected.to(stated), mean, total.flatten(1, 2).mean(1)
 
 
 def _stamp(layer, delay):

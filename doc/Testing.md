@@ -9896,3 +9896,99 @@ They do not identify a precise percentage of compiled time. Test carrying
 the per-reading scale into the Sigma projection and applying it before
 adding the unscaled delayed contribution. Keep normalized learning
 samples and held evidence consistent.
+
+### Order-boundary normalization
+
+[Specification](plans/2026-12-19-order-boundary-normalization.md).
+The normalized sparse no-grad window projects the raw symbol page, divides
+the current result by its own reading's divisor, then adds bias and delayed
+evidence. A two-column weighted reduction reads the original page to form
+the normalized input means for local learning. The aggregate is retained
+separately for reverse. This removes a full-sized quotient from the
+forward path. It leaves the mass reduction and the stored concept vectors
+alone. The change does not assert monotonicity of normalized activations.
+
+ArborStudio, B=48 S=4, BF16 Inductor, space cut on math_chain.
+Use `make bench_graph BENCH_GRAPH_ARGS=--column-normalized-sigma-pi`.
+The control ran the same command on `67f0b7648`. All runs exclude brick 0,
+reject new graphs in bricks 1–3, and count words in completed sentences.
+The first modified run and the control had identical lane counts,
+lane rounds and reconstruction on all four bricks including warmup.
+The measured reconstruction sequence was 0.72324824, 0.77651626,
+0.75264078. Equality on this trace does not imply bitwise equivalence
+for every floating-point input.
+
+| Execution | Words | Steady seconds | Words/s | New graphs | Highest sampled driver MiB |
+|---|---:|---:|---:|---:|---:|
+| Divide symbol page first | 2400 | 26.488 | 90.61 | 0 | 9000 |
+| Divide projected current | 2400 | 25.305 | 94.84 | 0 | 9000 |
+| Divide projected current, repeat | 2400 | 25.387 | 94.54 | 0 | 9000 |
+
+The repeat also matched the control on completed sentences and lane
+rounds. Its last two losses were 0.77585500 and 0.75029755. The control
+itself has varied across runs (see the earlier tiled and untiled results).
+On a separate synthetic CPU comparison with 220 symbols, 48 lanes, 54
+readings and 16 destinations, maximum observed output differences were
+1.19e-7 in FP32 and 0.0078125 in BF16. Normalized input mean differences
+were at most 5.59e-9 and 0.00001526 respectively in that comparison.
+
+The synchronized graph profile measured 467.88 ms across 640 combined
+symbol/Sigma windows, or 2.92 ms per round across all four orders,
+down from 828.41 ms (5.18 ms/round). Pi products took 206.48 ms
+against 205.45 ms previously. The separate ATen, queue, solve and
+decomposition audit observed 0/0/0 producer reads with one queued
+delivery, 0/0/0 solves and native decompositions, and zero post-init
+Jacobi calls. CPU verification passed 340 tests across the 15 graph,
+pump, training, compiler and documentation suites plus 10 code
+mereology tests.
+
+### Attention, enqueue, operator and act blocks
+
+A separate diagnostic copy of `SentenceAttends.py` timed consecutive
+sections of the fixed single-pump loop with MPS synchronization at section
+boundaries. The masks were retained on device and counted after runBatch.
+The measured brick had 160 rounds, 7,092 active lane-rounds out of 7,680,
+809 completed-sentence words and zero new graphs. This is the original
+scheduler with parallel WFF off. One masked grammar dispatch covers the
+offered rules. It does not loop through the entire grammar executing
+each rule. The separate optional field operator loop had no enabled
+operators in this preset.
+
+| Block | ms per round | Share of instrumented loop |
+|---|---:|---:|
+| Ascent including the sensory window | 19.95 | 34.3% |
+| Attention including peak selection | 13.19 | 22.7% |
+| Reverse including intent | 9.47 | 16.3% |
+| Enqueue and consume | 3.93 | 6.8% |
+| Grammar attachment, previous result and tree bookkeeping | 3.63 | 6.2% |
+| Act call with motor disabled | 0.15 | 0.3% |
+| Turnover, reset and reopen | 2.96 | 5.1% |
+| Credit, history, detach and register | 1.15 | 2.0% |
+| Schedule and carry including choose_each | 3.72 | 6.4% |
+
+The 58.16 ms total is a synchronized diagnostic. The ordinary runs use
+no per-block barriers. Peak selection took 1.50 ms and choosing 11.69 ms.
+In the separately nested graph profile, pending STM tree reading and
+prefix matching took 3.25 and 1.63 ms respectively. The compiled critic
+itself took 0.30 ms. Enqueue ran 160 times, with 189 accepted pushes
+across 112 rounds. The grammar attachment block ran 160 times with
+1,536 rule requests across 155 rounds. These masks select writes.
+The 107 lane turnovers occurred in just 15 rounds, while the reset
+block ran in all 160. No lane selected done. The sentence budget can
+complete a lane, so completed words/s is not a parse success metric.
+
+For a separate motor diagnostic, enable only `act` in addition to the
+speed preset with `languageSpace.make_available("act")` before training.
+The same 160-round second brick measured 10.23 ms for Attention, 3.19 ms
+for enqueue and consume, 3.12 ms for operator work and 1.76 ms for act
+per round. Of 7,092 active lane-rounds, 183 pushed, 1,484 requested a
+grammar rule, 1,108 applied one and zero requested a motor stroke.
+The fixed schedule still evaluated motor junctions in every round.
+Synchronization and system load vary between diagnostics. The difference
+in total time between presets cannot isolate the effect of enabling act.
+
+A third diagnostic supplied motor pressure on issuing lanes with an STM
+root and an empty canvas. This yielded 101 writes across 75 rounds
+and 1.75 ms per round for the motor block, close to the enabled but
+silent case. These were externally supplied commands. No motor command
+was forced in the model, benchmark preset or reported throughput runs.

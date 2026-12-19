@@ -629,3 +629,86 @@ def test_sparse_pump_never_pools_conceptual_coordinates(tmp_path, monkeypatch):
         assert any(not torch.equal(a, b) for a, b in zip(before, after, strict=True))
     finally:
         model.End()
+
+
+@torch.no_grad()
+def test_order_boundary_scale_matches_explicit_partition_and_reverse():
+    from types import SimpleNamespace
+    from GraphPump import HeldOrder
+    from SigmaPiOperator import paired, partition
+    from SparseGraph import _window_core, write_products
+
+    # First two readings are silent and weak. The third is disputed,
+    # the fourth is the separate aggregate for the reverse pass.
+    base = torch.rand(5, 2, 4, 2)
+    base[:3, :, 0] = 0
+    base[:3, :, 1] *= .05
+    base[:3, 0, 2] = 1
+    base[3:] = 0
+    products = torch.rand(2, 2, 4, 2)
+    products[:, :, 0] = 0
+    products[:, :, 1] *= .05
+    replace = torch.tensor([1, 3])
+    gain = torch.tensor([.25])
+    w = torch.tensor([[.25, -.2, .1, -.3, .15], [-.3, .1, -.25, .1, .25]])
+    suffix = torch.rand(3, 2, 1, 2)
+    suffix[0] = torch.tensor([1., 0.])
+    wd = torch.rand(2, 3) - .5
+    slots = torch.tensor([[0, 1], [1, 0]])
+    valid = torch.tensor([[True, False], [True, True]])
+    raw = write_products(base.clone(), products, replace, gain)
+    norm = partition(raw, (0, -1))
+    delay = paired(wd, suffix)
+    full = paired(w, norm) + delay
+    selected = full[slots, torch.arange(2)] * valid[..., None, None]
+    compiled = torch.compile(_window_core, backend='eager', fullgraph=True)
+    for capture in (False, True):
+        stop = 3 if capture else 4
+        for read in (_window_core, compiled):
+            page = base.clone()
+            result = read(page, products, replace, gain, w, wd, suffix, slots, valid,
+                          capture=capture, normalized=True)
+            assert torch.equal(page, raw)
+            torch.testing.assert_close(result[0], selected[:, :, :stop])
+            torch.testing.assert_close(result[1], norm[:, :, :stop].mean((1, 2)))
+            torch.testing.assert_close(result[2], full[:, :, :stop].mean((1, 2)))
+            if capture:
+                torch.testing.assert_close(result[3], norm[:, :, -1:])
+                torch.testing.assert_close(result[4], full[:, :, -1:])
+
+    # Only lane 0 changes. The second lane retains the exact stored sums.
+    held = HeldOrder(result[3].clone(), result[4], None, result[3])
+    bank = SimpleNamespace(principal=torch.arange(3), replace=replace,
+                           current_weight=w, ids=torch.arange(5))
+    new = torch.rand(3, 2, 1, 2)
+    y = torch.rand(2, 2, 1, 2)
+    pi = SimpleNamespace(layer=SimpleNamespace(candidate_gain=gain, normalized=True),
+                         candidates=1, evaluate=lambda *a, **kw: y)
+    fresh = Sigma.refresh(bank, held, new, new.movedim(0, -1), pi, torch.tensor([True, False]))
+    target = partition(write_products(torch.cat((new, torch.zeros_like(y))), y, replace, gain), (0, -1))
+    torch.testing.assert_close(fresh.sums[:, 0], (paired(w, target) + delay)[:, 0])
+    assert torch.equal(fresh.sums[:, 1], held.sums[:, 1])
+
+
+@torch.no_grad()
+def test_sigma_projects_the_raw_page_before_applying_the_reading_budget(monkeypatch):
+    import SparseGraph
+    from SigmaPiOperator import paired
+    page = torch.ones(3, 1, 1, 2)
+    page[-1] = 0
+    weight = torch.eye(3)
+    seen = []
+
+    def observe(w, x):
+        if w is weight:
+            seen.append(x.clone())
+        return paired(w, x)
+
+    monkeypatch.setattr(SparseGraph, 'paired', observe)
+    output, mean, _ = SparseGraph._window_core(
+        page, torch.ones(1, 1, 1, 2), torch.tensor([2]), None, weight,
+        torch.zeros(3, 1), torch.zeros(1, 1, 1, 2), torch.arange(3)[:, None],
+        torch.ones(3, 1, dtype=torch.bool), normalized=True)
+    assert len(seen) == 1 and torch.equal(seen[0], torch.ones_like(page))
+    assert output.sum() <= 1
+    torch.testing.assert_close(output[:, 0, 0], mean)
