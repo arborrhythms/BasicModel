@@ -21,6 +21,8 @@ from test_item10_sentence_bricks import _install_space_cut
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-size', type=int, required=True)
+    parser.add_argument('--logical-streams', type=int,
+                        help='split the same corpus windows across serial physical batches; bricks per group')
     parser.add_argument('--sentences-per-brick', type=int, default=1)
     parser.add_argument('--occurrence-capacity', type=int,
                         help='Override the packing capacity in the temporary benchmark XML')
@@ -56,6 +58,12 @@ def main():
     parser.add_argument('--column-normalized-sigma-pi', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     args = parser.parse_args()
+    streams = args.batch_size if args.logical_streams is None else args.logical_streams
+    if args.batch_size < 1 or streams < 1 or streams % args.batch_size:
+        parser.error('logical streams must be a positive multiple of batch size')
+    groups = streams // args.batch_size
+    if groups > 1 and (not args.dynamic_batch_rounds or args.assess_every):
+        parser.error('multiple groups require dynamic batching without held-out assessments')
     args.profile |= args.profile_rounds or args.profile_submit
     args.profile_rounds |= args.profile_submit
     clock = time.thread_time if args.profile_submit else time.perf_counter
@@ -385,22 +393,51 @@ def main():
                     report['event_gap_ms'] = None if last_event is None else last_event.elapsed_time(begin)
                     last_event = end
                 previous = finished
+                if args.logical_streams is not None:
+                    report.update(group=group, streams=streams, group_brick=len(results) % args.bricks)
+                    stride = len(context['ds'].inputs) // streams
+                    for b, ids in enumerate(context['brick'].all_sources):
+                        slot = group * args.batch_size + b
+                        assert all(i // stride == slot for i in ids)
                 results.append(report)
                 print("TREE", json.dumps(report), flush=True)
                 return result
             patch.setattr(BasicModel, 'runBatch', batch)
             model.train()
+            group = 0
+            if groups > 1:
+                # Compare physical widths on identical logical source windows.
+                # Each group runs its complete sequence on the shared model.
+                # No overlapping optimizers or independent model replicas.
+                data = model.inputSpace.data
+                loader = data.data_loader
+                def grouped_loader(**kwargs):
+                    result = loader(**kwargs)
+                    if kwargs['split'] == 'train':
+                        ds = result.dataset
+                        stride = len(ds.inputs) // streams
+                        if not stride:
+                            raise ValueError('more streams than source sentences')
+                        offset = group * args.batch_size
+                        ds.stream_length = stride
+                        ds._stream_window = lambda b: ((offset+b)*stride, (offset+b+1)*stride)
+                    return result
+                patch.setattr(data, 'data_loader', grouped_loader)
             def train():
+                nonlocal group
                 with accelerator_rules():
-                    model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=args.bricks)
+                    for group in range(groups):
+                        if group:
+                            model.environment.begin_epoch()
+                        model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=args.bricks)
             if args.assess_every is None:
                 train()
             else:
                 from Teacher import Teacher
                 Teacher.track_reading(model, train, results, every=args.assess_every, size=args.batch_size,
                                        emit=lambda row: print('READING', json.dumps(row), flush=True))
-            assert len(results) == args.bricks
-            steady = results[1:]
+            assert len(results) == groups * args.bricks
+            steady = [r for i, r in enumerate(results) if i % args.bricks]
             if steady:
                 total = sum(r['words'] for r in steady)
                 elapsed = sum(r['seconds'] for r in steady)

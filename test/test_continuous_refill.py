@@ -301,3 +301,46 @@ def test_dynamic_batch_no_lane_must_exhaust_its_queue_and_restart_keeps_fifo():
             restored.restore_cursor(ds.cursor_state())
             assert producer(restored, batch_rounds=20).take('cpu')[0].all_sources == p.take('cpu')[0].all_sources
     assert seen == [list(range(10)), list(range(10, 20))]
+
+
+def test_device_schedule_matches_individual_streams_through_every_turn():
+    """The same close times must give the same trace at each physical width."""
+    from StreamBrick import stream_sentence_limit
+    rows = [' '.join(['word'] * (1 + (b+j) % 4)) for b in range(16) for j in range(4)]
+    ds = SentenceStreamDataset(rows, 16)
+    plan = inspect(SentenceReplay(), producer(ds, batch_rounds=48).take('cpu'))
+    assert plan.round_bound == 48
+    # Independent B=1 oracle. Include natural closes, timeouts and exact fits.
+    ticks = []
+    for b in range(16):
+        elapsed, trace = 0, []
+        for j in range(4):
+            limit = 4 * len(rows[4*b+j].split()) + 8
+            if elapsed + limit > plan.round_bound:
+                break
+            duration = min(limit, 1 + (7*b+3*j) % 29)
+            trace.extend([j]*duration)
+            elapsed += duration
+        ticks.append(trace + [-1]*(plan.round_bound-elapsed))
+    expected = torch.tensor(ticks)
+    for width in (1, 2, 4, 8, 16):
+        for start in range(0, 16, width):
+            span = slice(start, start + width)
+            part = plan._replace(**{k: v[span] for k,v in plan._asdict().items()
+                                   if torch.is_tensor(v)})
+            lane = torch.arange(start, start + width)
+            live = torch.ones(width, dtype=torch.bool)
+            idx = age = done = torch.zeros_like(lane)
+            stopped, stopping = ~live, torch.tensor(False)
+            history = []
+            for t in range(1, part.round_bound + 1):
+                history.append(torch.where(stopped, -1, idx))
+                age = age + (~stopped).long()
+                closed = age >= 1 + (7*lane+3*idx) % 29
+                idx, done, stopped, stopping, advance, _ = step_stream_state(
+                    live, closed, part, idx, done, stopped, stopping, age,
+                    stream_sentence_limit(32, part, idx), turn=torch.tensor(t))
+                age = torch.where(advance, 0, age)
+            assert stopped.all() and not stopping
+            assert torch.equal(torch.stack(history, 1), expected[span])
+            assert torch.equal(done, expected[span].amax(1) + 1)

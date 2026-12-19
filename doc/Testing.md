@@ -9422,3 +9422,77 @@ Same CPU recipe as the previous section, on the branch at `c234758a3f` plus this
 Files that touch speaking, `remember` or the discourse context: 855 passed, 21 failed, 15 skipped. Of the 21, 19 were run again on `c234758a3f` and on this change: 11 failed there and 10 here, all 10 among the 11. The other two are `test_absences`, which needs a git checkout, and the Sigma/Pi coverage bar. No full sweep was run, and nothing was run on MPS or with `parallelWff`.
 
 Final run of the affected files on this code: 164 passed, 1 skipped, and `test_absences`, which passes in a checkout.
+
+## Device admission for independent sentence streams
+
+`training.dynamicBatchRounds` defaults to zero. A positive window enables
+independent, in-place lane refill on the queued single-pump sparse text path
+with no backpropagation and S ≥ 2. A lane that closes at tick t starts the
+next FIFO entry if t plus that entry's maximum duration fits. The first
+sentence always fits, extending a short window if necessary. A physical row
+retains its stream identity. There is no cross-lane stop vote, host
+compaction or mid-sentence learning commit. Unstarted offers stay queued.
+The default lookahead is two pages of S sentences, limited to 16.
+`refillCommitEvery` overrides the number of available pages in this mode.
+
+### ArborStudio width sweep
+
+ArborStudio.local, MPS bf16 eager, math_chain with space cut, driver high/low
+ratios 0.35/0.30. Command on `d3fc142a3` before tier 2 integration:
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0 \
+PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
+PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+PYTHONPATH=bin:test python test/bench_tree_pump.py --seed 1 --no-backprop \
+  --sparse-graph --sigma-pi-cost-critic --parallel-wff --sentences-per-brick 2 \
+  --timeline --bricks 3 --batch-size 16 --dynamic-batch-rounds 112
+```
+
+The fixed control substitutes `--commit-every 2` for the dynamic window.
+Words/s uses consumed words divided by synchronized runBatch wall time
+across the two steady commits. The next column includes the measured gaps
+between batches. Lane use counts active lane-rounds divided by scheduled
+lane-rounds. It does not measure Metal occupancy. Memory is the largest
+driver snapshot sampled at a batch boundary. Each width here partitions
+the corpus independently.
+
+| Physical width | Steady words | Seconds | Words/s | With gaps | Lane use | Driver MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 16 fixed | 662 | 38.377 | 17.25 | 17.07 | 46.2% | 7430 |
+| 16 | 463 | 22.092 | 20.96 | 20.60 | 70.3% | 7430 |
+| 8 | 260 | 15.507 | 16.77 | 16.45 | 67.3% | 5124 |
+| 4 | 133 | 12.376 | 10.75 | 10.57 | 74.1% | 4990 |
+| 2 | 72 | 10.812 | 6.66 | 6.62 | 83.9% | 4924 |
+| 1 | 27 | 9.162 | 2.95 | 2.93 | 82.1% | 4858 |
+
+The speed comparison does not establish learning parity. At width 16 the
+WFF publication counts were 54/90 dynamic versus 99/128 fixed. The rows
+seen and timing of weight updates differ. The ring still stages future
+input before admission, and the accelerator executes masked tail ticks.
+Treat publication quality and exposure of future input during lexical
+preparation as open checks before changing defaults.
+
+### Combined tier 2 and dynamic WFF check
+
+At `fa159e782` (Claude `a5d15de06` plus Codex `d3fc142a3`) the same B=16
+comparison on ArborStudio gave **21.24 words/s** dynamic (463 words in
+21.803 s) against **17.30 words/s** fixed (662 words in 38.259 s).
+Including inter-batch gaps gave 20.85 and 17.17 words/s. Both reported
+zero steady graphs in eager and at most 7,430 MiB at sampled boundaries.
+Lane use and publication counts were unchanged from the preceding table.
+
+The Makefile age gate command on the combined MPS bf16 sources
+(`bin/Teacher.py --gate --model data/MM_early.xml --single-pump --epochs 2 --min-age 1.00`)
+reload-certified 1.00 in 102.69 s. One word 8/8, recognise a form 8/8,
+own-look echo 19/19 and Felix 10/11. This checks the default education
+path. It does not certify dynamic batching on the age curriculum.
+
+CPU checks passed 306/306 across continuous refill, continuous brick,
+sentence ring, break packet, parallel WFF, order contract, single pump,
+temporal articulation, no backpropagation and docs. A second overlapping
+run passed 175/175 including the 16-stream scheduling oracle at widths
+1, 2, 4, 8 and 16, Teacher gate, symbol access, Sigma/Pi and docs.
+The CPU B=2 S=2 three-commit boundary audit with the 112-round window
+reported 0/0/0 producer reads, 0/0/0 direct, iterative and native
+decompositions and zero post-init Jacobi calls.
