@@ -452,6 +452,12 @@ def closing_question(meaning, clause, parsed=None, program=None, *, store=None, 
     # Its selected native/child refs, rather than those temporary nulls,
     # determine whether the operation actually left an operand unfilled.
     index = None if written_rows is None else written_rows.get(id(clause))
+    if index is None and retained is not None and not open_slots(clause.meaning, selected=clause.refs):
+        # Training writes no clause row, but the kept tree has its head. A
+        # closed sentence is that retained idea, not the parser's working
+        # roles. The head does not record an open reference: an open clause
+        # still asks from its own slots.
+        index = retained[0]
     if isinstance(index, tuple) and index[:1] == ('sym',) and not store.parts.contains(index[1]):
         return None  # a referenced concept is not a second sentence entry
     written_meaning = ('meaning', id(clause))

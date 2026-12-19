@@ -67,12 +67,19 @@ def supplied(model, monkeypatch, after):
     return trees
 
 
-def read(tmp_path, monkeypatch, after):
+# The serial loop: one operator a round, with ``act`` a choice of the menu and
+# each stroke the dense ``MotorNetwork``'s. The single pump has neither: there
+# ``act`` is a continuous drive and the strokes are ``SparseMotor``'s.
+SERIAL = {'singlePump': False, 'synchronousRounds': False}
+
+
+def read(tmp_path, monkeypatch, after, architecture=None):
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply conceptualize visualize parts wholes cognize nothing everything imagine noun verb'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply conceptualize visualize parts wholes cognize nothing everything imagine noun verb',
+                           architecture), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
         # word's percepts.
@@ -165,7 +172,7 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
         return orig_act(self, inputs, acting, painted_buf, pool_tail=pool_tail, encoded=encoded, cur_live=cur_live)
 
     monkeypatch.setattr(Attends, '_act', wrapped_act)
-    trees = read(tmp_path, monkeypatch, ['act'])
+    trees = read(tmp_path, monkeypatch, ['act'], SERIAL)
     before, after = trees[-2], trees[-1]
     assert seen_cog and bool((seen_cog[0] > 0).any())
     assert filled(painted[-1])
@@ -226,7 +233,7 @@ def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path
     # (Salience.imagine) and the finish at the rows (Salience.visualize),
     # since 5b1d7dce73.
     _way_back_halves(monkeypatch, calls, when=lambda: bool(last_concepts))
-    read(tmp_path, monkeypatch, ['act'])
+    read(tmp_path, monkeypatch, ['act'], SERIAL)
     assert last_concepts and calls
     _owner, concepts, count, values, kwargs, way_back = calls[-1]
     assert kwargs == {'present_only': True}
@@ -238,7 +245,7 @@ def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path
 
 
 def test_two_acts_accumulate_two_brush_strokes_leaving_stm(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['act', 'act'])
+    trees = read(tmp_path, monkeypatch, ['act', 'act'], SERIAL)
     before, after = trees[-3], trees[-1]
     assert leaves(after) == leaves(before)
     assert len(filled(painted[-1])) == 2
@@ -247,7 +254,7 @@ def test_two_acts_accumulate_two_brush_strokes_leaving_stm(tmp_path, monkeypatch
 
 
 def test_multiple_acts_accumulate_across_rounds_even_after_stm_emptied(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act', 'act'])
+    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act', 'act'], SERIAL)
     assert leaves(trees[-1]) == []
     assert len(filled(painted[-1])) == 2
     length, _ = answers[-1]
@@ -255,7 +262,7 @@ def test_multiple_acts_accumulate_across_rounds_even_after_stm_emptied(tmp_path,
 
 
 def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act'])
+    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act'], SERIAL)
     assert leaves(trees[-1]) == []
     assert len(filled(painted[-1])) == 1
 
@@ -263,7 +270,7 @@ def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monke
 def test_act_is_not_offered_when_motor_cortex_canvas_is_full(tmp_path, monkeypatch):
     # Canvas width matches STMChunks.nodes(entries) = 16; the 17th act has no room.
     with pytest.raises(AssertionError, match='act'):
-        read(tmp_path, monkeypatch, ['act'] * 17)
+        read(tmp_path, monkeypatch, ['act'] * 17, SERIAL)
 
 
 def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
@@ -275,13 +282,13 @@ def test_apply_presents_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
     from SentenceAttends import Attends
     step, presented = Attends._field_step, []
 
-    def recorded(self, name, selected, stm, inputs, buffer):
+    def recorded(self, name, selected, stm, inputs, buffer, **options):
         if name == 'apply' and bool(selected.any()):
             presented.append(int(C.root(stm)[0]))
-            result = step(self, name, selected, stm, inputs, buffer)
+            result = step(self, name, selected, stm, inputs, buffer, **options)
             presented.append(not torch.equal(result[0].current[0], inputs.current[0]))
             return result
-        return step(self, name, selected, stm, inputs, buffer)
+        return step(self, name, selected, stm, inputs, buffer, **options)
     monkeypatch.setattr(Attends, '_field_step', recorded)
     trees = read(tmp_path, monkeypatch, ['apply'])
     before, after = trees[-2], trees[-1]
@@ -311,7 +318,7 @@ def test_visualize_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monk
     assert filled(painted[-1]) == []
 
 
-def test_visualize_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, monkeypatch):
+def test_visualize_is_the_way_back_from_the_root_to_the_percepts_it_holds(tmp_path, monkeypatch):
     import Salience
     from SentenceAttends import Attends, strongest
     viz, calls, inside = Attends._visualize_entry, [], []
@@ -329,13 +336,20 @@ def test_visualize_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path
     # What is visualized is the root, the oldest entry, with what is under it.
     assert inside[0] == [of(before, leaves(before)[0])]
     (_owner, concepts, count, values, kwargs, way_back), = calls
-    assert kwargs == {}
+    # A kept entry is a complete observation, with no column of the live
+    # sentence on its unit delay.
+    assert kwargs == {'present_only': True}
     assert values.shape[0] == count and bool((concepts > 0).any())
     # The two halves are the model's way back from the entry's concepts.
     torch.testing.assert_close(values, way_back)
-    # One field: each basic percept at the most any of the entry's leaves
-    # gave it, and the strongest of them attended.
-    ids, strength = strongest(range(count), values[:, 0].amax(-1)[:, None])
+    # One field: each basic percept the entry holds at the most any of its
+    # leaves gave it, and the strongest of them attended. A percept outside
+    # the entry is none of its operands, whatever the way back gives it.
+    held = torch.zeros(count, dtype=torch.bool)
+    held[[row for column in inside[0] for row in column if row >= 0]] = True
+    assert bool(held.any()) and not bool(held.all())
+    presence = values[:, 0].amax(-1).clamp(0., 1.).masked_fill(~held, 0.)
+    ids, strength = strongest(range(count), presence[:, None])
     rows, activity = attended(buffers[-1])
     assert rows == ids[0].tolist()
     torch.testing.assert_close(activity, strength[0].to(activity))
@@ -370,7 +384,7 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
     from test_item18_expect import lesson
     from taught_cut import install, taught_cut
 
-    model = install(lesson(tmp_path, monkeypatch, '* done enqueue act'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, '* done enqueue act', SERIAL), taught_cut())
     try:
         assert not model.languageSpace.answers_once()
         nominate(model, ('alpha',))
@@ -596,7 +610,8 @@ def acting(tmp_path, monkeypatch):
     from taught_cut import install, taught_cut
     from test_item17_places import nominate
     from test_item18_expect import lesson, read
-    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply visualize'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply visualize', SERIAL),
+                    taught_cut())
     nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
     trees, seen = supplied(model, monkeypatch, []), []
     end = Attends.end

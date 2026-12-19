@@ -22392,6 +22392,7 @@ class BasicModel(BaseModel):
             proprio.publish_heads(self._sentence_ticks[int(sid)], roots)
         fields = []
         registry = _boundary_registry(self)
+        from SentencePath import semantic_clause
         from ThoughtReferences import closing_question
         indices = [None if store is None or clause is None or address in (-1, 0) else store.location(address)
                    for clause, address in zip(view['clauses'], row_addresses, strict=True)]
@@ -22402,6 +22403,9 @@ class BasicModel(BaseModel):
                 continue
             index = indices[b]
             question_root = None
+            if store is not None and id(clause) not in written_clauses[b]:
+                # Training keeps no row of the clause to name its operands.
+                clause = semantic_clause(store, clause)
             if index in metadata:
                 reference, weight = metadata[index]
                 raw = store._idea_description(index, reference)
@@ -22426,7 +22430,9 @@ class BasicModel(BaseModel):
                                    polarity=clause.meaning.polarity,
                                    sentence_kind='idea'))
                 refs = tuple(ref if type(ref) is int and ref not in (-1, 0) else -1 for ref in clause.refs)
-            parsed = clause.meaning
+            # An idea asks from its own value, as the preview's question does
+            # (SentencePath.fields); the working roles are a relation's.
+            parsed = clause.meaning if clause.relation is not None else meaning
             query = closing_question(meaning, clause, parsed, entries[b],
                                      store=store, written_rows=written_clauses[b], retained=question_root)
             from Output import witness
@@ -22468,7 +22474,7 @@ class BasicModel(BaseModel):
             from ThoughtReferences import bindings
             query = fields[row].query if fields[row] is not None else None
             prior = observation.get('thought_inputs', {}).get(row)
-            admitted_source = None
+            admitted_source, unkept = None, False
             if prior is not None:
                 from ThoughtReferences import evidence_pair, open_slots
                 value = result.meaning
@@ -22476,7 +22482,11 @@ class BasicModel(BaseModel):
                     and prior.scope == value.scope and evidence_pair(prior) == evidence_pair(value)
                     and open_slots(prior) == open_slots(value)
                     and same_operands(prior, value))
-                if unchanged:
+                if unchanged and indices[row] is None:
+                    # No row holds the input: the thought adds nothing to it,
+                    # and training admits a clause by remember alone.
+                    unkept = bool(getattr(self, '_sentence_training', False))
+                elif unchanged:
                     # The input writer now owns the same unchanged meaning's
                     # native names. Reuse that entry, including its compressed
                     # chain view, without executing the thought again.
@@ -22494,7 +22504,7 @@ class BasicModel(BaseModel):
                 result = replace(result, meaning=replace(result.meaning,
                     bindings=dict(bindings(result.meaning), _query_occurrence=occurrence)))
             if result.records:
-                commit_thought(self, result, row=row, admitted=admitted_source)
+                commit_thought(self, result, row=row, admitted=admitted_source, unkept=unkept)
             closed_thoughts.append((row, result))
             if result.records and accepted(result.meaning) and sum(result.meaning.role_mask_flags()) in (1, 3):
                 _bound, view = bound_view(state, view, sid, row, result.meaning)
