@@ -431,7 +431,11 @@ def slice_stream_bank(window: StreamBankWindow, bank, sent_idx: torch.Tensor, ow
         R_ps = part_support.shape[0]
         part_support = part_support.gather(2, o_idx[None].expand(R_ps, -1, -1)) & o_valid[None]
 
-    read_basis = bank.read_basis
+    cortex = bank.cortex
+    if cortex is not None:
+        cortex = tuple(t.gather(2, o_idx[None].expand(t.size(0), -1, -1)) * o_valid[None]
+                       for t in cortex)
+    read_basis = bank.read_basis if cortex is None else None
     if read_basis is not None:
         sliced = []
         for t in read_basis:
@@ -463,6 +467,7 @@ def slice_stream_bank(window: StreamBankWindow, bank, sent_idx: torch.Tensor, ow
     object.__setattr__(win_bank, 'scope', scope)
     object.__setattr__(win_bank, 'part_support', part_support)
     object.__setattr__(win_bank, 'read_basis', read_basis)
+    object.__setattr__(win_bank, 'cortex', cortex)
     object.__setattr__(win_bank, 'place_axes', place_axes)
     return win_bank, win_own, w_idx, w_valid, o_idx, o_valid
 

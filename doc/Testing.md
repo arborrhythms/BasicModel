@@ -9992,3 +9992,86 @@ root and an empty canvas. This yielded 101 writes across 75 rounds
 and 1.75 ms per round for the motor block, close to the enabled but
 silent case. These were externally supplied commands. No motor command
 was forced in the model, benchmark preset or reported throughput runs.
+
+### Direct pump Attention and provisional leaves
+
+The single pump reads paired conceptual activations and priming at their
+physical addresses when they fit the shared input width. The sparse dev4096
+run reads the admitted graph seats with their addresses and zero padding.
+Large dense fields that exceed this width keep the existing order summaries.
+The pump reads the root array and indexed node fields directly. It bypasses
+the separate pending-prefix score. Standalone and serial readers retain
+their existing tree encoding. Checkpoint tensor shapes are unchanged, but
+the pump's input features have changed.
+
+The strongest eligible illuminated concept owns a provisional leaf for
+this round. Joint support resolves ties. Distance no longer rescales the
+winner after ascent. Only an accepted enqueue writes the slot, journals
+and coverage. The text cache holds fixed content matches, location factors
+and reverse reads. Activity, state, spatial illumination and coverage remain
+live. Explicit state tables, unsupported conjunction layouts and image
+banks retain their original reads.
+
+ArborStudio MPS BF16 Inductor, B=48 S=4, math_chain, same normalized
+`make bench_graph BENCH_GRAPH_ARGS=--column-normalized-sigma-pi` command
+as above. Each row excludes warmup and counts 2,400 completed-sentence
+words across 467 sentences and three measured bricks.
+
+| Version | Seconds | Words/s | Steady graphs | Highest sampled driver MiB |
+|---|---:|---:|---:|---:|
+| Parent 01bd47834 | 25.380 | 94.56 | 0 | 9000 |
+| Parent repeat | 25.367 | 94.61 | 0 | 9000 |
+| Direct, seated position | 23.921 | 100.33 | 0 | 9000 |
+| Direct repeat | 23.967 | 100.14 | 0 | 9000 |
+
+Combined rates were 94.59 and 100.23 words/s (+6.0%). Two intermediate
+runs before removing the critic's duplicate position input measured
+109.58 and 100.15 words/s. These preceded the reading-order fix. An accidental
+eager launch measured 81.89 words/s and is excluded from the Inductor
+comparison. Lane rounds agreed on every brick. Reconstruction changed
+from 0.723248, 0.776516, 0.752641 to 0.721774, 0.778343, 0.748673
+in both repeats. These are throughput measurements with a changed policy.
+
+The synchronized round diagnostic used the same block boundaries as above,
+with one additional boundary before preparing the provisional leaf.
+The measured second brick had 160 rounds, 7,092 active lane-rounds,
+189 accepted pushes, 1,135 applied rules and zero done requests. Completion
+by budget still counts. Timing in this diagnostic includes barriers.
+
+| Block | Previous ms/round | Direct ms/round |
+|---|---:|---:|
+| Ascent | 19.95 | 17.89 |
+| Attention including selection and proposal | 13.19 | 6.46 |
+| Reverse and intent | 9.47 | 9.07 |
+| Enqueue and consume | 3.93 | 3.72 |
+| Grammar attachment, prior result and tree bookkeeping | 3.63 | 3.60 |
+| Act with motor disabled | 0.15 | 0.15 |
+| Entire instrumented round | 58.16 | 48.70 |
+
+Selection took 1.43 ms, proposal 0.40 ms and choice 4.64 ms. A separate
+ATen and solve audit observed 0/0/0 producer reads, one queued packet per brick, zero direct solves,
+iterative solves or native decompositions and zero post-init Jacobi calls.
+
+A separate diagnostic with finer barriers split the ascent into 2.19 ms
+gathering the active window, 13.39 ms in narrow, 2.37 ms restoring the
+page and 0.41 ms updating symbols. The leaf deposit itself took 1.09 ms,
+registering scope, references and parse events 1.39 ms and updating
+language history and field state 1.27 ms. These timings describe the
+intermediate direct build and include additional synchronization.
+
+Removing post-ascent distance scoring exposed transposed letters on the
+CPU age gate (14/19 echo, age 0.75). When the temporal projection selects
+the present source, the sensory aperture now starts after the last accepted
+span read from proprioception. All extents at the next unread start remain
+eligible. It wraps to earlier unread input when necessary. Delayed recall
+keeps its own source. The critic reads the same seated endpoints.
+
+A fresh CPU run of `bin/Teacher.py --gate --model data/MM_early.xml
+--single-pump --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic`
+reload-certified **1.00** in 47.05 seconds, scoring 8/8 one word, 8/8
+recognise a form, 19/19 echo and 10/11 Felix. The broader CPU run before
+this final cursor change passed 405 tests. A separate run exposed an
+intermittent identical-stroke assertion in the legacy serial motor test
+at `test/test_attention_look_act.py:442`. It also failed on 01bd47834.
+The final targeted run passed 240 tests covering the pump, direct reads,
+temporal articulation, location, WFF, gate helpers, compiler and docs.

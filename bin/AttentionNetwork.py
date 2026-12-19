@@ -582,6 +582,8 @@ class AttentionNetwork(nn.Module):
         """``scores`` with each operator's read of the pending structure of
         ``stm`` added."""
         op_layer = self.operation_layer
+        if stm is None:  # pump already supplied the ordered roots in the encoding
+            return scores
         prefix = self._pending(stm)
         chooser = op_layer.chooser
         if prefix is not None and prefix['is'].shape[-1] == chooser.seat_match.shape[0]:

@@ -305,8 +305,8 @@ class SharedEncoding(_CodebookBank, nn.Module):
       rows, as the state holds them. The percepts have ``percept_seats``
       seats (:data:`PERCEPT_SEATS` where none is given); a state that
       holds more occurrences is refused, and none is dropped;
-    - native records at the ordered roots and the left and right operand
-      means over the live graph. No learned transform or node permutation.
+    - in a pump, direct graph activations and the ordered roots plus
+      the provisional leaf. Standalone reads retain the operand summaries.
 
     With ``concept_dim == 0`` (a reader built alone on row-indexed fields)
     the fields are read flat and the stack through
@@ -423,6 +423,84 @@ class SharedEncoding(_CodebookBank, nn.Module):
             fields = torch.cat((symbols.flatten(1), primed.flatten(1)), -1)
         return fields
 
+    def pump_fields(self, symbols, primed):
+        """Native paired lanes. Keep the shared network's checkpoint width.
+
+        Use physical addresses when both fields fit. In a sparse inventory
+        use the same admitted seats as the graph, including the row identity
+        so a padded seat cannot masquerade as a live concept. Very large
+        dense inventories retain the existing order summaries instead of
+        dropping any rows to fit.
+        """
+        if 4 * self.rows <= self.fields_width:
+            pairs = torch.cat((symbols.flatten(1), primed.flatten(1)), 1)
+        elif self._geometry is not None and 5 * self._geometry.rows.numel() <= self.fields_width:
+            geometry = self._geometry
+            ids = torch.where(geometry.live, geometry.rows + 1, 0).to(symbols) / self.rows
+            pairs = torch.cat((geometry.take(symbols.transpose(0, 1)).transpose(0, 1),
+                               geometry.take(primed.transpose(0, 1)).transpose(0, 1),
+                               ids[None, :, None].expand(len(symbols), -1, -1)), -1).flatten(1)
+        else:
+            return self.given(symbols, primed)
+        return F.pad(pairs, (0, self.fields_width - pairs.size(1)))
+
+    def root_view(self, graph, like, leaf):
+        """Read only the ordered roots and this pump's uncommitted leaf.
+
+        Preserve the checkpoint width. The two historical operand summary
+        slots hold the proposal and a reserved zero slot. Neither contributes
+        to depth or owns an operand in the grammar.
+        """
+        from Memory import STMChunks as C
+        if not self.concept_dim or not self.stm_width:
+            return self.stm(graph, like)
+        roots = C.vine(graph)
+        seats = roots.clamp_min(0)
+        live = roots >= 0
+        count = graph[C.ROWS].size(1)
+
+        def at(key):
+            return C.gather(graph[key].detach(), seats)
+
+        def scalar(value):
+            return value[..., None].to(like)
+
+        op = at(C.OPERATOR)
+        language = None if self._language_ref is None else self._language_ref()
+        if language is None or not self.operators:
+            made = like.new_zeros(*roots.shape, self.operators)
+        else:
+            symbols = language.parts_of_speech._operation_symbols
+            made = ((op[..., None] == symbols.to(like.device)) & (op[..., None] >= 0)).to(like)
+        # Cached types exist in the WFF arena. Never traverse the subtree
+        # merely to infer an order in a legacy arena.
+        order = at(C.TYPES)[..., 0] + 1 if len(graph) > C.TYPES else torch.zeros_like(op)
+        operator = scalar(op >= 0) if self.operators else scalar(op + 1) / self.rows
+        ordered = torch.cat((at(C.BUFFER).to(like), scalar(live), at(C.TRUTH).to(like),
+            scalar(order) * .25, scalar(at(C.ROWS) + 1) / self.rows, scalar(at(C.ACTIVATIONS)),
+            operator, (at(C.CHILDREN) + 1).to(like) / count, at(C.WHERE).to(like),
+            at(C.WHEN).to(like), at(C.STATE).to(like), made, scalar(at(C.RECENCY)),
+            scalar(at(C.REMEMBERED))), -1)
+        ordered = torch.where(live[..., None], ordered, 0.)
+        peak = leaf.peak
+        ready = peak.row >= 0
+        truth = peak.evidence.detach().to(like)
+        stamp = torch.zeros_like(truth) if leaf.stamp is None else leaf.stamp.detach().to(like)
+        proposed = torch.cat((F.pad(leaf.codes.detach().to(like), (0, self.stack[1] - leaf.codes.size(1))),
+            scalar(ready), truth, like.new_zeros(len(like), 1), scalar(peak.row + 1) / self.rows,
+            truth.sum(-1, keepdim=True), like.new_zeros(len(like), 3), leaf.where.detach().to(like),
+            leaf.when.detach().to(like), stamp, like.new_zeros(len(like), self.operators + 2)), -1)
+        proposed = torch.where(ready[:, None], proposed, 0.)
+        pieces = (ordered.flatten(1), proposed, torch.zeros_like(proposed),
+                  (roots + 1).to(like) / count, scalar(graph[C.DEPTH]) / self.stack[0])
+        if self.wff_width:
+            poles = like.new_zeros(len(like), self.wff_width)
+            if len(graph) > C.READY:
+                known = live & at(C.READY)
+                poles = torch.where(known[..., None, None], at(C.IDEA), 0.).amax(1).flatten(1).to(like)
+            pieces = (*pieces, poles)
+        return torch.cat(pieces, -1)
+
     def stm(self, stack, like):
         """Read the graph without a learned per-node encoder.
 
@@ -500,7 +578,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
             return torch.cat((mean_v, max_v, active_frac, rms), dim=-1)
         return torch.zeros((B, 8), device=device, dtype=dtype)
 
-    def of(self, fields, stack=None, *, tail=None, proprio=None, percepts=None):
+    def of(self, fields, stack=None, *, tail=None, proprio=None, percepts=None, leaf=None):
         """An :class:`Encoded` from its parts: ``fields`` (:meth:`given`),
         the STM tree ``stack``, and whichever of the rest is given."""
         B = fields.shape[0]
@@ -514,17 +592,23 @@ class SharedEncoding(_CodebookBank, nn.Module):
                 stack = stack._replace(evidence=stack.evidence.contiguous())
             if proprio is not None:
                 proprio = proprio.contiguous()
+        if leaf is not None:
+            kernel = None if torch.compiler.is_compiling() else getattr(self, '_compiled_roots', None)
+            nodes = self.root_view(stack, fields, leaf) if kernel is None else kernel(self, stack, fields, leaf)
+        else:
+            nodes = self.stm(stack, fields) if stm is None else stm(self, stack, fields)
         return Encoded(
             fields,
             zeros(8) if tail is None else tail.to(fields),
             zeros(self.proprio_width) if proprio is None else proprio.to(fields),
             zeros(self.percept_width) if percepts is None else percepts.to(fields),
-            self.stm(stack, fields) if stm is None else stm(self, stack, fields))
+            nodes)
 
-    def forward(self, cognitive_state, stack=None, *, include_percepts=True):
+    def forward(self, cognitive_state, stack=None, *, include_percepts=True, leaf=None):
         """The round's :class:`Encoded` from the :class:`CognitiveState` and
         the STM tree ``stack``."""
-        fields = self.given(*cognitive_state.conceptual_fields())
+        read = self.given if leaf is None else self.pump_fields
+        fields = read(*cognitive_state.conceptual_fields())
         tail = (self._tail_features(cognitive_state, fields.device, fields.dtype)
                 if int(cognitive_state.bind_slots) > 0 else None)
         proprio = cognitive_state.proprio_slice[..., 0] if int(cognitive_state.proprio_slots) else None
@@ -537,7 +621,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
                                  f'(SharedEncoding.percept_seats); the state holds {rows.shape[1]}')
             percepts = F.pad(rows, (0, 0, 0, self.percept_seats - rows.shape[1])).flatten(1)
         tree = cognitive_state.tree if cognitive_state.tree is not None else stack
-        return self.of(fields, tree, tail=tail, proprio=proprio, percepts=percepts)
+        return self.of(fields, tree, tail=tail, proprio=proprio, percepts=percepts, leaf=leaf)
 
 
 class LookNetwork(_CodebookBank, nn.Module):

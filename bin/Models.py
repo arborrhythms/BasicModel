@@ -8673,6 +8673,7 @@ class BasicModel(BaseModel):
                     network._compiled_units = _compile_region(type(network).units, static=True)
                     encoding = network.encoding
                     encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
+                    encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
             if critic is not None:
                 critic._compiled_cost = _compile_region(type(critic).forward, static=True)
             self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition, static=True)
@@ -23336,9 +23337,10 @@ class BasicModel(BaseModel):
                                       legal=(column, turns_left))
                     return could & rows[:, None]
 
-                def enqueue_concept(peak, rows, percepts, activity, stamp, grammar):
+                def enqueue_concept(leaf, rows, grammar):
+                    peak = leaf.peak
                     sub, sym, path, latches, percept, field_state, lanes = grammar
-                    tree, lang, slot, where = direct_leaf(peak, rows, percepts, activity, stamp, *path[:2])
+                    tree, lang, slot, where = direct_leaf[1](leaf, rows, *path[:2])
                     written = slot >= 0
                     if field is not None:
                         current = field.at_round(field_state)
@@ -23436,7 +23438,7 @@ class BasicModel(BaseModel):
                     # took runs one round, and the close below runs none.
                     # ``syntacticOrder`` caps the closing rounds a row takes
                     # (0: the budget alone bounds them).
-                    arrival = enqueue_concept if self.single_pump else packed_arrival
+                    arrival = (direct_leaf[0], enqueue_concept) if self.single_pump else packed_arrival
                     looks.compose_state = (open_compose_loop, arrival, close_arrivals,
                                            record_arrival, packed_round, int(self.syntacticOrder),
                                            packed_legal)
@@ -24391,10 +24393,9 @@ class BasicModel(BaseModel):
             current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
             return final_stm, current_cs_lang, clause_state
 
-        def direct_leaf(peak, rows, percepts, activity, stamp, current_stm, lang):
+        def leaf_coordinates(peak, current_stm):
             """Place the winning physical concept without a lexical re-interpretation."""
             from Memory import STMChunks
-            from GraphPump import deposit
             index = peak.place.clamp_min(0)
             def band(name, field):
                 source = word_view(isp, name)
@@ -24404,10 +24405,20 @@ class BasicModel(BaseModel):
             where = band('symbol_where', STMChunks.WHERE) if peak.where is None else peak.where
             when = band('symbol_when', STMChunks.WHEN)
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
+            from GraphPump import located_value
+            value = located_value(codes, where, when, self.symbolSpace.ltm_store.when_start,
+                                  current_stm[STMChunks.BUFFER].size(-1))
+            return value, where[:, :WHERE_WIRES], when
+
+        def direct_leaf(leaf, rows, current_stm, lang):
+            from Memory import STMChunks
+            from GraphPump import deposit
+            peak, codes, where, when, percepts, activity, stamp = leaf
+            index = peak.place.clamp_min(0)
             if _compiled_regions and not torch.compiler.is_compiling():
                 deposit = _compiled_regions.get('pump_deposit', deposit)
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
-                                 self.symbolSpace.ltm_store.when_start, percepts, activity, stamp)
+                                 None, percepts, activity, stamp)
             committed = slot >= 0
             tree, lang, clause = register_leaf(
                 tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None)
@@ -25152,7 +25163,7 @@ class BasicModel(BaseModel):
                 words, active, sentence_ids, stm_state, cs_sub_state,
                 cs_sym_state, cs_lang_state, empty_feedback,
                 stage_cs_sub, stage_cs_sym, canonical,
-                stage_cs_lang, incoming_trust=trust, word_sources=source_fold, direct_leaf=direct_leaf)
+                stage_cs_lang, incoming_trust=trust, word_sources=source_fold, direct_leaf=(leaf_coordinates, direct_leaf))
         else:
             # Outside a sentence there is no loop of rounds, and a compose
             # rule is taken only by a round of the loop: the words are

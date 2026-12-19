@@ -194,6 +194,7 @@ class PerceptBank:
     # Request-independent Pi reads, scoped to this sentence's opening:
     # part, whole, live location factor, stored location factor.
     # replace(bank, ...) deliberately drops these: another table is another read.
+    cortex: tuple = field(default=None, init=False, repr=False, compare=False)
     read_basis: tuple = field(default=None, init=False, repr=False, compare=False)
     place_axes: tuple = field(default=None, init=False, repr=False, compare=False)
     row_keys: tuple = field(default=(), init=False, repr=False, compare=False)
@@ -245,6 +246,7 @@ class PerceptBank:
             object.__setattr__(out, name, getattr(self, name))
         object.__setattr__(out, 'table', table)
         object.__setattr__(out, 'read_basis', read_basis)
+        object.__setattr__(out, 'cortex', None)
         return out
 
 
@@ -347,6 +349,13 @@ def stamp_bank_state(bank, state_pair, *, basic=None, for_read=False):
         new_table = torch.cat((table[..., :prefix_cols], tail), dim=-1)
     else:
         new_table = torch.cat((table, tail), dim=-1)
+    if for_read and bank.cortex is not None:
+        # A pump's .state changes on every descent. Only re-evaluate that factor.
+        content, live, read = bank.cortex
+        sf = field_factor(s_lanes, basic._state_entries(bank.row_ids, table))
+        out = bank._with_table(new_table, tensor_rows=torch.compiler.is_compiling())
+        object.__setattr__(out, 'cortex', (content, live * sf, read))
+        return out
     new_basis = None
     if (basic is not None and bank.read_basis is not None and not had_state
             and getattr(basic, 'state_entries', None) is not None):
@@ -3003,6 +3012,23 @@ class BasicPercepts(nn.Module):
                   else form_geometry(self, row, width_only=True)[0] for row in bank.rows]
         object.__setattr__(bank, 'native_width', bank.row_ids.new_tensor(widths))
 
+    def sensory_cache(self, bank):
+        """A walk-local view of fixed sensory drives, before attention and coverage.
+
+        Preserve the separate live location factor so stamping .state leaves
+        multiplication order and the registry gradient intact. Explicit state
+        tables require a fresh read when their stamped state is replaced.
+        """
+        if (bank.read_basis is None or has_state(bank.table, bank.width)
+                or (self.conjunctions and (not self.full or any(
+                    row in self.conjunctions and row not in self.place_rows for row in bank.rows)))):
+            return bank
+        from Salience import rows_read
+        part, whole, live, _ = bank.read_basis
+        cached = bank._with_table(bank.table, read_basis=bank.read_basis)
+        object.__setattr__(cached, 'cortex', (part * whole, live, rows_read(self, bank)))
+        return cached
+
     def perceive(self, tick):
         """PS.forward for a cached encounter. Keep each Pi witness at its own location."""
         from LookNetwork import spatial_match
@@ -3168,10 +3194,19 @@ class BasicPercepts(nn.Module):
                 boundaries, sentence.parts, reading, index, sentence.narrowed, codes=self._content_codes(bank),
             )
         basis = bank.read_basis if look is None else None
-        if look is None:
-            look = attended(bank)
+        cortex = bank.cortex if located and look is None else None
         own = bank.activity if activity is None else activity
-        presence = own.to(look.table).gather(1, look.index) * look.filled                  # [B, A]
+        if cortex is not None:
+            # The full table is already in occurrence order.
+            filled = bank.span[..., 1] > bank.span[..., 0]
+            index = torch.arange(filled.size(1), device=filled.device)[None].expand_as(filled)
+            look = Attended(index, filled, bank.table, bank.span,
+                            torch.where(filled, bank.token, -1), bank.time)
+            presence = own.to(bank.table) * filled
+        else:
+            if look is None:
+                look = attended(bank)
+            presence = own.to(look.table).gather(1, look.index) * look.filled                  # [B, A]
         rows = bank.rows
         if located:
             token = look.token
@@ -3197,23 +3232,27 @@ class BasicPercepts(nn.Module):
             out = x.new_zeros(x.shape[0], x.shape[1], K + 1, 2)
             return out.scatter_reduce(2, slot[None, ..., None].expand_as(x), x, 'amax')[:, :, :K]
         B, A = presence.shape
-        if basis is not None or rows:
-            if basis is None:
+        if cortex is not None or basis is not None or rows:
+            if cortex is not None:
+                content, factor, _ = cortex
+            elif basis is None:
                 part, whole = held_at(bank, look.table, occurrences=look.index)
                 factor = self.place_factor(look.table, rows)
             else:
                 part, whole, factor = (
                     value.gather(2, look.index[None].expand(value.shape[0], -1, -1)) for value in basis[:3])
+            if cortex is None:
+                content = part * whole
             at = presence[None] * factor
             # Evidence at order zero is for (item 1.4, §10.2): a row is read
             # where its parts are found under its wholes, and nothing is read
             # against it. What tells against a concept is another row found
             # at the place, by a weight its Sigma learns.
-            own = torch.stack((part * whole * at, torch.zeros_like(at)), -1)
+            own = torch.stack((content * at, torch.zeros_like(at)), -1)
             if self.full:
                 where_meta = getattr(bank, 'where_meta', None)
                 events = self.read_where(own, rows, where_meta=where_meta)
-                if self.conjunctions:
+                if cortex is None and self.conjunctions:
                     non_place = [n for n, r in enumerate(rows) if r in self.conjunctions and r not in self.place_rows]
                     if non_place:
                         lanes = list(events)

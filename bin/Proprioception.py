@@ -116,6 +116,15 @@ def width(operators):
     return operators + len(LOOP_ROWS) + WHEN_WIRES + 2 * WHERE_WIRES + len(LOOK_ROWS) + 1
 
 
+def attended_where(seats, operators, blink=None):
+    """Both endpoints of the last accepted span in the incoming record.
+
+    A movable blink column is packed after the public record. All other
+    operator columns precede the clock and spatial channels.
+    """
+    return seats[:, rows(operators - int(blink is not None))['where']]
+
+
 def where_code(registry, where):
     """A place attended ``where`` ``[B, 2]`` (a span of registry addresses,
     ``-1`` none) in the 2-place where code ``[B, WHERE_WIRES]``: its two

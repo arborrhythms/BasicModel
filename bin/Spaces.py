@@ -16642,7 +16642,7 @@ class ConceptualSpace(Space):
             for pair in axes:
                 for t in pair:
                     _md(t, 1)
-        basis = getattr(bank, 'read_basis', None)
+        basis = getattr(bank, 'cortex', None) or getattr(bank, 'read_basis', None)
         if basis is not None:
             for t in basis:
                 _md(t, 0)
@@ -17741,17 +17741,10 @@ class ConceptualSpace(Space):
         observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
         support = sensory.values.sum((0, 3))
-        salience = None
-        if previous is not None:
-            # Modulate selection only. Prefer nearby forward evidence and
-            # jointly supported extents, retaining each witness's own truth.
-            start = field.where[..., 0]
-            distance = start - previous[:, 1:].clamp_min(0)
-            distance = torch.where(distance >= 0, distance, start + start.amax(1, keepdim=True) + 1)
-            support = support.float()
-            salience = (support / (1 + support)) / (1 + distance.float().clamp_min(0))
+        # Spatial attention already illuminated the occurrence during ascent.
+        # Support can break exact ties but cannot overturn a stronger concept.
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
-                                      support=support, salience=salience)
+                                      support=support)
         batch = torch.arange(len(parent), device=parent.device)
         position = peak.place.clamp_min(0)
         return peak._replace(occurrence=peak.place, span=field.where[batch, position],

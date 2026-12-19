@@ -1921,12 +1921,12 @@ class Attends:
                 if self.supplied is not None:
                     eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
                 peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
-                                              previous=inputs.where if s.bank.image_offset is None else None,
                                               located=s.bank.native_width is not None)
                 snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
+                leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0])
                 scheduled = self._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
                     buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
-                    concept_ready=peak.row >= 0)
+                    concept_ready=peak.row >= 0, leaf=leaf)
                 has_look = False
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled[:11]
             if lagged and stream_carry is not None:
@@ -2027,7 +2027,7 @@ class Attends:
                         self.model, state.chooser, rule, column, grammar, inputs)
                     pushing = pushing & ~STMChunks.held(grammar[2][0]).all(-1) & (missed == 0)
                     grammar = WffRound.spill(grammar, pushing)
-                grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
+                grammar, pushing = GraphPump.enqueue(self, leaf, peak, pushing, grammar, arrive[1])
                 word = torch.where(pushing, peak.place, -1)
                 if peak.occurrence is None:
                     state.record(word.clamp_min(0), pushing)
@@ -3182,6 +3182,7 @@ class Attends:
         if (bank is not None and getattr(model, 'single_pump', False)
                 and bank.values is None and bank.image_offset is None):
             owner.basic_percepts.prepare_locations(bank)
+            bank = owner.basic_percepts.sensory_cache(bank)
         own = bank.activity.clone() if bank is not None else None
         clock = model.conceptualSpace.stm.model_state
         observation = model.conceptualSpace.stm.proprioception
@@ -3492,10 +3493,10 @@ class Attends:
         language.__dict__['_compose_static_rules_cache'] = (key, bin_av, un_av, avail, static_rules)
         return static_rules
 
-    def _round_view(self, state, rounds, inputs, held_stack, buffer, pool_carry, words_left):
+    def _round_view(self, state, rounds, inputs, held_stack, buffer, pool_carry, words_left, direct=False):
         s, chooser = self._walk_state, state.chooser
         pool_tail = _pool_tail_of(pool_carry)
-        if held_stack is None:
+        if direct or held_stack is None:
             cog = inputs.cognitive_state(tail_seats=pool_tail, bind_slots=s.bind_slots)
         else:
             cog, bank = inputs.state.with_tree(held_stack, pool_tail)
@@ -3531,11 +3532,11 @@ class Attends:
             cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - s.attention_network.own:]))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
-        return cog.for_attention(), held_stack, record
+        return (cog if direct else cog.for_attention()), held_stack, record
 
     def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
                       pool_carry=None, rem_carry=None, cur_live=None, reserved=None, view=None, committed=None,
-                      concept_ready=None):
+                      concept_ready=None, leaf=None):
         """One round's choice: a look, ``done``, one of the compose rules
         offered at ``slots`` (each row's current word and closing rounds
         taken, carried by :meth:`_run_compose_loop`), or ``enqueue`` where the
@@ -3628,19 +3629,19 @@ class Attends:
         critic = getattr(s.attention_network, 'sigma_pi_critic', False)
         if view is None:
             cognitive, held_stack, record = self._round_view(
-                state, rounds, inputs, held_stack, buffer, pool_carry, words_left)
+                state, rounds, inputs, held_stack, buffer, pool_carry, words_left, direct=leaf is not None)
             if concept_ready is not None:
                 # The pump has already read its active percept window. Only the
                 # separate look network consumes the padded percept projection.
-                encoded = s.attention_network.encoding(cognitive, include_percepts=False)
+                encoded = s.attention_network.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf)
                 if critic:
                     from Proprioception import control_phase
                     phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
-                    from Proprioception import where_code
-                    attention = s.attention_network.decide(encoded, held_stack, phase,
-                        where_code(self.model.where_registry, inputs.where))
+                    from Proprioception import attended_where
+                    region = attended_where(encoded.proprio, rounds.history.logits.size(-1), self._blink_column)
+                    attention = s.attention_network.decide(encoded, None, phase, region)
                 else:
-                    attention = s.attention_network.decide(encoded, held_stack)
+                    attention = s.attention_network.decide(encoded, None)
             elif committed is None:
                 attention = s.attention_network(cognitive)
             else:
@@ -3936,7 +3937,16 @@ class Attends:
         local = (s.attention_network.viterbi_credit and s.attention_network.use_sigma_pi
                  and session is not None and session.cut_upstream)
         with torch.set_grad_enabled(torch.is_grad_enabled() and not local):
-            ascent = self._ascend(state, modality, inputs.own, s.concepts,
+            from Articulation import Temporal
+            own = inputs.own
+            if isinstance(self.articulation, Temporal) and s.bank.native_width is not None:
+                from Proprioception import attended_where
+                last = None
+                if seats is not None:
+                    region = attended_where(seats, rounds.history.logits.size(-1), self._blink_column)
+                    last = self.model.where_registry.decode_span(region)
+                own = self.articulation.illuminate(s.bank.span, own, last)
+            ascent = self._ascend(state, modality, own, s.concepts,
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),
                                   None if inputs.observed is None else inputs.observed.transpose(0, 1),

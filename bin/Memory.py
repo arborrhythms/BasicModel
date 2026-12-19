@@ -1013,7 +1013,8 @@ class STMChunks:
     def deposit(state, value, gate, *, order=None, grammar_order=None, row=None,
                 activation=None, refs=None, identity=None, timeline=None,
                 where=None, when=None, truth=None, count=None, named=False,
-                chunk_state=None, replace_lowest_recency=False):
+                chunk_state=None, replace_lowest_recency=False,
+                region=None, percepts=None, percept_activity=None):
         """Push one arrival at the end of the vine; optionally replace lowest-recency root when full."""
         gate_b = gate.reshape(-1).bool()
         if replace_lowest_recency and len(state) > STMChunks.RECENCY:
@@ -1033,7 +1034,8 @@ class STMChunks:
         defaults = {STMChunks.BUFFER:value, STMChunks.ROWS:row,
                     STMChunks.ACTIVATIONS:activation, STMChunks.REFS:refs, STMChunks.IDENTITY:identity,
                     STMChunks.TIMELINE:timeline, STMChunks.WHERE:where, STMChunks.WHEN:when, STMChunks.TRUTH:truth,
-                    STMChunks.STATE:chunk_state}
+                    STMChunks.STATE:chunk_state, STMChunks.REGION:region,
+                    STMChunks.PERCEPTS:percepts, STMChunks.PERCEPT_ACTIVITY:percept_activity}
         members = {field: (member.to(state[field]) if torch.is_tensor(member) else
                            torch.as_tensor(member, device=state[field].device, dtype=state[field].dtype)
                            ).expand(b, *state[field].shape[2:])

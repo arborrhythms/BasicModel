@@ -384,33 +384,49 @@ def collect(archive):
     return pack(archive[0], -1), pack(archive[1], 0.), pack(archive[2], 0.), counts.sum(1)
 
 
-def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity, stamp):
-    """Write a single ascent witness, including its original sensory coordinates."""
-    from Memory import STMChunks
+class Leaf(NamedTuple):
+    """One round's unowned witness. No slot, reference or cursor is reserved."""
+    peak: Peak
+    codes: torch.Tensor
+    where: torch.Tensor
+    when: torch.Tensor
+    percepts: torch.Tensor
+    activity: torch.Tensor
+    stamp: torch.Tensor | None
+
+
+def located_value(codes, where, when, when_start, width):
+    """The value exposed to Attention is exactly the one sent to STM."""
     from architecture import WHERE_WIRES
     import torch.nn.functional as F
 
     where = where[..., :WHERE_WIRES]
-    width = tree[STMChunks.BUFFER].size(-1)
+    if when_start is None and codes.size(-1) == width:
+        return codes
     value = F.pad(codes, (0, width - codes.size(-1)))
     if when_start is not None:
         value[:, when_start:when_start + 4] = when.to(value)
         if when_start >= WHERE_WIRES:
             value[:, when_start - WHERE_WIRES:when_start] = where.to(value)
-    tree, slot = STMChunks.deposit(
+    return value
+
+
+def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity, stamp):
+    """Initialize a single slot. A pump supplies an already located value."""
+    from Memory import STMChunks
+    from architecture import WHERE_WIRES
+    where = where[..., :WHERE_WIRES]
+    value = located_value(codes, where, when, when_start, tree[STMChunks.BUFFER].size(-1))
+    return STMChunks.deposit(
         tree, value, rows & (peak.row >= 0), row=peak.row,
         activation=peak.evidence.sum(-1), truth=peak.evidence,
-        where=where, when=when, chunk_state=stamp,
-        # Parallel admission has already made room or refused this leaf.
+        where=where, when=when, chunk_state=stamp, region=peak.span,
+        percepts=percepts, percept_activity=activity,
         replace_lowest_recency=len(tree) <= STMChunks.TYPES)
-    if peak.span is not None:
-        tree = STMChunks.put(tree, slot, {STMChunks.REGION: peak.span}, slot >= 0)
-    tree, _ = STMChunks.hold(tree, percepts, activity, rows, slot)
-    return tree, slot
 
 
-def enqueue(reader, ascent, peak, pushing, grammar, publish):
-    """Use the same reading for the concept, sensory support and state."""
+def propose(reader, ascent, peak, tree, coordinates):
+    """Read the winning occurrence once, before Attention chooses a command."""
     from SentenceAttends import reading_scope, strongest
     s = reader._walk_state
     place = (peak.place if peak.occurrence is None else peak.occurrence).clamp_min(0)
@@ -423,7 +439,15 @@ def enqueue(reader, ascent, peak, pushing, grammar, publish):
     stamp = None
     if ascent[7] is not None:
         stamps, _ = ascent[7]
-        scoped = (reading_scope(s.bank, values.size(2))[s.stream, place] if peak.occurrence is None
-                  else torch.arange(stamps.size(1), device=place.device) == place[:, None])
-        stamp = torch.nn.functional.pad(torch.where(scoped[..., None], stamps, 0.), (0, 0, 1, 0)).amax(1)
-    return publish(peak, pushing, ids, activity, stamp, grammar)
+        if peak.occurrence is None:
+            scoped = reading_scope(s.bank, values.size(2))[s.stream, place]
+            stamp = torch.nn.functional.pad(torch.where(scoped[..., None], stamps, 0.), (0, 0, 1, 0)).amax(1)
+        else:
+            stamp = stamps[s.stream, place].clamp_min(0)
+    codes, where, when = coordinates(peak, tree)
+    return Leaf(peak, codes, where, when, ids, activity, stamp)
+
+
+def enqueue(reader, leaf, peak, pushing, grammar, publish):
+    """Only an accepted write transfers ownership to STM."""
+    return publish(leaf, pushing & (peak.row >= 0), grammar)

@@ -651,6 +651,8 @@ def rows_read(basic, bank):
     where field (``where_back``); otherwise a conjunction, read through its
     members' rows, reads nothing here."""
     from BasicPercepts import held_at
+    if getattr(bank, 'cortex', None) is not None:
+        return bank.cortex[2]
     meta = getattr(bank, 'rows_read_meta', None)
     if meta is not None:
         if bank.read_basis is None:
