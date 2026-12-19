@@ -103,7 +103,7 @@ def rows(operators):
     places = {'operators': slice(0, operators)}
     places.update((name, operators + index) for index, name in enumerate(LOOP_ROWS))
     start = operators + len(LOOP_ROWS)
-    for name, wires in (('now', WHEN_WIRES), ('where', 2 * WHERE_WIRES), ('stroke', WHERE_WIRES)):
+    for name, wires in (('now', WHEN_WIRES), ('where', WHERE_WIRES), ('stroke', WHERE_WIRES)):
         places[name] = slice(start, start + wires)
         start += wires
     places.update((name, start + index) for index, name in enumerate(LOOK_ROWS))
@@ -113,16 +113,15 @@ def rows(operators):
 
 def width(operators):
     from architecture import WHEN_WIRES, WHERE_WIRES
-    return operators + len(LOOP_ROWS) + WHEN_WIRES + 3 * WHERE_WIRES + len(LOOK_ROWS) + 1
+    return operators + len(LOOP_ROWS) + WHEN_WIRES + 2 * WHERE_WIRES + len(LOOK_ROWS) + 1
 
 
 def where_code(registry, where):
     """A place attended ``where`` ``[B, 2]`` (a span of registry addresses,
-    ``-1`` none) in the where code ``[B, 2 * WHERE_WIRES]``: its two
+    ``-1`` none) in the 2-place where code ``[B, WHERE_WIRES]``: its two
     occupied endpoints, which locate even a percept of many bytes. A row
     that has attended no place reads nothing."""
-    start, end = where.unbind(-1)
-    return registry.band(torch.stack((start, end - 1), -1)).detach().flatten(1)
+    return registry.span_band(where).detach()
 
 
 class MotorJunctions(NamedTuple):
@@ -184,7 +183,7 @@ def record(drawn, failed, *, words_left, unit_pending, motor_room, now, where=No
     loop = torch.stack((failed, words_left, unit_pending, motor_room), -1)
     return torch.cat((drawn.detach().to(**like), loop.detach().to(**like),
                       now.detach().to(**like).clamp(0, 1).expand(batch, -1),
-                      held(where, 2 * WHERE_WIRES), held(stroke, WHERE_WIRES), held(looked, len(LOOK_ROWS)),
+                      held(where, WHERE_WIRES), held(stroke, WHERE_WIRES), held(looked, len(LOOK_ROWS)),
                       held(motor_fill, 1)), -1)
 
 

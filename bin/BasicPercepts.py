@@ -7,7 +7,7 @@ from torch.nn import functional as F
 
 
 #: The where wires, when wires, and state wires of an attended percept.
-from architecture import STATE_WIRES, WHERE_WIRES, WHEN_WIRES
+from architecture import POINT_WIRES, STATE_WIRES, WHERE_WIRES, WHEN_WIRES
 
 
 def attended_capacity():
@@ -361,8 +361,7 @@ def table_of(bank, index, filled):
     table = bank.table.gather(1, index[..., None].expand(-1, -1, bank.table.shape[2]))
     chosen = span.gather(1, index[..., None].expand(-1, -1, 2))
     if bank.registry is not None:
-        start = torch.where(filled, chosen[..., 0], -1)
-        wires = bank.registry.band(start).to(table)
+        wires = bank.registry.span_band(torch.where(filled[..., None], chosen, -1)).to(table)
         lanes = torch.stack((wires, 1 - wires), -1) * filled[..., None, None]
         table = muxed(what_of(table, bank.width),
                       torch.cat((lanes, wires_of(table, bank.width)[..., wires.shape[-1]:, :]), -2))
@@ -3230,7 +3229,7 @@ class BasicPercepts(nn.Module):
             interval = places.new_tensor([time, time + 1]).view(1, 1, 2)
         time = torch.where(real, interval[..., 0], -1)
         what = self.intensity_what(values) * real[..., None]
-        wires = registry.band(places[..., 0]).detach().to(what)
+        wires = registry.span_band(places).detach().to(what)
         ticks = when_encoding.encode(time.clamp_min(0)).to(what) * real[..., None]
         lanes = lambda c: torch.stack((c, 1 - c), -1) * real[..., None, None]
         wire_lanes = torch.cat((lanes(wires), lanes(ticks)), -2)
@@ -3350,7 +3349,7 @@ class BasicPercepts(nn.Module):
                     row, lo, hi, members, offsets = things[t]
                     rows[b, t] = row
                     what = what_of(bank.table[b, members], self.width).amax(0)
-                    wires = registry.band(torch.tensor(lo, device=bank.table.device)).detach().to(what)
+                    wires = registry.span_band(torch.tensor((lo, hi), device=bank.table.device)).detach().to(what)
                     table.append(muxed(what, torch.cat((torch.stack((wires, 1 - wires), -1),
                                                         wires_of(bank.table[b, members[0]], self.width)[WHERE_WIRES:]), 0)))
                     span.append((lo, hi))

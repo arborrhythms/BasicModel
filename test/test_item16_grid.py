@@ -97,8 +97,8 @@ def test_g1_the_width():
     from util import TheXMLConfig
     axes = int(TheXMLConfig.get("architecture.whereAxes"))
     print(f"G1 whereAxes={axes} AXIS_WIRES={AXIS_WIRES} WHERE_WIRES={WHERE_WIRES}")
-    assert WHERE_AXES == axes == 3 and WHERE_WIRES == 4 * axes == 12 == percept_wires
-    assert canonical_shape("PartSpace") == (12, 4)
+    assert WHERE_AXES == axes == 3 and WHERE_WIRES == 2 * 4 * axes == 24 == percept_wires
+    assert canonical_shape("PartSpace") == (24, 4)
     # The key is in data/model.xml alone.
     for path in glob.glob(os.path.join(_DATA, "*.xml")):
         if os.path.basename(path) != "model.xml":
@@ -125,12 +125,12 @@ def test_g1_the_width():
             for key, old in values.items():
                 embraces = key in _WIDTHS and old > 0 and (section, key, old) not in _BUFFER and (
                     section in _EMBRACING or (section == "OutputSpace" and key == "nInputDim"))
-                assert now[section][key] == old + (8 if embraces else 0), (name, section, key)
+                assert now[section][key] == old + (20 if embraces else 0), (name, section, key)
                 grown += embraces
             if section in _BANDED and values.get("nDim", 0) > 0 and (section, "nDim", values["nDim"]) not in _BUFFER:
                 # The .what of a banded space: its event less the band.
                 assert now[section]["nDim"] - sum(canonical_shape(section)) == values["nDim"] - 8
-    print(f"G1 {len(configs)} configurations; {grown} declared widths grew by 8, "
+    print(f"G1 {len(configs)} configurations; {grown} declared widths grew by 20, "
           "every .what, vector count and place count as before")
 
 
@@ -144,10 +144,10 @@ def test_g1_built_widths_are_as_before(name):
     for row in built["spaces"]:
         what, band, places = rows[row["space"]]
         if row["band"][0]:
-            assert what == row["what"] and band == row["band"][0] + 8, row
+            assert what == row["what"] and band == row["band"][0] + 20, row
         else:
             # A concept embraces the percept's band: it grows by 8.
-            assert what == row["what"] + (8 if row["space"].startswith("Conceptual") else 0), row
+            assert what == row["what"] + (20 if row["space"].startswith("Conceptual") else 0), row
         assert places == row["places"], row
         print(f"G1 {name} {row['space']}: .what {row['what']} -> {what}, places {places}")
     # The conceptual range has an address for each place of a row's tree

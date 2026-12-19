@@ -748,21 +748,27 @@ class WhereEncoding(QuadratureEncoding):
     """
     p = 0
 
-    def __init__(self, maxP=0, nWhere=4, nWhen=0, rung_ratio=_WHERE_RUNG_RATIO, axes=1):
+    def __init__(self, maxP=0, nWhere=4, nWhen=0, rung_ratio=_WHERE_RUNG_RATIO, axes=1, places=None):
         """Place the where-encoding's slots dynamically before the when slots.
 
         When ``nWhere`` is 0 the encoding is disabled (zero-width carrier),
         otherwise the slot index is computed so it stays adjacent to the
         when slots in the muxed ``[what, where, when]`` layout.
 
-        ``nWhere`` is the band's width and ``axes`` its axes: each axis is
-        ``nWhere // axes`` wires (``axis_wires``), the code of one number
-        (:meth:`encode`). A place is a number on each axis, its code the
-        axes' codes in order (:meth:`encode_place`).
+        ``nWhere`` is the band's width, ``places`` the number of corners
+        (1 for a point, 2 for a ``[start, end]`` region), and ``axes`` its
+        axes: each axis is ``(nWhere // places) // axes`` wires (``axis_wires``),
+        the code of one number (:meth:`encode`).
         """
+        from architecture import AXIS_WIRES
+        self.axes = int(axes)
+        if places is None:
+            places = (2 if (self.axes > 1 and int(nWhere) == 2 * AXIS_WIRES * self.axes)
+                      else 1)
+        self.places = max(1, int(places))
         if nWhere > 0:
-            if int(nWhere) % int(axes):
-                raise ValueError('a .where band is the same wires on every axis')
+            if int(nWhere) % (self.places * self.axes):
+                raise ValueError('a .where band is the same wires on every place and axis')
             # Dynamic: where sits at [-(nWhere+nWhen), ..., -(nWhen+1)]
             index = [-(nWhere + nWhen) + i for i in range(nWhere)]
             super().__init__(index, maxP)
@@ -770,8 +776,8 @@ class WhereEncoding(QuadratureEncoding):
         else:
             Encoding.__init__(self, [], 1)  # skip QuadratureEncoding div_term
             self.nDim = 0
-        self.axes = int(axes)
-        self.axis_wires = self.nDim // self.axes
+        self.point_dim = self.nDim // self.places if self.nDim else 0
+        self.axis_wires = self.point_dim // self.axes if self.point_dim else 0
         self.rung_ratio = max(1, int(rung_ratio))
         self.set_period(self.maxVal)
         self.p = 0
@@ -800,20 +806,41 @@ class WhereEncoding(QuadratureEncoding):
                              self.div_lf, self.div_hf, self.where_origin)
 
     def encode_place(self, place):
-        """The code of a place ``[..., axes]`` of whole numbers: each axis's
-        code (:meth:`encode`) in order, ``[..., nDim]``."""
+        """The code of a place ``[..., axes]`` or 2-place region ``[..., 2, axes]``:
+        each axis's code (:meth:`encode`) in order. A single corner repeated when
+        ``self.places == 2`` yields a zero-extent region ``[p, p]``."""
         if not isinstance(place, torch.Tensor):
             place = torch.as_tensor(place, device=TheDevice.get())
         if place.shape[-1] != self.axes:
             raise ValueError('a place has one number on each axis')
-        return torch.cat([self.encode(place[..., a]) for a in range(self.axes)], -1)
+        if place.ndim >= 2 and place.shape[-2] == 2:
+            start = torch.cat([self.encode(place[..., 0, a]) for a in range(self.axes)], -1)
+            end = torch.cat([self.encode(place[..., 1, a]) for a in range(self.axes)], -1)
+            return torch.cat((start, end), -1)
+        code = torch.cat([self.encode(place[..., a]) for a in range(self.axes)], -1)
+        return torch.cat((code, code), -1) if self.places == 2 else code
 
     def decode_place(self, encoded):
-        """The place ``[..., axes]`` of a code ``[..., nDim]``: each axis's
-        wires decoded to its number (:meth:`decode_index`)."""
+        """The start place ``[..., axes]`` of a point or 2-place code: each
+        axis's wires decoded to its number (:meth:`decode_index`)."""
+        if self.point_dim and encoded.shape[-1] == 2 * self.point_dim:
+            encoded = encoded[..., :self.point_dim]
         w = self.axis_wires
         return torch.stack([self.decode_index(encoded[..., a * w:(a + 1) * w])
                             for a in range(self.axes)], -1)
+
+    def decode_span_places(self, encoded):
+        """Both corner places ``[..., 2, axes]`` of a point or 2-place code."""
+        w = self.axis_wires
+        point_w = self.point_dim or (w * self.axes)
+        if encoded.shape[-1] == 2 * point_w:
+            lo, hi = encoded[..., :point_w], encoded[..., point_w:2 * point_w]
+        else:
+            lo = hi = encoded
+        def one(part):
+            return torch.stack([self.decode_index(part[..., a * w:(a + 1) * w])
+                                for a in range(self.axes)], -1)
+        return torch.stack((one(lo), one(hi)), -2)
 
     def point(self, position):
         """The place of a number on the first axis: zero on the others,
@@ -4658,7 +4685,8 @@ def _decode_where_offset(positions, batch_idx, vector_idx, subspace=None):
     if bool(where_encoding.decode_place(band.float())[1:].ne(0).any()):
         return None
     from WhereRegistry import TEXT_ORIGIN
-    return round(float(where_encoding.decode(band.float()))) - TEXT_ORIGIN[0]
+    corner = band[..., :where_encoding.point_dim] if getattr(where_encoding, 'point_dim', 0) and band.shape[-1] == 2 * where_encoding.point_dim else band
+    return round(float(where_encoding.decode(corner.float()))) - TEXT_ORIGIN[0]
 
 
 def _blind_active_slots(mags, ratio_guard=1.8, abs_floor=0.25):

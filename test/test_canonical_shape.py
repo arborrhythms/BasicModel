@@ -20,13 +20,14 @@ def test_canonical_shape_table():
     # 2-rung ladder shape over the byte START (WhereEncoding; LF range rung +
     # HF resolution rung, <wherePeriod>/<whereRungRatio>).
     # 2026-11-23 (item 1.6, §16): the .where is three axes of four wires.
-    assert canonical_shape("InputSpace")      == (12, 4)
-    assert canonical_shape("PartSpace") == (12, 4)
-    assert canonical_shape("ModalSpace")      == (12, 4)
+    # 2026-12-18: .where is a 2-place [start, end] vector (2 * 12 = 24 wires).
+    assert canonical_shape("InputSpace")      == (24, 4)
+    assert canonical_shape("PartSpace") == (24, 4)
+    assert canonical_shape("ModalSpace")      == (24, 4)
     assert canonical_shape("ConceptualSpace") == (0, 0)   # concepts are opaque codes (2026-09-14)
-    assert canonical_shape("WholeSpace")   == (12, 4)
+    assert canonical_shape("WholeSpace")   == (24, 4)
     assert canonical_shape("OutputSpace")     == (0, 0)
-    assert canonical_shape("SymbolSpace")       == (12, 4)
+    assert canonical_shape("SymbolSpace")       == (24, 4)
 
 
 def test_mandatory_codebook_space_roles():

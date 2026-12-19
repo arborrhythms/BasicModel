@@ -30,8 +30,7 @@ def said_at(model, field):
     from dataclasses import replace
     if field.wires is not None:
         return field
-    starts = torch.where(field.where[..., 1] > field.where[..., 0], field.where[..., 0], -1)
-    return replace(field, wires=model.where_registry.encode('text', starts))
+    return replace(field, wires=model.where_registry.encode_span('text', field.where))
 
 
 def realize(model, generation, *, answer=False):

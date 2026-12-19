@@ -50,7 +50,7 @@
   </SymbolSpace>
 
   <InputSpace>
-    <nDim>112</nDim>
+    <nDim>124</nDim>
     <nVectors>128</nVectors>
     <nOutput>128</nOutput>
     <codebook>quantize</codebook>
@@ -58,7 +58,7 @@
 
   <PartSpace>
     <nOutput>128</nOutput>
-    <nDim>112</nDim>
+    <nDim>124</nDim>
     <nVectors>256</nVectors>
     <basicPerceptCapacity>256</basicPerceptCapacity>
   </PartSpace>
@@ -68,7 +68,7 @@
   <ConceptualSpace>
     <!-- Item 1.8: preserve the form width; allocate the declared meaning lanes. -->
     <nOutput>128</nOutput>
-    <nDim>240</nDim>
+    <nDim>252</nDim>
     <nVectors>128</nVectors>
     <invertible>true</invertible>
     <tetralemmaOverride enabled="false" />
@@ -77,7 +77,7 @@
   <WholeSpace>
     <analysis>meronomy</analysis>
     <nOutput>128</nOutput>
-    <nDim>112</nDim>
+    <nDim>124</nDim>
     <nVectors>128</nVectors>
     <tetralemmaOverride enabled="false" />
   </WholeSpace>

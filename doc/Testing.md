@@ -8414,3 +8414,34 @@ Inductor steady driver memory dropped by **1,032 MiB** (`5,483.7 → 4,452.0 MiB
 `speed: 1.50 sentences/s (4 sentences in 2.67s)` (vs `1.30` / `3.07s` on `57b27db68b`), `age: 0.0`, `chart_speed: 0.73 sentences/s (8 sentences in 10.98s)` (vs `0.65` / `12.33s`).
 
 All MPS `bf16` acceptance gates passed (`0/1/0` reads, `0/0/0` solves, `0` steady graphs, driver `< 10.66 GiB`, 3× reload `age 1.00` well under `109s`, faster and `-1,032 MiB` leaner under Inductor). Defaults remain off pending the credit-assignment and minimalistic grammar rounds.
+
+## Two-place `.where` vector (`[start, end]`, 2026-12-18)
+
+Branch `antigravity/where-two-place-vector` from `80ebeca975`.
+`.where` is now natively a 2-place `[start, end]` region vector:
+`POINT_WIRES = AXIS_WIRES * WHERE_AXES = 12` (one corner) and
+`WHERE_WIRES = 2 * POINT_WIRES = 24` (`canonical_shape` returns `(24, 4)`
+for interior spaces).
+
+Explicit end/duration/double-where workarounds removed or collapsed:
+- `Proprioception.py`: `where` uses `WHERE_WIRES` (no longer `2 * WHERE_WIRES`), `where_code()` delegates directly to `registry.span_band(where).detach()`.
+- `SentenceAttention.py`: `enqueue()` decodes `[start, end)` straight from `registry.decode_span(where)` — removed the explicit `if peak.span is not None:` duration add-on; symbol enqueue uses `decode_span` directly.
+- `LookNetwork.py`: `place_axes()` splits `registry.span_band(spans)` at `POINT_WIRES`; `spatial_match()` reads `WHERE_WIRES` directly as `(position, extent)` instead of `2 * WHERE_WIRES`.
+- `ConceptEvidence.py`, `BasicPercepts.py`, `OutputOccurrences.py`, `SentenceAttends.py` (`look_place` returns `[min(start), max(stop))` via `span_band`, `motor_text_grid` uses `reg.band`), `ScalarPercepts.py`, `FieldReverse.py` (`where_match` matches start corner against `POINT_WIRES` grid; pasted byte repeats `[p, p]`), `SentenceField.py`, `checkpoint_migrations.py`.
+- 51 `data/*.xml` configs widened by `+12` (`+POINT_WIRES`), preserving `.what` widths across every space with zero cross-space mismatches.
+
+**CPU verification (`BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`):**
+- New `test/test_where_two_place.py` (`6/6`), `test_canonical_shape.py`, `test_coordinate_registry.py`, `test_stm_chunks.py`, `test_intension_attention_and_monotonicity.py`, `test_sparse_graph.py`, `test_item10_b8.py`, `test_doc_links.py`, `test_document_covers.py` passed on initial run (`273` passed).
+- After fixing `bin/FieldReverse.py:730` (repeating byte corner `[p, p]` for `WHERE_WIRES = 24`) and updating raw-grid/old-width expectations in `test_item16_grid.py` (`12/12`), `test_item17_where_trace.py` (`1/1`), and `test_motor_cortex.py` (`11/11`): `test_item14_parthood_imagine.py` (`7/7`), `test_item17_table.py`, `test_item17_sparse_ldu.py`, `test_item17_demuxed_way_back.py`, `test_pre_gpu_lock.py`, and `test_no_backprop_everywhere.py` all pass.
+- One pre-existing `singlePump=True` test (`test_item17_places.py::test_the_request_for_a_place_at_an_untaught_start`) fails because `look_network.look` is not called under `singlePump=True`.
+
+**ArborStudio `MPS bf16` acceptance (strictly sequential, `--no-backprop --sigma-pi-cost-critic`):**
+
+| Check | Reads (before/at/after) | Solves (direct/iter/SVD) | Warmup / Steady graphs | Brick 1 s | sent/s | Input recon | Alloc / Driver MiB |
+|---|---|---|---:|---:|---:|---:|---:|
+| `B=8 S=1` Inductor census | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `3.744` | `2.137` | `0.72912` | `948.2 / 2,357.7` |
+| `B=16 S=4` Inductor census | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `14.564` | `3.639` | `0.65839` | `1,427.2 / 4,468.0` |
+| `B=16 S=4` Inductor clean | — | — | `14 / 0` | `13.758` | `3.852` | `0.65839` | `1,424.8 / 5,484.0` |
+
+**Fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
+PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`79.35s`** (`real 81.38s`), `speed 1.04`, `chart_speed 2.94`.

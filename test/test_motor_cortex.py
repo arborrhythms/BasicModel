@@ -105,7 +105,7 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
             count=count,
             capacity=8,
             acting=torch.tensor([True]),
-            text_grid=model.where_registry.grid[:4],
+            text_grid=model.where_registry.band(torch.arange(4, device=model.where_registry.grid.device)),
         )
         percepts, activity, stroke_where = stroke
         assert percepts.shape[:2] == (1, 1)
@@ -114,7 +114,7 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
 
         # Nearby locations can share their rounded BF16 wires. The cortex
         # writes the registry's precise location even under autocast.
-        grid = model.where_registry.grid[:4]
+        grid = model.where_registry.band(torch.arange(4, device=model.where_registry.grid.device))
         with torch.no_grad(), torch.autocast('cpu', dtype=torch.bfloat16):
             mixed = mnet.stroke(owner, cog, encoded=model.shared_encoding(cog),
                                 count=count, capacity=8, text_grid=grid)
@@ -286,7 +286,7 @@ def test_motor_stroke_and_paint_canvas_fullgraph_compile(tmp_path, monkeypatch):
         cog = CognitiveState.from_open(torch.rand(B, V, 2), bind_slots=4)
         canvas = empty_canvas(B, 4, 2, WHERE_WIRES, device=cog.symbols.device, dtype=cog.symbols.dtype)
         acting = torch.tensor([True, True])
-        text_grid = model.where_registry.grid[:4]
+        text_grid = model.where_registry.band(torch.arange(4, device=model.where_registry.grid.device))
 
         def step(symbols, percepts, activity, where, count):
             c_state = cog.with_symbols(symbols)

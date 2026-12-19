@@ -3066,7 +3066,7 @@ class Attends:
         ranges = getattr(reg, '_ranges', None)
         if reg is not None and ranges is not None and 'text' in ranges:
             t0, t1 = ranges['text']
-            motor_text_grid = reg.grid[t0:t1].detach().to(device=own.device)
+            motor_text_grid = reg.band(torch.arange(t0, t1, device=reg.grid.device)).detach().to(device=own.device)
         else:
             motor_text_grid = None
         cb = getattr(owner, 'similarity_codebook', None)
@@ -4250,22 +4250,22 @@ def strongest(row_ids, values):
 
 
 def look_place(bank, activity):
-    """A look's ``.where`` band ``[B, wires]``: the where wires of the least
-    place its map passed (an occurrence whose activity ``[B, occurrences]``
-    is above nothing), weighed by its share there in the gradient
-    alone: the wires keep their value, a row of the grid, so that the way
-    back places them (:func:`FieldReverse.where_match`); nothing where none
-    passed or the bank has no wires."""
+    """A look's 2-place ``.where`` band ``[B, WHERE_WIRES]``: the enclosing
+    ``[min(start), max(stop))`` region over occurrences its map passed, weighed
+    by the leading occurrence's share in the gradient alone."""
     if bank.registry is None:
         return None
     share = activity
-    start = bank.span[..., 0]
-    passed = (share > 0) & (bank.span[..., 1] > start)
+    start, stop = bank.span.unbind(-1)
+    passed = (share > 0) & (stop > start)
     # One place past every occurrence, so that a bank of none has a least.
     beyond = start.new_full((len(start), 1), bank.registry.capacity)
     least = torch.cat((torch.where(passed, start, beyond), beyond), -1).amin(-1)
+    zero = stop.new_zeros((len(stop), 1))
+    greatest = torch.cat((torch.where(passed, stop, zero), zero), -1).amax(-1)
     weight = F.pad(torch.where(passed & (start == least[:, None]), share, 0.), (0, 1)).amax(-1)
-    wires = bank.registry.band(torch.where(passed.any(-1), least, -1)).to(share)
+    span = torch.where(passed.any(-1)[..., None], torch.stack((least, greatest), -1), -1)
+    wires = bank.registry.span_band(span).to(share)
     return wires * (1 + weight - weight.detach())[:, None]
 
 

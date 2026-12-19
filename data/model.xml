@@ -703,9 +703,9 @@
     <nInput>0</nInput>
     <nOutput>0</nOutput>
     <!-- Per-vector EVENT width (it embraces the .where/.when band: content
-         nWhat = nDim - nWhere - nWhen). Muxed tier default 17 = 1 content + 12
-         .where + 4 .when. -->
-    <nDim>17</nDim>
+         nWhat = nDim - nWhere - nWhen). Muxed tier default 29 = 1 content + 24
+         .where ([start, end]) + 4 .when. -->
+    <nDim>29</nDim>
     <!-- Raw data dims; 0 = use the loader's native dim. -->
     <nInputDim>0</nInputDim>
     <nOutputDim>0</nOutputDim>
@@ -729,8 +729,8 @@
     <propertyDim>64</propertyDim>
     <nInput>0</nInput>
     <nOutput>0</nOutput>
-    <!-- EVENT width (embraces .where/.when); content nWhat = nDim - 16. -->
-    <nDim>17</nDim>
+    <!-- EVENT width (embraces .where/.when); content nWhat = nDim - 28. -->
+    <nDim>29</nDim>
     <nInputDim>0</nInputDim>
     <nOutputDim>0</nOutputDim>
     <nVectors>0</nVectors>
@@ -766,8 +766,8 @@
   <ModalSpace>
     <nInput>0</nInput>
     <nOutput>0</nOutput>
-    <!-- EVENT width (embraces .where/.when); content nWhat = nDim - 16. -->
-    <nDim>17</nDim>
+    <!-- EVENT width (embraces .where/.when); content nWhat = nDim - 28. -->
+    <nDim>29</nDim>
     <nInputDim>0</nInputDim>
     <nOutputDim>0</nOutputDim>
     <nVectors>0</nVectors>
@@ -799,8 +799,8 @@
     <latticeMargin>0</latticeMargin>
     <nInput>0</nInput>
     <nOutput>0</nOutput>
-    <!-- EVENT width (embraces .where/.when); content nWhat = nDim - 16. -->
-    <nDim>17</nDim>
+    <!-- EVENT width (embraces .where/.when); content nWhat = nDim - 28. -->
+    <nDim>29</nDim>
     <nInputDim>0</nInputDim>
     <nOutputDim>0</nOutputDim>
     <nVectors>0</nVectors>

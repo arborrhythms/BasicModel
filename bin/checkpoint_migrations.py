@@ -233,8 +233,8 @@ def _migrate_whole_addresses(checkpoint, slices, copies, percept_width):
     """Move persisted location bands; concept IDs and occurrence keys do not move."""
     import torch
     from Spaces import WhereEncoding, unsigned_phase, signed_phase
-    from architecture import WHERE_WIRES, WHEN_WIRES, WHERE_AXES
-    W, band = WHERE_WIRES, WHERE_WIRES + WHEN_WIRES
+    from architecture import POINT_WIRES, WHERE_WIRES, WHEN_WIRES, WHERE_AXES
+    W, P, band = WHERE_WIRES, POINT_WIRES, WHERE_WIRES + WHEN_WIRES
     start, end = slices['wholes']
     width = end - start
     delta = (copies - 1) * width
@@ -242,8 +242,8 @@ def _migrate_whole_addresses(checkpoint, slices, copies, percept_width):
         return checkpoint, 0
     old_end = end + delta
     capacity = max(hi for lo, hi in slices.values())
-    old = WhereEncoding(nWhere=W, nWhen=WHEN_WIRES, axes=WHERE_AXES).set_capacity(capacity + delta)
-    new = WhereEncoding(nWhere=W, nWhen=WHEN_WIRES, axes=WHERE_AXES).set_capacity(capacity)
+    old = WhereEncoding(nWhere=P, nWhen=WHEN_WIRES, axes=WHERE_AXES, places=1).set_capacity(capacity + delta)
+    new = WhereEncoding(nWhere=P, nWhen=WHEN_WIRES, axes=WHERE_AXES, places=1).set_capacity(capacity)
     changed = 0
 
     def address(ids):
@@ -255,6 +255,8 @@ def _migrate_whole_addresses(checkpoint, slices, copies, percept_width):
         nonlocal changed
         if value.numel() == 0:
             return value
+        if value.shape[-1] == W:
+            return torch.cat((bands(value[..., :P]), bands(value[..., P:])), -1)
         # Zero/empty bands and numerical content are not registry locations.
         finite = torch.isfinite(value).all(-1)
         safe = torch.where(finite[..., None], value, 0.)

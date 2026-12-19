@@ -324,7 +324,7 @@ def said_words(model, program, stream, met):
         return None
     from Memory import OCCURRENCE
     from FieldReverse import drawn
-    from architecture import WHERE_WIRES
+    from architecture import POINT_WIRES, WHERE_WIRES
     met['rows_followed'] += 1
     met['roots_alone' if head[0] == OCCURRENCE else 'roots_composed'] += 1
     owner = model._concept_owner()
@@ -345,7 +345,7 @@ def said_words(model, program, stream, met):
                 before = before + run
             met['words_unnamed'] += 1
             continue
-        band = store.slots[row, start - WHERE_WIRES:start].detach().to(wires)
+        band = store.slots[row, start - WHERE_WIRES:start - WHERE_WIRES + POINT_WIRES].detach().to(wires)
         # A row with no .where claim has no place: it is said in turn.
         place = (int(drawn(-(wires - band).square().sum(-1))) if bool(band.ne(0).any())
                  else None)
