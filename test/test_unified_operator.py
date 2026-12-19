@@ -123,7 +123,8 @@ def test_presence_candidates_only_fill_unexplained_free_columns():
         free = layer.back_presence(sums, ids, known)
     reads.assert_boundary()
     torch.testing.assert_close(out[:, 0], torch.tensor([.5, .3, .6, 0., 0.]))
-    torch.testing.assert_close(free[:, 0], torch.tensor([.5, .3, .6, 7.8, 0.]))
+    # x3 alone would need 7.8 to explain the residual; presence ends at 1.
+    torch.testing.assert_close(free[:, 0], torch.tensor([.5, .3, .6, 1., 0.]))
 
 
 def test_conflicting_candidate_cannot_revise_an_established_percept():

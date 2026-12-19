@@ -1439,10 +1439,14 @@ class SparseSigma4(SelectedSigma):
                 # on its strongest edge. The unconstrained inverse otherwise
                 # cancels large positive and negative free columns against
                 # one another to fit tiny residuals.
+                # where, not clamp: clamp has no gradient at its bound, and
+                # a free candidate resting at exactly zero must be raisable.
                 weight, row = w.max(0)
-                limit = residual.index_select(0, row).clamp_min(0.)
+                limit = residual.index_select(0, row)
+                limit = torch.where(limit < 0., 0., limit)
                 limit = limit / weight.clamp_min(1.e-30).reshape(-1, *([1] * (limit.ndim - 1)))
-                delta = torch.minimum(delta.clamp(0., 1.), limit)
+                delta = torch.where(delta < 0., 0., torch.where(delta > 1., 1., delta))
+                delta = torch.where(delta <= limit, delta, limit)
             return base + delta.to(base)
 
         with torch.autocast(a.device.type, enabled=False):
