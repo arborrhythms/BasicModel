@@ -7864,6 +7864,27 @@ Every remaining failure is listed in `todo.md`, with ruling items kept apart fro
 
 **Reverted.** An exact paired `Pi4.reverse` (pole sum through `|W|⁺`, difference through `W⁺`) passed all 11 motor-cortex tests. It also raised `test_motor_layers_read_cognition_once_per_stage[2]` from 6.3 to 9.9 GB, past the 8 GiB worker limit, so `1ac3782a93` took it out. See `todo.md`.
 
+## Clear remaining bugs, 2026-12-18
+
+Branch `claude/clear-remaining-bugs` from `207d93bbae`, CPU (`BASICMODEL_DEVICE=cpu`), local and on ArborStudio.
+
+| Test | Before (`207d93bbae`) | After | Cause and change |
+|---|---|---|---|
+| `test_item17_rules_available.py` no rule, `test_item17_reading_memory.py` looks extend, `test_item17_word_from_concept.py`, `test_item16_scene_field.py` c4, `test_item16_things.py` e7 | fail | pass | Bisected to `672fa05535`: `back_presence` transposed raw pile routes while the forward runs the projected signed weight, so presence read back as 0.5. `SparseSigma4._presence_routes` publishes the signed route's two poles (`318ee19939`). |
+| `test_step4_solve_free.py` Pi half, `test_item135_mixed_pi.py`, `test_item17_sparse_ldu.py` | fail | pass | `SigmaPiOperator` cast float64 weights to float32. It now works in the weight's dtype (`558e47e595`, `7c65f4ddbd`). |
+| `test_item135_look_history.py` (2) | fail | pass | Under compile, the backward retrace of `lerp` in `OrderFieldPi.merge_candidates` traced float32 against a bf16 end; explicit arithmetic in the symbols' dtype (`884362daac`). |
+| `test_sentence_path.py` `[inverse_sigma_pi-uncut]`, `test_motor_cortex.py::test_act_accumulates…` | fail | pass | They test the dense motor; `singlePump` became the default in `12bfe8312a`. Both pin `singlePump` and `synchronousRounds` false. |
+| `test_item10_b8.py` (2) | fail | pass | Bisected to `9a43f3007f`: a boundary witnesses only definitions stalled for `mereologyRefinePatience` steps. The test observes its definition over two earlier steps, as `test_refine_raise.py` does (`1bfaae291b`). |
+| `test_item17_carry_down_trial.py`, `test_motor_cortex.py` `[uncut]`, `test_item10_root_execution.py`, `test_stm_prerequisites.py`, `test_sentence_fullgraph_regions.py::test_sentence_regions_compile_without_graph_breaks` | — | pass | No change needed. |
+| `test_reading_curriculum.py` gate and native training | fail | fail | Candidate completion from `672fa05535` (see todo, **Exact Σ way back**). |
+| `test_step4_solve_free.py` Sigma half | fail | fail | `Operator.reverse` is `paired(pinv(w), y)`, pinned elsewhere; an exact reverse is the **Exact Σ way back** ruling. |
+| `test_item18_places.py::test_65_67…` | 0/10 | 0/10 | 10/10 at `dc368b4f3b`; a pass-rate bisect names `8fb338f499`. Not traced. |
+| `test_brick_host_boundary.py` `[1-8]`, `[2-8]` | sweep only | sweep only | The file passes alone (38 passed). |
+
+Full sweep of `1bfaae291b` on ArborStudio (`test/test_report.py`, 5,461 s): 8,666 passed, 281 failed, 336 skipped, 6 xfailed, 3 xpassed; 9,289 of 9,358 cases completed (timed out in `test_reading_pretraining.py`). The 277 failures outside `test_doc_links.py` rerun alone with `-n 3`: 262 fail on the branch, 264 at `207d93bbae`. Only `test_item17_symbols.py::test_4_every_row_of_the_lesson_has_its_symbol_and_there_are_no_others` fails only on the branch. These failures arrived with `d7a8dadf2b`, `9f87fae7e1` and `207d93bbae`, after the 82-failure count.
+
+`test/test_doc_links.py`: 135 passed. Age gate (`make age_gate` command on ArborStudio, `1bfaae291b`): passed, achieved age 1.00 with reload, speed 1.04, chart speed 2.03, 114 s.
+
 ## Local learning CPU checks and ArborStudio handoff
 
 The [no-backprop experiment](plans/2026-12-18-no-backprop-local-learning.md)
