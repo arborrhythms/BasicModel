@@ -9248,3 +9248,93 @@ relation second to retain the exact category and order assertions after
 compound retired. The graph reuse test checks different targets, swapped
 children and a live weight update against eager. The exported loop also
 showed one scalar predicate per idle or one-step call in the CPU profiler.
+
+### Native WFF frontier and reading progress
+
+The plain exported evaluator retains the two-port incremental step. Any
+remaining dependency walk runs in [one kernel](../bin/wff_frontier.metal)
+with [CPU and MPS dispatch](../bin/WffKernel.py). Each lane builds its
+dependency order locally, then each feature evaluates both evidence poles
+in that order. Empty lanes contribute zero iterations. No target,
+termination flag or tree height travels to Python. A C compiler builds the
+CPU implementation once per process in a temporary directory. The native
+path supports up to 256 nodes and fp32 or bf16 values with fp32 coefficients.
+General quantified trees, temporal writers, unsupported layouts and CPUs
+without a compiler retain the PyTorch loop and its backend caveats.
+
+CPU profiling of the warmed exported graph now counts **zero** aten::item
+and aten::_local_scalar_dense events on idle, lexical, cached, one-step
+and deep requests. Tests compare the result to torch.while_loop, including
+a 256-seat chain, malformed addresses, a cycle and live weight changes.
+The B=2 S=2 queued probe above exited 0 with producer reads 0/0/0,
+solves and decompositions 0/0/0, zero post-initialization Jacobi calls
+and zero steady captures. The steady 17 words, 3/4 publications and
+0.628474 reconstruction matched the previous run. This machine lacks
+the offline Metal toolchain. Antigravity should verify Metal compilation,
+ATen events, result parity and timing on ArborStudio.
+
+To track learning, use one continuous training cursor and a fixed
+validation panel. CPU recipe with the environment above:
+
+```sh
+python test/bench_tree_pump.py --parallel-wff --batch-size 2 --sentences-per-brick 2 \
+  --bricks 16 --assess-every 4 --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic
+```
+
+Teacher checks all eight validation cases from the two-forms-in-order
+stage of [reading subgoals](../data/math/reading-subgoals.jsonl) before
+training and at the end of each window, including a final partial window.
+Assessment restores model and random state between independent groups
+and reads pinned trees directly. The serialized action journal lacks
+parallel unary records. Training uses math_chain, so this measures
+transfer to another vocabulary. The speed denominator sums synchronized
+training batch wall times, including warmup in the first window and
+excluding validation. The benchmark also logs process CPU time, active
+lane-rounds, scheduled lane-rounds and the original per-brick statistics.
+
+| Bricks | Words | Wall s | CPU s | Words/s | Active lane-rounds/word | Idle | Published/completed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1–4 | 59 | 28.92 | 28.45 | 2.040 | 6.80 | 28.4% | 10/14 |
+| 5–8 | 55 | 31.71 | 31.22 | 1.735 | 5.67 | 42.6% | 11/13 |
+| 9–12 | 54 | 43.80 | 38.96 | 1.233 | 5.24 | 49.5% | 10/13 |
+| 13–16 | 53 | 41.56 | 39.78 | 1.275 | 6.23 | 39.3% | 11/12 |
+
+Across 52 completed sentences the run acknowledged 221 words
+in 145.99 training seconds (1.514 words/s). 42 published a WFF.
+All fifteen post-warmup bricks had zero new graphs. Other CPU workers
+were active, so wall-time changes cannot be attributed to learning alone.
+
+| Bricks trained | Sampled published | Sampled ordered content | Evaluation published | Evaluation ordered content |
+|---:|---:|---:|---:|---:|
+| 0 | 6/8 | 2/8 | 8/8 | 3/8 |
+| 4 | 1/8 | 0/8 | 8/8 | 8/8 |
+| 8 | 3/8 | 1/8 | 0/8 | 0/8 |
+| 12 | 2/8 | 0/8 | 8/8 | 8/8 |
+| 16 | 0/8 | 0/8 | 8/8 | 8/8 |
+
+Ordered content requires the exact non-space byte positions in operand
+order, once each, allowing subword concepts. Neither mode passed a single
+whole-word walk using the existing Teacher reading criterion or produced
+exactly the two whole-word leaves. For example, the deterministic tree for
+“clay drum” at four bricks held nine consecutive single-byte leaves,
+including the space. Publication and positional coverage alone cannot
+certify the intended semantics. The sampled policy published no trees on
+the final panel. The deterministic policy had lost all eight at brick eight
+before recovering. This run shows no sustained acceleration. It is too
+short and too sensitive to concurrent load and variable sentences to
+establish a learning trend. The separate epoch timer included in-epoch
+validation and other overhead (244.24 seconds, 0.905 words/s).
+
+In this packed schedule all lanes start together and never re-open once
+stopped. The 2,208 scheduled lane-rounds comprised 1,326 active, 594
+after all lanes stopped and 288 waiting for a peer. For each brick the
+all-stopped tail is B × (scheduled pumps − maximum lane count in rounds).
+Stopping the entire pump on device at final drain would avoid 297 of
+1,104 batched pumps. This is a work estimate, not a measured speedup.
+The remaining imbalance requires lane scheduling or effective compaction.
+
+Focused CPU verification with RUN_SLOW=1 and RUN_SLOW_FRACTION=1 passed
+186 tests in 64.44 seconds across test_parallel_wff, test_wff_reading_curve,
+test_teacher_gate, test_doc_links, test_document_covers and the single-pump
+tensor-only silence check. That check exposed a missing optional flag on
+a lightweight caller. It now defaults to the ordinary observation path.

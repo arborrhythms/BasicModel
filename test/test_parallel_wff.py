@@ -539,3 +539,57 @@ def test_reuse_exported_frontier_across_choices_and_live_weight_updates():
             torch.testing.assert_close(actual.idea, expected.idea)
             assert torch.equal(actual.cache.ready, expected.cache.ready)
         assert first.idea.any() and not actual.idea.any()
+
+
+def test_plain_export_no_host_predicate_for_mixed_depths_and_invalid_root():
+    from WffFrontier import Composer, plain_frontier
+    from HostReads import accelerator_rules
+    n, width = 256, 7
+    # A full-depth chain, a broken link and a cycle share one static signature.
+    batch = 3
+    links = torch.tensor([[(-1,-1), (-1,-1), (0,1)] + [(i-1,-1) for i in range(3,n)]])
+    links = links.repeat(batch,1,1)
+    links[1, -1, 0] = n
+    links[2, -1, 0] = n-1
+    layer = Composer(width)
+    mask = torch.zeros(batch,n,dtype=torch.bool)
+    negate = mask.clone()
+    negate[:,3::2] = True
+    identity = mask.clone()
+    identity[:,4::2] = True
+    version = torch.zeros(batch,dtype=torch.long)
+    f = Formula(links, torch.rand(batch,n,width), negate, ~mask,
+                torch.rand(batch,n,width,2), version, layer.weight, identity)
+    cache = Cache.empty(f)
+    samples = [Address(version + i, version) for i in (-1,0,2,n-1)]
+    with torch.no_grad(), accelerator_rules():
+        direct = plain_frontier(layer, f, samples[2], cache, ~mask)
+        requests = [(a, cache) for a in samples] + [(samples[2], direct.cache)]
+        with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as prof:
+            actual = [plain_frontier(layer, f, a, c, ~mask) for a,c in requests]
+        assert not any(e.key in ('aten::item', 'aten::_local_scalar_dense') for e in prof.key_averages())
+        for (a,c), result in zip(requests, actual, strict=True):
+            reference = understand(f, a, c, reachable=~mask)
+            assert torch.equal(result.complete, reference.complete)
+            assert torch.equal(result.cache.ready, reference.cache.ready)
+            torch.testing.assert_close(result.idea, reference.idea)
+            torch.testing.assert_close(result.cache.idea, reference.cache.idea)
+        assert actual[3].complete.tolist() == [True, False, False]
+
+
+def test_native_tail_mixed_binary_unary_and_bfloat16_rounding():
+    from WffFrontier import Composer, plain_frontier
+    from HostReads import accelerator_rules
+    source = formula([(-1,-1), (-1,-1), (0,1), (2,-1), (1,3), (4,-1)], [3])
+    layer = Composer(3)
+    reach = torch.ones_like(source.valid)
+    with torch.no_grad(), accelerator_rules():
+        for dtype in (torch.float32, torch.bfloat16):
+            f = source._replace(weight=layer.weight, identity=~reach,
+                                values=source.values.to(dtype), operator=source.operator.to(dtype))
+            cache = Cache.empty(f)
+            result = plain_frontier(layer, f, addr(5), cache, reach)
+            expected = understand(f, addr(5), cache, reachable=reach)
+            torch.testing.assert_close(result.idea, expected.idea)
+            torch.testing.assert_close(result.values, expected.values)
+            assert result.complete.all() and result.idea.dtype == dtype

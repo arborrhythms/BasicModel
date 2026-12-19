@@ -1161,5 +1161,93 @@ def assess_math_examples(model, cases):
     return records
 
 
+def reading_window(reports):
+    """Rate over acknowledged words, excluding held-out work and rolled-back tails."""
+    words = sum(row['words'] for row in reports)
+    seconds = sum(row['seconds'] for row in reports)
+    cpu = sum(row['process_cpu_s'] for row in reports)
+    # Packed lanes start together and never re-open after stopping.
+    # Separate the all-stopped tail from waits for other lanes to drain.
+    active = sum(sum(row['lane_rounds']) for row in reports)
+    tail = sum((row['scheduled'] - max(row['lane_rounds'])) * len(row['lane_rounds'])
+               for row in reports)
+    scheduled = sum(row['scheduled'] * len(row['lane_rounds']) for row in reports)
+    return dict(bricks=len(reports), words=words, seconds=seconds,
+                words_s=words / seconds if seconds else None,
+                process_cpu_s=cpu, seconds_per_pump=seconds / sum(
+                    row['scheduled'] for row in reports) if scheduled else None,
+                active_lane_rounds=active, scheduled_lane_rounds=scheduled,
+                all_stopped_lane_rounds=tail, waiting_lane_rounds=scheduled-active-tail,
+                words_per_active_pump=words / active if active else None,
+                idle_fraction=1 - active / scheduled if scheduled else None,
+                published=sum(row['wff_published'] for row in reports),
+                completed=sum(row['completed'] for row in reports))
+
+
+def ordered_regions(tree, row):
+    """Read leaves in operand order, including both sides of every binary."""
+    from Memory import STMChunks as C
+    if int(tree[C.DEPTH][row]) != 1:
+        return []
+    children = tree[C.CHILDREN][row].tolist()
+    regions = tree[C.REGION][row].tolist()
+    work, seen, result = [int(tree[C.ROOTS][row, 0])], set(), []
+    while work:
+        node = work.pop()
+        if node < 0 or node >= len(children) or node in seen:
+            return []
+        seen.add(node)
+        left, right = children[node]
+        if left == right == -1:
+            result.append(tuple(regions[node]))
+        else:
+            if right >= 0:
+                work.append(right)
+            work.append(left)
+    return result
+
+
+def reading_regions(text, regions):
+    """Distinguish a word-sized leaf from an ordered sequence of smaller concepts."""
+    raw = text.encode()
+    spans = [m.span() for m in re.finditer(rb'\S+', raw)]
+    expected = [p for lo, hi in spans for p in range(lo, hi)]
+    valid = all(0 <= lo < hi <= len(raw) for lo, hi in regions)
+    observed = [p for lo, hi in regions for p in range(lo, hi)
+                if not raw[p:p+1].isspace()] if valid else []
+    return dict(ordered=bool(expected) and regions == spans,
+                ordered_content=bool(expected) and observed == expected)
+
+
+def assess_ordered_wff(model, texts, size):
+    """Fixed two-form validation. Check reading and ordered composition independently."""
+    from TeachingMaterials import presentation, batches
+    from eval_nanochat_grammar import frozen_online_learning
+    from unittest.mock import patch
+    results = {}
+    snapshot = _State(model)
+    for mode in ('sampled', 'evaluation'):
+        records = []
+        for group in batches(texts, size):
+            with preserved(model, snapshot), frozen_online_learning(model):
+                model.train(mode == 'sampled')
+                model.dispatch_per_row_reset([True] * size)
+                captured = []
+                with patch.object(model, '_assess_wff_tree', captured.append, create=True):
+                    correct = presentation(model, group, size)
+                if len(captured) != 1:
+                    raise RuntimeError(f'expected one WFF evaluation, saw {len(captured)}')
+                state, = captured
+                tree = tuple(x[:, 0] for x in state.pinned)
+                for row, text in enumerate(group):
+                    published = bool(state.statistics[row, 1])
+                    actual = ordered_regions(tree, row) if published else []
+                    records.append(dict(text=text, read=correct[row], published=published,
+                                        regions=actual, **reading_regions(text, actual)))
+        results[mode] = dict(total=len(records), records=records,
+                             **{key: sum(r[key] for r in records) for key in ('read','published','ordered','ordered_content')})
+    return results
+
+
 if __name__ == '__main__':
     main()

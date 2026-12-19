@@ -31,6 +31,7 @@ def main():
     parser.add_argument('--no-backprop', action='store_true')
     parser.add_argument('--no-branch-on-choice', action='store_true',
                         help='Compatibility spelling. Dispatch always stays on device.')
+    parser.add_argument('--assess-every', type=int, help='Check fixed held-out two-form reading every N packed bricks')
     parser.add_argument('--bricks', type=int, default=2)
     parser.add_argument('--submit-every', type=int, default=None,
                         help='Record a nonblocking Metal event every N pumps (0 disables)')
@@ -351,8 +352,15 @@ def main():
                 return result
             patch.setattr(BasicModel, 'runBatch', batch)
             model.train()
-            with accelerator_rules():
-                model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=args.bricks)
+            def train():
+                with accelerator_rules():
+                    model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=args.bricks)
+            if args.assess_every is None:
+                train()
+            else:
+                from Teacher import Teacher
+                Teacher.track_reading(model, train, results, every=args.assess_every, size=args.batch_size,
+                                       emit=lambda row: print('READING', json.dumps(row), flush=True))
             assert len(results) == args.bricks
             steady = results[1:]
             if steady:

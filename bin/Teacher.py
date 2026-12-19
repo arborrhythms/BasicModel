@@ -236,6 +236,36 @@ class Teacher:
         self.symbol_lexicon: dict[str, "SymbolProbe"] = {}
         self._install_context(self.context)
 
+    @staticmethod
+    def track_reading(model, train, reports, *, every, size, emit):
+        """One continuous corpus cursor, with frozen validation at brick boundaries."""
+        from Assessment import assess_ordered_wff, reading_window
+        if every < 1 or size < 1 or not model.parallel_wff or model.sentences_per_brick < 2:
+            raise ValueError('reading tracking requires parallelWff, S >= 2 and positive intervals')
+        cases = tuple(row['text'] for row in
+                      map(json.loads, (ROOT/'data/math/reading-subgoals.jsonl').read_text().splitlines())
+                      if row['stage'] == 'two-forms-in-order' and row['split'] == 'validation')
+        if not cases or set(cases).intersection(model.inputSpace.data.train_input):
+            raise ValueError('reading validation must be nonempty and disjoint from training')
+        start = 0
+
+        def assess():
+            nonlocal start
+            end = len(reports)
+            result = assess_ordered_wff(model, cases, size)
+            emit(dict(after_bricks=end, training=reading_window(reports[start:end]), **result))
+            start = end
+
+        def boundary():
+            if len(reports) - start >= every:
+                assess()
+
+        assess()
+        with patch.object(model, '_reading_boundary', boundary, create=True):
+            train()
+        if len(reports) > start:
+            assess()
+
     def teach_math(self, model, **options):
         """Train this student on generated mathematics and assess transfer."""
         if model.environment.teacher is not self:

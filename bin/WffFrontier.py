@@ -88,7 +88,7 @@ class Composer(torch.nn.Module):
 def compose(left, right, code, pair, negate, weight=None):
     if weight is None:
         weight = initial(left.size(-2), left.device)
-    key = code.clamp(0, 1)
+    key = code.to(weight).clamp(0, 1)
     a, b, p, u = torch.lerp(weight[0], weight[1], key.unsqueeze(-2)).unbind(-2)
     binary = a[..., None]*left + b[..., None]*right + p[..., None]*(left*right)
     unary = torch.where(negate[..., None, None], left.flip(-1), left * u[..., None])
@@ -203,7 +203,7 @@ def incremental(f, slot, active, ready, values):
 
 def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | None = None,
                capacity: int = 8, temporal: Temporal | None = None,
-               reachable: torch.Tensor | None = None) -> Result:
+               reachable: torch.Tensor | None = None, native=False) -> Result:
     """Evaluate a requested occurrence. An inactive address is -1.
     Only cache closed targets. A malformed dependency cannot become ready.
     """
@@ -325,7 +325,12 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
     # completed lanes a second time. One-step and deep work overlap in depth.
     remaining = active & ~take(ready, slot)
     step = slot.new_zeros(())
-    if not free(remaining) or remaining.any():
+    if native and direct:
+        from WffKernel import tail
+        values, ready, depths = tail(values, ready, f.children, valid, reachable, f.negate,
+                                    f.identity, f.operator, f.weight, torch.where(remaining, slot, -1))
+        step = depths.amax().long()
+    elif not free(remaining) or remaining.any():
         step, ready, values, slots, overflow, pool = torch.while_loop(condition, advance,
             (step, ready.contiguous(), values.contiguous(), slots, overflow, pool))
     step = torch.maximum(step, first.any().long())
@@ -351,11 +356,15 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
 class _PlainFrontier(torch.nn.Module):
     """Shape-specialized control flow. All weights and state remain inputs."""
 
+    def __init__(self, native):
+        super().__init__()
+        self.native = native
+
     def forward(self, children, code, negate, valid, values, generation, weight,
                 identity, slot, idea, ready, version, reachable):
         f = Formula(children, code, negate, valid, values, generation, weight, identity)
         result = understand(f, Address(slot, generation), Cache(idea, ready, version),
-                            reachable=reachable)
+                            reachable=reachable, native=self.native)
         return (result.cache.idea, result.cache.ready, result.idea, result.complete,
                 result.steps, result.overflow, result.values)
 
@@ -371,7 +380,12 @@ def plain_frontier(composer, f, address, cache, reachable):
         # the weights. The loop stays a loop for any operator count.
         examples = tuple(torch.empty_strided(t.shape, t.stride(), device=t.device, dtype=t.dtype)
                          for t in args)
-        graph = torch.export.export(_PlainFrontier(), examples, strict=True).module()
+        from WffKernel import cpu_compiler
+        native = (f.values.dtype in (torch.float32, torch.bfloat16) and f.weight.dtype == torch.float32
+                  and f.values.size(1) <= 256 and
+                  (f.values.device.type == 'mps' or
+                   (f.values.device.type == 'cpu' and cpu_compiler() is not None)))
+        graph = torch.export.export(_PlainFrontier(native), examples, strict=True).module()
         object.__setattr__(composer, '_frontier', (signature, graph))
     else:
         graph = previous[1]

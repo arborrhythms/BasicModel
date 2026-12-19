@@ -17821,6 +17821,9 @@ class BasicModel(BaseModel):
                         self.environment.consumed(batchSize, consumed_cursor)
                         __import__('IntervalLog').observe_interval(self, training=training, split=split)
                         self.environment.save_periodic(self)
+                        boundary = getattr(self, '_reading_boundary', None)
+                        if boundary is not None:
+                            boundary()
                     continue
                 first_tick = _pull_tick()
                 if first_tick is None:
@@ -21667,7 +21670,10 @@ class BasicModel(BaseModel):
                      and getattr(self.inputSpace.data, 'grammar_lessons', {}).get(
                          getattr(self, '_reading_lesson_split', 'runtime'), ()))
         )
-        tensor_only = torch.compiler.is_compiling() or (
+        # The WFF reading assessor inspects the pinned occurrence tree.
+        # Parallel unary records have no serial ParseForest journal column.
+        inspect_wff = getattr(self, '_assess_wff_tree', None) is not None and getattr(self, 'parallel_wff', False)
+        tensor_only = torch.compiler.is_compiling() or (inspect_wff and not admit and kept is None) or (
             training_brick
             # Clause decoding is a cold adapter of training alone: a
             # sentence read for evaluation or inspection keeps its close.
@@ -22291,9 +22297,13 @@ class BasicModel(BaseModel):
         """Publish the sentence's path (its ``observation``) before the next
         sentence's perception."""
         self._publish_sentence_scratch(state)
+        observe = None
         if self.parallel_wff:
             wff = self.__dict__.pop('_pending_wff', None)
             self._wff_statistics = None if wff is None else wff.statistics
+            observe = getattr(self, '_assess_wff_tree', None)
+            if observe is not None and wff is not None:
+                observe(wff)
         from SentenceField import kept_field as keep_field
         packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
         if packet is not None and len(active) == packet.streams:
@@ -22308,7 +22318,9 @@ class BasicModel(BaseModel):
             silent = SilenceLayer.silent(state[1][11][:, sid], active)
             self._sentence_silence = silent
             if not torch.compiler.is_compiling() and observation.get('_tensor_only', False):
-                store = getattr(self.symbolSpace, 'ltm_store', None)
+                # Isolated reading assessment has no training transaction
+                # and never publishes the held-out examples into LTM.
+                store = None if observe is not None else getattr(self.symbolSpace, 'ltm_store', None)
                 from MemoryActivity import deferred
                 silent_active = active
                 pending = self.__dict__.pop('_pending_direct_remembers', None)
