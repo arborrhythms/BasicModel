@@ -9879,14 +9879,18 @@ CPU verification passed 337 tests across the sparse graph, log chart,
 no-backprop, sentence ring, pump, precision, pre-lock, sparse brick,
 compilation, Sigma/Pi, grid, pump programs and documentation suites.
 
-An isolated check used the first steady round's four actual order inputs,
-three blocks of 20 repetitions, synchronizing only around each block.
+An initial microbenchmark entered a different autocast scope for the
+compiled Pi core and created one extra graph. The warm gate rejected it.
+The corrected check rehearsed the same calls during warmup, kept the
+compiled call in its original autocast context and passed with zero
+new measured graphs. It used the first steady round's four order inputs,
+three blocks of 20 repetitions, synchronizing around each block.
 Median times per order for the prepared FP32 current Sigma pair were
-56.6–62.0 µs (90.7–94.2 µs with polarity preparation and addition).
-The prepared strict and wide Pi log products together took 80.4–86.2 µs.
-Their two presence and completeness tests took another 78.3–85.3 µs.
-The compiled Pi region took 194.4–280.3 µs. Eager partition of the symbol
-page alone took 249.8–471.5 µs. These isolated kernels have different
+53.8–58.4 µs (88.1–94.0 µs with polarity preparation and addition).
+The prepared strict and wide Pi log products together took 81.6–83.7 µs.
+Their two presence and completeness tests took another 80.5–84.9 µs.
+The compiled Pi region took 189.3–199.6 µs. Eager partition of the symbol
+page alone took 248.8–250.3 µs. These isolated kernels have different
 fusion and dispatch behavior from the synchronized region profile.
 They do not identify a precise percentage of compiled time. Test carrying
 the per-reading scale into the Sigma projection and applying it before
