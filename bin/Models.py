@@ -9062,9 +9062,8 @@ class BasicModel(BaseModel):
         """Advance one cached encounter or enter the sentence driver for raw input."""
         from GraphPump import Ascent
         if isinstance(inputData, Ascent):
-            perception = self.perceptualSpace(inputData)
-            concepts = inputData.owner(perception)
-            return self.symbolSpace(concepts)
+            from GraphPump import cognize
+            return cognize(self, inputData)
         if getattr(self, '_forward_host_prepared', False):
             return self._forward_per_stage(inputData, incoming_trust=incoming_trust)
         self.begin_reading()
@@ -22292,6 +22291,9 @@ class BasicModel(BaseModel):
         """Publish the sentence's path (its ``observation``) before the next
         sentence's perception."""
         self._publish_sentence_scratch(state)
+        if self.parallel_wff:
+            wff = self.__dict__.pop('_pending_wff', None)
+            self._wff_statistics = None if wff is None else wff.statistics
         from SentenceField import kept_field as keep_field
         packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
         if packet is not None and len(active) == packet.streams:
@@ -23426,6 +23428,8 @@ class BasicModel(BaseModel):
                                              if done_field is None else done_field)
                 # This path's compose loop as its cost reads it.
                 self._sentence_operators = None if looks is None else looks.operators()
+                if self.parallel_wff:
+                    self._pending_wff = getattr(looks, 'wff', None)
                 closing_round_log = (None if (round_log_ref is None or (reading_walk is not None and round_log_ref[0] is None))
                                      else round_log_ref)
                 if separate_closing and self.single_pump:
@@ -26234,9 +26238,8 @@ class BasicModel(BaseModel):
         """Invert a pump through SS, CS and PS, or decode a sentence to raw input."""
         from GraphPump import Descent
         if isinstance(x, Descent):
-            intent = self.symbolSpace.reverse(x)
-            concepts = self._concept_owner().reverse(intent)
-            return self.perceptualSpace.reverse(concepts)
+            from GraphPump import imagine
+            return imagine(self, x)
         if self.numeric_percepts is not None:
             value = self.numeric_percepts.reverse(field)
             x.set_event(value)

@@ -1627,6 +1627,9 @@ class Attends:
         bind_links = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None) if self.model.single_pump else None
+        if getattr(self.model, 'parallel_wff', False) and bind_scorer is None:
+            # Use the existing reference policy when the optional critic is off.
+            bind_scorer = resolver
         stm0 = grammar[2][0]
         if bind_links is not None and s.bind_slots > 0:
             d_pool = (int(stm0[STMChunks.BUFFER].shape[-1])
@@ -1704,10 +1707,15 @@ class Attends:
         pump = getattr(self.model, 'single_pump', False)
         parallel = pump and getattr(self.model, 'parallel_wff', False)
         if parallel:
-            import WffRound
+            import WffRound, WffCompiler
             grammar = WffRound.start(grammar)
         if pump:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
+            if parallel:
+                segments = stream_plan.max_packed if stream_plan is not None else 1
+                compilation = WffCompiler.start(grammar[2][0], segments,
+                                                pool_carry if bind_scorer is not None else None)
+                opening = opening._replace(compilation=compilation)
             if stream_carry is not None and buffer.painted is not None and s.has_act:
                 opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
             rounds = (self._compose_rounds, opening)
@@ -1743,6 +1751,8 @@ class Attends:
                 cap = max(1, self.model.attention_budget) + 1
                 viterbi_carry = CostTape.empty(inputs.current, cap, B_init * segments,
                                                s.attention_network.critic.inputs)
+                if parallel:
+                    viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))
                 if getattr(self.model, 'inverse_chain_weight', 0.):
                     from ViterbiCredit import ClosedChain
                     # Ordered exactly like the reducer columns. Missing rules
@@ -1897,7 +1907,8 @@ class Attends:
                 peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
                                               previous=inputs.where if s.bank.image_offset is None else None,
                                               located=s.bank.native_width is not None)
-                scheduled = self._choose_round(state, incoming, inputs, grammar[2][0], slots, grammar,
+                snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
+                scheduled = self._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
                     buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
                     concept_ready=peak.row >= 0)
                 has_look = False
@@ -1914,8 +1925,9 @@ class Attends:
                 cost = immediate + step_failed.float() * self.model.languageSpace.illegal_operator_cost
                 if critic:
                     cursor = stream_carry[-1] if stream_carry is not None else turn
-                    viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
-                                                        active & legal.any(1), scheduled[11][4])
+                    if not parallel:
+                        viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
+                                                            active & legal.any(1), scheduled[11][4])
                 else:
                     viterbi_carry = transition(viterbi_carry, q, legal, chosen, episode, active,
                                                 cost, features, rounds.closed)
@@ -1982,13 +1994,17 @@ class Attends:
                 # Act on the same tree Attention read, before simultaneous
                 # enqueue and grammar writes can replace its operands.
                 issuing = active & ~rounds.closed
-                buffer, motor_feedback = GraphPump.act(self, committed_inputs, previous_stm, buffer,
+                buffer, motor_feedback = GraphPump.act(self, committed_inputs, snapshot_tree, buffer,
                                                        encoded, acting_now, cur_live, issuing)
                 # The push and rule masks select the writes on each stream.
                 pushed = {}
                 column = (rounds.turn - 1).expand_as(rule)
                 if parallel:
+                    words_left_before = (cur_live & ~state.accepted).any(-1)
                     edits = scheduled[12]
+                    swap = state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
+                    rule, pushing, refused = WffRound.reserve(previous_stm, rule, pushing, swap)
+                    step_failed = step_failed + refused.long()
                     if state.chooser.r_apply:
                         grammar = WffRound.wrap(self.model, grammar, edits)
                     grammar, inputs, node, seed, missed = GraphTree.attach(
@@ -2020,7 +2036,7 @@ class Attends:
                 if not parallel:
                     grammar, inputs, node, seed, missed = GraphTree.attach(
                         self.model, state.chooser, rule, column, grammar, inputs)
-                if bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
+                if not parallel and bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
                     from IdentityCredit import bind_round
                     if not torch.compiler.is_compiling():
                         bind_round = getattr(self.model, '_compiled_sentence_regions', {}).get('bind_round', bind_round)
@@ -2388,6 +2404,22 @@ class Attends:
             if pump:
                 command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                             issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else ())
+                if parallel:
+                    swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
+                    generation = carry.compilation.cache.generation
+                    syntax = WffRound.snapshot(grammar[2][0], grammar[2][1][17], generation,
+                                               s.owner.interpret.mandatory, open_cues(self.model.languageSpace))
+                    request = WffCompiler.Request(syntax, WffCompiler.Address(edits.understand, generation),
+                                                  active & rounds.closed & ~words_left_before,
+                                                  torch.where(swapped, node, -1))
+                    command, effects = GraphPump.apply(command, request, carry.compilation,
+                        pool_carry if bind_scorer is not None else None, bind_scorer)
+                    if effects.pool is not None:
+                        pool_carry = effects.pool
+                    if local_costs and critic:
+                        viterbi_carry = WffRound.credit(self.model.languageSpace, state.chooser,
+                            viterbi_carry, cursor, features, chosen, cost, episode, active,
+                            scheduled[11][4], immediate, pushing, edits, grammar, node, rule)
                 inputs, buffer, expected, focus = self.model.reverse(command, field=None)
                 if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                     # Explicit replay inspects the committed entry with its
@@ -2403,7 +2435,8 @@ class Attends:
                     intent = (tree == names.index('visualize')) | (tree == names.index('imagine'))
                     span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
                     region = torch.where((intent & (root >= 0))[:, None], span, region)
-                outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region)
+                outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
+                                         compilation=effects.state if parallel else None)
             elif sync:
                 # read_look already composed the full hierarchy and spread
                 # its selected reading. Field operations own their pump too.
@@ -2596,7 +2629,8 @@ class Attends:
                 else:
                     from LocalLearning import local
                     from IdentityCredit import publish_links
-                    publish_links(mtm_bl, final_pool_carry, bind_scorer, local(resolver))
+                    publish_links(mtm_bl, final_pool_carry, bind_scorer,
+                                  None if bind_scorer is resolver else local(resolver))
         self._compose_rounds = scheduled[0]
         self._failed_ops = final_slots[2]
         self._painted = (GraphPump.collect(scheduled[1].completed)
@@ -2636,7 +2670,7 @@ class Attends:
         # uncompiled in the loop, and each node over it).
         stm, lang, feedback = grammar[2]
         executor = getattr(self.model, 'root_executor', None)
-        if stm is not None and executor is not None:
+        if stm is not None and executor is not None and not parallel:
             selected = (STMChunks.vine(stm) >= 0) & self.present[:, None]
             reply = executor(self._look_inputs.state, stm, selected=selected,
                 ticks=self.model.root_ticks, concurrent=self.model.concurrent_roots)
@@ -2650,6 +2684,10 @@ class Attends:
             self._look_inputs = self._look_inputs.with_cognitive(field)
             grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         if parallel:
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(~scheduled[1].compilation.overflow, 'WFF joint binding exceeds wffAssignments',
+                                    OverflowError, streams=True)
+            self.wff = scheduled[1].compilation
             grammar = WffRound.finish(grammar)
         close_state(grammar)
         if pump:
@@ -3623,14 +3661,25 @@ class Attends:
                 if getattr(self.model, 'single_pump', False):
                     options['pipeline'] += (True, critic)
                     if getattr(self.model, 'parallel_wff', False):
-                        options['pipeline'] += (True,)
+                        ready_close = ((held_stack[STMChunks.DEPTH] == 1)
+                                       & (held_stack[STMChunks.RESERVED] < 0).all(1))
+                        options['pipeline'] += (True, ready_close)
                         push_open = push_open & words_left
                         availability = rules
-                        rules = rules & (torch.arange(rules.size(1), device=rules.device) < chooser.r_reduce)
-                        # The new read gate owns conceptualize. Dequeue and apply
+                        rules = rules & rule_exec & (torch.arange(rules.size(1), device=rules.device) < chooser.r_reduce)
+                        if language._typed_orders:
+                            from OrderContract import menu, tree_types
+                            slots_at = STMChunks.stack_indices(held_stack)[:, :2].flip(1).clamp_min(0)
+                            orders, categories = tree_types(held_stack)
+                            allowed, _ = menu(language._binary_contracts, language._unary_contracts,
+                                orders.gather(1, slots_at), categories.gather(1, slots_at),
+                                held_stack[STMChunks.BLOCK_ENDS])
+                            rules = torch.cat((rules[:, :chooser.r_reduce] & allowed[:, 0],
+                                               rules[:, chooser.r_reduce:]), -1)
+                        # Dequeue and legacy apply
                         # must never discard unfinished operands.
                         tree_open = tree_open.clone()
-                        for name in ('conceptualize', 'dequeue', 'apply'):
+                        for name in ('dequeue', 'apply'):
                             tree_open[:, language.TREE_OPERATORS.index(name)] = False
                         learned = False
         rounds = rounds.choose(

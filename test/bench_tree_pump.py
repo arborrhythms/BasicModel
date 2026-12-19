@@ -317,6 +317,11 @@ def main():
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
+                if args.parallel_wff and getattr(owner, '_wff_statistics', None) is not None:
+                    attempts, published, reads, cached = owner._wff_statistics.sum(0).tolist()
+                    report.update(wff_attempts=attempts, wff_published=published,
+                                  wff_rate=published/max(1, sum(counts)), wff_reads=reads,
+                                  wff_ready_reads=cached)
                 runtime = getattr(owner, '_mlx_runtime', None)
                 if runtime is not None and hasattr(runtime, 'last_call'):
                     report['mlx'] = runtime.last_call

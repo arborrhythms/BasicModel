@@ -141,7 +141,7 @@ class RegisteredRound(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, pending, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False, cost_critic=False, parallel=False, *, replay_action=None):
+                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False, cost_critic=False, parallel=False, parallel_close=None, *, replay_action=None):
     """Arbitrate the latches before running any stage. Done cancels work.
     Reserve the departing unit even if the new look produces no replacement.
     An addressed image owns only its source record and can coexist with a look.
@@ -193,11 +193,14 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
             legal = legal & ~percept
             if parallel:
                 grammar = grammar & (col != pushes)
+                # A forest must still be reduced after intake drains.
+                if torch.is_tensor(parallel_close):
+                    legal = legal & ((col != 1) | parallel_close[:, None])
                 legal = legal & ((col != 1) | ~available[:, None])
             required = opened & ~(gain > 0)
             if parallel:
                 # Independent intake can be the only work this round.
-                required = required & ~available
+                required = required & ~available & (legal & grammar).any(-1)
             hold = idle[:, 1] if cost_critic else torch.maximum(idle[:, 1], drive)
             hold = hold.masked_fill(required, -torch.inf)
             exhausted = required & ~(legal & grammar).any(-1)
@@ -211,7 +214,14 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         done = action.eq(1) | ~opened
         push = action.eq(pushes) & (trees > pushes)
         if parallel and trees > pushes:
-            push = opened & ~done & push_open & legal[:, pushes] & (scores[:, pushes] >= idle[:, 0])
+            # Use the same exploration temperature as the grammatical draw.
+            # A deterministic sign gate during training can permanently starve
+            # a lane after intake receives its first positive cost.
+            margin = scores[:, pushes] - idle[:, 0]
+            if temperature > 0:
+                noise = torch.empty_like(margin).uniform_()
+                margin = margin + temperature * torch.logit(noise, eps=torch.finfo(noise.dtype).eps)
+            push = opened & ~done & push_open & legal[:, pushes] & (margin >= 0)
         read = torch.zeros_like(done) if single_pump else ~done & available & (~pending | (push & push_open))
         gain = torch.where(done, 0., gain)
         silent = torch.full_like(action, width)
@@ -219,7 +229,8 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
                                torch.where(done, 1, torch.where(gain > 0, act, silent))), 1)
         def report(mask, quiet):
             return torch.cat((scores.masked_fill(~mask, -torch.inf), quiet[:, None]), -1).float()
-        heads = torch.stack((report((col == 0) & (not single_pump), idle[:, 0]), logits, report(motor, rest)), 1)
+        intake = ((col == pushes) & legal) if parallel else (col == 0) & (not single_pump)
+        heads = torch.stack((report(intake, idle[:, 0]), logits, report(motor, rest)), 1)
         one, zero = torch.ones_like(prob), torch.zeros_like(prob)
         stages = StageHistory(actions, heads, torch.stack((one, prob, one), 1),
                               torch.stack((zero, proposal, zero), 1), torch.zeros_like(actions, dtype=torch.bool))

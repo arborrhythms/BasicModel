@@ -12443,6 +12443,8 @@ class LanguageSpace(nn.Module):
         if self.sensory_field_enabled:
             # Keep every existing named menu column in place.
             names = tuple(name for name in names if name != 'blink') + ('blink',)
+        if TheXMLConfig.get("architecture.parallelWff", default=False):
+            names = (*names, 'understand')
         # Positional checkpoints from before operator names were saved.
         historical_base = tuple(name for name in base if name not in self.DIRECTED_RELATIONS)
         self._post_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds, *delimiters, *self.generate_operators)))
@@ -12538,7 +12540,7 @@ class LanguageSpace(nn.Module):
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
             if name in generate or name in self.generate_operators:
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'dequeue', 'apply', 'remember'):
+            if name in ('act', 'dequeue', 'apply', 'remember', 'understand'):
                 kinds[i, NEED_END] = True
             if name == 'look' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
@@ -12562,7 +12564,7 @@ class LanguageSpace(nn.Module):
                 declare(i, LOOK_WRITES)
             if name == self.ENQUEUE_OPERATOR:
                 declare(i, PUSH_WRITES)
-            if name in ('act', 'apply', 'dequeue', 'remember'):
+            if name in ('act', 'apply', 'dequeue', 'remember', 'understand'):
                 declare(i, TREE_WRITES)
             if name == 'visualize' or (name == 'imagine' and not self.sensory_field_enabled):
                 declare(i, LOOK_WRITES)

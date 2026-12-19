@@ -134,9 +134,10 @@ def _attach_tree(model, chooser, rule, column, before, lang):
     # an event phase. No extra case table or grammar network is needed.
     from Language import ModifierLayer
     modifier = binary & lookup(journal.binary[:, 8]).bool()
-    test = C.gather(before[C.BUFFER], top.clamp_min(0))
-    restricted = ModifierLayer.restrict(value, test)
+    restricted = value
     if not getattr(model, 'parallel_wff', False):
+        test = C.gather(before[C.BUFFER], top.clamp_min(0))
+        restricted = ModifierLayer.restrict(value, test)
         value = torch.where(modifier[:, None], restricted, value)
     contract = None
     if getattr(language, '_typed_orders', False):

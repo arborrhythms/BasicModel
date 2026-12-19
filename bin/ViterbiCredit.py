@@ -364,6 +364,8 @@ class CostTape(NamedTuple):
     active: torch.Tensor
     motor: torch.Tensor
     chain: ClosedChain | None = None
+    concurrent: torch.Tensor | None = None
+    nodes: torch.Tensor | None = None
 
     @classmethod
     def empty(cls, like, capacity, lanes, width):
@@ -372,7 +374,13 @@ class CostTape(NamedTuple):
         return cls(zeros(width), zeros(dtype=torch.long)-1, zeros(),
                    zeros(dtype=torch.long), zeros(dtype=torch.bool), zeros(dtype=torch.long)-1)
 
-    def record(self, turn, features, action, cost, episode, active, motor):
+    def parallel(self, roots):
+        # Extra actions are intake, understand and one unary per root.
+        shape = (*self.active.shape, roots + 2)
+        return self._replace(concurrent=self.action.new_full(shape, -1),
+                             nodes=self.action.new_full((*shape[:2], roots + 4), -1))
+
+    def record(self, turn, features, action, cost, episode, active, motor, concurrent=None, nodes=None):
         """Seat each lane in its own sentence page, including asynchronous closes."""
         cap, width = self.active.shape
         batch = action.size(0)
@@ -388,7 +396,9 @@ class CostTape(NamedTuple):
 
         return CostTape(put(self.state, features), put(self.action, torch.where(active, action, -1)),
                         put(self.cost, cost), put(self.episode, episode), put(self.active, active),
-                        put(self.motor, torch.where(active, motor, -1)), self.chain)
+                        put(self.motor, torch.where(active, motor, -1)), self.chain,
+                        None if concurrent is None else put(self.concurrent, concurrent),
+                        None if nodes is None else put(self.nodes, nodes))
 
     def returns(self, terminal, horizon, max_step, max_terminal=1., successor=None, inverse_weight=0., learning=None):
         """Exact segmented suffix returns. A shorter external page may supply

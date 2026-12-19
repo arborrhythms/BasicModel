@@ -434,6 +434,15 @@ class ReferenceClose(nn.Module):
                      else context['identity'] or self.store.occurrence_of(location)
                      for location, context in self.context_records((frame,)).values())
 
+    def prior(self, features, eligible, fresh):
+        """Reference policy on device-resident hypotheses including a new identity."""
+        with torch.autocast(features.device.type, enabled=False):
+            scores = self.logits(features.float())
+            legal = eligible | fresh
+            scores = torch.where(fresh, 0., scores)
+            scores = scores.masked_fill(~legal, torch.finfo(scores.dtype).min)
+            return scores.softmax(-1) * legal
+
     def logits(self, features, cue=None):
         """Score the retained alternatives of the choice."""
         if self.bind_target is not None:

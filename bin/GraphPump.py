@@ -14,6 +14,7 @@ class Pump(NamedTuple):
     node: torch.Tensor | None = None
     seed: torch.Tensor | None = None
     region: torch.Tensor | None = None
+    compilation: object = None
 
     def reset(self, mask, opening):
         return Pump(torch.where(mask[None, :, None], opening.expected, self.expected),
@@ -22,7 +23,8 @@ class Pump(NamedTuple):
                     self.completed,
                     None if self.node is None else torch.where(mask, -1, self.node),
                     None if self.seed is None else torch.where(mask[:, None, None], 0., self.seed),
-                    None if self.region is None else torch.where(mask[:, None], 0, self.region))
+                    None if self.region is None else torch.where(mask[:, None], 0, self.region),
+                    None if self.compilation is None else self.compilation.reset(mask))
 
 
 def opening(model, walk, inputs, live):
@@ -110,6 +112,13 @@ class Ascent(NamedTuple):
     region: torch.Tensor | None = None
 
 
+def cognize(model, tick):
+    """PS -> CS -> SS. Leave the apex open for Attention's edit and read."""
+    perception = model.perceptualSpace(tick)
+    concepts = tick.owner(perception)
+    return model.symbolSpace(concepts)
+
+
 class HeldOrder(NamedTuple):
     """A single logical reading of an occupied Sigma window, local to one pump."""
     lanes: torch.Tensor
@@ -134,6 +143,31 @@ class Descent(NamedTuple):
     down: object = None
     learning: object = None
     held: tuple = ()
+
+
+def apply(tick: Descent, request, compilation, pool=None, scorer=None):
+    """Compile between ascent and descent. No grammar handle crosses this boundary."""
+    import WffCompiler
+    from IntensionProcess import apply as activate
+    reader = tick.reader
+    model = reader.model
+    codes = reader._walk_state.codebook_w
+    effects = WffCompiler.evaluate(request, compilation, codes, model.wff_assignments, pool, scorer)
+    before = tick.inputs.current
+    publish = effects.publish
+    increment = WffCompiler.projection(model, before, codes, effects.idea, publish)
+    field = activate(model._concept_owner(), before.transpose(0, 1).unsqueeze(2),
+                     increment.transpose(0, 1).unsqueeze(2), combine='max')
+    current = torch.where(publish[:, None, None], field.squeeze(2).transpose(0, 1), before)
+    inputs = tick.inputs.with_cognitive(tick.inputs.cognitive_state().with_symbols(current))
+    return tick._replace(inputs=inputs, active=tick.active | publish), effects
+
+
+def imagine(model, tick):
+    """SS -> CS -> PS uses the post-apply field and the original ascent receipts."""
+    intent = model.symbolSpace.reverse(tick)
+    concepts = model._concept_owner().reverse(intent)
+    return model.perceptualSpace.reverse(concepts)
 
 
 def act(reader, inputs, tree, buffer, encoded, acting, live, active):

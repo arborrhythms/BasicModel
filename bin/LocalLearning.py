@@ -223,11 +223,13 @@ def cost_proposals(critic, tape, targets, destinations):
     export MLX lacks indexed writes, so use the equivalent routing matrix.
     """
     rows = torch.stack((tape.action, tape.motor), -1)
+    if tape.concurrent is not None:
+        rows = torch.cat((rows, tape.concurrent), -1)
     active = (rows >= 0) & tape.active[..., None]
     choices = rows.flatten()
     take = active.flatten()
     at = choices.clamp_min(0)
-    features = tape.state.unsqueeze(2).expand(-1, -1, 2, -1).reshape(-1, critic.inputs)
+    features = tape.state.unsqueeze(2).expand(-1, -1, rows.size(-1), -1).reshape(-1, critic.inputs)
     goals = targets[..., None].expand_as(rows).flatten()
     dw, ds, db, dx = critic.corrections(features, choices, goals, take)
     with torch.autocast(features.device.type, enabled=False):
@@ -319,6 +321,8 @@ class LocalTrainingStep:
             horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))
             max_step = min(1., max(0., round_cost() + illegal_operator_cost()))
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
+            if state.concurrent is not None:
+                max_step += (state.concurrent.size(-1) + 2) * round_cost()
             returns = state.returns(parts.float().sum(-1), horizon, max_step, inverse_weight=weight, learning=self)
             return self.cost_credit(network, state, returns)
         # Multi-sentence cost is available only at close. Never repeat

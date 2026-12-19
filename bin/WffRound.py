@@ -18,10 +18,13 @@ def plan(model, chooser, tree, lang, scores, idle, enabled, binary, availability
     roots = C.stack_indices(tree)
     indices = roots.clamp_min(0)
     top = roots[:, 0]
-    columns = chooser._tree_menu_columns
-    # Reuse the existing conceptualize score for a non-destructive read.
-    query = scores[:, columns[language.TREE_OPERATORS.index('conceptualize')]]
-    target = torch.where(active & (query > idle[:, 0]), top, -1)
+    query = language.rule_names.index('understand')
+    margin = scores[:, query] - idle[:, 0]
+    if chooser.training and chooser.temperature > 0:
+        noise = torch.empty_like(margin).uniform_()
+        margin = margin + chooser.temperature * torch.logit(noise, eps=torch.finfo(noise.dtype).eps)
+    reading = active & language.rule_available[query] & (margin >= 0)
+    target = torch.where(reading, top, -1)
     if not chooser.r_apply:
         return Edits(torch.full_like(roots, -1), roots, target)
     rule = binary.clamp(0, chooser.r_reduce-1)
@@ -52,12 +55,31 @@ def plan(model, chooser, tree, lang, scores, idle, enabled, binary, availability
         legal &= typed
     legal &= availability[:, None, chooser.r_reduce:]
     logits = scores.index_select(1, chooser._rule_menu_columns[chooser.r_reduce:])
-    best, chosen = logits[:, None].masked_fill(~legal, -torch.inf).max(-1)
+    # Per-address fit in the same lexical space as the operator concepts.
+    op = language.operator_concept(torch.full_like(local, 2), local)
+    owner = model._concept_owner()
+    rows = owner._concept_allocator.layer(0).concept_rows(op)
+    code = owner.similarity_codebook.W[rows.clamp_min(0)]
+    values = C.gather(tree[C.BUFFER], indices)
+    width = min(code.size(-1), values.size(-1))
+    with torch.autocast(values.device.type, enabled=False):
+        fit = values[..., :width].float() @ code[:, :width].float().T / width
+    logits = logits[:, None] + torch.where(rows >= 0, fit, 0.)
+    best, chosen = logits.masked_fill(~legal, -torch.inf).max(-1)
     requested = eligible & (best > idle[:, :1])
     # Intake and binary have priority over unary node allocation.
     free = (~C.held(tree)).long().sum(1) - (binary >= 0).long() - enabled.long()
     take = requested & (requested.long().cumsum(1) <= free[:, None])
+    target = torch.where((binary >= 0) & chooser._pair_rewrite_rules[rule], -1, target)
     return Edits(torch.where(take, chosen, -1), roots, target)
+
+
+def reserve(tree, rule, push, swaps):
+    """Atomic admission for a reduction plus leaf, before any tree write."""
+    allocating = (rule >= 0) & ~swaps
+    free = (~C.held(tree)).sum(1)
+    accepted = free >= allocating.long() + push.long()
+    return torch.where(accepted, rule, -1), push & accepted, ~accepted
 
 
 def replace(grammar, tree, lang):
@@ -138,20 +160,38 @@ def spill(grammar, push):
     out[C.DEPTH] = depth + load.long() - save.long()
     bank = C.write(bank, used, roots[:, 0], save)
     out[C.RESERVED] = C.write(bank, used-1, torch.full_like(used, -1), load)
-    aux = grammar[4]
     lang = list(columns)
     saved = []
-    for i, store in zip((17, 22, 24), aux.spill):
+    for i, store in zip((17, 22, 24), grammar[4]):
         value = lang[i]
         last = C.gather(store, (used-1).clamp_min(0))
         store = C.write(store, used, value[:, roots.size(1)-1], save)
         saved.append(store)
         lang[i] = C.write(value, depth, last, load)
-    return replace((*grammar[:4], aux._replace(spill=tuple(saved)), *grammar[5:]), tuple(out), lang)
+    return replace((*grammar[:4], tuple(saved), *grammar[5:]), tuple(out), lang)
 
 
-class Work(NamedTuple):
-    spill: tuple
+class Syntax(NamedTuple):
+    """Read-only sentence IR. All tensors are borrowed from one functional version."""
+    tree: tuple
+    generation: torch.Tensor
+    orders: torch.Tensor
+    well_formed: torch.Tensor
+
+
+def snapshot(tree, clause, generation, mandatory, cues):
+    """No execution, reservation, cache write or semantic projection."""
+    from OrderContract import tree_types
+    from ClauseScope import ClauseScope
+    orders = tree_types(tree)[0]
+    root = C.at(tree)
+    single = (tree[C.DEPTH] == 1) & (tree[C.RESERVED] < 0).all(1)
+    typed = C.gather(orders, root.clamp_min(0)) >= 0
+    closed = single & typed & C.closed(tree, **cues)
+    if not mandatory:
+        flags = clause[:, 0, 0]
+        closed &= (flags & (ClauseScope.SYMBOLIZED_LEAF | ClauseScope.UNINTERPRETED_LEAF)) == 0
+    return Syntax(tree, generation, orders, closed)
 
 
 def start(grammar):
@@ -162,14 +202,14 @@ def start(grammar):
     lang = list(columns)
     lang[25] = torch.cat((lang[25], lang[25].new_zeros(b, n, *lang[25].shape[2:])), 1)
     spill = tuple(lang[i].new_zeros(b, n, *lang[i].shape[2:]) for i in (17, 22, 24))
-    return replace((*grammar[:4], Work(spill), *grammar[5:]), tuple(tree), lang)
+    return replace((*grammar[:4], spill, *grammar[5:]), tuple(tree), lang)
 
 
-def reset(tree, aux, mask):
+def reset(tree, spill, mask):
     tree = list(C._initialize_nodes(tree, mask[:, None].expand_as(tree[C.ROWS])))
     tree[C.RESERVED] = torch.where(mask[:, None], -1, tree[C.RESERVED])
     roots = torch.where(mask[:, None], -1, tree[C.ROOTS])
-    return C.with_roots(tree, roots), aux
+    return C.with_roots(tree, roots), spill
 
 
 def finish(grammar):
@@ -177,3 +217,19 @@ def finish(grammar):
     out = list(tree)
     out[C.RESERVED] = tree[C.RESERVED][:, :0]
     return replace(grammar, tuple(out), lang)
+
+
+def credit(language, chooser, tape, cursor, features, chosen, cost, episode,
+           active, stroke, unit, pushing, edits, grammar, node, rule):
+    """One transition, one Bellman target and all actual commands on the page."""
+    tree = grammar[2][0]
+    heads = chooser._rule_menu_columns[chooser.r_reduce:]
+    unary = torch.where(edits.unary >= 0, heads[edits.unary.clamp_min(0)], -1)
+    push = torch.where(pushing, chooser._push_menu_column, -1)
+    read = torch.where(edits.understand >= 0, language.rule_names.index('understand'), -1)
+    actions = torch.cat((push[:, None], read[:, None], unary), 1)
+    nodes = torch.cat((node[:, None], torch.where(stroke >= 0, edits.targets[:, 0], -1)[:, None],
+                       torch.where(pushing, C.at(tree), -1)[:, None], edits.understand[:, None],
+                       torch.where(edits.unary >= 0, edits.targets, -1)), 1)
+    count = (actions >= 0).sum(1) + (stroke >= 0).long() + (node >= 0).long()
+    return tape.record(cursor, features, chosen, cost + unit*count, episode, active, stroke, actions, nodes)
