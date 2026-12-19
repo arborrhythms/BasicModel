@@ -54,9 +54,35 @@ def inject(field, inventory, seed, place):
 
 def attach(model, chooser, rule, column, grammar, inputs):
     """The choice already came from Attention. Only install its syntax here."""
+    sub, sym, (before, lang, feedback), latches, percept, field, lanes = grammar
+    owner = model._concept_owner()
+    regions = None if torch.compiler.is_compiling() else getattr(model, '_compiled_sentence_regions', None)
+    kernel = (regions or {}).get('attach_tree', _attach_tree)
+    tree, columns, node, pair, swap, applied, modifier, source, restricted, missed = kernel(
+        model, chooser, rule, column, before, lang)
+    if field and field[1].size(1) >= 2:
+        arrivals, window, parts = field
+        merged = torch.maximum(window[:, :1], window[:, 1:2])
+        folded = torch.cat((merged, window[:, 2:], torch.zeros_like(merged)), 1)
+        swapped = torch.cat((window[:, 1:2], window[:, :1], window[:, 2:]), 1)
+        moved = torch.where(swap[:, None, None], swapped, folded)
+        field = arrivals, torch.where(pair[:, None, None], moved, window), parts
+    current, seed = highlight(owner, inputs.current, tree, node)
+    # Keep the restricted response in the head basis for the next ascent.
+    head_row = C.gather(before[C.ROWS], source.clamp_min(0))
+    valid = applied & modifier & (head_row >= 0) & (head_row < seed.size(1))
+    at = head_row.clamp(0, seed.size(1) - 1)[:, None, None].expand(-1, 1, 2)
+    response = seed.gather(1, at) * restricted.amax(-1)[:, None, None].clamp(0., 1.)
+    seed = torch.where(valid[:, None, None], seed.scatter(1, at, response), seed)
+    inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(current))
+    grammar = sub, sym, (tree, tuple(columns), feedback), latches, percept, field, lanes
+    return grammar, inputs, node, seed, missed
+
+
+def _attach_tree(model, chooser, rule, column, before, lang):
+    """Update STM and its grammar journal without capturing the sensory carry."""
     language = model.languageSpace
     owner = model._concept_owner()
-    sub, sym, (before, lang, feedback), latches, percept, field, lanes = grammar
     binary = rule < chooser.r_reduce
     local = torch.where(binary, rule, rule - chooser.r_reduce).clamp_min(0)
 
@@ -125,23 +151,7 @@ def attach(model, chooser, rule, column, grammar, inputs):
     columns[17], ended = language.clause_scope.apply(lang[17], choice, column)
     columns[18] = C.write(lang[18], column, ended, applied)
     columns[22] = language.update_unary_history(lang[22], choice)
-    if field and field[1].size(1) >= 2:
-        arrivals, window, parts = field
-        merged = torch.maximum(window[:, :1], window[:, 1:2])
-        folded = torch.cat((merged, window[:, 2:], torch.zeros_like(merged)), 1)
-        swapped = torch.cat((window[:, 1:2], window[:, :1], window[:, 2:]), 1)
-        moved = torch.where(swap[:, None, None], swapped, folded)
-        field = arrivals, torch.where(pair[:, None, None], moved, window), parts
-    current, seed = highlight(owner, inputs.current, tree, node)
-    # Keep the restricted response in the head basis for the next ascent.
-    head_row = C.gather(before[C.ROWS], source.clamp_min(0))
-    valid = applied & modifier & (head_row >= 0) & (head_row < seed.size(1))
-    at = head_row.clamp(0, seed.size(1) - 1)[:, None, None].expand(-1, 1, 2)
-    response = seed.gather(1, at) * restricted.amax(-1)[:, None, None].clamp(0., 1.)
-    seed = torch.where(valid[:, None, None], seed.scatter(1, at, response), seed)
-    inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(current))
-    grammar = sub, sym, (tree, tuple(columns), feedback), latches, percept, field, lanes
-    return grammar, inputs, node, seed, (attempted & ~applied).long()
+    return tree, tuple(columns), node, pair, swap, applied, modifier, source, restricted, (attempted & ~applied).long()
 
 
 def result_peak(field, inventory, seed, place):

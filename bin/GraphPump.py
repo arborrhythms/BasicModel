@@ -366,7 +366,10 @@ def enqueue(reader, ascent, peak, pushing, grammar, publish):
     place = (peak.place if peak.occurrence is None else peak.occurrence).clamp_min(0)
     values = ascent[5].values if peak.occurrence is None else ascent[5].events
     sensory = values[:, s.stream, place]
-    ids, activity = strongest(s.bank.row_ids, sensory)
+    read = (s.regions or {}).get('enqueue_read', strongest) if not torch.compiler.is_compiling() else strongest
+    if read is not strongest and sensory.size(0) > 1:
+        torch._dynamo.maybe_mark_dynamic(sensory, 0)
+    ids, activity = read(s.bank.row_ids, sensory)
     stamp = None
     if ascent[7] is not None:
         stamps, _ = ascent[7]

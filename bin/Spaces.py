@@ -17398,6 +17398,12 @@ class ConceptualSpace(Space):
                     torch._dynamo.maybe_mark_dynamic(source, 2)
                 if held is not None:
                     pooled = torch.cat((pooled, aggregate), 1)
+                # An occupied window has no named cross-order routes.
+                # Its principal symbols use the same preceding order as
+                # its Pi products. Delay and bias are passed separately.
+                if source_seats is not None and getattr(matrix.op, 'bounded_samples', False):
+                    source = source[source_seats]
+                    addresses = addresses[source_seats]
                 return matrix.window(store, source, addresses, delayed, layer._graph_matrix, pooled, seats,
                                      pi_core=pi_core, window_core=window_core, held=held)
             matrix = getattr(layer, '_graph_matrix', None)

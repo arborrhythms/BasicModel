@@ -8675,6 +8675,18 @@ class BasicModel(BaseModel):
                 pump_deposit=_compile_region(GraphPump.deposit, static=True),
                 bind_round=_compile_region(IdentityCredit.bind_round, static=True))
             critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
+            if exact_pump:
+                import GraphTree, LocalLearning, TreeRead
+                self._compiled_sentence_regions.update(
+                    attach_tree=_compile_region(GraphTree._attach_tree),
+                    sigma_updates=_compile_region(LocalLearning.sigma_updates),
+                    enqueue_read=_compile_region(SentenceAttends.strongest))
+                network = getattr(self, 'attention_network', None)
+                if network is not None:
+                    network._compiled_nodes = _compile_region(TreeRead.node_rows, static=True)
+                    network._compiled_units = _compile_region(type(network).units, static=True)
+                    encoding = network.encoding
+                    encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
             if critic is not None:
                 critic._compiled_cost = _compile_region(type(critic).forward, static=True)
             self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition, static=True)

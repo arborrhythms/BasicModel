@@ -148,15 +148,17 @@ def main():
                         calls['window_products'] += pooled.numel()
                         return window(bank, *a, **kw)
                     patch.setattr(Sigma, 'window', count_window)
-                    prepare = timed(Operator.__init__)
-                    def matrix(op, *a, **kw):
-                        if torch.compiler.is_compiling():
-                            return prepare(op, *a, **kw)
-                        prepare(op, *a, **kw)
+                    # Operator.__init__ is also instantiated in the captured
+                    # predictor. Count only the published graph banks.
+                    import SparseGraph
+                    prepare = timed(SparseGraph._bank)
+                    def matrix(*a, **kw):
+                        op = prepare(*a, **kw)
                         calls['matrices'] += 1
                         calls['narrow_rows'] += op.narrow
                         calls['wide_rows'] += len(op.weight) - op.narrow
-                    patch.setattr(Operator, '__init__', matrix)
+                        return op
+                    patch.setattr(SparseGraph, '_bank', matrix)
                 from LocalLearning import LocalLearningSession
                 import GradientProjection
                 import SentenceTraining
