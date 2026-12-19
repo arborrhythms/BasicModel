@@ -141,7 +141,7 @@ class RegisteredRound(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, pending, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False, cost_critic=False, *, replay_action=None):
+                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False, cost_critic=False, parallel=False, *, replay_action=None):
     """Arbitrate the latches before running any stage. Done cancels work.
     Reserve the departing unit even if the new look produces no replacement.
     An addressed image owns only its source record and can coexist with a look.
@@ -191,7 +191,13 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
             # Sensory activation is automatic. The legacy look and fragment
             # columns carry no command, score, or veto in this schedule.
             legal = legal & ~percept
+            if parallel:
+                grammar = grammar & (col != pushes)
+                legal = legal & ((col != 1) | ~available[:, None])
             required = opened & ~(gain > 0)
+            if parallel:
+                # Independent intake can be the only work this round.
+                required = required & ~available
             hold = idle[:, 1] if cost_critic else torch.maximum(idle[:, 1], drive)
             hold = hold.masked_fill(required, -torch.inf)
             exhausted = required & ~(legal & grammar).any(-1)
@@ -204,10 +210,12 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         action, logits, prob, proposal = c
         done = action.eq(1) | ~opened
         push = action.eq(pushes) & (trees > pushes)
+        if parallel and trees > pushes:
+            push = opened & ~done & push_open & legal[:, pushes] & (scores[:, pushes] >= idle[:, 0])
         read = torch.zeros_like(done) if single_pump else ~done & available & (~pending | (push & push_open))
         gain = torch.where(done, 0., gain)
         silent = torch.full_like(action, width)
-        actions = torch.stack((torch.where(read, 0, silent), action,
+        actions = torch.stack((torch.where(push, pushes, silent) if parallel else torch.where(read, 0, silent), action,
                                torch.where(done, 1, torch.where(gain > 0, act, silent))), 1)
         def report(mask, quiet):
             return torch.cat((scores.masked_fill(~mask, -torch.inf), quiet[:, None]), -1).float()

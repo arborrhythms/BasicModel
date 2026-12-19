@@ -18132,6 +18132,12 @@ class BasicModel(BaseModel):
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=True)
+        self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)
+        self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))
+        if self.parallel_wff and not self.single_pump:
+            raise ValueError("parallelWff requires singlePump")
+        if not 1 <= self.wff_assignments <= 16:
+            raise ValueError("wffAssignments must be in [1, 16]")
         self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=False)
         self.inverse_chain_weight = float(TheXMLConfig.get("architecture.inverseChainWeight", default=0.))
         if not 0 <= self.inverse_chain_weight < float("inf"):

@@ -25,6 +25,7 @@ def main():
     parser.add_argument('--occurrence-capacity', type=int,
                         help='Override the packing capacity in the temporary benchmark XML')
     parser.add_argument('--seed', type=int, required=True)
+    parser.add_argument('--parallel-wff', action='store_true')
     parser.add_argument('--sparse-graph', action='store_true')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')
     parser.add_argument('--no-backprop', action='store_true')
@@ -53,6 +54,8 @@ def main():
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
+    if args.parallel_wff:
+        config = config.replace('<architecture>', '<architecture><parallelWff>true</parallelWff>')
     if args.occurrence_capacity is not None:
         config = config.replace('<occurrenceCapacity>64</occurrenceCapacity>',
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')

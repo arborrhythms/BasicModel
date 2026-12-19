@@ -223,7 +223,10 @@ class STMChunks:
         """``[B, C]`` bool: the nodes of each row's tree, those on the vine and
         every child of a held node."""
         from TemporaryPools import BindSymbolLinks
-        return BindSymbolLinks.tree_references(STMChunks.vine(state), state[STMChunks.CHILDREN]) > 0
+        roots = STMChunks.vine(state)
+        if state[STMChunks.RESERVED].size(1):
+            roots = torch.cat((roots, state[STMChunks.RESERVED]), 1)
+        return BindSymbolLinks.tree_references(roots, state[STMChunks.CHILDREN]) > 0
 
     @staticmethod
     def parents(state):
@@ -3844,6 +3847,8 @@ class ShortTermMemory(Memory, Layer):
         # over the vine's entries needs.
         if nodes is None:
             nodes = TheXMLConfig.space('ConceptualSpace', 'stmNodes', default=0) or 0
+        if TheXMLConfig.get("architecture.parallelWff", default=False):
+            nodes = max(256, int(nodes))
         self._init_nodes = max(STMChunks.nodes(self._init_capacity), int(nodes))
         self._order_caps = tuple(order_caps)
         for name, value in zip(STMChunks.FIELDS, STMChunks.empty(

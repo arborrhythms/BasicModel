@@ -1697,6 +1697,7 @@ class Attends:
         if checkpoint is not None:
             checkpoint.start()
         pump = getattr(self.model, 'single_pump', False)
+        parallel = pump and getattr(self.model, 'parallel_wff', False)
         if pump:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
             if stream_carry is not None and buffer.painted is not None and s.has_act:
@@ -1976,6 +1977,11 @@ class Attends:
                                                        encoded, acting_now, cur_live, issuing)
                 # The push and rule masks select the writes on each stream.
                 pushed = {}
+                column = (rounds.turn - 1).expand_as(rule)
+                if parallel:
+                    grammar, inputs, node, seed, missed = GraphTree.attach(
+                        self.model, state.chooser, rule, column, grammar, inputs)
+                    pushing = pushing & STMChunks.room(grammar[2][0]) & (missed == 0)
                 grammar, pushing = GraphPump.enqueue(self, ascent, peak, pushing, grammar, arrive)
                 word = torch.where(pushing, peak.place, -1)
                 if peak.occurrence is None:
@@ -1997,10 +2003,10 @@ class Attends:
                     surface = buffer.surface.observe(s.bank.row_ids, observed,
                                                      eligible, word, expected=carry.expected.detach())
                     buffer = buffer._replace(surface=surface)
-                column = (rounds.turn - 1).expand_as(rule)
                 closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
-                grammar, inputs, node, seed, missed = GraphTree.attach(
-                    self.model, state.chooser, rule, column, grammar, inputs)
+                if not parallel:
+                    grammar, inputs, node, seed, missed = GraphTree.attach(
+                        self.model, state.chooser, rule, column, grammar, inputs)
                 if bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
                     from IdentityCredit import bind_round
                     if not torch.compiler.is_compiling():
@@ -3601,6 +3607,9 @@ class Attends:
                 options['pipeline'] = (*options['pipeline'][:3], None, None, True)
                 if getattr(self.model, 'single_pump', False):
                     options['pipeline'] += (True, critic)
+                    if getattr(self.model, 'parallel_wff', False):
+                        options['pipeline'] += (True,)
+                        push_open = push_open & words_left
         rounds = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
