@@ -125,6 +125,8 @@ class STMChunks:
     # when it is allocated, so a root rebuilt from the same parts is new.
     REMEMBERED = 23
     REGION = 24  # half-open native interval, empty [0, 0)
+    # Optional read-only columns in a WFF round. Not checkpoint fields.
+    TYPES, REACH, IDEA, READY = 25, 26, 27, 28
     OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
     IDENTITY_REF, ACTION = 4, 5
     FIELDS =('buffer', 'depth', 'rule', 'block_ends', 'concept_rows',
@@ -147,7 +149,7 @@ class STMChunks:
     # Fields whose empty value is -1; the rest are zero.
     _MINUS = (RULE, ROWS, IDENTITY, PERCEPTS, CHILDREN, OPERATOR)
     # Fields that are not one value for each node of the tree.
-    _ROW_FIELDS = (DEPTH, VINE, BLOCK_ENDS, RESERVED)
+    _ROW_FIELDS = (DEPTH, VINE, BLOCK_ENDS, RESERVED, TYPES, REACH, IDEA, READY)
 
 
     @staticmethod
@@ -197,8 +199,14 @@ class STMChunks:
         RULE is the grammar operator, never its result. No tick's
         expression order survives in the tree or in its checkpoint.
         """
+        return STMChunks.types(state)[0]
+
+    @staticmethod
+    def types(state):
+        if len(state) > STMChunks.TYPES:
+            return state[STMChunks.TYPES].unbind(-1)
         from OrderContract import tree_types
-        return tree_types(state)[0]
+        return tree_types(state)
 
     @staticmethod
     def nodes(capacity):
@@ -539,7 +547,7 @@ class STMChunks:
         return tuple(result)
 
     @staticmethod
-    def closed(state, *, pending=None, modifier=None):
+    def closed(state, *, pending=None, modifier=None, under=None):
         """``[B]`` bool: whether each row's root is a clause that can be
         remembered: there is a root, and no node at or under it holds an
         operator without an operand. A leaf is closed.
@@ -552,7 +560,8 @@ class STMChunks:
         the right."""
         root = STMChunks.root(state)
         slots = torch.arange(state[STMChunks.ROWS].shape[1], device=root.device)[None]
-        under = STMChunks.under(state, (root >= 0)[:, None] & (slots == root[:, None]))
+        if under is None:
+            under = STMChunks.under(state, (root >= 0)[:, None] & (slots == root[:, None]))
         operator, children = state[STMChunks.OPERATOR], state[STMChunks.CHILDREN]
         waiting = (operator >= 0) & (children[..., 0] < 0)
         if pending is not None:

@@ -1627,9 +1627,6 @@ class Attends:
         bind_links = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None) if self.model.single_pump else None
-        if getattr(self.model, 'parallel_wff', False) and bind_scorer is None:
-            # Use the existing reference policy when the optional critic is off.
-            bind_scorer = resolver
         stm0 = grammar[2][0]
         if bind_links is not None and s.bind_slots > 0:
             d_pool = (int(stm0[STMChunks.BUFFER].shape[-1])
@@ -1709,6 +1706,8 @@ class Attends:
         if parallel:
             import WffRound, WffCompiler
             grammar = WffRound.start(grammar)
+            s.wff_basis = WffCompiler.projection_basis(
+                self.model, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BUFFER].size(-1))
         if pump:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
             if parallel:
@@ -2406,6 +2405,7 @@ class Attends:
                                             issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else ())
                 if parallel:
                     swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
+                    grammar = WffRound.refresh(grammar)
                     generation = carry.compilation.cache.generation
                     syntax = WffRound.snapshot(grammar[2][0], grammar[2][1][17], generation,
                                                s.owner.interpret.mandatory, open_cues(self.model.languageSpace))
@@ -2685,7 +2685,7 @@ class Attends:
             grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         if parallel:
             from Meaning import require_sentence_tensor
-            require_sentence_tensor(~scheduled[1].compilation.overflow, 'WFF joint binding exceeds wffAssignments',
+            require_sentence_tensor(~scheduled[1].compilation.packet_overflow, 'WFF joint binding exceeds wffAssignments',
                                     OverflowError, streams=True)
             self.wff = scheduled[1].compilation
             grammar = WffRound.finish(grammar)
@@ -3534,7 +3534,9 @@ class Attends:
                 apply=rooted,
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
-                remember=((rooted & STMChunks.closed(held_stack, **open_cues(language)) & ~STMChunks.remembered(held_stack)
+                remember=((rooted & STMChunks.closed(held_stack,
+                            under=(STMChunks.gather(held_stack[STMChunks.REACH], STMChunks.root(held_stack).clamp_min(0))
+                                   if len(held_stack) > STMChunks.REACH else None), **open_cues(language)) & ~STMChunks.remembered(held_stack)
                            & (rem_carry[0] < rem_carry[REM_VALID].shape[1]))
                           if rem_carry is not None else torch.zeros_like(rooted)),
             )
@@ -3668,9 +3670,9 @@ class Attends:
                         availability = rules
                         rules = rules & rule_exec & (torch.arange(rules.size(1), device=rules.device) < chooser.r_reduce)
                         if language._typed_orders:
-                            from OrderContract import menu, tree_types
+                            from OrderContract import menu
                             slots_at = STMChunks.stack_indices(held_stack)[:, :2].flip(1).clamp_min(0)
-                            orders, categories = tree_types(held_stack)
+                            orders, categories = STMChunks.types(held_stack)
                             allowed, _ = menu(language._binary_contracts, language._unary_contracts,
                                 orders.gather(1, slots_at), categories.gather(1, slots_at),
                                 held_stack[STMChunks.BLOCK_ENDS])

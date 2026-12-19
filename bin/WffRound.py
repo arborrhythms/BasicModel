@@ -24,7 +24,10 @@ def plan(model, chooser, tree, lang, scores, idle, enabled, binary, availability
         noise = torch.empty_like(margin).uniform_()
         margin = margin + chooser.temperature * torch.logit(noise, eps=torch.finfo(noise.dtype).eps)
     reading = active & language.rule_available[query] & (margin >= 0)
-    target = torch.where(reading, top, -1)
+    composite = C.gather(tree[C.CHILDREN], indices[:, 0])[:, 0] >= 0
+    if len(tree) > C.READY:
+        composite &= ~C.gather(tree[C.READY], indices[:, 0])
+    target = torch.where(reading & composite, top, -1)
     if not chooser.r_apply:
         return Edits(torch.full_like(roots, -1), roots, target)
     rule = binary.clamp(0, chooser.r_reduce-1)
@@ -48,8 +51,8 @@ def plan(model, chooser, tree, lang, scores, idle, enabled, binary, availability
     required = scope.unary[:, 6]
     legal &= (required == 0) | (required == category[..., None])
     if getattr(language, '_typed_orders', False):
-        from OrderContract import tree_types, menu
-        order, cat = tree_types(tree)
+        from OrderContract import menu
+        order, cat = C.types(tree)
         _, typed = menu(language._binary_contracts, language._unary_contracts,
                         order.gather(1, indices), cat.gather(1, indices), tree[C.BLOCK_ENDS])
         legal &= typed
@@ -97,6 +100,9 @@ def write_many(bank, addresses, values, live):
 
 def wrap(model, grammar, edits):
     """Install all disjoint unary parents without serially re-reading a changed stack."""
+    from HostReads import free
+    if free(edits.unary) and not (edits.unary >= 0).any():
+        return grammar
     tree, columns, _ = grammar[2]
     language = model.languageSpace
     scope = language.clause_scope
@@ -177,21 +183,41 @@ class Syntax(NamedTuple):
     generation: torch.Tensor
     orders: torch.Tensor
     well_formed: torch.Tensor
+    reach: torch.Tensor | None = None
 
 
 def snapshot(tree, clause, generation, mandatory, cues):
     """No execution, reservation, cache write or semantic projection."""
-    from OrderContract import tree_types
     from ClauseScope import ClauseScope
-    orders = tree_types(tree)[0]
+    orders = C.orders(tree)
     root = C.at(tree)
     single = (tree[C.DEPTH] == 1) & (tree[C.RESERVED] < 0).all(1)
     typed = C.gather(orders, root.clamp_min(0)) >= 0
-    closed = single & typed & C.closed(tree, **cues)
+    # For a single valid root every held node must belong to it.
+    # Compilation checks reachability separately for external snapshots.
+    closed = single & typed & C.closed(tree, under=C.held(tree), **cues)
     if not mandatory:
         flags = clause[:, 0, 0]
         closed &= (flags & (ClauseScope.SYMBOLIZED_LEAF | ClauseScope.UNINTERPRETED_LEAF)) == 0
-    return Syntax(tree, generation, orders, closed)
+    return Syntax(tree, generation, orders, closed, tree[C.REACH] if len(tree) > C.REACH else None)
+
+
+def refresh(grammar):
+    """Freeze one post-edit type table until the following round commits."""
+    tree, lang, _ = grammar[2]
+    forest = None
+    if len(tree) > C.REACH:
+        # Each new parent takes only old roots. A swap permutes siblings
+        # without changing reachability. Occurrences never have two owners.
+        prior = tree[C.REACH]
+        left, right = tree[C.CHILDREN].unbind(-1)
+        forest = torch.eye(left.size(1), device=left.device, dtype=torch.bool)[None]
+        for child in (left, right):
+            forest = forest | ((child >= 0)[..., None] & C.gather(prior, child.clamp_min(0)))
+    tree = tuple(tree[:C.TYPES])
+    from OrderContract import _resolve_tree_types
+    order, category, reach = _resolve_tree_types(tree, with_reach=True, forest=forest)
+    return replace(grammar, (*tree, torch.stack((order, category), -1), reach), lang)
 
 
 def start(grammar):
@@ -202,12 +228,16 @@ def start(grammar):
     lang = list(columns)
     lang[25] = torch.cat((lang[25], lang[25].new_zeros(b, n, *lang[25].shape[2:])), 1)
     spill = tuple(lang[i].new_zeros(b, n, *lang[i].shape[2:]) for i in (17, 22, 24))
-    return replace((*grammar[:4], spill, *grammar[5:]), tuple(tree), lang)
+    return refresh(replace((*grammar[:4], spill, *grammar[5:]), tuple(tree), lang))
 
 
 def reset(tree, spill, mask):
     tree = list(C._initialize_nodes(tree, mask[:, None].expand_as(tree[C.ROWS])))
     tree[C.RESERVED] = torch.where(mask[:, None], -1, tree[C.RESERVED])
+    if len(tree) > C.TYPES:
+        tree[C.REACH] = torch.where(mask[:, None, None],
+            torch.eye(tree[C.ROWS].size(1), device=mask.device, dtype=torch.bool), tree[C.REACH])
+        tree[C.TYPES] = torch.where(mask[:, None, None], -1, tree[C.TYPES])
     roots = torch.where(mask[:, None], -1, tree[C.ROOTS])
     return C.with_roots(tree, roots), spill
 
@@ -216,7 +246,7 @@ def finish(grammar):
     tree, lang, _ = grammar[2]
     out = list(tree)
     out[C.RESERVED] = tree[C.RESERVED][:, :0]
-    return replace(grammar, tuple(out), lang)
+    return replace(grammar, tuple(out[:C.TYPES]), lang)
 
 
 def credit(language, chooser, tape, cursor, features, chosen, cost, episode,

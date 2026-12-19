@@ -158,7 +158,7 @@ def open_links(carry, links):
             tail.new_zeros(b, k, links.where_wires), tail.new_zeros(b, k, 2))
 
 
-def bind_round(carry, scorer, gate, value, where, truth, order):
+def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None):
     """One mention per lane, addressed by its reserved fresh slot.
 
     Compute native containment, compatibility and continuity in the same
@@ -180,6 +180,13 @@ def bind_round(carry, scorer, gate, value, where, truth, order):
             features.new_zeros(len(value), k, 4), (x-y).square().mean(-1, keepdim=True),
             hubs[..., None].float()), -1)
         weights = scorer.prior(features, eligible, fresh)
+        if capacity is not None and capacity < k:
+            # The fresh slot is the mention's own address. Retain its
+            # residual mass and at most capacity-1 antecedents.
+            chosen = weights.masked_fill(fresh, torch.inf).topk(capacity, dim=1).indices
+            weights = torch.zeros_like(weights).scatter(1, chosen, weights.gather(1, chosen))
+            weights = weights / weights.sum(1, keepdim=True).clamp_min(1.e-12)
+            eligible = eligible & (weights > 0)
     def write(old, new):
         return torch.where(fresh.reshape(*fresh.shape, *([1]*(old.ndim-2))), new[:, None].to(old), old)
     tail = torch.maximum(tail, weights[..., None].to(tail) * truth[:, None])

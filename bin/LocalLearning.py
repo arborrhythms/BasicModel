@@ -222,15 +222,12 @@ def cost_proposals(critic, tape, targets, destinations):
     Eager bricks scatter directly into private Q buffers. During graph
     export MLX lacks indexed writes, so use the equivalent routing matrix.
     """
-    rows = torch.stack((tape.action, tape.motor), -1)
-    if tape.concurrent is not None:
-        rows = torch.cat((rows, tape.concurrent), -1)
-    active = (rows >= 0) & tape.active[..., None]
+    rows, active, goals = tape.witnesses(targets)
     choices = rows.flatten()
     take = active.flatten()
     at = choices.clamp_min(0)
     features = tape.state.unsqueeze(2).expand(-1, -1, rows.size(-1), -1).reshape(-1, critic.inputs)
-    goals = targets[..., None].expand_as(rows).flatten()
+    goals = goals.flatten()
     dw, ds, db, dx = critic.corrections(features, choices, goals, take)
     with torch.autocast(features.device.type, enabled=False):
         if torch.compiler.is_compiling():
@@ -260,6 +257,7 @@ class LocalTrainingStep:
         self.changes = {}
         self.stats = {}
         self.progress_widths = {}
+        self.composers = set()
         self.simplex = set()
         self.active = True
 
@@ -313,6 +311,35 @@ class LocalTrainingStep:
             correction = (logit(old + change) - logit(old)) / network.SIGMA_PI_LOGIT_SCALE
             correction = torch.where(linked[..., None], correction, 0.).clamp(-1., 1.)
             real_target(network.write, previous.reshape(-1, hidden), correction.reshape(-1, own), self.q)
+
+    @torch.no_grad()
+    def composition(self, layer, ports, code, pair, target, live):
+        """Normalized local delta with a tied row inverse on the active basis.
+
+        Match the composed intension to the lexical head carried by the
+        grammar. The inverse residual measures how well that target
+        reconstructs each observed role and conjunction. No chooser tape.
+        """
+        with torch.autocast(ports.device.type, enabled=False):
+            left, right = ports.float().unbind(1)
+            x = torch.stack((left, right, left * right, left), 1)
+            mode = torch.arange(4, device=x.device) < 3
+            mask = (mode == pair[:, None]) & live[:, None]
+            x = x * mask[..., None, None]
+            key = code.float().clamp(0, 1)
+            basis = torch.stack((1 - key, key), 1)
+            w = (basis[:, :, None] * layer.weight.float()).sum(1) * mask[..., None]
+            y = target.float()
+            pred = (w[..., None]*x).sum(1)
+            fwd = (x * (y-pred)[:, None]).sum(-1) / x.square().sum((1,3))[:, None].clamp_min(1.e-6)
+            inverse = w / w.square().sum(1, keepdim=True).clamp_min(1.e-6)
+            remainder = x - inverse[..., None] * y[:, None]
+            rev = (remainder * y[:, None]).sum(-1) / y.square().sum(-1)[:, None].clamp_min(1.e-6)
+            # Invert the row pseudoinverse locally (a scaled reflection).
+            rev = w.square().sum(1, keepdim=True)*rev - 2*w*(w*rev).sum(1,keepdim=True)
+            update = (basis[:, :, None] * (fwd + rev).clamp(-1,1)[:, None]).sum(0)
+            self.composers.add(layer.weight)
+            self.reconstruct(layer.weight, update / live.sum().clamp_min(1))
 
     def attention(self, network, state, parts):
         if getattr(network, 'sigma_pi_critic', False):
@@ -390,7 +417,12 @@ class LocalTrainingStep:
                     scale = (a*b).sum(1, keepdim=True).clamp_max(0) / a.square().sum(1, keepdim=True).clamp_min(1.e-20)
                     combined = (a + b - scale*a).reshape_as(p)
             step = self.lr * combined
-            if p in self.simplex:
+            if p in self.composers:
+                weights = (p.float() + step).clamp(0, 1)
+                binary = weights[:, :3]
+                binary = binary / binary.sum(1, keepdim=True).clamp_min(1.)
+                updates[p] = torch.cat((binary, weights[:, 3:]), 1).to(p)
+            elif p in self.simplex:
                 from SigmaPiOperator import column_simplex
                 weights = (p.float() + step).reshape(-1, p.shape[-1])
                 updates[p] = column_simplex(weights)[0].view_as(p).to(p)
@@ -477,7 +509,7 @@ class LocalLearningSession(LocalTrainingStep):
             if type(module).__name__ == "Sigma4" and module.normalized:
                 self.predictor_columns.add(module.weight)
             if type(module).__name__ in {
-                'MLPTransformChooser', 'ReferenceClose',
+                'MLPTransformChooser', 'ReferenceClose', 'Composer',
                 'FieldReadout', 'ActivationPredictor', 'MotorNetwork', 'LookNetwork'
             }:
                 object.__setattr__(module, '_local_session', self)

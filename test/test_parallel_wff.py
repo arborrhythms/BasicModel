@@ -244,7 +244,7 @@ def test_parallel_snapshot_at_capacity_and_atomic_reservation():
     edits = w.plan(model, chooser, tree, columns, torch.ones(1,3), torch.zeros(1,3),
                    yes, zero, torch.ones(1,2,dtype=torch.bool), yes)
     assert edits.unary.tolist() == [[-1,-1,0,0]]
-    assert edits.understand.item() == 3
+    assert edits.understand.item() == -1  # lexical leaf
     grammar = w.wrap(model, grammar, edits)
     before, columns, _ = grammar[2]
     choice = Attachment(zero+1, zero, zero, zero+2, yes, yes, zero, zero+1,
@@ -257,6 +257,14 @@ def test_parallel_snapshot_at_capacity_and_atomic_reservation():
     assert after[C.CHILDREN][0,roots[-2]].tolist() == [2,3]
     assert after[C.CHILDREN][0,roots[:2],0].tolist() == [0,1]
     assert C.vine(tree).tolist() == [[0,1,2,3]]
+    from WffCompiler import start, view
+    cache = start(reduced, 1).cache
+    def read_target():
+        return w.plan(model, chooser, view(reduced, cache), columns, torch.ones(1,3),
+                      torch.zeros(1,3), yes, zero-1, torch.ones(1,2,dtype=torch.bool), yes).understand
+    assert torch.equal(read_target(), C.at(reduced))
+    cache.ready[0, C.at(reduced)] = True
+    assert read_target().item() == -1
     assert torch.equal(after[C.BUFFER][0,:4], tree[C.BUFFER][0,:4])
 
 
@@ -349,3 +357,185 @@ def test_lca_disjoint_uncertain_clauses_fit_and_joint_overflow_is_reported():
                                     OverflowError, streams=True)
             assert not packet.sound().any()
     assert understand(f,addr(6),Cache.empty(f),mixed,9).complete.all()
+
+
+def test_local_composer_learns_only_live_roles_and_has_a_bounded_output():
+    from WffFrontier import Composer
+    from LocalLearning import LocalTrainingStep
+    layer = Composer(3)
+    ports = torch.tensor([[[[.5, .1]]*3, [[.2, .4]]*3]]).expand(2,-1,-1,-1)
+    key = torch.full((2, 3), .3)
+    pair = torch.tensor([True, False])
+    x, y = ports.unbind(1)
+    before = layer(x, y, key, pair, ~pair)
+    before.sum().backward()
+    assert layer.weight.grad[:, :3].abs().sum() > 0
+    assert torch.equal(before[1], x[1].flip(-1))
+    with torch.no_grad():
+        learn = LocalTrainingStep(.1)
+        learn.composition(layer, ports, key, pair, torch.ones_like(x), pair)
+        assert torch.equal(before, layer(x, y, key, pair, ~pair))
+        learn.publish_offline()
+        after = layer(x, y, key, pair, ~pair)
+        assert not torch.equal(before[0], after[0])
+        assert torch.equal(before[1], after[1])
+        assert (after >= 0).all() and (after <= 1).all()
+
+
+def test_compiler_rollover_clears_private_state_only_on_advanced_lanes():
+    from WffCompiler import start
+    tree = C.empty(2, 3, 4, nodes=8, percepts=1)
+    mask = torch.tensor([True, False])
+    state = start(tree, 2, (torch.ones(2, 4, dtype=torch.bool), torch.ones(2, 4, 2)))
+    failed = torch.ones_like(mask)
+    state = state._replace(overflow=failed, packet_overflow=failed)
+    reset = state.reset(mask)
+    assert torch.equal(reset.overflow, ~mask)
+    assert reset.packet_overflow.all()
+    for before, after in zip(state.proposals, reset.proposals):
+        assert before.dtype == after.dtype
+        assert not after[0].any() and torch.equal(after[1], before[1])
+
+
+def test_bind_without_critic_and_saturated_or_wide_mention_banks():
+    from GraphTree import Attachment
+    from OrderContract import rule_id
+    from IdentityCredit import open_links
+    from TemporaryPools import BindSymbolLinks
+    from ReferenceClose import ReferenceClose
+    from WffCompiler import Request, start, evaluate
+    from WffRound import snapshot
+    yes, zero = torch.tensor([True]), torch.tensor([0])
+    one = zero + 1
+    tree = C.empty(1, 3, 3, nodes=8, percepts=1, order_caps=(4,4))
+    value, truth = torch.rand(1,3), torch.rand(1,2)
+    tree, _ = C.deposit(tree, value, yes, row=zero, truth=truth)
+    bind = Attachment(one, zero, zero, one, yes, yes, zero, one, one, zero-1, one,
+                      value, zero + rule_id('bind'))
+    tree = tuple(C.apply_choice(tree, bind))
+    request = Request(snapshot(tree, None, zero, True, {}), addr(-1), yes, zero-1)
+    codes = torch.rand(8,3)
+    result = evaluate(request, start(tree, 1), codes, 8)
+    assert result.publish.all()
+    torch.testing.assert_close(result.idea, value[..., None] * truth[:, None])
+    for width, used in ((8, 8), (13, 12)):
+        links = BindSymbolLinks(1, bind_slots=width, width=3, where_wires=24)
+        pool = open_links(links.initial_loop_carry(1, width=3, device='cpu', dtype=torch.float32), links)
+        pool[2].zero_()
+        pool[4][:, :used] = True
+        pool[5][:, :used] = True
+        pool[6].fill_(2)
+        end = evaluate(request, start(tree, 1, pool), codes, 8, pool, ReferenceClose(None))
+        assert end.publish.all() and not end.state.overflow.any()
+        if used == width:
+            torch.testing.assert_close(end.idea, result.idea)
+            assert all(torch.equal(a,b) for a,b in zip(end.pool, pool))
+        else:
+            weights = end.pool[7][0, used]
+            assert weights.count_nonzero() == 8
+            torch.testing.assert_close(weights.sum(), torch.tensor(1.))
+
+
+def test_concurrent_commands_share_one_suffix_and_update_critic():
+    from types import SimpleNamespace
+    from AttentionNetwork import OperatorCritic
+    from LocalLearning import LocalTrainingStep
+    from ViterbiCredit import CostTape
+    from WffRound import Edits, credit
+    grammar = make_tree(2)
+    names = ('binary', 'enqueue', 'understand', 'interpret', 'non', 'unused')
+    critic = OperatorCritic(names, 8)
+    chooser = SimpleNamespace(_rule_menu_columns=torch.tensor([0,3,4]), r_reduce=1, _push_menu_column=1)
+    state = torch.ones(1,8)
+    tape = CostTape.empty(state, 2, 1, 8).parallel(2)
+    zero = torch.tensor([0])
+    yes = zero == 0
+    edits = Edits(torch.tensor([[0,1]]), torch.tensor([[1,0]]), zero+1)
+    tape = credit(SimpleNamespace(rule_names=names), chooser, tape, zero, state, zero,
+                  zero.float(), zero, yes, zero-1, .01, yes, edits, grammar, zero, zero)
+    targets = tape.returns(torch.ones(1), 2, .1)
+    rows, active, goals = tape.witnesses(targets)
+    assert rows[active].tolist() == [0,1,2,3,4]
+    assert (goals[active] == targets[0,0]).all()
+    learner = LocalTrainingStep(.1)
+    learner.cost_credit(SimpleNamespace(critic=critic, write=None), tape, targets)
+    learner.publish_offline()
+    assert critic.coverage.tolist() == [1,1,1,1,1,0,0]
+    assert critic(state)[0,:5].ne(0).all()
+
+
+def test_attention_idea_coordinates_are_separate_from_lexical_buffer():
+    from WffCompiler import start, view
+    tree = make_tree()[2][0]
+    cache = start(tree, 1).cache
+    cache.idea[0, 2, 3] = torch.tensor([.4, .9])
+    cache.ready[0, 2] = True
+    columns = view(tree, cache)
+    assert columns[C.BUFFER] is tree[C.BUFFER]
+    assert torch.equal(columns[C.IDEA], cache.idea)
+    assert torch.equal(columns[C.READY], cache.ready)
+
+
+def test_incremental_idle_leaf_and_cached_ports_do_not_extract_scalars():
+    from WffFrontier import incremental
+    from HostReads import accelerator_rules
+    f = formula([(-1,-1), (-1,-1), (0,1), (2,0)])
+    cache = understand(f, addr(2), Cache.empty(f)).cache
+    values = torch.where(cache.ready[..., None, None], cache.idea, f.values)
+    ready = cache.ready | (f.children == -1).all(-1)
+    samples = [(addr(i).node.clamp_min(0), addr(i).node >= 0) for i in (-1, 0, 2, 3)]
+    with accelerator_rules(), torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as prof:
+        results = [incremental(f, slot, active, ready, values) for slot, active in samples]
+    assert not any(e.key in ('aten::item','aten::_local_scalar_dense') for e in prof.key_averages())
+    assert [int(r[2]) for r in results] == [0,0,0,1]
+    torch.testing.assert_close(results[-1][1][:, 3], understand(f, addr(3), cache).idea)
+
+
+def test_forest_snapshot_types_and_reach_match_reference_after_swap():
+    from OrderContract import rule_id, tree_types
+    from TemporaryPools import BindSymbolLinks
+    from WffRound import refresh, replace
+    grammar = make_tree(3)
+    tree, columns, _ = grammar[2]
+    state = list(tree)
+    state[C.BLOCK_ENDS] = C.block_ends(1, (3,3,3), 'cpu')
+    state[C.ROWS][:, :3] = torch.tensor([0, 3, 1])
+    for i, (rule, links) in enumerate((('surface', (0,1)), ('bind', (3,-1)),
+                                       ('surface', (4,2)), ('surface', (1,0))), 3):
+        seat = i if i < 6 else 3
+        state[C.CHILDREN][:,seat] = torch.tensor(links)
+        state[C.RULE][:,seat] = rule_id(rule)
+        grammar = refresh(replace(grammar, tuple(state), columns))
+        state = list(grammar[2][0])
+        expected = tree_types(tuple(state[:C.TYPES]))
+        assert torch.equal(state[C.TYPES], torch.stack(expected, -1))
+        assert torch.equal(state[C.REACH], BindSymbolLinks.closure(state[C.CHILDREN]).bool())
+
+
+def test_reuse_exported_frontier_across_choices_and_live_weight_updates():
+    from HostReads import HostReads, accelerator_rules
+    from WffFrontier import Composer, plain_frontier
+    f = formula([(-1,-1), (-1,-1), (0,1), (2,-1)])
+    layer = Composer(3)
+    f = f._replace(weight=layer.weight, identity=torch.zeros_like(f.valid))
+    reach = torch.ones_like(f.valid)
+    cache = Cache.empty(f)
+    with torch.no_grad(), accelerator_rules():
+        first = plain_frontier(layer, f, addr(3), cache, reach)
+        graph = layer._frontier[1]
+        expected = understand(f, addr(3), cache)
+        torch.testing.assert_close(first.idea, expected.idea)
+        layer.weight[:, 3].zero_()
+        swapped = f.children.clone()
+        swapped[:, 2] = swapped[:, 2].flip(1)
+        f = f._replace(children=swapped)
+        for node in (-1, 2, 3):
+            address = addr(node)
+            with HostReads() as reads:
+                actual = plain_frontier(layer, f, address, cache, reach)
+            reads.assert_boundary()
+            assert layer._frontier[1] is graph
+            expected = understand(f, address, cache)
+            torch.testing.assert_close(actual.idea, expected.idea)
+            assert torch.equal(actual.cache.ready, expected.cache.ready)
+        assert first.idea.any() and not actual.idea.any()

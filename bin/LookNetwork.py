@@ -319,10 +319,16 @@ class SharedEncoding(_CodebookBank, nn.Module):
         from architecture import WHERE_WIRES, WHEN_WIRES, STATE_WIRES
         from Proprioception import SEATS
         self.rows = int(rows)
+        from util import TheXMLConfig
         self.stack = (int(stack[0]), int(stack[1]))
+        self.wff_width = 2 * self.stack[1] if (concept_dim and self.stack[0] and
+            TheXMLConfig.get('architecture.parallelWff', default=False)) else 0
         self.concept_dim = int(concept_dim)
         self._codebook_ref = None if codebook is None else weakref.ref(codebook)
         self._language_ref = None if language is None else weakref.ref(language)
+        if self.wff_width:
+            from WffFrontier import Composer
+            self.wff_composer = Composer(self.stack[1])
         self._inv_norm_cache = None
         self._field_cache = {}
         speech = getattr(language, 'parts_of_speech', None)
@@ -349,6 +355,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
         else:
             self.fields_width = 4 * self.rows
             self.stm_width = STMChunks.request_width(*self.stack)
+        self.stm_width += self.wff_width
 
     def clear_caches(self):
         """Release the cached codebook rows and field summaries."""
@@ -465,8 +472,18 @@ class SharedEncoding(_CodebookBank, nn.Module):
         ordered = torch.cat((C.gather(values, seats), C.gather(metadata, seats)), -1)
         ordered = torch.where((roots >= 0)[..., None], ordered, 0.)
         operands = torch.cat((torch.bmm(weights, values), torch.bmm(weights, metadata)), -1).to(like)
-        return torch.cat((ordered.flatten(1), operands.flatten(1),
-                          (roots + 1).to(like) / count, scalar(n.depth) / self.stack[0]), -1)
+        pieces = (ordered.flatten(1), operands.flatten(1),
+                  (roots + 1).to(like) / count, scalar(n.depth) / self.stack[0])
+        if self.wff_width:
+            # Preserve coordinates and polarity independently, with no change
+            # to the lexical stack read by the grammar and motor operators.
+            poles = like.new_zeros(len(like), self.wff_width)
+            if len(tree.graph) > C.READY:
+                ready = (roots >= 0) & C.gather(tree.graph[C.READY], seats)
+                ideas = C.gather(tree.graph[C.IDEA], seats)
+                poles = torch.where(ready[..., None, None], ideas, 0.).amax(1).flatten(1).to(like)
+            pieces = (*pieces, poles)
+        return torch.cat(pieces, -1)
 
     @staticmethod
     def _tail_features(cognitive_state, device, dtype):

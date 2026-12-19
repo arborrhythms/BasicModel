@@ -152,10 +152,20 @@ def apply(tick: Descent, request, compilation, pool=None, scorer=None):
     reader = tick.reader
     model = reader.model
     codes = reader._walk_state.codebook_w
-    effects = WffCompiler.evaluate(request, compilation, codes, model.wff_assignments, pool, scorer)
+    composer = getattr(getattr(model, 'shared_encoding', None), 'wff_composer', None)
+    effects = WffCompiler.evaluate(request, compilation, codes, model.wff_assignments, pool, scorer, composer)
+    if effects.witness is not None:
+        from LocalLearning import local
+        step = local(composer)
+        if step is not None:
+            step.composition(composer, *effects.witness)
     before = tick.inputs.current
     publish = effects.publish
-    increment = WffCompiler.projection(model, before, codes, effects.idea, publish)
+    from HostReads import free
+    if free(publish) and not publish.any():
+        return tick, effects
+    basis = getattr(reader._walk_state, 'wff_basis', codes)
+    increment = WffCompiler.projection(model, before, basis, effects.idea, publish)
     field = activate(model._concept_owner(), before.transpose(0, 1).unsqueeze(2),
                      increment.transpose(0, 1).unsqueeze(2), combine='max')
     current = torch.where(publish[:, None, None], field.squeeze(2).transpose(0, 1), before)
@@ -385,7 +395,9 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
     tree, slot = STMChunks.deposit(
         tree, value, rows & (peak.row >= 0), row=peak.row,
         activation=peak.evidence.sum(-1), truth=peak.evidence,
-        where=where, when=when, chunk_state=stamp, replace_lowest_recency=True)
+        where=where, when=when, chunk_state=stamp,
+        # Parallel admission has already made room or refused this leaf.
+        replace_lowest_recency=len(tree) <= STMChunks.TYPES)
     if peak.span is not None:
         tree = STMChunks.put(tree, slot, {STMChunks.REGION: peak.span}, slot >= 0)
     tree, _ = STMChunks.hold(tree, percepts, activity, rows, slot)

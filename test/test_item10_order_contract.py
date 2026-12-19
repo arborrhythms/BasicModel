@@ -50,7 +50,10 @@ def test_derived_type_changes_with_seats_and_ordered_operands_in_one_graph():
     state = apply(tree([4, 7]), 'part')
     # The same live node can become an operand in another expression.
     state, _ = C.deposit(state, torch.ones(1, 6), torch.tensor([True]), row=torch.tensor([0]))
-    state = apply(state, 'compound')
+    # Binary bind has the first operand's category and the second's
+    # order. Seat the idea first and the changing relation second.
+    state = C.with_roots(state, state[C.ROOTS][:, [1, 0, 2, 3]])
+    state = apply(state, 'bind')
     assert state[C.RESERVED].numel() == 0
     assert C.positions(state)[0, :5].tolist() == [-1, -1, -1, -1, 0]
     compiled = torch.compile(tree_types, backend='eager', fullgraph=True)

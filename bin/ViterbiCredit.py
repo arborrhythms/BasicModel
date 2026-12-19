@@ -400,6 +400,13 @@ class CostTape(NamedTuple):
                         None if concurrent is None else put(self.concurrent, concurrent),
                         None if nodes is None else put(self.nodes, nodes))
 
+    def witnesses(self, returns):
+        """Each executed command owns the same transition and successor value."""
+        rows = torch.stack((self.action, self.motor), -1)
+        if self.concurrent is not None:
+            rows = torch.cat((rows, self.concurrent), -1)
+        return rows, self.active[..., None] & (rows >= 0), returns[..., None].expand_as(rows)
+
     def returns(self, terminal, horizon, max_step, max_terminal=1., successor=None, inverse_weight=0., learning=None):
         """Exact segmented suffix returns. A shorter external page may supply
         (next Q, legal, episode) to bootstrap lanes continuing past its cut.

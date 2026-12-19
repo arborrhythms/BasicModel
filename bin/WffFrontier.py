@@ -10,6 +10,8 @@ class Formula(NamedTuple):
     valid: torch.Tensor        # B,N, local type and arity checks
     values: torch.Tensor       # B,N,D,2
     generation: torch.Tensor   # B
+    weight: torch.Tensor | None = None
+    identity: torch.Tensor | None = None
 
 
 class Cache(NamedTuple):
@@ -35,6 +37,7 @@ class Result(NamedTuple):
     overflow: torch.Tensor
     slots: torch.Tensor | None = None
     pool: tuple | None = None
+    values: torch.Tensor | None = None
 
 
 class Temporal(NamedTuple):
@@ -64,16 +67,32 @@ def take(bank, index):
     return bank[b.reshape(-1, *([1]*(index.ndim-1))), index]
 
 
-def compose(left, right, code, pair, negate):
-    """One diagonal Sigma/Pi bank conditioned by the operator's concept.
-    Positive role weights sum to 3/4. The remaining 1/4 is the
-    conjunction of both ports. Unary NOT exchanges only the body lanes.
-    """
-    key = code.clamp(0, 1)[..., None]
-    sigma = (.5 + .125*key)*left + (.25 - .125*key)*right
-    product = left * right
-    unary = torch.where(negate[..., None, None], left.flip(-1), left * (.5 + .5*key))
-    return torch.where(pair[..., None, None], sigma + .25*product, unary)
+def initial(width, device=None):
+    # Two endpoints of the operator code. Columns are the left, right,
+    # product and unary coefficients. Start at the previous response.
+    return torch.tensor([[.5, .25, .25, .5], [.625, .125, .25, 1.]],
+                        device=device).unsqueeze(-1).repeat(1, 1, width)
+
+
+class Composer(torch.nn.Module):
+    """Typed, shared diagonal Sigma over the two ports and their Pi product."""
+
+    def __init__(self, width):
+        super().__init__()
+        self.weight = torch.nn.Parameter(initial(width))
+
+    def forward(self, left, right, code, pair, negate):
+        return compose(left, right, code, pair, negate, self.weight)
+
+
+def compose(left, right, code, pair, negate, weight=None):
+    if weight is None:
+        weight = initial(left.size(-2), left.device)
+    key = code.clamp(0, 1)
+    a, b, p, u = torch.lerp(weight[0], weight[1], key.unsqueeze(-2)).unbind(-2)
+    binary = a[..., None]*left + b[..., None]*right + p[..., None]*(left*right)
+    unary = torch.where(negate[..., None, None], left.flip(-1), left * u[..., None])
+    return torch.where(pair[..., None, None], binary, unary).to(left)
 
 
 class Routes(NamedTuple):
@@ -165,8 +184,26 @@ def marginal(values, plan):
     return torch.where(q == 1, exists, torch.where(q == 2, forall, mean))
 
 
+def incremental(f, slot, active, ready, values):
+    """Read at most two ports per stream. Never evaluate a second level."""
+    n = ready.size(1)
+    children = take(f.children, slot)
+    left, right = children.clamp(0, n-1).unbind(-1)
+    pair = children[:, 1] >= 0
+    take_step = (active & ~take(ready, slot) & (children[:, 0] >= 0)
+                 & take(ready, left) & (~pair | take(ready, right)))
+    a = take(values, left)
+    result = compose(a, take(values, right), take(f.operator, slot),
+                     pair, take(f.negate, slot), f.weight)
+    if f.identity is not None:
+        result = torch.where(take(f.identity, slot)[:, None, None], a, result)
+    put = take_step[:, None] & (torch.arange(n, device=slot.device) == slot[:, None])
+    return ready | put, torch.where(put[..., None, None], result[:, None], values), take_step
+
+
 def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | None = None,
-               capacity: int = 8, temporal: Temporal | None = None) -> Result:
+               capacity: int = 8, temporal: Temporal | None = None,
+               reachable: torch.Tensor | None = None) -> Result:
     """Evaluate a requested occurrence. An inactive address is -1.
     Only cache closed targets. A malformed dependency cannot become ready.
     """
@@ -213,13 +250,32 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
     def advance(step, ready, values, slots, overflow, pool):
         frontier = valid & ~ready & (f.children[..., 0] >= 0) & ready.gather(1, left)
         frontier = frontier & (~pair | ready.gather(1, right))
+        if plan is None and temporal is None:
+            # The active frontier can be much narrower than the arena.
+            # Process a bounded group, leaving the rest live for the next
+            # iteration. At least one node retires per productive iteration.
+            frontier = frontier & (active & ~take(ready, slot))[:, None]
+            if reachable is not None:
+                frontier = frontier & reachable
+            live, ix = frontier.long().topk(min(n, 8), 1)
+            a = take(values, left.gather(1, ix))
+            b = take(values, right.gather(1, ix))
+            fresh = compose(a, b, take(f.operator, ix), pair.gather(1, ix),
+                            f.negate.gather(1, ix), f.weight)
+            if f.identity is not None:
+                fresh = torch.where(take(f.identity, ix)[..., None, None], a, fresh)
+            ix4 = ix[..., None, None].expand_as(fresh)
+            out = values.scatter(1, ix4, torch.where(live.bool()[..., None, None], fresh, take(values, ix)))
+            return (torch.where(frontier.any(), step + 1, n),
+                    ready.scatter(1, ix, ready.gather(1, ix) | live.bool()),
+                    out, slots.clone(), overflow.clone(), pool)
         a, b = take(values, left), take(values, right)
         if plan is None:
-            fresh = compose(a, b, f.operator, pair, f.negate)
+            fresh = compose(a, b, f.operator, pair, f.negate, f.weight)
         else:
             a = a.gather(2, plan.left[..., None,None].expand_as(a))
             b = b.gather(2, plan.right[..., None,None].expand_as(b))
-            fresh = compose(a, b, f.operator[:, :, None], pair[..., None], f.negate[..., None])
+            fresh = compose(a, b, f.operator[:, :, None], pair[..., None], f.negate[..., None], f.weight)
             fresh = marginal(fresh, plan)
         if temporal is not None:
             from IdentityCredit import bind_round
@@ -234,20 +290,24 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
             truth = take(temporal.truth, child)
             old = pool[4]
             pool = bind_round(pool, temporal.scorer, issue, operand.amax(-1),
-                              take(temporal.where, child), truth, take(temporal.orders, child))
+                              take(temporal.where, child), truth, take(temporal.orders, child),
+                              capacity=capacity)
             added = pool[4] & ~old
             created = added.any(1)
             picked = added.long().argmax(1)
             selected = (torch.arange(n, device=slot.device) == index[:, None]) & created[:, None]
             slots = torch.where(selected, picked[:, None], slots)
             weights = take(pool[7], picked)
-            excess = created & ((weights > 0).sum(1) > capacity)
-            overflow = overflow | excess
+            # A full identity bank cannot reserve a new edge. Retain
+            # the bound value without stealing an existing mention.
+            passthrough = pending & (torch.arange(n, device=slot.device) == index[:, None]) & ~created[:, None]
+            overflow = overflow.clone()
             with torch.autocast(values.device.type, enabled=False):
                 candidates = pool[1].float()[..., None] * pool[0].float()[:, :, None, :]
                 mixture = (weights.float()[..., None, None] * candidates).sum(1)
             fresh = torch.where(selected[..., None, None], mixture[:, None].to(fresh), fresh)
-            frontier = frontier & (~temporal.bind | selected) & ~overflow[:, None]
+            fresh = torch.where(passthrough[..., None, None], a, fresh)
+            frontier = frontier & (~temporal.bind | selected | passthrough)
         else:
             slots = slots.clone()
             overflow = overflow.clone()
@@ -256,8 +316,19 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
         return (torch.where(frontier.any(), step + 1, n), ready | frontier,
                 torch.where(mask, fresh, values), slots, overflow, pool)
 
-    step, ready, values, slots, overflow, pool = torch.while_loop(condition, advance,
-        (slot.new_zeros(()), ready.contiguous(), values.contiguous(), slots, overflow, pool))
+    from HostReads import free
+    direct = plan is None and temporal is None
+    first = torch.zeros_like(active)
+    if direct:
+        ready, values, first = incremental(f, slot, active, ready, values)
+    # A mixed batch may also contain deep targets. Do not advance the
+    # completed lanes a second time. One-step and deep work overlap in depth.
+    remaining = active & ~take(ready, slot)
+    step = slot.new_zeros(())
+    if not free(remaining) or remaining.any():
+        step, ready, values, slots, overflow, pool = torch.while_loop(condition, advance,
+            (step, ready.contiguous(), values.contiguous(), slots, overflow, pool))
+    step = torch.maximum(step, first.any().long())
     complete = active & take(ready, slot) & ~overflow
     answer = take(values if plan is None else values[:, :, 0], slot)
     write = complete[:, None] & (torch.arange(n, device=slot.device) == slot[:, None])
@@ -274,4 +345,35 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
         base, slots, pool = cache.idea, None, None
     idea = torch.where(write[..., None, None], answer[:, None], base)
     return Result(Cache(idea, current | write, f.generation),
-                  torch.where(complete[:, None,None], answer, 0.), complete, step, overflow, slots, pool)
+                  torch.where(complete[:, None,None], answer, 0.), complete, step, overflow, slots, pool, values)
+
+
+class _PlainFrontier(torch.nn.Module):
+    """Shape-specialized control flow. All weights and state remain inputs."""
+
+    def forward(self, children, code, negate, valid, values, generation, weight,
+                identity, slot, idea, ready, version, reachable):
+        f = Formula(children, code, negate, valid, values, generation, weight, identity)
+        result = understand(f, Address(slot, generation), Cache(idea, ready, version),
+                            reachable=reachable)
+        return (result.cache.idea, result.cache.ready, result.idea, result.complete,
+                result.steps, result.overflow, result.values)
+
+
+def plain_frontier(composer, f, address, cache, reachable):
+    """Keep one reusable eager loop per composer without retaining its first batch."""
+    args = (*f, address.node, *cache, reachable)
+    signature = tuple((v.shape, v.dtype, v.device, v.stride()) for v in args)
+    previous = getattr(composer, '_frontier', None)
+    if previous is None or previous[0] != signature:
+        # The public eager while_loop recompiles under Python dispatch
+        # observers. Export once with independent placeholders, including
+        # the weights. The loop stays a loop for any operator count.
+        examples = tuple(torch.empty_strided(t.shape, t.stride(), device=t.device, dtype=t.dtype)
+                         for t in args)
+        graph = torch.export.export(_PlainFrontier(), examples, strict=True).module()
+        object.__setattr__(composer, '_frontier', (signature, graph))
+    else:
+        graph = previous[1]
+    ideas, ready, result, complete, steps, overflow, values = graph(*args)
+    return Result(Cache(ideas, ready, f.generation), result, complete, steps, overflow, values=values)

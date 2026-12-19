@@ -285,7 +285,32 @@ def _by_level(known, choices, left_at, right_at, width):
     return _propagate(known, choices, left_at, right_at, width, N - 1)
 
 
-def _by_path(choices, left_at, right_at, width, *, limit, bits, links, rules, constant):
+def _forest_orders(links, supplies, delta, literal, reach):
+    """Supplied order on a parse forest with one parent per occurrence.
+
+    Jump to the highest ancestor still taking its order from this child.
+    Two related nodes share an order path exactly when their jumps end
+    together. The difference of the two path sums gives the intervening
+    order change, including after a swap of the two operand roles.
+    """
+    b, n = literal.shape
+    ids = torch.arange(n, device=links.device)[None].expand(b, -1)
+    parent = ids.new_full((b, n+1), -1)
+    dest = torch.where(supplies & (links >= 0), links, n)
+    parent = parent.scatter_reduce(1, dest.flatten(1),
+        ids.repeat_interleave(2, dim=1), reduce='amax')[:, :n]
+    jump = torch.where(parent >= 0, parent, ids)
+    distance = torch.where(parent >= 0, delta.gather(1, jump), 0)
+    for _ in range(max(0, n-2).bit_length()):
+        distance = distance + distance.gather(1, jump)
+        jump = jump.gather(1, jump)
+    allowed = reach & (jump[:, :, None] == jump[:, None, :]) & (literal[:, None] >= 0)
+    supplied = (distance + literal)[:, None, :] - distance[:, :, None]
+    return torch.where(allowed, supplied, -n-1).amax(2)
+
+
+def _by_path(choices, left_at, right_at, width, *, limit, bits, links, rules, constant,
+             with_reach=False, forest=None):
     """The same fixed point with work logarithmic in the number of nodes.
 
     Each node's type is first proposed from the leaves that supply its order
@@ -301,11 +326,16 @@ def _by_path(choices, left_at, right_at, width, *, limit, bits, links, rules, co
         supply = sources(len(_contracts), rules.device)[rules]
         inner = constant < 0
         supplies = (supply[..., :2] > 0) & inner[..., None]
-        reach, longest = _longest(links, supply[..., 2], supplies, bits, limit)
         # A leaf carries its type, and a literal order is a leaf of its own.
         literal = torch.where(inner, supply[..., 3], (constant - 1) % limit)
-        leaf = torch.where((literal >= 0) & (constant != 0), torch.exp2(bits * literal.float()), 0.)
-        order = _level((longest @ leaf[..., None])[..., 0], bits)
+        if forest is None:
+            reach, longest = _longest(links, supply[..., 2], supplies, bits, limit)
+            leaf = torch.where((literal >= 0) & (constant != 0), torch.exp2(bits * literal.float()), 0.)
+            order = _level((longest @ leaf[..., None])[..., 0], bits)
+        else:
+            reach = forest
+            order = _forest_orders(links, supplies, supply[..., 2],
+                                   torch.where(constant != 0, literal, -1), reach)
         # Categories follow at most one operand each: jump along them.
         category = torch.where(inner, supply[..., 5], torch.where(constant > limit, 2, 1))
         own = torch.arange(rules.shape[1], device=rules.device)[None].expand_as(rules)
@@ -320,10 +350,15 @@ def _by_path(choices, left_at, right_at, width, *, limit, bits, links, rules, co
                                            alpha=width)[..., None])[..., 0]
         returns = ((reach.mT.gather(2, links.clamp_min(0)) > 0) & (links >= 0)).any(-1)
         broken = (made != proposed) | (proposed == 0) | returns
-        return torch.where((reach @ broken.to(reach)[..., None])[..., 0] > 0, 0, proposed)
+        if forest is None:
+            failed = (reach @ broken.to(reach)[..., None])[..., 0] > 0
+        else:
+            failed = (reach & broken[:, None]).any(2)
+        result = torch.where(failed, 0, proposed)
+        return (result, reach > 0) if with_reach else result
 
 
-def _resolve_tree_types(state, *, by_level=False):
+def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None):
     """Least fixed point of operator signatures over ordered children.
 
     Resolve leaves first. A shared child is evaluated once per level.
@@ -333,8 +368,14 @@ def _resolve_tree_types(state, *, by_level=False):
     rows, ends, links = state[C.ROWS], state[C.BLOCK_ENDS], state[C.CHILDREN]
     operators, rules = state[C.OPERATOR], state[C.RULE]
     limit = _inventory_size(ends)
+    reach = None
+    if with_reach and (not limit or by_level or limit * (rows.size(1).bit_length() + 1) > 120):
+        from TemporaryPools import BindSymbolLinks
+        with torch.autocast(rows.device.type, enabled=False):
+            reach = BindSymbolLinks.closure(links).bool()
     if not limit:
-        return torch.full_like(rows, -1), torch.zeros_like(rows)
+        result = torch.full_like(rows, -1), torch.zeros_like(rows)
+        return (*result, reach) if with_reach else result
     # A bare, seated operator (no grammar application) has the order of
     # its own seat. This is also how hand-built primitive calls are read.
     seats = torch.where((rows < 0) & (rules < 0), operators, rows)
@@ -383,10 +424,13 @@ def _resolve_tree_types(state, *, by_level=False):
         constant = torch.where(primitive | ((rules == _names['interpret']) & (seated > 0))
                                | (bound & (seated > 0)), seated, torch.where(valid, -1, known))
         known = _by_path(choices, left_at, right_at, width, limit=limit, bits=bits,
-                         links=torch.where(valid[..., None], links, -1),
-                         rules=torch.where(bound, _names['symbolize'], ids), constant=constant)
-    return torch.where(known > 0, (known - 1) % limit, -1), torch.where(
+                         links=links if with_reach else torch.where(valid[..., None], links, -1),
+                         rules=torch.where(bound, _names['symbolize'], ids), constant=constant, with_reach=with_reach, forest=forest)
+        if with_reach:
+            known, reach = known
+    result = torch.where(known > 0, (known - 1) % limit, -1), torch.where(
         known > limit, 2, torch.where(known > 0, 1, 0))
+    return (*result, reach) if with_reach else result
 
 
 def menu(binary, unary, orders, categories, ends):
@@ -441,7 +485,7 @@ def permits(state, rules, first, second, binding):
     limit = _inventory_size(ends)
     if not limit:
         return rules == -1
-    order, category = tree_types(state)
+    order, category = C.types(state)
     types = torch.where(order >= 0, order + 1 + (category - 1) * limit, 0)
     left = types.gather(1, first.clamp_min(0)[:, None])[:, 0]
     right = types.gather(1, second.clamp_min(0)[:, None])[:, 0]

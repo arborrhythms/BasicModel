@@ -9181,3 +9181,70 @@ test_no_backprop_everywhere, test_item10_root_execution, test_break_packet,
 test_doc_links and test_document_covers. The pending-root fixture failed
 on untouched ac7024daa3 with the retired compound operator. Its current
 modifier replacement passes the unchanged assertions.
+
+### Parallel WFF local learning and dispatch
+
+Follow-up to `687a68a9b`. Same ArborBook CPU recipe as above. Each
+configuration ran in its own process. Control omitted only `--parallel-wff`.
+These are individual steady samples for an untrained policy.
+
+| Configuration | Words | Wall seconds | Words/s | Active lane-rounds | Published | Input reconstruction | Steady graphs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Previous parallel WFF | 17 | 10.384 | 1.637 | 104 | 1/4 | 0.628474 | 0 |
+| Current control | 17 | 5.355 | 3.175 | 152 | — | 0.637088 | 0 |
+| Current parallel WFF | 17 | 6.508 | 2.612 | 104 | 3/4 | 0.628474 | 0 |
+
+Parallel WFF used 56 and 48 active rounds. Both configurations scheduled
+80 pumps for each lane. This leaves 56 of 160 parallel lane-rounds idle.
+Throughput increased 59.6% over the previous opt-in run, still 17.7%
+below the matched control. The 5.84 s acceptance target remains open.
+The parallel warmup took 6.905 s for 16 words, with 2/4 published.
+Across both bricks all five well-formed closes published. The other three
+input completions included two without an input-complete close request
+and one with a single root that failed the syntax check. A diagnostic
+run measured 16 and 12 local composition witnesses with maximum absolute
+weight changes of 0.0000565 and 0.002827. The learning target here is
+the carried grammatical head. Semantic accuracy needs separate evaluation.
+
+The parser reuses one type snapshot and updates descendant sets from
+the prior forest. The one-step kernel reads the two addressed children.
+The deeper evaluator uses up to eight ready nodes per lane per iteration
+in the plain case. Temporal hypotheses reserve space for the new mention
+and normalize the retained alternatives. When the bank is full the
+compiler preserves operand evidence without allocating an identity.
+That fallback is distinct from overflowing a joint lexical assignment,
+which still fails the packet.
+
+For the audit replace `test/bench_tree_pump.py` above with
+`test/probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit`.
+Exit 0. CPU producer reads were 0/0/0 with one queued delivery per brick.
+Direct solves, iterative solves and native decompositions were 0/0/0
+on both bricks. Jacobi ran 95 times in initialization and zero times
+thereafter. The audit counted eight row inverses per brick. Before graph reuse, the audit captured 80 graphs in 80 steady pumps.
+Dynamo identified a TorchFunctionMode stack guard with the observer present.
+Exporting the plain frontier once per input layout, with live weights as
+inputs, reduced the audited steady graph count to zero. The loop remains
+dynamic. The timing table excludes instrumentation. Quantified and temporal
+writer paths use the general evaluator and were tested separately on CPU.
+
+Under accelerator rules the isolated incremental kernel produced zero
+`aten::item` and zero `aten::_local_scalar_dense` events. A separate CPU
+profiler run through the full warmed `WffFrontier.understand` dispatcher
+counted one of each for each idle, lexical, cached and one-step request.
+The generic PyTorch loop still tests whether deeper work exists.
+CPU eager can bypass empty requests, unary writes and projection.
+The fixed accelerator schedule still evaluates masked work on these
+rounds. Verify actual conditional execution and the ATen census before
+MPS acceptance. Hold the curriculum and assessment cases fixed across
+checkpoints to distinguish learning to use fewer rounds from executing
+each round faster.
+
+CPU verification with RUN_SLOW=1 and RUN_SLOW_FRACTION=1 passed 281 tests
+in 147.41 s across test_parallel_wff, test_single_pump,
+test_no_backprop_everywhere, test_item10_root_execution, test_break_packet,
+test_item10_order_contract, test_doc_links and test_document_covers.
+The order fixture uses binary bind with the idea first and the changing
+relation second to retain the exact category and order assertions after
+compound retired. The graph reuse test checks different targets, swapped
+children and a live weight update against eager. The exported loop also
+showed one scalar predicate per idle or one-step call in the CPU profiler.
