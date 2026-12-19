@@ -42,6 +42,27 @@ def open_cues(language):
             for name in ('pending', 'compound') if name in speech.operations}
 
 
+def admissible_clause(clause, ends):
+    """A pump response at a different order cannot name a typed result.
+
+    Check the durable tree contract while the operator can still fail.
+    Unseated composite nodes have a structural type. Leaves need seats.
+    """
+    from OrderContract import derive
+    seats, orders = clause['rows'], clause['orders']
+    rank = (seats[..., None] >= ends[:, None]).sum(-1)
+    seated = (seats >= 0) & (rank == orders)
+    left, right = clause['children'].unbind(-1)
+    def operand(at):
+        return torch.where(at >= 0, orders.gather(1, at.clamp_min(0)), -1)
+    derived = derive(clause['rule'], operand(left), operand(right), ends.size(1))
+    composite = ((orders >= 0) & (orders == derived) & ((seats < 0) | seated)
+                 & (clause['operator'] >= 0))
+    leaf = seated & (clause['operator'] < 0) & (clause['rule'] < 0)
+    valid = torch.where(left >= 0, composite, leaf)
+    return (~clause['held'] | valid).all(1)
+
+
 def staged_clauses(record):
     """The clauses a record holds, for each row a list in the order they
     were remembered: each a mapping of the fields of its tree
@@ -1679,9 +1700,12 @@ class Attends:
                     ops = [getattr(layer, "gl", layer) for layer in layers]
                     reversible = [getattr(op, "invertible", False) and not getattr(op, "lossy", False)
                                   for op in ops]
-                    flips = [getattr(op, "polarity_effect", None) == "invert" for op in ops]
-                    inverse_flags = torch.tensor([reversible + [False], flips + [False]],
-                                                 dtype=torch.bool, device=inputs.current.device)
+                    # The grammar's sum is an arithmetic mean, distinct
+                    # from the scalar plus and minus operators.
+                    modes = [{"plus": 2, "minus": 3}.get(getattr(op, "rule_name", None),
+                             int(getattr(op, "polarity_effect", None) == "invert")) for op in ops]
+                    inverse_flags = torch.tensor([reversible + [False], modes + [0]],
+                                                 dtype=torch.long, device=inputs.current.device)
                     chain = ClosedChain.empty(inputs.current, cap, B_init * segments,
                                               inputs.current.size(1), grammar[2][0][STMChunks.ROWS].size(1))
                     viterbi_carry = viterbi_carry._replace(chain=chain)
@@ -2229,8 +2253,10 @@ class Attends:
                         chose_remember = tree == names.index('remember')
                         remembering = (chose_remember & STMChunks.closed(stm, **open_cues(getattr(self.model, 'languageSpace', None))) & ~STMChunks.remembered(stm)
                                        & (rem_count < rem_cap))
-                        remember_failed = chose_remember & ~remembering
                         clause = STMChunks.clause(stm)
+                        if getattr(self.model.languageSpace, '_typed_orders', False):
+                            remembering &= admissible_clause(clause, stm[STMChunks.BLOCK_ENDS])
+                        remember_failed = chose_remember & ~remembering
                         root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], clause['root'].clamp_min(0))
                         joined = remember_clause(
                             rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],
@@ -2316,7 +2342,7 @@ class Attends:
                 if local_costs and critic and viterbi_carry.chain is not None:
                     chain = viterbi_carry.chain.observe(
                         cursor, episode, active, rounds.closed, committed_inputs.current, grammar[2][0],
-                        torch.where(inverse_flags[0, rule], node, -1), inverse_flags[1, rule])
+                        torch.where(inverse_flags[0, rule].bool(), node, -1), inverse_flags[1, rule])
                     viterbi_carry = viterbi_carry._replace(chain=chain)
                 canvas = buffer.painted
                 rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(

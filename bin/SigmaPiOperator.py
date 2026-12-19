@@ -35,7 +35,8 @@ def partition(products, dims):
     """Cap total pole mass without amplifying an incomplete observation."""
     mass = products.sum(dims, keepdim=True)
     # Leave enough headroom for a reduction in the caller's lane order.
-    return products / (mass * (1. + 4 * torch.finfo(products.dtype).eps)).clamp_min(1.)
+    scale = torch.where(mass > 1., mass * (1. + 4 * torch.finfo(products.dtype).eps), 1.)
+    return products / scale
 
 
 class DelayedColumns(NamedTuple):

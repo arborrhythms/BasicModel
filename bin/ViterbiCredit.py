@@ -283,7 +283,7 @@ class ClosedChain(NamedTuple):
                    ids(pages), ids(pages, seats), like.new_zeros(pages, seats, 2),
                    ids(pages, seats))
 
-    def observe(self, cursor, episode, active, close, source, tree, node, invert):
+    def observe(self, cursor, episode, active, close, source, tree, node, mode):
         from Memory import STMChunks as C
         pages = len(self.root)
         batch = len(active)
@@ -296,15 +296,19 @@ class ClosedChain(NamedTuple):
         children = C.gather(tree[C.CHILDREN], slot)
         op = C.gather(tree[C.OPERATOR], slot)
         reversible = active & (node >= 0) & (op >= 0) & (children >= 0).any(1)
-        edge = torch.cat((node[:, None], op[:, None], children, invert.long()[:, None]), 1)
+        edge = torch.cat((node[:, None], op[:, None], children, mode.long()[:, None]), 1)
         at = torch.where(active, cursor, len(self.edges)-1) * pages + page
         edges = self.edges.flatten(0, 1).index_copy(0, at, torch.where(reversible[:, None], edge, -1))
-        complete = active & close & (tree[C.DEPTH] == 1)
+        # A prior STM root is not a new sentence. Round-zero done
+        # cannot claim credit for any carried context.
+        complete = active & close & (cursor > 0) & (tree[C.DEPTH] == 1)
         return ClosedChain(put(self.opening, active & (cursor == 0), source), edges.view_as(self.edges),
                            put(self.root, complete, C.root(tree)), put(self.rows, complete, tree[C.ROWS]),
                            put(self.truth, complete, tree[C.TRUTH]), put(self.operators, complete, tree[C.OPERATOR]))
 
-    def loss(self):
+    def recover(self):
+        """Only the completed root supplies energy to the inverse."""
+        from SigmaPiOperator import paired
         seats = torch.arange(self.rows.size(1), device=self.root.device)
         frontier = (self.root[:, None] == seats) & (self.root[:, None] >= 0)
         # Carry the actual closed evidence. A retained operand witnesses
@@ -312,14 +316,26 @@ class ClosedChain(NamedTuple):
         signal = torch.where(frontier[..., None], self.truth, 0.)
         # Reverse only an attachment on the current frontier. Blink,
         # timeout and decay have no operand edges to invert.
+        # The scalar sum and difference have one-row matrices (1, ±1).
+        # Both pseudoinverses are the signed transpose divided by two.
+        split = self.truth.new_full((2, 1), .5)
+        split[1] = -.5
         for edge in self.edges.flip(0).unbind():
-            parent, op, left, right, invert = edge.unbind(1)
+            parent, op, left, right, mode = edge.unbind(1)
             match = (seats == parent[:, None]) & (self.operators == op[:, None]) & (op[:, None] >= 0)
             expand = (frontier & match).any(1, keepdim=True)
             children = (seats == left[:, None]) | (seats == right[:, None])
             incoming = torch.where(match[..., None], signal, 0.).amax(1, keepdim=True)
-            incoming = torch.where((invert == 1)[:, None, None], incoming.flip(-1), incoming)
+            incoming = torch.where((mode == 1)[:, None, None], incoming.flip(-1), incoming)
+            # Structural edges retain the operand's polarity support.
             released = torch.minimum(self.truth, incoming)
+            plus, minus = paired(split, incoming.transpose(0, 1)).unbind(0)
+            negative = (mode == 3)[:, None] & (seats == right[:, None])
+            scalar = torch.where(negative[..., None], minus[:, None], plus[:, None])
+            # Arithmetic arguments are nonnegative scalars.
+            amount = (scalar[..., 0] - scalar[..., 1]).relu()
+            numeric = torch.stack((amount, torch.zeros_like(amount)), -1)
+            released = torch.where((mode >= 2)[:, None, None], numeric, released)
             signal = torch.maximum(torch.where(match[..., None], 0., signal),
                                    torch.where((expand & children)[..., None], released, 0.))
             frontier = (frontier & ~match) | (expand & children)
@@ -327,9 +343,16 @@ class ClosedChain(NamedTuple):
         recovered = torch.zeros_like(self.opening).scatter_reduce(
             1, torch.where(leaf, self.rows, 0)[..., None].expand_as(self.truth),
             torch.where(leaf[..., None], signal, 0.), 'amax')
+        return recovered, leaf.any(1)
+
+    def loss(self, learning=None, weight=0.):
+        recovered, available = self.recover()
         norm = self.opening.float().abs().sum((1, 2))
         residual = (recovered.float() - self.opening.float()).abs().sum((1, 2))
-        return torch.where(leaf.any(1) & (norm > 0), (residual / (norm + 1.e-8)).clamp_max(1.), 1.)
+        loss = torch.where(available & (norm > 0), (residual / (norm + 1.e-8)).clamp_max(1.), 1.)
+        if learning is not None and weight:
+            learning.closed_targets(recovered, weight * loss * available)
+        return loss
 
 
 class CostTape(NamedTuple):
@@ -367,11 +390,11 @@ class CostTape(NamedTuple):
                         put(self.cost, cost), put(self.episode, episode), put(self.active, active),
                         put(self.motor, torch.where(active, motor, -1)), self.chain)
 
-    def returns(self, terminal, horizon, max_step, max_terminal=1., successor=None, inverse_weight=0.):
+    def returns(self, terminal, horizon, max_step, max_terminal=1., successor=None, inverse_weight=0., learning=None):
         """Exact segmented suffix returns. A shorter external page may supply
         (next Q, legal, episode) to bootstrap lanes continuing past its cut.
         """
-        scale = 1.25 * (horizon * max_step + max_terminal + inverse_weight)
+        scale = 1.25 * (horizon * max_step + max_terminal)
         step = self.cost.clamp(0., max_step) / scale
         last = torch.where(self.active, self.episode, -1).amax(0)
         lane = torch.arange(last.size(0), device=last.device) % terminal.size(0)
@@ -382,10 +405,9 @@ class CostTape(NamedTuple):
         else:
             labels = terminal.index_select(0, lane)
             end = labels.T.gather(0, self.episode.clamp(0, labels.size(1)-1))
-        end = end.clamp(0., max_terminal)
         if self.chain is not None:
-            end = end + inverse_weight * self.chain.loss()[None]
-        end = end / scale
+            end = end + inverse_weight * self.chain.loss(learning, inverse_weight)[None]
+        end = end.clamp(0., max_terminal) / scale
         if successor is not None:
             q, legal, next_episode = successor
             bootstrap = torch.where(legal, q, torch.inf).amin(1)

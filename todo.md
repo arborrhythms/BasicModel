@@ -67,6 +67,31 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
 
 - GPU/MPS Inductor `bf16` fullgraph gates (`B=8`, `conflicts=0`, `0` OOM, `sent/s` tracking), Sleep/WikiOracle trust-set consolidation verification on MPS, and `Teacher`/`Assessment` end-to-end training runs on MPS.
 
+### Implementation feedback for Gemini (2026-12-18)
+
+- [ ] **Gemini — investigate and fix the free-reading regression.**
+  Two December 12 ArborStudio runs (`20261212-135834-d845de` and
+  `20261212-140928-59d1f8`) reached **122/122** in both modes. An earlier
+  CPU run already reported 16/122 sampled and 0/122 evaluation.
+  On the [cleanup branch](doc/Testing.md#pre-gpu-lock-cpu-checks-december-18)
+  one ten-epoch reader scored 3/58 sampled and 0/58 evaluation on validation.
+  A separate reload gave **13/122 sampled, 0/122 evaluation**. Deterministic
+  evaluation of that same checkpoint remained 0/122 after CPU acceleration.
+  This predates the speed change. The first bad revision is unconfirmed.
+- Compare the same cut and lesson across `45ba7fd9b` (enqueue directly
+  from ascent), `12bfe8312` (single pump by default) and `cbf7cde7a`.
+  Trace the selected extent, parent occurrence, accepted mask, actual
+  enqueues, done and what `TeachingMaterials.presentation` scores.
+  On main the pump advances the occurrence clock without recording a
+  look. Publishing the enqueues exposes out-of-order and repeated
+  positions even when every word is accepted. Distinguish subword
+  coverage from duplicate admissions. Check where the learned fixation
+  signal goes when the separate look policy is absent.
+- Reproduce with `test/test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading`
+  on `data/XOR_grammar.xml`. Restore the unchanged sampled and deterministic
+  validation and reload gates (≥99%, all required pairs) on free input,
+  without supplying source order. Keep timing and accuracy separate.
+
 ### For Gemini review (2026-12-16)
 
 **Decision (Antigravity, 2026-12-16): Keep the single brick-break packet (`0 / 1 / 0`); do NOT add a separate pre-backward sentence-break transfer.** `ViterbiCredit.py` computes per-segment and parse-tree credit purely from device tensors without Python clause objects. Keep `(positions, actions, targets, columns)`, `parse_roots`, and `(active, sound, silent)` masks on device through loss, backward, and durable memory commit; treat `_program_entries` Python clause decoding as a cold adapter materialized only at break/eval/inspection. Keep gradient, finiteness, and overflow checks before the optimizer step inside `BreakPacket`.
@@ -117,15 +142,11 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
-- **Item 1.0 pre-GPU lock.** Compare the [CPU checks](doc/Testing.md#pre-gpu-lock-cpu-checks-december-18)
-  with the integration base and its cleanup plan. Verify cached pump
-  parity after operand highlights, measure the cost of padded corrections,
-  and check the historical reconstruction gap on a matched inventory.
-  Antigravity owns MPS bf16 coverage. The inverse-chain experiment uses
-  retained STM witnesses and needs an independent wrong-operation test
-  on real closed trees before enabling it.
-- **Reading prerequisite.** Verify free sampled and evaluation order after
-  reloading the reader. Replayed reads alone do not certify the lesson.
+- **Item 1.0 pre-GPU lock.** [CPU measurements](doc/Testing.md#pre-gpu-lock-cpu-checks-december-18)
+  cover the [cleanup plan](doc/plans/2026-12-18-pre-gpu-lock-cleanup.md).
+  The sparse cache still evaluates padded delta products. Verify exact
+  reconstruction, GPU cost and MPS bf16 admission with Antigravity.
+  Keep both experiments off until Stage 5. Section 7 is a separate round.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
   Measure held-out learning, promotion frequency and conditioning over
@@ -141,7 +162,10 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   gradients and the native read census. PyTorch 2.15 MPS while-loop
   predicates synchronise with the host. The 10 sentences/s B=8 goal remains open.
 - **Item 2 follow-up.** `S=2 B=8` reached `0 / 1 / 0` (exit `0`, parity `0.5381516218185425`) at `acd1b77703`, and [Packed training](doc/Testing.md#item-2-packed-training-and-metal-profile-2026-12-16) on `5cc3e39ae6` retains the chosen parse on device and publishes unbound points for mixed lanes across `S=1 B=8`, `S=2 B=4`, and `S=2 B=8` (`0 / 1 / 0` on both CPU and direct MPS `bf16`). Verify typed relation and reference publication, supervised thought episodes, `test_order0_unions_alternative_percept_conjunctions` signed-lane regression, and sustained B=8 Metal training separately. The 10 sent/s target remains open (`B=8` `1.746 sent/s`, `S=4 B=16` `2.069 sent/s` with `singlePump + GraphTree + log-chart Pi`).
-- **Retire per-sentence `think` and the `ask` operator** (Alec's ruling, 2026-12-17). Sentences reach LTM only through `remember()`; STM holds the last 8 sentences. Thinking is the thought loop continuing to run: the loop runs in sentences, and may generate sentences from internal state instead of returning output at once or advancing the read pointer on the input. There is no per-sentence `think` over a kept reading (`SentencePath.think` already returns early without one, `9c9ec6de75`), and a training close writes no sentence to LTM unless `remember` runs. `ask` is probably not an operator: it marks input that needs a response about the region of conceptual space the input describes. Still to design and remove: `AskLayer` in the grammar (`Language.py`), the `ask` signature and executor descriptor (`Queries.py`), its open-context handling (`Extension.py`), `BasicModel.ask`, the answer evidence keyed on `query_signature='ask'` (`Models.py`), and the per-sentence `think` path in `SentencePath`. Tests of the old loop were moved onto `remember()`/STM/recall or deleted on `claude/swap-operand-counts`. Enabling `remember` keeps the full ordered close (the tensor-only gate in `Models._sentence_observation`), and that close still runs `SentencePath.think` and the `ltmConsolidation` write (`_append_observed_meaning`); about 1 run in 5 its untaught draws replace the understanding with a zero meaning. Until both are gone, `test_sentence_compose.py::test_real_sentence_bricks_train_and_carry_context` stubs `ThoughtStream.resolve_fields`.
+- **Cold callers after retiring grammar ask.** Migrate former ask tests
+  in `test_item18_trust.py`, `test_item18_extend.py`, `test_item17_query.py`
+  and `test_retire_mode.py` to the surviving recall and response contracts.
+  Check the old `test_sentence_compose.py` workaround independently.
 - **Exact Σ way back** (Alec's ruling, 2026-12-17: the way back is exact). `SparseSigma4._complete_inverse` (`nonneg_both_lanes`) solves with damping `1e-7`, so `test_output_synthesis.py::test_numeric_field_inverse_scores_identity_and_a_changed_target` scores `1.4e-14`, not `0`. Four exact versions made that test exact with no `linalg` solve, but each failed 4 to 12 XOR certificates (bar `1e-6`); the likely cause is that the solve's targets are `atanh` of float32 evidence. Patches: `exact_sigma_refine.patch`, `exact_sigma_equilibrated.patch` (not committed). The way down through the concept store is a separate gap (`test_item14_parthood_imagine.py`, 5): the blow-up is not `back_lanes` (its transpose divides by `clamp_min(1)`) but the log-domain Pi step of `Salience.above` (`Salience.py` `tiny=1e-8`, `log_change`, `exp(clamp(-88, 12))`). A Σ column whose held read is near 0 but asked to rise moves by about `log(x / 1e-8)`; from order 2 down the residual sits at the `bounded_atanh` cap (7.25), order-zero values reach 244–285 and the field ±1–3e6, so all 25 percepts light for a one-word entry. Needs a ruling: how to invert a product whose inputs are absent.
 - **Remaining failures after `claude/clean-slate-baseline` (2026-12-18, branched from `4a4fb38ca9`).** Full CPU sweep at `1ac3782a93`: 8,829 passed, 84 failed, 335 skipped, 7 xfailed, 2 xpassed of 9,327 (one worker timed out in Codex's `test_reading_pretraining.py`). Rerun alone, 63 of the 68 non-certificate failures still fail and 61 of those also fail at `4a4fb38ca9`; `5025985248` then fixed 2. [Receipt](doc/Testing.md#clean-slate-baseline-2026-12-18). Fixed there: the dense look's MPS abort (the test's CPU autocast over MPS tensors), all 35 MPS-only failures, echo_forms and layer/idea/joint/constituent ownership under the local learner, AttentionNetwork's Σ/Π blink rows, `drop_retired_keys` in the Σ/Π `ActivationPredictor`, the chooser's menu rows under Σ/Π, the predictor's clipped lanes (now `smooth_lanes`), `_sentence_completed` scratch, the host-read inventories, cert_a, the Σ candidate inverse's truncation (column equilibration), the traced receipt shape, clock-free fresh field candidates, and stale tests of `viterbiCredit`, local ownership, zero-start Σ/Π heads and Sigma4's removed L/d/U factors (`test_item11_ergodic.py`).
   - **Needs a ruling:**
@@ -161,10 +185,16 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   - **Remaining bugs:**
     - `test_item17_carry_down_trial.py::test_c_the_first_two_looks_of_this_is_felix`: under the inverse learner the taught chooser stops after one round (`actions=[3, -1, …]`, 1 look); with the optimizer it takes 7. Probe the round-0 menu logits and `completed_sentences` under the inverse.
     - `Pi4.reverse` inverts a paired map with the Moore–Penrose pseudoinverse read through `paired()`, which routes the pseudoinverse's negative entries to the other pole: not the inverse of a paired map. On an all-positive bank the log change is `-|M| l` (about -250) instead of `W⁺ log h`; `exp` underflows at both ends and the motor tail takes no change (`test_motor_cortex.py` `[uncut]`, under the inverse session). Inverting the poles' sum through `|W|⁺` and their difference through `W⁺` is exact for any signed paired map and passes all 11 motor-cortex tests, but the second inverse on every call raised `test_motor_layers_read_cognition_once_per_stage[2]` from 6.3 to 9.9 GB resident (over the runner's 8 GiB worker limit) and 119 s to 174 s, with or without its gradient. Needs a cheaper exact form, or the inverse cached across calls when the weight requires grad.
-    - `test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading[sigma_pi-uncut]`: Codex is fixing it.
     - `test_item18_places.py::test_65_67_image_uses_the_same_reader_and_recovers_every_pixel` and `test_item16_things.py` e7 (`1.6e-14`) fail with or without the equilibration.
     - `test_step4_solve_free.py::test_pi4_and_sigma4_exact_triangular_ldu_inverse`: float32 against `1e-11`.
-    - **Word read-back returns cut or empty forms** (also at `4a4fb38ca9`): `test_item17_reading_memory.py` (`'This is i\x00\x00…'` for `This is Felix.`; passed once at base, failed 3 of 3 on repeat there and on the branch), `test_item17_rules_available.py` (`b's'` for `This.`), `test_item17_word_from_concept.py` (`C` for `This`), `test_item16_scene_field.py::test_c4_put_back`, `test_reading_curriculum.py` (2: `'e\x00\x00'` for `red`; an active row keeps more than one word). Probably one cause; not yet traced.
+    - **Intermittent word read-back.** After the [inverse and replay fixes](doc/Testing.md#pre-gpu-lock-cpu-checks-december-18),
+      reading memory, rule availability, parthood and the scene passed.
+      In one combined run `5` became `a` and first words of four-word
+      derivations were unresolved. Standalone reruns passed. Check
+      candidate cross-talk and initial word activation across runs.
+    - **[Reading certification — Gemini](#implementation-feedback-for-gemini-2026-12-18).** The unsupplied single-pump chooser still
+      struggles to read the held-out sequence in exact order. Validation
+      prefixes may reject intermediate epochs. Only complete reports qualify.
     - Also failing alone at `4a4fb38ca9`, not yet diagnosed: `test_item10_b8.py` (2: no replayed opening across bricks), `test_item10_root_execution.py::test_sigma_pi_dispatch_and_gradients_over_one_shared_bank`, `test_item135_look_history.py` (2: bf16 `lerp` end in float32 under compile), `test_item135_mixed_pi.py` (2.0e-7 against `1e-7` after restore), `test_item17_sparse_ldu.py` (1.2e-7 against `1e-10`), `test_sentence_fullgraph_regions.py::test_sentence_regions_compile_without_graph_breaks[inverse]` (size 151 against 0), `test_sentence_path.py::test_kept_verbal_output_trains_the_motor_network_from_live_cognition[inverse_sigma_pi-uncut]`, `test_stm_prerequisites.py::test_marker_keeps_a_single_position_per_stream`.
     - Sweep-order only (pass alone): `test_brick_host_boundary.py::test_packed_training_one_packet[*-8]` (`STM batch exceeds its constructed nStreams` after an earlier test), `test_item17_code.py` test_49, `test_percept_collection_binding.py` `[2.0-True]`.
     - Environment: `test_doc_links.py` (4) fails in a clone outside `~/github/claude`, where `../../doc/Ethics.md` and `Freedom.md` do not exist.

@@ -22341,7 +22341,10 @@ class BasicModel(BaseModel):
                 self._concept_owner().mtm.close(store, stream=b)
         observe_sides = getattr(self, '_observe_lesson_sides', False)
         written_clauses = [dict(observe_sides=True) if observe_sides else {} for _ in streams]
-        if store is not None and getattr(self.conceptualSpace, '_ltm_consolidation', False):
+        # Explicit remember is the only training admission for completed
+        # clauses, including when a grammar lesson requires the typed close.
+        if (store is not None and not getattr(self, '_sentence_training', False)
+                and getattr(self.conceptualSpace, '_ltm_consolidation', False)):
             retain = _keeps_recent_situation(disc)
             for b, payload in _keeping_transitions(store, enumerate(view['payloads']), transitions):
                 if payload is None:

@@ -258,6 +258,7 @@ class LocalTrainingStep:
         self.changes = {}
         self.stats = {}
         self.progress_widths = {}
+        self.simplex = set()
         self.active = True
 
     def propose(self, parameter, change, objective):
@@ -288,6 +289,8 @@ class LocalTrainingStep:
     def cost_credit(self, network, tape, targets):
         """Teach the realized grammar and simultaneous motor decisions separately."""
         critic = network.critic
+        if critic.normalized:
+            self.simplex.add(critic.cost_sigma)
         params = critic.cost_pi, critic.cost_sigma, critic.bias
         destinations = tuple(self.accumulator(p, 'Q') for p in params)
         coverage, dx = cost_proposals(critic, tape, targets, destinations)
@@ -316,7 +319,7 @@ class LocalTrainingStep:
             horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))
             max_step = min(1., max(0., round_cost() + illegal_operator_cost()))
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
-            returns = state.returns(parts.float().sum(-1), horizon, max_step, inverse_weight=weight)
+            returns = state.returns(parts.float().sum(-1), horizon, max_step, inverse_weight=weight, learning=self)
             return self.cost_credit(network, state, returns)
         # Multi-sentence cost is available only at close. Never repeat
         # the answer on earlier segments when a path has one final score.
@@ -381,7 +384,11 @@ class LocalTrainingStep:
                     scale = (a*b).sum(1, keepdim=True).clamp_max(0) / a.square().sum(1, keepdim=True).clamp_min(1.e-20)
                     combined = (a + b - scale*a).reshape_as(p)
             step = self.lr * combined
-            if p in self.progress_widths:
+            if p in self.simplex:
+                from SigmaPiOperator import column_simplex
+                weights = (p.float() + step).reshape(-1, p.shape[-1])
+                updates[p] = column_simplex(weights)[0].view_as(p).to(p)
+            elif p in self.progress_widths:
                 from AttentionNetwork import advance_progress
                 updates[p] = advance_progress(p, step, *self.progress_widths[p])
             else:
@@ -416,7 +423,10 @@ class LocalLearningSession(LocalTrainingStep):
 
     def bind(self, model):
         """Include late-built readers when the batch's answer heads are materialized."""
+        self.predictor_columns = set()
         for module in model.modules():
+            if type(module).__name__ == "Sigma4" and module.normalized:
+                self.predictor_columns.add(module.weight)
             if type(module).__name__ in {
                 'MLPTransformChooser', 'ReferenceClose', 'PrimedSymbolReader',
                 'FieldReadout', 'ActivationPredictor', 'MotorNetwork', 'LookNetwork'
@@ -457,6 +467,26 @@ class LocalLearningSession(LocalTrainingStep):
     @property
     def receipts(self):
         return self if self.only is None else None
+
+    @torch.no_grad()
+    def closed_targets(self, recovered, scale):
+        """One final graph inversion for all closed pages, with no live delay.
+
+        Use the same Sigma and log-Pi receipts as ordinary local reconstruction.
+        Neither the opening input nor the next sentence is a decoder input.
+        """
+        import Salience
+        owner = self.model._concept_owner()
+        field = recovered.transpose(0, 1).unsqueeze(2)
+        class Targets:
+            def append(_, receipt):
+                space, order, (rows, error, ids, inputs, cols, logs, saved, pools) = receipt
+                gain = scale[None, :, None, None]
+                self.append((space, order, (rows, error * gain, ids, inputs, cols,
+                                            logs * gain, saved, pools)))
+        Salience.above(owner, field, charted=True, percept_field=None,
+                       previous=torch.zeros_like(field[:, :, 0]),
+                       learning=Targets(), compact_learning=True)
 
     def _positive(self, p, change):
         self.reconstruct(p, change)
@@ -663,6 +693,7 @@ class LocalLearningSession(LocalTrainingStep):
         self.flush_strokes()
         self.strokes = None
         self.required.clear()
+        self.simplex.update(self.predictor_columns)
         updates = self.resolve()
         for parameter, constrain in self.constraints.items():
             if parameter in updates:

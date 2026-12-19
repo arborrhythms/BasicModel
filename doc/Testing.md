@@ -8203,10 +8203,11 @@ Defaults remain `false` pending the pre-GPU-lock round and held-out learning che
 
 ## Pre-GPU lock CPU checks (December 18)
 
-The branch starts at `d0b7bfa514` and follows the
+The branch starts at `cbf7cde7a` and follows the
 [cleanup plan](plans/2026-12-18-pre-gpu-lock-cleanup.md).
-The initial comparison used the critic parent `f0aecbc69` before the
-mainline autocast guards were integrated. All measurements below are CPU-only.
+The profiled control runs the same code with
+`Salience._refresh_window` returning `None`. The XML comparison uses
+an unmodified archive of `cbf7cde7a`. All measurements are CPU-only.
 
 Use `BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 MODEL_COMPILE=none MODEL_AMP=off
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`. The standalone
@@ -8220,9 +8221,9 @@ probe seed below is for reproducing the comparison only.
 
 | Sparse CPU profile | Pumps | FieldPi.field | Pi.evaluate | Sigma.forward + Sigma.window | Pi.adjust + Sigma.refresh |
 |---|---:|---:|---:|---:|---:|
-| Parent warmup | 44 | 352 | 352 | 220 + 176 | 0 + 0 |
+| Cache bypass warmup | 44 | 352 | 352 | 220 + 176 | 0 + 0 |
 | Cleanup warmup | 44 | 176 | 176 | 44 + 176 | 176 + 176 |
-| Parent steady | 28 | 224 | 224 | 140 + 112 | 0 + 0 |
+| Cache bypass steady | 28 | 224 | 224 | 140 + 112 | 0 + 0 |
 | Cleanup steady | 28 | 112 | 112 | 28 + 112 | 112 + 112 |
 
 The sparse no-grad ascent evaluates one additional, max-reduced reading
@@ -8231,24 +8232,32 @@ conjunctions. The learning sample excludes this reading. The accelerator
 schedule still evaluates padded corrections at each order for operand
 highlights and top-down changes. Full calls fell from eight to four Pi
 reads and nine to five Sigma reads per round. These counts alone cannot
-establish a speedup. CPU eager steady time was 3.119 s before and 2.990 s
-after in one profiled run. In a separate controlled comparison on the
-same cleanup code, bypassing only the cache by returning `None` from
-`Salience._refresh_window` gave 0.5316468477 steady reconstruction in
-2.891 s. Reuse gave 0.5316470861 in 2.865 s. The difference was
-2.38e-7 and warmup matched exactly. Padded corrections still perform
-matrix products, so these measurements give little evidence of a CPU
-speedup.
+establish a speedup.
+
+| Sparse B=2 variant | Warmup loss | Steady loss | Steady seconds |
+|---|---:|---:|---:|
+| Cache bypass | 0.63401651 | 0.53164685 | 3.211 |
+| Reuse | 0.63401651 | 0.53164709 | 3.201 |
+| Reuse with column normalization | 0.63401651 | 0.53164828 | 3.177 |
+
+The cache changed steady reconstruction by 2.38e-7. The column option
+added 1.19e-6. Neither comparison establishes bitwise parity.
 
 The default B=8 and sparse critic B=2 CPU probes both reported **0 / 1 / 0**
 and zero steady graphs with compilation disabled. The sparse boundary
 probe also passed with `--column-normalized-sigma-pi --inverse-chain-weight .2`
 on both warmup and steady bricks. Default B=8 steady
-input reconstruction was 0.65993637 on the parent and 0.59047663 on the
+input reconstruction was 0.65993637 on the parent and 0.68592650 on the
 working revision. This does not reproduce the older 0.8271 versus 0.7472
 comparison. Removing grammar entries changes inventory size and therefore
 the initial draw. A separate, matched-inventory run is needed to attribute
-that difference. Antigravity owns the MPS bf16 runs, including ATen and
+the remaining difference. On the cleanup inventory, restoring only
+the parent's candidate inverse gave 0.67315561. Removing only the
+nonnegative candidate bound gave 0.67315555. Restricting the bound to
+unprepared banks also gave 0.67315555. The bound accounts for about
+0.01277 of the 0.02599 increase. It limits each decoded sensory
+presence to the residual available on its strongest edge. Keep the
+default loss gap open. Antigravity owns MPS bf16 and the ATen and
 solve audits.
 
 The opt-ins are `architecture.columnNormalizedSigmaPi` (false) and
@@ -8256,9 +8265,61 @@ The opt-ins are `architecture.columnNormalizedSigmaPi` (false) and
 local single-pump cost critic. The inverse compares the opening concept
 field with leaf evidence reachable through recorded attachments from one
 closed STM root. An empty or unrecoverable root costs one. It supplies a
-terminal penalty to the local critic. The reverse walk carries the root's two poles, exchanges them for
+terminal penalty to the local critic. The reverse walk carries the
+root's two poles, exchanges them for
 inverting edges and intersects them with retained operand evidence.
 It omits lossy or uncertified operations. This structural inverse
-does not implement arbitrary numerical operator inverses. The promoted bank still
+does not implement arbitrary numerical operator inverses. The worked
+scalar example uses the signed minimum-norm split. The grammar's
+`sum` is a mean and retains its distinct semantics. A batched descent
+from recovered leaves scales local Sigma and log-Pi reconstruction
+receipts by the chain loss.
+
+The promoted bank still
 has eight seats per enabled order. A full bank keeps extra candidates
 in the wide pool and recycles only rows actually adopted.
+
+### CPU test evidence
+
+- **73 passed** across `test_pre_gpu_lock.py`, `test_no_backprop_everywhere.py`,
+  `test_sparse_graph.py`, `test_sigma_pi_everywhere.py` and
+  `test_document_covers.py`. The run includes a real training brick
+  with `remember` available and a check of the tensor close.
+- **43 passed, 3 failed** in the combined reading run before the final
+  training admission guard. All seven parthood cases passed. Reading
+  memory, rule availability, scene put-back and the seven non-certificate
+  reading pretraining cases passed. The isolated-word decoder returned
+  `a` for `5` and both four-word cases reported unresolved first words.
+  Running the whole curriculum separately gave **11 passed**, and
+  the isolated-word test passed with spelling-score tracing. The numeral
+  traces showed the same unrelated activation of 0.9097 for `i` across
+  six different inputs. These failures remain intermittent.
+- Intermediate training epochs can reject a validation prefix only
+  when even a perfect remainder would miss the required fraction. Reports
+  include the actual denominator and the count remaining. Only complete
+  reports can qualify. The final validation and held-out test still use
+  the original thresholds and all required pairs.
+- **137 passed** in the documentation link sweep in a clean layout
+  with the parent WikiOracle documentation alongside BasicModel.
+- **12 passed** in `test_item10_order_contract.py`, including random
+  shared, cyclic and illegal trees, the long-chain reference and bf16
+  capture. Large eager CPU trees now stop at the first exact type fixed
+  point. The accelerator and captured paths retain the fixed schedule.
+
+### Free reading regression for Gemini
+
+The first isolated CPU certification worker hit 1,800 seconds during
+held-out assessment after saving and reloading its ten-epoch candidate.
+Final validation was 3/58 sampled and 0/58 deterministic. Running the
+two full held-out modes separately on that candidate gave **13/122**
+sampled and **0/122** deterministic. All four required pairs failed in
+deterministic mode. The same candidate's 122-case deterministic sweep
+took 228.42 seconds with the dense tree path and 28.26 seconds with CPU
+level resolution, with identical zero accuracy. The comparison concerns
+timing only.
+
+The December 12 ArborStudio runs `20261212-135834-d845de` and
+`20261212-140928-59d1f8` achieved 122/122 in each mode. This file also
+records a CPU result of 16/122 sampled and 0/122 deterministic. The
+hardware and histories differ. The [Gemini investigation](../todo.md#implementation-feedback-for-gemini-2026-12-18)
+covers reporting and selection as separate possible failures.

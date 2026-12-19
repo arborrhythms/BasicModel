@@ -424,7 +424,7 @@ class Pi4(Layer):
         if self.free:
             raw = self.noise(self.raw) if hasattr(self, 'noise') else self.raw
             return raw[0].T
-        d = self.d.abs() if self.normalized else F.softplus(self.d)
+        d = self.d.clamp_min(0.) if self.normalized else F.softplus(self.d)
         if self.contractive:
             d = (1. + d).clamp_max(self.d_max)
         return F.pad(torch.diag(d), (0, self.nInput - len(d), 0, self.nOutput - len(d)))
