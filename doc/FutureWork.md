@@ -613,6 +613,32 @@ sentence's one tick. Carrying one shared bracket per sentence could avoid
 repeating it on every element. It must preserve located binding and the
 captured program. Not built.
 
+### Indexed sensory input and time relative to the present
+
+Keep every overlapping occurrence in the input bank as a percept reference
+and two endpoint indices. Repeated parts may share a percept but must retain
+distinct locations. Hold the observation tick once per input. Attention
+selects occurrences from this complete bank into a bounded sensory cortex.
+Only the selected rows are materialized by value, with their own `.what`
+and `.where`. Stamp `.when` from the source tick and `.state` from the
+current attention at that point. Reconsider the capacity after measuring
+coverage and reconstruction on long inputs.
+
+**Open question.** Can cognition distinguish temporal differences while
+keeping the present stationary? Keep the existing clock and the original
+event time embedded in the concept for LTM. First test whether the graph
+can learn the difference between that time and the present already on
+proprioception. Compare with a transient sensory view of the same two
+ticks, computing `event_tick - now_tick` before encoding. The present
+would be 0 and a one-tick delay −1. Reserve silence for absence. A
+delayed observation retains its source time even when attended again.
+
+Check that shifting both ticks equally preserves relative judgments,
+that two events seen as “now” at different times remain ordered on
+recall, and that lane turnover and checkpoint reload preserve that order.
+This experiment leaves the [durable delta proposal](#when-as-a-duration-store-only-the-deltas-alec-2026-11-10)
+separate. No clock or storage change is approved here.
+
 ## Global coordinate transport through learned operators
 
 The `.where`/`.when` band is transported through the grammar's operators and
