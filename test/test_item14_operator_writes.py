@@ -212,7 +212,6 @@ def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(bui
     layer = language.language_layer.operation_layer
     stores = language.operator_stores
     width = layer.d_model
-    generator = torch.Generator().manual_seed(2)
     written_in_place = []
     cases = [(rule.method_name, adapter, 3 if layer.pair_rewrites[i] else 1, layer.bind_rules[i], i)
              for i, (rule, adapter) in enumerate(zip(language._compose_binary_rules, layer.ops, strict=True))]
@@ -223,15 +222,14 @@ def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(bui
         assert operator.stores is stores and not stores.is_open
         given = list(tree(width, 2, (1,) if kind == 3 else ()))
         # Two different entries (or the node a rule made) at the end.
-        given[C.BUFFER] = torch.rand(given[C.BUFFER].shape, generator=generator)
+        given[C.BUFFER] = torch.rand(given[C.BUFFER].shape)
         given = tuple(given)
         kept = tuple(value.clone() for value in given)
         before = snapshot(built)
         stores.open(given)
         try:
-            if bind or name == 'compound':
-                # bind's referent and compound's cases come from the round
-                # that chose them; neither is written here.
+            if bind:
+                # bind's referent comes from the round that chose it.
                 with pytest.raises((NotImplementedError, ValueError)):
                     operator()
                 continue
@@ -265,7 +263,7 @@ def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(bui
         assert not same(made, given), name
         written_in_place.append(name)
     print('written in place', written_in_place)
-    assert len(written_in_place) == len(cases) - 2
+    assert len(written_in_place) == len(cases) - 1
 
 
 def test_an_operator_with_no_operands_writes_nothing_where_what_it_reads_is_absent(built):

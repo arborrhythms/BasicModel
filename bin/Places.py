@@ -160,6 +160,8 @@ def meet(owner, bank, *, promoted=None):
     if basic is None or bank.registry is None or not bank.token.numel():
         return []
     c, has, what = readings(bank)
+    if not has.numel():
+        return []
     if torch.compiler.is_compiling():
         return _meet_tensor(owner, basic, c, has, what)
     from BreakPacket import current

@@ -316,9 +316,9 @@ def test_g7_the_gates_differ_in_declared_widths_alone():
         changed = {(s, k) for s, v in then.items() for k in v if now[s][k] != v[k]}
         assert changed and all(k in _WIDTHS for _s, k in changed)
     with open(os.path.join(_PROJECT, "test", "test_orders_learned.py"), encoding="utf-8") as fh:
-        assert "_cs(nS=128, order=3, dim=24)" in fh.read()
+        assert "_cs(nS=128, order=3, dim=36)" in fh.read()
     print("G7 MM_xor.xml differs in declared widths alone; the item 2.5 gate's fixture "
-          "(equality_fixture) is 24 wide for 16: its band grew by 8")
+          "(equality_fixture) is 36 wide: 8 of content and one percept band")
 
 
 def test_g8_the_great_registry_is_made_without_its_grid():

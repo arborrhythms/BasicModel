@@ -280,7 +280,7 @@ def test_content_recall_loads_only_the_requested_stream_and_identity_pool():
     store, rows, _, _, _, chain = pending_chain()
     owner = store._concept_owner()
     for key in tuple(owner.mtm.entries): owner.mtm.forget(key)
-    owner.stm = ShortTermMemory(batch=2, capacity=8, concept_dim=16)
+    owner.stm = ShortTermMemory(batch=2, capacity=8, concept_dim=_D)
     from clock_fixtures import for_stm
     for_stm(owner.stm)
     reader = ThoughtLTMCapability(store=lambda: store, equal=lambda *_: None, tau_id=.99, row=1)

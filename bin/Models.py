@@ -22173,11 +22173,12 @@ class BasicModel(BaseModel):
             if clause is not None and clause.point is not None:
                 point[b] = clause.point.detach()
                 # A one-leaf program gives its dictionary code, which has no
-                # place. The place is the node's own, from its percept.
+                # place. Only there is the node's own read, from its percept.
                 start = None if store is None else getattr(store, 'when_start', None)
                 if start is not None and start >= WHERE_WIRES:
                     place = slice(start - WHERE_WIRES, start)
-                    point[b, place] = held(values[0].detach(), point[b])[place]
+                    given = point[b, place]
+                    point[b, place] = torch.where(given.any(), given, held(values[0].detach(), point[b])[place])
             else:
                 fallback = (field[-1].detach() if field is not None else
                             store.slots[location].detach().to(point) if isinstance(location, int) else 0)
