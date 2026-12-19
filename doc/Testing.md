@@ -8648,3 +8648,27 @@ ordered input transfers were submitted before demand. Receive times
 were 0.059, 0.023 and 0.012 ms. They measure issuing the stream wait,
 not the transfer duration. This compares different compiler cache states,
 so opening times are not isolated compiler benchmarks.
+
+On `892ebb75f`, the B=16 S=4 no-grad reduction crosses the 27 → 314
+inventory change without specializing a Python split. The opening
+captured 16 graphs in 50.268 s. Brick 1 captured **zero** graphs and
+completed 53 sentences in 29.301 s (1.809 sentences/s, 9.010 words/s,
+0.74467194 reconstruction, 5,404 driver MiB). Mean GPU utilization was
+83.5%, event gap 208.47 ms and host gap 207.96 ms. Both transfers had
+been submitted before demand (0.014 and 0.010 ms receive). The recorded
+main clean run was 14.085 s at 3.763 sentences/s, so the throughput
+regression remains substantial. The gap accounts for less than 1% of
+the new wall time. These are separate runs with different instrumentation.
+
+The post-queue B=8 S=1 eager ATen audit confirmed 0/0/0 producer reads,
+one separate transfer (0.109 ms submit, 64.96 ms interval, 0.059 ms
+wait and decode), 0/0/0 solves and decompositions and zero post-init
+Jacobi calls. The small `test/bench_duplex.py --device mps` smoke matched
+the CPU reference exactly. Single observations in ms for submission,
+tail synchronization and a separate full host snapshot were 0.482 /
+0.580 / 2.998 eager and 0.229 / 0.233 / 2.659 Inductor.
+
+The final combined CPU run passed 156 tests with one existing spawn
+guard in the DataLoader pickling test. That test passed alone in a fresh
+process. Antigravity should repeat both compiled native audits, measure
+driver peaks, capture kernel boundaries and run three fresh age gates.

@@ -165,7 +165,9 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   [Continuous GPU execution](doc/plans/2026-12-18-continuous-gpu-execution.md)
   has [frame, compilation and queue measurements](doc/Testing.md#continuous-execution-from-3c6a7fa3aa).
   Finish model-level tensor publication and replay across ragged lane rewind,
-  verify zero brick-1 graphs at both sizes, and rerun the native census and three age gates.
+  rerun both compiled native censuses and three age gates. Both sizes reached
+  zero brick-1 graphs in separate runs. Profile the B=16 S=4 slowdown from
+  14.085 to 29.301 s inside the brick. The 208 ms gap cannot explain it.
   The [CPU factorial comparison](doc/Testing.md#identity-credit-and-located-reading) leaves a residual shift beyond the inventory and final candidate bound. Repeat the ablations on MPS before attributing the `0.33544 → 0.72285` change.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
