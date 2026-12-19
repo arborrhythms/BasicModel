@@ -173,17 +173,48 @@ def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_ma
     return (out, None, None, *witness)
 
 
-def principal_window(source, addresses, principal, aggregate):
-    """Last occupied source per principal, with no inventory-sized inverse."""
+def write_products(page, products, replace, gain):
+    """Pi[k] writes a response to a conceptual hypercone, without raising k.
+
+    The reserved product slots start silent. A missing principal points
+    at the first such slot. Blend before clearing any replaced principal.
+    """
+    first = len(page) - len(products)
+    if gain is not None:
+        split = len(products) - len(gain)
+        inherited = page.index_select(0, replace[split:])
+        dense = torch.lerp(products[split:], inherited, gain[:, None, None, None])
+    page.index_fill_(0, replace, 0.)
+    if gain is None:
+        page[first:].copy_(products)
+    else:
+        page[first:first+split].copy_(products[:split])
+        page[first+split:].copy_(dense)
+    return page
+
+
+def principal_window(source, addresses, principal, aggregate, output_slot=None, products=0):
+    """Write unique packed concept seats along the existing sparse Pi edges."""
+    if addresses.ndim == 1:
+        addresses = addresses[:, None]
+    addresses = addresses[:len(source)]
+    lanes = torch.arange(source.size(1), device=source.device)
+    if output_slot is not None:
+        # field_seats emits every physical concept at most once per lane.
+        # Padding and disconnected sources write only to the discarded row.
+        slots = output_slot[addresses.clamp_min(0)]
+        slots = slots.masked_fill((addresses < 0) | (slots < 0), len(principal) + products)
+        values = torch.cat((source, source.amax(2, keepdim=True)), 2) if aggregate else source
+        page = values.new_zeros(len(principal) + products + 1, *values.shape[1:])
+        page[slots, lanes[None]] = values
+        return page[:-1]
+    # Standalone callers can supply repeated seats without a graph.
     if not len(source) or not len(principal):
         return source.new_zeros(len(principal), source.size(1),
                                 source.size(2) + int(aggregate), 2)
-    if addresses.ndim == 1:
-        addresses = addresses[:, None]
-    matches = (addresses[:len(source), None, :] == principal[None, :, None])
+    matches = addresses[:, None, :] == principal[None, :, None]
     positions = torch.arange(1, len(source)+1, device=source.device)
     last = (positions[:, None, None] * matches).amax(0)
-    lanes = torch.arange(source.size(1), device=source.device)
     stated = source[(last-1).clamp_min(0), lanes[None]]
     valid = (principal[:, None] >= 0) & (last > 0)
     stated = torch.where(valid[..., None, None], stated, 0.)
@@ -191,12 +222,10 @@ def principal_window(source, addresses, principal, aggregate):
 
 
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask, capture=False):
-    padded = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, 1))
-    if gain is not None:
-        n = y.size(0) - gain.size(0)
-        dense = torch.lerp(y[n:], padded.index_select(0, replace[n:]), gain[:, None, None, None])
-        y = torch.cat((y[:n], dense))
-    current = torch.cat((padded.index_fill(0, replace, 0.)[:-1], y))
+    if len(stated) != current_weight.size(1):
+        # Unbound callers supply the principal rows alone.
+        stated = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(y)))
+    current = write_products(stated, y, replace, gain)
     with torch.autocast(current.device.type, enabled=False):
         total = paired(current_weight, current.float()) + paired(suffix_weight, suffix.float())
     selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
@@ -275,22 +304,24 @@ class Sigma:
         pi = store.symbol_table.pi
         principal = pi.slot_output[:pi._slots]
         rows = products.op.rows + self.layer.source_range[0]
-        inverse = principal.new_full((store.nInput,), len(principal))
-        at = torch.arange(len(principal), device=principal.device)
-        inverse.scatter_(0, principal.clamp_min(0), at)
-        self.replace = inverse[rows]
+        slots = pi.output_slot[rows]
+        self.replace = slots.masked_fill(slots < 0, len(principal))
         self.principal = principal
         self.ids = torch.cat((principal.clamp_min(0), rows))
         self.current_weight = self.op.weight.index_select(1, self.ids)
         self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
 
     def window(self, store, source, addresses, delay, products, pooled, rows, *, pi_core=None, window_core=None, principal_core=None, held=None):
-        if (getattr(self.op, 'bounded_samples', False) and source.size(0) * self.principal.numel() <= store._room):
+        # The no-grad pump owns a private page. Its addresses are fixed
+        # for the weight version, independent of the current seat ordering.
+        if not torch.is_grad_enabled():
             gather = principal_core or principal_window
-            stated = gather(source, addresses, self.principal, held is not None)
+            stated = gather(source, addresses, self.principal, held is not None,
+                            store.symbol_table.pi.output_slot, len(self.replace))
         else:
-            stated = store._gather_field_rows(source, addresses, self.principal.clamp_min(0), store._room)
-            stated = stated * (self.principal >= 0)[:, None, None, None]
+            routes = self.principal
+            stated = store._gather_field_rows(source, addresses, routes.clamp_min(0), store._room)
+            stated = stated * (routes >= 0)[:, None, None, None]
             if held is not None:
                 stated = torch.cat((stated, stated.amax(2, keepdim=True)), 2)
         y = products.evaluate(pooled, stated, core_fn=pi_core, aggregate=held is not None)
@@ -346,17 +377,11 @@ class Sigma:
         """Update occupied columns only. Delta reads never train the Oja banks twice."""
         from GraphPump import HeldOrder
         updated = products.adjust(held, pool)
-        n = products.op.narrow
-        if products.candidates:
-            gain = products.layer.candidate_gain.detach().clamp(0, 1).to(updated)
-            principal = values.index_select(0, self.ids[len(self.principal)+n:])
-            exists = self.replace[n:] < len(self.principal)
-            dense = torch.lerp(updated[n:], principal * exists[:, None, None, None], gain[:, None, None, None])
-            updated = torch.cat((updated[:n], dense))
+        gain = products.layer.candidate_gain.detach().clamp(0, 1).to(updated) if products.candidates else None
         stated = values.index_select(0, self.principal.clamp_min(0))
         stated = stated * (self.principal >= 0)[:, None, None, None]
-        padded = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, 1))
-        fresh = torch.cat((padded.index_fill(0, self.replace, 0.)[:-1], updated))
+        page = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(updated)))
+        fresh = write_products(page, updated, self.replace, gain)
         # Duplicate destinations (products replacing principals) count once.
         move = fresh - held.current
         move = torch.where(dirty[None, :, None, None], move, 0.)

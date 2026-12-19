@@ -9748,3 +9748,44 @@ list on device, preserving full recomputation on saturated removals and
 overflow. Then test compacting readings before Pi, preserving the aggregate,
 original positions and the denominator used by local learning. Compare the
 uninstrumented speed reference after checking reconstruction and updates.
+
+### Native concept and symbol activations
+
+The no-grad sparse pump executes `concept[k] → Pi[k] → symbol[k] →
+Sigma[k] → concept[k+1]`. A Pi row defines a hypercone in the conceptual
+coordinates of its operands. Both promoted and candidate rows still
+evaluate that field. A symbol holds paired activation at each reading.
+Only Sigma raises order.
+
+The sparse Pi matrix already owns the output slot for each principal.
+The packed pump writes each unique occupied seat along that existing edge.
+It builds no second address table and performs no pairwise address search.
+Disconnected seats write outside the live page. A missing principal cannot
+take concept zero's address. Each Pi response updates the symbol page that
+Sigma reads. The descent uses the same layout. Sigma results go directly
+into disjoint order slices of one concept tensor. Logical addresses remain stable as
+lanes repack. Scratch storage is scoped to a pump, and the autograd path
+keeps functional updates for saved inputs.
+
+The tests in `test/test_sparse_graph.py` check same-order cone responses,
+repacked and missing seats, alias replacement, paired activations, direct
+writes, learning means and the aggregate held for reverse. The aggregate
+is excluded from the learning means. Conceptual coordinate pooling and
+the bounded descent refresh still run.
+
+ArborStudio, same flags as `make bench_graph`, excluding brick zero.
+The unchanged control rerun processed 2,400 words in 32.483 s (73.89
+words/s). Direct writes processed 2,400 in 32.193 s (74.55 words/s),
+with 9,088 MiB maximum sampled driver and zero new measured graphs.
+One paired comparison cannot establish a sustained speedup. All four
+reconstruction values (0.620441854, 0.759197652, 0.765853882, 0.778599322)
+and per-lane completion and round counts matched the rerun exactly.
+The older control above differed on the last two losses (0.766071618,
+0.763874471), so this MPS benchmark does not guarantee reproducibility
+across runs. CPU eager B=2 S=2 matched the parent on all four bricks,
+including loss and lane counts.
+
+The B=48 S=4 Inductor audit reported 0/0/0 producer reads, one queued
+delivery, 0/0/0 direct solves, iterative solves and native decompositions,
+and zero post-initialization Jacobi calls. The ten CPU suites passed
+292 tests. Tiny supervised-output fixtures emitted ten warnings.

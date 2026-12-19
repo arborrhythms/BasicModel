@@ -400,3 +400,110 @@ def test_held_rank_loss_does_not_corrupt_frame_before_or_after_growth(monkeypatc
     free = op.weight.clone()
     free[:, 1:4] = 0
     torch.testing.assert_close(op.free_inverse, torch.linalg.pinv(free))
+
+
+@torch.no_grad()
+def test_same_order_symbol_slots_keep_conceptual_hypercones_and_occurrences():
+    from SparseGraph import _pi_eval_core, principal_window, write_products
+    from Symbols import FieldPi
+    # A concept can move inside a cone without changing its principal address.
+    # One cone replaces principal 2, the other has no principal.
+    principal = torch.tensor([2, 4, 6])
+    replace = torch.tensor([0, 3])
+    output_slot = torch.tensor([-1, -1, 0, -1, 1, -1, 2])
+    addresses = torch.tensor([[2, 4], [4, 2]])
+    field = torch.rand(2, 2, 3, 2)
+    before = field.clone()
+    codes = torch.tensor([[1., 0.], [0., 1.]])
+    coordinates = FieldPi.field(codes, field)
+    cones = torch.eye(2)
+    narrow = torch.empty(0, 1, dtype=torch.long)
+    y = _pi_eval_core(coordinates, cones, narrow, narrow.float(), cones, cones, None, False)[0]
+    torch.testing.assert_close(y, field)
+    page = principal_window(field, addresses, principal, False, output_slot, 2)
+    storage = page.data_ptr()
+    with accelerator_rules(), HostReads() as reads:
+        actual = write_products(page, y, replace, torch.tensor([.5, .25]))
+    reads.assert_boundary()
+    assert actual.data_ptr() == storage
+    assert not actual[[0, 2]].any()
+    stated = principal_window(field, addresses, principal, False)
+    torch.testing.assert_close(actual[1], stated[1])
+    torch.testing.assert_close(actual[3], torch.lerp(y[0], stated[0], .5))
+    torch.testing.assert_close(actual[4], y[1] * .75)
+    assert torch.equal(before, field)
+
+
+@torch.no_grad()
+def test_concept_orders_write_to_one_page(monkeypatch):
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import weigh
+    cs = _cs(nS=256, order=4)
+    ids = [_mint_row(cs, i, 9000+i) for i in range(5)]
+    for src, dst in zip(ids, ids[1:]):
+        weigh(cs, cs.add_concept_edge(dst, src), .8)
+    addresses = torch.tensor(ids)[:, None].expand(-1, 2)
+    zero = torch.rand(1, 2, 3, 2)
+    expected = cs._compose_at_rows(zero, (1,)*5, addresses, packed=True)[0]
+    pages = []
+    original = cs._concept_rung_presence
+    def read(field, start, end, **kwargs):
+        pages.append(field)
+        assert torch.equal(field[:start], expected[:start])
+        return original(field, start, end, **kwargs)
+    monkeypatch.setattr(cs, '_concept_rung_presence', read)
+    actual = cs._compose_at_rows(zero, (1,)*5, addresses, packed=True)[0]
+    assert len(pages) == 4 and all(page is actual for page in pages)
+    assert torch.equal(actual, expected)
+
+
+@torch.no_grad()
+def test_existing_pi_edges_survive_lane_repacking():
+    from SparseGraph import principal_window
+    source = torch.rand(4, 2, 5, 2)
+    principal = torch.tensor([0, 2, 3, 5])
+    edges = torch.tensor([0, -1, 1, 2, -1, 3, -1])
+    read = torch.compile(principal_window, backend='eager', fullgraph=True)
+    for ids in (torch.tensor([[2, 0], [0, -1], [3, 2], [6, 5]]),
+                torch.tensor([5, 2, -1, 3])):
+        expected = principal_window(source, ids, principal, True)
+        with accelerator_rules(), HostReads() as reads:
+            actual = read(source, ids, principal, True, edges, 2)
+        reads.assert_boundary()
+        assert torch.equal(actual[:-2], expected)
+        assert not actual[-2:].any()
+
+
+@torch.no_grad()
+def test_compiled_symbol_page_preserves_sigma_learning_and_inverse_receipts():
+    from SparseGraph import principal_window, _window_core
+    from SigmaPiOperator import paired
+    principal = torch.tensor([0, 3, -1, 1])
+    edges = torch.tensor([0, 3, -1, 1])
+    replace = torch.tensor([0, 3, 4])
+    addresses = torch.tensor([[0, 1], [1, 3], [2, 0]])
+    concepts = torch.rand(3, 2, 4, 2)
+    page = principal_window(concepts, addresses, principal, True, edges, 3)
+    y = torch.rand(3, 2, 5, 2)
+    gain = torch.tensor([.4, .2])
+    w = torch.randn(2, 7)
+    delayed = torch.rand(2, 2, 1, 2)
+    wd = torch.randn(2, 2)
+    slots = torch.arange(2)[:, None].expand(2, 2)
+    symbols = torch.zeros_like(page)
+    symbols[1, 1, :-1] = concepts[1, 1]
+    symbols[1, 1, -1] = concepts[1, 1].amax(0)
+    symbols[4] = y[0]
+    x = torch.stack((concepts[1, 0], concepts[0, 1]))
+    symbols[5] = torch.lerp(y[1], torch.cat((x, x.amax(1, keepdim=True)), 1), gain[0])
+    symbols[6] = torch.lerp(y[2], torch.zeros_like(y[2]), gain[1])
+    sums = paired(w, symbols) + paired(wd, delayed)
+    read = torch.compile(_window_core, backend='eager', fullgraph=True)
+    selected, mean, totals, held, last = read(
+        page, y, replace, gain, w, wd, delayed, slots, slots >= 0, True)
+    assert torch.equal(page, symbols)
+    assert torch.equal(selected, sums[:, :, :-1])
+    assert torch.equal(mean, symbols[:, :, :-1].mean((1, 2)))
+    assert torch.equal(totals, sums[:, :, :-1].mean((1, 2)))
+    assert torch.equal(held, symbols[:, :, -1:])
+    assert torch.equal(last, sums[:, :, -1:])

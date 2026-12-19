@@ -17857,8 +17857,15 @@ class ConceptualSpace(Space):
                     score = p_rel[start:end] + hop[start:end]
                 rank = rank * (1 + score)
             _, topi = torch.topk(rank, min(int(caps[k]), count), dim=0)
-            mask = torch.zeros_like(rank).scatter(0, topi, 1.) * ready
-            field = field.index_copy(0, rows, candidate.to(field) * mask.to(field)[:, :, None, None])
+            if packed and not torch.is_grad_enabled():
+                # All packed destinations survive topk (count == caps[k]).
+                # Preserve their physical order. Only the attention receipt
+                # needs the ranking. Earlier orders remain valid views.
+                field[start:end].copy_(candidate.to(field) * ready[:, :, None, None])
+                mask = ready
+            else:
+                mask = torch.zeros_like(rank).scatter(0, topi, 1.) * ready
+                field = field.index_copy(0, rows, candidate.to(field) * mask.to(field)[:, :, None, None])
             if p_rel is not None:
                 p_rel = p_rel.index_copy(0, rows, (score * mask).to(p_rel))
             level_acts.append(field[start:end].detach().amax())
