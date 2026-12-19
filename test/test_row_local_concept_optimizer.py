@@ -272,7 +272,7 @@ def test_row_local_reconstruction_step_preserves_unconstrained_codes():
 def test_parallel_aligned_meta_model_does_not_enable_sparse_lookup_mode():
     """serialObjectMeta alone cannot opt a dense parallel CS into RowLocalAdam."""
     _populate_test_config(
-        inputDim=8, perceptDim=8, conceptDim=8, symbolDim=16,
+        inputDim=8, perceptDim=8, conceptDim=8, symbolDim=36,
         outputDim=1, nInput=8, nPercepts=8, nConcepts=8,
         nSymbols=8, nOutput=4, conceptCodebook="quantize")
     TheXMLConfig._data["architecture"].update({
@@ -282,7 +282,7 @@ def test_parallel_aligned_meta_model_does_not_enable_sparse_lookup_mode():
         "bindingDepth": 2,
     })
     TheXMLConfig._data["WholeSpace"].update({
-        "nDim": 16,
+        "nDim": 36,
     })
     model = BasicModel()
     model.concept_binding = "aligned"

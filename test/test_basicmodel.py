@@ -1216,9 +1216,9 @@ class TestBaseModelFactory(unittest.TestCase):
   <architecture>
     <bindingDepth>2</bindingDepth>    <training><autoload>false</autoload></training>
   </architecture>
-  <InputSpace><nOutput>32</nOutput><nDim>18</nDim></InputSpace>
-  <PartSpace><nOutput>4</nOutput><nDim>18</nDim><nVectors>4</nVectors></PartSpace>
-  <ConceptualSpace><nOutput>2</nOutput><nDim>18</nDim><nVectors>2</nVectors></ConceptualSpace>
+  <InputSpace><nOutput>32</nOutput><nDim>30</nDim></InputSpace>
+  <PartSpace><nOutput>4</nOutput><nDim>30</nDim><nVectors>4</nVectors></PartSpace>
+  <ConceptualSpace><nOutput>2</nOutput><nDim>30</nDim><nVectors>2</nVectors></ConceptualSpace>
   <WholeSpace><nOutput>2</nOutput></WholeSpace>
   <OutputSpace><nOutput>2</nOutput><nDim>4</nDim></OutputSpace>
 </model>"""
@@ -1781,7 +1781,7 @@ class TestModelTypeVariants(unittest.TestCase):
         # symbolDim=9 -> SS content 1 == CS.nWhat. (2026-07-04 encoding pass
         # widened (2,2)->(2,4), symbolDim 5 -> 7; 2026-07-09 multi-rung pass
         # widened (2,4)->(4,4), symbolDim 7 -> 9.)
-        _populate_test_config(nStreams=2,inputDim=1, perceptDim=1, conceptDim=1, symbolDim=17,
+        _populate_test_config(nStreams=2,inputDim=1, perceptDim=1, conceptDim=1, symbolDim=29,
                               wordDim=1, outputDim=1,
                               nInput=8, nPercepts=8, nConcepts=8, nSymbols=8, nOutput=4,
                               perceptPassThrough=True, symbolPassThrough=False,

@@ -36,10 +36,11 @@ def codebook(basic):
 
 
 def grid_match(registry, wires):
-    """The nearest text address of ``wires`` and its margin, by distance."""
+    """The nearest text address of the start corner of ``wires`` and its
+    margin, by distance."""
     start, end = registry.slices['text']
     code = registry.grid.detach().float()[start:end]
-    d = (code - wires.float()[None]).norm(dim=-1)
+    d = (code - wires.float()[None, :code.shape[-1]]).norm(dim=-1)
     two = d.topk(2, largest=False)
     return int(two.indices[0]), round(float(two.values[1] - two.values[0]), 4)
 

@@ -8,21 +8,21 @@ def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
     from Memory import IDENTITY, LTM0, OCCURRENCE, SYMBOL
 
     torch.manual_seed(0)
-    # Use content width + WHERE_WIRES(12) + 4 = 32 so where/when bands exist natively.
-    D = 32
+    # 16 of content, then the native bands: a start and an end, and a time.
+    D = 44
     store = LTM0(D, capacity=8, percept_width=D, episodic_concepts=0)
     assert 'order' not in store.columns and 'order' not in store.state_dict()
     assert store.episodic_capacity == 0
 
     vec_a = torch.zeros(D)
     vec_a[:4] = torch.tensor([1.0, 0.2, 0.0, 0.0])
-    vec_a[16:28] = torch.tensor([1.0] + [0.0] * 11)   # where band
-    vec_a[28:32] = torch.tensor([0.1, 0.0, 0.0, 0.0])  # when band at t0
+    vec_a[16:40] = torch.tensor([1.0] + [0.0] * 23)   # where band
+    vec_a[40:44] = torch.tensor([0.1, 0.0, 0.0, 0.0])  # when band at t0
 
     vec_b = torch.zeros(D)
     vec_b[:4] = torch.tensor([0.0, 0.0, 1.0, 0.3])
-    vec_b[16:28] = torch.tensor([0.0, 1.0] + [0.0] * 10)
-    vec_b[28:32] = torch.tensor([0.9, 0.0, 0.0, 0.0])  # when band at t1
+    vec_b[16:40] = torch.tensor([0.0, 1.0] + [0.0] * 22)
+    vec_b[40:44] = torch.tensor([0.9, 0.0, 0.0, 0.0])  # when band at t1
 
     row_a = store.append_idea(vec_a, trust=0.8, referent=('sym', 5), order=0)
     row_b = store.append_idea(vec_b, trust=-0.6, referent=('id', 9), order=2)
@@ -43,7 +43,7 @@ def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
     assert int(idx_raw[0]) == row_b and float(scores_raw[0]) > 0.8 and float(scores_raw[0]) > float(scores_raw[1])
 
     scores_w, idx_w = store.recall_intension(
-        store.slots[row_a], top_k=2, where=store.slots[row_a, 16:28])
+        store.slots[row_a], top_k=2, where=store.slots[row_a, 16:40])
     assert int(idx_w[0]) == row_a and float(scores_w[0]) > 0.99
 
     # Batched query [B, D]

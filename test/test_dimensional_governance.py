@@ -156,14 +156,14 @@ def test_temporary_config_preserves_validated_source(monkeypatch):
 
 def test_cs_ws_recurrent_input_mismatch_raises():
     # Break WS's recurrent conceptual input: MM_20M has CS.nOutputDim=104 and
-    # WS.nInputDim=1032 (1024 with the band of 8). Force WS.nInputDim to
+    # WS.nInputDim=1044 (1016 and one percept band). Force WS.nInputDim to
     # mismatch while leaving its native peer output alone.
     src = _ref_text("MM_20M_xor.xml")
     broken = src.replace(
-        "<nInputDim>1032</nInputDim>\n    <nVectors>65536</nVectors>\n"
-        "    <nDim>1032</nDim>\n    <nOutput>8</nOutput>",
+        "<nInputDim>1044</nInputDim>\n    <nVectors>65536</nVectors>\n"
+        "    <nDim>1044</nDim>\n    <nOutput>8</nOutput>",
         "<nInputDim>999</nInputDim>\n    <nVectors>65536</nVectors>\n"
-        "    <nDim>1032</nDim>\n    <nOutput>8</nOutput>")
+        "    <nDim>1044</nDim>\n    <nOutput>8</nOutput>")
     assert broken != src, "fixture edit did not apply (SS block changed?)"
     with pytest.raises(ValueError) as ei:
         _build_from_text(broken, "cs_ws_mismatch")

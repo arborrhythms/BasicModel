@@ -235,16 +235,16 @@ def test_two_observed_fixations_train_the_shared_request(tmp_path, monkeypatch, 
 def test_spatial_request_uses_the_same_live_axes_for_parts_and_readings():
     """Once the first span is consumed, both directions resolve the remaining field."""
     from types import SimpleNamespace
-    from BasicPercepts import WHERE_WIRES
+    from BasicPercepts import POINT_WIRES
     from LookNetwork import spatial_match
 
     spans = torch.tensor([[[0, 1], [2, 3], [3, 4], [4, 5]]]).expand(2, -1, -1)
-    start = torch.zeros(2, 4, WHERE_WIRES)
+    start = torch.zeros(2, 4, POINT_WIRES)
     start[:, :, 0] = torch.tensor([-1., 0., 1. / 3., 2. / 3.])
     axes = (start, torch.zeros_like(start))
     bank = SimpleNamespace(span=spans, place_axes=(axes, axes))
     active = torch.tensor([[False, True, True, True], [True, True, True, True]])
-    request = torch.zeros(2, 2 * WHERE_WIRES)
+    request = torch.zeros(2, 2 * POINT_WIRES)
     request[:, 0] = 1.
     request.requires_grad_()
     parts = spatial_match(bank, request, activity=active)
