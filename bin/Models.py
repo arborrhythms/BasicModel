@@ -17565,6 +17565,9 @@ class BasicModel(BaseModel):
         ring_training = (multi and getattr(self, 'no_backprop', False)
                          and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
                          and not self.environment.packet.eager)
+        if (training and split == 'train' and getattr(self, 'continuous_refill', False)
+                and (not ring_training or brick_sentences < 2)):
+            raise ValueError("continuousRefill requires S >= 2 and queued single-pump sparse no-backprop text training")
         # Independent slots have their own end markers, even before a
         # language has learned that whitespace separates adjacent units.
         use_stream_bricks = multi and (ring_training or
@@ -17586,9 +17589,12 @@ class BasicModel(BaseModel):
         replay = None
         if ring_training:
             from ContinuousBrick import SentenceReplay
-            from InputWorkers import SentenceProducer
+            from InputWorkers import SentenceProducer, RefillProducer
             replay = SentenceReplay()
-            producer = SentenceProducer(ds, brick_sentences, workers, self.inputSpace.data.stringTensor,
+            producer_type = RefillProducer if getattr(self, 'continuous_refill', False) else SentenceProducer
+            options = (dict(commit_every=self.refill_commit_every, drain_on_first=self.refill_drain_first)
+                       if producer_type is RefillProducer else {})
+            producer = producer_type(ds, brick_sentences, workers, self.inputSpace.data.stringTensor, **options,
                 attention_budget=self.attention_budget,
                 max_words=int(self.occurrence_capacity), word_counter=self.inputSpace.sentence_unit_count,
                 max_bytes=int(self.inputSpace.data.inputLength))
@@ -17776,7 +17782,7 @@ class BasicModel(BaseModel):
                             accepted = self._last_stream_completed
                             replay.abort()
                             if accepted is not None:
-                                producer.publish(next_cursor, brick)
+                                producer.publish(next_cursor, brick, accepted)
                         raise
                     finally:
                         self._packed_replay = None
@@ -17797,7 +17803,7 @@ class BasicModel(BaseModel):
                     if replay is None:
                         ds.rewind_stream_brick(brick, completed)
                     else:
-                        producer.publish(next_cursor, brick)
+                        producer.publish(next_cursor, brick, completed)
                     consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
                     final_hard_eos = [brick.hard_eos_after(b, completed[b]) for b in range(B_eff)]
                     self.flush_word_buffers()
@@ -18134,6 +18140,10 @@ class BasicModel(BaseModel):
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=True)
+        self.refill_commit_every = int(TheXMLConfig.get("architecture.training.refillCommitEvery", default=0))
+        self.refill_drain_first = bool(TheXMLConfig.get("architecture.training.refillDrainFirst", default=False))
+        self.continuous_refill = self.refill_drain_first or self.refill_commit_every > 0 or bool(
+            TheXMLConfig.get("architecture.training.continuousRefill", default=False))
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))
         if self.parallel_wff and not self.single_pump:

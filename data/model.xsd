@@ -894,6 +894,11 @@
        ═══════════════════════════════════════════════════════════════════ -->
   <xs:complexType name="trainingType">
     <xs:all>
+      <!-- Refill bounded per-lane FIFOs across whole-sentence learning commits. -->
+      <!-- Positive N admits up to N pages per lane under one weight version. -->
+      <xs:element name="refillCommitEvery" type="xs:nonNegativeInteger" minOccurs="0" default="0"/>
+      <xs:element name="refillDrainFirst" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="continuousRefill" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="sentencesPerBrick" minOccurs="0" default="1">
         <xs:simpleType><xs:restriction base="xs:positiveInteger">
           <xs:minInclusive value="1"/>

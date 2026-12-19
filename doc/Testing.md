@@ -9338,3 +9338,48 @@ Focused CPU verification with RUN_SLOW=1 and RUN_SLOW_FRACTION=1 passed
 test_teacher_gate, test_doc_links, test_document_covers and the single-pump
 tensor-only silence check. That check exposed a missing optional flag on
 a lightweight caller. It now defaults to the ordinary observation path.
+
+### Independent lane refill and grouped commits
+
+CPU eager, two input workers, math_chain, B=2 S=2. Use
+`test/bench_tree_pump.py --batch-size 2 --sentences-per-brick 2 --parallel-wff --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic`.
+Each run below processed the same first 16 sentences (70 words).
+Times sum runBatch including the first commit, with both processes running concurrently.
+The two schedules expose different weight versions to later sentences.
+
+| Extra arguments | Packets | Seconds | Words/s | Waiting for peers (lane-rounds) | After all finished (lane-rounds) |
+|---|---:|---:|---:|---:|---:|
+| `--commit-every 1 --bricks 4` | 4 | 34.51 | 2.03 | 40 | 238 |
+| `--commit-every 2 --bricks 2` | 2 | 34.83 | 2.01 | 46 | 200 |
+
+`training.refillCommitEvery=N` enables a bounded FIFO with up to N pages of
+S sentences per lane in each runBatch. S × N is capped at 16. Each lane
+advances its own device index on close. The next group is prefetched on a
+private source cursor. Only acknowledged counts advance the checkpoint.
+Capacity, curriculum and end of input can shorten a group.
+One packet gates the existing packed training publications, including the
+usual packed restrictions on direct LTM writes. No new inter-lane LTM merge
+is introduced. This still uses host setup between groups and evaluates a
+fixed round bound. In a separate `--timeline` run the second worker delivery
+was ready at receive (0.010 ms), with both workers active across the run.
+No encoding jobs overlapped runBatch in that sample. The short inputs were
+ready before the timed work started.
+
+With N unset, `--continuous-refill` (`training.continuousRefill`) chooses
+whole-sentence prefixes by estimated work, allowing more short sentences.
+Optional `--drain-first` (`training.refillDrainFirst`) closes admission when
+any nonempty lane exhausts its prefix. Peers finish their current sentence.
+The second N=2 CPU audit group then completed [4, 3] in [75, 76] active
+rounds versus [4, 4] in [75, 114]. The fourth sentence stayed in the FIFO.
+Unstarted rows receive no action ticks. Whole-window lexical preparation
+still sees offered rows, so reconstruction and admission parity for this
+experimental drain policy remain to be established. All switches default off.
+
+CPU tests for sentence ring, continuous brick, continuous refill, break packet,
+parallel WFF, doc links and document covers passed 213/213. The separate corpus
+checkpoint suite passed 1/3. Both real next-batch parity cases also failed
+on parent `c54ba556b`. A sampled reading on this branch also hit a stale
+`Reading.case_values` reference in the checkpoint test.
+The N=2 queue/solve/decomposition probes with and without first-finisher drain
+exited 0 with 0/0/0 producer reads, 0/0/0 solves and decompositions,
+no post-init Jacobi calls and zero steady graphs (CPU eager).

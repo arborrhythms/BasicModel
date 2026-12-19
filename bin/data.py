@@ -417,7 +417,7 @@ class SentenceStreamDataset(IterableDataset):
 
     def sentence_stream_brick(self, count, *, max_words=None, word_counter=None,
                               max_bytes=None, byte_counter=None, separator=" ",
-                              attention_budget=None):
+                              attention_budget=None, refill_limits=None):
         """Pack up to ``count`` complete sentences per lane within capacity bounds."""
         from StreamBrick import StreamBrickBatch
 
@@ -430,6 +430,9 @@ class SentenceStreamDataset(IterableDataset):
             max_words = int(max_words)
             if max_words < 1:
                 raise ValueError(f"sentence capacity must be positive, got {max_words}")
+        if refill_limits is not None and (attention_budget is None or
+                len(refill_limits) != self.num_streams or any(not 0 <= q <= count for q in refill_limits)):
+            raise ValueError("refill requires a valid vacancy bound for every lane")
         if attention_budget is not None and (not word_counter or attention_budget < 1):
             raise ValueError("sentence scheduling requires a word counter and positive attention budget")
         if word_counter is not None and not callable(word_counter):
@@ -463,7 +466,8 @@ class SentenceStreamDataset(IterableDataset):
                 joined = ""
                 hit_cap = False
                 scheduled = page_words = 0
-                while cursor < L and len(lane_texts[b]) < count:
+                limit = count if refill_limits is None else refill_limits[b]
+                while cursor < L and len(lane_texts[b]) < limit:
                     source_index = start + cursor
                     item = (self.inputs[source_index]
                             if not isinstance(self.inputs, torch.Tensor)
@@ -488,7 +492,7 @@ class SentenceStreamDataset(IterableDataset):
                                 "complete sentence exceeds the byte capacity: "
                                 f"source index {source_index} has {item_bytes} bytes, "
                                 f"capacity is {max_bytes}; refusing to clip it")
-                    if attention_budget is not None:
+                    if attention_budget is not None and refill_limits is None:
                         from StreamBrick import refill_deadline
                         deadline = refill_deadline(count, attention_budget)
                         cost = min(attention_budget, 4 * item_words + 8)
@@ -515,7 +519,7 @@ class SentenceStreamDataset(IterableDataset):
                                 hit_cap = True
                                 break
                     joined = candidate
-                    if attention_budget is not None:
+                    if attention_budget is not None and refill_limits is None:
                         scheduled += cost
                     lane_texts[b].append(str(item))
                     lane_sources[b].append(source_index)

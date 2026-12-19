@@ -296,6 +296,13 @@ def offer_sentences(r, page, lengths, boundary, sequence):
                       written=r.written + n * ok), ok
 
 
+class Arrivals(NamedTuple):
+    rows: torch.Tensor
+    capacity: int
+    retained: list
+    metadata: list
+
+
 class SentenceReplay:
     """A transactional ring of independent encoded sentences per lane."""
     def __init__(self):
@@ -304,6 +311,10 @@ class SentenceReplay:
     def stage(self, page, brick):
         if self.pending is not None:
             raise RuntimeError('sentence delivery pending')
+        self.drain_on_first = isinstance(page, Arrivals) and any(brick.stops_brick)
+        if isinstance(page, Arrivals):
+            return self._refill(page, brick)
+        self.admitted = None
         b, q, width = page.shape
         lengths = [[len(x) for x in row] + [0]*(q-len(row)) for row in brick.lane_texts]
         flags = [[1+int(x) for x in row] + [0]*(q-len(row)) for row in brick.lane_hard_eos]
@@ -323,11 +334,46 @@ class SentenceReplay:
         source = torch.where(meta[:, :q, None] > 0, source, 0)
         return torch.nn.functional.pad(source, (0, max(0, pitch-width)))
 
+    def _refill(self, page, brick):
+        b, q = len(page.retained), page.capacity
+        rows = page.rows
+        width = rows.size(1)
+        r = self.committed
+        if r is None:
+            r = open_ring(State((), (), ()), rows.new_zeros(b, q), rows.new_zeros(b, 1, dtype=torch.long))
+            r = r._replace(data=rows.new_zeros(b, q, width))
+        if r.data.shape != (b, q, width):
+            raise ValueError('sentence queue shape changed during replay')
+        # Scatter a flat worker delivery directly into vacant physical
+        # slots. Padding destinations never write a queued sentence.
+        meta = torch.tensor([[remaining, count, *[v for pair in lane for v in pair],
+                              *([0, 0] * (q-len(lane)))] for remaining, count, lane in
+                             zip(page.retained, brick.counts, page.metadata, strict=True)],
+                            device=rows.device, dtype=torch.long)
+        kept, admitted = meta[:, 0], meta[:, 1]
+        lengths, flags = meta[:, 2:].view(b, q, 2).unbind(-1)
+        live = lengths > 0
+        at = live.flatten().long().cumsum(0).reshape(b, q)
+        padded = torch.cat((rows.new_zeros(1, width), rows), 0)
+        fresh = padded.index_select(0, (at * live).flatten()).view(b, q, width)
+        ok = (r.written - r.read == kept) & (live.sum() == rows.size(0))
+        r, offered = offer_sentences(r, fresh, lengths, flags.to(r.boundary), r.written)
+        ok = ok & offered & (admitted >= 0) & (admitted <= r.written-r.read)
+        self.admitted = admitted
+        self.pending = r, ok
+        depth = max(brick.counts)
+        positions = torch.arange(depth, device=rows.device)
+        slots = (r.read[:, None] + positions) % q
+        pitch = 1 + max(len(text) for lane in brick.lane_texts for text in lane)
+        source = r.data[torch.arange(b, device=rows.device)[:, None], slots, :pitch]
+        source = torch.where((positions < admitted[:, None])[..., None], source, 0)
+        return torch.nn.functional.pad(source, (0, max(0, pitch-width)))
+
     def bind(self, plan):
         """Use the live queue as the authority for lane availability and EOS."""
         r, ok = self.pending
         slots = (r.read[:, None] + torch.arange(plan.max_packed, device=r.data.device)) % r.data.size(1)
-        occupied = r.written - r.read
+        occupied = r.written - r.read if self.admitted is None else self.admitted
         pages = plan.to(r.data.device)
         self.pending = r, ok & (occupied == pages.count)
         return pages._replace(count=occupied, document_end=lane_read(r.boundary, slots) == 2)
@@ -335,7 +381,15 @@ class SentenceReplay:
     def propose(self, counts, packet, publish):
         r, ok = self.pending
         n = counts.long()
-        packet.require(ok & (n == r.written-r.read), 'incomplete sentence ring drain', streams=True)
+        expected = r.written-r.read if self.admitted is None else self.admitted
+        if self.drain_on_first:
+            # Each live lane finishes at least its current sentence. Only
+            # a nonempty lane exhausting its offer may initiate the drain.
+            drained = ((n == expected) & (expected > 0)).any()
+            ok = ok & drained & (n >= expected.clamp_max(1)) & (n <= expected)
+        else:
+            ok = ok & (n == expected)
+        packet.require(ok, 'incomplete sentence ring drain', streams=True)
         packet.require((n > 0).any(), 'empty sentence ring')
         last = lane_read(r.boundary, ((r.read+n-1) % r.data.size(1))[:, None])[:, 0]
         next_ring = r._replace(read=r.read+n, reset=torch.where(n > 0, last == 2, r.reset),

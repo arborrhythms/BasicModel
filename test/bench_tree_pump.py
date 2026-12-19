@@ -25,6 +25,10 @@ def main():
     parser.add_argument('--occurrence-capacity', type=int,
                         help='Override the packing capacity in the temporary benchmark XML')
     parser.add_argument('--seed', type=int, required=True)
+    parser.add_argument('--commit-every', type=int, default=0,
+                        help='group N pages per lane per commit (--bricks counts commits)')
+    parser.add_argument('--continuous-refill', action='store_true')
+    parser.add_argument('--drain-first', action='store_true')
     parser.add_argument('--parallel-wff', action='store_true')
     parser.add_argument('--sparse-graph', action='store_true')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')
@@ -55,6 +59,18 @@ def main():
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
+    if args.drain_first:
+        args.continuous_refill = True
+        config = config.replace('<training>', '<training><refillDrainFirst>true</refillDrainFirst>')
+    if args.commit_every:
+        if not 1 <= args.commit_every * args.sentences_per_brick <= 16:
+            parser.error('require 1 <= commit-every * sentences-per-brick <= 16')
+        args.continuous_refill = True
+        config = config.replace('<training>', f'<training><refillCommitEvery>{args.commit_every}</refillCommitEvery>')
+    if args.continuous_refill:
+        if args.sentences_per_brick < 2:
+            parser.error('--continuous-refill needs --sentences-per-brick >= 2')
+        config = config.replace('<training>', '<training><continuousRefill>true</continuousRefill>')
     if args.parallel_wff:
         config = config.replace('<architecture>', '<architecture><parallelWff>true</parallelWff>')
     if args.occurrence_capacity is not None:
@@ -90,6 +106,7 @@ def main():
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
             assert model.no_backprop == args.no_backprop
+            assert model.continuous_refill == args.continuous_refill
             assert model.single_pump and model.sparse_graph == args.sparse_graph
             assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
@@ -289,6 +306,7 @@ def main():
                 process_start = time.process_time()
                 thread_start = time.thread_time()
                 start = time.perf_counter()
+                packets = owner.environment.packet.enqueued
                 result = orig(owner, *a, **kw)
                 submitted = time.perf_counter()
                 if events:
@@ -328,14 +346,26 @@ def main():
                     report['mlx'] = runtime.last_call
                 if args.profile_submit:
                     report['exclusive_thread_ms'] = report.pop('exclusive_ms')
-                if stream and owner._active_stream_plan.refill_until:
+                if stream and (owner._active_stream_plan.refill_until or args.continuous_refill):
                     plan = owner._active_stream_plan
                     report.update(active_words=plan.max_words, refill_until=plan.refill_until,
                                   input_workers=owner._num_workers,
                                   prefetched=context['producer'].pending is not None,
                                   backing_words=owner.inputSpace._occurrence_width,
                                   rewound=sum(map(len, texts))-sum(counts),
-                                  drain_rounds=max(0,max(owner._last_stream_rounds)-plan.refill_until))
+                                  drain_rounds=max(0,max(owner._last_stream_rounds)-plan.refill_until)
+                                  if plan.refill_until else 0)
+                    if args.continuous_refill:
+                        rounds = owner._last_stream_rounds
+                        report.update(commit_every=args.commit_every, drain_first=args.drain_first,
+                                      retained_unstarted=report['rewound'], rewound=0,
+                                      packets=owner.environment.packet.enqueued - packets,
+                                      pages=[-(-n // args.sentences_per_brick) for n in counts],
+                                      waiting_for_peers=sum(max(rounds)-n for n in rounds),
+                                      all_done_tail=len(rounds)*(plan.round_bound-max(rounds)),
+                                      queued_after=[left+len(lane)-n for left, lane, n in
+                                                    zip(context['producer'].retained, texts, counts, strict=True)],
+                                      input_capacity=context['producer'].capacity)
                 if args.timeline:
                     # Wall markers include internal waits. Use Metal System
                     # Trace for kernel boundaries and actual GPU residency.

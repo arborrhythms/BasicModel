@@ -129,7 +129,7 @@ class SentenceProducer:
         shape = len(brick.lane_texts), self.depth, -1
         return brick, host.view(*shape), page.view(*shape), cursor
 
-    def publish(self, cursor, brick):
+    def publish(self, cursor, brick, completed=None):
         self.dataset.restore_cursor(cursor)
         self.dataset.last_source_indices = brick.all_sources
 
@@ -142,3 +142,151 @@ class SentenceRows(EncodedRows):
         delivery = Future()
         delivery.set_result((host, page, None))
         super().__init__([row[0] if row else '' for row in self.sentences], delivery)
+
+
+class RefillProducer(SentenceProducer):
+    """Prefetch vacant slots on a private cursor, across learning boundaries.
+
+    The host mirror is needed for lexical staging. Device copies of unconsumed
+    rows stay in SentenceReplay. Only the admitted prefix reaches the model.
+    """
+    def __init__(self, dataset, depth, workers, encode, *, commit_every=0, drain_on_first=False, **bounds):
+        super().__init__(dataset, depth, workers, encode, **bounds)
+        self.drain_on_first = drain_on_first
+        self.group = depth * commit_every
+        if not 0 <= self.group <= 16:
+            raise ValueError('refillCommitEvery times sentencesPerBrick must be between 0 and 16')
+        self.capacity = 2 * self.group if self.group else min(16, 2 * depth)
+        self.queues = [[] for _ in range(dataset.num_streams)]
+        self.inflight = None
+
+    @property
+    def retained(self):
+        return [len(q) for q in self.queues]
+
+    def fill(self):
+        if self.pending is not None or (self.cursor._brick_boundary() and any(self.queues)):
+            return
+        free = [self.capacity - n for n in self.retained]
+        if self.drain_on_first and self.inflight is not None:
+            # Reserve space even if the entire offered prefix stays unread.
+            free = [n-len(g) for n, g in zip(free, self.groups, strict=True)]
+        if self.group:
+            # One group in flight, one group being encoded by InputWorkers.
+            free = [min(n, self.group) for n in free]
+        if not any(free):
+            return
+        brick = self.cursor.sentence_stream_brick(self.group or self.capacity, refill_limits=free, **self.bounds)
+        if brick is None:
+            return
+        # Transfer only arrivals. The next page can have a different
+        # number of vacancies on every lane.
+        rows = [text for lane in brick.lane_texts for text in lane]
+        self.pending = brick, self.workers.submit(rows) if self.workers else rows
+
+    def _prefix(self, queue):
+        from StreamBrick import refill_deadline
+        budget = self.bounds['attention_budget']
+        target = refill_deadline(self.depth, budget) + budget // 8
+        words = cost = count = 0
+        for row in queue:
+            width = self.bounds['word_counter'](row[0])
+            limit = self.bounds.get('max_words')
+            if limit is not None and words + width > limit:
+                break
+            if self.group:
+                count += 1
+                words += width
+                if count == self.group:
+                    break
+                continue
+            after = cost + min(budget, 4 * width + 8)
+            if count and abs(after - target) > abs(cost - target):
+                break
+            cost, words, count = after, words + width, count + 1
+        if queue and not count:
+            raise ValueError('first queued sentence exceeds occurrence capacity')
+        if self.group and count < len(queue) and count >= self.depth:
+            # Prefer page boundaries on capacity pressure. A single
+            # oversized page can still drain by whole sentences.
+            return count - count % self.depth
+        return count
+
+    def take(self, device):
+        from ContinuousBrick import Arrivals
+        from StreamBrick import StreamBrickBatch
+        if self.inflight is not None:
+            # Retry a rejected transaction with exactly its original page.
+            return self.inflight
+        self.fill()
+        if self.pending is None and not any(self.queues):
+            return None
+        retained = self.retained
+        batch = len(retained)
+        if self.pending is not None:
+            brick, delivery = self.pending
+            self.pending = None
+            if self.workers:
+                host, page = delivery.receive()
+                host, page = host[:, 0], page[:, 0]
+            else:
+                host = torch.stack([self.encode(row) for row in delivery])
+                page = host.to(device)
+            at = 0
+            for lane, q in enumerate(self.queues):
+                for entry in zip(brick.lane_texts[lane], brick.lane_sources[lane],
+                                 brick.lane_hard_eos[lane], brick.steps_after[lane], strict=True):
+                    q.append((*entry, host[at].clone()))
+                    at += 1
+            self.width = host.size(1)
+            self.prototype = host[0].new_empty(0)
+            self.stage = brick.start_stage
+            self.starts = [old if prior else new for prior, old, new in zip(
+                retained, getattr(self, 'starts', brick.start_steps), brick.start_steps, strict=True)]
+        else:
+            page = self.prototype.new_empty((0, self.width), device=device)
+        new = [q[n:] for q, n in zip(self.queues, retained, strict=True)]
+        arrivals = Arrivals(page, self.capacity, retained,
+                             [[(len(x[0]), 1+int(x[2])) for x in q] for q in new])
+        groups = []
+        for q in self.queues:
+            n = self._prefix(q)
+            groups.append(q[:n])
+            del q[:n]
+        def column(i):
+            return [[entry[i] for entry in group] for group in groups]
+        bound = max(map(len, groups))
+        if not bound:
+            raise RuntimeError('no complete sentence fits the reading window')
+        self.groups = groups
+        stops = [self.drain_on_first and bool(group) for group in groups]
+        packed = StreamBrickBatch([], column(0), column(1), column(2), column(3),
+                                   self.starts, self.stage, stops, self.depth,
+                                   continuous=True)
+        self.starts = [g[-1][3] if g else old for g, old in zip(groups, self.starts, strict=True)]
+        cursor = self.cursor.cursor_state()
+        cursor['steps'] = self.starts.copy()
+        host = self.prototype.new_zeros(batch, bound, self.width)
+        for lane, group in enumerate(groups):
+            if group:
+                host[lane, :len(group)] = torch.stack([entry[4] for entry in group])
+        self.inflight = packed, host, arrivals, cursor
+        if not self.cursor._brick_boundary():
+            self.fill()
+        return self.inflight
+
+    def publish(self, cursor, brick, completed=None):
+        if self.inflight is None or self.inflight[0] is not brick or self.inflight[3] is not cursor:
+            raise ValueError('stale continuous sentence receipt')
+        if self.drain_on_first:
+            if completed is None:
+                raise ValueError('drain requires confirmed counts')
+            for b, (n, group) in enumerate(zip(completed, self.groups, strict=True)):
+                self.queues[b][:0] = group[n:]
+                self.starts[b] = group[n-1][3] if n else brick.start_steps[b]
+            cursor['steps'] = self.starts.copy()
+        super().publish(cursor, brick)
+        if self.drain_on_first:
+            self.dataset.last_source_indices = [lane[:n] for lane, n in
+                                                zip(brick.all_sources, completed, strict=True)]
+        self.groups = self.inflight = None

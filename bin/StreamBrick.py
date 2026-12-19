@@ -21,6 +21,7 @@ class StreamBrickBatch:
     stops_brick: list[bool]
     target: int
     separator: str = " "
+    continuous: bool = False
 
     @property
     def counts(self) -> list[int]:
@@ -171,7 +172,12 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
         caps = [[min(attention_budget, 4*n+8) for n in row] for row in widths]
         refill_until = max(refill_deadline(brick.target, attention_budget),
                            1 + max(sum(row[:-1]) for row in caps))
-        stops_brick.zero_()
+        if brick.continuous:
+            # No shared admission deadline. Optional first-finisher drain
+            # follows stops_brick and never changes another lane's index.
+            refill_until = 0
+        else:
+            stops_brick.zero_()
         documents = torch.tensor([row + [False]*(S-len(row)) for row in brick.lane_hard_eos],
                                  dtype=torch.bool)
 
@@ -183,7 +189,8 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
         target=int(brick.target),
         max_packed=S, max_words=max_words, max_occurrences=max_occurrences,
         refill_until=refill_until, document_end=documents,
-        round_bound=(max(map(sum, caps)) if ring else drain_bound(widths, brick.stops_brick, attention_budget)
+        round_bound=(max(map(sum, caps)) if ring and not (brick.continuous and any(brick.stops_brick))
+                     else drain_bound(widths, brick.stops_brick, attention_budget)
                      if attention_budget is not None else 0),
     )
 
