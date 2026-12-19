@@ -32,7 +32,7 @@ from Proprioception import (  # noqa: E402
     LOOK_ROWS, SEATS, adopt_checkpoint, adopt_inputs, last_round, last_stroke, looks, rows as record_rows, seated, where_code,
     width as record_width)
 from LookNetwork import LookNetwork, SharedEncoding  # noqa: E402
-from architecture import WHERE_WIRES  # noqa: E402
+from architecture import POINT_WIRES, WHERE_WIRES  # noqa: E402
 from reading_fixtures import use_eager_reading  # noqa: E402
 from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 
@@ -109,9 +109,16 @@ def _silent(net):
 
 
 def _places(addresses=16):
-    """A registry of places: a where code for each address."""
-    grid = torch.rand(addresses, WHERE_WIRES)
-    return SimpleNamespace(band=lambda at: torch.where((at >= 0)[..., None], grid[at.clamp_min(0)], 0.))
+    """A registry of places: a 1-place point code and 2-place span code for each address."""
+    grid = torch.rand(addresses, POINT_WIRES)
+    point = lambda at: torch.where((at >= 0)[..., None], grid[at.clamp_min(0)], 0.)
+    def span_band(spans):
+        start, stop = spans.unbind(-1)
+        valid = (start >= 0) & (stop > start)
+        lo = torch.where(valid, start, -1)
+        hi = torch.where(valid, torch.maximum(start, stop - 1), -1)
+        return torch.cat((point(lo), point(hi)), -1)
+    return SimpleNamespace(band=point, point_band=point, span_band=span_band)
 
 
 def _took(rounds, action):
@@ -444,7 +451,7 @@ def test_the_record_holds_the_carried_state_on_rows_of_its_own():
     rounds = ComposeRounds.empty(torch.zeros(B, D), 4, MENU)
     place, registry = record_rows(MENU), _places()
     assert place['where'].start == place['now'].stop and place['stroke'].start == place['where'].stop
-    assert place['where'].stop - place['where'].start == 2 * WHERE_WIRES
+    assert place['where'].stop - place['where'].start == WHERE_WIRES
     assert place['stroke'].stop - place['stroke'].start == WHERE_WIRES
     assert [place[name] for name in LOOK_ROWS] == [place['stroke'].stop, place['stroke'].stop + 1]
     assert place['motor_fill'] == place[LOOK_ROWS[-1]] + 1
@@ -711,7 +718,7 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monke
     old_seats = 128
     saved = {'attention_network.proprio_proj.weight': torch.randn(8, old_seats),
              'inputSpace.look_network.proprio_proj.weight': torch.randn(width, old_seats),
-             'inputSpace.look_network.state_weight': torch.randn(width, 2 * WHERE_WIRES + WHEN_WIRES),
+             'inputSpace.look_network.state_weight': torch.randn(width, WHERE_WIRES + WHEN_WIRES),
              'outputSpace.motor_network.proprio_proj.weight': torch.randn(width, old_seats),
              'outputSpace.motor_network.stroke_proj.weight': torch.randn(width, WHERE_WIRES),
              'outputSpace.motor_network.first.weight': torch.randn(width, 2 * D + 2)}
@@ -726,11 +733,11 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monke
         assert torch.equal(new[:, :kept], old[:, :kept]) and torch.equal(new[:, SEATS - own:],
                                                                          old[:, old_seats - own:])
     look = state['inputSpace.look_network.proprio_proj.weight']
-    torch.testing.assert_close(look[:, place['where']], saved['inputSpace.look_network.state_weight'][:, :2 * WHERE_WIRES])
+    torch.testing.assert_close(look[:, place['where']], saved['inputSpace.look_network.state_weight'][:, :WHERE_WIRES])
     # The now was a column of the record already: the two weights on it add.
     torch.testing.assert_close(
         look[:, place['now']], saved['inputSpace.look_network.proprio_proj.weight'][:, place['now']]
-        + saved['inputSpace.look_network.state_weight'][:, 2 * WHERE_WIRES:])
+        + saved['inputSpace.look_network.state_weight'][:, WHERE_WIRES:])
     torch.testing.assert_close(state['outputSpace.motor_network.proprio_proj.weight'][:, place['stroke']],
                                saved['outputSpace.motor_network.stroke_proj.weight'])
     # Conversion of the old record predates Sigma-Pi. The old trunk
