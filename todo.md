@@ -172,7 +172,12 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   `up.field` **`28×`** (`340 → 9,532 ms`), plus `+7.72s` from compiling `narrow`/`field_reverse`/`chunk_apply` with
   `pool_fn=None` (`bin/Spaces.py:17362`), `tile=32` (`bin/Symbols.py:292`), and untiled `field_factor` (`bin/BasicPercepts.py:428`).
   Meanwhile `_refresh_core` + `deposit` + `bind_round` + `OperatorCritic.forward` saved `1.62s`.
-  Next round: fix `_bucketed_look_field_caps` + `narrow` regression, cut `imagine`/`FieldPi` padded volume, compile remaining per-round single-pump kernels toward `10 sent/s` (`≤ 5.3s`/brick), and wire `ContinuousBrick` duplex replay into `BasicModel`.
+  [Sparse pump CPU receipts](doc/Testing.md#sparse-pump-work-and-ragged-input-replay)
+  cover exact caps, source pages, compiled tensor kernels and queued ragged rewind.
+  Antigravity to check Metal throughput toward 10 sent/s, both censuses, fusion
+  limits and three age gates. The ordinary trainer still drains one packet per
+  brick for host admission, cursor and memory publication. Multi-brick execution
+  in one graph remains open.
   The [CPU factorial comparison](doc/Testing.md#identity-credit-and-located-reading) leaves a residual shift beyond the inventory and final candidate bound. Repeat the ablations on MPS before attributing the `0.33544 → 0.72285` change.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
