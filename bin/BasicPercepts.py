@@ -529,6 +529,13 @@ def delivery_capacity(surfaces, byte_rows):
     return reverse, counts
 
 
+class SlotCounts(list):
+    """Counts for the full bank sum within lanes. Window counts stay separate."""
+    def __init__(self, rows, slots):
+        super().__init__(rows)
+        self.sizes = tuple(map(len, slots))
+
+
 def extra_capacity(delivery, patterns, candidates, *, extent=None):
     """Every additional interval has a two-byte prefix and a length.
 
@@ -548,8 +555,11 @@ def extra_capacity(delivery, patterns, candidates, *, extent=None):
             key = reverse[run[0]], reverse[run[1]]
             lengths.setdefault(key, set()).add(len(run))
     if extent is None:
-        return max((sum(len(lengths.get(key, ())) * n for key, n in lane.items())
-                    for _, lane in counts), default=0)
+        bounds = (sum(len(lengths.get(key, ())) * n for key, n in lane.items())
+                  for _, lane in counts)
+        if isinstance(counts, SlotCounts):
+            return max(sum(next(bounds) for _ in range(n)) for n in counts.sizes)
+        return max(bounds, default=0)
     # The first two bytes are necessary, never sufficient. A start i
     # of length n intersects a moving window [x,x+extent) exactly for
     # i-extent < x < i+n. Sweep this bound without decoding any matches.

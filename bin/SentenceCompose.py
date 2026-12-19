@@ -3,17 +3,17 @@ import torch
 from torch._subclasses.fake_tensor import is_fake
 
 
-def compile_word_brick(function, *, initial_phase=None):
+def compile_word_brick(function, *, initial_phase=None, model=None):
     """Capture a fixed-shape word step; the sentence/optimizer boundary is eager."""
     import util
-    backend = util.TheCompileBackend
+    backend = util.model_backend(model) if model is not None else util.TheCompileBackend
     if backend == 'none':
         return function
     backend = util._COMPILE_BACKENDS[0] if backend == 'auto' else backend
     from CompileGuard import guarded_compile
-    from CompilerEffects import retained_backend
+    from CompilerEffects import region_backend
     return guarded_compile(function, initial_phase=initial_phase,
-                           backend=retained_backend(backend), fullgraph=True, dynamic=False)
+                           backend=region_backend(model, backend), fullgraph=True, dynamic=False)
 
 
 def cached_word_sources(fold, cache, positions, active, *, assume_missing=False):

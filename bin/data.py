@@ -416,7 +416,8 @@ class SentenceStreamDataset(IterableDataset):
         return ticks
 
     def sentence_stream_brick(self, count, *, max_words=None, word_counter=None,
-                              max_bytes=None, byte_counter=None, separator=" "):
+                              max_bytes=None, byte_counter=None, separator=" ",
+                              attention_budget=None):
         """Pack up to ``count`` complete sentences per lane within capacity bounds."""
         from StreamBrick import StreamBrickBatch
 
@@ -429,6 +430,8 @@ class SentenceStreamDataset(IterableDataset):
             max_words = int(max_words)
             if max_words < 1:
                 raise ValueError(f"sentence capacity must be positive, got {max_words}")
+        if attention_budget is not None and (not word_counter or attention_budget < 1):
+            raise ValueError("sentence scheduling requires a word counter and positive attention budget")
         if word_counter is not None and not callable(word_counter):
             raise TypeError("word_counter must be callable")
         if max_bytes is not None:
@@ -459,6 +462,7 @@ class SentenceStreamDataset(IterableDataset):
                 cursor = int(self._stream_steps[b])
                 joined = ""
                 hit_cap = False
+                scheduled = page_words = 0
                 while cursor < L and len(lane_texts[b]) < count:
                     source_index = start + cursor
                     item = (self.inputs[source_index]
@@ -484,8 +488,22 @@ class SentenceStreamDataset(IterableDataset):
                                 "complete sentence exceeds the byte capacity: "
                                 f"source index {source_index} has {item_bytes} bytes, "
                                 f"capacity is {max_bytes}; refusing to clip it")
-                    candidate = str(item) if not lane_texts[b] else f"{joined}{separator}{item}"
-                    if lane_texts[b]:
+                    if attention_budget is not None:
+                        from StreamBrick import refill_deadline
+                        deadline = refill_deadline(count, attention_budget)
+                        cost = min(attention_budget, 4 * item_words + 8)
+                        # Admit only full sentences. Reserve an eighth of
+                        # one sentence budget for the draining lane. A
+                        # first sentence is always admitted in its entirety.
+                        if scheduled and (scheduled >= deadline or
+                                          scheduled + cost > deadline + attention_budget // 8):
+                            break
+                        if max_words is not None and page_words + item_words > max_words:
+                            break
+                        page_words += item_words
+                    candidate = (None if attention_budget is not None else
+                                 str(item) if not lane_texts[b] else f"{joined}{separator}{item}")
+                    if lane_texts[b] and attention_budget is None:
                         if max_words is not None and word_counter is not None:
                             cand_words = int(word_counter(candidate))
                             if cand_words > max_words:
@@ -497,6 +515,8 @@ class SentenceStreamDataset(IterableDataset):
                                 hit_cap = True
                                 break
                     joined = candidate
+                    if attention_budget is not None:
+                        scheduled += cost
                     lane_texts[b].append(str(item))
                     lane_sources[b].append(source_index)
                     cursor += 1
@@ -515,7 +535,8 @@ class SentenceStreamDataset(IterableDataset):
                         or self.document_ids[source_index] != self.document_ids[start + cursor]
                     )
                 self._stream_steps[b] = cursor
-                joined_texts.append(joined)
+                if attention_budget is None:
+                    joined_texts.append(joined)
                 stops_brick[b] = bool(lane_texts[b]) and (len(lane_texts[b]) >= count or hit_cap)
 
             if any(lane_texts):

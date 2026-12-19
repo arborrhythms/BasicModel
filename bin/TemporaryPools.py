@@ -151,7 +151,8 @@ class BindSymbolLinks(nn.Module):
         B, N = children.shape[:2]
         edges = torch.where(children >= 0, children, N)
         reach = torch.zeros((B, N, N + 1), device=children.device).scatter(2, edges, 1.)[..., :N]
-        reach = torch.maximum(reach, torch.eye(N, device=children.device))
+        axis = torch.arange(N, device=children.device)
+        reach = torch.maximum(reach, (axis[:, None] == axis).to(reach))
         for _ in range(max(0, N - 2).bit_length()):
             reach = (reach @ reach).clamp_max(1.)
         return reach

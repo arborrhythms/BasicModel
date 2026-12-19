@@ -58,10 +58,13 @@ def prepare_geometry(model, owner):
             elif capacity:
                 order_widths.append(0)
             start = stop
-        inverse = torch.full((owner.nVectors,), len(rows), dtype=torch.long, device='cpu')
+        positions = [len(rows)] * owner.nVectors
+        for pos, row in enumerate(rows):
+            if live[pos]:
+                positions[row] = pos
+        inverse = torch.tensor(positions, dtype=torch.long, device='cpu')
         ids = torch.tensor(rows, dtype=torch.long, device='cpu')
         mask = torch.tensor(live, dtype=torch.bool, device='cpu')
-        inverse[ids[mask]] = torch.arange(len(rows), device='cpu')[mask]
         geometry = Geometry(ids.to(device), mask.to(device), inverse.to(device), tuple(order_widths))
         owner._look_geometry, owner._look_revision = geometry, revision
     for module in (reader, reader.encoding):

@@ -55,6 +55,13 @@ def open_ring(state, data, output):
                 z.clone(), z.clone(), z.new_zeros((), dtype=torch.bool), z.new_zeros(()), state)
 
 
+def lane_read(table, indices):
+    """Flat indices preserve lane ownership and lower as a single MLX take."""
+    lanes = torch.arange(table.size(0), device=table.device)
+    flat = lanes[:, None] * table.size(1) + indices
+    return table.flatten().index_select(0, flat.flatten()).reshape_as(indices)
+
+
 def offer(r, data, end, lengths, sequence):
     """Accept each lane atomically. end codes 0 partial, 1 unit, 2 document."""
     capacity = r.data.size(1)
@@ -69,7 +76,7 @@ def offer(r, data, end, lengths, sequence):
           & ~r.stopped & ~r.fault.any())
     index = (r.written[:, None] + offset) % capacity
     def put(buf, values):
-        page = torch.where(valid & ok[:, None], values.to(buf), buf.gather(1, index))
+        page = torch.where(valid & ok[:, None], values.to(buf), lane_read(buf, index))
         return buf.scatter(1, index, page)
     return r._replace(data=put(r.data, data), boundary=put(r.boundary, end),
                       written=r.written + lengths * ok), ok
@@ -93,14 +100,14 @@ def step(r, transition):
     pos = torch.arange(width, device=r.data.device)
     seq = r.read[:, None] + pos
     ix = seq % width
-    flags = r.boundary.gather(1, ix)
+    flags = lane_read(r.boundary, ix)
     ends = (flags != 0) & (seq < r.written[:, None])
     length = ends.long().argmax(1) + 1
     room = r.sent - r.received < r.output.size(1)
     active = ends.any(1) & room & ~r.stopped & ~r.fault.any()
     valid = active[:, None] & (pos < length[:, None])
     final = ((flags == 2) & valid).any(1)
-    window = Window(torch.where(valid, r.data.gather(1, ix), 0),
+    window = Window(torch.where(valid, lane_read(r.data, ix), 0),
                     torch.where(valid, seq, -1), valid, r.reset & active, final)
     proposal = transition(window, r.state)
     errors = torch.where(active, proposal.errors.long(), 0)
@@ -224,11 +231,11 @@ class PackedReplay:
         tags = data.new_zeros(batch, capacity+1).scatter(
             1, torch.where(codes > 0, last_byte, capacity), codes.to(data))[:, :-1]
         at = (pos + retained[:, None]).clamp_max(capacity-1)
-        staged, accepted = offer(r, data.gather(1, at), tags.gather(1, at), size-retained, r.written)
+        staged, accepted = offer(r, lane_read(data, at), lane_read(tags, at), size-retained, r.written)
         ix = (r.read[:, None] + pos) % capacity
         live = pos < size[:, None]
-        view = torch.where(live, staged.data.gather(1, ix), 0)
-        retained_tags = staged.boundary.gather(1, ix)
+        view = torch.where(live, lane_read(staged.data, ix), 0)
+        retained_tags = lane_read(staged.boundary, ix)
         consistent = (accepted & (view == data).all(1)
                       & (~live | (retained_tags == tags)).all(1))
         self.pending = staged, ends, codes, consistent
@@ -244,8 +251,8 @@ class PackedReplay:
         packet.require(legal, 'packed input overlap or completion mismatch', streams=True)
         packet.require((n > 0).any(), 'packed brick made no progress')
         index = n.clamp(0, codes.size(1))[:, None]
-        consumed = ends.gather(1, index).flatten()
-        last = codes.gather(1, (index-1).clamp_min(0)).flatten()
+        consumed = lane_read(ends, index).flatten()
+        last = lane_read(codes, (index-1).clamp_min(0)).flatten()
         # Completion receipts form the return side of the duplex exchange.
         # The ordinary motor canvas remains owned by SentenceAttends.
         slot = (r.sent % r.output.size(1))[:, None]
@@ -258,6 +265,90 @@ class PackedReplay:
             self.committed = drained
             self.pending = None
         packet.report_counts(receipt, accepted)
+
+    def abort(self):
+        self.pending = None
+
+
+def offer_sentences(r, page, lengths, boundary, sequence):
+    """Each slot is one whole sentence. Never truncate or overwrite a lane."""
+    batch, depth, width = page.shape
+    capacity = r.data.size(1)
+    if depth > capacity or width != r.data.size(2):
+        raise ValueError('sentence delivery exceeds ring capacity')
+    live = lengths > 0
+    n = live.long().sum(1)
+    pos = torch.arange(depth, device=page.device)
+    ok = ((sequence == r.written) & (r.written - r.read + n <= capacity)
+          & (live == (pos < n[:, None])).all(1)
+          & ((lengths >= 0) & (lengths <= width)).all(1)
+          & (torch.where(live, (boundary == 1) | (boundary == 2), boundary == 0)).all(1)
+          & ~r.stopped & ~r.fault.any())
+    ix = (sequence[:, None] + pos) % capacity
+    def put(old, values):
+        cols = ix if old.ndim == 2 else ix[..., None].expand_as(values)
+        updated = old.scatter(1, cols, values)
+        # Unused tail slots can overlap unread data after wraparound.
+        offset = (torch.arange(capacity, device=page.device) - sequence[:, None]) % capacity
+        write = ok[:, None] & (offset < n[:, None])
+        return torch.where(write if old.ndim == 2 else write[..., None], updated, old)
+    return r._replace(data=put(r.data, page), boundary=put(r.boundary, boundary),
+                      written=r.written + n * ok), ok
+
+
+class SentenceReplay:
+    """A transactional ring of independent encoded sentences per lane."""
+    def __init__(self):
+        self.committed = self.pending = None
+
+    def stage(self, page, brick):
+        if self.pending is not None:
+            raise RuntimeError('sentence delivery pending')
+        b, q, width = page.shape
+        lengths = [[len(x) for x in row] + [0]*(q-len(row)) for row in brick.lane_texts]
+        flags = [[1+int(x) for x in row] + [0]*(q-len(row)) for row in brick.lane_hard_eos]
+        meta = torch.tensor([x+y for x,y in zip(lengths, flags, strict=True)],
+                            device=page.device, dtype=torch.long)
+        r = self.committed
+        if r is None:
+            r = open_ring(State((), (), ()), page[:, :, 0], page.new_zeros(b, 1, dtype=torch.long))
+            r = r._replace(data=torch.zeros_like(page))
+        r, ok = offer_sentences(r, page, meta[:, :q], meta[:, q:].to(r.boundary), r.written)
+        self.pending = r, ok
+        # Keep one independent address range per slot. The extra NUL
+        # separates even two full slots at the property and form cuts.
+        pitch = max(map(max, lengths)) + 1
+        slots = (r.read[:, None] + torch.arange(q, device=page.device)) % q
+        source = r.data[torch.arange(b, device=page.device)[:, None], slots, :pitch]
+        source = torch.where(meta[:, :q, None] > 0, source, 0)
+        return torch.nn.functional.pad(source, (0, max(0, pitch-width)))
+
+    def bind(self, plan):
+        """Use the live queue as the authority for lane availability and EOS."""
+        r, ok = self.pending
+        slots = (r.read[:, None] + torch.arange(plan.max_packed, device=r.data.device)) % r.data.size(1)
+        occupied = r.written - r.read
+        pages = plan.to(r.data.device)
+        self.pending = r, ok & (occupied == pages.count)
+        return pages._replace(count=occupied, document_end=lane_read(r.boundary, slots) == 2)
+
+    def propose(self, counts, packet, publish):
+        r, ok = self.pending
+        n = counts.long()
+        packet.require(ok & (n == r.written-r.read), 'incomplete sentence ring drain', streams=True)
+        packet.require((n > 0).any(), 'empty sentence ring')
+        last = lane_read(r.boundary, ((r.read+n-1) % r.data.size(1))[:, None])[:, 0]
+        next_ring = r._replace(read=r.read+n, reset=torch.where(n > 0, last == 2, r.reset),
+                               output=n[:, None], sent=r.sent+(n > 0).long(), commits=r.commits+1)
+        drained, receipt, _ = receive(next_ring, n > 0)
+        if getattr(packet, 'capture', None) is not None:
+            packet.capture.previous_ring = r.read, r.written, r.reset, r.commits
+            packet.capture.next_ring = drained.read, drained.written, drained.reset, drained.commits
+        def commit(values):
+            publish(values)
+            self.committed = drained
+            self.pending = None
+        packet.report_counts(receipt, commit)
 
     def abort(self):
         self.pending = None

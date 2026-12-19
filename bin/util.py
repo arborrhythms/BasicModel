@@ -196,6 +196,9 @@ def auto_device():
     can ``.optimized()`` on the result.
     """
     override = os.environ.get("BASICMODEL_DEVICE", "").strip().lower()
+    if os.environ.get("MODEL_COMPILE", "").strip().lower() == "mlx":
+        # The ExecuTorch delegate owns Metal. Host staging uses CPU pointers.
+        return DeviceHandle("cpu")
     target = override if override else "gpu"
     return DeviceHandle(str(resolve_device(target)))
 
@@ -557,6 +560,9 @@ def auto_compile_backend(*, no_backprop=False):
         if _dev.startswith("mps"):
             return "inductor" if no_backprop else "eager"
         return "auto"
+    # MLX executes a whole admitted training brick outside Dynamo.
+    if override == "mlx":
+        return "none"
     if override in _COMPILE_OFF:
         return "none"
     if override == "auto":
@@ -911,9 +917,7 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
             return self.args[0]._eval_evalf(prec)
         _identity_eval_evalf._basicmodel_identity_evalf_patch = True
         _tsf.Identity._eval_evalf = _identity_eval_evalf
-    if backend in (None, "auto", "inductor"):
-        import torch._functorch.config as _aot_config
-        _aot_config.donated_buffer = False
+    # Retained backward donation policy is scoped in CompilerEffects.
 
     # dynamo specializes (guards on the value of) integer attributes of
     # nn.Modules. The grammar rule-cursor / generation counters
@@ -932,7 +936,7 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
     _dyn.config.recompile_limit = max(
         64, int(getattr(_dyn.config, "recompile_limit", 0) or 0))
     _dyn.config.allow_unspec_int_on_nn_module = True
-    _dyn.config.force_nn_module_property_static_shapes = False
+    _dyn.config.force_nn_module_property_static_shapes = bool(getattr(backend, "local_learning", False))
 
     # MPS: Inductor injects a device-side error buffer
     # (``c10::metal::ErrorMessages* error_buf``) into any kernel whose
@@ -1670,7 +1674,8 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
                 _metal_kernel.call_kernel = _call_kernel_scalar_sum_patched
                 _msg("MPS: oversized scalar-gradient sums lowered via "
                      "stack/sum/copy wrapper fallback")
-            configure_metal_fusion(_ind, _msg)
+            if not getattr(backend, 'local_learning', False):
+                configure_metal_fusion(_ind, _msg)
     except Exception:
         pass
 

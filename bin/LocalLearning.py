@@ -408,6 +408,18 @@ def _unit_interval(t):
     return t.clamp(0., 1.)
 
 
+def pi_updates(field, chart, required, logs, seat):
+    """One captured candidate reduction, including the mandatory factor mask."""
+    count = len(required)
+    live = (seat >= 0) & (seat < count)
+    err = field.new_zeros(count, logs.flatten(1).size(1)).index_add(
+        0, seat.clamp(0, count-1), (logs.flatten(1)*live[:, None]).to(field))
+    missing = (field.flatten(0, -2) <= 0).float()
+    with torch.autocast(missing.device.type, enabled=False):
+        complete = required @ missing.T == 0
+    return delta(chart, (err * complete).T)
+
+
 def sigma_updates(inputs, valid, error, live, seat, count, paired):
     """Pure local reduction. Publication remains behind the packet barrier."""
     x = inputs.float().flatten(1, -2) * valid[:, None, None]
@@ -605,19 +617,15 @@ class LocalLearningSession(LocalTrainingStep):
                 if field is not None and pi.n_candidates:
                     w = pi.candidate_weight
                     seat = cols - offset - pi.full_start
-                    live = (seat >= 0) & (seat < len(w))
-                    err = w.new_zeros(len(w), logs.flatten(1).size(1)).index_add(
-                        0, seat.clamp(0, len(w)-1), (logs.flatten(1)*live[:, None]).to(w))
                     if isinstance(field, tuple):
                         field, chart = field
                     else:
                         chart = membership_log(field)
                     if pi not in self.required:
                         self.required[pi] = (pi.receptive_weights() >= 1).float()
-                    missing = (field.flatten(0, -2) <= 0).float()
-                    with torch.autocast(missing.device.type, enabled=False):
-                        complete = self.required[pi] @ missing.T == 0
-                    self._positive(w, delta(chart, (err * complete).T))
+                    kernel = (getattr(self.model, '_compiled_sentence_regions', None) or {}).get(
+                        'pi_updates', pi_updates)
+                    self._positive(w, kernel(field.to(w), chart, self.required[pi], logs, seat))
                 offset += pi.nOutput
         if not getattr(sigma, 'n_candidates', 0):
             return
@@ -784,6 +792,13 @@ class LocalLearningSession(LocalTrainingStep):
             if packet.device is not None:
                 sound = packet.sound().all()
                 updates = {p: torch.where(sound, value, p) for p, value in updates.items()}
+        if packet is not None and getattr(packet, 'mlx_page', None) is not None:
+            packet.mlx_page.flush(packet, updates)
+        if packet is not None and getattr(packet, 'capture', None) is not None:
+            # Everything after the queued publication is host inspection.
+            # The export model returns the proposal without publishing.
+            delivery, packet._delivery = packet._delivery, None
+            packet.capture.barrier(delivery, updates)
         @torch.no_grad()
         def publish():
             for parameter, value in updates.items():

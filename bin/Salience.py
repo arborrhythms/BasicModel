@@ -131,6 +131,28 @@ def _refresh_core(bank, pi, cached, values, codes, prior, idx, changed, reset, d
     return bank.refresh(cached, values, pool.to(values), pi, dirty)
 
 
+def inverse_logs(held, delta, valid, log_dtype, tiny):
+    given = (held + delta).to(log_dtype).clamp_min(0.)
+    have = held.to(log_dtype) > tiny
+    # A missing factor has no log ratio. Route the absolute
+    # request and its presence separately (log(1) is zero).
+    relative = torch.where(valid & have,
+        given.clamp_min(tiny).log() - held.to(log_dtype).clamp_min(tiny).log(), 0.)
+    direct = valid & ~have & (given > 0)
+    target = torch.where(direct, given.clamp(tiny, 1.).log(), 0.)
+    return torch.cat((relative, target, direct.to(log_dtype)), 2)
+
+def updated_lanes(own, routed, log_dtype, tiny):
+    shift, absolute, present = routed.to(log_dtype).chunk(3, 2)
+    relative = (own.to(log_dtype).clamp_min(tiny).log() + shift).clamp(-88., 12.).exp()
+    relative = torch.where(shift == 0, own, relative.to(own))
+    direct = torch.where(present != 0, absolute.clamp(-88., 0.).exp(), 0.)
+    # A tie keeps the row's own route whole. ``maximum`` halves it,
+    # at every order, on each empty row the compiled path visits.
+    direct = direct.to(own)
+    return torch.where(direct > relative, direct, relative)
+
+
 def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None, percept_field=..., compact_learning=False, held=(), original=None):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
@@ -320,26 +342,16 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 held_sub = lanes_sub.index_select(0, pos)
             else:
                 held_sub = columns(c_cols, None)
-            def log_change(held, delta, valid):
-                given = (held + delta).to(log_dtype).clamp_min(0.)
-                have = held.to(log_dtype) > tiny
-                # A missing factor has no log ratio. Route the absolute
-                # request and its presence separately (log(1) is zero).
-                relative = torch.where(valid & have,
-                    given.clamp_min(tiny).log() - held.to(log_dtype).clamp_min(tiny).log(), 0.)
-                direct = valid & ~have & (given > 0)
-                target = torch.where(direct, given.clamp(tiny, 1.).log(), 0.)
-                return torch.cat((relative, target, direct.to(log_dtype)), 2)
-
+            logs_fn = inverse_logs if compiling else getattr(owner, '_compiled_inverse_logs', inverse_logs)
             # Recreate the two clamped log arguments for backward. The
             # inputs keep their original routes and accumulation order.
             if (not compiling and torch.is_grad_enabled() and held_sub.numel() >= (1 << 18)
                     and (held_sub.requires_grad or c_vals.requires_grad)):
                 from torch.utils.checkpoint import checkpoint
-                logs_sub = checkpoint(log_change, held_sub, c_vals, mask_cols,
+                logs_sub = checkpoint(inverse_logs, held_sub, c_vals, mask_cols, log_dtype, tiny,
                                       use_reentrant=False, preserve_rng_state=False)
             else:
-                logs_sub = log_change(held_sub, c_vals, mask_cols)
+                logs_sub = logs_fn(held_sub, c_vals, mask_cols, log_dtype, tiny)
             in_rows, moved_sub = pi.back_logs_at(
                 torch.where(mask, changed_cols, -1),
                 logs_sub,
@@ -347,16 +359,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             )
             logs_sub = logs_sub[:, :, :values.size(2)]
             if in_rows.shape[0]:
-                def updated_lanes(own, routed):
-                    shift, absolute, present = routed.to(log_dtype).chunk(3, 2)
-                    relative = (own.to(log_dtype).clamp_min(tiny).log() + shift).clamp(-88., 12.).exp()
-                    relative = torch.where(shift == 0, own, relative.to(own))
-                    direct = torch.where(present != 0, absolute.clamp(-88., 0.).exp(), 0.)
-                    # A tie keeps the row's own route whole. ``maximum`` halves it,
-                    # at every order, on each empty row the compiled path visits.
-                    direct = direct.to(own)
-                    return torch.where(direct > relative, direct, relative)
-
+                update = updated_lanes if compiling else getattr(owner, '_compiled_updated_lanes', updated_lanes)
                 if compiling or geometry is not None:
                     valid = (in_rows >= 0) & (in_rows < room)
                     width = room if geometry is None else V
@@ -365,11 +368,11 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     moved_full = values.new_zeros(width + 1, *moved_sub.shape[1:], dtype=log_dtype).index_add(
                         0, torch.where(valid, local, width), moved_sub.to(log_dtype))[:width]
                     own = values[:width]
-                    updated = updated_lanes(own, moved_full)
+                    updated = update(own, moved_full, log_dtype, tiny)
                     next_values = updated if geometry is not None else torch.cat((updated, values[room:]))
                 else:
                     own_sub = values.index_select(0, in_rows)
-                    upd_sub = updated_lanes(own_sub, moved_sub)
+                    upd_sub = update(own_sub, moved_sub, log_dtype, tiny)
                     next_values = values.index_put((in_rows,), upd_sub)
             result = (next_values, next_trace) if (return_delayed and has_delayed) else (next_values,)
             if learning is not None:
