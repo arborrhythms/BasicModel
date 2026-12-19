@@ -593,8 +593,10 @@ def same_operands(left, right):
     return bool((left.role_mask == right.role_mask).all() & (left.roles == right.roles).all())
 
 
-def commit(model, result, *, row, admitted=None):
-    """Publish only the kept walk, after both complete trials were compared."""
+def commit(model, result, *, row, admitted=None, unkept=False):
+    """Publish only the kept walk, after both complete trials were compared.
+    ``unkept``: the walk left its input as it was and no row holds that
+    input, so only what the walk derived on the way is written."""
     components = getattr(model._concept_owner(), 'components', None)
     derived = {}
     def resolved_witnesses(meaning):
@@ -613,6 +615,8 @@ def commit(model, result, *, row, admitted=None):
             witness = None if record.result is None else record.result.evidence.get('derivation_witness')
             if index is not None and witness is not None:
                 derived[witness] = model.symbolSpace.ltm_store.occurrence_of(index)
+    if unkept:
+        return None
     result = replace(result, meaning=resolved_witnesses(result.meaning))
     store = getattr(getattr(model, 'symbolSpace', None), 'ltm_store', None)
     occurrence = bindings(result.meaning).get('_query_occurrence')

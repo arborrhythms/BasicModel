@@ -21,6 +21,37 @@ class Path:
     attention_words: object = None
 
 
+def semantic_clause(store, clause, original=None):
+    """Give the operands of a clause with no row the names the row writer would."""
+    from ClauseRow import ClausePredicate, predicate_identity, predicate_point
+    original = clause if original is None else original
+    children = tuple(semantic_clause(store, child,
+        original.children[i] if i < len(original.children) else child)
+        for i, child in enumerate(clause.children))
+    roles = original.meaning.roles
+    refs = []
+    for reference in clause.refs:
+        if isinstance(reference, ClausePredicate):
+            refs.append(('sym', reference.identity))
+        elif isinstance(reference, tuple):
+            refs.append(('constituent', reference[1]))
+        else:
+            refs.append(None if reference == -1 else store.semantic_reference(reference))
+    if clause.relation in ('part', 'equal', 'implies'):
+        roles = roles.clone()
+        roles[1] = predicate_point(clause.relation, roles[1])
+        refs[1] = ('sym', predicate_identity(clause.relation))
+    # Completed journal children can include unreferenced side clauses.
+    # Only semantic operands belong to this thought's working structure.
+    used = sorted({ref[1] for ref in refs if ref is not None and ref[0] == 'constituent'})
+    positions = {old: new for new, old in enumerate(used)}
+    refs = tuple(('constituent', positions[ref[1]]) if ref is not None and ref[0] == 'constituent'
+                 else ref for ref in refs)
+    value = replace(clause.meaning, roles=roles, role_mask=original.meaning.role_mask,
+                    role_refs=refs, constituents=tuple(children[i].meaning for i in used))
+    return replace(clause, meaning=value, point=original.point, children=children)
+
+
 def fields(model, observation, sid, *, trust):
     """Resolve the scored reference plan without creating an occurrence."""
     from ThoughtReferences import closing_question
@@ -29,35 +60,6 @@ def fields(model, observation, sid, *, trust):
     registry = model.grammatical_thoughts
     store = model.symbolSpace.ltm_store
     resolver = model._concept_owner().components.reference_close
-    def semantic_clause(clause, original=None):
-        """Give temporary operands the same semantic names as the row writer."""
-        from ClauseRow import ClausePredicate, predicate_identity, predicate_point
-        original = clause if original is None else original
-        children = tuple(semantic_clause(child,
-            original.children[i] if i < len(original.children) else child)
-            for i, child in enumerate(clause.children))
-        roles = original.meaning.roles
-        refs = []
-        for reference in clause.refs:
-            if isinstance(reference, ClausePredicate):
-                refs.append(('sym', reference.identity))
-            elif isinstance(reference, tuple):
-                refs.append(('constituent', reference[1]))
-            else:
-                refs.append(None if reference == -1 else store.semantic_reference(reference))
-        if clause.relation in ('part', 'equal', 'implies'):
-            roles = roles.clone()
-            roles[1] = predicate_point(clause.relation, roles[1])
-            refs[1] = ('sym', predicate_identity(clause.relation))
-        # Completed journal children can include unreferenced side clauses.
-        # Only semantic operands belong to this thought's working structure.
-        used = sorted({ref[1] for ref in refs if ref is not None and ref[0] == 'constituent'})
-        positions = {old: new for new, old in enumerate(used)}
-        refs = tuple(('constituent', positions[ref[1]]) if ref is not None and ref[0] == 'constituent'
-                     else ref for ref in refs)
-        value = replace(clause.meaning, roles=roles, role_mask=original.meaning.role_mask,
-                        role_refs=refs, constituents=tuple(children[i].meaning for i in used))
-        return replace(clause, meaning=value, point=original.point, children=children)
     result = []
     for row, clause in enumerate(observation['clauses']):
         if clause is None:
@@ -67,7 +69,7 @@ def fields(model, observation, sid, *, trust):
         original = clause
         if plans:
             clause = resolver.prepare(clause, plans[row], preview=True)
-        clause = semantic_clause(clause, original)
+        clause = semantic_clause(store, clause, original)
         meaning = (clause.meaning if clause.relation is not None else
             ConceptualMeaning.from_description(clause.point,
                     polarity=clause.meaning.polarity, sentence_kind='idea',
