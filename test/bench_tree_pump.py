@@ -206,21 +206,16 @@ def main():
                     if label is not None:
                         key = label
                         calls[key] += 1
-                        if args.profile_occupancy and key in ('refresh_core', 'field_pool_up'):
-                            if key == 'refresh_core':
-                                count_active('dirty_lanes', a[9])
-                                count_active('nonzero_refresh', a[7] != 0)
-                            else:
-                                # Final reading is the aggregate, not an occurrence.
-                                live = a[1][:, :, :-1] != 0
-                                count_active('nonzero_pool', live)
+                        if key == 'activation_products':
+                            calls['activation_factors'] += a[0].numel() * len(a[2])
+                            if args.profile_occupancy:
+                                live = a[0][:, :, :-1] != 0
+                                count_active('nonzero_concepts', live)
                                 count_active('live_readings', live.any(0).any(-1))
-                        if key == 'refresh_core':
-                            calls['refresh_factors'] += a[4].size(-1) * a[7].numel()
+                        elif key == 'activation_refresh' and args.profile_occupancy:
+                            count_active('dirty_lanes', a[5])
                         elif key == 'field_pool_up':
                             calls['pool_factors'] += a[0].size(-1) * a[1].numel()
-                        elif key == 'sparse_pi_up':
-                            calls['wide_products'] += a[0].numel() * len(a[1])
                         elif key == 'sparse_window':
                             # Two polarities, each with a signed pair of projections.
                             calls['sigma_current_macs'] += 4 * a[4].numel() * a[0].size(1) * a[0].size(2)
@@ -260,10 +255,10 @@ def main():
                             return window(bank, *a, **kw)
                         calls['window_reads'] += 1
                         calls['window_columns'] += len(bank.ids)
-                        source, pooled = a[1], a[5]
+                        source = a[1]
                         calls['window_readings'] += source.shape[2]
                         calls['window_sources'] += source.shape[0]
-                        calls['window_products'] += pooled.numel()
+                        calls['window_products'] += source.numel() * len(bank.replace)
                         return window(bank, *a, **kw)
                     patch.setattr(Sigma, 'window', count_window)
                     # Operator.__init__ is also instantiated in the captured
@@ -291,13 +286,18 @@ def main():
                     for name in names:
                         patch.setattr(cls, name, timed(getattr(cls, name)))
             if args.profile_graph:
-                import ConceptEvidence, GraphPump, Salience
+                import ConceptEvidence, GraphPump, GraphTree, Salience
+                from Attention import ComposeRounds
                 from BasicPercepts import BasicPercepts
                 from SigmaPi4 import SparseSigma4, SparsePi4
                 from Spaces import ConceptualSpace
                 for obj, names in (
-                    (Attends, ('_pump_up', '_choose_round')),
-                    (GraphPump, ('manifest', 'act', 'enqueue', 'cognize')),
+                    (Attends, ('_pump_up', '_ascend', '_choose_round', '_round_view',
+                               '_reset_lane_grammar')),
+                    (GraphTree, ('attach', 'finish')),
+                    (ComposeRounds, ('choose',)),
+                    (AttentionNetwork, ('decide', '_read_pending', '_pending', 'percepts')),
+                    (GraphPump, ('manifest', 'act', 'enqueue', 'cognize', 'register')),
                     (BasicPercepts, ('read_bank',)),
                     (ConceptEvidence, ('simultaneous', 'mux')),
                     (ConceptualSpace, ('descend', '_field_codes', '_field_pi_columns',
@@ -310,14 +310,19 @@ def main():
                 ):
                     for name in names:
                         patch.setattr(obj, name, timed(getattr(obj, name), rounds_only=True, label=name))
+                for obj, name in ((attention, '_compiled_units'),
+                                  (getattr(attention, 'critic', None), '_compiled_cost')):
+                    kernel = getattr(obj, name, None)
+                    if kernel is not None:
+                        patch.setattr(obj, name, timed(kernel, rounds_only=True, label=name))
                 owner = model._concept_owner()
-                for name in ('field_pool_up', 'field_pool_down', 'sparse_pi_up', 'sparse_pi_down',
-                             'principal', 'sparse_window', 'refresh', 'inverse_logs', 'updated_lanes'):
+                for name in ('field_pool_up', 'field_pool_down', 'sparse_pi_down',
+                             'activation_products', 'activation_refresh',
+                             'principal', 'sparse_window', 'inverse_logs', 'updated_lanes'):
                     attr = '_compiled_' + name
                     kernel = getattr(owner, attr, None)
                     if kernel is not None:
-                        label = 'refresh_core' if name == 'refresh' else name
-                        patch.setattr(owner, attr, timed(kernel, rounds_only=True, label=label))
+                        patch.setattr(owner, attr, timed(kernel, rounds_only=True, label=name))
             if args.profile_rounds:
                 import SparseGraph
                 import GraphPump

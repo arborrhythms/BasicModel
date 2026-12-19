@@ -8622,7 +8622,7 @@ class BasicModel(BaseModel):
             import SparseGraph
             _cs._compiled_field_pool_up = _compile_region(Symbols._field_pool_core)
             _cs._compiled_field_pool_down = _compile_region(Symbols._field_pool_core)
-            _cs._compiled_sparse_pi_up = _compile_region(SparseGraph._pi_eval_core)
+            _cs._compiled_activation_products = _compile_region(SparseGraph.activation_products)
             _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_window = _compile_region(SparseGraph._window_core)
             if local:
@@ -8631,7 +8631,7 @@ class BasicModel(BaseModel):
                     _cs._compiled_principal = _compile_region(SparseGraph.principal_window)
                     _cs._compiled_inverse_logs = _compile_region(Salience.inverse_logs)
                     _cs._compiled_updated_lanes = _compile_region(Salience.updated_lanes)
-                _cs._compiled_refresh = _compile_region(Salience._refresh_core, static=True)
+                _cs._compiled_activation_refresh = _compile_region(Salience._activation_refresh, static=True)
         # Native widths are independent of profiling wrappers around narrow.
         self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {

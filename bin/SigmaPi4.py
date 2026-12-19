@@ -1107,7 +1107,7 @@ class SparseSigma4(SelectedSigma):
                  n_candidates: int = 0):
         from SigmaPiOperator import normalized_enabled
         self.normalized = normalized_enabled()
-        super().__init__(nInput, nOutput, inputs, nonlinear=nonlinear and not self.normalized, symbols=symbols)
+        super().__init__(nInput, nOutput, min(8, inputs), nonlinear=nonlinear and not self.normalized, symbols=symbols)
         self.negation.column_normalized = self.normalized
         self.cgls_steps = int(cgls_steps)
         self.naive = bool(naive)

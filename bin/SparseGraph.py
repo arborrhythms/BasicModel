@@ -124,7 +124,8 @@ def _bank(layer, rows, fixed, pool, delay, *, nonneg=False):
     # view of the learned frame. Its inverse must respect that projection.
     local = getattr(layer, '_factor_learning', False)
     op = Operator(w, rows, held=held, narrow=narrow, record=record,
-                  frame=frame_of(layer) if local and hasattr(layer, '_local_s') else None, projected=local,
+                  frame=frame_of(layer) if local and hasattr(layer, '_local_s') else None,
+                  projected=local or getattr(layer, 'normalized', False),
                   chart='pi' if hasattr(layer, 'coordinates') else 'sigma', nonneg=nonneg)
     if getattr(layer, 'normalized', False):
         op.unknown = unknown
@@ -171,6 +172,43 @@ def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_ma
             logs, y = logs[:, :, :-1], y[:, :, :-1]
         return (out, logs.reshape(len(logs), -1, 2).mean(1), y.reshape(len(y), -1, 2).mean(1), *witness)
     return (out, None, None, *witness)
+
+
+def activation_products(source, ids, weights, narrow, aggregate):
+    """Pi on occupied concept seats. Unseated inputs are exactly zero.
+
+    An established edge always requires evidence, whatever its exponent.
+    Wide candidates keep the log floor for soft factors. Account for every
+    absent column analytically so no occurrence by inventory page is needed.
+    """
+    from Layers import EPS_LOG, membership_log
+    with torch.autocast(source.device.type, enabled=False):
+        x = source.transpose(0, 1).float().clamp(0., 1.)
+        at = ids.T
+        valid = (at >= 0) & (at < weights.size(1))
+        safe = at.clamp(0, weights.size(1)-1)
+        w = weights[:, safe].movedim(0, 1) * valid[:, None]
+        logs = membership_log(x)
+        floor = weights.new_tensor(EPS_LOG).log()
+        # Match the full-width log chart and keep its zero masks separate.
+        tail = w[:, narrow:]
+        wide = tail @ (logs-floor).flatten(2) + weights[narrow:].sum(1)[None, :, None]*floor
+        positive = (x > 0).float().flatten(2)
+        hard = weights[:narrow]
+        required = torch.cat((hard > 0, weights[narrow:] >= 1))
+        needed = required[:, safe].movedim(0, 1) & valid[:, None]
+        complete = needed.float() @ positive >= required.sum(1)[None, :, None]
+        present = (w > 0).float() @ positive > 0
+        strict = w[:, :narrow] @ torch.where(x > 0, x, 1.).log().flatten(2)
+        y = torch.cat((strict, wide), 1)
+        out = torch.where(complete & present, y.exp(), 0.)
+        out = out.transpose(0, 1).reshape(len(weights), *source.shape[1:])
+        readings = source.size(2) - int(aggregate)
+        avg = (logs[:, :, :readings] - floor).mean(2) * valid[..., None]
+        xm = weights.new_zeros(weights.size(1), 2).index_add(
+            0, safe.flatten(), avg.flatten(0, 1)) / source.size(1) + floor
+        ym = y.transpose(0, 1).reshape_as(out)[:, :, :readings].mean((1, 2))
+        return out.to(source), xm, ym
 
 
 def write_products(page, products, replace, gain):
@@ -221,11 +259,15 @@ def principal_window(source, addresses, principal, aggregate, output_slot=None, 
     return torch.cat((stated, stated.amax(2, keepdim=True)), 2) if aggregate else stated
 
 
-def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask, capture=False):
+def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask,
+                 capture=False, normalized=False):
     if len(stated) != current_weight.size(1):
         # Unbound callers supply the principal rows alone.
         stated = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(y)))
     current = write_products(stated, y, replace, gain)
+    if normalized:
+        from SigmaPiOperator import partition
+        current = partition(current, (0, -1))
     with torch.autocast(current.device.type, enabled=False):
         total = paired(current_weight, current.float()) + paired(suffix_weight, suffix.float())
     selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
@@ -311,7 +353,7 @@ class Sigma:
         self.current_weight = self.op.weight.index_select(1, self.ids)
         self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
 
-    def window(self, store, source, addresses, delay, products, pooled, rows, *, pi_core=None, window_core=None, principal_core=None, held=None):
+    def window(self, store, source, addresses, delay, products, rows, *, pi_core=None, window_core=None, principal_core=None, held=None):
         # The no-grad pump owns a private page. Its addresses are fixed
         # for the weight version, independent of the current seat ordering.
         if not torch.is_grad_enabled():
@@ -324,9 +366,13 @@ class Sigma:
             stated = stated * (routes >= 0)[:, None, None, None]
             if held is not None:
                 stated = torch.cat((stated, stated.amax(2, keepdim=True)), 2)
-        y = products.evaluate(pooled, stated, core_fn=pi_core, aggregate=held is not None)
-        if held is not None:
-            y, witness = y
+        # The last reading is only for descent. It never enters Oja's mean.
+        x = torch.cat((source, source.amax(2, keepdim=True)), 2) if held is not None else source
+        fn = pi_core or activation_products
+        op = products.op
+        y, xm, ym = fn(x, addresses - self.layer.source_range[0], op.weight, op.narrow, held is not None)
+        if op.samples is not None and not torch.compiler.is_compiling():
+            op.record_sample(xm.detach(), ym.detach())
         suffix = source.new_zeros(self.suffix_weight.size(1), source.size(1), 1, 2)
         suffix[0, ..., 0] = 1.
         if delay is not None and store.__dict__.get('_delayed_columns'):
@@ -345,7 +391,8 @@ class Sigma:
                     torch._dynamo.maybe_mark_dynamic(y, 2)
             result = fn(
                 stated, y, self.replace, gain, self.current_weight, self.suffix_weight,
-                suffix, slots.clamp_min(0), valid, capture=held is not None)
+                suffix, slots.clamp_min(0), valid, capture=held is not None,
+                normalized=products.layer.normalized)
             selected, mean, y_mean = result[:3]
             if held is not None:
                 from GraphPump import HeldOrder
@@ -356,7 +403,7 @@ class Sigma:
                 lanes = current.new_zeros(self.layer.nInput, *current.shape[1:])
                 lanes.index_add_(0, self.ids, current)
                 lanes[self.layer._bias_column:] = suffix
-                held.append(HeldOrder(lanes.detach(), sums.detach(), pooled[:, -1:].detach().clone(), witness, current.detach()))
+                held.append(HeldOrder(lanes.detach(), sums.detach(), None, current.detach()))
             if self.op.samples is not None and not torch.compiler.is_compiling():
                 sample = mean.new_zeros(self.layer.nInput, 2)
                 sample.index_add_(0, self.ids, mean)
@@ -370,25 +417,31 @@ class Sigma:
             dense = torch.lerp(y[n:], padded.index_select(0, self.replace[n:]), gain[:, None, None, None])
             y = torch.cat((y[:n], dense))
         current = torch.cat((padded.index_fill(0, self.replace, 0.)[:-1], y))
+        if products.layer.normalized:
+            from SigmaPiOperator import partition
+            current = partition(current, (0, -1))
         total = _WindowRead.apply(current, suffix, self)
         return self.layer.negation.from_sums(self.select(total, rows, True), nonlinear=self.layer.nonlinear)
 
     def refresh(self, held, values, pool, products, dirty):
         """Update occupied columns only. Delta reads never train the Oja banks twice."""
         from GraphPump import HeldOrder
-        updated = products.adjust(held, pool)
+        updated = products.evaluate(pool, values, record_sample=False)
         gain = products.layer.candidate_gain.detach().clamp(0, 1).to(updated) if products.candidates else None
         stated = values.index_select(0, self.principal.clamp_min(0))
         stated = stated * (self.principal >= 0)[:, None, None, None]
         page = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(updated)))
         fresh = write_products(page, updated, self.replace, gain)
+        if products.layer.normalized:
+            from SigmaPiOperator import partition
+            fresh = partition(fresh, (0, -1))
         # Duplicate destinations (products replacing principals) count once.
         move = fresh - held.current
         move = torch.where(dirty[None, :, None, None], move, 0.)
         with torch.autocast(values.device.type, enabled=False):
             sums = held.sums + paired(self.current_weight, move.float())
         lanes = held.lanes.index_add(0, self.ids, move.to(held.lanes))
-        return HeldOrder(lanes, sums, pool, held.product, fresh)
+        return HeldOrder(lanes, sums, pool, fresh)
 
     def forward(self, values, inputs, rows, stream_rows, *, filtered=False):
         from RoundTensors import index_range
@@ -462,14 +515,14 @@ class Pi:
         self.candidates = len(pool)
         self.inverse_local = getattr(layer, '_inverse_local', False)
 
-    def evaluate(self, field, stated, *, chart=None, core_fn=None, aggregate=False):
+    def evaluate(self, field, stated, *, chart=None, core_fn=None, aggregate=False, record_sample=True):
         if not torch.is_grad_enabled() or (not field.requires_grad and not self.inverse_local):
             op = self.op
             if op._pool_sign is None:
                 pool = op.weight[op.narrow:]
                 op._pool_sign = pool.sign()
                 op._pool_mandatory = torch.where(pool.abs() >= 1., op._pool_sign, 0.)
-            record = op.samples is not None and not torch.compiler.is_compiling()
+            record = record_sample and op.samples is not None and not torch.compiler.is_compiling()
             fn = core_fn if core_fn is not None else _pi_eval_core
             result = fn(
                 field, op.weight[op.narrow:], op.indices, op.weights,
@@ -477,7 +530,7 @@ class Pi:
             out, x_mean, y_mean = result[:3]
             if record:
                 op.record_sample(x_mean, y_mean)
-            if self.normalized:
+            if self.normalized and not self.layer.activations:
                 from SigmaPiOperator import partition
                 out = partition(out, (0, -1))
             return (out.to(stated), result[3:]) if aggregate else out.to(stated)
@@ -648,7 +701,7 @@ def adopt(banks, shrink, *, updates=None):
             amplitude = 1. / 256
         else:
             _, amplitude, fresh = b.op.candidate_rows(len(w))
-        if isinstance(b, Pi):
+        if isinstance(b, Pi) and not layer.activations:
             from architecture import WHERE_WIRES, WHEN_WIRES
             if layer.nInput >= WHERE_WIRES + WHEN_WIRES:
                 fresh[:, -WHEN_WIRES:] = 0.

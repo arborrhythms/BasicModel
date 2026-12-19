@@ -129,8 +129,7 @@ class HeldOrder(NamedTuple):
     """A single logical reading of an occupied Sigma window, local to one pump."""
     lanes: torch.Tensor
     sums: torch.Tensor
-    pooled: torch.Tensor
-    product: tuple
+    operands: torch.Tensor | None
     current: torch.Tensor
 
 

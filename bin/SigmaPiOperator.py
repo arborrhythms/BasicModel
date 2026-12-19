@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-K = 16
+K = 8
 
 
 def normalized_enabled():

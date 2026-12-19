@@ -92,43 +92,21 @@ def _lower_rows(values, lo, capacity=512):
 
 
 def _refresh_window(owner, store, order, sigma, cached, original, values):
-    """Update a frozen window with operand highlights on its own source order.
-
-    Field pooling uses a product of complements. For additions only the
-    changed factors enter the ratio. A removal may undo a saturated factor,
-    so recompute that lane from its surviving seats instead of dividing by
-    zero. The bounded device chart includes padding even on quiet rounds.
-    """
+    """Refresh from the current order's activations after the attention edit."""
     a, b = sigma.source_range
     old = original[:, a:b].transpose(0, 1).unsqueeze(2)
     new = values[a:b]
     dirty = (old != new).any((0, 2, 3))
+    layer = store.field_pi[order - 1]
     if free(values) and not dirty.any():
-        return cached
-    reset = (new < old).any(0, keepdim=True)
-    prior = torch.where(reset, 0., old)
-    width = owner.similarity_codebook.W.shape[-1]
-    cap = min(256, 1 << (max(1, (1 << 20) // width).bit_length() - 1))
-    changed, idx = _lower_rows((new - prior).clamp_min(0), b-a, cap)
-    addresses = idx + a
-    codes = owner._field_codes(rows=addresses).to(new).clamp(0, 1)
-    geometry = getattr(owner.similarity_codebook, 'mereology', None)
-    if geometry is not None and geometry.meaning_pairs:
-        start = geometry.percept_event_width
-        tail = geometry.structural_codes(addresses).to(new)
-        codes = torch.cat((codes[..., :start], tail, codes[..., start + geometry.meaning_pairs:]), -1)
-    pi = store.field_pi[order - 1]._graph_matrix
-    core = getattr(owner, '_compiled_refresh', _refresh_core)
-    return core(sigma._graph_matrix, pi, cached, values, codes, prior, idx, changed, reset, dirty)
+        return cached._replace(operands=new.movedim(0, -1))
+    core = getattr(owner, '_compiled_activation_refresh', _activation_refresh)
+    return core(sigma._graph_matrix, layer._graph_matrix, cached, values, new, dirty)
 
 
-def _refresh_core(bank, pi, cached, values, codes, prior, idx, changed, reset, dirty):
-    codes = codes[:, None, None, None, :].float()
-    denominator = 1. - codes * prior.index_select(0, idx).float().unsqueeze(-1)
-    ratio = (changed.float().unsqueeze(-1) * codes / denominator.clamp_min(1.e-30)).clamp(0., 1.)
-    base = torch.where(reset[0].unsqueeze(-1), 0., cached.pooled.float())
-    pool = base + (1. - base) * (1. - (1. - ratio).prod(0))
-    return bank.refresh(cached, values, pool.to(values), pi, dirty)
+def _activation_refresh(bank, pi, cached, values, source, dirty):
+    # The local learning receipt is a view of this order's actual inputs.
+    return bank.refresh(cached, values, source.movedim(0, -1), pi, dirty)
 
 
 def inverse_logs(held, delta, valid, log_dtype, tiny):
@@ -224,7 +202,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     delayed_trace = values.new_zeros(N + 1, *values.shape[1:]) if return_delayed else None
     has_field_pi = hasattr(store, 'field_pi') and hasattr(owner, '_field_pi_columns')
     bands = support = None
-    if has_field_pi:
+    if has_field_pi and not store.field_pi[0].activations:
         pf = getattr(owner, '_percept_field', None) if percept_field is ... else percept_field
         expected_span = (B_stream, values.shape[2], 2)
         if (pf is not None and getattr(pf, 'values', None) is not None
@@ -277,7 +255,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             if cached is not None:
                 lanes_sub = cached.lanes
                 if pools is not None:
-                    pools = [None] * (order - 1) + [cached.pooled]
+                    pools = [None] * (order - 1) + [cached.operands]
             elif full and has_field_pi:
                 if geometry is not None:
                     addr = geometry.rows.to(device)[:, None].expand(-1, B)
@@ -759,7 +737,7 @@ def event_band_asked(owner, down, *, intension=None):
     field_pis = getattr(store, 'field_pi', None) if store is not None else None
     if field_pis and len(field_pis) > 0:
         pi0 = field_pis[0]
-        if hasattr(pi0, 'full_start') and pi0.candidate_weight.shape[1] >= pew:
+        if not pi0.activations and hasattr(pi0, 'full_start') and pi0.candidate_weight.shape[1] >= pew:
             lo = pi0.full_start
             hi = min(lo + pi0.n_candidates, down.shape[0])
             if hi > lo:

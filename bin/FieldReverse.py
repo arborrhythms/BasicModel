@@ -642,7 +642,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     grid = registry.grid.detach().to(value.device).float()
     wires = field.wires.to(value.device).float()
     q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')),
-                    tiled=bool(getattr(model, 'rounds_per_commit', 0)))
+                    tiled=bool(getattr(model, 'rounds_per_commit', 0) or getattr(model, 'no_backprop', False)))
     # A reading is put back as text only where its place is a place of text:
     # an intensity lies near the text axis, not on it.
     nearest = q.argmax(-1)

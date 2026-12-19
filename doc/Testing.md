@@ -9789,3 +9789,106 @@ The B=48 S=4 Inductor audit reported 0/0/0 producer reads, one queued
 delivery, 0/0/0 direct solves, iterative solves and native decompositions,
 and zero post-initialization Jacobi calls. The ten CPU suites passed
 292 tests. Tiny supervised-output fixtures emitted ten warnings.
+
+### Eight-input sparse graph and direct conjunctions
+
+With `sparseGraph=true`, Pi now takes concept activations at the same
+order. Each occupied seat has its own physical ID, occurrence and pair of
+truth lanes. The graph never combines different concepts' coordinate
+vectors before testing a conjunction. Ordinary principal symbols retain
+their direct edges. A promoted Pi multiplies its connected factors in the
+log chart. Padding contributes the multiplicative identity, a missing
+required factor blocks the product and an empty row is silent. The two
+sparse banks admit at most eight inputs per established row. Wide candidate
+banks retain soft factors, the log floor, mandatory zeros and a separate
+admission step. The packed candidate read accounts for omitted columns
+analytically. Its learning summary excludes the extra aggregate reading.
+
+With `columnNormalizedSigmaPi=true`, Sigma uses a linear signed sum over
+paired lanes. For both learned banks, established edges have first claim on
+each input column, candidates receive available mass and any unused
+remainder stays in `op.unknown`. The sum of absolute edge weights and that
+remainder is one. Separately, Pi caps the combined symbol and pole mass
+per reading at one. Weak evidence stays weak. The remaining mass is
+implicit, with no fabricated symbol. Pi still uses log and exp. This says
+nothing about other nonlinearities in the chooser, sensory or output code.
+
+XML defaults remain unchanged. Non-sparse models retain their earlier
+coordinate chart. A sparse Pi's learned columns now address order-local
+concept IDs and promoted rows have eight slots. Old coordinate weights
+and 16-slot checkpoints are not interchangeable with this layout.
+The measurements below use fresh models.
+
+ArborStudio runs used `make bench_graph` and
+`make bench_graph BENCH_GRAPH_ARGS=--column-normalized-sigma-pi` with the
+same space cut, seed 1, B=48 S=4, MPS BF16 Inductor and the earlier
+scheduler. Four bricks per run, warmup excluded. The first unnormalized
+attempt reached the 9.83 GiB allocator limit on a 560 MiB location
+distance temporary. Large no-grad batches now use the exact tiled
+location comparison, retaining the full address softmax per row.
+
+| Graph | Steady words | Seconds | Words/s | Highest sampled driver MiB |
+|---|---:|---:|---:|---:|
+| Earlier coordinate pool, normalization off | 2,400 | 32.193 | 74.55 | 9,088 |
+| Direct conjunction, normalization off, tiled | 2,400 | 27.727 | 86.56 | 9,000 |
+| Direct conjunction, normalized, untiled | 2,400 | 28.875 | 83.12 | 9,092 |
+| Direct conjunction, normalized, tiled | 2,400 | 26.470 | 90.67 | 9,000 |
+| Direct conjunction, normalized, tiled repeat after cleanup | 2,400 | 26.505 | 90.55 | 9,000 |
+
+Both normalized tiled runs completed 467 sentences in the three
+measured bricks. Their reconstruction values were 0.72324824, 0.77651626,
+0.75264078. With normalization off they were 0.72187304, 0.77686995,
+0.74958849. These are different models, not a claim of accuracy parity.
+All successful measurements had zero new graphs after warmup.
+The final normalized `--tree-pump --aten-census --solve-audit --queue-audit
+--decomposition-audit` run reported 0/0/0 producer reads, one queued
+packet, 0/0/0 direct solves, iterative solves and native decompositions,
+and zero Jacobi calls after initialization.
+
+The additional test `test_opening_mux_and_temporal_product_have_no_cross_time_gradient`
+fails at line 247 on both the branch and its unmodified parent
+`c68bf7a70`, with maximum absolute difference 0.01311624. It offsets
+the clock by one grid point even though the region carries two endpoints.
+Its assertion and tolerances are unchanged.
+
+### Round attribution after removing coordinate pooling
+
+On the normalized configuration add `--profile-graph --bricks 2`. Brick 1
+processed 809 words in 160 rounds with zero recompiles. The profile
+observed 640 activation products, no coordinate pool calls and 849,346,560
+logical packed factors including the aggregate. Separate region barriers
+raised the measured wall time to 13.557 s. These exclusive timings are
+diagnostic and must not be added to the throughput run.
+
+| Region | ms per batched round |
+|---|---:|
+| Remaining round loop, including setup and close amortized over rounds | 6.84 |
+| Remaining ascent, including window selection and restoring reading positions | 6.37 |
+| Combined symbol publication, partition, Sigma, delay, selection and samples | 5.18 |
+| Read percept rows | 3.78 |
+| Remaining imagine | 3.58 |
+| Read pending STM structure | 3.25 |
+| Remaining choice logic | 3.03 |
+| Enqueue | 2.74 |
+| Attachment | 1.86 |
+| Score the tree prefix after reading it | 1.63 |
+| Direct Pi evaluation including missing-factor checks and samples | 1.28 |
+| Compiled operator cost critic | 0.30 |
+
+CPU verification passed 337 tests across the sparse graph, log chart,
+no-backprop, sentence ring, pump, precision, pre-lock, sparse brick,
+compilation, Sigma/Pi, grid, pump programs and documentation suites.
+
+An isolated check used the first steady round's four actual order inputs,
+three blocks of 20 repetitions, synchronizing only around each block.
+Median times per order for the prepared FP32 current Sigma pair were
+56.6–62.0 µs (90.7–94.2 µs with polarity preparation and addition).
+The prepared strict and wide Pi log products together took 80.4–86.2 µs.
+Their two presence and completeness tests took another 78.3–85.3 µs.
+The compiled Pi region took 194.4–280.3 µs. Eager partition of the symbol
+page alone took 249.8–471.5 µs. These isolated kernels have different
+fusion and dispatch behavior from the synchronized region profile.
+They do not identify a precise percentage of compiled time. Test carrying
+the per-reading scale into the Sigma projection and applying it before
+adding the unscaled delayed contribution. Keep normalized learning
+samples and held evidence consistent.

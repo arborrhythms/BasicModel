@@ -9584,12 +9584,15 @@ _order_field_pi_sparse.register_autograd(
 class OrderFieldPi(Layer):
     """One source order. Only promoted rows supersede stated symbol reads.
 
-    Candidate and permanent entries both index coordinates. Permanent rows
-    are fixed-size sparse products, so no room-by-space matrix is stored.
+    Sparse execution addresses concepts within this order. Older coordinate
+    checkpoints use the legacy chart, with a different input axis.
     """
-    def __init__(self, width, room, candidates, device=None):
-        super().__init__(width, room)
-        shape = (room, min(4, width))
+    def __init__(self, width, room, candidates, device=None, *, activations=False):
+        super().__init__(room if activations else width, room)
+        self.activations = activations
+        from SigmaPiOperator import K, normalized_enabled
+        self.normalized = activations and normalized_enabled()
+        shape = (room, min(K, room) if activations else min(4, width))
         self.register_buffer('coordinates', torch.full(shape, -1, dtype=torch.long, device=device))
         self.exponents = nn.Parameter(torch.zeros(shape, device=device))
         if candidates:
@@ -9606,7 +9609,7 @@ class OrderFieldPi(Layer):
         from architecture import WHERE_WIRES, WHEN_WIRES
         weight = self.candidate_weight
         start = torch.ones_like(weight)
-        if self.nInput >= WHERE_WIRES + WHEN_WIRES:
+        if not self.activations and self.nInput >= WHERE_WIRES + WHEN_WIRES:
             start[:, -WHEN_WIRES:] = 0
         positive = weight.clamp_min(0) * start
         positive = torch.where(positive.any(-1, keepdim=True), positive, start)
@@ -9687,7 +9690,11 @@ class OrderFieldPi(Layer):
         # autocast dtypes, not the ones it was first traced with.
         dense = dense.to(symbols)
         dense = (dense + gain.reshape(-1, *([1] * (dense.ndim - 1))) * (stated.index_select(0, ids) - dense)).to(symbols)
-        return symbols.index_copy(0, ids, dense)
+        merged = symbols.index_copy(0, ids, dense)
+        if self.normalized:
+            from SigmaPiOperator import partition
+            return partition(merged, (0, -1))
+        return merged
 
     def _load_from_state_dict(self, state_dict, prefix, *args):
         # Pre-field checkpoints contain no coordinate weights. Start with
@@ -9788,7 +9795,7 @@ class ConceptStore(Layer):
         blocks = (0, self.nOutput) if blocks is None else tuple(int(b) for b in blocks)
         if sum(blocks) != self.nOutput:
             raise ValueError('the order blocks do not cover the concept rows')
-        self.K = int(TheXMLConfig.get('architecture.sigmaInputs'))
+        self.K = min(8, int(TheXMLConfig.get('architecture.sigmaInputs')))
         self.nSymbols = self.nInput
         sigmas, starts, at = [], [], 0
         self._order_of_sigma = []
@@ -10613,8 +10620,10 @@ class ConceptStore(Layer):
         table = layer.__dict__['_symbol_table'] = SymbolTable(symbols, field_rows=bool(field_width))
         if field_width:
             count = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+            activations = bool(TheXMLConfig.get('architecture.sparseGraph', default=False))
             layer.field_pi = nn.ModuleList(
-                OrderFieldPi(field_width, room, count if room and order < len(layer._blocks)-1 else 0, device)
+                OrderFieldPi(field_width, room, count if room and order < len(layer._blocks)-1 else 0,
+                             device, activations=activations)
                 for order, room in enumerate(layer._blocks))
             for order, pi in enumerate(layer.field_pi):
                 pi.candidate_order = order

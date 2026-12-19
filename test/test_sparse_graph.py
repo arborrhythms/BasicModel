@@ -507,3 +507,125 @@ def test_compiled_symbol_page_preserves_sigma_learning_and_inverse_receipts():
     assert torch.equal(totals, sums[:, :, :-1].mean((1, 2)))
     assert torch.equal(held, symbols[:, :, -1:])
     assert torch.equal(last, sums[:, :, -1:])
+
+
+def test_eight_is_a_limit_not_a_required_arity():
+    from SparseGraph import K, activation_products
+    from Symbols import SymbolTable
+    assert K == SymbolTable.ENTRIES_PER_ROW == 8
+    # A singleton, a two-way conjunction, eight operands, a silent row
+    # and a wide candidate. Seat order is different in each lane.
+    weights = torch.zeros(5, 12)
+    weights[0, 0] = 1
+    weights[1, [0, 2]] = 1
+    weights[2, :8] = 1
+    weights[4] = .25 / 12
+    x = torch.rand(12, 2, 3, 2)
+    x[2, 0, 1] = 0.
+    ids = torch.stack((torch.arange(12), torch.arange(11, -1, -1)), 1)
+    gather = x[ids, torch.arange(2)]
+    run = torch.compile(activation_products, fullgraph=True, backend='eager')
+    y, xm, ym = run(gather, ids, weights, 4, False)
+    torch.testing.assert_close(y[0], x[0])
+    torch.testing.assert_close(y[1], x[0]*x[2])
+    torch.testing.assert_close(y[2], x[:8].prod(0))
+    assert not y[1, 0, 1].any() and not y[3].any()
+    assert y[4].gt(0).all()
+    assert xm.shape == (12, 2) and ym.shape == (5, 2)
+    ids[2, 0] = -1
+    y, _, _ = run(gather, ids, weights, 4, False)
+    assert not y[1:3, 0].any()
+    torch.testing.assert_close(y[0], x[0])
+
+
+def test_activation_pi_sparse_page_matches_full_order_with_missing_seats():
+    from SparseGraph import activation_products, _pi_eval_core
+    weights = torch.rand(5, 20) / 20
+    weights[:2, 3:] = 0
+    weights[2, 12] = 1
+    x = torch.rand(4, 2, 3, 2)
+    ids = torch.tensor([[0, 0], [1, 1], [2, -1], [12, 8]])
+    field = x.new_zeros(21, 2, 3, 2)
+    field[ids, torch.arange(2)] = x
+    wide = weights[2:]
+    vals, idx = weights[:2].topk(8)
+    reference = _pi_eval_core(field[:-1].movedim(0, -1), wide, idx, vals,
+                             wide.sign(), wide.ge(1).float(), None, True, True)
+    actual = activation_products(x, ids, weights, 2, True)
+    for got, expected in zip(actual, reference[:3], strict=True):
+        torch.testing.assert_close(got, expected)
+
+
+def test_activation_pi_reserves_unused_input_mass_and_shares_output_budget(monkeypatch):
+    from Layers import OrderFieldPi
+    from SigmaPi4 import SparseSigma4
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **kw:
+                        True if key == 'architecture.columnNormalizedSigmaPi' else get(key, *a, **kw))
+    pi = OrderFieldPi(100, 15, 2, activations=True)
+    assert pi.coordinates.shape == (15, 8)
+    assert pi.candidate_weight.shape == (2, 15)
+    assert SparseSigma4(30, 4, 12).K == 8
+    pi.seat_candidates(0, 13)
+    pi.full_start = 13
+    with torch.no_grad():
+        pi.coordinates[1, 0] = 0
+        pi.exponents[1, 0] = .75
+        pi.candidate_weight.zero_()
+        pi.candidate_weight[:, 0] = .5
+        pi.candidate_weight[:, 1] = .125
+    op = Pi(pi).op
+    torch.testing.assert_close(op.weight.sum(0) + op.unknown, torch.ones(15))
+    assert op.weight[0, 0] == .75
+    assert op.unknown[1] == 1 - pi.receptive_weights()[:, 1].sum()
+    assert 0 < op.unknown[1] < 1 and op.unknown[2] == 1.
+    stated = torch.ones(15, 2, 1, 2)
+    result = pi.merge_candidates(stated, stated[-2:], stated)
+    assert (result.sum((0, -1)) <= 1).all()
+    assert not pi.merge_candidates(stated*0, stated[-2:]*0, stated*0).any()
+
+
+@torch.no_grad()
+def test_sparse_pump_never_pools_conceptual_coordinates(tmp_path, monkeypatch):
+    from pathlib import Path
+    from Models import BaseModel
+    from data import Data
+    from Symbols import FieldPi
+    from test_item10_sentence_bricks import _install_space_cut
+    config = tmp_path / 'direct.xml'
+    base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
+    config.write_text(base.read_text().replace('<architecture>',
+        '<architecture><singlePump>true</singlePump><sparseGraph>true</sparseGraph>'
+        '<columnNormalizedSigmaPi>true</columnNormalizedSigmaPi>').replace('<training>',
+        '<training><noBackprop>true</noBackprop><inverseSigmaPi>true</inverseSigmaPi>'
+        '<localBoundaryCut>true</localBoundaryCut>'))
+    data = Data()
+    data.load('math_chain')
+    data.refresh_math_chain(answer_line=False)
+    model, _ = BaseModel.from_config(str(config), data=data)
+    try:
+        model._batch_size_calibrated = True
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        owner = model._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        assert all(layer.activations and layer.nInput == layer.nOutput for layer in store.field_pi)
+        assert all(layer.K <= 8 and layer.normalized for layer in (owner.order_zero, *store.orders))
+        before = [layer.candidate_weight.clone() for layer in store.field_pi if layer.n_candidates]
+        def forbidden_pool(*a, **kw):
+            raise AssertionError('the sparse pump re-entered coordinate pooling')
+        monkeypatch.setattr(FieldPi, 'field', staticmethod(forbidden_pool))
+        monkeypatch.setattr(FieldPi, 'order_fields', staticmethod(forbidden_pool))
+        # SentenceField.publish still preserves each concept's own code.
+        # Guard every pooling implementation, including the compiled helper.
+        monkeypatch.setattr('Symbols._field_pool_core', forbidden_pool)
+        monkeypatch.setattr('Symbols._pool_field_nograd', forbidden_pool)
+        monkeypatch.setattr(owner, '_compiled_field_pool_up', forbidden_pool, raising=False)
+        monkeypatch.setattr(owner, '_compiled_field_pool_down', forbidden_pool, raising=False)
+        with accelerator_rules():
+            model.runEpoch(optimizer=model.getOptimizer(), batchSize=2, max_batches=1)
+        after = [layer.candidate_weight for layer in store.field_pi if layer.n_candidates]
+        assert any(not torch.equal(a, b) for a, b in zip(before, after, strict=True))
+    finally:
+        model.End()

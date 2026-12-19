@@ -17315,6 +17315,53 @@ class ConceptualSpace(Space):
         """
         from Symbols import FieldPi
         from RoundTensors import index_range
+        if store.field_pi[0].activations:
+            if window is not None:
+                matrix, seats = window
+                source = field[source_seats]
+                rows = addresses[source_seats]
+                if rows.ndim == 1:
+                    rows = rows[:, None].expand(-1, source.size(1))
+                layer = store.field_pi[target_order - 1]
+                principal = getattr(self, '_compiled_principal', None)
+                products = getattr(self, '_compiled_activation_products', None)
+                if products is not None and source.size(2) >= 2:
+                    torch._dynamo.maybe_mark_dynamic(source, 2)
+                return matrix.window(store, source, rows, delayed, layer._graph_matrix, seats, pi_core=products, principal_core=principal,
+                                     window_core=getattr(self, '_compiled_sparse_window', None), held=held)
+            # Named cross-order routes and standalone reconstruction use
+            # the same physical concept IDs, never a pooled coordinate code.
+            columns = store.full_column_lanes_at(field, addresses, delayed)
+            results, saved = [], []
+            lo = 0
+            for k, layer in enumerate(store.field_pi):
+                if target_order is not None and k >= target_order:
+                    break
+                hi = lo + layer.nOutput
+                stated = columns[lo:hi]
+                if not layer.nOutput or (source_range is not None and hi <= source_range[0]):
+                    results.append(stated)
+                    saved.append(None)
+                    if pools is not None:
+                        pools.append(None)
+                else:
+                    if prior is not None and k < len(prior) and prior[k] is not None:
+                        fixed, dense = prior[k]
+                    else:
+                        if store.symbol_table.covered:
+                            source = store._gather_field_rows(field, addresses,
+                                index_range(hi, field.device, lo), store._room)
+                        else:
+                            source = stated
+                        inputs = source.movedim(0, -1)
+                        fixed, dense = layer(inputs, stated, separate=True)
+                        if pools is not None:
+                            pools.append(inputs.detach())
+                    results.append(layer.merge_candidates(fixed, dense, stated))
+                    saved.append((fixed, dense))
+                lo = hi
+            result = torch.cat((*results, columns[lo:])), index_range(store.nInput, field.device)
+            return result if prior is None else (*result, tuple(saved))
         ids = index_range(store.nInput, field.device)
         # With principal symbols only, selecting the last seat of each
         # row commutes with pooling its readings. Pool the packed page
@@ -17330,8 +17377,7 @@ class ConceptualSpace(Space):
                 zero = addresses < store.field_pi[0].nOutput
                 source = torch.where(zero[..., None, None], simultaneous(field, support), field)
                 packed_time = True
-        if window is None:
-            columns = store.full_column_lanes_at(source, addresses, delayed)
+        columns = store.full_column_lanes_at(source, addresses, delayed)
         # A packed ascent has already partitioned its seats by order.
         # If exactly one order is new, load only its coordinates. Keep
         # the complete page above for named and delayed symbol columns.
@@ -17373,10 +17419,7 @@ class ConceptualSpace(Space):
                 if prior is not None and order >= len(prior):
                     products.append(None)
                 continue
-            if window is not None and order < limit - 1:
-                lo = hi
-                continue
-            stated_cols = columns[lo:hi] if window is None else None
+            stated_cols = columns[lo:hi]
             if prior is not None and order < len(prior):
                 if source_range is not None and hi <= source_range[0]:
                     # The current Sigma masks these columns. Keep their
@@ -17408,15 +17451,9 @@ class ConceptualSpace(Space):
                 lanes, pooled = pending
                 pending = None
             else:
-                # On the occupied-symbol path the ascent has already
-                # partitioned seats. Mask just the source order instead of
-                # multiplying the entire padded field before slicing it.
-                active_page = window is not None and source_seats is not None
-                page = field[source_seats] if active_page else field
-                places = addresses[source_seats] if active_page else addresses
-                valid = (places >= lo) & (places < hi)
-                lanes = page * valid[..., None, None]
-                if not active_page and pair and order + 1 < limit and store.field_pi[order + 1].nOutput:
+                valid = (addresses >= lo) & (addresses < hi)
+                lanes = field * valid[..., None, None]
+                if pair and order + 1 < limit and store.field_pi[order + 1].nOutput:
                     end = hi + store.field_pi[order + 1].nOutput
                     sibling = field * ((addresses >= hi) & (addresses < end))[..., None, None]
                     pooled, other = FieldPi.order_fields(codes, (lanes, sibling))
@@ -17424,7 +17461,7 @@ class ConceptualSpace(Space):
                 else:
                     # Mux below needs the original lane count for the
                     # gradient of a tied maximum at a silent reading.
-                    lanes_in = lanes if active_page or source_seats is None else lanes[source_seats]
+                    lanes_in = lanes if source_seats is None else lanes[source_seats]
                     # A region that is being traced inlines these cores. It
                     # can neither enter another region nor mark a shape.
                     if torch.compiler.is_compiling():
@@ -17435,14 +17472,7 @@ class ConceptualSpace(Space):
                             torch._dynamo.maybe_mark_dynamic(lanes_in, 2)
                     else:
                         pool_fn = None if torch.compiler.is_compiling() else getattr(self, '_compiled_field_pool_down', None)
-                    if held is not None:
-                        # A maximum over products would mix unrelated
-                        # occurrences. Reduce each seat before applying Pi.
-                        lanes_in = torch.cat((lanes_in, lanes_in.amax(2, keepdim=True)), 2)
                     pooled = FieldPi.field(codes, lanes_in, pool=pool_fn)
-            if held is not None:
-                aggregate = pooled[:, -1:]
-                pooled = pooled[:, :-1]
             if bands is not None:
                 from ConceptEvidence import mux
                 pooled = mux(pooled, lanes, bands, self.basic_percepts.width, sensory=order == 0)
@@ -17451,29 +17481,8 @@ class ConceptualSpace(Space):
                 # Pool coincident readings at each instant before OrderFieldPi so
                 # cross-modal (word + pixel) coordinates meet in one monotone Pi.
                 pooled = simultaneous(pooled.permute(3, 0, 1, 2), support).permute(1, 2, 3, 0)
-                if not packed_time and window is None:
+                if not packed_time:
                     stated_cols = simultaneous(stated_cols, support)
-            if window is not None:
-                matrix, seats = window
-                principal_core = pi_core = window_core = None
-                if not torch.compiler.is_compiling():
-                    principal_core = getattr(self, '_compiled_principal', None)
-                    pi_core = getattr(self, '_compiled_sparse_pi_up', None)
-                    window_core = getattr(self, '_compiled_sparse_window', None)
-                if pi_core is not None and pooled.size(1) >= 2:
-                    torch._dynamo.maybe_mark_dynamic(pooled, 1)
-                if held is not None:
-                    pooled = torch.cat((pooled, aggregate), 1)
-                # An occupied window has no named cross-order routes.
-                # Its principal symbols use the same preceding order as
-                # its Pi products. Delay and bias are passed separately.
-                if source_seats is not None and getattr(matrix.op, 'bounded_samples', False):
-                    source = source[source_seats]
-                    addresses = addresses[source_seats]
-                if principal_core is not None and source.size(2) >= 2:
-                    torch._dynamo.maybe_mark_dynamic(source, 2)
-                return matrix.window(store, source, addresses, delayed, layer._graph_matrix, pooled, seats,
-                                     pi_core=pi_core, window_core=window_core, principal_core=principal_core, held=held)
             matrix = getattr(layer, '_graph_matrix', None)
             if (pools is not None and prior is None and matrix is not None
                     and not torch.compiler.is_compiling() and getattr(matrix.op, 'bounded_samples', False)):
@@ -17788,7 +17797,9 @@ class ConceptualSpace(Space):
     def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
-        bands = placement(self, reading, a_0)
+        store = _concept_alloc_of(self).layer(0)
+        direct = hasattr(store, 'field_pi') and store.field_pi[0].activations
+        bands = None if direct else placement(self, reading, a_0)
         support = None
         if reading is not None and reading.when is not None:
             if getattr(reading, 'shared_instant', False):
@@ -17796,7 +17807,7 @@ class ConceptualSpace(Space):
                 support = ((start >= 0) & (stop > start)).unsqueeze(-1)
             else:
                 support = coincidence(reading.when)
-        ly = _concept_alloc_of(self).layer(0)
+        ly = store
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
         n0 = int(a_0.shape[0])
         field = torch.cat((a_0, a_0.new_zeros(S - n0, B, L, 2)))

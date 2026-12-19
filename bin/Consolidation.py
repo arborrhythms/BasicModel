@@ -465,7 +465,7 @@ class Consolidation:
                 codes = cs.similarity_codebook.lookup_rows(seats).to(source)
                 # Before placement, a symbol has no coordinate code yet.
                 # Use its own Pi receptive field until it has one.
-                if pi.n_candidates:
+                if pi.n_candidates and not pi.activations:
                     codes = torch.where(codes.any(-1, keepdim=True), codes,
                                         pi.receptive_weights().to(source).clamp(0, 1))
                 affinity = F.cosine_similarity(codes[:, None], destination[None], dim=-1).clamp(0, 1)
@@ -488,8 +488,19 @@ class Consolidation:
                             step.expectation(w, torch.zeros_like(w).index_add(1, columns, correction.to(w)))
                 if not pi.n_candidates:
                     break
-                field = FieldPi.field(codes, response)
-            stated = field.new_zeros(pi.nOutput, *field.shape[:-1])
+                if not pi.activations:
+                    field = FieldPi.field(codes, response)
+            if pi.activations:
+                # Address a recalled point once, then carry actual concept
+                # activations up the ladder with the same order-local IDs.
+                if previous is None:
+                    match = F.cosine_similarity(codes[:, None], source[None], dim=-1).clamp(0, 1)
+                    response = torch.stack((match, torch.zeros_like(match)), -1)
+                stated = response.new_zeros(pi.nOutput, *response.shape[1:])
+                stated.index_copy_(0, pi.candidate_indices() + pi.full_start, response)
+                field = stated.movedim(0, -1)
+            else:
+                stated = field.new_zeros(pi.nOutput, *field.shape[:-1])
             symbols, _ = pi(field, stated)
             values = symbols.index_select(0, pi.candidate_indices() + pi.full_start)
             loss = loss + F.mse_loss(values, desired)
