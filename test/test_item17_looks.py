@@ -161,10 +161,11 @@ def test_56d_a_pair_read_exchanged_gives_its_share_to_the_rows_against_lane():
     """(d) A requested concept that reads a row's pair through its Not at
     -1 gives its share to that row's against lane; at one, to its for
     lane."""
-    # Above order zero: a kind's way down, the pseudoinverse of its row (its
-    # one weight, .7: 1 / .7), through the Not number of the symbol it reads
-    # (written by hand), and the symbols' Pi to the member.
-    from symbol_fixtures import only_stated, readable, weigh, write_place
+    # Above order zero: a kind's way down, through the Not number of the
+    # symbol it reads (written by hand), and the symbols' Pi to the member.
+    # Edge mass is normalized, so its one input takes the whole request,
+    # whatever the weight of the edge.
+    from symbol_fixtures import only_stated, readable, weigh
     from test_cs_sparse_weights import _cs, _mint_row
     for negated, lane in ((True, 1), (False, 0)):
         cs = _cs(nS=64, order=2)
@@ -176,18 +177,21 @@ def test_56d_a_pair_read_exchanged_gives_its_share_to_the_rows_against_lane():
         request[A, 0, 0, 0] = 1.
         down = Salience.above(cs, request)
         print(dict(negated=negated, row=down[x, 0, 0].tolist()))
-        assert float(down[x, 0, 0, lane]) == pytest.approx(1 / .7) and float(down[x, 0, 0, 1 - lane]) == 0.
-    # At order zero (rule 79): the Sigma's way down, the pseudoinverse of
-    # the entry, 1 / .7, one number for the row's presence: a basic percept
-    # has nothing against, so there is no lane, and the entry is at or
-    # above zero (a denial is read one order up, above).
+        assert float(down[x, 0, 0, lane]) == pytest.approx(1.) and float(down[x, 0, 0, 1 - lane]) == 0.
+
+
+def test_56d_the_one_percept_a_concept_reads_takes_the_whole_request():
+    """(d) At order zero (rule 79) the share is one number for the row's
+    presence: a basic percept has nothing against, so there is no lane.
+    Edge mass is normalized, so the share is the whole request."""
     from Layers import SelectedSigma
+    from symbol_fixtures import write_place
     sigma = SelectedSigma(2, 1, 1)
     sigma.select([0], torch.tensor([[1]]))
     write_place(sigma, 0, 1, .7)
     asked = Salience.rows_asked(sigma, (1, 0), torch.tensor([[[1., 0.]]])).detach()
     print(dict(rows=asked[:, 0].tolist()))
-    assert float(asked[0, 0]) == pytest.approx(1 / .7)
+    assert float(asked[0, 0]) == pytest.approx(1.)
     assert float(asked[1].abs().sum()) == 0.
 
 

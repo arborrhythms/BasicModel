@@ -1774,6 +1774,25 @@ by least squares where there are as many concepts as inputs or more, and not
 otherwise; a signed value on the way back is replaced by its two unsigned
 parts before a percept or a symbol holds it.
 
+**Edge mass is normalized** (Alec, 2026-12-19). Read an input's outgoing
+weights as a probability distribution: the absolute weights on its edges sum
+to one at most, and what is left over is unknown, not an extra vote
+(`SigmaPiOperator.column_simplex`). A column already within its budget is
+left as it is, so one edge at .7 stays .7 with .3 unknown. Established edges
+take their mass first and candidates share the remainder. A Pi's output over
+all its rows and both lanes is held to a total of one in the same way
+(`partition`), without raising a smaller total, and the Sigma then reads
+without its `tanh`. `architecture.columnNormalizedSigmaPi` turns this on; it
+is false by default.
+
+On the way down, the share of a request that an input receives is
+accordingly a fraction, never more than one: a request of 1 on a concept that
+reads one input gives that input 1, whatever the edge's weight, not 1 divided
+by the weight. This is the rule for requests. It does not change the exact
+inverse that reconstruction uses. `Salience.above` follows it only for an
+input whose own value is zero; the two gaps left are listed for integration
+in `todo.md`.
+
 **Pi, Not, Sigma** ("Pi reads perceptual space, its two
 lanes get passed to Not, and those are combined into on signed lane for
 processing by sigma (which may process an arbitrary number of those signed

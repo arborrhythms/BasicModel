@@ -181,16 +181,16 @@ def test_open_priming_with_a_learned_delayed_edge_uses_only_current_evidence(mon
 @pytest.mark.usefixtures('reduced_evidence')
 def test_a_request_on_a_concept_above_order_zero_returns_the_rows_it_reads():
     """A request for ``A`` goes down its Sigma's way back: through its
-    slot's diagonal, its first symbol, ``x``'s, at .5 (1 / .5 = 2); ``y``'s
-    symbol, which no slot holds, takes nothing. The symbols' Pi takes it to
-    ``x`` and the order-zero Sigma to its basic percept, by the inverse of
-    its diagonal there (2 / .5)."""
+    slot's diagonal, its first symbol, ``x``'s; ``y``'s symbol, which no
+    slot holds, takes nothing. The symbols' Pi takes it to ``x`` and the
+    order-zero Sigma to its basic percept. Edge mass is normalized, so each
+    step gives its one input the whole request."""
     cs, (x, y, A), _ = _read_kind()
     request = torch.zeros(int(cs.nVectors), 1, 1, 2)
     request[A, 0, 0, 0] = 1.
     rows = Salience.reverse(cs, request, [0, 1])
     print(dict(rows=rows[:, 0, 0].tolist()))
-    torch.testing.assert_close(rows[0, 0, 0], torch.tensor(4.))
+    torch.testing.assert_close(rows[0, 0, 0], torch.tensor(1.))
     torch.testing.assert_close(rows[1, 0, 0], torch.tensor(0.))
 
 
