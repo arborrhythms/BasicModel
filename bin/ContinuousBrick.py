@@ -173,3 +173,91 @@ def exchange(r, transition, data, end, lengths, sequence, ready):
     r = step(r, transition)
     r, accepted = offer(r, data, end, lengths, sequence)
     return r, strokes, delivered, accepted
+
+
+class PackedReplay:
+    """Carry unread bytes across successive packed training manifests.
+
+    The dataset may offer the last few sentences again after ragged drain.
+    Validate the overlap and append just the new suffix. The packet already
+    publishes one count per stream. Use that callback as the only authority
+    to advance the ring and the host dataset together.
+    """
+
+    def __init__(self):
+        self.committed = None
+        self.pending = None
+
+    def stage(self, page, brick):
+        if self.pending is not None:
+            raise RuntimeError('packed input still pending')
+        data = page[:, 0]
+        batch, capacity = data.shape
+        r = self.committed
+        if r is None:
+            r = open_ring(State((), (), ()), data, data.new_zeros(batch, 2, dtype=torch.long))
+        # A separator belongs to the preceding sentence on consumption.
+        # No trailing separator is present at the end of a delivery.
+        offsets, endings = [], []
+        for texts, flags in zip(brick.lane_texts, brick.lane_hard_eos, strict=True):
+            ends = [0]
+            for i, text in enumerate(texts):
+                sep = len(brick.separator) if i+1 < len(texts) else 0
+                ends.append(ends[-1] + len(str(text)) + sep)
+            if ends[-1] > capacity:
+                raise ValueError('packed delivery exceeds input ring')
+            offsets.append(ends + [ends[-1]] * (brick.target-len(texts)))
+            endings.append([1+int(flag) for flag in flags] + [0]*(brick.target-len(flags)))
+        meta = torch.tensor([row+flags for row, flags in zip(offsets, endings, strict=True)],
+                            dtype=torch.long, device=data.device)
+        ends = meta[:, :brick.target+1]
+        codes = meta[:, brick.target+1:]
+        size = ends[:, -1]
+        pos = torch.arange(capacity, device=data.device)
+        retained = r.written - r.read
+        # Distinct sentinel for padding. Padded slots must never overwrite
+        # the final real boundary of a short lane.
+        # Tag the last byte of the sentence itself. An unread trailing
+        # sentence may acquire a separator in the next delivery.
+        separators = (ends[:, 1:] < size[:, None]).long() * len(brick.separator)
+        last_byte = ends[:, 1:] - separators - 1
+        tags = data.new_zeros(batch, capacity+1).scatter(
+            1, torch.where(codes > 0, last_byte, capacity), codes.to(data))[:, :-1]
+        at = (pos + retained[:, None]).clamp_max(capacity-1)
+        staged, accepted = offer(r, data.gather(1, at), tags.gather(1, at), size-retained, r.written)
+        ix = (r.read[:, None] + pos) % capacity
+        live = pos < size[:, None]
+        view = torch.where(live, staged.data.gather(1, ix), 0)
+        retained_tags = staged.boundary.gather(1, ix)
+        consistent = (accepted & (view == data).all(1)
+                      & (~live | (retained_tags == tags)).all(1))
+        self.pending = staged, ends, codes, consistent
+        result = view[:, None]
+        result._sentence_source = getattr(page, '_sentence_source', None)
+        return result
+
+    def propose(self, counts, packet, publish):
+        r, ends, codes, valid = self.pending
+        n = counts.long()
+        limit = (codes != 0).sum(1)
+        legal = valid & (n >= 0) & (n <= limit)
+        packet.require(legal, 'packed input overlap or completion mismatch', streams=True)
+        packet.require((n > 0).any(), 'packed brick made no progress')
+        index = n.clamp(0, codes.size(1))[:, None]
+        consumed = ends.gather(1, index).flatten()
+        last = codes.gather(1, (index-1).clamp_min(0)).flatten()
+        # Completion receipts form the return side of the duplex exchange.
+        # The ordinary motor canvas remains owned by SentenceAttends.
+        slot = (r.sent % r.output.size(1))[:, None]
+        output = r.output.scatter(1, slot, n[:, None])
+        next_ring = r._replace(read=r.read + consumed, reset=torch.where(n > 0, last == 2, r.reset),
+                               output=output, sent=r.sent + (n > 0).long(), commits=r.commits + 1)
+        drained, receipt, _ = receive(next_ring, n > 0)
+        def accepted(values):
+            publish(values)
+            self.committed = drained
+            self.pending = None
+        packet.report_counts(receipt, accepted)
+
+    def abort(self):
+        self.pending = None

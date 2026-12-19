@@ -113,8 +113,10 @@ def _factors(w):
     # Only the reciprocal is regularized. Retain small forward gains.
     cutoff = (s.amax() * torch.finfo(s.dtype).eps).clamp_min(torch.finfo(s.dtype).tiny)
     # Measure gain after projection. A null mode can have a nonzero
-    # raw norm from rounding along earlier modes. Normalizing that residue
-    # would feed duplicate columns to the Newton–Schulz retraction.
+    # raw norm from rounding along earlier modes, and once the true
+    # directions are placed a further one projects to rounding even if
+    # fixed sweeps left its raw gain above the cutoff. An independent
+    # direction keeps at least half its length.
     cols, gains = [], []
     for i in range(len(s)):
         vec = v[:, i]
@@ -127,9 +129,9 @@ def _factors(w):
         else:
             unit = torch.zeros_like(vec).index_fill(0, at.new_zeros(1), 1.)
         gain = vec.norm()
-        live = gain > cutoff
-        gains.append(torch.where(live, gain, 0.))
-        cols.append(F.normalize(torch.where(live, vec, unit), dim=0, eps=torch.finfo(v.dtype).tiny))
+        keep = (gain > cutoff) & (gain > .5 * s[i])
+        gains.append(torch.where(keep, gain, 0.))
+        cols.append(F.normalize(torch.where(keep, vec, unit), dim=0, eps=torch.finfo(v.dtype).tiny))
     v = orthogonalize(torch.stack(cols, 1))
     s = torch.stack(gains)
     return (v, s, u) if transposed else (u, s, v)

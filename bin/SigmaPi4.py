@@ -1465,23 +1465,23 @@ class SparseSigma4(SelectedSigma):
             # Powers of two: the scaling itself rounds nothing.
             norm = w.detach().norm(dim=0)
             scale = torch.where(norm > 0, torch.exp2(torch.log2(norm.clamp_min(2. ** -126)).round()), 1.)
+            # A float32 sum errs in proportion to its row's weights, so the
+            # rows are put on one scale too. Otherwise a heavy row's rounding
+            # outvotes the light row that alone weighs a faint column well.
+            reach = w.detach().norm(dim=1)
+            level = torch.where(reach > 0, torch.exp2(torch.log2(reach.clamp_min(2. ** -126)).round()), 1.)
+            matrix = w / scale / level[:, None]
+            scaled_residual = residual / level.reshape(-1, *([1] * (residual.ndim - 1)))
             if getattr(self, '_factor_learning', False):
-                matrix = w / scale
                 if allowed.ndim == 1:
-                    delta = row_inverse(matrix * allowed) @ residual.flatten(1)
+                    delta = row_inverse(matrix * allowed) @ scaled_residual.flatten(1)
                 else:
-                    masks = allowed.expand(*residual.shape[1:], matrix.size(1)).flatten(0, -2)
+                    masks = allowed.expand(*scaled_residual.shape[1:], matrix.size(1)).flatten(0, -2)
                     inv = torch.vmap(row_inverse)(matrix * masks[:, None])
-                    delta = (inv @ residual.flatten(1).T.unsqueeze(-1)).squeeze(-1).T
+                    delta = (inv @ scaled_residual.flatten(1).T.unsqueeze(-1)).squeeze(-1).T
                 delta = delta.reshape_as(base)
             else:
-                # A float32 sum errs in proportion to its row's weights, so the
-                # rows are put on one scale too. Otherwise a heavy row's rounding
-                # outvotes the light row that alone weighs a faint column well.
-                reach = w.detach().norm(dim=1)
-                level = torch.where(reach > 0, torch.exp2(torch.log2(reach.clamp_min(2. ** -126)).round()), 1.)
-                delta = Operator(w / scale / level[:, None], lazy=True).restricted_inverse(
-                    residual / level.reshape(-1, *([1] * (residual.ndim - 1))), allowed)
+                delta = Operator(matrix, lazy=True).restricted_inverse(scaled_residual, allowed)
             delta = delta / scale.reshape(-1, *([1] * (delta.ndim - 1)))
             if nonneg_both_lanes:
                 # A sensory presence cannot exceed the evidence available

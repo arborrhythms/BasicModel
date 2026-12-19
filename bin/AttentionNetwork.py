@@ -543,7 +543,13 @@ class AttentionNetwork(nn.Module):
         cached = self.__dict__.get('_prefix_cache')
         if cached is not None and cached[0] == key:
             return cached[3]
-        rows = node_rows(language, stm)
+        kernel = getattr(self, '_compiled_nodes', None)
+        if kernel is None:
+            rows = node_rows(language, stm)
+        else:
+            from TreeRead import seat_tables
+            like = stm[STMChunks.BUFFER]
+            rows = kernel(language, stm, seat_tables(language, device=like.device, dtype=like.dtype))
         # The tree is held with its rows, so that no other tensor takes its place.
         self.__dict__['_prefix_cache'] = (key, stm, arguments, rows)
         return rows
@@ -601,7 +607,8 @@ class AttentionNetwork(nn.Module):
 
     def decide(self, encoded, stm, phase=None, region=None):
         """Score a shared committed encoding without running the encoder twice."""
-        h = self.units(encoded)
+        units = None if torch.compiler.is_compiling() else getattr(self, '_compiled_units', None)
+        h = self.units(encoded) if units is None else units(self, encoded)
         if self.sigma_pi_critic:
             if phase is None:
                 phase = h.new_zeros(len(h), 3)

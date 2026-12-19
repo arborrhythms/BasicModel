@@ -325,6 +325,23 @@ def word_activity(field, concepts, known, extent, own, bank, general=False, elig
     return torch.where(returned.any(-1, keepdim=True), word, unknown)
 
 
+def round_masks(present, closed, within_budget, words_left, tree, unit, concept_ready,
+                reserved, painted, capacity):
+    """Per-lane permission to push, use a root, or emit a stroke."""
+    open_rows = present & ~closed & within_budget
+    empty = torch.zeros_like(open_rows)
+    room = STMChunks.room(tree) if tree is not None else torch.ones_like(open_rows)
+    evict = tree[STMChunks.DEPTH] > 0 if tree is not None else empty
+    pending = unit >= 0 if concept_ready is None else empty
+    ready = pending if concept_ready is None else concept_ready
+    if reserved is not None:
+        ready = ready | reserved
+    push = open_rows & ready & (room | evict)
+    rooted = open_rows & (STMChunks.root(tree) >= 0) if tree is not None else empty
+    motor = open_rows & (painted < capacity) if painted is not None else open_rows
+    return open_rows, open_rows & words_left, room, pending, push, rooted, motor
+
+
 def narrow(model, bank, request, own, concepts, known, eligible, field=None, previous=None, field_caps=None,
            return_state=False, proprio=None, intension=None, projected=None):
     """Read the requested field at the current field ``field`` and score the
@@ -2488,8 +2505,12 @@ class Attends:
                     if getattr(self.model, '_report_stream_rounds', False):
                         packet.report_counts(final_active_hist[:-1].sum(0),
                                              partial(setattr, self.model, '_last_stream_rounds'))
-                    packet.report_counts(self.completed_sentences,
-                                         partial(setattr, self.model, '_last_stream_completed'))
+                    publish = partial(setattr, self.model, '_last_stream_completed')
+                    packed = getattr(self.model, '_packed_replay', None)
+                    if packed is None:
+                        packet.report_counts(self.completed_sentences, publish)
+                    else:
+                        packed.propose(self.completed_sentences, packet, publish)
         else:
             self.completed_sentences = None
             self._stream_active_hist = None
@@ -3383,28 +3404,18 @@ class Attends:
         the tree has room for its leaf."""
         s = self._walk_state
         live = s.live if cur_live is None else cur_live
-        open_rows = self.present & ~rounds.closed & (state.limit > rounds.turn)
         words_left = (live & ~state.accepted).any(-1)
-        left = open_rows & words_left
         chooser = state.chooser
         language = getattr(self.model, 'languageSpace', None)
         learned = bool(getattr(language, 'learned_legality', False))
-        has_room = STMChunks.room(held_stack) if held_stack is not None else torch.ones_like(open_rows)
-        can_evict = (held_stack[STMChunks.DEPTH] > 0) if held_stack is not None else torch.zeros_like(open_rows)
-        pending_unit = buffer.unit >= 0 if concept_ready is None else torch.zeros_like(open_rows)
-        ready_to_push = pending_unit if concept_ready is None else concept_ready
-        if reserved is not None:
-            ready_to_push = ready_to_push | reserved.sensory
-        push_open = open_rows & ready_to_push & (has_room | can_evict)
-        # ``apply``, ``dequeue``, and ``remember`` require a root; ``act`` reads live
-        # cognition and paints a brush stroke while the MotorCortex canvas has room.
+        regions = None if torch.compiler.is_compiling() else getattr(s, 'regions', None)
+        masks = (regions or {}).get('round_masks', round_masks)
+        open_rows, left, has_room, pending_unit, push_open, rooted, has_motor_room = masks(
+            self.present, rounds.closed, state.limit > rounds.turn, words_left,
+            held_stack, buffer.unit, concept_ready, None if reserved is None else reserved.sensory,
+            None if buffer.painted is None else buffer.painted[3],
+            0 if buffer.painted is None else buffer.painted[0].shape[1])
         tree_open = None
-        rooted = (open_rows & (STMChunks.root(held_stack) >= 0)
-                  if held_stack is not None else torch.zeros_like(open_rows))
-        has_motor_room = (
-            (open_rows & (buffer.painted[3] < buffer.painted[0].shape[1]))
-            if buffer.painted is not None else open_rows
-        )
         if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
             runs = language.tree_runs()
             ready = dict(

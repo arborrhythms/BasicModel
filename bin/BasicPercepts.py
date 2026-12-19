@@ -54,7 +54,10 @@ def form_geometry(basic, row, *, width_only=False):
             # A traced opening only needs the extent. Avoid materializing
             # the host spelling (bytes.join is not a Dynamo operation).
             return sum(len(text) for text in texts), None, None
-        run = b''.join(texts)
+        # Added one by one: a traced opening cannot call ``bytes.join``.
+        run = b''
+        for text in texts:
+            run = run + text
     return 0 if run is None else len(run), run, None
 
 
@@ -516,7 +519,7 @@ def delivery_capacity(surfaces, byte_rows):
     counts = []
     for surface in surfaces:
         raw = surface.encode('utf-8', 'surrogateescape')
-        counts.append(Counter(zip(raw, raw[1:])))
+        counts.append((raw, Counter(zip(raw, raw[1:]))))
     reverse = {}
     for byte, row in enumerate(byte_rows):
         if row >= 0:
@@ -526,7 +529,7 @@ def delivery_capacity(surfaces, byte_rows):
     return reverse, counts
 
 
-def extra_capacity(delivery, patterns, candidates):
+def extra_capacity(delivery, patterns, candidates, *, extent=None):
     """Every additional interval has a two-byte prefix and a length.
 
     Count each (prefix, length) once even when a native run and a spelling
@@ -544,8 +547,25 @@ def extra_capacity(delivery, patterns, candidates):
         if run[0] in reverse and run[1] in reverse:
             key = reverse[run[0]], reverse[run[1]]
             lengths.setdefault(key, set()).add(len(run))
-    return max((sum(len(lengths.get(key, ())) * n for key, n in lane.items())
-                for lane in counts), default=0)
+    if extent is None:
+        return max((sum(len(lengths.get(key, ())) * n for key, n in lane.items())
+                    for _, lane in counts), default=0)
+    # The first two bytes are necessary, never sufficient. A start i
+    # of length n intersects a moving window [x,x+extent) exactly for
+    # i-extent < x < i+n. Sweep this bound without decoding any matches.
+    peak = 0
+    for raw, _ in counts:
+        events = [0] * (len(raw) + 1)
+        for i, key in enumerate(zip(raw, raw[1:])):
+            for size in lengths.get(key, ()):
+                if i + size <= len(raw):
+                    events[max(0, i - extent + 1)] += 1
+                    events[i + size] -= 1
+        active = 0
+        for change in events:
+            active += change
+            peak = max(peak, active)
+    return peak
 
 
 def window_capacity(patterns, width, extent):
@@ -2792,6 +2812,9 @@ class BasicPercepts(nn.Module):
                     extent = plan.max_occurrences
                     window_extras = (window_capacity(patterns, part_ids.shape[1], extent) +
                                      window_capacity(candidates, width, extent))
+                    if delivery is not None and proposed is not None:
+                        window_extras = min(window_extras,
+                            extra_capacity(delivery, patterns, candidates, extent=extent))
                     stream_occurrences = min(seats, extent + min(extras, window_extras))
                 require_sentence_tensor(spans[..., 1] <= limit, 'percept outside delivered bytes',
                                         OverflowError, streams=True)

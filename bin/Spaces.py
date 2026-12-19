@@ -17347,9 +17347,15 @@ class ConceptualSpace(Space):
                 lanes, pooled = pending
                 pending = None
             else:
-                valid = (addresses >= lo) & (addresses < hi)
-                lanes = field * valid[..., None, None]
-                if pair and order + 1 < limit and store.field_pi[order + 1].nOutput:
+                # On the occupied-symbol path the ascent has already
+                # partitioned seats. Mask just the source order instead of
+                # multiplying the entire padded field before slicing it.
+                active_page = window is not None and source_seats is not None
+                page = field[source_seats] if active_page else field
+                places = addresses[source_seats] if active_page else addresses
+                valid = (places >= lo) & (places < hi)
+                lanes = page * valid[..., None, None]
+                if not active_page and pair and order + 1 < limit and store.field_pi[order + 1].nOutput:
                     end = hi + store.field_pi[order + 1].nOutput
                     sibling = field * ((addresses >= hi) & (addresses < end))[..., None, None]
                     pooled, other = FieldPi.order_fields(codes, (lanes, sibling))
@@ -17357,9 +17363,13 @@ class ConceptualSpace(Space):
                 else:
                     # Mux below needs the original lane count for the
                     # gradient of a tied maximum at a silent reading.
-                    lanes_in = lanes if source_seats is None else lanes[source_seats]
-                    if lanes_in.ndim >= 3 and lanes_in.size(2) >= 2:
-                        pool_fn = None if torch.compiler.is_compiling() else getattr(self, '_compiled_field_pool_up', None)
+                    lanes_in = lanes if active_page or source_seats is None else lanes[source_seats]
+                    # A region that is being traced inlines these cores. It
+                    # can neither enter another region nor mark a shape.
+                    if torch.compiler.is_compiling():
+                        pool_fn = None
+                    elif lanes_in.ndim >= 3 and lanes_in.size(2) >= 2:
+                        pool_fn = getattr(self, '_compiled_field_pool_up', None)
                         if pool_fn is not None:
                             torch._dynamo.maybe_mark_dynamic(lanes_in, 2)
                     else:
@@ -17384,14 +17394,22 @@ class ConceptualSpace(Space):
                     stated_cols = simultaneous(stated_cols, support)
             if window is not None:
                 matrix, seats = window
-                pi_core = None if torch.compiler.is_compiling() else getattr(self, '_compiled_sparse_pi_up', None)
-                window_core = None if torch.compiler.is_compiling() else getattr(self, '_compiled_sparse_window', None)
+                pi_core = window_core = None
+                if not torch.compiler.is_compiling():
+                    pi_core = getattr(self, '_compiled_sparse_pi_up', None)
+                    window_core = getattr(self, '_compiled_sparse_window', None)
                 if pi_core is not None and pooled.size(1) >= 2:
                     torch._dynamo.maybe_mark_dynamic(pooled, 1)
                 if window_core is not None and source.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(source, 2)
                 if held is not None:
                     pooled = torch.cat((pooled, aggregate), 1)
+                # An occupied window has no named cross-order routes.
+                # Its principal symbols use the same preceding order as
+                # its Pi products. Delay and bias are passed separately.
+                if source_seats is not None and getattr(matrix.op, 'bounded_samples', False):
+                    source = source[source_seats]
+                    addresses = addresses[source_seats]
                 return matrix.window(store, source, addresses, delayed, layer._graph_matrix, pooled, seats,
                                      pi_core=pi_core, window_core=window_core, held=held)
             matrix = getattr(layer, '_graph_matrix', None)

@@ -152,7 +152,7 @@ def prediction_operands(language, tree):
     return cue.clamp_min(0), (cue >= 0) & (operand >= 0), operand.clamp_min(0), anchor, addressed
 
 
-def node_rows(language, tree):
+def node_rows(language, tree, tables=None):
     """The tree in prefix order, each node as its row: ``is`` and ``takes``
     ``[B, C, A]``, ``flags`` ``[B, C, FLAGS]`` and ``valid`` ``[B, C]`` (a
     row's nodes first, in order). Detached: the chooser reads the tree as
@@ -167,7 +167,7 @@ def node_rows(language, tree):
     seats = len(speech.arguments)
     fits = speech.value_scores(value) if seats else value.new_zeros(*index.shape, 0)
     operator = tree[STMChunks.OPERATOR].gather(1, index)
-    symbols, takes, gives = seat_tables(language, device=value.device, dtype=value.dtype)
+    symbols, takes, gives = tables if tables is not None else seat_tables(language, device=value.device, dtype=value.dtype)
     match = ((operator[..., None] == symbols) & valid[..., None]).to(value)
     takes, gives = match @ takes, match @ gives
     is_operator = (operator >= 0) & valid

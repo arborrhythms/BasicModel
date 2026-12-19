@@ -8620,9 +8620,12 @@ class BasicModel(BaseModel):
         # Compiling the multi-output journal update also connects unused
         # outputs to the two backwards. Keep its native autograd edges so
         # unused writers stay inactive and the narrow tape can be released.
+        # Sparse single-pump traversal owns an exact seat list per brick.
+        # Keep the orchestration native and compile its tensor kernels.
+        exact_pump = local and getattr(self, 'single_pump', False) and getattr(self, 'sparse_graph', False)
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
                   ChunkJournal.ChunkJournal._apply_core) if (
-            _is_inductor and device_type == "mps" and not local) else ()
+            exact_pump or (_is_inductor and device_type == "mps" and not local)) else ()
         first_region = True
         def _compile_region(fn, *, static=False):
             nonlocal first_region
@@ -8674,6 +8677,19 @@ class BasicModel(BaseModel):
                 pump_deposit=_compile_region(GraphPump.deposit, static=True),
                 bind_round=_compile_region(IdentityCredit.bind_round, static=True))
             critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
+            if exact_pump:
+                import GraphTree, LocalLearning, TreeRead
+                self._compiled_sentence_regions.update(
+                    attach_tree=_compile_region(GraphTree._attach_tree),
+                    sigma_updates=_compile_region(LocalLearning.sigma_updates),
+                    round_masks=_compile_region(SentenceAttends.round_masks),
+                    enqueue_read=_compile_region(SentenceAttends.strongest))
+                network = getattr(self, 'attention_network', None)
+                if network is not None:
+                    network._compiled_nodes = _compile_region(TreeRead.node_rows, static=True)
+                    network._compiled_units = _compile_region(type(network).units, static=True)
+                    encoding = network.encoding
+                    encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
             if critic is not None:
                 critic._compiled_cost = _compile_region(type(critic).forward, static=True)
             self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition, static=True)
@@ -8687,7 +8703,7 @@ class BasicModel(BaseModel):
         TheMessage(
             f"Whole-sentence region compile ({compile_backend} on {device_type}): "
             f"{_compiled_count} fullgraph tensor regions enabled"
-            + (f", native MPS narrow, field reverse and journal apply, mode={mode}" if native else ""))
+            + (f", native MPS narrow, field reverse and journal apply, mode={mode}" if native and _is_inductor and device_type == "mps" else ""))
 
     def enable_compiled_step(self):
         """Compile the per-batch forward and route runBatch through it.
@@ -17562,6 +17578,12 @@ class BasicModel(BaseModel):
                     items, outputs, flags = advance()
                     return workers.submit(items), outputs, flags
 
+        replay = None
+        if (use_stream_bricks and getattr(self, 'no_backprop', False)
+                and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
+                and not self.environment.packet.eager):
+            from ContinuousBrick import PackedReplay
+            replay = PackedReplay()
         prefetcher = (
             BasicModel._TickPrefetcher(
                 ds, queue_size=num_workers,
@@ -17716,7 +17738,10 @@ class BasicModel(BaseModel):
                     self._active_stream_plan = plan
                     self._active_stream_budget = plan.round_bound
                     self._last_stream_completed = None
+                    self._packed_replay = replay
                     try:
+                        if replay is not None:
+                            inputTensor = replay.stage(inputTensor, brick)
                         result, _ = self.runBatch(
                             train=training, batchNum=step,
                             batchSize=B_step, split=split,
@@ -17727,16 +17752,28 @@ class BasicModel(BaseModel):
                             trial_mode=_trial_mode,
                             source_rows=brick.all_sources,
                         )
+                        if replay is not None and replay.pending is not None:
+                            raise RuntimeError("missing stream completion receipt")
+                    except BaseException:
+                        if replay is not None:
+                            # A post-publication failure must not rewind an
+                            # already accepted memory and weight version.
+                            accepted = self._last_stream_completed
+                            replay.abort()
+                            ds.rewind_stream_brick(brick, accepted or [0] * B_eff)
+                        raise
                     finally:
+                        self._packed_replay = None
                         self._curriculum_generated_questions = False
                         self._active_stream_plan = None
                         self._active_stream_budget = None
                         self._drop_brick_ltm = False
                     completed = self._last_stream_completed
-                    if not completed or sum(int(c) for c in completed) == 0:
-                        completed = [1 if c > 0 else 0 for c in brick.counts]
-                    else:
-                        completed = [max(0, min(int(c), brick.counts[b])) for b, c in enumerate(completed)]
+                    if replay is None:
+                        if not completed or sum(int(c) for c in completed) == 0:
+                            completed = [1 if c > 0 else 0 for c in brick.counts]
+                        else:
+                            completed = [max(0, min(int(c), brick.counts[b])) for b, c in enumerate(completed)]
                     if result is not None:
                         record(result)
                     self._thought_document_ends = ()

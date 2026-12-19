@@ -408,6 +408,29 @@ def _unit_interval(t):
     return t.clamp(0., 1.)
 
 
+def sigma_updates(inputs, valid, error, live, seat, count, paired):
+    """Pure local reduction. Publication remains behind the packet barrier."""
+    x = inputs.float().flatten(1, -2) * valid[:, None, None]
+    y = error.float().flatten(1) * live[:, None]
+    # Reversing polarity permutes the example axis. Share the source
+    # norms but count nonzero target/source intersections independently.
+    samples = x.flatten(1)
+    seen = samples.ne(0).any(0)
+    energy = 1.e-6 + samples.square().sum(0)
+    changes = []
+    for against in range(2 if paired else 1):
+        target = y if not against else y.unflatten(1, (-1, 2)).flip(-1).flatten(1)
+        active = seen & target.ne(0).any(0)
+        scaled = target * (active.float() / energy)
+        # Accumulate on the small example axis before expanding to columns.
+        block = scaled.new_zeros(count, scaled.size(1))
+        block.index_add_(0, seat.clamp(0, count-1), scaled)
+        with torch.autocast(block.device.type, enabled=False):
+            change = (block @ samples.T).float() / active.sum().clamp_min(1)
+        changes.append(change)
+    return tuple(changes)
+
+
 class LocalLearningSession(LocalTrainingStep):
     """Optimizer-free owner of the proposals for a training brick."""
     cut_upstream = True
@@ -604,25 +627,12 @@ class LocalLearningSession(LocalTrainingStep):
         if hasattr(sigma, 'source_range'):
             lo, hi = sigma.source_range
             valid &= ((ids >= lo) & (ids < hi)) | (ids >= sigma._bias_column)
-        x = inputs.float().flatten(1, -2) * valid[:, None, None]
-        y = error.float().flatten(1) * live[:, None]
-        # Reversing polarity permutes the example axis. Share the source
-        # norms but count nonzero target/source intersections independently.
-        samples = x.flatten(1)
-        seen = samples.ne(0).any(0)
-        energy = 1.e-6 + samples.square().sum(0)
+        kernel = (getattr(self.model, '_compiled_sentence_regions', None) or {}).get(
+            'sigma_updates', sigma_updates)
+        changes = kernel(inputs, valid, error, live, seat, sigma.n_candidates,
+                         sigma.candidate_against is not None)
         at = ids.clamp(0, sigma.nInput-1)
-        for w in (sigma.candidate_weight, sigma.candidate_against):
-            if w is None:
-                continue
-            target = y if w is sigma.candidate_weight else y.unflatten(1, (-1, 2)).flip(-1).flatten(1)
-            active = seen & target.ne(0).any(0)
-            scaled = target * (active.float() / energy)
-            # Accumulate on the small example axis before expanding to columns.
-            block = scaled.new_zeros(len(w), scaled.size(1))
-            block.index_add_(0, seat.clamp(0, len(w)-1), scaled)
-            with torch.autocast(block.device.type, enabled=False):
-                change = (block @ samples.T).float() / active.sum().clamp_min(1)
+        for w, change in zip((sigma.candidate_weight, sigma.candidate_against), changes):
             self.accumulator(w, 'R').index_add_(1, at, change)
             self.constraints[w] = _nonnegative
 

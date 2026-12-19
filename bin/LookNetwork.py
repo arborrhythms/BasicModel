@@ -488,12 +488,21 @@ class SharedEncoding(_CodebookBank, nn.Module):
         the STM tree ``stack``, and whichever of the rest is given."""
         B = fields.shape[0]
         zeros = lambda width: fields.new_zeros((B, width))
+        stm = None if torch.compiler.is_compiling() else getattr(self, '_compiled_stm', None)
+        if stm is not None:
+            from TemporaryPools import TreeSymbols
+            # These small views share the variable percept slab. Keep its
+            # stride out of guards on the fixed STM and chooser regions.
+            if isinstance(stack, TreeSymbols):
+                stack = stack._replace(evidence=stack.evidence.contiguous())
+            if proprio is not None:
+                proprio = proprio.contiguous()
         return Encoded(
             fields,
             zeros(8) if tail is None else tail.to(fields),
             zeros(self.proprio_width) if proprio is None else proprio.to(fields),
             zeros(self.percept_width) if percepts is None else percepts.to(fields),
-            self.stm(stack, fields))
+            self.stm(stack, fields) if stm is None else stm(self, stack, fields))
 
     def forward(self, cognitive_state, stack=None, *, include_percepts=True):
         """The round's :class:`Encoded` from the :class:`CognitiveState` and
