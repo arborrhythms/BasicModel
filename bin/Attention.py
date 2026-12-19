@@ -141,7 +141,7 @@ class RegisteredRound(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, pending, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False, cost_critic=False):
+                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False, cost_critic=False, *, replay_action=None):
     """Arbitrate the latches before running any stage. Done cancels work.
     Reserve the departing unit even if the new look produces no replacement.
     An addressed image owns only its source record and can coexist with a look.
@@ -164,6 +164,9 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
             action = (sampling - noise).argmax(-1)
         else:
             action = logits.argmax(-1)
+        if i == 1 and replay_action is not None:
+            supplied = enabled & (replay_action >= 0) & (replay_action < width)
+            action = torch.where(supplied, replay_action, action)
         def selected(x):
             return x.softmax(-1).gather(1, action[:, None])[:, 0]
         prob = selected(logits)
@@ -209,7 +212,7 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         one, zero = torch.ones_like(prob), torch.zeros_like(prob)
         stages = StageHistory(actions, heads, torch.stack((one, prob, one), 1),
                               torch.stack((zero, proposal, zero), 1), torch.zeros_like(actions, dtype=torch.bool))
-        return dict(stages=stages, action=action, look=read, looks=read,
+        return dict(stages=stages, action=action, look=read, looks=read, replay=replay_action,
                     fragment=torch.full_like(action, -1), push=push, stroke=gain > 0,
                     motor_gain=gain, tree=torch.where((action >= trees) & (action < reverses), action-trees, -1),
                     reverse=torch.where((action >= reverses) & (action < width), action-reverses, -1),

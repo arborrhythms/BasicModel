@@ -81,7 +81,7 @@ NARROW = frozenset(('intersection', 'compound', 'marker',
 JOIN = frozenset(('union', 'disjunction', 'sigma', 'max'))
 DETERMINERS = frozenset(('definite', 'definite_unary', 'lower', 'lower_unary', 'universal', 'some'))
 CONTENT = frozenset(('pending', 'preposition', 'preposition_unary', 'surface', 'surface_unary', 'sign',
-    'symbolize', 'interpret', 'bind', 'lift', 'swap', 'generic', 'ask', 'equal',
+    'symbolize', 'interpret', 'bind', 'lift', 'swap', 'generic', 'equal',
     'implies', 'focus', 'add', 'subtract', 'multiply', 'divide',
     'sum', 'product', 'synthesize', 'assertPart', 'change', 'verb', 'modifier'))
 
@@ -420,8 +420,6 @@ def compose(operator, operands, context=None):
         return stored(owner,interpreted(owner,source,stream=context.stream))
     if name in TRUTH_ACTION:
         return scope_evidence(source, name)
-    if name == 'ask' and context.open:
-        return ConceptSet(source.ids,torch.zeros_like(source.values),True)
     if name == 'null':
         return source.withheld()
     if name in DETERMINERS:
@@ -480,7 +478,7 @@ def generate(operator, parent, operands, context=None):
         return tuple(operand.withheld() for operand in operands)
     if name in CONTENT:
         content = content_index(operator, operands, context)
-        return tuple(parent if i == content and not (name == 'ask' and context.open)
+        return tuple(parent if i == content
                      else operand.withheld() for i, operand in enumerate(operands))
     if name in NARROW | JOIN | DETERMINERS:
         return tuple(ConceptSet(parent.ids, torch.minimum(parent.values, operand.aligned(parent.ids)))
@@ -618,7 +616,7 @@ def reading(model, program, field, row, positions, *, install=True, evaluation=N
             selected = evaluation.operation(at, kind, local, word, rule, operator)
             if selected not in (-1, 0):
                 reference = owner._closed_clause_store().semantic_reference(selected)
-        context = held_context(owner,rule,reference,open=rule.method_name == 'ask',stream=row)
+        context = held_context(owner,rule,reference,stream=row)
         value = operator.compose_extend(*(child.field for child in children),context=context)
         node=Node(value,children,operator,context,reference)
         nodes[at] = node

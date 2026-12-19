@@ -395,30 +395,6 @@ def objectives(path, active, *, count=None):
     return result
 
 
-def think(model, path, sid, active):
-    """Without an answer target the path thinks in its sentence's streams."""
-    from ThoughtStream import resolve_fields as close
-    if all(entry is None for entry in path.observation['entries']):
-        return
-    # The observation only carries entries for active, completed rows.
-    preview = fields(model, path.observation, sid, trust=path.observation['incoming_trust'])
-    inputs = {row: field.query if field.query is not None else field.meaning
-              for row, field in enumerate(preview) if field is not None}
-    ready = tuple(row for row in inputs if path.observation['entries'][row] is not None)
-    model._sentence_fields[sid] = tuple(preview)
-    previous = getattr(model, "_path_thinking", None)
-    model._path_thinking = True
-    try:
-        with model._committed_thought_scope(sid, ready):
-            results = close(model, preview, sentence=sid, ready=ready,
-                images=model._sentence_closing_images(path.observation, active, rows=ready),
-                readings=path.observation['entries'], clauses=path.observation['clauses'])
-        path.observation.update(thoughts=results, thought_fields=tuple(preview),
-                                thought_inputs=inputs)
-    finally:
-        model._path_thinking = previous
-
-
 def keep_output(model, path, present=None):
     """Retain the path's realized output for the public handoff. A stream
     absent from the sentence (``present`` ``[B]``; every stream is present

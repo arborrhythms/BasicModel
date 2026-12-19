@@ -8221,3 +8221,149 @@ All ArborStudio runs used `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0
 All acceptance gates passed (0/1/0 reads, 0/0/0 solves, 0 steady graphs, driver < 10.66 GiB,
 3× reload age 1.00 under 109 s, faster and leaner than control in both eager and Inductor).
 Defaults remain `false` pending the pre-GPU-lock round and held-out learning check.
+
+## Pre-GPU lock CPU checks (December 18)
+
+The branch starts at `cbf7cde7a` and follows the
+[cleanup plan](plans/2026-12-18-pre-gpu-lock-cleanup.md).
+The profiled control runs the same code with
+`Salience._refresh_window` returning `None`. The XML comparison uses
+an unmodified archive of `cbf7cde7a`. All measurements are CPU-only.
+
+Use `BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 MODEL_COMPILE=none MODEL_AMP=off
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`. The standalone
+probe seed below is for reproducing the comparison only.
+
+```sh
+.venv/bin/python test/bench_tree_pump.py --batch-size 2 --seed 1 --sparse-graph --no-backprop --profile-rounds
+.venv/bin/python test/probe_brick_host_boundary.py --model data/BasicModel_dev4096.xml --data math_chain --batch-size 8 --warmup-bricks 1 --measure-bricks 1 --seed 1
+.venv/bin/python test/probe_brick_host_boundary.py --tree-pump --sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic --seed 1 --batch-size 2 --sentences-per-brick 1
+```
+
+| Sparse CPU profile | Pumps | FieldPi.field | Pi.evaluate | Sigma.forward + Sigma.window | Pi.adjust + Sigma.refresh |
+|---|---:|---:|---:|---:|---:|
+| Cache bypass warmup | 44 | 352 | 352 | 220 + 176 | 0 + 0 |
+| Cleanup warmup | 44 | 176 | 176 | 44 + 176 | 176 + 176 |
+| Cache bypass steady | 28 | 224 | 224 | 140 + 112 | 0 + 0 |
+| Cleanup steady | 28 | 112 | 112 | 28 + 112 | 112 + 112 |
+
+The sparse no-grad ascent evaluates one additional, max-reduced reading
+in the same batch. Taking a maximum after Pi would mix different
+conjunctions. The learning sample excludes this reading. The accelerator
+schedule still evaluates padded corrections at each order for operand
+highlights and top-down changes. Full calls fell from eight to four Pi
+reads and nine to five Sigma reads per round. These counts alone cannot
+establish a speedup.
+
+| Sparse B=2 variant | Warmup loss | Steady loss | Steady seconds |
+|---|---:|---:|---:|
+| Cache bypass | 0.63401651 | 0.53164685 | 3.211 |
+| Reuse | 0.63401651 | 0.53164709 | 3.201 |
+| Reuse with column normalization | 0.63401651 | 0.53164828 | 3.177 |
+
+The cache changed steady reconstruction by 2.38e-7. The column option
+added 1.19e-6. Neither comparison establishes bitwise parity.
+
+The default B=8 and sparse critic B=2 CPU probes both reported **0 / 1 / 0**
+and zero steady graphs with compilation disabled. The sparse boundary
+probe also passed with `--column-normalized-sigma-pi --inverse-chain-weight .2`
+on both warmup and steady bricks. Default B=8 steady
+input reconstruction was 0.65993637 on the parent and 0.68592650 on the
+working revision. This does not reproduce the older 0.8271 versus 0.7472
+comparison. Removing grammar entries changes inventory size and therefore
+the initial draw. A separate, matched-inventory run is needed to attribute
+the remaining difference. On the cleanup inventory, restoring only
+the parent's candidate inverse gave 0.67315561. Removing only the
+nonnegative candidate bound gave 0.67315555. Restricting the bound to
+unprepared banks also gave 0.67315555. The bound accounts for about
+0.01277 of the 0.02599 increase. It limits each decoded sensory
+presence to the residual available on its strongest edge. Keep the
+default loss gap open. Antigravity owns MPS bf16 and the ATen and
+solve audits.
+
+The opt-ins are `architecture.columnNormalizedSigmaPi` (false) and
+`architecture.inverseChainWeight` (0.0). A positive weight requires the
+local single-pump cost critic. The inverse compares the opening concept
+field with leaf evidence reachable through recorded attachments from one
+closed STM root. An empty or unrecoverable root costs one. It supplies a
+terminal penalty to the local critic. The reverse walk carries the
+root's two poles, exchanges them for
+inverting edges and intersects them with retained operand evidence.
+It omits lossy or uncertified operations. This structural inverse
+does not implement arbitrary numerical operator inverses. The worked
+scalar example uses the signed minimum-norm split. The grammar's
+`sum` is a mean and retains its distinct semantics. A batched descent
+from recovered leaves scales local Sigma and log-Pi reconstruction
+receipts by the chain loss.
+
+The promoted bank still
+has eight seats per enabled order. A full bank keeps extra candidates
+in the wide pool and recycles only rows actually adopted.
+
+### CPU test evidence
+
+- **73 passed** across `test_pre_gpu_lock.py`, `test_no_backprop_everywhere.py`,
+  `test_sparse_graph.py`, `test_sigma_pi_everywhere.py` and
+  `test_document_covers.py`. The run includes a real training brick
+  with `remember` available and a check of the tensor close.
+- **46 passed** in 504 s in the final combined reading run including the
+  seven non-certificate pretraining cases and all requested read-backs.
+  An earlier run had **43 passed, 3 failed** before the final
+  training admission guard. All seven parthood cases passed. Reading
+  memory, rule availability, scene put-back and the seven non-certificate
+  reading pretraining cases passed. The isolated-word decoder returned
+  `a` for `5` and both four-word cases reported unresolved first words.
+  Running the whole curriculum separately gave **11 passed**, and
+  the isolated-word test passed with spelling-score tracing. The numeral
+  traces showed the same unrelated activation of 0.9097 for `i` across
+  six different inputs. These failures remain intermittent.
+- Intermediate training epochs can reject a validation prefix only
+  when even a perfect remainder would miss the required fraction. Reports
+  include the actual denominator and the count remaining. Only complete
+  reports can qualify. The final validation and held-out test still use
+  the original thresholds and all required pairs.
+- **137 passed** in the documentation link sweep in a clean layout
+  with the parent WikiOracle documentation alongside BasicModel.
+- **12 passed** in `test_item10_order_contract.py`, including random
+  shared, cyclic and illegal trees, the long-chain reference and bf16
+  capture. Large eager CPU trees now stop at the first exact type fixed
+  point. The accelerator and captured paths retain the fixed schedule.
+
+### Free reading regression for Gemini
+
+The first isolated CPU certification worker hit 1,800 seconds during
+held-out assessment after saving and reloading its ten-epoch candidate.
+Final validation was 3/58 sampled and 0/58 deterministic. Running the
+two full held-out modes separately on that candidate gave **13/122**
+sampled and **0/122** deterministic. All four required pairs failed in
+deterministic mode. The same candidate's 122-case deterministic sweep
+took 228.42 seconds with the dense tree path and 28.26 seconds with CPU
+level resolution, with identical zero accuracy. The comparison concerns
+timing only.
+
+The December 12 ArborStudio runs `20261212-135834-d845de` and
+`20261212-140928-59d1f8` achieved 122/122 in each mode. This file also
+records a CPU result of 16/122 sampled and 0/122 deterministic. The
+hardware and histories differ. The [Gemini investigation](../todo.md#implementation-feedback-for-gemini-2026-12-18)
+covers reporting and selection as separate possible failures.
+
+The final standalone certification run with CPU level resolution and a
+cold cut completed in **735.22 s**, within the 1,800 s worker budget.
+It failed the accuracy assertion. After ten epochs the scores were
+8/58 sampled and 0/58 deterministic on validation. Reload yielded
+**22/122 sampled and 0/122 deterministic**, age 0.0. The candidate
+did not qualify. A separate evaluation of the four required pairs on
+that checkpoint compared actual pushes with reported actions.
+
+| Input | Actual enqueues | Reported |
+|---|---|---|
+| hello world | [2] | [2] |
+| hello there | [0] | [0] |
+| loving world | [0] | [0] |
+| loving there | [0] | [0] |
+
+Each input needed positions 0 and 2. On this checkpoint a second
+admission is missing even after correcting the report. Fresh untaught
+models using the same segmentation cut on both `cbf7cde7a` and this
+branch made no pushes on these four inputs in a separate diagnostic.
+That control does not compare trained weights across revisions.

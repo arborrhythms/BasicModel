@@ -1687,7 +1687,7 @@ class Grammar:
     def _check_operator_availability(implementation, *, face):
         """All grammar syntaxes and implementation aliases share retirement checks."""
         retired = {'and': 'intersection', 'or': 'union',
-                   'what': 'ask (open references) or recall (LTM lookup)',
+                   'what': 'recall (LTM lookup)',
                    'lookup': 'recall', 'chunk': 'synthesize; inverse analyze',
                    'true': 'measure', 'queryPart': 'part', 'queryEqual': 'a grammar-declared equality query',
                    'quantize': 'all concepts are symbolized; conceptualize is future work',
@@ -4847,30 +4847,6 @@ class PendingLayer(NullLayer):
     compose = forward
 
 
-class _ThoughtUnaryNoopLayer(NullLayer):
-    """A structural carrier for a boundary-only unary thought operation.
-
-    The operation's semantic request is retained by the grammar trace and
-    later canonical meaning, while the tensor face deliberately preserves the
-    full-width concept.  Its checked executor is reachable only through the
-    thought boundary registry.
-    """
-    clause_form = None
-    space_role = 'CS'
-
-
-
-
-
-
-class AskLayer(_ThoughtUnaryNoopLayer):
-    scope_transparent = True
-    rule_name = 'ask'
-    predicate_identity = 'ask'
-
-
-
-
 class GenericLayer(NullLayer):
     """Nominal type marker; the selected reference role supplies its order."""
     clause_form = None
@@ -5046,7 +5022,6 @@ GRAMMAR_LAYER_CLASSES = {
     'externalIdentity': ExternalIdentityLayer,
     'referentialIdentity': ReferentialIdentityLayer,
     'assertPart':   AssertPartLayer,
-    'ask':          AskLayer,
     'generic':      GenericLayer,
     'implies':      ImpliesLayer,
     'null':         NullLayer,
@@ -7667,7 +7642,7 @@ class OperationSelectionLayer(nn.Module):
             return stage_choices(scores, legal, idle, pending, can_look, opened, push_open,
                                  looks, pushes, trees, reverses,
                                  trees + act if (act >= 0 and trees + act < reverses) else scores.shape[-1] + 1,
-                                 self.temperature if draw and self.training else 0., *register)
+                                 self.temperature if draw and self.training else 0., *register, replay_action=replay_action)
         # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)
@@ -13998,8 +13973,8 @@ class LanguageSpace(nn.Module):
                     # Only closing owns the expressed evidence pole. A request
                     # adapter must not turn withdrawal into opposite truth.
                     return None
-                if child is not None and (polarity_effect == 'invert' or name == 'ask'):
-                    return replace(child, polarity=not child.polarity) if polarity_effect == 'invert' else child
+                if child is not None and polarity_effect == 'invert':
+                    return replace(child, polarity=not child.polarity)
                 if node[2][0] == "leaf":
                     return unary_concept_operation(
                         name, int(node[2][1]), polarity=True)
@@ -15194,7 +15169,7 @@ class SymbolSpace(Space):
             observed = snap.percepts
             field = ConceptualField.from_composition(binding[2], knowing, observed.where,
                                                      observed.when, snap.wires)
-            return field, observed, binding, zero, acts, selected
+            return field, observed, binding, zero, acts, selected, snap.held
         if snap is None:
             return
         if getattr(self, '_grammar_is_default_only', True):
@@ -15387,9 +15362,3 @@ class ChunkLayer(SynthesizeLayer):
     @staticmethod
     def peel(*args, **kwargs):
         raise ValueError('ChunkLayer.peel is retired; use SynthesizeLayer.peel')
-
-
-class WhatLayer(AskLayer):
-    """One-release diagnostic alias; lexical wh words keep their spelling."""
-    def __init__(self, *args, **kwargs):
-        raise ValueError('WhatLayer is retired; use AskLayer')

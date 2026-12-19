@@ -183,12 +183,17 @@ _last_read = threading.local()
 def tree_types(state):
     """Reuse the last eager fixed point only while all structural columns agree."""
     from Memory import STMChunks as C
+    from HostReads import free
+    # Large reserved STM pools often hold a tree just a few levels deep.
+    # The local CPU reader can stop at its exact fixed point. A captured
+    # or accelerator round retains the bounded path algorithm.
+    shallow = free(state[C.ROWS]) and state[C.ROWS].size(1) >= 32
     if torch.compiler.is_compiling() or torch.is_inference_mode_enabled():
-        return _resolve_tree_types(state)
+        return _resolve_tree_types(state, by_level=shallow)
     columns = (state[C.ROWS], state[C.BLOCK_ENDS], state[C.CHILDREN],
                state[C.OPERATOR], state[C.RULE])
     if any(t.is_inference() for t in columns):
-        return _resolve_tree_types(state)
+        return _resolve_tree_types(state, by_level=shallow)
     # Node values and activations can change independently of topology.
     # Weak references prevent this single-entry cache from pinning a tree.
     stamp = (len(_contracts), *(t._version for t in columns))
@@ -196,7 +201,7 @@ def tree_types(state):
     if previous is not None and previous[0] == stamp and all(
             ref() is t for ref, t in zip(previous[1], columns)):
         return tuple(t.clone() for t in previous[2])
-    result = _resolve_tree_types(state)
+    result = _resolve_tree_types(state, by_level=shallow)
     _last_read.entry = stamp, tuple(map(weakref.ref, columns)), tuple(t.clone() for t in result)
     return result
 
@@ -268,6 +273,14 @@ def _by_level(known, choices, left_at, right_at, width):
     if torch.compiler.is_compiling():
         for _ in range((N + 6) // 8):
             known = _propagate(known, choices, left_at, right_at, width, 8)
+        return known
+    from HostReads import free
+    if free(known):
+        for _ in range(N - 1):
+            updated = _propagate(known, choices, left_at, right_at, width, 1)
+            if torch.equal(known, updated):
+                break
+            known = updated
         return known
     return _propagate(known, choices, left_at, right_at, width, N - 1)
 

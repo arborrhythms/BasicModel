@@ -210,34 +210,6 @@ def recall(context, arguments):
     return dict(result, requested_meaning=requested)
 
 
-def ask(context, arguments):
-    from ThoughtReferences import has_open_slots
-    from ValueOps import visualize_ask
-    requested = arguments['argin1']
-    if has_open_slots(requested) and callable(context.continuation):
-        found = returned_subgoal(context.continuation(requested))
-    else:
-        references = tuple(ref for _, ref in context.operand_references if ref and ref[0] == 'ltm')
-        found = context.ltm.recall(requested, max_records=context.max_records,
-                                     work=context.work, references=references, cache=False)
-    out = dict(found, requested_meaning=requested)
-    # The supplied description already owns its role vectors. Ask has no
-    # capability to dereference a concept in the underlying store.
-    q_vec = dict(context.operand_values).get('argin1')
-    if q_vec is not None:
-        val = out.get('value')
-        field = val if torch.is_tensor(val) and val.shape == q_vec.shape else q_vec
-        out['visualization'] = visualize_ask(field.detach(), q_vec.detach())
-    return out
-
-
-def returned_subgoal(result):
-    """The return half of ask, shared with a suspended episode continuation."""
-    if hasattr(result, 'evidence'):
-        return dict(result.evidence, value=result, result_kind='subgoal')
-    return pair(incomplete=('open_reference',)) if result is None else dict(result)
-
-
 def negate(context, arguments):
     from Queries import _vector
     from Meaning import ConceptualMeaning

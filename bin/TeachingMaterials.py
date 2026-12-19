@@ -411,24 +411,31 @@ def presentation(model, texts, batch_size):
         model.dispatch_per_row_reset([True] * batch_size)
 
 
-def assessment(model, texts, batch_size, *, sample):
+def assessment(model, texts, batch_size, *, sample, threshold=None):
     failures = []
     from eval_nanochat_grammar import frozen_online_learning
     with preserved(model), frozen_online_learning(model):
         model.train(sample)
+        seen = 0
         for batch in batches(texts, batch_size):
             result = presentation(model, batch, batch_size)
             failures.extend(text for text, ok in zip(batch, result, strict=True) if not ok)
+            seen += len(batch)
+            # A failed validation prefix can reject a training epoch. Only a
+            # complete assessment may certify one. Report the actual denominator.
+            if threshold is not None and seen < len(texts) and (len(texts)-len(failures)) / len(texts) < threshold:
+                return dict(correct=seen-len(failures), total=seen, failures=failures,
+                            remaining=len(texts)-seen)
     return dict(correct=len(texts) - len(failures), total=len(texts), failures=failures)
 
 
 def qualifies(result, required, threshold):
     if result.keys() != {'sampled', 'evaluation'}:
         return False
-    return all(row['total'] and row['correct'] / row['total'] >= threshold
+    return all(not row.get('remaining') and row['total'] and row['correct'] / row['total'] >= threshold
                and not set(required).intersection(row['failures']) for row in result.values())
 
 
-def measure(model, texts, size):
-    return {name: assessment(model, texts, size, sample=sample)
+def measure(model, texts, size, *, threshold=None):
+    return {name: assessment(model, texts, size, sample=sample, threshold=threshold)
             for name, sample in [('sampled', True), ('evaluation', False)]}

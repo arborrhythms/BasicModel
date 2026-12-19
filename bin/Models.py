@@ -212,28 +212,6 @@ def _open_reference_mask(meaning, registry, clause=None):
     return mask
 
 
-def _append_observed_meaning(store, clause, *, trust=0.0, expectation=None, stream=-1,
-                             written_rows=None, episode=None, stm_idea=None, stm_head=None):
-    """Write the completed field with caller-owned provenance."""
-    from ThoughtReferences import bindings, with_slots
-    # Native/child addresses are installed by write_clause. Before then the
-    # journal's canonical role_refs are not a test of whether binding failed.
-    meaning = with_slots(clause.meaning,
-        bindings(clause.meaning).get('_open_references', ()), pair=clause.evidence)
-    source_clause = clause
-    clause = replace(clause, meaning=meaning)
-    result = store.write_clause(clause, trust=trust, stream=stream,
-        evidence=clause.evidence, surprise=-1. if expectation is None else expectation.surprise_for(clause.meaning),
-        written_rows=written_rows, episode=episode, stm_idea=stm_idea, stm_head=stm_head)
-    if written_rows is not None:
-        written_rows[id(source_clause)] = result
-        for name in ('symbol', 'symbols', 'activations', 'occurrence'):
-            key = (name, id(clause))
-            if key in written_rows:
-                written_rows[name, id(source_clause)] = written_rows[key]
-    return result
-
-
 def _reading_references(model, selected_words, selected_ids, action_index, selected_leaf_orders, *, admit):
     """Resolve lexical aliases against a captured action index, without replay."""
     reference_ids = reference_orders = None
@@ -6417,9 +6395,6 @@ class BasicModel(BaseModel):
         boundary-only: it creates the *one* transient query meter for the
         episode, records each selected operation in the existing interaction
         history, and delegates checked reads/effects to the registered VP.
-        An ``ask(Q)`` executor receives the same meter and may enter a nested
-        ordinary context; it never starts a child budget, a new owner, or a
-        second optimizer episode.
 
         Every checked result becomes a serial candidate slot. The shared
         grammar chooser selects the next operation, with conclude gated by
@@ -6639,8 +6614,8 @@ class BasicModel(BaseModel):
                     or search_exhausted() or (bool(actions) and not advances))
 
         def execute(current, *, actions=None, evidence_context=None,
-                    action=unselected, continuation=None):
-            """Run one selected VP; nested ``what`` uses this same closure.
+                    action=unselected):
+            """Run one selected VP.
 
             The controller chooses an action from the actual root/active/
             candidate schema.  A post-result choice may pass a previously
@@ -6692,47 +6667,23 @@ class BasicModel(BaseModel):
             # before the executor can inspect a native reference or evidence.
             if not meter.consume("controller"):
                 return exhausted(goal)
-            child_pending = None
-            parent_record = None
-
-            def schedule_subgoal(child):
-                """Suspend this checked ask after its paid descent."""
-                nonlocal child_pending, parent_record
-                if not isinstance(child, ConceptualMeaning):
-                    raise TypeError('ask(row) supplied no complete open-reference row')
-                parent_record = event('thought', current,
-                    dict(support_true=0., support_false=0., evidence_kind='subgoal',
-                         query_signature='ask', incomplete=()),
-                    operation=selected.semantic_id, sources=refs(current))
-                if memory.thought_state(b=row).forced or not meter.consume('controller'):
-                    return None
-                descent = event('descend', child,
-                    dict(support_true=0., support_false=0., evidence_kind='subgoal',
-                         query_signature='ask', incomplete=()),
-                    operation='descend', sources=refs(child, reference(parent_record)))
-                child_pending = dict(child=child, goal=goal, request=current,
-                                     parent=parent_record, descent=descent)
-                return None
-
             try:
                 # Each selected request is a completed thought boundary;
                 # nested permission remains a narrowing of the parent's row.
                 with self._query_boundary_scope((row,)):
                     reference_decisions = []
                     context = self._thought_grammar_context(
-                        current, row=row, work=meter, continuation=schedule_subgoal,
+                        current, row=row, work=meter, continuation=None,
                         reference_decisions=reference_decisions)
                     raw = registry.execute(current, context)
                     if len(reference_decisions) > 1:
                         raise RuntimeError('one bind operation must have one reference decision')
                     from ThoughtStream import materialize
                     raw = materialize(raw)
-                    if child_pending is None:
-                        from ThoughtChunks import stage
-                        raw = stage(memory, raw, row)
+                    from ThoughtChunks import stage
                     from AccessibleMind import apply_thought_effect
-                    if child_pending is None:
-                        apply_thought_effect(self, raw, row=row, work=meter)
+                    raw = stage(memory, raw, row)
+                    apply_thought_effect(self, raw, row=row, work=meter)
             except Exception:
                 # Do not leave an active live episode behind if a checked
                 # executor rejects malformed runtime evidence.  The original
@@ -6746,18 +6697,9 @@ class BasicModel(BaseModel):
                         memory.return_thought(current, b=row)
                     memory.finish_thought(current, b=row)
                 raise
-            if child_pending is not None:
-                return dict(child_pending, template=raw)
-            return accept_result(goal, current, selected.semantic_id, raw, parent_record)
-
-        def accept_result(goal, current, semantic_id, raw, parent_record=None):
-            """Integrate a checked result, including a resumed bind choice."""
+            semantic_id = selected.semantic_id
             state = memory.thought_state(b=row)
             evidence, checked = normalized(raw)
-            if parent_record is not None and memory.thought_state(b=row).forced:
-                evidence = dict(evidence, incomplete=tuple(dict.fromkeys(
-                    (*evidence['incomplete'], 'work_budget'))))
-                return dict(meaning=goal, evidence=evidence, result=checked, record=parent_record)
             history = tuple(item for item in memory.thought_history(b=row)
                             if item.episode == episode and item.level == state.level)
             resolved = integrate(registry, goal, checked, history, stm=self.conceptualSpace.stm, work=meter)
@@ -6772,59 +6714,9 @@ class BasicModel(BaseModel):
             return {"meaning": resolved, "evidence": evidence,
                     "result": checked, "record": record, "applied": resolved is not goal}
 
-        def return_child(parent, child):
-            """Resume the already checked ask; no prefix read or operation repeats."""
-            current, goal = parent['request'], parent['goal']
-            state = memory.thought_state(b=row)
-            if state is None:
-                raise RuntimeError('selected child lost its thought history')
-            if not state.forced:
-                meter.consume('controller')
-            child_record = child.get('record')
-            from Queries import _freeze_boundary_value
-            from ThoughtFaces import returned_subgoal
-            from ThoughtStream import completion_result
-            template = parent['template']
-            poles = evidence_pair_raw(child['meaning'])
-            child_evidence = dict(child['evidence'], support_true=poles[0], support_false=poles[1])
-            original_result = child.get('result')
-            applicable_result = completion_result(child['meaning'], original_result,
-                applied=child.get('applied', False))
-            if applicable_result is None:
-                # A nested return may leave its caller unchanged. Keep the
-                # checked child result as provenance, not as a proof of the
-                # caller's different proposition and source evidence.
-                child_data = dict(child_evidence, value=original_result, result_kind='subgoal')
-            else:
-                child_data = dict(returned_subgoal(applicable_result))
-            child_data.update(meaning=child['meaning'], returned_meaning=child['meaning'])
-            from ThoughtReferences import bindings
-            if bindings(child['meaning']).get('_derived_binding') and child_record is not None:
-                child_data['derivation_witness'] = reference(child_record)
-            raw = replace(template, evidence=_freeze_boundary_value(dict(template.evidence, **child_data)))
-            from ThoughtStream import materialize
-            raw = materialize(raw)
-            returned = event('return', child['meaning'], child_evidence, operation='return',
-                sources=refs(current, reference(parent['descent']),
-                    reference(child_record) if child_record is not None else None), result=raw)
-            from AccessibleMind import apply_thought_effect
-            apply_thought_effect(self, raw, row=row, work=meter)
-            try:
-                asking = registry.signature_for(goal, verify_reference=False).operation.semantic_id == 'ask'
-            except (ValueError, TypeError):
-                asking = False
-            history = tuple(item for item in memory.thought_history(b=row)
-                if item.episode == episode and item.level == memory.thought_state(b=row).level)
-            resolved = child['meaning'] if asking else integrate(registry, goal, raw, history, stm=self.conceptualSpace.stm, work=meter)
-            poles = evidence_pair_raw(resolved)
-            evidence = dict(child_evidence, query_signature='ask', support_true=poles[0], support_false=poles[1])
-            return dict(meaning=resolved, evidence=evidence, result=raw, record=returned,
-                        applied=asking or resolved is not goal)
-
         def run_context(current):
-            """An explicit continuation stack carries every nested context."""
             nonlocal opening_choice
-            outcome, parents = None, []
+            outcome = None
             while True:
                 state = memory.thought_state(b=row)
                 complete = state is None or state.forced or (outcome is not None and outcome['record'] is None)
@@ -6843,12 +6735,7 @@ class BasicModel(BaseModel):
                     if not actions:
                         # With no legal operation there is no further work.
                         # Finish with the reference open, without concluding it.
-                        outcome = exhausted(value, reason='no_legal_operation')
-                        if not parents:
-                            return outcome
-                        outcome = return_child(parents.pop(), outcome)
-                        current = outcome['meaning']
-                        continue
+                        return exhausted(value, reason='no_legal_operation')
                     evidence_context = None if outcome is None else outcome['evidence']
                     if opening_choice is not None:
                         opening_choice = None
@@ -6876,19 +6763,11 @@ class BasicModel(BaseModel):
                             outcome = exhausted(value)
                         complete = True
                     else:
-                        outcome = execute(value, actions=actions, evidence_context=evidence_context, action=action,
-                            continuation=(current, outcome, tuple(parents)))
-                        if 'child' in outcome:
-                            parents.append(outcome)
-                            current, outcome = outcome['child'], None
-                            continue
+                        outcome = execute(value, actions=actions, evidence_context=evidence_context, action=action)
                         current = outcome['meaning']
                         complete = action is None
                 if complete:
-                    if not parents:
-                        return outcome
-                    outcome = return_child(parents.pop(), outcome)
-                    current = outcome['meaning']
+                    return outcome
 
         try:
             outcome = run_context(meaning)
@@ -9219,7 +9098,7 @@ class BasicModel(BaseModel):
         if isinstance(execution, (tuple, list)) and len(execution) >= 3:
             return execution[0], execution[1], execution[2]
         raise TypeError(
-            "Model.ask executor must return the established forward tuple "
+            "Model._answer_batch executor must return the established forward tuple "
             "or BatchResult")
 
     @staticmethod
@@ -10323,7 +10202,7 @@ class BasicModel(BaseModel):
 
     def _what_or_think(self, questions, input_data, *, executor, record, score=None):
         """One understanding and answer boundary per batch presentation."""
-        return self.ask(questions, input_data, executor=executor, record=record, score=score)
+        return self._answer_batch(questions, input_data, executor=executor, record=record, score=score)
 
     def _end_what_episodes(self):
         """Close every row's episode (detaching its slots under ``episode``
@@ -11913,9 +11792,9 @@ class BasicModel(BaseModel):
 
     def what(self, *args, **kwargs):
         """One-release diagnostic alias for the renamed question API."""
-        raise ValueError('what is retired; use ask for open references or query for LTM lookup')
+        raise ValueError('what is retired; use think for questions or recall for LTM lookup')
 
-    def ask(self, question, input_data=None, *, executor=None,
+    def _answer_batch(self, question, input_data=None, *, executor=None,
              execution=None, record=True, iteration=0,
              closure_pressure=0.0, score=None):
         """Produce the model's answer through the existing forward path.
@@ -11930,7 +11809,7 @@ class BasicModel(BaseModel):
             return self._run_public_thought(question, work_budget=getattr(self, 'attention_budget', 32))
         questions = question_batch(question)
         if not questions:
-            raise ValueError("Model.ask requires at least one question")
+            raise ValueError("Model._answer_batch requires at least one question")
         # Episode bookkeeping for the resolve step (mathematical thinking
         # spec 6): iteration 0 opens fresh scratchpads / pending referents /
         # policy records; later iterations reuse them.
@@ -11979,7 +11858,7 @@ class BasicModel(BaseModel):
             if execution is None:
                 if input_data is None:
                     raise ValueError(
-                        "Model.ask needs input_data or an existing execution")
+                        "Model._answer_batch needs input_data or an existing execution")
                 execution = self._present_input_sentence(input_data, executor)
         finally:
             for h, ctx, detail in saved:
@@ -11989,7 +11868,7 @@ class BasicModel(BaseModel):
         _forward_input, symbols, produced_all = self._what_execution_parts(
             execution)
         if produced_all is None:
-            raise RuntimeError("Model.ask received no produced response")
+            raise RuntimeError("Model._answer_batch received no produced response")
         previous = getattr(self, "_last_understanding", None)
         self._last_understanding = (
             previous if previous is not None and previous.execution is execution
@@ -12197,7 +12076,7 @@ class BasicModel(BaseModel):
             raise TypeError("Model.think expects one WhatQuestion or a batch")
         if max_iterations is not None and int(max_iterations) < 1:
             raise ValueError("max_iterations must be positive")
-        first = self.ask(question, input_data, executor=executor, record=True,
+        first = self._answer_batch(question, input_data, executor=executor, record=True,
                           iteration=0, closure_pressure=0.0)
         answers = first if isinstance(first, tuple) else (first,)
         if not all(answer.available for answer in answers):
@@ -18188,6 +18067,11 @@ class BasicModel(BaseModel):
         from SensoryField import permeability
         self.single_pump = TheXMLConfig.get("architecture.singlePump", default=True)
         self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=False)
+        self.inverse_chain_weight = float(TheXMLConfig.get("architecture.inverseChainWeight", default=0.))
+        if not 0 <= self.inverse_chain_weight < float("inf"):
+            raise ValueError("inverseChainWeight must be finite and nonnegative")
+        if self.inverse_chain_weight and not TheXMLConfig.training("sigmaPiCostCritic", False):
+            raise ValueError("inverseChainWeight requires sigmaPiCostCritic")
         self.candidate_shrink = float(TheXMLConfig.get("architecture.candidateShrink", default=.01))
         self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
@@ -21728,9 +21612,6 @@ class BasicModel(BaseModel):
             # A supplied truth is recorded from its selected closing.
             and getattr(getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None),
                         '__dict__', {}).get('_clause_assertion') is None
-            # A remember stages its clauses for the ordered close to write.
-            and 'remember' not in getattr(getattr(self, 'languageSpace', None),
-                                          'enabled_tree_operators', tuple)()
         )
         if tensor_only:
             depths = lang[11][:, sid]
@@ -22460,7 +22341,10 @@ class BasicModel(BaseModel):
                 self._concept_owner().mtm.close(store, stream=b)
         observe_sides = getattr(self, '_observe_lesson_sides', False)
         written_clauses = [dict(observe_sides=True) if observe_sides else {} for _ in streams]
-        if store is not None and getattr(self.conceptualSpace, '_ltm_consolidation', False):
+        # Explicit remember is the only training admission for completed
+        # clauses, including when a grammar lesson requires the typed close.
+        if (store is not None and not getattr(self, '_sentence_training', False)
+                and getattr(self.conceptualSpace, '_ltm_consolidation', False)):
             retain = _keeps_recent_situation(disc)
             for b, payload in _keeping_transitions(store, enumerate(view['payloads']), transitions):
                 if payload is None:
@@ -22491,9 +22375,9 @@ class BasicModel(BaseModel):
                     clause = replace(clause, when=encoding.encode(self._sentence_ticks[int(sid)]).to(clause.meaning.roles))
                     view.get('clauses', [None]*len(view['meanings']))[b] = clause
                 episode = self._sentence_episodes.get(int(sid))
-                row = _append_observed_meaning(store, clause,
+                row = store.write_clause(clause, evidence=clause.evidence,
                     trust=observation['incoming_trust'],
-                    expectation=comparison, stream=b, written_rows=written_clauses[b], stm_head=stm_head,
+                    stream=b, written_rows=written_clauses[b], stm_head=stm_head,
                     episode=None if episode is None else tuple(value[b] for value in episode))
                 from FamiliarTier import commit_read_words
                 commit_read_words(self._concept_owner(), entries[b], batch=b,
@@ -22841,7 +22725,7 @@ class BasicModel(BaseModel):
             for i, frame in enumerate(frames, start=window):
                 # This bank supplies numerical NP operands. A relational
                 # row has no fusible point; its typed description remains
-                # available to the boundary query/ask capabilities.
+                # available to the boundary query capabilities.
                 if frame.row_id == -1:
                     continue
                 from Occurrence import operand_name
@@ -23015,7 +22899,7 @@ class BasicModel(BaseModel):
             if disc is not None:
                 disc._prepare_expectation_documents(self._expectation_documents_for_slot(sid, B), present, B)
             questions = getattr(self, '_active_what_questions', None)
-            # ask retains the last questions for diagnostics, but installs
+            # The answer batch retains the last questions for diagnostics, but installs
             # their grammar context only for the duration of its own forward.
             if questions and getattr(self.languageSpace, '_what_context', None) is not None:
                 context, detail = self._what_grammar_context(questions, device=words.device, dtype=words.dtype)
@@ -23753,10 +23637,9 @@ class BasicModel(BaseModel):
                 if path.effects is not None:
                     path.effects.restore()
                 self._sentence_order_zero_field = None
-                from SentencePath import keep_output, think
+                from SentencePath import keep_output
                 if not self._has_answer_supervision():
                     publish(self, field)
-                    think(self, path, sid, present)
                 keep_output(self, path, present)
                 from Omission import observe as observe_omission
                 if 'order_zero_reverse' in observation:

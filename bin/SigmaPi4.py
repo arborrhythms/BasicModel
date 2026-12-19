@@ -396,6 +396,8 @@ class Pi4(Layer):
                  cgls_steps: int = 12, d_max: float | None = None,
                  scale: float | None = None, stable: bool = True, naive: bool = False):
         super().__init__(int(nInput), int(nOutput))
+        from SigmaPiOperator import normalized_enabled
+        self.normalized = normalized_enabled()
         if lanes != 2 or lane_dim not in (-1, -2):
             raise ValueError("Pi4 requires a pair of evidence lanes")
         self.lanes, self.lane_dim = lanes, lane_dim
@@ -422,7 +424,7 @@ class Pi4(Layer):
         if self.free:
             raw = self.noise(self.raw) if hasattr(self, 'noise') else self.raw
             return raw[0].T
-        d = F.softplus(self.d)
+        d = self.d.clamp_min(0.) if self.normalized else F.softplus(self.d)
         if self.contractive:
             d = (1. + d).clamp_max(self.d_max)
         return F.pad(torch.diag(d), (0, self.nInput - len(d), 0, self.nOutput - len(d)))
@@ -448,16 +450,21 @@ class Pi4(Layer):
         op = self.operator()
         logs = op.forward(membership_log(x))
         if not self.free and self.biasWeight is not None:
-            bias = -F.softplus(self.biasWeight) if self.contractive else self.biasWeight
+            bias = (-self.biasWeight.abs() if self.normalized else
+                    -F.softplus(self.biasWeight) if self.contractive else self.biasWeight)
             logs = logs + bias.view(-1, *([1] * (logs.ndim - 1)))
         out = op.product(logs, x)
+        if self.normalized:
+            from SigmaPiOperator import partition
+            out = partition(out, (0, -1))
         return self._from_lane_second_last(out.movedim(0, -1))
 
     def reverse(self, z):
         observed = self._to_lane_second_last(z).movedim(-1, 0)
         logs = membership_log(observed)
         if not self.free and self.biasWeight is not None:
-            bias = -F.softplus(self.biasWeight) if self.contractive else self.biasWeight
+            bias = (-self.biasWeight.abs() if self.normalized else
+                    -F.softplus(self.biasWeight) if self.contractive else self.biasWeight)
             logs = logs - bias.view(-1, *([1] * (logs.ndim - 1)))
         op = self.operator()
         # A null inverse row must stay absent, not become exp(0) == 1.
@@ -481,7 +488,9 @@ class Sigma4(Layer):
                  s_max: float | None = None,
                  zero: bool = False, naive: bool = False, scale: float | None = None):
         super().__init__(int(nInput), int(nOutput))
-        self.nonlinear = bool(nonlinear)
+        from SigmaPiOperator import normalized_enabled
+        self.normalized = normalized_enabled()
+        self.nonlinear = bool(nonlinear) and not self.normalized
         self.hasBias = bool(hasBias)
         self.lane_dim = int(lane_dim)
         self.mode = str(mode)
@@ -502,7 +511,11 @@ class Sigma4(Layer):
 
     def coefficients(self):
         w = self.noise(self.weight) if hasattr(self, 'noise') else self.weight
-        return w.abs() if self.nonneg else w
+        w = w.abs() if self.nonneg else w
+        if self.normalized:
+            from SigmaPiOperator import column_simplex
+            return column_simplex(w)[0]
+        return w
 
     def operator(self):
         return _published(self, self.weight, 'sigma')
@@ -531,13 +544,13 @@ class Sigma4(Layer):
 
     def forward(self, x):
         out = self.operator().forward(self._source(x))
-        if self.bias is not None:
+        if self.bias is not None and not self.normalized:
             out = out + self.bias.view(self.nOutput, *([1] * (out.ndim - 2)), 2)
         return self._restore(torch.tanh(out) if self.nonlinear else out)
 
     def reverse(self, y):
         a = self._source(bounded_atanh(y, EPS_LOG) if self.nonlinear else y)
-        if self.bias is not None:
+        if self.bias is not None and not self.normalized:
             a = a - self.bias.view(self.nOutput, *([1] * (a.ndim - 2)), 2)
         op = self.operator()
         return self._restore(op.inverse(a) if self.nonneg else op.reverse(a))
@@ -1070,7 +1083,10 @@ class SparseSigma4(SelectedSigma):
                  nonlinear: bool = True, symbols: int | None = None,
                  cgls_steps: int = 12, naive: bool = False,
                  n_candidates: int = 0):
-        super().__init__(nInput, nOutput, inputs, nonlinear=nonlinear, symbols=symbols)
+        from SigmaPiOperator import normalized_enabled
+        self.normalized = normalized_enabled()
+        super().__init__(nInput, nOutput, inputs, nonlinear=nonlinear and not self.normalized, symbols=symbols)
+        self.negation.column_normalized = self.normalized
         self.cgls_steps = int(cgls_steps)
         self.naive = bool(naive)
         self._svd_full = None
@@ -1379,19 +1395,37 @@ class SparseSigma4(SelectedSigma):
         if support is not None:
             free = free & support
 
-        def complete(base, rows, signed, allowed):
+        def complete(base, rows, signed, allowed, *, candidate=False):
             # The two poles are separate observations of the SAME scalar
             # presence. Form their equations from a single signed weight.
             target = rows.float()
             def equations(cols):
-                w = signed(cols).float()
+                if candidate:
+                    graph = getattr(self, '_graph_matrix', None)
+                    if graph is None and nonneg_both_lanes:
+                        # Ordinary full rows can carry both poles on one
+                        # edge. Subtracting them before the inverse destroys
+                        # the common observation and invents absent percepts.
+                        pos, neg = self._full_weights_lanes(cols)
+                        return torch.cat((pos.float(), neg.float()))
+                    if graph is not None:
+                        selected = graph.op.weight[-self.n_candidates:].index_select(
+                            1, cols.clamp(0, self.nInput - 1))
+                        w = selected.float() * ((cols >= 0) & (cols < self.nInput))
+                    else:
+                        w = signed(cols).float()
+                else:
+                    w = signed(cols).float()
                 return torch.cat((w.relu(), (-w).relu())) if nonneg_both_lanes else w
             if nonneg_both_lanes:
                 target = torch.cat((target[..., 0], target[..., 1]))
             if known is not None and len(held):
                 target = target - F.linear(given.float().movedim(0, -1), equations(held)).movedim(-1, 0)
             w = equations(ids)
-            residual = target - F.linear(base.float().movedim(0, -1), w).movedim(-1, 0)
+            # A negative indexed residual is evidence against presence,
+            # never a negative sensory input for the candidate equations.
+            observed = base.clamp(0., 1.) if nonneg_both_lanes else base
+            residual = target - F.linear(observed.float().movedim(0, -1), w).movedim(-1, 0)
             # Equilibrate the columns first: the inverse drops singular
             # values below s_max * 2**-12, and a column read at a small
             # weight (an intensity beside XOR's places) would be cut away.
@@ -1400,6 +1434,15 @@ class SparseSigma4(SelectedSigma):
             scale = torch.where(norm > 0, torch.exp2(torch.log2(norm.clamp_min(2. ** -126)).round()), 1.)
             delta = Operator(w / scale, lazy=True).restricted_inverse(residual, allowed)
             delta = delta / scale.reshape(-1, *([1] * (delta.ndim - 1)))
+            if nonneg_both_lanes:
+                # A sensory presence cannot exceed the evidence available
+                # on its strongest edge. The unconstrained inverse otherwise
+                # cancels large positive and negative free columns against
+                # one another to fit tiny residuals.
+                weight, row = w.max(0)
+                limit = residual.index_select(0, row).clamp_min(0.)
+                limit = limit / weight.clamp_min(1.e-30).reshape(-1, *([1] * (limit.ndim - 1)))
+                delta = torch.minimum(delta.clamp(0., 1.), limit)
             return base + delta.to(base)
 
         with torch.autocast(a.device.type, enabled=False):
@@ -1415,7 +1458,7 @@ class SparseSigma4(SelectedSigma):
                 sparse = complete(sparse, a.narrow(0, self.rf_start, self.rf_capacity), promoted, free)
                 free = free & ~promoted(ids).ne(0).any(0)
             return complete(sparse, a.narrow(0, self.full_start, self.n_candidates),
-                            self._full_weights, free)
+                            self._full_weights, free, candidate=True)
 
     def forward(self, values, inputs, rows, *, include_candidates=False,
                 candidate_inputs=None, **options):
@@ -1428,7 +1471,7 @@ class SparseSigma4(SelectedSigma):
         # A sparse reader has fixed addresses. Project the temporary
         # rows back through the same weights, preserving zero evidence.
         feedback = self.candidate_feedback(dense, inputs)
-        sparse = super().forward(values * (1 + feedback.tanh()), inputs, rows, **options)
+        sparse = super().forward(values * (1 + (feedback if self.normalized else feedback.tanh())), inputs, rows, **options)
         return torch.cat((sparse, dense)) if include_candidates else sparse
 
     @torch.no_grad()

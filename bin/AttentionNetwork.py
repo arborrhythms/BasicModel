@@ -72,8 +72,10 @@ class AttentionRound(NamedTuple):
 class OperatorCritic(nn.Module):
     """Independent operator rows, including the final explicit idle command."""
 
-    def __init__(self, names, inputs, hidden=8):
+    def __init__(self, names, inputs, hidden=8, *, normalized=None):
         super().__init__()
+        from SigmaPiOperator import normalized_enabled
+        self.normalized = normalized_enabled() if normalized is None else normalized
         self.names = tuple(names) + ('idle',)
         if len(set(self.names)) != len(self.names) or not 8 <= hidden <= 16:
             raise ValueError('expected distinct canonical operators and 8..16 products')
@@ -118,12 +120,29 @@ class OperatorCritic(nn.Module):
         self.align(state, prefix)
         super()._load_from_state_dict(state, prefix, *args)
 
+    def columns(self):
+        # The menu shares one destination budget per product column.
+        # Weights are projected on publication, never at each pump.
+        return self.cost_sigma, (1. - self.cost_sigma[:, 0].abs().sum(0)).clamp_min(0.)
+
+    def read_columns(self, positive, negative):
+        signed = self.cost_sigma[:, 0]
+        return (positive * signed.relu() + negative * (-signed).relu()).sum(-1)
+
+    @staticmethod
+    def _partition(pos, neg):
+        scale = ((pos + neg).sum(-1, keepdim=True) * (1. + 4 * torch.finfo(pos.dtype).eps)).clamp_min(1.)
+        return pos / scale, neg / scale
+
     def forward(self, state):
         from SigmaPi4 import smooth_lanes
         from SigmaPiOperator import cost_pi_product
         with torch.autocast(state.device.type, enabled=False):
             logs = smooth_lanes(state.float()).clamp_min(1.e-12).log()
             pos, neg = cost_pi_product(logs, self.cost_pi, menu=True)
+            if self.normalized:
+                pos, neg = self._partition(pos, neg)
+                return self.read_columns(pos, neg)
             net = pos - neg
             z = (net * self.cost_sigma[:, 0]).sum(-1) + self.bias[:, 0] - self.bias[:, 1]
             return z.tanh()
@@ -153,14 +172,21 @@ class OperatorCritic(nn.Module):
             sigma = self.cost_sigma[:, 0].index_select(0, at)
             bias = self.bias.index_select(0, at)
             pos, neg = cost_pi_product(logs, powers)
-            net = pos - neg
-            z = (net * sigma).sum(-1) + bias[:, 0] - bias[:, 1]
-            # Invert tanh in its interior, then the single Sigma row.
-            wanted = target.clamp(-.95, .95)
-            desired = .5 * ((1 + wanted).log() - (1 - wanted).log())
+            if self.normalized:
+                pos, neg = self._partition(pos, neg)
+                # A zero column is free to take mass on its first encounter.
+                features = torch.where(sigma < 0, -neg, pos)
+                z = (sigma * features).sum(-1)
+                desired = target.clamp(0., 1.)
+            else:
+                features = pos - neg
+                z = (features * sigma).sum(-1) + bias[:, 0] - bias[:, 1]
+                wanted = target.clamp(-.95, .95)
+                desired = .5 * ((1 + wanted).log() - (1 - wanted).log())
             error = torch.where(active, desired - z, 0.)
-            ds = net * (error / net.square().sum(1).clamp_min(1.e-4))[:, None]
-            db = torch.stack((error, -error), -1) * .5
+            step = error if self.normalized else error / features.square().sum(1).clamp_min(1.e-4)
+            ds = features * step[:, None]
+            db = torch.zeros_like(bias) if self.normalized else torch.stack((error, -error), -1) * .5
             norm = sigma.square().sum(1, keepdim=True)
             shift = torch.where(norm > 2.**-40, sigma * error[:, None] / norm.clamp_min(2.**-40), 0.)
             def move(old, delta):

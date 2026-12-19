@@ -9,6 +9,36 @@ from torch.nn import functional as F
 K = 16
 
 
+def normalized_enabled():
+    from util import TheXMLConfig
+    return bool(TheXMLConfig.get('architecture.columnNormalizedSigmaPi', default=False))
+
+
+def column_simplex(weights, candidates=0):
+    """Allocate established edges first, then offer only the remainder
+    to candidates. Missing mass is a vacuous edge, never an extra vote.
+    The last two axes are destination and source, even in a batched menu.
+    """
+    boundary = weights.size(-2) - candidates
+    fixed, pool = weights.split((boundary, candidates), -2)
+    fixed = fixed / fixed.abs().sum(-2, keepdim=True).clamp_min(1.)
+    room = (1. - fixed.abs().sum(-2, keepdim=True)).clamp_min(0.)
+    if candidates:
+        requested = pool.abs().sum(-2, keepdim=True)
+        pool = pool * (room / requested.clamp_min(1.e-30)).clamp_max(1.)
+        room = (room - pool.abs().sum(-2, keepdim=True)).clamp_min(0.)
+        fixed = torch.cat((fixed, pool), -2)
+    return fixed, room.squeeze(-2)
+
+
+def partition(products, dims):
+    """Cap total pole mass without amplifying an incomplete observation."""
+    mass = products.sum(dims, keepdim=True)
+    # Leave enough headroom for a reduction in the caller's lane order.
+    scale = torch.where(mass > 1., mass * (1. + 4 * torch.finfo(products.dtype).eps), 1.)
+    return products / scale
+
+
 class DelayedColumns(NamedTuple):
     """The complete structural delay block supplied by Salience.past."""
     values: torch.Tensor
