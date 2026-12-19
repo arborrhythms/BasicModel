@@ -91,9 +91,9 @@ def test_type_reuse_owns_outputs_and_invalidates_on_unseating(monkeypatch):
     state = tree([4, 7])
     calls = []
     resolve = contract._resolve_tree_types
-    def record(state):
+    def record(state, *args, **kwargs):
         calls.append(1)
-        return resolve(state)
+        return resolve(state, *args, **kwargs)
     monkeypatch.setattr(contract, '_resolve_tree_types', record)
     order, _ = contract.tree_types(state)
     before = order.clone()

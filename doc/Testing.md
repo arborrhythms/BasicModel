@@ -8367,3 +8367,50 @@ admission is missing even after correcting the report. Fresh untaught
 models using the same segmentation cut on both `cbf7cde7a` and this
 branch made no pushes on these four inputs in a separate diagnostic.
 That control does not compare trained weights across revisions.
+
+## Integrated clear-remaining-bugs + pre-gpu-lock MPS bf16 verification (2026-12-18)
+
+Base `eaa41c8511` (`claude/clear-remaining-bugs` `3a2eda065f` + `codex/pre-gpu-lock-cleanup` `6501352086`),
+plus the `test/test_item10_b8.py` monkeypatch fix (`def record(state, *args, **kwargs):`) for the
+`by_level` keyword added to `OrderContract._resolve_tree_types`.
+
+**CPU checks (`BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`):**
+- 11-file regression + doc suite: `262 passed, 1 failed` initially (`test_item10_b8.py` `by_level` kwarg), then `test/test_item10_b8.py` `5 passed in 3.36s` (`263/263` total).
+- `FieldPi.field` call-count probe (`bench_tree_pump.py --batch-size 4 --seed 1 --sparse-graph --no-backprop --sigma-pi-cost-critic`): `440` calls across `104` rounds = **`4.231/round`** (down from `8.27/round`, confirming ascent-reuse in `Salience.descend`).
+- Spot check of Claude's open items on merged `main`: `test_step4_solve_free.py::test_pi4_and_sigma4_exact_triangular_ldu_inverse` **PASS** (via `96722fb1fb`, keeping `test_rectangular_reverse_derivative` intact); `test_reading_curriculum.py::test_native_training_keeps_one_word_per_read` **PASS**; `test_reading_curriculum.py::test_curriculum_gate_counts_one_word_only_for_active_rows` now passes both `readbacks == ['red', 'blue green']` and `iterations == [1, 2]` (edge-evidence bound from `87574bc9d5`), tripping only on `supported_words == [1, 0]` vs `[0, 1]`.
+- **Follow-up caught for Claude:** `test/test_unified_operator.py` has `2 failed, 9 passed` from the new `[0, 1]` sensory presence clamp in `87574bc9d5` (`test_presence_candidates_only_fill_unexplained_free_columns` expecting unconstrained `7.8`, and `test_conflicting_candidate_cannot_revise_an_established_percept` gradient at clamped `delta == 0.0`).
+
+All ArborStudio runs used `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0`
+(`PYTORCH_ENABLE_MPS_FALLBACK=1`, watermarks `0.35/0.30`, `OMP_NUM_THREADS=1`,
+`MKL_NUM_THREADS=1`) strictly sequentially.
+
+**ATen census & solve audit (`MODEL_COMPILE=inductor`, `max-autotune`, `--no-backprop --sigma-pi-cost-critic`):**
+
+| Shape | Reads (before/at/after) | Solves (direct/iter/SVD) | Warmup / Steady graphs | Brick 1 wall s | sent/s | Input reconstruction | Alloc / Driver MiB |
+|---|---|---|---:|---:|---:|---:|---:|
+| B=8 S=1 | 0 / 1 / 0 | 0 / 0 / 0 | 14 / 0 | 3.309 | 2.417 | 0.66135 | 941.0 / 2357.7 |
+| B=16 S=4 | 0 / 1 / 0 | 0 / 0 / 0 | 14 / 0 | 12.742 | 4.160 | 0.72285 | 1410.1 / 4452.0 |
+
+**Matched `B=16 S=4` benchmarks (`bench_tree_pump.py --sparse-graph --no-backprop --sigma-pi-cost-critic`, seed 1):**
+
+| Mode | Revision | Brick 0 s (graphs) | Brick 1 s (graphs) | Brick 1 sent/s | words/s | Input reconstruction | Alloc / Driver MiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Eager | `57b27db68b` | 13.839 (0) | 14.905 (0) | 3.556 | 17.71 | 0.33544 | 1402.6 / 4459.7 |
+| Eager | Merged `main` | 13.429 (0) | 14.657 (0) | 3.616 | 18.01 | 0.72285 | 1402.7 / 4451.7 |
+| Inductor | `57b27db68b` | 17.123 (14) | 11.824 (0) | 4.482 | 22.33 | 0.33544 | 1410.4 / 5483.7 |
+| Inductor | Merged `main` | 16.060 (14) | 11.774 (0) | 4.502 | 22.42 | 0.72285 | 1411.6 / 4452.0 |
+
+Inductor steady driver memory dropped by **1,032 MiB** (`5,483.7 → 4,452.0 MiB`). The `input_reconstruction` baseline shift (`0.33544 → 0.72285`) matches the inventory change and nonnegative candidate bound documented above under Pre-GPU lock CPU checks.
+
+**3× fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
+
+| Run | Reload age | one word | recognise a form | echo | Felix | Wall s (real s) | speed / chart_speed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 73.93 (75.16) | 1.28 / 3.30 |
+| 2 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 72.60 (73.85) | 1.28 / 3.30 |
+| 3 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 64.80 (66.04) | 1.29 / 3.46 |
+
+**`Assessment.py --age --no-backprop --sigma-pi-cost-critic` (`MODEL_COMPILE=none`, dev4096):**
+`speed: 1.50 sentences/s (4 sentences in 2.67s)` (vs `1.30` / `3.07s` on `57b27db68b`), `age: 0.0`, `chart_speed: 0.73 sentences/s (8 sentences in 10.98s)` (vs `0.65` / `12.33s`).
+
+All MPS `bf16` acceptance gates passed (`0/1/0` reads, `0/0/0` solves, `0` steady graphs, driver `< 10.66 GiB`, 3× reload `age 1.00` well under `109s`, faster and `-1,032 MiB` leaner under Inductor). Defaults remain off pending the credit-assignment and minimalistic grammar rounds.

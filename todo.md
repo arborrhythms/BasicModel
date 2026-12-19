@@ -150,10 +150,11 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
 - **Item 1.0 pre-GPU lock.** [CPU measurements](doc/Testing.md#pre-gpu-lock-cpu-checks-december-18)
-  cover the [cleanup plan](doc/plans/2026-12-18-pre-gpu-lock-cleanup.md).
-  The sparse cache still evaluates padded delta products. Verify exact
-  reconstruction, GPU cost and MPS bf16 admission with Antigravity.
-  Keep both experiments off until Stage 5. Section 7 is a separate round.
+  and [integrated ArborStudio MPS bf16 acceptance](doc/Testing.md#integrated-clear-remaining-bugs--pre-gpu-lock-mps-bf16-verification-2026-12-18)
+  cover the [cleanup plan](doc/plans/2026-12-18-pre-gpu-lock-cleanup.md) (`0/1/0` reads, `0/0/0` solves, `0` steady graphs, `B=16 S=4` Inductor `4.502 sent/s` / `-1,032 MiB` driver, 3× reload `age 1.00` in `64.80–73.93s`).
+  Keep both experiments off until Stage 5. Section 7 is a separate round;
+  `test/test_unified_operator.py` has 2 clamp-bound follow-up failures from `87574bc9d5`,
+  and the `input_reconstruction` shift (`0.33544 → 0.72285`) remains open to attribute.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
   Measure held-out learning, promotion frequency and conditioning over
