@@ -864,6 +864,17 @@ def RowLocalAdam(params, lr, **kwargs):
     return Optimizer(_RowLocalAdam(params, lr=lr, **kwargs))
 
 
+def normalized_step_parameters(optimizer):
+    """The ids of the parameters whose step Adam sizes, whatever the size of
+    their gradient."""
+    found = set()
+    for child in getattr(optimizer, 'optimizers', (optimizer,)):
+        child = getattr(child, '_inner', child)
+        if isinstance(child, (torch.optim.Adam, torch.optim.SparseAdam, _RowLocalAdam)):
+            found.update(id(p) for group in child.param_groups for p in group['params'])
+    return found
+
+
 class MultiOptimizer:
     """Run several ``Optimizer`` instances behind one interface.
 
