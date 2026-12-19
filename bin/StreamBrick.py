@@ -23,6 +23,7 @@ class StreamBrickBatch:
     separator: str = " "
     continuous: bool = False
     batch_rounds: int = 0
+    rounds_per_commit: int = 0
 
     @property
     def counts(self) -> list[int]:
@@ -187,6 +188,10 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
     latest_start = None
     if ring and not (brick.continuous and any(brick.stops_brick)):
         bound = max(map(sum, caps))
+        if brick.rounds_per_commit:
+            refill_until = brick.rounds_per_commit
+            # Only starts strictly before the cutoff can enter the drain.
+            bound = drain_bound_for_cutoff(caps, refill_until)
         if brick.batch_rounds:
             # A lane owns its slot for a whole sentence. Its next start
             # depends only on its own close tick and next sentence cap.
@@ -208,6 +213,18 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
     )
 
 
+def drain_bound_for_cutoff(caps, cutoff):
+    last = 0
+    for lane in caps:
+        prefix = 0
+        for j, duration in enumerate(lane):
+            if j >= cutoff:
+                break
+            last = max(last, min(prefix, cutoff-1) + duration)
+            prefix += duration
+    return max(1, last)
+
+
 def drain_bound(widths, stops, attention_budget):
     """Upper bound on executed rounds from the host packing manifest alone.
 
@@ -218,16 +235,9 @@ def drain_bound(widths, stops, attention_budget):
     caps = [[min(max(1, attention_budget), 4 * n + 8) for n in lane] for lane in widths]
     deadline = min((sum(lane) for lane, stop in zip(caps, stops, strict=True) if stop and lane),
                    default=None)
-    last = 0
-    for lane in caps:
-        prefix = 0
-        for j, cap in enumerate(lane):
-            if deadline is not None and j >= deadline:
-                break
-            start = prefix if deadline is None else min(prefix, deadline - 1)
-            last = max(last, start + cap)
-            prefix += cap
-    return max(1, last)
+    if deadline is None:
+        return max(1, max(map(sum, caps), default=0))
+    return drain_bound_for_cutoff(caps, deadline)
 
 
 def stream_round_budget(attention_budget: int, max_units: int, max_packed: int) -> int:

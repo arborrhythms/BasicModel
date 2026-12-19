@@ -9521,3 +9521,167 @@ has the best measured throughput. These are serial groups, with no
 assumption of concurrent execution of separate MPS models. Each group
 commits its own learning, so the number of updates and realised parses vary.
 Publication means a WFF was produced, with no check of its correctness here.
+
+## Start, round and end for the single pump
+
+Opt in with `training.roundsPerCommit` (default 0) on the queued sparse
+single-pump no-backprop path. The number sets the first tick after which
+no fresh sentence is admitted. Each lane immediately takes its next
+complete FIFO entry until the cutoff or starvation. Open sentences drain
+under their normal limits. The manifest bounds the maximum drain length.
+The four-entry default offer works with S=1. An explicit
+`refillCommitEvery × sentencesPerBrick` changes the number of staged
+sentences, subject to the existing occurrence and curriculum limits.
+
+`PumpPrograms.start` allocates the lane histories and empty pump.
+Every opening, including the first, goes through the regular ascent,
+chooser, execution, descent and credit path. The first real tick binds
+lazy destinations. The second real tick records the tensor operations.
+Neither tick is repeated. The compiled ATen loop reuses that round with
+live tensor ports, including learning buffers, until the end of the
+interval. The host dispatches blocks at motor journal flushes and optional
+Metal submission points without querying lane state. `PumpPrograms.end`
+checks opening and completion counts, validates the drain and proposes
+FIFO pointers. The existing packet owns the sole publication barrier for
+the cursor, learning and memory. The host still stages input and applies
+accepted updates. An interval can exhaust the offered FIFO, and the static
+schedule still evaluates masked tail ticks.
+
+### ArborStudio three-program measurements
+
+MPS BF16 eager, two workers, math_chain space cut, high/low ratios
+0.35/0.30. First interval excluded. Timings include recording and binding
+the round program for each new interval. The TorchScript interpreter
+uses PyTorch's private JIT graph builder. The API is deprecated in the
+tested PyTorch 2.15 build. Zero steady Dynamo graphs does not imply zero
+round recording or a single fused Metal kernel.
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0 \
+PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
+PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+PYTHONPATH=bin:test python test/bench_tree_pump.py --seed 1 --no-backprop \
+  --sparse-graph --sigma-pi-cost-critic --parallel-wff --sentences-per-brick 2 \
+  --timeline --bricks 3 --batch-size 16 --rounds-per-commit 80
+```
+
+| Schedule | Steady words | Seconds | Words/s | Active lane-rounds | Driver MiB |
+|---|---:|---:|---:|---:|---:|
+| Same schedule, eager Python tick control | 556 | 25.046 | 22.20 | 69.9% | 7430 |
+| 80 rounds then drain | 556 | 24.130 | 23.04 | 69.9% | 7430 |
+| 112 rounds then drain, six slots | 648 | 31.292 | 20.71 | 79.9% | 9478 |
+| 80 rounds, Metal submit every two | 556 | 20.313 | 27.37 | 69.9% | 7430 |
+
+Both 80-round runs and the tick control completed 106 sentences and
+published 69 WFFs over the two measured intervals. The tick control ran
+the identical `step` callback in a Python loop in place of
+`PumpPrograms.run`. A separate CPU two-commit comparison at B=2
+matched SHA-256 digests of all 350 named parameters and the random stream
+after each commit, with reconstruction losses 0.6911701560020447 and
+0.5738445520401001. B=16 MPS and B=2 CPU queue probes passed 0/0/0
+producer reads and 0/0/0 direct, iterative and native decompositions,
+with one queued packet and zero Jacobi calls after initialization.
+
+### Four sentences offered per lane on ArborStudio
+
+B=48, S=4, same parser as the [historical 72.79 words/s run](#matched-metal-timings).
+The new schedule stages four whole sentences per lane, then admits from
+each lane's FIFO until the requested cutoff. All four need not finish in
+the same interval. Only acknowledged words count.
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=inductor \
+MODEL_COMPILE_MODE=max-autotune-no-cudagraphs BASIC_AUTOLOAD=0 \
+BASICMODEL_MPS_FUSE=64 BASICMODEL_MPS_IOBUF=24 BASICMODEL_MPS_AGGRESSIVE=1 \
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
+PYTORCH_ENABLE_MPS_FALLBACK=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test \
+python test/bench_tree_pump.py --seed 1 --batch-size 48 --sentences-per-brick 4 \
+    --sparse-graph --no-backprop --sigma-pi-cost-critic --bricks 4 --timeline \
+    --commit-every 1 --rounds-per-commit 80 --submit-every 0
+```
+
+Inductor compiles the model's tensor regions. The native round interpreter
+calls those regions through explicit tensor ports, using a Python dispatch
+adapter for each region. The first implementation replayed these calls
+outside their original BF16 scopes, generated 63 warmup and two additional
+graphs and reached 23.96 words/s. Restoring the precision scope per region
+keeps the local FP32 paths outside autocast. The B=48 audit with
+`--submit-every 2 --bricks 2` measured 53.08 words/s in its second interval,
+one queued packet, no producer reads, no solves, no post-init decompositions
+or Jacobi calls and zero steady Dynamo graphs.
+
+The 80-round window on the fixed-precision code processed 1,615 words
+in 30.513 s (52.93 words/s), versus 29.858 s (54.09 words/s) when the
+same tick was invoked from Python. All four reconstruction values,
+including warmup, agreed exactly. Both had zero new Dynamo graphs after
+warmup. Those timings include per-interval round binding and were taken
+before enforcing a warm native program cache.
+
+A separate synchronized phase profile at 120 admission rounds averaged
+12.513 s per interval across three measured intervals. Exclusive costs
+were 9.506 s for Attends.run, 1.208 s other sentence-brick work, 1.030 s
+other runBatch work and 590 ms priming symbols. Bellman returns averaged
+0.44 ms, local critic updates 32.60 ms and local commit 22.25 ms. Profile
+timers synchronize separately and are excluded from the throughput runs.
+
+The previous scheduler was also rerun with the same model, parser, seed,
+MPS precision, B=48 S=4 and Inductor settings, omitting the new schedule
+flags. Its three measured intervals had 2,400 words in 32.600 s (73.62
+words/s), 467 completed sentences and 21,068 active lane-rounds of 23,040.
+It offered three or four sentences per lane. The 120-round schedule offers
+four to every lane. It executes up to 171 ticks instead of 160 because the
+last admitted sentence may still need its entire allowance. Both process
+roughly 8.8 active lane-rounds per word. The schedules consume different
+prefixes, so this is a throughput comparison, not a replay parity check.
+
+### Compile-free B=48 measurement
+
+For a strict measurement, change the preceding command to
+`--rounds-per-commit 120 --prewarm --require-warm`. A disposable process
+rehearses the sequence. Only tensor-free round instructions pass to the
+measurement process, which compiles them before timing. It binds live
+parameters and journals by exact instruction signature. The first
+interval still warms Inductor and is excluded. The benchmark rejects
+the remaining intervals if any builds a round or a Dynamo graph.
+Runtime binding, dispatch, learning and the packet remain in the timings.
+
+A first cached attempt hit the 9.83 GiB allocator limit computing a
+184 MiB norm result. The opt-in drain now tiles the independent input
+rows, retaining the entire address softmax in each row. CPU checks
+matched the original output exactly. The new B=48 measurement reused
+the four exact precompiled instruction graphs from the phase run.
+All measured intervals had zero round builds and zero new Dynamo graphs.
+
+| Schedule | Words | Seconds | Words/s | Sentences/s | Active / offered lane-rounds | Mean ms per batched tick including setup and close |
+|---|---:|---:|---:|---:|---:|---:|
+| Previous, rerun | 2400 | 32.600 | 73.62 | 14.33 | 21068 / 23040 | 67.92 |
+| New, 120 rounds then drain | 2369 | 37.514 | 63.15 | 12.32 | 20800 / 24624 | 73.13 |
+
+The strict run completed 462 sentences. Including the measured gaps
+between batches gives 60.78 words/s. The driver reached 9,380 MiB at
+the sampled boundaries. System-wide IOAccelerator device utilization
+averaged 96.73% over 108 samples in the three measured intervals. It
+does not measure useful lane work or resolve small gaps between commands.
+A higher busy percentage cannot turn the 3,824 inactive lane-rounds
+into completed words. The previous run had 1,972 inactive lane-rounds.
+
+The strict run reproduced word and sentence counts from the earlier
+untiled run. Reconstruction agreed at 0.727890 in the first measured
+interval, then differed (0.739035 and 0.737874 versus 0.738472 and
+0.751013). This comparison changed both memory layout and program
+loading. Investigate before promoting the opt-in path.
+
+The packaged `--prewarm` option uses process isolation because warming
+a second model in the same interpreter changed the program bindings.
+A failed rehearsal also exposed a Metal queue deadlock. The main thread
+was inside MPS index_select taking the Python lock while a worker held it
+recording a Metal event. Program mode now uses the two encoding workers
+for CPU data only. The model submits the nonblocking transfer on its own
+ordered MPS stream.
+
+Focused CPU receipts include 310 passes across the original integration
+selection, 169 in the subsequent overlapping compile/solve-free selection
+and 206 in the final packet, ring, program, grid, compile and doc selection.
+The final tests exercise one-turn open/close, staggered drain, rejection
+during replay, live parameter rebinding, precision scopes and worker transfer
+ownership. PyTorch emits a deprecation warning for the JIT API.

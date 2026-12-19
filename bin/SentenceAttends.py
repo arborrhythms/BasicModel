@@ -1589,7 +1589,8 @@ class Attends:
         open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         budget = walk.history.actions.shape[1]
         capturing = torch.compiler.is_compiling()
-        fixed_schedule = (capturing or not free(self.present)
+        programs = getattr(s, "stream_plan", None) is not None and bool(getattr(self.model, 'rounds_per_commit', 0))
+        fixed_schedule = (programs or capturing or not free(self.present)
                           or getattr(self.model, '_fixed_round_schedule', False))
         enabled_tree = self.model.languageSpace.enabled_tree_operators()
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
@@ -1678,7 +1679,12 @@ class Attends:
         else:
             rem_carry = None
         stream_plan = getattr(s, 'stream_plan', None)
-        if stream_plan is not None:
+        if programs:
+            import PumpPrograms
+            from architecture import WHERE_WIRES
+            stream_carry, empty_pump = PumpPrograms.start(
+                self.present, stream_plan.count, budget, inputs.current, len(s.bank.row_ids), WHERE_WIRES + 2)
+        elif stream_plan is not None:
             dev_s = self.present.device
             init_sent_idx = torch.zeros((B_init,), dtype=torch.long, device=dev_s)
             init_completed = torch.zeros((B_init,), dtype=torch.long, device=dev_s)
@@ -1709,7 +1715,11 @@ class Attends:
             s.wff_basis = WffCompiler.projection_basis(
                 self.model, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BUFFER].size(-1))
         if pump:
-            opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
+            if programs:
+                expected, focus, feedback, node, seed, region = empty_pump
+                opening = GraphPump.Pump(expected, focus, feedback, node=node, seed=seed, region=region)
+            else:
+                opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
             if parallel:
                 segments = stream_plan.max_packed if stream_plan is not None else 1
                 compilation = WffCompiler.start(grammar[2][0], segments,
@@ -1887,6 +1897,13 @@ class Attends:
             if pump:
                 incoming, carry = scheduled
                 active = self.present & ~incoming.closed
+                if programs:
+                    # A fresh lane performs exactly the same ascent, choice,
+                    # descent and credit write as every other lane this tick.
+                    opened = (active & (stream_carry[-1] == 0))[None, :, None]
+                    expected, focus = GraphPump.opening_signals(self.model, s, inputs, cur_live)
+                    carry = carry._replace(expected=torch.where(opened, expected, carry.expected),
+                                           focus=torch.where(opened, focus, carry.focus))
                 import GraphTree
                 place = torch.where(active & (carry.node >= 0), slots[0], -1)
                 if s.bank.native_width is not None:
@@ -2483,7 +2500,7 @@ class Attends:
                         finished = stream_carry[1] > loop_state[-1][1]
                         completed = GraphPump.seal(carry.completed, canvas, loop_state[-1][0], finished)
                         outgoing = outgoing._replace(completed=completed)
-                    outgoing = outgoing.reset(reset, GraphPump.opening(self.model, s, inputs, next_live))
+                    outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, next_live))
                 rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
                                   cur_live if next_live is None else next_live,
                                   None if stream_carry is None else stream_carry[-1])
@@ -2514,7 +2531,12 @@ class Attends:
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             page = getattr(self.model.environment.packet, 'mlx_page', None) if pump and not capturing else None
-            if page is not None and budget > 2:
+            if programs:
+                from BreakPacket import current
+                def advance(current_state):
+                    return choose_each(condition(*current_state), body(*current_state), current_state)
+                result = PumpPrograms.run(advance, result, budget, self.model._inverse_session, current())
+            elif page is not None and budget > 2:
                 def advance(current):
                     return choose_each(condition(*current), body(*current), current)
                 # First contact reserves local destinations and lazy table reads.
@@ -2601,17 +2623,23 @@ class Attends:
                 if packet is None:
                     self.model._last_stream_completed = self.completed_sentences.tolist()
                 else:
-                    if pump:
-                        packet.require(stopped, 'single pump exhausted its schedule before all lanes drained')
-                    if getattr(self.model, '_report_stream_rounds', False):
-                        packet.report_counts(final_active_hist[:-1].sum(0),
-                                             partial(setattr, self.model, '_last_stream_rounds'))
                     publish = partial(setattr, self.model, '_last_stream_completed')
                     packed = getattr(self.model, '_packed_replay', None)
-                    if packed is None:
-                        packet.report_counts(self.completed_sentences, publish)
+                    report = getattr(self.model, '_report_stream_rounds', False)
+                    if programs:
+                        used = packed.end(stopped, final_completed, final_active_hist, final_seg_hist,
+                                          stream_plan.refill_until, packet, publish)
                     else:
-                        packed.propose(self.completed_sentences, packet, publish)
+                        if pump:
+                            packet.require(stopped, 'single pump exhausted its schedule before all lanes drained')
+                        if report:
+                            used = final_active_hist[:-1].sum(0)
+                        if packed is None:
+                            packet.report_counts(self.completed_sentences, publish)
+                        else:
+                            packed.propose(self.completed_sentences, packet, publish)
+                    if report:
+                        packet.report_counts(used, partial(setattr, self.model, '_last_stream_rounds'))
         else:
             self.completed_sentences = None
             self._stream_active_hist = None

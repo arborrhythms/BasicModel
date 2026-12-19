@@ -8608,6 +8608,9 @@ class BasicModel(BaseModel):
             compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend,
                                      dynamic=False if static else None)
             first_region = False
+            if getattr(self, 'rounds_per_commit', 0):
+                from PumpPrograms import region
+                return region(compiled)
             return compiled
         for _cs in (getattr(self, "conceptualSpaces", None) or ()):
             _alloc = getattr(_cs, "_concept_allocator", None)
@@ -17551,15 +17554,17 @@ class BasicModel(BaseModel):
         consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
 
         from StreamBrick import can_split_stream_separator
+        programmed = bool(getattr(self, 'rounds_per_commit', 0))
         multi = use_sentence_cursor and training and split == "train" and (
-            brick_sentences > 1 or getattr(self, "_pump_capture", None) is not None
+            programmed or brick_sentences > 1 or getattr(self, "_pump_capture", None) is not None
             or os.getenv("MODEL_COMPILE", "").lower() == "mlx")
         ring_training = (multi and getattr(self, 'no_backprop', False)
                          and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
                          and not self.environment.packet.eager)
         if (training and split == 'train' and getattr(self, 'continuous_refill', False)
-                and (not ring_training or brick_sentences < 2)):
-            raise ValueError("continuousRefill requires S >= 2 and queued single-pump sparse no-backprop text training")
+                and (not ring_training or (brick_sentences < 2 and not programmed))):
+            raise ValueError("refill requires queued single-pump sparse no-backprop text training "
+                             "with roundsPerCommit or S >= 2")
         # Independent slots have their own end markers, even before a
         # language has learned that whitespace separates adjacent units.
         use_stream_bricks = multi and (ring_training or
@@ -17571,7 +17576,8 @@ class BasicModel(BaseModel):
         workers = None
         if use_sentence_cursor and num_workers > 0 and self.inputSpace.reads_text:
             from InputWorkers import InputWorkers
-            workers = InputWorkers(self.inputSpace.data.stringTensor, num_workers, TheDevice.get())
+            workers = InputWorkers(self.inputSpace.data.stringTensor, num_workers, TheDevice.get(),
+                                   model_transfer=programmed)
             if not use_stream_bricks:
                 advance = sentence_next
                 def sentence_next():
@@ -17585,7 +17591,7 @@ class BasicModel(BaseModel):
             replay = SentenceReplay()
             producer_type = RefillProducer if getattr(self, 'continuous_refill', False) else SentenceProducer
             options = (dict(commit_every=self.refill_commit_every, drain_on_first=self.refill_drain_first,
-                            batch_rounds=self.dynamic_batch_rounds)
+                            batch_rounds=self.dynamic_batch_rounds, rounds_per_commit=self.rounds_per_commit)
                        if producer_type is RefillProducer else {})
             producer = producer_type(ds, brick_sentences, workers, self.inputSpace.data.stringTensor, **options,
                 attention_budget=self.attention_budget,
@@ -18136,7 +18142,8 @@ class BasicModel(BaseModel):
         self.refill_commit_every = int(TheXMLConfig.get("architecture.training.refillCommitEvery", default=0))
         self.refill_drain_first = bool(TheXMLConfig.get("architecture.training.refillDrainFirst", default=False))
         self.dynamic_batch_rounds = int(TheXMLConfig.get("architecture.training.dynamicBatchRounds", default=0))
-        self.continuous_refill = (self.refill_drain_first or self.refill_commit_every > 0
+        self.rounds_per_commit = int(TheXMLConfig.get("architecture.training.roundsPerCommit", default=0))
+        self.continuous_refill = (self.rounds_per_commit > 0 or self.refill_drain_first or self.refill_commit_every > 0
                                   or self.dynamic_batch_rounds > 0 or bool(
                                       TheXMLConfig.get("architecture.training.continuousRefill", default=False)))
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)

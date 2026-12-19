@@ -451,7 +451,7 @@ def content(amounts, byte_codes, spellings, form_codes):
     return out + cover.transpose(1, 2) @ form_codes
 
 
-def where_match(wires, grid, axes, sharpness):
+def where_match(wires, grid, axes, sharpness, *, tiled=False):
     """Each leaf's match ``[..., addresses]`` of its ``.where`` wires against
     the grid's rows, axis by axis (each a slice of the wires), by distance:
     a softmax of the summed distances over the three axes."""
@@ -460,6 +460,11 @@ def where_match(wires, grid, axes, sharpness):
     def distances(rows, points):
         return sum((rows[..., None, lo:hi] - points[:, lo:hi]).norm(dim=-1) for lo, hi in axes)
 
+    if (tiled and not torch.compiler.is_compiling() and not torch.is_grad_enabled()
+            and wires.numel() * len(grid) > 1 << 24):
+        # Keep the full address axis and the exact same softmax in each
+        # row. Bound both the difference and norm scratch during drain.
+        return _where_tiles(wires, grid, distances, sharpness)
     if (not torch.compiler.is_compiling() and torch.is_grad_enabled()
             and (wires.requires_grad or grid.requires_grad)
             and wires.numel() * len(grid) > 1 << 24):
@@ -474,6 +479,18 @@ def where_match(wires, grid, axes, sharpness):
     else:
         distance = distances(wires, grid)
     return torch.softmax(-sharpness * distance, -1)
+
+
+def _where_tiles(wires, grid, distances, sharpness, elements=1 << 23):
+    rows = wires.reshape(-1, wires.shape[-1])
+    step = max(1, elements // (rows.size(1) * len(grid)))
+    first = torch.softmax(-sharpness * distances(rows[:step], grid), -1)
+    result = first.new_empty(len(rows), len(grid))
+    result[:step].copy_(first)
+    for offset in range(step, len(rows), step):
+        tile = distances(rows[offset:offset+step], grid)
+        result[offset:offset+step].copy_(torch.softmax(-sharpness * tile, -1))
+    return result.view(*wires.shape[:-1], len(grid))
 
 
 def drawn(score, *, noise=None):
@@ -624,7 +641,8 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     t0, t1 = registry._ranges['text']
     grid = registry.grid.detach().to(value.device).float()
     wires = field.wires.to(value.device).float()
-    q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')))
+    q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')),
+                    tiled=bool(getattr(model, 'rounds_per_commit', 0)))
     # A reading is put back as text only where its place is a place of text:
     # an intensity lies near the text axis, not on it.
     nearest = q.argmax(-1)

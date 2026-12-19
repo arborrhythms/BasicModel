@@ -15,6 +15,10 @@ class EncodedRows(list):
         if tuple(self) != self._snapshot:
             raise ValueError('input changed after submission')
         host, page, ready = self.delivery.result()
+        if isinstance(page, torch.device):
+            # Model-thread submission uses the same ordered stream as
+            # the pump. No cross-thread event or host wait is necessary.
+            return host, host.to(page, non_blocking=True)
         if ready is not None:
             # A stream dependency only. Reclaim host storage separately.
             ready.wait()
@@ -30,10 +34,11 @@ class InputWorkers:
     jobs. A second bound keeps the DMA source alive through completion even
     if the caller drops an unread page or unwinds after a rejected brick.
     """
-    def __init__(self, encode, workers, device='cpu'):
+    def __init__(self, encode, workers, device='cpu', *, model_transfer=False):
         self.encode = encode
         self.workers = workers
         self.device = torch.device(device)
+        self.model_transfer = model_transfer
         self.executor = ThreadPoolExecutor(workers, thread_name_prefix='InputRows')
         self.transfer = ThreadPoolExecutor(1, thread_name_prefix='InputDelivery')
         self.pending = deque()
@@ -52,6 +57,10 @@ class InputWorkers:
         host = torch.cat([job.result() for job in jobs], 0).unsqueeze(1)
         if self.device.type == 'cpu':
             return host, host, None
+        if self.model_transfer and self.device.type == 'mps':
+            # Recording a Metal event here can hold the GIL while the
+            # model's stream is waiting to acquire it in index_select.
+            return host, self.device, None
         if len(self.pending) >= self.workers:
             self._retire()
         if self.stream is not None:
@@ -151,14 +160,21 @@ class RefillProducer(SentenceProducer):
     rows stay in SentenceReplay. Only the admitted prefix reaches the model.
     """
     def __init__(self, dataset, depth, workers, encode, *, commit_every=0, drain_on_first=False,
-                 batch_rounds=0, **bounds):
+                 batch_rounds=0, rounds_per_commit=0, **bounds):
         super().__init__(dataset, depth, workers, encode, **bounds)
         self.drain_on_first = drain_on_first
         if batch_rounds < 0 or (batch_rounds and drain_on_first):
             raise ValueError('dynamic batching requires a positive round window without first-finisher drain')
+        if rounds_per_commit and (batch_rounds or drain_on_first or rounds_per_commit < 0):
+            raise ValueError('roundsPerCommit owns admission and drain')
+        self.rounds_per_commit = rounds_per_commit
         self.batch_rounds = batch_rounds
-        self.partial = drain_on_first or bool(batch_rounds)
+        self.partial = drain_on_first or bool(batch_rounds or rounds_per_commit)
         self.group = depth * commit_every
+        if rounds_per_commit and not self.group:
+            # Four staged entries per lane plus a second delivery in flight.
+            # The round window controls commits even when S is left at one.
+            self.group = 4
         if batch_rounds and not self.group:
             self.group = min(16, 2 * depth)
         if not 0 <= self.group <= 16:
@@ -269,7 +285,7 @@ class RefillProducer(SentenceProducer):
         stops = [self.drain_on_first and bool(group) for group in groups]
         packed = StreamBrickBatch([], column(0), column(1), column(2), column(3),
                                    self.starts, self.stage, stops, self.depth,
-                                   continuous=True, batch_rounds=self.batch_rounds)
+                                   continuous=True, batch_rounds=self.batch_rounds, rounds_per_commit=self.rounds_per_commit)
         self.starts = [g[-1][3] if g else old for g, old in zip(groups, self.starts, strict=True)]
         cursor = self.cursor.cursor_state()
         cursor['steps'] = self.starts.copy()

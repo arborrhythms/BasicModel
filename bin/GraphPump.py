@@ -17,8 +17,8 @@ class Pump(NamedTuple):
     compilation: object = None
 
     def reset(self, mask, opening):
-        return Pump(torch.where(mask[None, :, None], opening.expected, self.expected),
-                    torch.where(mask[None, :, None], opening.focus, self.focus),
+        return Pump(self.expected if opening is None else torch.where(mask[None, :, None], opening.expected, self.expected),
+                    self.focus if opening is None else torch.where(mask[None, :, None], opening.focus, self.focus),
                     torch.where(mask[:, None], 0., self.feedback),
                     self.completed,
                     None if self.node is None else torch.where(mask, -1, self.node),
@@ -27,8 +27,7 @@ class Pump(NamedTuple):
                     None if self.compilation is None else self.compilation.reset(mask))
 
 
-def opening(model, walk, inputs, live):
-    from architecture import WHERE_WIRES
+def opening_signals(model, walk, inputs, live):
     current = inputs.current
     carrier = getattr(model, '_sentence_order_zero_reverse', None)
     held = getattr(carrier, '_pump_bottom', None)
@@ -42,7 +41,14 @@ def opening(model, walk, inputs, live):
             signed = torch.where(live[None], signed, 0.)
         expected = torch.stack((signed.relu().amax(2), (-signed).relu().amax(2)), -1).clamp_max(1)
     focus = current.transpose(0, 1).detach().contiguous()
-    return Pump(expected.to(current), focus,
+    return expected.to(current), focus
+
+
+def opening(model, walk, inputs, live):
+    from architecture import WHERE_WIRES
+    current = inputs.current
+    expected, focus = opening_signals(model, walk, inputs, live)
+    return Pump(expected, focus,
                 current.new_zeros(len(current), WHERE_WIRES + 2),
                 node=current.new_full((len(current),), -1, dtype=torch.long), seed=torch.zeros_like(current),
                 region=current.new_zeros((len(current), 2), dtype=torch.long))

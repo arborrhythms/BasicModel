@@ -1,0 +1,202 @@
+"""The opening, intervening commands and done all use the same tick."""
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+import PumpPrograms as programs
+from BreakPacket import BreakPacket
+from ContinuousBrick import SentenceReplay
+from InputWorkers import RefillProducer
+from StreamBrick import build_lane_stream_plan, step_stream_state
+from data import SentenceStreamDataset
+
+
+def session():
+    store = SimpleNamespace(orders=[], field_pi=[])
+    owner = SimpleNamespace(order_zero=None, _concept_allocator=SimpleNamespace(layer=lambda _: store))
+    return SimpleNamespace(strokes=None, model=SimpleNamespace(_concept_owner=lambda: owner))
+
+
+def transaction(fault_tick):
+    ds = SentenceStreamDataset([str(i) for i in range(16)], 2)
+    producer = RefillProducer(ds, 2, None, lambda s: torch.tensor([ord(s[0]), 0]),
+                              max_words=8, word_counter=lambda _: 1, max_bytes=4,
+                              attention_budget=12, rounds_per_commit=5)
+    delivery = producer.take('cpu')
+    brick, _, arrivals, cursor = delivery
+    q = SentenceReplay()
+    q.stage(arrivals, brick)
+    plan = q.bind(build_lane_stream_plan(brick, ring=True, attention_budget=12,
+                                         unit_span_fn=lambda s: [(0,len(s))]))
+    assert plan.refill_until == 5 and plan.round_bound == 16
+    packet = BreakPacket()
+    present = plan.count > 0
+    streams, pump = programs.start(present, plan.count, plan.round_bound, torch.ones(2, 3, 2), 3, 26)
+    assert not pump[0].any() and not pump[1].any()
+    # Lane A completes a one-turn sentence, then a three-turn one. Both
+    # lanes admit before the cutoff and drain without a further admission.
+    duration = torch.tensor([[1,3,4,1], [3,4,1,1]])
+    credit = torch.zeros_like(duration)
+    turn = torch.zeros((), dtype=torch.long)
+
+    def command(state):
+        tick, idx, done, stopped, stopping, history, segments, age = state
+        tick = tick + 1
+        active = ~stopped
+        age = age + active.long()
+        close = age == duration.gather(1, idx[:, None]).flatten()
+        credit.scatter_add_(1, idx[:, None], active.long()[:, None])
+        packet.require(tick != fault_tick, 'bad round')
+        idx, done, stopped, stopping, advance, _ = step_stream_state(
+            present, close, plan, idx, done, stopped, stopping | (tick >= plan.refill_until))
+        history = history.index_copy(0, tick.view(1), (~stopped)[None])
+        segments = segments.index_copy(0, tick.view(1), idx[None])
+        return tick, idx, done, stopped, stopping, history, segments, torch.where(advance, 0, age)
+
+    def execute():
+        with packet.training_brick(2, 'cpu', queued=True):
+            _, _, done, stopped, _, history, segments, _ = programs.run(
+                command, (turn, *streams), plan.round_bound, session(), packet)
+            used = q.end(stopped, done, history, segments, 5, packet,
+                         lambda n: producer.publish(cursor, brick, n))
+            packet.before_step()
+            assert packet.reads == 0 and ds.cursor_state() is None
+        return used
+
+    if fault_tick:
+        with pytest.raises(ValueError, match='bad round'):
+            execute()
+        q.abort()
+        assert ds.cursor_state() is None and q.committed is None
+        assert producer.take('cpu') is delivery
+    else:
+        used = execute()
+        assert used.tolist() == [8,7]
+        assert credit.tolist() == [[1,3,4,0], [3,4,0,0]]
+        assert ds.cursor_state()['steps'] == [3,2]
+        assert q.committed.read.tolist() == [3,2]
+        assert producer.take('cpu')[0].all_sources == [[3,4,5,6], [10,11,12,13]]
+    assert packet.reads == packet.enqueued == 1
+
+
+def test_open_and_done_share_round_credit_and_drain_once():
+    transaction(0)
+
+
+def test_replayed_failure_rolls_back_the_entire_group():
+    transaction(6)
+
+
+def test_repeat_reads_live_parameters_and_preserves_boolean_masks():
+    initial = torch.ones(3)
+    weight = torch.randn(3)
+    recorder = programs.Recorder((initial,))
+    with recorder:
+        mask = (initial > 0) & True
+        result = torch.where(mask, initial + weight.abs(), initial)
+    program = recorder.compile((result,))
+    assert 'prim::Loop' in str(program.graph)
+    assert 'aten::item' not in str(program.graph)
+    weight.fill_(2.)
+    with torch.jit.optimized_execution(False):
+        actual, = program(5, initial, *recorder.inputs[1:])
+    assert torch.equal(actual, torch.full_like(initial, 11.))
+
+
+def test_native_loop_dispatches_compiled_region_with_current_tensor_ports():
+    shift = torch.compile(lambda x, amount: x + amount, backend='eager', fullgraph=True)
+    kernel = programs.region(shift)
+    x = torch.randn(4)
+    amount = torch.randn_like(x)
+    recorded = programs.Recorder((x,))
+    with recorded:
+        result = kernel(x, amount=amount)
+    program = recorded.compile((result,))
+    assert 'basicmodel::pump_region' in str(program.graph)
+    token = programs._calls.set(recorded.regions)
+    try:
+        amount.fill_(1.)
+        with torch.jit.optimized_execution(False):
+            shifted, = program(3, x, *recorded.inputs[1:])
+        assert torch.equal(shifted, x + 1 + 1 + 1)
+    finally:
+        programs._calls.reset(token)
+
+
+def test_inductor_ports_restore_individual_precision_scopes():
+    kernel = programs.region(torch.compile(torch.mm, backend='eager', fullgraph=True))
+    x = torch.randn(4, 4)
+    y = torch.randn(4, 4)
+    w = torch.eye(4)
+    r = programs.Recorder((x, y))
+    with r, torch.autocast('cpu', dtype=torch.bfloat16):
+        lower = kernel(x, w)
+        with torch.autocast('cpu', enabled=False):
+            local = kernel(y, w)
+    program = r.compile((lower, local))
+    token = programs._calls.set(r.regions)
+    try:
+        with torch.jit.optimized_execution(False), torch.autocast('cpu', enabled=False):
+            a, b = program(1, x, y, *r.inputs[2:])
+        assert a.dtype == lower.dtype == torch.bfloat16
+        assert b.dtype == local.dtype == torch.float32
+        assert torch.equal(a, lower) and torch.equal(b, local)
+    finally:
+        programs._calls.reset(token)
+
+
+def test_program_cache_rebinds_live_tensors_and_distinguishes_constants():
+    def bind(x, weight, factor):
+        r = programs.Recorder((x,))
+        with r:
+            value = x + factor * weight
+        return r.compile((value,)), r.inputs
+
+    x = torch.randn(6)
+    first, _ = bind(x, torch.randn_like(x), 2.)
+    w = torch.randn_like(x)
+    second, ports = bind(x, w, 2.)
+    third, _ = bind(x, w, 3.)
+    assert first is second and second is not third
+    with torch.jit.optimized_execution(False):
+        y, = second(1, *ports)
+    assert torch.equal(y, x + 2*w)
+
+
+def test_drain_tiling_keeps_every_address_and_endpoint_exact():
+    from FieldReverse import where_match
+    grid = torch.randn(1371, 12)
+    wires = torch.randn(5, 211, 24)
+    axes = [(0, 4), (4, 8), (8, 12)]
+    reference = where_match(wires, grid, axes, 1.)
+    with torch.no_grad():
+        actual = where_match(wires, grid, axes, 1., tiled=True)
+    assert actual.shape == (5, 211, 1371)
+    assert torch.equal(actual, reference)
+
+
+def test_metal_prefetch_encodes_without_recording_an_event_on_a_worker(monkeypatch):
+    from threading import get_ident
+    from InputWorkers import InputWorkers
+    workers = InputWorkers(lambda s: torch.tensor([ord(s)]), 2, 'mps', model_transfer=True)
+    try:
+        delivery = workers.submit(['a', 'b'])
+        host, device, event = delivery.delivery.result()
+        assert host.flatten().tolist() == [97, 98]
+        assert device == torch.device('mps') and event is None
+        calls = []
+        original = torch.Tensor.to
+
+        def transfer(tensor, *args, **kwargs):
+            if tensor is host:
+                calls.append((get_ident(), args, kwargs))
+                return tensor
+            return original(tensor, *args, **kwargs)
+
+        monkeypatch.setattr(torch.Tensor, 'to', transfer)
+        source, result = delivery.receive()
+        assert source is result is host
+        assert calls == [(get_ident(), (device,), {'non_blocking': True})]
+    finally:
+        workers.close()

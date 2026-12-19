@@ -29,6 +29,11 @@ def main():
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--commit-every', type=int, default=0,
                         help='group N pages per lane per commit (--bricks counts commits)')
+    parser.add_argument('--rounds-per-commit', type=int, default=0)
+    parser.add_argument('--prewarm', action='store_true',
+                        help='rehearse the full sequence on a throwaway model before measurement')
+    parser.add_argument('--require-warm', action='store_true',
+                        help='fail if a measured interval compiles a new Dynamo graph or native round')
     parser.add_argument('--dynamic-batch-rounds', type=int, default=0,
                         help='GPU lane refill window; commit-every bounds the available pages')
     parser.add_argument('--continuous-refill', action='store_true')
@@ -58,17 +63,45 @@ def main():
     parser.add_argument('--column-normalized-sigma-pi', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     args = parser.parse_args()
+    if args.require_warm and args.bricks < 2:
+        parser.error('warm measurement requires at least two bricks per group')
+    rehearsal = os.getenv('BASICMODEL_ROUND_REHEARSAL')
+    if args.prewarm:
+        # Use a throwaway process so the measurement starts with fresh
+        # weights, RNG, compiler guards and Metal allocator. Only tensor-free
+        # programs from this invocation's private directory cross over.
+        import subprocess
+        import PumpPrograms
+        if not args.rounds_per_commit:
+            parser.error('--prewarm needs --rounds-per-commit')
+        with tempfile.TemporaryDirectory() as directory:
+            flags = [x for x in sys.argv[1:] if x not in ('--prewarm', '--require-warm')]
+            print('PREWARM', flush=True)
+            subprocess.run([sys.executable, str(Path(__file__).resolve()), *flags], check=True,
+                           env=dict(os.environ, BASICMODEL_ROUND_REHEARSAL=directory))
+            for path in Path(directory).glob('*.json'):
+                key, width, code = json.loads(path.read_text())
+                # The IR printer gives void operators (including asserts)
+                # an empty assignment. The parser accepts the bare call.
+                code = code.replace('\n   = ', '\n  ')
+                PumpPrograms.bind_round(torch._C.parse_ir(code), (bytes.fromhex(key), width))
+        print('MEASURE', flush=True)
     streams = args.batch_size if args.logical_streams is None else args.logical_streams
     if args.batch_size < 1 or streams < 1 or streams % args.batch_size:
         parser.error('logical streams must be a positive multiple of batch size')
     groups = streams // args.batch_size
-    if groups > 1 and (not args.dynamic_batch_rounds or args.assess_every):
+    if groups > 1 and (not (args.dynamic_batch_rounds or args.rounds_per_commit) or args.assess_every):
         parser.error('multiple groups require dynamic batching without held-out assessments')
     args.profile |= args.profile_rounds or args.profile_submit
     args.profile_rounds |= args.profile_submit
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
+    if args.rounds_per_commit:
+        if args.rounds_per_commit < 0 or args.dynamic_batch_rounds or args.drain_first:
+            parser.error('rounds-per-commit needs its own positive admission window')
+        args.continuous_refill = True
+        config = config.replace('<training>', f'<training><roundsPerCommit>{args.rounds_per_commit}</roundsPerCommit>')
     if args.dynamic_batch_rounds:
         if args.dynamic_batch_rounds < 0 or args.drain_first:
             parser.error('dynamic batching needs a positive window without --drain-first')
@@ -83,7 +116,7 @@ def main():
         args.continuous_refill = True
         config = config.replace('<training>', f'<training><refillCommitEvery>{args.commit_every}</refillCommitEvery>')
     if args.continuous_refill:
-        if args.sentences_per_brick < 2:
+        if args.sentences_per_brick < 2 and not args.rounds_per_commit:
             parser.error('--continuous-refill needs --sentences-per-brick >= 2')
         config = config.replace('<training>', '<training><continuousRefill>true</continuousRefill>')
     if args.parallel_wff:
@@ -209,11 +242,12 @@ def main():
                         return op
                     patch.setattr(SparseGraph, '_bank', matrix)
                 from LocalLearning import LocalLearningSession
+                from ViterbiCredit import CostTape
                 import GradientProjection
                 import SentenceTraining
                 from InverseLearning import InverseSession, InverseConceptualOrderTrainer
                 for cls, names in [(GradientProjection, ('_gradients', '_disjoint_writers', 'backward')),
-                    (LocalLearningSession, ('commit',)), (InverseSession, ('commit',)), (InverseConceptualOrderTrainer, ('apply_brick',)),
+                    (CostTape, ('returns',)), (LocalLearningSession, ('attention', 'cost_credit', 'commit')), (InverseSession, ('commit',)), (InverseConceptualOrderTrainer, ('apply_brick',)),
                     (SentenceTraining, ('measure',)), (BasicModel, ('_run_sentence_word_bricks', '_sentence_path_cost',
                     '_commit_sentence', '_sentence_observation', '_sentence_reference_bank',
                     '_run_tensor_peer_word_pipeline', '_forward_per_stage', '_sentence_train_step', '_backward_training_loss', '_stage_host_surface', '_prime_sentence_symbols')),
@@ -295,6 +329,22 @@ def main():
                         return counted
                     patch.setattr(module, name, count(getattr(module, name)))
             calls = Counter()
+            native_builds = []
+            if args.rounds_per_commit:
+                import PumpPrograms
+                if rehearsal:
+                    bind = PumpPrograms.bind_round
+                    def export_body(graph, signature):
+                        key, width = signature
+                        path = Path(rehearsal) / (key.hex() + '.json')
+                        path.write_text(json.dumps([key.hex(), width, str(graph)]))
+                        return bind(graph, signature)
+                    patch.setattr(PumpPrograms, 'bind_round', export_body)
+                build_round = PumpPrograms.compile_round
+                def counted_build(*a, **kw):
+                    native_builds.append(len(results))
+                    return build_round(*a, **kw)
+                patch.setattr(PumpPrograms, 'compile_round', counted_build)
             def batch(owner, *a, **kw):
                 nonlocal previous, last_event
                 entered = time.perf_counter()
@@ -374,6 +424,7 @@ def main():
                         rounds = owner._last_stream_rounds
                         report.update(commit_every=args.commit_every, drain_first=args.drain_first,
                                       dynamic_rounds=args.dynamic_batch_rounds, active_lane_rounds=sum(rounds),
+                                      rounds_per_commit=args.rounds_per_commit,
                                       retained_unstarted=report['rewound'], rewound=0,
                                       packets=owner.environment.packet.enqueued - packets,
                                       pages=[-(-n // args.sentences_per_brick) for n in counts],
@@ -393,6 +444,8 @@ def main():
                     report['event_gap_ms'] = None if last_event is None else last_event.elapsed_time(begin)
                     last_event = end
                 previous = finished
+                if args.rounds_per_commit:
+                    report['round_builds'] = native_builds.count(len(results))
                 if args.logical_streams is not None:
                     report.update(group=group, streams=streams, group_brick=len(results) % args.bricks)
                     stride = len(context['ds'].inputs) // streams
@@ -438,10 +491,12 @@ def main():
                                        emit=lambda row: print('READING', json.dumps(row), flush=True))
             assert len(results) == groups * args.bricks
             steady = [r for i, r in enumerate(results) if i % args.bricks]
+            if not rehearsal and args.require_warm and any(r['graphs'] or r.get('round_builds', 0) for r in steady):
+                raise RuntimeError('measurement rejected: compilation after warmup')
             if steady:
                 total = sum(r['words'] for r in steady)
                 elapsed = sum(r['seconds'] for r in steady)
-                print("STEADY", json.dumps(dict(words_s=total/elapsed, words=total,
+                print("REHEARSAL" if rehearsal else "STEADY", json.dumps(dict(words_s=total/elapsed, words=total,
                     seconds=elapsed, bricks=len(steady), graphs=sum(r['graphs'] for r in steady),
                     mlx_rebuilds=sum(r.get('mlx', {}).get('rebuilt', False) for r in steady))),
                     flush=True)

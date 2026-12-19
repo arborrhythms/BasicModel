@@ -311,7 +311,7 @@ class SentenceReplay:
     def stage(self, page, brick):
         if self.pending is not None:
             raise RuntimeError('sentence delivery pending')
-        self.dynamic = isinstance(page, Arrivals) and bool(brick.batch_rounds)
+        self.dynamic = isinstance(page, Arrivals) and bool(brick.batch_rounds or brick.rounds_per_commit)
         self.drain_on_first = isinstance(page, Arrivals) and any(brick.stops_brick)
         if isinstance(page, Arrivals):
             return self._refill(page, brick)
@@ -378,6 +378,23 @@ class SentenceReplay:
         pages = plan.to(r.data.device)
         self.pending = r, ok & (occupied == pages.count)
         return pages._replace(count=occupied, document_end=lane_read(r.boundary, slots) == 2)
+
+    def end(self, stopped, completed, active, segments, cutoff, packet, publish):
+        import PumpPrograms
+        r, ok = self.pending
+        valid, used, read, reset, sequence = PumpPrograms.end(
+            stopped, completed, self.admitted, active, segments, cutoff,
+            r.read, r.boundary, r.reset, r.sent, r.received)
+        packet.require(ok & valid, 'incomplete compiled drain', streams=True)
+        packet.require((completed > 0).any(), 'empty sentence ring')
+        next_ring = r._replace(read=read, reset=reset, output=completed[:, None],
+                               sent=sequence, received=sequence, commits=r.commits+1)
+        def commit(counts):
+            publish(counts)
+            self.committed = next_ring
+            self.pending = None
+        packet.report_counts(completed, commit)
+        return used
 
     def propose(self, counts, packet, publish):
         r, ok = self.pending
