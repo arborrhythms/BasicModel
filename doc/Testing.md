@@ -9496,3 +9496,28 @@ run passed 175/175 including the 16-stream scheduling oracle at widths
 The CPU B=2 S=2 three-commit boundary audit with the 112-round window
 reported 0/0/0 producer reads, 0/0/0 direct, iterative and native
 decompositions and zero post-init Jacobi calls.
+
+### Same 16 source windows at five physical widths
+
+ArborStudio.local, integrated code, same eager MPS bf16 flags as the
+[width sweep](#arborstudio-width-sweep). Add `--logical-streams 16 --bricks 2`
+and vary `--batch-size`. The benchmark asserts that each source index belongs
+to its original window. Groups run sequentially on one shared model.
+The first commit of each group warms up that group. The table pools words
+and synchronized runBatch seconds for the second commit of each group.
+The 1 × 16 row uses that same commit from the integrated three-commit run.
+
+| Groups × physical width | Words | Seconds | Words/s | With gaps | Active lane-rounds | Published / completed |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 × 16 | 260 | 10.852 | 23.96 | 23.49 | 70.1% | 24/51 |
+| 2 × 8 | 228 | 15.621 | 14.60 | 14.43 | 68.4% | 30/46 |
+| 4 × 4 | 247 | 24.470 | 10.09 | 10.02 | 71.3% | 44/49 |
+| 8 × 2 | 250 | 42.140 | 5.93 | 5.90 | 69.1% | 42/49 |
+| 16 × 1 | 258 | 74.936 | 3.44 | 3.43 | 69.2% | 40/51 |
+
+All widths reported zero steady graphs in eager. The independent device
+cursors keep lane use similar across widths. The larger physical batch
+has the best measured throughput. These are serial groups, with no
+assumption of concurrent execution of separate MPS models. Each group
+commits its own learning, so the number of updates and realised parses vary.
+Publication means a WFF was produced, with no check of its correctness here.
