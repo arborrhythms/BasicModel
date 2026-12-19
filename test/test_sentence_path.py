@@ -399,7 +399,10 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
         kwargs['architecture_overrides'] = dict(kwargs.get('architecture_overrides') or {}, viterbiCredit=False)
         return tiny(*args, **kwargs)
     monkeypatch.setattr(motor_cortex, '_tiny_canonical_model', without_viterbi)
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
+    # The dense motor stages read live cognition; singlePump's SparseMotor
+    # reads a detached field.
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act",
+                         architecture={'singlePump': False, 'synchronousRounds': False})
     assert not hasattr(model, '_inverse_session')
     model.inverse_sigma_pi = local
     model.local_boundary_cut = cut

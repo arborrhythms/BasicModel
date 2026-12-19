@@ -9669,8 +9669,11 @@ class OrderFieldPi(Layer):
         # A repeated paired witness specializes the full-field product
         # toward the principal symbol of its seat.
         gain = self.candidate_gain.detach().clamp(0, 1).to(symbols)
-        dense = torch.lerp(dense.to(symbols), stated.index_select(0, ids),
-                           gain.reshape(-1, *([1] * (dense.ndim - 1))))
+        # Spelled out rather than lerp: lerp demands one dtype, and a
+        # while_loop's backward retraces this body with the forward's
+        # autocast dtypes, not the ones it was first traced with.
+        dense = dense.to(symbols)
+        dense = (dense + gain.reshape(-1, *([1] * (dense.ndim - 1))) * (stated.index_select(0, ids) - dense)).to(symbols)
         return symbols.index_copy(0, ids, dense)
 
     def _load_from_state_dict(self, state_dict, prefix, *args):
