@@ -9111,3 +9111,73 @@ Fast-forwarded `main` cleanly from `db6746f3e7` to `2328a6432f` (zero conflicts;
 
 **`MPS bf16` queue/solve/decomp audit (`MODEL_COMPILE=none`, `BASICMODEL_MPS_SUBMIT_EVERY=2`, `B=16 S=4`):**
 - Producer reads **`0/0/0`**, direct/iterative/native decomps **`0/0/0`** (both bricks), post-init Jacobi **`0`** (`8` resident row inverse calls), `graphs: 0`, `54 + 53` completed (`rewound: 0`, `drain_rounds: 8/4`, `input_reconstruction: 0.713`), driver **`4,891.7 MiB`**.
+
+## Parallel WFF frontier
+
+December 19, 2026. Opt-in implementation on `ac7024daa3`. See the
+[parser and compiler contract](plans/2026-12-19-closed-wff-understanding.md#parsing-compilation-and-publication).
+The XML setting `architecture.parallelWff` defaults to false and requires
+singlePump. The lexical assignment budget `wffAssignments` defaults to eight
+and accepts 1–16. Temporary identity seats have a separate capacity.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export PYTHONPATH=bin:test OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+python test/bench_tree_pump.py --parallel-wff --batch-size 2 --sentences-per-brick 2 \
+  --bricks 2 --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic
+```
+
+ArborBook CPU, space-cut math_chain, untrained policy. Only acknowledged
+text contributes words. The denominator for words per pump is the sum
+of the lane-round counts. Ready reads include lexical leaves.
+
+| Brick | Words/s | Words | Seconds | Words/pump | Drain | Ready reads | WFFs published | Reconstruction | New graphs |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Warm | 1.484 | 16 | 10.779 | 0.112 | 0 | 28/59 | 1/4 | 0.668139 | 1 |
+| Steady | 1.637 | 17 | 10.384 | 0.163 | 0 | 18/36 | 1/4 | 0.628474 | 0 |
+
+Only two of eight acknowledged sentences published an idea. The ring
+counts budget exits as completed input. Five reached a structurally
+complete close. A diagnostic run found nine temporal bind nodes in a
+sentence with eight available slots. Parsing a bind remains legal when
+the identity bank is full. Unresolved compilation cannot publish.
+The earlier run that masked bind when its critic was disabled is invalid
+as a measurement of the revised semantics.
+
+The CPU tests exercise disjoint edits, spill, admission refusal, a live
+lexical close, shadowing, assignment overflow, cache invalidation and
+private identity proposals. A 127-level chain compiles fullgraph with
+the eager backend and passes the Python HostReads check. Separately,
+torch.profiler on a warmed eight-level CPU chain counted ten aten::item
+and ten corresponding aten::_local_scalar_dense events. The installed
+PyTorch eager implementation tests the loop predicate on the host and
+the generic Inductor wrapper emits a host loop. A single captured graph
+does not certify GPU-resident control flow. Verify backend lowering with
+ATen and Metal traces before acceptance.
+
+The live grammar supplies temporal mentions. Explicit named variables and
+quantifiers are tested through the typed frontier input. No end-to-end
+semantic accuracy, GPU speed, memory, decomposition or reload-age gate
+is claimed here. Antigravity owns the MPS bf16 gates.
+
+The matched control omitted only `--parallel-wff`. Its steady CPU brick
+took 5.838 s for the same 17 words (2.912 words/s, 152 lane-rounds,
+reconstruction 0.637088). The opt-in path used 104 lane-rounds but
+throughput fell 43.8%. These are single steady samples with different
+choices. The historical 72.79 words/s was on ArborStudio MPS bf16 Inductor
+at B=48 S=4 and is not a matched control.
+
+In a separate instrumented CPU run (15.056 s steady, higher system load),
+inclusive wall timers counted 482 calls to OrderContract.tree_types in
+80 pumps (3.173 s), GraphPump.apply (2.555 s including 1.339 s of
+frontier evaluation and 0.795 s of projection), unary wrapping (0.121 s)
+and critic cost proposals (0.027 s). The counters include cache hits.
+Check per-snapshot type reuse and avoid full inventory projection for
+nonpublishing rounds before further speed claims.
+
+CPU verification with RUN_SLOW=1 and RUN_SLOW_FRACTION=1 passed 261 tests
+in 167.69 s across test_parallel_wff, test_single_pump,
+test_no_backprop_everywhere, test_item10_root_execution, test_break_packet,
+test_doc_links and test_document_covers. The pending-root fixture failed
+on untouched ac7024daa3 with the retired compound operator. Its current
+modifier replacement passes the unchanged assertions.

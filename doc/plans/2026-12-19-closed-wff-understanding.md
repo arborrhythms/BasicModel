@@ -1,8 +1,8 @@
 # Build the sentence in STM with cached `understand(node)` and a frontier loop
 
 **Item 1.0 specification (revised December 19, 2026).** Extends
-[single-pump cognition](2026-12-16-single-pump-cognition.md). No runtime
-change or speedup is claimed yet.
+[single-pump cognition](2026-12-16-single-pump-cognition.md). The opt-in implementation is under evaluation.
+See the [CPU receipt](../Testing.md#parallel-wff-frontier).
 
 A reader can take in a word, edit the parse tree, speak and optionally run
 `understand(node)` in the same round, leveraging the single per-round graph
@@ -10,6 +10,46 @@ pump. Each node keeps its full grammatical and binding metadata and caches its
 resulting `idea` / intension alongside it. Evaluation uses a tiny device-only
 **frontier loop** instead of order buckets, height tracking or a separate
 deferred-overflow queue.
+
+## Parsing, compilation and publication
+
+With `architecture.parallelWff=true`, a pump has three explicit sections.
+[GraphPump.cognize](../../bin/GraphPump.py) runs PS → CS → SS.
+Attention can issue both a parse edit and an addressed read.
+`GraphPump.apply` processes that read at the apex, then `GraphPump.imagine`
+runs SS → CS → PS. No subtree opens another sensory pump.
+
+Let S be the immutable syntax snapshot, K the compilation state, H the
+identity bank and F the live conceptual field. The interfaces are
+
+```text
+parse(S, edits, incoming)                    → S'
+compile(S', request, K, H)                   → (K', idea, proposed H', publish)
+apply(F, idea, publish)                      → F'
+```
+
+- [Parser](../../bin/WffRound.py) writes ordered syntax, lexical content,
+  type and scope. Its `Syntax` borrows one functional tree version. Attaching
+  `bind(x)` records the instruction even if the identity bank is full.
+  It never reserves a hub, chooses a referent or changes F.
+- [Compiler](../../bin/WffCompiler.py) accepts a read-only snapshot and
+  an explicit address or close request. It returns effects without a
+  writable grammar handle. The [frontier](../../bin/WffFrontier.py) may
+  resolve a temporal bind only when its operand is ready and it belongs
+  to the requested subtree. An unsuccessful request rolls back its
+  speculative reservations. Missing identity capacity blocks the result.
+- Each occurrence has two independent views. Its syntax includes its
+  original word-concept or operator and ordered links. Its optional
+  compiled intension is `cache.idea[stream, node, :, :]`, with a ready
+  bit and a per-stream generation. Both views use the same node ID.
+  `understand(node)` is a command. It adds no grammatical parent.
+  An enclosing expression can reuse a closed child's intension without
+  replaying its bindings. Rewriting a dependency invalidates the affected
+  cached results. Rollover invalidates the prior generation.
+- A partial read can inform the next Attention decision. Its identity
+  proposals stay private. Only a well-formed, input-complete close can
+  apply the resulting intension to F and stage H' for brick commit.
+  The compiler pins the closed tree and idea by sentence generation.
 
 ## One parallel round per active stream
 
