@@ -173,6 +173,23 @@ def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_ma
     return (out, None, None, *witness)
 
 
+def principal_window(source, addresses, principal, aggregate):
+    """Last occupied source per principal, with no inventory-sized inverse."""
+    if not len(source) or not len(principal):
+        return source.new_zeros(len(principal), source.size(1),
+                                source.size(2) + int(aggregate), 2)
+    if addresses.ndim == 1:
+        addresses = addresses[:, None]
+    matches = (addresses[:len(source), None, :] == principal[None, :, None])
+    positions = torch.arange(1, len(source)+1, device=source.device)
+    last = (positions[:, None, None] * matches).amax(0)
+    lanes = torch.arange(source.size(1), device=source.device)
+    stated = source[(last-1).clamp_min(0), lanes[None]]
+    valid = (principal[:, None] >= 0) & (last > 0)
+    stated = torch.where(valid[..., None, None], stated, 0.)
+    return torch.cat((stated, stated.amax(2, keepdim=True)), 2) if aggregate else stated
+
+
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask, capture=False):
     padded = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, 1))
     if gain is not None:
@@ -267,11 +284,15 @@ class Sigma:
         self.current_weight = self.op.weight.index_select(1, self.ids)
         self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
 
-    def window(self, store, source, addresses, delay, products, pooled, rows, *, pi_core=None, window_core=None, held=None):
-        stated = store._gather_field_rows(source, addresses, self.principal.clamp_min(0), store._room)
-        stated = stated * (self.principal >= 0)[:, None, None, None]
-        if held is not None:
-            stated = torch.cat((stated, stated.amax(2, keepdim=True)), 2)
+    def window(self, store, source, addresses, delay, products, pooled, rows, *, pi_core=None, window_core=None, principal_core=None, held=None):
+        if (getattr(self.op, 'bounded_samples', False) and source.size(0) * self.principal.numel() <= store._room):
+            gather = principal_core or principal_window
+            stated = gather(source, addresses, self.principal, held is not None)
+        else:
+            stated = store._gather_field_rows(source, addresses, self.principal.clamp_min(0), store._room)
+            stated = stated * (self.principal >= 0)[:, None, None, None]
+            if held is not None:
+                stated = torch.cat((stated, stated.amax(2, keepdim=True)), 2)
         y = products.evaluate(pooled, stated, core_fn=pi_core, aggregate=held is not None)
         if held is not None:
             y, witness = y

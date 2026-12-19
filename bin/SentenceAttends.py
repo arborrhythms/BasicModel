@@ -325,6 +325,26 @@ def word_activity(field, concepts, known, extent, own, bank, general=False, elig
     return torch.where(returned.any(-1, keepdim=True), word, unknown)
 
 
+def document_reset(flags, next_index, advanced):
+    previous = (next_index - 1).clamp_min(0)
+    return advanced & flags[torch.arange(len(previous), device=flags.device), previous]
+
+
+def reset_document_links(pool, hard):
+    # Keep reservation and receipt rows for commit. Retire prior documents
+    # from the attention tail and from the set of eligible identity hubs.
+    tail = torch.where(hard[:, None, None], 0., pool[0])
+    if len(pool) == 5:
+        return (tail, *pool[1:])
+    return (tail, *pool[1:5], pool[5] & ~hard[:, None], *pool[6:])
+
+
+def pump_symbols(rows, evidence, active, current):
+    from LookNetwork import row_evidence
+    fresh = row_evidence(rows, evidence, current.size(1), len(active))
+    return torch.where(active[:, None, None], fresh, current)
+
+
 def round_masks(present, closed, within_budget, words_left, tree, unit, concept_ready,
                 reserved, painted, capacity):
     """Per-lane permission to push, use a root, or emit a stroke."""
@@ -1499,7 +1519,7 @@ class Attends:
         return AttendBuffer(unit, percepts, activity, fragment, painted, state, buffer.surface).blink(mask)
 
     @staticmethod
-    def _reset_lane_inputs(inputs, mask, next_own):
+    def _reset_lane_inputs(inputs, mask, next_own, hard=None):
         """Branchlessly reset per-lane cognitive activations and refresh percept ``own``."""
         B = len(mask)
         st = inputs.state
@@ -1507,7 +1527,8 @@ class Attends:
         for name in ('symbols', 'primed', 'observed', 'previous'):
             val = getattr(st, name)
             if torch.is_tensor(val):
-                lane = mask.reshape(B, *([1] * (val.ndim - 1)))
+                reset = hard if name == 'primed' and hard is not None else mask
+                lane = reset.reshape(B, *([1] * (val.ndim - 1)))
                 updates[name] = torch.where(lane, val.new_zeros(()), val)
         st = st._replace(**updates)
         if st.percept_slots > 0 and next_own is not None:
@@ -1796,6 +1817,8 @@ class Attends:
                 active_lane = self.present & ~lane_stopped & ~rounds.closed
                 next_sent_rounds = sent_rounds + active_lane.long()
                 sent_limit = stream_sentence_limit(self.model.attention_budget, stream_plan, sent_idx)
+                if stream_plan.refill_until:
+                    brick_stopping = brick_stopping | (rounds.turn >= stream_plan.refill_until)
                 (sent_idx, completed, lane_stopped, brick_stopping, can_advance, next_closed) = step_stream_state(
                     self.present, rounds.closed, stream_plan, sent_idx, completed, lane_stopped, brick_stopping,
                     sent_rounds=next_sent_rounds, sent_limit=sent_limit)
@@ -1811,7 +1834,10 @@ class Attends:
                         slots[2],
                     )
                     buffer = self._reset_lane_buffer(buffer, can_advance)
-                    inputs = self._reset_lane_inputs(inputs, can_advance, next_cur_own)
+                    hard = None
+                    if stream_plan.document_end is not None:
+                        hard = document_reset(stream_plan.document_end, sent_idx, can_advance)
+                    inputs = self._reset_lane_inputs(inputs, can_advance, next_cur_own, hard)
                     rounds = rounds._replace(seats=torch.where(can_advance[:, None], 0., rounds.seats))
                 next_turn = rounds.turn.reshape(1).clamp(0, budget)
                 next_active_row = (self.present & ~lane_stopped)[None]
@@ -2397,6 +2423,9 @@ class Attends:
                     rounds, inputs, grammar, slots, buffer, stream_carry)
                 if stream_carry is not None:
                     reset = stream_carry[0] != loop_state[-1][0]
+                    if stream_plan.document_end is not None and pool_carry is not None:
+                        hard = document_reset(stream_plan.document_end, stream_carry[0], reset)
+                        pool_carry = reset_document_links(pool_carry, hard)
                     if carry.completed is not None:
                         finished = stream_carry[1] > loop_state[-1][1]
                         completed = GraphPump.seal(carry.completed, canvas, loop_state[-1][0], finished)
@@ -2414,6 +2443,9 @@ class Attends:
                 next_attention = issued if sync else None
                 if sync and stream_carry is not None:
                     reset = stream_carry[0] != loop_state[-1][0]
+                    if stream_plan.document_end is not None and pool_carry is not None:
+                        hard = document_reset(stream_plan.document_end, stream_carry[0], reset)
+                        pool_carry = reset_document_links(pool_carry, hard)
                     proposal, focus = issued
                     def clear(x):
                         return torch.where(reset[:, None], 0., x)
@@ -2533,6 +2565,9 @@ class Attends:
         self._failed_ops = final_slots[2]
         self._painted = (GraphPump.collect(scheduled[1].completed)
                          if pump and scheduled[1].completed is not None else buffer.painted)
+        capture = getattr(self.model, '_pump_capture', None)
+        if capture is not None:
+            capture.strokes = self._painted
         self.surface = buffer.surface
         self._motor_output = self.model.languageSpace.motor_output_enabled()
         walk.accepted, walk.descended, walk.values = reading
@@ -3765,9 +3800,16 @@ class Attends:
                                   inputs.current.transpose(0, 1).unsqueeze(2),
                                   None if inputs.observed is None else inputs.observed.transpose(0, 1),
                                   seats, None, (carry.expected.detach(), modality, *attachment, carry.region), sent_idx, modality)
-        fresh = at_rows(ascent[6], ascent[0], s.owner.nVectors, len(active),
-                        detach=s.attention_network.viterbi_credit)
-        symbols = torch.where(active[:, None, None], fresh, inputs.current)
+        evidence = ascent[0].evidence[:, :len(active)]
+        if s.attention_network.viterbi_credit:
+            evidence = evidence.detach()
+        kernel = (s.regions or {}).get('pump_symbols', pump_symbols) if not s.compiling else pump_symbols
+        current = inputs.current
+        if kernel is not pump_symbols:
+            current = current.contiguous()
+            if evidence.size(2) > 1:
+                torch._dynamo.maybe_mark_dynamic(evidence, 2)
+        symbols = kernel(ascent[6], evidence, active, current)
         cog = inputs.state.with_symbols(symbols)
         if ascent[7] is not None:
             cog = cog.light(ascent[3], ascent[7][0])

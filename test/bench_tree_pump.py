@@ -290,6 +290,14 @@ def main():
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
+                if stream and owner._active_stream_plan.refill_until:
+                    plan = owner._active_stream_plan
+                    report.update(active_words=plan.max_words, refill_until=plan.refill_until,
+                                  input_workers=owner._num_workers,
+                                  prefetched=context['producer'].pending is not None,
+                                  backing_words=owner.inputSpace._occurrence_width,
+                                  rewound=sum(map(len, texts))-sum(counts),
+                                  drain_rounds=max(0,max(owner._last_stream_rounds)-plan.refill_until))
                 if args.timeline:
                     # Wall markers include internal waits. Use Metal System
                     # Trace for kernel boundaries and actual GPU residency.

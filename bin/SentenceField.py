@@ -795,7 +795,7 @@ def answer_charge(model, amounts, text, place=0):
     missing = byte_rows(store).to(amounts.device) < 0
     if bool(missing.any()):
         put = torch.cat((put, padded[..., missing]), -1)
-        wanted_amounts = F.one_hot(raw.clamp(0, 255), 256).to(padded) * scope[..., None]
+        wanted_amounts = (raw.clamp(0, 255)[..., None] == torch.arange(256, device=raw.device)).to(padded) * scope[..., None]
         target = torch.cat((target, wanted_amounts[..., missing]), -1)
     errors = Error()
     K, wanted_total = errors.pyramid_match(put, target, (1,))

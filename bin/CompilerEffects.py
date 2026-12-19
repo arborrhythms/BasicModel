@@ -41,7 +41,7 @@ def unlift_dead_tokens(graph, inputs):
     graph.recompile()
 
 
-def compile_inductor(graph, inputs, *, mode=None, metal=None):
+def compile_inductor(graph, inputs, *, mode=None, metal=None, local=False):
     from torch._inductor.compile_fx import compile_fx, compile_fx_inner
     import torch.utils._sympy.functions as _tsf
 
@@ -62,8 +62,13 @@ def compile_inductor(graph, inputs, *, mode=None, metal=None):
         io, realize = metal
         options.update(max_fusion_unique_io_buffers=io,
                        max_fusion_size=int(os.getenv("BASICMODEL_MPS_FUSE", "64")),
-                       realize_acc_reads_threshold=realize, realize_reads_threshold=realize,
-                       realize_acc_reads_size_threshold=0)
+                       realize_acc_reads_threshold=realize,
+                       realize_reads_threshold=min(4, realize) if local else realize)
+        if local:
+            if 'BASICMODEL_MPS_AGGRESSIVE' in os.environ:
+                options['aggressive_fusion'] = bool(int(os.environ['BASICMODEL_MPS_AGGRESSIVE']))
+        else:
+            options['realize_acc_reads_size_threshold'] = 0
     return compile_fx(graph, inputs, inner_compile=inner, config_patches=options)
 
 
@@ -101,3 +106,25 @@ def retained_backend(name):
     compiler = retained_backward_compiler(compile_inductor if name == 'inductor' else lookup_backend(name))
     compiler.backend_name = name
     return compiler
+
+
+def region_backend(model, name, device=None):
+    """Bind the model policy to the callable backend on every entry path."""
+    import os
+    import util
+    from functools import partial
+    local = getattr(model, 'no_backprop', False)
+    if name not in ('auto', 'inductor'):
+        return name if local else retained_backend(name)
+    device = str(device or util.TheDevice.get()).split(':')[0]
+    mode = util._effective_compile_mode(util.TheCompileMode, device)
+    metal = None
+    if device == 'mps':
+        metal = (int(os.getenv('BASICMODEL_MPS_IOBUF', '24' if local else '16')),
+                 int(os.getenv('BASICMODEL_MPS_REALIZE', '28' if local else '8')))
+        if not all(0 < cap < 31 for cap in metal):
+            raise ValueError('Metal fusion and realization caps must be in [1, 30]')
+    compiler = partial(compile_inductor, mode=mode, metal=metal, local=local)
+    compiler.local_learning = local
+    compiler.backend_name = 'inductor'
+    return compiler if local else retained_backward_compiler(compiler)

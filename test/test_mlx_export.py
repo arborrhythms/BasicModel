@@ -164,7 +164,6 @@ def test_forward_core_exports():
 
 @pytest.mark.slow
 @_MLX_ONLY
-@_SO3_MULTI_DELEGATE
 def test_mlx_lower_writes_pte(tmp_path):
     """Task D2: ``export_mlx.py`` lowers the tensor core to a .pte file.
 

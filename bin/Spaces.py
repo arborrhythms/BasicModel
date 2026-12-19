@@ -2668,7 +2668,8 @@ class Codebook(Tensor):
             # ``sparse=True`` affects backward only: forward is the exact same
             # indexed row gather.  Repeated indices coalesce in RowLocalAdam;
             # no full-inventory gradient is ever materialized.
-            rows = _sparse_embedding_eager(idx, self.W)
+            rows = (_sparse_embedding_eager(idx, self.W) if torch.is_grad_enabled() and self.W.requires_grad
+                    else F.embedding(idx, self.W, sparse=False))
         else:
             rows = self.W[idx]
         if hasattr(self, '_property_identity_width'):
@@ -9433,6 +9434,7 @@ class InputSpace(Space):
 
         See class docstring for the operation contract.
         """
+        self._sentence_slots = None
         self._scalar_values = None
         self._scenes = None
         self._scene_value_reading = None
@@ -9467,7 +9469,13 @@ class InputSpace(Space):
 
         if isinstance(inputBatch, list):
             # A row of intensities a model does not read is read as no light.
-            from InputWorkers import EncodedRows
+            from InputWorkers import EncodedRows, SentenceRows
+            if isinstance(inputBatch, SentenceRows):
+                host, page = inputBatch.receive()
+                self._sentence_slots = inputBatch.sentences
+                self._last_sentences = None
+                self._host_input_slab = host
+                return page
             if isinstance(inputBatch, EncodedRows):
                 host, page = inputBatch.receive()
                 self._host_input_slab = host
@@ -9591,6 +9599,13 @@ class InputSpace(Space):
         if (self.model_type != 'embedding' or slab is None or slab.device.type != 'cpu'
                 or slab.dtype not in (torch.int8, torch.uint8)):
             return
+        slots = getattr(self, '_sentence_slots', None)
+        if slots is not None:
+            surfaces = [text.encode('ascii', 'replace').decode('ascii') for lane in slots for text in lane]
+            pitch = max(map(len, surfaces)) + 1
+            used = pitch * slab.size(1)
+            self._staged_delivery = slab, surfaces, used, True, used
+            return
         rows = slab.squeeze(1) if slab.ndim == 3 else slab
         if rows.ndim != 2:
             return
@@ -9628,7 +9643,12 @@ class InputSpace(Space):
         if host_slab is not None:
             self._host_input_slab = None  # consume once
             self._last_host_slab = host_slab  # post-run decode alignment
-            input = host_slab
+            if getattr(self, '_sentence_slots', None) is None:
+                input = host_slab
+            else:
+                # Preserve the physical slot offset through WS, PS and
+                # reconstruction. This is a view of the device ring page.
+                input = input.flatten(1)
 
         if input.dim() == 3:
             input = input.squeeze(1)
@@ -9640,7 +9660,7 @@ class InputSpace(Space):
 
         # Byte-mode safety: cap the delivered width to ``nIdeas`` (cursor
         # mode already sizes the slab; test callers hand padded buffers).
-        if self.byte_mode and input.shape[-1] > nIdeas:
+        if self.byte_mode and input.shape[-1] > nIdeas and getattr(self, '_sentence_slots', None) is None:
             input = input[..., :nIdeas]
 
         def _cache_key(batch_size, n_obj, device):
@@ -10298,7 +10318,16 @@ class InputSpace(Space):
             fn = getattr(self, "_unit_span_fn", None)
             for b in range(batch_rows):
                 words_b = 0
-                if host_tokens is not None and b < len(host_tokens):
+                if getattr(self, '_sentence_slots', None) is not None:
+                    from StreamBrick import interval_capacity
+                    intervals = 0
+                    for text in host_tokens[b]:
+                        raw = text.encode('ascii', 'replace')
+                        units = fn(raw) if fn is not None else Meronomy.percept_spans(raw)
+                        words_b += len(units)
+                        intervals += interval_capacity(units, len(raw))
+                    interval_count = max(interval_count, intervals)
+                elif host_tokens is not None and b < len(host_tokens):
                     raw = b"".join(
                         (text.encode("utf-8") if isinstance(text, str)
                          else bytes(text))
@@ -10489,7 +10518,9 @@ class InputSpace(Space):
             # its <synthesis> mode. (Was gated to chunking=='analyse' via the
             # peer; now universal and peer-free.)
             surfaces = getattr(self, '_analyse_surfaces', None)
-            if surfaces is not None:
+            if getattr(self, '_sentence_slots', None) is not None:
+                host_tokens = self._sentence_slots
+            elif surfaces is not None:
                 host_tokens = [[s] for s in surfaces]
             else:
                 host_tokens = [["".join(t for t in row if t)]
@@ -11601,11 +11632,15 @@ class PartSpace(Space):
         P = table.longest
         # The host's static bound on the units' lengths, staged before the sentence.
         top = int(getattr(self, '_staged_unit_longest', None) or P)
-        compact = Meronomy.delivered_bytes(byte_slab.reshape(batch, -1))
+        if getattr(self, '_physical_slots', False):
+            compact = byte_slab.view(batch, -1).long() & 255
+            layout = unit_spans_rows
+        else:
+            compact = Meronomy.delivered_bytes(byte_slab.reshape(batch, -1))
+            layout = Meronomy.sentence_unit_spans(
+                compact, unit_spans_rows,
+                include_gaps=not self._serial_object_meta)
         L = compact.shape[1]
-        layout = Meronomy.sentence_unit_spans(
-            compact, unit_spans_rows,
-            include_gaps=not self._serial_object_meta)
         slots = F.pad(layout[:, :W], (0, 0, 0, W - min(W, layout.shape[1])))
         word_active = slots[..., 1] > slots[..., 0]
         # A unit is a delimiter when the cut turned its byte's column on: it
@@ -11965,6 +12000,10 @@ class PartSpace(Space):
                           _w_enc.encode_place(_w_enc.point(word_offset_grid.clamp(min=0))))
                 _stamp = _stamp * (word_offset_grid >= 0).unsqueeze(-1).to(
                     _stamp.dtype)
+                # Older radix layouts expose just the start point.
+                from architecture import POINT_WIRES
+                if len(_w_idx) == POINT_WIRES:
+                    _stamp = _stamp[..., :POINT_WIRES]
                 what_event[..., _w_idx] = _stamp
         if self.subspace.nWhen:
             from Occurrence import event_positions
@@ -16722,7 +16761,8 @@ class ConceptualSpace(Space):
             self._mark_owner_sparse_dynamic(bank.table.device)
             # Native Metal narrow reuses the opening geometry. Avoid
             # retaining padded order pages through checkpoint replay.
-            field_caps = (self._look_field_caps(bank.rows) if bank.table.device.type == 'mps'
+            exact = bank.table.device.type == 'mps' or getattr(self._model, 'no_backprop', False)
+            field_caps = (self._look_field_caps(bank.rows) if exact
                           else self._bucketed_look_field_caps(bank.rows))
             out = compiled(self, bank, activity, publish=publish, fixation=fixation, keep=keep,
                            field_caps=field_caps)
@@ -17394,14 +17434,13 @@ class ConceptualSpace(Space):
                     stated_cols = simultaneous(stated_cols, support)
             if window is not None:
                 matrix, seats = window
-                pi_core = window_core = None
+                principal_core = pi_core = window_core = None
                 if not torch.compiler.is_compiling():
+                    principal_core = getattr(self, '_compiled_principal', None)
                     pi_core = getattr(self, '_compiled_sparse_pi_up', None)
                     window_core = getattr(self, '_compiled_sparse_window', None)
                 if pi_core is not None and pooled.size(1) >= 2:
                     torch._dynamo.maybe_mark_dynamic(pooled, 1)
-                if window_core is not None and source.size(2) >= 2:
-                    torch._dynamo.maybe_mark_dynamic(source, 2)
                 if held is not None:
                     pooled = torch.cat((pooled, aggregate), 1)
                 # An occupied window has no named cross-order routes.
@@ -17410,8 +17449,10 @@ class ConceptualSpace(Space):
                 if source_seats is not None and getattr(matrix.op, 'bounded_samples', False):
                     source = source[source_seats]
                     addresses = addresses[source_seats]
+                if principal_core is not None and source.size(2) >= 2:
+                    torch._dynamo.maybe_mark_dynamic(source, 2)
                 return matrix.window(store, source, addresses, delayed, layer._graph_matrix, pooled, seats,
-                                     pi_core=pi_core, window_core=window_core, held=held)
+                                     pi_core=pi_core, window_core=window_core, principal_core=principal_core, held=held)
             matrix = getattr(layer, '_graph_matrix', None)
             if (pools is not None and prior is None and matrix is not None
                     and not torch.compiler.is_compiling() and getattr(matrix.op, 'bounded_samples', False)):

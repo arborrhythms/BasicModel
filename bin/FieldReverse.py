@@ -614,7 +614,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     if P:
         score = spelling_scores(held, kept, (spelled, pull))
         w = torch.softmax(float(TheXMLConfig.get('architecture.reconstructionWhatSharpness')) * score, -1).to(presence.dtype)
-        spelt = F.one_hot(table.clamp_min(0), 256).to(w) * (table >= 0)[..., None].to(w)   # [P, L, 256]
+        spelt = (table[..., None] == torch.arange(256, device=table.device)).to(w)   # [P, L, 256]
         offsets = ((w * presence[..., None]).reshape(B * E, P) @ spelt.reshape(P, L * 256)).reshape(B, E, L, 256)
         choice = drawn(score.detach(), noise=rand_what)
     else:

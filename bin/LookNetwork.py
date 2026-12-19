@@ -927,6 +927,10 @@ def at_rows(rows, field, V, B, index=None, *, detach=True):
     B]``), ``[B, V, 2]``: each concept's greatest reading on each lane, in 0
     to 1. Motor preparation keeps the gradient to the field."""
     evidence = (field.evidence.detach() if detach else field.evidence)[:, :B]                                 # [S, B, W, 2]
+    return row_evidence(rows, evidence, V, B, index)
+
+
+def row_evidence(rows, evidence, V, B, index=None):
     S = evidence.shape[0]
     rows = rows[:, None].expand(S, B) if rows.ndim == 1 else rows[:, :B]
     if index is None:
