@@ -610,7 +610,8 @@ class AttentionNetwork(nn.Module):
             if region is None:
                 region = h.new_zeros(len(h), self.region_width)
             state = torch.cat((h, prior, region.to(h), phase.to(h)), 1).detach().float()
-            q = self.critic(state)
+            cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
+            q = self.critic(state) if cost is None else cost(self.critic, state)
             logits = -self.SIGMA_PI_LOGIT_SCALE * q
             scores = self._read_pending(logits[:, :-1], stm)
             return AttentionRound(scores, self.percepts(h), encoded,

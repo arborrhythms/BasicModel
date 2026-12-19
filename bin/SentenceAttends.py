@@ -1956,6 +1956,8 @@ class Attends:
                     self.model, state.chooser, rule, column, grammar, inputs)
                 if bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
                     from IdentityCredit import bind_round
+                    if not torch.compiler.is_compiling():
+                        bind_round = getattr(self.model, '_compiled_sentence_regions', {}).get('bind_round', bind_round)
                     at = node.clamp_min(0)
                     tree_state = grammar[2][0]
                     child = STMChunks.gather(tree_state[STMChunks.CHILDREN], at)[:, 0].clamp_min(0)

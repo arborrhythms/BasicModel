@@ -809,6 +809,10 @@ def reverse(model, sub, field, *, _core_fn=None):
     said, pull, table = general_inventory(getattr(field, 'said', None), pull, table, B, dev)
     reverse_input = _ReverseInput(
         field.where, field.when, field.wires, said, motor_activity, field.evidence, is_motor, is_held)
+    # The paste loop specializes on spelling width. Reserve a small
+    # common page for newly admitted forms. -1 contributes no bytes.
+    if getattr(model, 'no_backprop', False) and table.size(1) < 16:
+        table = F.pad(table, (0, 16 - table.size(1)), value=-1)
     def _md(t, *dims):
         if torch.is_tensor(t):
             for d in dims:

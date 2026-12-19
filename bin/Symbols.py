@@ -289,7 +289,8 @@ def _field_pool_core(codes: torch.Tensor, lanes: torch.Tensor) -> torch.Tensor:
 
 def _pool_field_nograd(a: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
     width = c.size(-1)
-    tile = max(1, min(width, _POOL_NOGRAD_VOLUME_LIMIT // max(1, a.numel())))
+    tile = 32 if torch.compiler.is_compiling() else max(1, min(width, _POOL_NOGRAD_VOLUME_LIMIT // max(1, a.numel())))
+    # A variable split count guards every inventory change during capture.
     if tile >= width:
         return 1 - (1 - a * c).prod(0)
     workspace = a.new_empty(a.numel() * tile)

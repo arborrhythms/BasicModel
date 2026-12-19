@@ -8583,21 +8583,25 @@ class BasicModel(BaseModel):
     def _enable_sentence_regions(self, compile_backend, device_type):
         """Compile the verified fullgraph tensor regions for this model."""
         _is_inductor = compile_backend in ("auto", "inductor")
+        local = getattr(self, 'no_backprop', False)
         if _is_inductor:
-            import torch._functorch.config as _aot_config
-            _aot_config.donated_buffer = False
-            if device_type == "mps":
-                os.environ.setdefault("BASICMODEL_MPS_IOBUF", "16")
-                os.environ.setdefault("BASICMODEL_MPS_FUSE", "64")
-                os.environ.setdefault("BASICMODEL_MPS_REALIZE", "8")
+            if not local:
+                import torch._functorch.config as _aot_config
+                _aot_config.donated_buffer = False
             from CompilerEffects import compile_inductor, retained_backward_compiler
             compiler = compile_inductor
             if device_type == "mps":
                 from functools import partial
                 # torch.compile does not pass mode to a callable backend.
                 mode = _util._effective_compile_mode(_util.TheCompileMode, device_type)
-                compiler = partial(compiler, mode=mode)
-            _region_backend = retained_backward_compiler(compiler)
+                # Apply per graph. Two models in one process can use different
+                # backward policies without inheriting each other's fusion caps.
+                io = int(os.getenv("BASICMODEL_MPS_IOBUF", "24" if local else "16"))
+                realize = int(os.getenv("BASICMODEL_MPS_REALIZE", "28" if local else "8"))
+                if not 0 < io < 31 or not 0 < realize < 31:
+                    raise ValueError("Metal fusion and realization caps must be in [1, 30]")
+                compiler = partial(compiler, mode=mode, metal=(io, realize))
+            _region_backend = compiler if local else retained_backward_compiler(compiler)
         else:
             _region_backend = compile_backend
         self._compiled_region_backend = _region_backend
@@ -8616,13 +8620,14 @@ class BasicModel(BaseModel):
         # unused writers stay inactive and the narrow tape can be released.
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
                   ChunkJournal.ChunkJournal._apply_core) if (
-            _is_inductor and device_type == "mps") else ()
+            _is_inductor and device_type == "mps" and not local) else ()
         first_region = True
-        def _compile_region(fn):
+        def _compile_region(fn, *, static=False):
             nonlocal first_region
             if fn in native:
                 return fn
-            compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend)
+            compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend,
+                                     dynamic=False if static else None)
             first_region = False
             return compiled
         for _cs in (getattr(self, "conceptualSpaces", None) or ()):
@@ -8638,6 +8643,9 @@ class BasicModel(BaseModel):
             _cs._compiled_sparse_pi_up = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_window = _compile_region(SparseGraph._window_core)
+            if local:
+                import Salience
+                _cs._compiled_refresh = _compile_region(Salience._refresh_core, static=True)
         # Native widths are independent of profiling wrappers around narrow.
         self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {
@@ -8657,8 +8665,16 @@ class BasicModel(BaseModel):
             'stm_parse_apply': _compile_region(STMParse._apply_core),
         }
         if getattr(self, 'no_backprop', False):
+            import GraphPump
+            import IdentityCredit
             from ViterbiCredit import pump_transition
-            self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition)
+            self._compiled_sentence_regions.update(
+                pump_deposit=_compile_region(GraphPump.deposit, static=True),
+                bind_round=_compile_region(IdentityCredit.bind_round, static=True))
+            critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
+            if critic is not None:
+                critic._compiled_cost = _compile_region(type(critic).forward, static=True)
+            self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition, static=True)
         _lang = getattr(self, "languageSpace", None)
         if _lang is not None and hasattr(_lang, "sync_enabled_tree_ops"):
             _lang.sync_enabled_tree_ops()
@@ -8750,7 +8766,7 @@ class BasicModel(BaseModel):
         _peer_pipeline = bool(getattr(self, "_peer_pipeline_enabled", True))
         _aligned_serial_stage_bodies = bool(
             self._aligned_serial_sparse_bank_mode()
-            and getattr(_util, "TheCompileBackend", "none") != "none")
+            and _util.model_backend(self) != "none")
         # K=1/K=2 cells contain the legacy monolithic word body and therefore
         # cannot express the cross-word dependency lanes. Peer mode uses the
         # fixed W-loop graph below; its explicit fallback still compiles the
@@ -8841,7 +8857,7 @@ class BasicModel(BaseModel):
             self._compiled_word_steps = {}
             self._compiled_step = self.forward
             self._compiled_sentence_regions_only = True
-            _compile_backend = getattr(_util, "TheCompileBackend", "none")
+            _compile_backend = _util.model_backend(self)
             if _compile_backend != "none":
                 self._enable_sentence_regions(_compile_backend, _compiled_device_type)
             else:
@@ -8930,7 +8946,7 @@ class BasicModel(BaseModel):
             # CPU's fallback keeps the scheduler eager and compiles the
             # independent numerical bodies. MPS takes the W-loop branch above,
             # where the same fixed FIFO is part of the fullgraph.
-            _compile_backend = getattr(_util, "TheCompileBackend", "none")
+            _compile_backend = _util.model_backend(self)
             if _aligned_serial_stage_bodies:
                 self._enable_fullgraph_perception(_compile)
             else:
@@ -13539,7 +13555,7 @@ class BasicModel(BaseModel):
         if cached is not None:
             return cached
         import util as _util
-        backend = getattr(_util, "TheCompileBackend", "none")
+        backend = _util.model_backend(self)
         fn = self._reconstruct_sentences
         placement = self._recon_placement()
         # Sentence endings are eager optimizer boundaries. A reconstruction
@@ -13567,7 +13583,7 @@ class BasicModel(BaseModel):
                 compiler = compile_inductor
 
             from CompilerEffects import retained_backward_compiler
-            compile_reconstruction = retained_backward_compiler(compiler)
+            compile_reconstruction = compiler if getattr(self, 'no_backprop', False) else retained_backward_compiler(compiler)
 
             # These are bounded traversals of this model's fixed word/stack
             # geometry. Specialize the shapes: automatic shape generalization
@@ -14806,7 +14822,7 @@ class BasicModel(BaseModel):
         if cached is not None:
             return cached
         import util as _util
-        backend = getattr(_util, "TheCompileBackend", "none")
+        backend = _util.model_backend(self)
         fn = self._output_generate_walk
         if not backend or backend == "none" or getattr(self, "_compiled_sentence_regions_only", False):
             self.__dict__["_output_walk_compiled"] = fn
@@ -14816,7 +14832,8 @@ class BasicModel(BaseModel):
             from CompilerEffects import retained_backend
             backend = _util._COMPILE_BACKENDS[0] if backend == "auto" else backend
             fn = guarded_compile(fn, initial_phase=output_walk_phase,
-                                 backend=retained_backend(backend), fullgraph=True, dynamic=False)
+                                 backend=backend if getattr(self, 'no_backprop', False) else retained_backend(backend),
+                                 fullgraph=True, dynamic=False)
         from functools import wraps
         @wraps(fn)
         def with_forecast(*args, **kwargs):
@@ -24250,6 +24267,8 @@ class BasicModel(BaseModel):
             where = band('symbol_where', STMChunks.WHERE) if peak.where is None else peak.where
             when = band('symbol_when', STMChunks.WHEN)
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
+            if _compiled_regions and not torch.compiler.is_compiling():
+                deposit = _compiled_regions.get('pump_deposit', deposit)
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
                                  self.symbolSpace.ltm_store.when_start, percepts, activity, stamp)
             committed = slot >= 0

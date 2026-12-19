@@ -17352,11 +17352,11 @@ class ConceptualSpace(Space):
                     # gradient of a tied maximum at a silent reading.
                     lanes_in = lanes if source_seats is None else lanes[source_seats]
                     if lanes_in.ndim >= 3 and lanes_in.size(2) >= 2:
-                        pool_fn = getattr(self, '_compiled_field_pool_up', None)
+                        pool_fn = None if torch.compiler.is_compiling() else getattr(self, '_compiled_field_pool_up', None)
                         if pool_fn is not None:
                             torch._dynamo.maybe_mark_dynamic(lanes_in, 2)
                     else:
-                        pool_fn = getattr(self, '_compiled_field_pool_down', None)
+                        pool_fn = None if torch.compiler.is_compiling() else getattr(self, '_compiled_field_pool_down', None)
                     if held is not None:
                         # A maximum over products would mix unrelated
                         # occurrences. Reduce each seat before applying Pi.
@@ -17377,8 +17377,8 @@ class ConceptualSpace(Space):
                     stated_cols = simultaneous(stated_cols, support)
             if window is not None:
                 matrix, seats = window
-                pi_core = getattr(self, '_compiled_sparse_pi_up', None)
-                window_core = getattr(self, '_compiled_sparse_window', None)
+                pi_core = None if torch.compiler.is_compiling() else getattr(self, '_compiled_sparse_pi_up', None)
+                window_core = None if torch.compiler.is_compiling() else getattr(self, '_compiled_sparse_window', None)
                 if pi_core is not None and pooled.size(1) >= 2:
                     torch._dynamo.maybe_mark_dynamic(pooled, 1)
                 if window_core is not None and source.size(2) >= 2:

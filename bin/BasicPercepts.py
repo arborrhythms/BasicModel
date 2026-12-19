@@ -25,7 +25,7 @@ def extent_members(spans, apertures):
     return live & (start >= lo) & (end <= hi), live & (start <= lo) & (end >= hi)
 
 
-def form_geometry(basic, row):
+def form_geometry(basic, row, *, width_only=False):
     """Native extent and ordered constituents, shared by perception and expression."""
     root = basic.form_root(row)
     if root in getattr(basic.native, 'part_groups', {}):
@@ -48,7 +48,13 @@ def form_geometry(basic, row):
     run = basic.runs.get(int(row))
     if run is None:
         texts = [basic._part_text(part) for part in basic.occurrences[int(row)][0]]
-        run = None if not texts or any(text is None for text in texts) else b''.join(texts)
+        if not texts or any(text is None for text in texts):
+            return 0, None, None
+        if width_only:
+            # A traced opening only needs the extent. Avoid materializing
+            # the host spelling (bytes.join is not a Dynamo operation).
+            return sum(len(text) for text in texts), None, None
+        run = b''.join(texts)
     return 0 if run is None else len(run), run, None
 
 
@@ -2953,7 +2959,7 @@ class BasicPercepts(nn.Module):
         """Align native Pi rows to their own extent, once at the sensory opening."""
         widths = [0 if row in self.place_rows or row in self.conjunctions
                   or row in self._retired_ephemeral_rows or self.is_value(row)
-                  else form_geometry(self, row)[0] for row in bank.rows]
+                  else form_geometry(self, row, width_only=True)[0] for row in bank.rows]
         object.__setattr__(bank, 'native_width', bank.row_ids.new_tensor(widths))
 
     def perceive(self, tick):

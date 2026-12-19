@@ -117,13 +117,18 @@ def _refresh_window(owner, store, order, sigma, cached, original, values):
         start = geometry.percept_event_width
         tail = geometry.structural_codes(addresses).to(new)
         codes = torch.cat((codes[..., :start], tail, codes[..., start + geometry.meaning_pairs:]), -1)
+    pi = store.field_pi[order - 1]._graph_matrix
+    core = getattr(owner, '_compiled_refresh', _refresh_core)
+    return core(sigma._graph_matrix, pi, cached, values, codes, prior, idx, changed, reset, dirty)
+
+
+def _refresh_core(bank, pi, cached, values, codes, prior, idx, changed, reset, dirty):
     codes = codes[:, None, None, None, :].float()
     denominator = 1. - codes * prior.index_select(0, idx).float().unsqueeze(-1)
     ratio = (changed.float().unsqueeze(-1) * codes / denominator.clamp_min(1.e-30)).clamp(0., 1.)
     base = torch.where(reset[0].unsqueeze(-1), 0., cached.pooled.float())
     pool = base + (1. - base) * (1. - (1. - ratio).prod(0))
-    pi = store.field_pi[order - 1]._graph_matrix
-    return sigma._graph_matrix.refresh(cached, values, pool.to(new), pi, dirty)
+    return bank.refresh(cached, values, pool.to(values), pi, dirty)
 
 
 def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None, percept_field=..., compact_learning=False, held=(), original=None):
@@ -239,7 +244,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                        else previous)
         transpose_path = transpose or sigma.uses_lane_routes() or not layout['held_uniq_owners'].shape[0]
 
-        cond_branch = full and compiling
+        cond_branch = full and compiling and not getattr(sigma, '_inverse_local', False)
         def descend():
             pools = [] if learning is not None else None
             next_values, next_trace = values, delayed_trace
