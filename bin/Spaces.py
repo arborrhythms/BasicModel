@@ -17347,9 +17347,15 @@ class ConceptualSpace(Space):
                 lanes, pooled = pending
                 pending = None
             else:
-                valid = (addresses >= lo) & (addresses < hi)
-                lanes = field * valid[..., None, None]
-                if pair and order + 1 < limit and store.field_pi[order + 1].nOutput:
+                # On the occupied-symbol path the ascent has already
+                # partitioned seats. Mask just the source order instead of
+                # multiplying the entire padded field before slicing it.
+                active_page = window is not None and source_seats is not None
+                page = field[source_seats] if active_page else field
+                places = addresses[source_seats] if active_page else addresses
+                valid = (places >= lo) & (places < hi)
+                lanes = page * valid[..., None, None]
+                if not active_page and pair and order + 1 < limit and store.field_pi[order + 1].nOutput:
                     end = hi + store.field_pi[order + 1].nOutput
                     sibling = field * ((addresses >= hi) & (addresses < end))[..., None, None]
                     pooled, other = FieldPi.order_fields(codes, (lanes, sibling))
@@ -17357,7 +17363,7 @@ class ConceptualSpace(Space):
                 else:
                     # Mux below needs the original lane count for the
                     # gradient of a tied maximum at a silent reading.
-                    lanes_in = lanes if source_seats is None else lanes[source_seats]
+                    lanes_in = lanes if active_page or source_seats is None else lanes[source_seats]
                     if lanes_in.ndim >= 3 and lanes_in.size(2) >= 2:
                         pool_fn = None if torch.compiler.is_compiling() else getattr(self, '_compiled_field_pool_up', None)
                         if pool_fn is not None:

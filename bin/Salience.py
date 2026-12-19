@@ -270,7 +270,12 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     capacity = 1 << (max(1, (1 << 20) // width).bit_length() - 1)
                     if width >= 1024:
                         capacity = min(capacity, 256)
-                    lower, ids = _lower_rows(values, lo, capacity)
+                    # A candidate-only bank can consume only the declared
+                    # principal interval. Keep its physical column addresses.
+                    first, stop = (0, lo) if source_range is None else source_range
+                    lower, ids = _lower_rows(values[first:stop], stop - first, capacity)
+                    if first:
+                        ids = ids + first
                     lanes_sub, _ = owner._field_pi_columns(
                         store, lower, ids[:, None].expand(-1, B), delayed_cur, target_order=order,
                         bands=bands, support=support, pools=pools, source_range=source_range)
