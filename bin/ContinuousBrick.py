@@ -315,19 +315,13 @@ class SentenceReplay:
             r = r._replace(data=torch.zeros_like(page))
         r, ok = offer_sentences(r, page, meta[:, :q], meta[:, q:].to(r.boundary), r.written)
         self.pending = r, ok
-        # Materialize the address view once for the existing lexer and close.
-        # The recurrent bank reads a single indexed interval from this view.
-        columns = torch.arange(width, device=page.device)
-        lengths = meta[:, :q]
-        starts = (lengths + len(brick.separator)).cumsum(1) - lengths - len(brick.separator)
-        pos = (starts[..., None] + columns).clamp_max(width)
-        dst = torch.where(columns < lengths[..., None], pos, width)
+        # Keep one independent address range per slot. The extra NUL
+        # separates even two full slots at the property and form cuts.
+        pitch = max(map(max, lengths)) + 1
         slots = (r.read[:, None] + torch.arange(q, device=page.device)) % q
-        source = r.data[torch.arange(b, device=page.device)[:, None], slots]
-        result = page.new_full((b, width+1), ord(brick.separator))
-        result.scatter_(1, dst.flatten(1), source.flatten(1))
-        size = lengths.sum(1) + (r.written-r.read-1).clamp_min(0)
-        return torch.where(columns < size[:, None], result[:, :width], 0)[:, None]
+        source = r.data[torch.arange(b, device=page.device)[:, None], slots, :pitch]
+        source = torch.where(meta[:, :q, None] > 0, source, 0)
+        return torch.nn.functional.pad(source, (0, max(0, pitch-width)))
 
     def bind(self, plan):
         """Use the live queue as the authority for lane availability and EOS."""

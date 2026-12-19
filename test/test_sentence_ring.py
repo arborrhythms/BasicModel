@@ -3,7 +3,7 @@ import pytest
 import torch
 from BreakPacket import BreakPacket
 from ContinuousBrick import SentenceReplay, State, offer_sentences, open_ring
-from InputWorkers import InputWorkers, SentenceProducer, sentence_view
+from InputWorkers import InputWorkers, SentenceProducer, SentenceRows
 from SentenceAttends import document_reset, reset_document_links
 from StreamBrick import build_lane_stream_plan, step_stream_state
 from data import SentenceStreamDataset
@@ -29,9 +29,14 @@ def test_prefetch_commit_fault_and_restart():
         assert producer0.pending is not None
         assert not ds.all_done()
         view = q.stage(page, first)
-        mirror, value = sentence_view(host, view, first).receive()
-        assert torch.equal(value, mirror)
-        assert torch.equal(value[:, 0], torch.stack([encode(t) for t in first.joined_texts]))
+        mirror, value = SentenceRows(host, view, first).receive()
+        assert not first.joined_texts
+        assert value.shape == (2, 3, 3)
+        assert torch.equal(value, mirror[..., :3])
+        assert not value[..., -1].any()
+        for lane, sequence in enumerate(first.lane_texts):
+            for slot, text in enumerate(sequence):
+                assert torch.equal(value[lane, slot], encode(text)[:3])
         before = ds.cursor_state()
         packet = BreakPacket()
         def publish(counts):
@@ -127,7 +132,7 @@ def test_ring_plan_reads_device_occupancy_and_document_boundaries():
     for index in range(3):
         active = stream_active_live(live, slots, plan, torch.tensor([index,0]))
         assert active.sum(1).tolist() == [1,1]
-        assert active[0].nonzero().item() == 2*index
+        assert active[0].nonzero().item() == index
 
 
 def test_local_compiler_limits_apply_per_graph(monkeypatch):
@@ -151,3 +156,38 @@ def test_local_compiler_limits_apply_per_graph(monkeypatch):
     CompilerEffects.compile_inductor(None, (), metal=(16,8))
     assert seen[1]['realize_acc_reads_size_threshold'] == 0
     assert seen[1]['realize_reads_threshold'] == 8
+
+
+def test_disjoint_slots_need_no_separator_or_shared_byte_budget():
+    # The two eight-byte rows fit exactly in separate slots.
+    inputs = ['abcdefgh', 'ijklmnop', 'y', 'z']
+    ds = SentenceStreamDataset(inputs, 2)
+    q = SentenceProducer(ds, 2, None, lambda row: encode(row)[:8],
+                         word_counter=lambda row: 1, max_bytes=8, max_words=4,
+                         attention_budget=32)
+    brick, host, page, _ = q.take('cpu')
+    assert brick.counts == [2,2]
+    assert brick.joined_texts == []
+    raw = SentenceReplay().stage(page, brick)
+    assert raw.shape == (2, 2, 9)
+    assert torch.equal(raw[..., :8], host)
+    assert raw[..., 8].eq(0).all()
+    plan = build_lane_stream_plan(brick, unit_span_fn=lambda x: [(0,len(x))],
+                                  attention_budget=32, ring=True)
+    assert plan.starts.tolist() == [[0,1],[0,1]]
+    assert plan.ends.tolist() == [[1,2],[1,2]]
+
+
+def test_principal_read_is_last_live_seat_in_each_lane():
+    from Layers import ConceptStore
+    from SparseGraph import principal_window
+    field = torch.randn(4, 2, 3, 2)
+    ids = torch.tensor([[3,-1],[3,2],[0,2],[2,0]])
+    rows = torch.tensor([0,1,2,3,-1])
+    get = torch.compile(principal_window, backend='eager', fullgraph=True)
+    for addresses in (ids, ids[:,0]):
+        expected = ConceptStore._gather_field_rows(field, addresses, rows.clamp_min(0), 4)
+        expected[-1].zero_()
+        assert torch.equal(get(field, addresses, rows, False), expected)
+        assert torch.equal(get(field, addresses, rows, True),
+                           torch.cat((expected, expected.amax(2, keepdim=True)), 2))

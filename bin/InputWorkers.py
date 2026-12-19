@@ -134,19 +134,11 @@ class SentenceProducer:
         self.dataset.last_source_indices = brick.all_sources
 
 
-def sentence_view(host, page, brick):
-    """Keep the host lexer mirror aligned without reading the device."""
-    from concurrent.futures import Future
-    b, _, width = host.shape
-    mirror = host.new_zeros(b, 1, width)
-    for lane, row in enumerate(brick.lane_texts):
-        offset = 0
-        for slot, text in enumerate(row):
-            if slot:
-                mirror[lane, 0, offset] = ord(brick.separator)
-                offset += 1
-            mirror[lane, 0, offset:offset+len(text)] = host[lane, slot, :len(text)]
-            offset += len(text)
-    future = Future()
-    future.set_result((mirror, page, None))
-    return EncodedRows(brick.joined_texts, future)
+class SentenceRows(EncodedRows):
+    """Physical slots with independent NUL termination, in FIFO order."""
+    def __init__(self, host, page, brick):
+        from concurrent.futures import Future
+        self.sentences = brick.lane_texts
+        delivery = Future()
+        delivery.set_result((host, page, None))
+        super().__init__([row[0] if row else '' for row in self.sentences], delivery)

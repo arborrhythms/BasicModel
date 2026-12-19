@@ -122,6 +122,19 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
         if not items:
             continue
         encoded_items = [str(text).encode("ascii", errors="replace") for text in items]
+        if ring:
+            # No separator tokens in the sentence journal. Each source
+            # receives its own tiling and a contiguous run of word IDs.
+            offset = 0
+            for j, raw in enumerate(encoded_items):
+                spans = list(span_fn(raw))
+                n = len(spans)
+                starts[b, j], ends[b, j] = offset, offset + n
+                offset += n
+                widths[b][j] = n
+                max_words = max(max_words, n)
+                max_occurrences = max(max_occurrences, interval_capacity(spans, len(raw)))
+            continue
         intervals = []
         offset = 0
         for j, raw_item in enumerate(encoded_items):

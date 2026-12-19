@@ -8634,6 +8634,7 @@ class BasicModel(BaseModel):
             if local:
                 import Salience
                 if exact_pump:
+                    _cs._compiled_principal = _compile_region(SparseGraph.principal_window)
                     _cs._compiled_inverse_logs = _compile_region(Salience.inverse_logs)
                     _cs._compiled_updated_lanes = _compile_region(Salience.updated_lanes)
                 _cs._compiled_refresh = _compile_region(Salience._refresh_core, static=True)
@@ -9258,7 +9259,12 @@ class BasicModel(BaseModel):
             byte_rows = seat(delivery[1])
             if getattr(self, 'single_pump', False) and getattr(self, 'no_backprop', False):
                 from BasicPercepts import delivery_capacity
-                self.inputSpace._staged_capacity = delivery_capacity(delivery[1], byte_rows)
+                capacity = delivery_capacity(delivery[1], byte_rows)
+                slots = getattr(self.inputSpace, '_sentence_slots', None)
+                if slots is not None and capacity is not None:
+                    from BasicPercepts import SlotCounts
+                    capacity = capacity[0], SlotCounts(capacity[1], slots)
+                self.inputSpace._staged_capacity = capacity
             self._delivery_seated = delivery[0]
             ws = getattr(self, 'wholeSpace', None)
             # Property declaration changes the grouping used by the cut.
@@ -9269,6 +9275,8 @@ class BasicModel(BaseModel):
                 if self.inputSpace.byte_mode:
                     width = min(width, self.inputSpace.outputShape[0])
                 surface = delivery[0][..., :width]
+                if getattr(self.inputSpace, '_sentence_slots', None) is not None:
+                    surface = surface.flatten(0, 1)[:, None]
                 ws.admit_property_bytes(surface.long().clamp(0, 255))
                 cuts = None
                 if (not getattr(ws, '_online_learning_frozen', False)
@@ -13223,7 +13231,9 @@ class BasicModel(BaseModel):
             surface = native['sentence_bytes']
             if targets is not None and 'bytes' in targets:
                 from Meronomy import delivered_bytes
-                surface = delivered_bytes(targets['raw'][:, 0])[:, :surface.shape[1]]
+                raw = targets['raw'][:, 0]
+                surface = (raw if getattr(isp, '_sentence_slots', None) is not None
+                           else delivered_bytes(raw))[:, :surface.shape[1]]
             isp._ar_target_word_bytes, isp._ar_target_word_mask = bytes_at(
                 surface, native['unit_spans'], active, self.word_surface_capacity)
         bank = lookup_view(isp, 'lookup_rows')
@@ -14998,6 +15008,7 @@ class BasicModel(BaseModel):
             # one tiling); handed over transiently, like the callback.
             _spans_full = getattr(_ss, "_staged_unit_spans", None)
             ps._staged_unit_spans = _spans_full
+            ps._physical_slots = getattr(self.inputSpace, '_sentence_slots', None) is not None
             ps._staged_unit_bytes = analysis_input if _ss is not None else None
             ps._staged_delimiter_values = (_ss.delimiter_values(analysis_input.device)
                                            if hasattr(_ss, 'delimiter_values') else None)
@@ -17691,8 +17702,8 @@ class BasicModel(BaseModel):
                             break
                         brick, host, page, next_cursor = delivery
                         admit_stage(self, ds, brick.all_sources)
-                        from InputWorkers import sentence_view
-                        rows = sentence_view(host, replay.stage(page, brick), brick)
+                        from InputWorkers import SentenceRows
+                        rows = SentenceRows(host, replay.stage(page, brick), brick)
                     else:
                         brick = ds.sentence_stream_brick(
                             brick_sentences, max_words=int(self.occurrence_capacity),
