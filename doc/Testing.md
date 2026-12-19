@@ -9111,3 +9111,24 @@ Fast-forwarded `main` cleanly from `db6746f3e7` to `2328a6432f` (zero conflicts;
 
 **`MPS bf16` queue/solve/decomp audit (`MODEL_COMPILE=none`, `BASICMODEL_MPS_SUBMIT_EVERY=2`, `B=16 S=4`):**
 - Producer reads **`0/0/0`**, direct/iterative/native decomps **`0/0/0`** (both bricks), post-init Jacobi **`0`** (`8` resident row inverse calls), `graphs: 0`, `54 + 53` completed (`rewound: 0`, `drain_rounds: 8/4`, `input_reconstruction: 0.713`), driver **`4,891.7 MiB`**.
+
+## Retired grammar tests and single-pump output (`claude/post-integration-tier2`, 2026-12-19)
+
+CPU on a Mac with 8 cores: `BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1`, six workers, unseeded. Code as committed in `76c08748c1`, on `main` at `ac7024daa3`.
+
+| Files | Before (`db6746f3e7`) | After |
+|---|---:|---:|
+| Affected test files | 111 failed, 620 passed, 33 skipped (63 files) | 12 failed, 721 passed, 21 skipped (61 files) |
+| `test_doc_links.py`, `test_document_covers.py` | not run | 154 passed |
+
+The two sets differ: five files that tested only removed code were deleted and other files joined. All 12 remaining failures also failed before. One of them, `test_item55_mechanisms.py::test_absences`, needs a git checkout and passes in one. The other 11 are listed in `todo.md`.
+
+**Defects fixed in `bin/` and `data/`.**
+
+- `ChunkJournal.apply`: since `094e60edb8` merged the `compound` column into `modifier`, every ordinary application was judged modal and its event left the token's actual timeline.
+- `data/lessons/age-chart.json`: age 1.75 opened the retired `compound`, so `modifier` was never offered to the chooser.
+- `Attention.stage_choices`: in the pump a supplied `act` became a grammar action that nothing executes. It now drives the motor at full gain while the grammar rests. `test_output_intensity` and `test_returned_words_pay_for_a_transposition_with_the_same_byte_counts` pass.
+
+**Salience at sub-eps values.** The reworked test holds a symbol of two factors at 1.5e-7. The word moves by its ratio (gradient 1 / (0.7 x 0.5)), and under `tiny` it takes the request alone (1 / 0.7). With `tiny = 1e-6` in a copy, the test fails.
+
+**Tried and not kept.** Adding a word's own choice to the pump's sentence-level drive silenced `say` in 4 of 4 runs of `test_item17_word_said_back.py`. `test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` then echoed 12, 7, 8 and 14 of 19, against 19, 19, 13 and 13 without it.
