@@ -95,14 +95,20 @@ def integer_addresses(program):
     """
     aten = torch.ops.aten
     graph = program.graph
+    factories = {aten.full.default: 0, aten.new_full.default: 1,
+                 aten.zeros.default: 0, aten.ones.default: 0,
+                 aten.new_zeros.default: 1, aten.new_ones.default: 1}
     for node in list(graph.nodes):
         # MLX full rejects zero dimensions. An empty view of a nonempty
         # allocation preserves rank, dtype and all downstream padding.
-        if node.target in (aten.full.default, aten.new_full.default) and 0 in node.args[-2]:
-            shape = node.args[-2]
+        axis_arg = factories.get(node.target)
+        if axis_arg is not None and 0 in node.args[axis_arg]:
+            shape = node.args[axis_arg]
             with graph.inserting_before(node):
                 size = [max(1, dim) for dim in shape]
-                value = graph.call_function(node.target, (*node.args[:-2], size, node.args[-1]), node.kwargs)
+                args = list(node.args)
+                args[axis_arg] = size
+                value = graph.call_function(node.target, tuple(args), node.kwargs)
                 value.meta.update(node.meta)
                 value.meta['val'] = node.meta['val'].new_empty(size)
                 for axis, dim in enumerate(shape):

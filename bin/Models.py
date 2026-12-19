@@ -17637,7 +17637,7 @@ class BasicModel(BaseModel):
                 lifetime.callback(prefetcher.close)
             step = int(self.environment.epoch_batches_seen) * B_eff if resuming_corpus else 0
             batches_run = 0
-            sentences_run = 0
+            sentences_run = words_run = 0
             max_brick_w = 0
             self.reset_word_unit_stats()
             epoch_started = time.monotonic()
@@ -17809,6 +17809,11 @@ class BasicModel(BaseModel):
                     step += B_step
                     batches_run += 1
                     sentences_run += sum(completed)
+                    # Count only the acknowledged prefix of each lane. The
+                    # remaining words will arrive again on a later brick.
+                    words_run += sum(len(text.split())
+                                     for lane, count in zip(brick.lane_texts, completed, strict=True)
+                                     for text in lane[:count])
                     max_brick_w = max(
                         max_brick_w,
                         int(getattr(self.inputSpace, "_occurrence_width", 0) or 0))
@@ -17988,6 +17993,9 @@ class BasicModel(BaseModel):
                         step += B_step
                         batches_run += 1
                         sentences_run += batch_sentences
+                        if use_sentence_cursor:
+                            words_run += sum(len(text.split()) for text in inp_items
+                                             if isinstance(text, str))
                         max_brick_w = max(
                             max_brick_w,
                             int(getattr(self.inputSpace, "_occurrence_width", 0) or 0))
@@ -18026,9 +18034,8 @@ class BasicModel(BaseModel):
             _wu_text = f"; {_wu_text}" if _wu_text else ""
             TheMessage(
                 "Packed training throughput: "
-                f"{sentences_run} complete sentences in "
-                f"{elapsed:.3f}s = "
-                f"{sentences_run / elapsed:.3f} sentences/s "
+                f"{words_run / elapsed:.3f} words/s, {words_run} words across "
+                f"{sentences_run} complete sentences in {elapsed:.3f}s "
                 f"({batches_run} optimizer bricks, "
                 f"B={B_eff}, W={max_brick_w or self.occurrence_capacity}{_wu_text}).")
 

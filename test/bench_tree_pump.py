@@ -31,9 +31,13 @@ def main():
     parser.add_argument('--no-branch-on-choice', action='store_true',
                         help='Compatibility spelling. Dispatch always stays on device.')
     parser.add_argument('--bricks', type=int, default=2)
+    parser.add_argument('--submit-every', type=int, default=None,
+                        help='Record a nonblocking Metal event every N pumps (0 disables)')
     parser.add_argument('--timeline', action='store_true',
                         help='Measure dispatch, tail synchronization and synchronized host gap')
     parser.add_argument('--profile', action='store_true')
+    parser.add_argument('--profile-submit', action='store_true',
+                        help='Time exclusive host thread work without per-region synchronization')
     parser.add_argument('--profile-rounds', action='store_true',
                         help='Synchronize at each round region and report exclusive times')
     parser.add_argument('--viterbi', action=argparse.BooleanOptionalAction, default=True)
@@ -44,7 +48,9 @@ def main():
     parser.add_argument('--column-normalized-sigma-pi', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     args = parser.parse_args()
-    args.profile |= args.profile_rounds
+    args.profile |= args.profile_rounds or args.profile_submit
+    args.profile_rounds |= args.profile_submit
+    clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
     if args.occurrence_capacity is not None:
@@ -71,6 +77,10 @@ def main():
     if not args.local:
         config = config.replace('<training>', '<training><localBoundaryCut>false</localBoundaryCut>')
     with tempfile.TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch:
+        if args.submit_every is not None:
+            if args.submit_every < 0:
+                parser.error("--submit-every must be nonnegative")
+            patch.setenv("BASICMODEL_MPS_SUBMIT_EVERY", str(args.submit_every))
         xml = Path(folder) / 'bench.xml'
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
@@ -102,8 +112,9 @@ def main():
                         return fn(*a, **kw)
                     if rounds_only and 'run' not in regions:
                         return fn(*a, **kw)
-                    _sync(device)
-                    if device.type == 'mps' and fn.__name__ in ('run', '_gradients', '_sentence_path_cost'):
+                    if not args.profile_submit:
+                        _sync(device)
+                    if not args.profile_submit and device.type == 'mps' and fn.__name__ in ('run', '_gradients', '_sentence_path_cost'):
                         print('PHASE', fn.__name__, torch.mps.current_allocated_memory() // 2**20,
                               torch.mps.driver_allocated_memory() // 2**20, flush=True)
                     name = fn.__name__
@@ -119,15 +130,16 @@ def main():
                             look = a[3] if len(a) > 3 else kw.get('look')
                             calls['basis_hit' if bank.read_basis is not None and look is None else 'basis_miss'] += 1
                         calls[key] += 1
-                    start = time.perf_counter()
+                    start = clock()
                     stack.append(0.)
                     regions.append(name)
                     try:
                         return fn(*a, **kw)
                     finally:
                         regions.pop()
-                        _sync(device)
-                        duration = time.perf_counter() - start
+                        if not args.profile_submit:
+                            _sync(device)
+                        duration = clock() - start
                         counters[key] += duration - stack.pop()
                         if stack:
                             stack[-1] += duration
@@ -287,12 +299,14 @@ def main():
                 mem = _memory_snapshot(device)
                 loss = (owner.primary_costs() or {}).get("input_reconstruction")
                 if args.profile:
-                    counters['runBatch'] = wall - sum(counters.values())
-                report = dict(brick=len(results), device=str(device), B=args.batch_size, S=args.sentences_per_brick,
+                    counters['runBatch'] = (thread_cpu if args.profile_submit else wall) - sum(counters.values())
+                report = dict(brick=len(results), words_s=words/wall, words=words,
+                    submit_every=int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0')),
+                    device=str(device), B=args.batch_size, S=args.sentences_per_brick,
                     graphs=graph_counts['stats']['unique_graphs'] - before_graphs,
                     capacity=owner.occurrence_capacity, scheduled=owner._active_stream_budget if stream else None,
                     lane_rounds=owner._last_stream_rounds if stream else None, lane_counts=counts,
-                    packed=list(map(len, texts)), seconds=wall, completed=sum(counts), words=words, sent_s=sum(counts)/wall, words_s=words/wall,
+                    packed=list(map(len, texts)), seconds=wall, completed=sum(counts), sent_s=sum(counts)/wall,
                     process_cpu_s=process_cpu, caller_cpu_s=thread_cpu,
                     cpu_core_equivalents=process_cpu/wall,
                     sentences_per_cpu_second=sum(counts)/process_cpu if process_cpu else None,
@@ -300,6 +314,11 @@ def main():
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
+                runtime = getattr(owner, '_mlx_runtime', None)
+                if runtime is not None and hasattr(runtime, 'last_call'):
+                    report['mlx'] = runtime.last_call
+                if args.profile_submit:
+                    report['exclusive_thread_ms'] = report.pop('exclusive_ms')
                 if stream and owner._active_stream_plan.refill_until:
                     plan = owner._active_stream_plan
                     report.update(active_words=plan.max_words, refill_until=plan.refill_until,
@@ -327,6 +346,14 @@ def main():
             with accelerator_rules():
                 model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=args.bricks)
             assert len(results) == args.bricks
+            steady = results[1:]
+            if steady:
+                total = sum(r['words'] for r in steady)
+                elapsed = sum(r['seconds'] for r in steady)
+                print("STEADY", json.dumps(dict(words_s=total/elapsed, words=total,
+                    seconds=elapsed, bricks=len(steady), graphs=sum(r['graphs'] for r in steady),
+                    mlx_rebuilds=sum(r.get('mlx', {}).get('rebuilt', False) for r in steady))),
+                    flush=True)
             if args.timeline:
                 print("INPUT", json.dumps(dict(delivered=len(deliveries),
                     already_submitted=sum(int(done) for done, _ in deliveries),

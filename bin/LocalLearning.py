@@ -680,6 +680,10 @@ class LocalLearningSession(LocalTrainingStep):
             self.flush_strokes()
             self.stroke_layout = layout
             self.strokes = query.new_empty(16, len(query), sum(widths), dtype=torch.float32)
+        if torch.is_tensor(self.stroke_count):
+            self.strokes.index_copy_(0, self.stroke_count, torch.cat(columns, dim=1)[None].float())
+            self.stroke_count.add_(1)
+            return
         torch.cat(columns, dim=1, out=self.strokes[self.stroke_count])
         self.stroke_count += 1
         if self.stroke_count == len(self.strokes):

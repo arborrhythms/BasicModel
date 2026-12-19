@@ -128,9 +128,11 @@ def test_runtime_reuses_method_with_fresh_weights():
     w = torch.randint(1, 9, (4,)).float()
     strokes, version = execute(graph, (x, w))
     method = execute.method
+    assert execute.last_call['rebuilt']
     assert torch.equal(strokes, x * w)
     second, updated = execute(graph, (x, version))
     assert execute.method is method
+    assert not execute.last_call["rebuilt"]
     assert torch.equal(second, x * (x + w))
     assert torch.equal(updated, w + 2*x)
 
@@ -352,7 +354,8 @@ def test_runtime_switch_uses_cpu_staging_and_disables_dynamo(monkeypatch):
     assert str(util.auto_device()) == 'cpu'
 
 
-def test_two_real_training_bricks_match_cpu_eager(tmp_path):
+@pytest.mark.parametrize("budget", [1, 5])
+def test_two_real_training_bricks_match_cpu_eager(tmp_path, budget):
     """Isolate the two models' global vocabulary, grammar and corpus cursors."""
     import os
     from pathlib import Path
@@ -368,7 +371,7 @@ def test_two_real_training_bricks_match_cpu_eager(tmp_path):
         env = dict(os.environ, BASICMODEL_DEVICE='cpu', MODEL_AMP='off', BASIC_AUTOLOAD='0',
                    OMP_NUM_THREADS='1', MKL_NUM_THREADS='1', PYTHONPATH=str(root / 'bin'),
                    MODEL_COMPILE=backend)
-        subprocess.run([sys.executable, __file__, str(tmp_path)], cwd=root, env=env, check=True)
+        subprocess.run([sys.executable, __file__, str(tmp_path), str(budget)], cwd=root, env=env, check=True)
     expected, actual = [torch.load(tmp_path / f'{key}.pt', weights_only=True) for key in ('none', 'mlx')]
     assert len(expected) == len(actual) == 2
     for before, after in zip(expected, actual, strict=True):
@@ -377,7 +380,7 @@ def test_two_real_training_bricks_match_cpu_eager(tmp_path):
     assert actual[0]['parameters'] != actual[1]['parameters']
 
 
-def _training_probe(directory):
+def _training_probe(directory, budget):
     import hashlib
     import os
 
@@ -431,7 +434,7 @@ def _training_probe(directory):
         model.train()
         model._batch_size_calibrated = True
         model.sentences_per_brick = 4
-        model.attention_budget = 1
+        model.attention_budget = budget
         model._optimizer = model.getOptimizer()
         model._mlx_runtime = execute
         with accelerator_rules():
@@ -445,7 +448,7 @@ def _training_probe(directory):
 if __name__ == '__main__':
     from pathlib import Path
     import sys
-    _training_probe(Path(sys.argv[1]))
+    _training_probe(Path(sys.argv[1]), int(sys.argv[2]))
 
 
 def test_runtime_bitwise_operands_and_empty_padding():
@@ -492,3 +495,84 @@ def test_serialized_audit_rejects_portable_kernel():
     portable = exir.to_edge(unlowered).to_executorch().buffer
     with pytest.raises(RuntimeError, match='portable kernels'):
         audit_delegate(portable)
+
+
+def test_scan_updates_both_loop_state_and_private_accumulator():
+    from MLXTraining import Runtime
+
+    x, y = torch.rand(4), torch.rand(4)
+    expected = [x, y, torch.zeros_like(x)]
+    total = torch.zeros_like(x)
+    for _ in range(5):
+        a, b, c = expected
+        expected = [a + b, b + y, c + a]
+
+    def step(pair):
+        a, b = pair
+        total.add_(a)
+        return a + b, b + y
+
+    packet = BreakPacket()
+    with packet.training_brick(1, 'cpu', queued=True):
+        with Page(Runtime()) as page:
+            u, v = page.repeat(step, (x, y), 5, None)
+            packet.require(u.isfinite().all(), 'invalid result')
+            packet.before_step()
+            page.flush(packet, {})
+    torch.testing.assert_close([u, v, total], expected, rtol=0, atol=0)
+
+
+def test_scan_preserves_draw_order_and_failure_before_last_round():
+    from MLXTraining import Runtime
+
+    packet = BreakPacket()
+    state = torch.zeros(3)
+    original = state.clone()
+    with torch.random.fork_rng(devices=[]):
+        expected = sum(torch.empty_like(state).exponential_() for _ in range(4))
+
+    def advance(data):
+        turn, values = data
+        packet.require(turn != 2, 'middle round rejected')
+        state.add_(torch.empty_like(values).exponential_())
+        return turn + 1, values + 1
+
+    def check(graph, inputs):
+        results = Runtime()(graph, inputs)
+        torch.testing.assert_close(results[0], expected, rtol=0, atol=0)
+        return results
+
+    with pytest.raises(ValueError, match="middle round rejected"):
+        with packet.training_brick(1, 'cpu', queued=True):
+            with Page(check) as page:
+                packet.require(torch.tensor(True), 'middle round rejected')
+                page.repeat(advance, (torch.tensor(0), torch.zeros(3)), 4, None)
+                packet.before_step()
+                page.flush(packet, {})
+    assert torch.equal(state, original)
+
+
+def test_only_live_input_aliases_enter_the_scan_write_set():
+    # A temporary can be freed and its storage address reused by a draw.
+    state = torch.rand(4)
+    with Page(None) as body:
+        scratch = torch.empty_like(state)
+        scratch.zero_()
+        assert not body.written
+        state[1:].zero_()
+        assert body.written == {state.untyped_storage()._cdata}
+
+
+def test_empty_matrix_factories_run_in_delegate():
+    from MLXTraining import Runtime
+
+    class Empty(torch.nn.Module):
+        def forward(self, x):
+            a = x.new_zeros((0, 16))
+            b = x.new_ones((16, 0))
+            return torch.nn.functional.pad(a, (0, 0, 0, 1)) + x, torch.nn.functional.pad(b, (0, 1)) + x.T
+
+    graph = torch.fx.symbolic_trace(Empty())
+    x = torch.rand(1, 16)
+    results = Runtime()(graph, (x,))
+    torch.testing.assert_close(tuple(results), graph(x), rtol=0, atol=0)

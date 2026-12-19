@@ -9029,3 +9029,62 @@ Merged `origin/main` (`cb35bd8cc2`) and `origin/codex/mlx-training-engine` (`101
 | `B=16 S=4` `AGGRESSIVE=1 FUSE=256 IOBUF=24` | `34.439` | `7.320` | `7.240` | `36.34` | `1,435.6` | `4,892.0` |
 
 Live ExecuTorch MLX runtime parity/benchmark deferred to Codex's next MLX integration per Alec (2026-12-19).
+
+## ArborStudio word throughput and queue submission
+
+The primary metric is whitespace-delimited **words/s** in completed sentences. For steady runs divide the total acknowledged words after warmup by the sum of the same bricks' synchronized wall times. Exclude rewound text, staging outside `runBatch`, and the first brick. The packed epoch summary separately includes warmup and the host loop. The published B=16 S=4 reference corresponds to 37.27 words/s.
+
+ArborStudio M4 Max, Inductor Metal, BF16, math_chain space cut, `singlePump=true` and the regular sentence budget. The machine was shared with an MLX converter and system services. One diagnostic used the following command, varying the batch size, sentence count and submission interval.
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=inductor \
+MODEL_COMPILE_MODE=max-autotune-no-cudagraphs BASIC_AUTOLOAD=0 \
+BASICMODEL_MPS_FUSE=64 BASICMODEL_MPS_IOBUF=24 BASICMODEL_MPS_AGGRESSIVE=1 \
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
+PYTORCH_ENABLE_MPS_FALLBACK=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test \
+.venv/bin/python test/bench_tree_pump.py --seed 1 --batch-size 16 --sentences-per-brick 4 \
+    --sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic \
+    --bricks 4 --timeline --submit-every 8
+```
+
+A nonzero `BASICMODEL_MPS_SUBMIT_EVERY` (benchmark switch `--submit-every`) records an untimed event periodically in the MPS stream. Zero preserves the original schedule. [PyTorch calls recordEvent with synchronization enabled](https://github.com/pytorch/pytorch/blob/main/aten/src/ATen/mps/MPSHooks.mm) and [the record path encodes a signal and commits pending work](https://github.com/pytorch/pytorch/blob/main/aten/src/ATen/mps/MPSEvent.mm). The loop never queries the event or waits for completion. This lets the GPU start earlier while the host submits later rounds. It costs additional submissions. The measurements describe PyTorch MPS only.
+
+**Attribution.** The unmodified B=16 S=4 phase run took 7.463 s including 6.436 s in `Attends.run`, 0.414 s of other sentence-loop work, 0.322 s of other batch work, 0.209 s priming symbols and 0.023 s in local commit. The separate timeline run recorded 0.169 s between bricks. Both input threads participated, with the steady input already submitted. System-wide IOAccelerator device utilization was sampled externally at about 4 Hz. Samples can include unrelated work and cannot distinguish memory stalls from arithmetic.
+
+The fine-grained synchronized profile perturbed the brick to 9.606 s. Use it for localization only. Across 156 pumps, exclusive times were 1.069 s for imagine, 0.952 s for unclassified round work, 0.745 s for chooser orchestration, 0.626 s for ascent orchestration and 0.610 s for Sigma windows. A separate `--profile-submit` measures exclusive calling-thread CPU time without inner synchronizations. It recorded 3.151 s of thread time in 7.311 s wall, including 427 ms for imagine, 357 ms for other round work, 285 ms for chooser orchestration and 242 ms for enqueue. CPU time overlaps device execution.
+
+The 157 percept reads all used cached bases. Ascent performed four field-Pi evaluations per round. The two strongest-concept calls choose a sensory candidate and resolve a tree response at a specific location. They have different masks. The 624 upward field-code reads and 624 downward reads also have different addresses. Downward refresh computes a bounded delta for each source order, even on lanes that retain the cached result. The profile counted 17.48 billion logical pool elements and 1.10 billion window products. These are volume counters, not simultaneous allocations.
+
+### Matched Metal timings
+
+Each row excludes the first brick and combines three measured bricks. All of the steady graph counts were zero. GPU is the mean of system samples during those bricks. Driver memory is the largest value sampled at their boundaries.
+
+| B | S | Event interval | Words | Wall s | Words/s | GPU | Driver MiB |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 4 | off | 801 | 22.370 | 35.81 | 61.8% | 4,892 |
+| 16 | 4 | 8 | 801 | 14.140 | 56.65 | 94.0% | 4,904 |
+| 16 | 4 | 2 | 801 | 13.924 | 57.53 | 94.8% | 4,904 |
+| 32 | 4 | 2 | 1,604 | 23.040 | 69.62 | 95.8% | 6,940 |
+| 48 | 1 | off | 742 | 13.728 | 54.05 | 79.4% | 7,976 |
+| 64 | 1 | off | 967 | 14.287 | 67.68 | 92.2% | 9,536 |
+| 48 | 2 | 8 | 909 | 17.042 | 53.34 | 92.5% | 7,976 |
+| 48 | 4 | 8 | 2,400 | 33.508 | 71.62 | 94.8% | 9,288 |
+| 48 | 4 | off | 2,400 | 32.971 | 72.79 | 96.2% | 8,992 |
+
+At B=16 S=4, submitting every two pumps changed caller CPU time from 9.481 s to 9.818 s while saving 8.446 s of wall time. All three schedules gave identical reconstruction values (0.6232120990753174 at warmup, then 0.7134132981300354, 0.7399247884750366 and 0.750730574131012). This points to overlap. GPU busy time alone cannot measure useful work per kernel. At 96.2% busy time an ideal removal of idle gaps would yield only about 4% if execution cost stayed fixed. Reducing padded traffic, fusion, and avoiding unchanged work could yield more. Larger batches change the training examples and update cadence. Compare scheduling variants within one batch size.
+
+**Event safety.** With the same device settings, `MODEL_COMPILE=none` and `BASICMODEL_MPS_SUBMIT_EVERY=2`, the B=16 S=4 seed-1 `probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit --aten-census --no-backprop --sigma-pi-cost-critic --no-branch-on-choice --sparse-graph` exited zero. The producer recorded 0/0/0 reads. Each full batch had zero direct solves, iterative solves, native decompositions and post-init Jacobi calls. The measured asynchronous packet carried 309,000 bytes and took 0.283 ms to wait and decode. This audit uses eager MPS, separate from the Inductor throughput measurements.
+
+**Activity diagnostic.** In a separate B=16 S=4 run (interval 8), count the issuing mask at GraphPump.act, the requested push before enqueue, nonnegative rule indices at GraphTree.attach, and changed or reduced rows at Salience._refresh_window. Retain device masks through both bricks and total them after the run. Of 5,056 lane-rounds, 4,708 were issuing, 122 requested a push, 1,063 offered a rule index, and zero enabled motor action on this particular reconstruction sample. There was a push somewhere in 98 of 316 rounds. Neither a closed motor gate nor completion through the budget proves reading proficiency.
+
+Only 2,352 of 20,224 lane-order pairs changed their source field (11.6%). Orders 1–4 changed on 403, 355, 1,051 and 543 lane-rounds respectively. Reductions required a reset on 348 lane-rounds at each order. The current refresh on an accelerator computes `products.adjust` and constructs the new lanes before masking the delta. A bounded gather of dirty lanes, exact carry-through of clean lanes and a separate saturated-removal path merit testing. Preserve sample counts and credit for unchanged observations. Measure the cost of compaction before projecting a gain from these counts.
+
+### MLX scan and admission
+
+The live training adapter records the first round to initialize caches and local destinations, then lowers a single repeated round to the MLX delegate's scan instruction. The carry includes grammar, sensory, motor, credit, packet failure bits and local updates. Each iteration selects a fresh exploration draw. The Oja denominators count repeated observations and motor targets keep the same 16-round grouping. The CPU two-page check compares bytes, strokes, ring cursors and all parameters to eager with budgets 1 and 5. Standalone executable tests cover a recurrent update and a rejected middle round with fresh draws. A repeat found temporary storage addresses could be reused by exploration draws. Only live input storage now enters the write set. The previously failing arrival replayed exactly. After adding the empty-matrix executable check, the final focused CPU group passed 118 checks (including 24 MLX training checks), plus five prediction export checks.
+
+A new admission can change vocabulary, selected rows, read widths and the close program. The adapter still regenerates that outer binding. Reusing a scan within a page and reusing a whole executable across changing admissions are separate gates.
+
+For a full CPU BF16 comparison at B=16 S=4, the same seed-1 packed benchmark ran twice, once directly and once with the page's FX executor. Input bytes, the four motor outputs, consumed lane cursors and the digest of all named parameters matched after both bricks. The 269-word and 266-word bricks reconstructed at 0.6778002977371216 and 0.7158211469650269. The FX round body contained 10,180 nodes on both. The outer signatures had 826 and 1,400 tensors, and the outer graphs had 96,663 and 118,178 nodes. The second binding could not safely reuse the first. The added `mlx.rebuilt`, `mlx.prepare_s` and `mlx.execute_s` fields distinguish this from Dynamo's graph count.
+
+**ArborStudio conversion diagnostic.** The first complete B=16 BF16 scan export took 1,032 s after binding and contained one MLX delegate, one native scan and zero portable calls. Three zero-width allocations still failed at runtime. A diagnostic rewrite to empty slices ran all 160 rounds and produced the CPU lane counts (269 words). Its two warm delegate calls took 14.137 and 14.277 s (18.93 words/s combined). Process CPU time exceeded wall time and system GPU utilization averaged about 52%. This isolated replay could not publish into a fresh model with different output bindings. It is excluded from the steady training table. The source fix covers the zeros and ones factories as well as full. Unknown output layouts remain errors.

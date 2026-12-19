@@ -2461,12 +2461,28 @@ class Attends:
 
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
-            if capturing and getattr(self, '_hop_safe', True):
+            page = getattr(self.model.environment.packet, 'mlx_page', None) if pump and not capturing else None
+            if page is not None and budget > 2:
+                def advance(current):
+                    return choose_each(condition(*current), body(*current), current)
+                # First contact reserves local destinations and lazy table reads.
+                result = page.repeat(advance, advance(result), budget - 1,
+                                     self.model._inverse_session)
+            elif capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
             else:
                 # The static fallback also serves eager accelerators. Hold
                 # all carries still after the last row finishes.
-                for _ in range(budget):
+                # A non-blocking Metal event lets the GPU start on earlier
+                # rounds while the host encodes the remaining commands.
+                # Never query or wait on it, or emit it into exported graphs.
+                interval = 0
+                if (pump and not capturing and self.present.device.type == 'mps'
+                        and self.model.no_backprop):
+                    interval = int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0'))
+                for tick in range(budget):
+                    if interval > 0 and (tick + 1) % interval == 0:
+                        torch.mps.event.Event().record()
                     active = condition(*result)
                     stepped = body(*result)
                     result = choose_each(active, stepped, result)
