@@ -8586,26 +8586,9 @@ class BasicModel(BaseModel):
         """Compile the verified fullgraph tensor regions for this model."""
         _is_inductor = compile_backend in ("auto", "inductor")
         local = getattr(self, 'no_backprop', False)
-        if _is_inductor:
-            if not local:
-                import torch._functorch.config as _aot_config
-                _aot_config.donated_buffer = False
-            from CompilerEffects import compile_inductor, retained_backward_compiler
-            compiler = compile_inductor
-            if device_type == "mps":
-                from functools import partial
-                # torch.compile does not pass mode to a callable backend.
-                mode = _util._effective_compile_mode(_util.TheCompileMode, device_type)
-                # Apply per graph. Two models in one process can use different
-                # backward policies without inheriting each other's fusion caps.
-                io = int(os.getenv("BASICMODEL_MPS_IOBUF", "24" if local else "16"))
-                realize = int(os.getenv("BASICMODEL_MPS_REALIZE", "28" if local else "8"))
-                if not 0 < io < 31 or not 0 < realize < 31:
-                    raise ValueError("Metal fusion and realization caps must be in [1, 30]")
-                compiler = partial(compiler, mode=mode, metal=(io, realize))
-            _region_backend = compiler if local else retained_backward_compiler(compiler)
-        else:
-            _region_backend = compile_backend
+        from CompilerEffects import region_backend
+        _region_backend = region_backend(self, compile_backend, device_type) if _is_inductor else compile_backend
+        mode = _util._effective_compile_mode(_util.TheCompileMode, device_type)
         self._compiled_region_backend = _region_backend
         import ChunkJournal
         import FieldReverse
@@ -8650,6 +8633,9 @@ class BasicModel(BaseModel):
             _cs._compiled_sparse_window = _compile_region(SparseGraph._window_core)
             if local:
                 import Salience
+                if exact_pump:
+                    _cs._compiled_inverse_logs = _compile_region(Salience.inverse_logs)
+                    _cs._compiled_updated_lanes = _compile_region(Salience.updated_lanes)
                 _cs._compiled_refresh = _compile_region(Salience._refresh_core, static=True)
         # Native widths are independent of profiling wrappers around narrow.
         self._compiled_narrow = SentenceAttends.narrow not in native
@@ -8681,6 +8667,8 @@ class BasicModel(BaseModel):
                 import GraphTree, LocalLearning, TreeRead
                 self._compiled_sentence_regions.update(
                     attach_tree=_compile_region(GraphTree._attach_tree),
+                    pi_updates=_compile_region(LocalLearning.pi_updates),
+                    pump_symbols=_compile_region(SentenceAttends.pump_symbols),
                     sigma_updates=_compile_region(LocalLearning.sigma_updates),
                     round_masks=_compile_region(SentenceAttends.round_masks),
                     enqueue_read=_compile_region(SentenceAttends.strongest))
@@ -13594,14 +13582,8 @@ class BasicModel(BaseModel):
             # backward programs on every differentiation. AOT eager captures
             # that backward once while retaining ordinary ATen execution.
             backend = "aot_eager" if backend == "eager" else backend
-            from torch._dynamo.backends.registry import lookup_backend
-            compiler = lookup_backend(backend)
-            if backend == "inductor":
-                from CompilerEffects import compile_inductor
-                compiler = compile_inductor
-
-            from CompilerEffects import retained_backward_compiler
-            compile_reconstruction = compiler if getattr(self, 'no_backprop', False) else retained_backward_compiler(compiler)
+            from CompilerEffects import region_backend
+            compile_reconstruction = region_backend(self, backend)
 
             # These are bounded traversals of this model's fixed word/stack
             # geometry. Specialize the shapes: automatic shape generalization
@@ -14842,15 +14824,15 @@ class BasicModel(BaseModel):
         import util as _util
         backend = _util.model_backend(self)
         fn = self._output_generate_walk
-        if not backend or backend == "none" or getattr(self, "_compiled_sentence_regions_only", False):
+        if not backend or backend == "none" or (getattr(self, "_compiled_sentence_regions_only", False) and not getattr(self, "no_backprop", False)):
             self.__dict__["_output_walk_compiled"] = fn
             return fn
         if backend and backend != "none":
             from CompileGuard import guarded_compile, output_walk_phase
-            from CompilerEffects import retained_backend
+            from CompilerEffects import region_backend
             backend = _util._COMPILE_BACKENDS[0] if backend == "auto" else backend
             fn = guarded_compile(fn, initial_phase=output_walk_phase,
-                                 backend=backend if getattr(self, 'no_backprop', False) else retained_backend(backend),
+                                 backend=region_backend(self, backend),
                                  fullgraph=True, dynamic=False)
         from functools import wraps
         @wraps(fn)
@@ -17564,6 +17546,9 @@ class BasicModel(BaseModel):
         use_stream_bricks = (
             use_sentence_cursor and training and split == "train" and brick_sentences > 1
             and can_split_stream_separator(getattr(self.inputSpace, "_unit_span_fn", None)))
+        ring_training = (use_stream_bricks and getattr(self, 'no_backprop', False)
+                         and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
+                         and not self.environment.packet.eager)
         if use_stream_bricks and resume_skip:
             raise ValueError(
                 'Cannot resume multi-sentence training from a mid-epoch checkpoint '
@@ -17579,11 +17564,14 @@ class BasicModel(BaseModel):
                     return workers.submit(items), outputs, flags
 
         replay = None
-        if (use_stream_bricks and getattr(self, 'no_backprop', False)
-                and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
-                and not self.environment.packet.eager):
-            from ContinuousBrick import PackedReplay
-            replay = PackedReplay()
+        if ring_training:
+            from ContinuousBrick import SentenceReplay
+            from InputWorkers import SentenceProducer
+            replay = SentenceReplay()
+            producer = SentenceProducer(ds, brick_sentences, workers, self.inputSpace.data.stringTensor,
+                attention_budget=self.attention_budget,
+                max_words=int(self.occurrence_capacity), word_counter=self.inputSpace.sentence_unit_count,
+                max_bytes=int(self.inputSpace.data.inputLength))
         prefetcher = (
             BasicModel._TickPrefetcher(
                 ds, queue_size=num_workers,
@@ -17696,19 +17684,28 @@ class BasicModel(BaseModel):
                     break
                 if use_stream_bricks:
                     from StreamBrick import build_lane_stream_plan
-                    brick = ds.sentence_stream_brick(
-                        brick_sentences,
-                        max_words=int(self.occurrence_capacity),
-                        word_counter=self.inputSpace.sentence_unit_count,
-                        max_bytes=int(self.inputSpace.data.inputLength),
-                    )
-                    if brick is None:
-                        break
                     from Corpus import admit_stage
-                    rows = workers.submit(brick.joined_texts) if workers else brick.joined_texts
-                    admit_stage(self, ds, brick.all_sources)
+                    if replay is not None:
+                        delivery = producer.take(TheDevice.get())
+                        if delivery is None:
+                            break
+                        brick, host, page, next_cursor = delivery
+                        admit_stage(self, ds, brick.all_sources)
+                        from InputWorkers import sentence_view
+                        rows = sentence_view(host, replay.stage(page, brick), brick)
+                    else:
+                        brick = ds.sentence_stream_brick(
+                            brick_sentences, max_words=int(self.occurrence_capacity),
+                            word_counter=self.inputSpace.sentence_unit_count,
+                            max_bytes=int(self.inputSpace.data.inputLength))
+                        if brick is None:
+                            break
+                        rows = workers.submit(brick.joined_texts) if workers else brick.joined_texts
+                        admit_stage(self, ds, brick.all_sources)
                     plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
-                                                  attention_budget=self.attention_budget)
+                                                  attention_budget=self.attention_budget, ring=ring_training)
+                    if replay is not None:
+                        plan = replay.bind(plan)
                     inputTensor = self.inputSpace.prepInput(rows)
                     outputTensor = sentence_stub_output
                     B_step = B_eff
@@ -17740,8 +17737,6 @@ class BasicModel(BaseModel):
                     self._last_stream_completed = None
                     self._packed_replay = replay
                     try:
-                        if replay is not None:
-                            inputTensor = replay.stage(inputTensor, brick)
                         result, _ = self.runBatch(
                             train=training, batchNum=step,
                             batchSize=B_step, split=split,
@@ -17760,7 +17755,8 @@ class BasicModel(BaseModel):
                             # already accepted memory and weight version.
                             accepted = self._last_stream_completed
                             replay.abort()
-                            ds.rewind_stream_brick(brick, accepted or [0] * B_eff)
+                            if accepted is not None:
+                                producer.publish(next_cursor, brick)
                         raise
                     finally:
                         self._packed_replay = None
@@ -17778,7 +17774,10 @@ class BasicModel(BaseModel):
                         record(result)
                     self._thought_document_ends = ()
                     del result
-                    ds.rewind_stream_brick(brick, completed)
+                    if replay is None:
+                        ds.rewind_stream_brick(brick, completed)
+                    else:
+                        producer.publish(next_cursor, brick)
                     consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
                     final_hard_eos = [brick.hard_eos_after(b, completed[b]) for b in range(B_eff)]
                     self.flush_word_buffers()
@@ -25018,17 +25017,17 @@ class BasicModel(BaseModel):
         if sentence_transactions and canonical and not getattr(self, '_compiled_sentence_regions_only', False):
             from SentenceCompose import compile_word_brick
             from CompileGuard import carried_state_phase
-            source_fold = compile_word_brick(word_sources)
-            stage_cs_sub = compile_word_brick(stage_cs_sub, initial_phase=carried_state_phase)
-            stage_cs_sym = compile_word_brick(stage_cs_sym, initial_phase=carried_state_phase)
+            source_fold = compile_word_brick(model=self, function=word_sources)
+            stage_cs_sub = compile_word_brick(model=self, function=stage_cs_sub, initial_phase=carried_state_phase)
+            stage_cs_sym = compile_word_brick(model=self, function=stage_cs_sym, initial_phase=carried_state_phase)
             # Compile one reusable choice/application, not every unrolled
             # round plus all journal/closing bookkeeping in one giant graph.
             # The native word and closing loops keep the same tensor state;
             # inference still executes compiled grammar and STM kernels.
             if not self._sentence_training:
                 from CompileGuard import compose_choice_phase
-                choose_operation = compile_word_brick(choose_operation, initial_phase=compose_choice_phase)
-                apply_language_choice = compile_word_brick(apply_language_choice)
+                choose_operation = compile_word_brick(model=self, function=choose_operation, initial_phase=compose_choice_phase)
+                apply_language_choice = compile_word_brick(model=self, function=apply_language_choice)
         if sentence_transactions and not canonical:
             from Spaces import word_column as _word_column
             # Gather saves the prior slab for backward. Scattering onto the

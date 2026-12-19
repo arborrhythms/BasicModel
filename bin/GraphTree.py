@@ -58,6 +58,14 @@ def attach(model, chooser, rule, column, grammar, inputs):
     owner = model._concept_owner()
     regions = None if torch.compiler.is_compiling() else getattr(model, '_compiled_sentence_regions', None)
     kernel = (regions or {}).get('attach_tree', _attach_tree)
+    if kernel is not _attach_tree and getattr(model, '_packed_replay', None) is not None:
+        # The completed operation journal is as long as this brick's drain.
+        # Parse nodes have two slots per operation. Even pass-through
+        # columns returned by _attach_tree participate in Dynamo guards.
+        widths = (lang[1].size(1), lang[25].size(1))
+        for item in lang:
+            if torch.is_tensor(item) and item.ndim > 1 and item.size(1) in widths:
+                torch._dynamo.maybe_mark_dynamic(item, 1)
     tree, columns, node, pair, swap, applied, modifier, source, restricted, missed = kernel(
         model, chooser, rule, column, before, lang)
     if field and field[1].size(1) >= 2:
