@@ -423,6 +423,10 @@ def field_factor(lanes, entries):
         denominator = torch.where(present, total, 1.)[:, None, None]
         shared = lesser(lanes[None], rows[:, None, None]).sum((-1, -2))
         return torch.where(present[:, None, None], shared / denominator, 1.).to(lanes)
+    # The compiled reduction fuses the wire comparison. Splitting the
+    # row axis in Python specializes narrow to the first inventory size.
+    if torch.compiler.is_compiling() and not torch.is_grad_enabled():
+        return factor(entries)
     if entries.shape[0] <= tile:
         return factor(entries)
     return torch.cat([factor(rows) for rows in entries.split(tile)])

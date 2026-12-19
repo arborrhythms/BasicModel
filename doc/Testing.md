@@ -8633,3 +8633,18 @@ snapshot with WikiOracle parent docs, and twelve document-cover checks.
 A broader run including the stream dataset, corpus, identity credit and
 Item 10 sentence bricks passed 66 checks with seven Item 10 failures.
 All seven reproduced independently on a clean archive of `3c6a7fa3aa`.
+
+### Follow-up with queued input delivery
+
+On `5406be4da`, the prior expectation now shares the percept inventory
+axis and the previous state has a contiguous delay view. B=8 S=1
+Inductor captured 16 graphs on the opening brick (36.258 s including
+compilation), then **0 and 0**. Brick 1 took 4.410 s, 1.814 sentences/s,
+8.844 words/s, 0.69388473 reconstruction. Brick 2 took 4.210 s,
+1.900 sentences/s, 9.738 words/s, 0.70372808 reconstruction. Both
+snapshots were 4,892 driver MiB. Event gaps were 79.82 and 72.16 ms,
+with 67.8% and 70.5% mean device utilization respectively. All three
+ordered input transfers were submitted before demand. Receive times
+were 0.059, 0.023 and 0.012 ms. They measure issuing the stream wait,
+not the transfer duration. This compares different compiler cache states,
+so opening times are not isolated compiler benchmarks.

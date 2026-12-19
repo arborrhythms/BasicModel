@@ -48,3 +48,22 @@ def test_local_regions_no_retained_backward(monkeypatch):
     for fn in (SentenceAttends.narrow, FieldReverse._reverse_core,
                ChunkJournal.ChunkJournal._apply_core, bind_round, deposit):
         assert regions[fn].keywords['metal'] == (24, 28)
+
+
+def test_inventory_growth_across_wire_tile_preserves_one_graph():
+    from BasicPercepts import field_factor
+
+    graphs = []
+    def capture(graph, inputs):
+        graphs.append(graph)
+        return graph.forward
+
+    compiled = torch.compile(field_factor, backend=capture, fullgraph=True)
+    with torch.no_grad():
+        lanes = torch.rand(16, 64, 2, 2)
+        for count in (27, 314):
+            entries = torch.rand(count, 2, 2)
+            torch._dynamo.maybe_mark_dynamic(entries, 0)
+            torch.testing.assert_close(compiled(lanes, entries), field_factor(lanes, entries),
+                                       atol=0, rtol=0)
+    assert len(graphs) == 1
