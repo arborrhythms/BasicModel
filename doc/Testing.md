@@ -8285,7 +8285,9 @@ in the wide pool and recycles only rows actually adopted.
   `test_sparse_graph.py`, `test_sigma_pi_everywhere.py` and
   `test_document_covers.py`. The run includes a real training brick
   with `remember` available and a check of the tensor close.
-- **43 passed, 3 failed** in the combined reading run before the final
+- **46 passed** in 504 s in the final combined reading run including the
+  seven non-certificate pretraining cases and all requested read-backs.
+  An earlier run had **43 passed, 3 failed** before the final
   training admission guard. All seven parthood cases passed. Reading
   memory, rule availability, scene put-back and the seven non-certificate
   reading pretraining cases passed. The isolated-word decoder returned
@@ -8323,3 +8325,24 @@ The December 12 ArborStudio runs `20261212-135834-d845de` and
 records a CPU result of 16/122 sampled and 0/122 deterministic. The
 hardware and histories differ. The [Gemini investigation](../todo.md#implementation-feedback-for-gemini-2026-12-18)
 covers reporting and selection as separate possible failures.
+
+The final standalone certification run with CPU level resolution and a
+cold cut completed in **735.22 s**, within the 1,800 s worker budget.
+It failed the accuracy assertion. After ten epochs the scores were
+8/58 sampled and 0/58 deterministic on validation. Reload yielded
+**22/122 sampled and 0/122 deterministic**, age 0.0. The candidate
+did not qualify. A separate evaluation of the four required pairs on
+that checkpoint compared actual pushes with reported actions.
+
+| Input | Actual enqueues | Reported |
+|---|---|---|
+| hello world | [2] | [2] |
+| hello there | [0] | [0] |
+| loving world | [0] | [0] |
+| loving there | [0] | [0] |
+
+Each input needed positions 0 and 2. On this checkpoint a second
+admission is missing even after correcting the report. Fresh untaught
+models using the same segmentation cut on both `cbf7cde7a` and this
+branch made no pushes on these four inputs in a separate diagnostic.
+That control does not compare trained weights across revisions.

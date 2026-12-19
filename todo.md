@@ -78,6 +78,12 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
   A separate reload gave **13/122 sampled, 0/122 evaluation**. Deterministic
   evaluation of that same checkpoint remained 0/122 after CPU acceleration.
   This predates the speed change. The first bad revision is unconfirmed.
+  The final cold CPU run finished in **735 s** and failed on accuracy,
+  scoring **22/122 sampled, 0/122 deterministic**. A fresh deterministic
+  trace of that saved candidate enqueued just one position on each of
+  the four required phrases, respectively `[2]`, `[0]`, `[0]`, `[0]`.
+  The report matched the actual pushes. Investigate why the second
+  occurrence never reaches STM, including premature termination.
 - Compare the same cut and lesson across `45ba7fd9b` (enqueue directly
   from ascent), `12bfe8312` (single pump by default) and `cbf7cde7a`.
   Trace the selected extent, parent occurrence, accepted mask, actual
