@@ -9089,6 +9089,19 @@ For a full CPU BF16 comparison at B=16 S=4, the same seed-1 packed benchmark ran
 
 **ArborStudio conversion diagnostic.** The first complete B=16 BF16 scan export took 1,032 s after binding and contained one MLX delegate, one native scan and zero portable calls. Three zero-width allocations still failed at runtime. A diagnostic rewrite to empty slices ran all 160 rounds and produced the CPU lane counts (269 words). Its two warm delegate calls took 14.137 and 14.277 s (18.93 words/s combined). Process CPU time exceeded wall time and system GPU utilization averaged about 52%. This isolated replay could not publish into a fresh model with different output bindings. It is excluded from the steady training table. The source fix covers the zeros and ones factories as well as full. Unknown output layouts remain errors.
 
+### Full BF16 training page execution on ArborStudio
+
+Source `2328a6432`, same math_chain configuration, BF16 with CPU staging and `MODEL_COMPILE=mlx`. The timing harness captured the admitted training program, wrote the normal `MLXTraining.lower` result to a file, loaded it with ExecuTorch and called the method twice on the same inputs before passing the second result through the normal packet checks and publication. Both programs succeeded. Both returned the expected shapes and types. Inspection of both serialized files, repeated independently on ArborBook, found one `forward` plan, one `MLXBackend` instruction and **zero portable kernels**. The two conversion jobs overlapped on the same machine. The two device execution windows did not overlap.
+
+| B | S | Inputs / outputs | Conversion s | Words | First call s | Warm replay s | Warm words/s | Caller CPU s | Process CPU s | GPU |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 4 | 826 / 1,280 | 1,006.03 | 269 | 14.201 | 14.577 | 18.45 | 10.640 | 17.357 | 50.6% |
+| 24 | 1 | 767 / 1,260 | 765.01 | 129 | 7.595 | 5.662 | 22.78 | 3.532 | 6.067 | 51.0% |
+
+This is one training update per shape. Count its words once. The second call times the bound method only. It excludes preparation, publication, the first execution, and construction of a different page. Including conversion and the extra diagnostic call, the two separate one-brick runs averaged 0.256 and 0.163 words/s respectively. At B=16 S=4 even the isolated warm call fell below the 37.27 words/s Inductor steady reference, which used a different brick. Host execution within the delegate is substantial despite the absence of portable kernels. The utilization samples are system-wide and cannot separate launch overhead from memory stalls.
+
+Under the same CPU staging and ring, PyTorch BF16 reconstruction was 0.6778002977371216 and 0.6494706273078918 respectively. The corresponding MLX values were 0.6778041124343872 and 0.649458646774292. Inductor's first-brick results were 0.6232120990753174 and 0.6192595958709717. Device initialization and the S=1 input path differ. Lane counts agreed, but these runs establish neither numerical identity nor cross-brick MLX parity. The remaining deployment gate is a fixed admission layout that can accept successive different inputs and weight versions without rebuilding the surrounding program.
+
 ## Integrated `codex/mlx-training-engine` (`2328a6432f`) verification (2026-12-19)
 
 Fast-forwarded `main` cleanly from `db6746f3e7` to `2328a6432f` (zero conflicts; adds `bin/MLXScan.py`, serialized MLX dispatch audit, fixed ring binding, BF16 preservation, and `BASICMODEL_MPS_SUBMIT_EVERY`).
