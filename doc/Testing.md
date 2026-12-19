@@ -9685,3 +9685,66 @@ and 206 in the final packet, ring, program, grid, compile and doc selection.
 The final tests exercise one-turn open/close, staggered drain, rejection
 during replay, live parameter rebinding, precision scopes and worker transfer
 ownership. PyTorch emits a deprecation warning for the JIT API.
+
+### B=48 graph profile on ArborStudio
+
+Use `make bench_graph` for the speed reference. This runs the earlier
+S=4 scheduler with MPS BF16 Inductor, 48 lanes, one warmup and three
+measured bricks. It rejects new graphs after warmup. The reference above
+was 73.62 words/s. This preset leaves model defaults unchanged.
+
+For diagnosis run `make bench_graph BENCH_GRAPH_ARGS="--profile-graph --bricks 2"`.
+The second brick processed 809 words in 160 pumps, with zero new graphs,
+8,992 MiB driver at the sampled boundary and reconstruction 0.75919765234,
+matching the uninstrumented brick. Every timed region synchronizes. The
+profile took 15.832 s and includes synchronization overhead. The following
+are exclusive times, with timed children removed from their parents.
+
+| Graph work | Calls | ms per brick | ms per pump |
+|---|---:|---:|---:|
+| Pi evaluation including presence, mandatory zeros and learning samples | 640 | 914 | 5.71 |
+| Other field column preparation | 640 | 808 | 5.05 |
+| Descent refresh kernel | 640 | 643 | 4.02 |
+| Read percept rows | 160 | 611 | 3.82 |
+| Product-of-complements pooling | 640 | 580 | 3.63 |
+| Other descent refresh preparation | 640 | 382 | 2.39 |
+| Sigma window including suffix and selection | 640 | 376 | 2.35 |
+| Field codes across ascent and descent | 1280 | 376 | 2.35 |
+| Principal selection | 640 | 314 | 1.96 |
+| Modal mux | 640 | 255 | 1.59 |
+
+Other exclusive times include 1,065 ms in the enclosing ascent, 573 ms
+in imagine, 1,367 ms choosing, 1,598 ms in the enclosing round loop,
+49 ms in cost credit and 22 ms in local commit. These timers attribute
+regions and include dispatch. They cannot separate CPU from GPU time.
+
+A separate kernel comparison used the first steady pump across four
+orders, taking the median of three blocks of 20 repetitions with a sync
+at each block boundary. Each order pooled 16 seats over 48 lanes, 53
+readings plus one aggregate, two poles and 1,052 coordinates. This is
+55.84 billion logical factors over the brick, independent of whether the
+compiler materializes them. The three FP32 wide Pi products (8 by 1,052
+times 1,052 by 5,184) with precomputed inputs took 379–382 µs together.
+The complete compiled Pi evaluation took 1,233–1,235 µs. It also gathers
+narrow operands, applies logs and zero masks, exponentiates and records
+learning evidence. The two FP32 current Sigma products (16 by 220 times
+220 by 5,184) with signs and polarity views prepared took 55–58 µs
+together. The complete window including the delayed suffix took 346–347 µs.
+These comparisons measure separate workloads. Subtracting them would
+not give exact kernel attribution.
+
+`make bench_graph BENCH_GRAPH_ARGS="--profile-occupancy --bricks 2"`
+adds device counters. Its steady brick reproduced the same reconstruction,
+word count and zero graph builds. Excluding the aggregate, 1,039,516 of
+1,628,160 order/lane/readings had a nonzero operand (63.8%). Of the
+52,101,120 individual seat and pole values, 16,633,037 were nonzero
+(31.9%). On descent only 3,354 of 30,720 order/lane pairs changed
+(10.9%). Just 1,025 of 15,728,640 entries in the positive refresh delta
+were nonzero (0.0065%). A deletion can require a reset even with an empty
+positive delta. The fixed refresh scanned 16.55 billion logical factors.
+
+First try reusing unchanged cached pools and applying a compact change
+list on device, preserving full recomputation on saturated removals and
+overflow. Then test compacting readings before Pi, preserving the aggregate,
+original positions and the denominator used by local learning. Compare the
+uninstrumented speed reference after checking reconstruction and updates.

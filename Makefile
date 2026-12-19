@@ -176,6 +176,17 @@ preflight_full : $(VENV_STAMP)
 	RUN_FINEWEB_STEP=1 BASICMODEL_DEVICE=cpu MODEL_COMPILE=eager PYTHONPATH=bin:test \
 		$(VENV_PYTHON) test/test_report.py test/test_fineweb_preflight.py $(TEST_ARGS)
 
+# Speed reference on ArborStudio. Leave the model and training defaults alone.
+.PHONY: bench_graph
+bench_graph : $(VENV_STAMP)
+	BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+	PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
+	MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune-no-cudagraphs \
+	BASICMODEL_MPS_FUSE=64 BASICMODEL_MPS_IOBUF=24 BASICMODEL_MPS_AGGRESSIVE=1 \
+	PYTHONPATH=bin:test $(VENV_PYTHON) test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph \
+		--sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 \
+		--timeline --bricks 4 --require-warm $(BENCH_GRAPH_ARGS)
+
 bench : $(VENV_STAMP)
 	@echo "=== Baseline (no env tweaks) ==="
 	PYTHONPATH=bin $(VENV_PYTHON) test/tools/bench_training.py

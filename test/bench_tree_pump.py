@@ -53,6 +53,10 @@ def main():
     parser.add_argument('--profile', action='store_true')
     parser.add_argument('--profile-submit', action='store_true',
                         help='Time exclusive host thread work without per-region synchronization')
+    parser.add_argument('--profile-graph', action='store_true',
+                        help='Time compiled graph regions and their enclosing pump phases separately')
+    parser.add_argument('--profile-occupancy', action='store_true',
+                        help='Add device reductions to --profile-graph to count nonzero work')
     parser.add_argument('--profile-rounds', action='store_true',
                         help='Synchronize at each round region and report exclusive times')
     parser.add_argument('--viterbi', action=argparse.BooleanOptionalAction, default=True)
@@ -92,8 +96,13 @@ def main():
     groups = streams // args.batch_size
     if groups > 1 and (not (args.dynamic_batch_rounds or args.rounds_per_commit) or args.assess_every):
         parser.error('multiple groups require dynamic batching without held-out assessments')
-    args.profile |= args.profile_rounds or args.profile_submit
+    if args.profile_occupancy and not (args.no_backprop and args.sparse_graph):
+        parser.error('--profile-occupancy requires --sparse-graph --no-backprop for the aggregate reading')
+    args.profile_graph |= args.profile_occupancy
+    args.profile |= args.profile_rounds or args.profile_submit or args.profile_graph
     args.profile_rounds |= args.profile_submit
+    if args.profile_graph and (args.profile_rounds or args.rounds_per_commit):
+        parser.error('graph attribution requires the original pump and separate round timing')
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
@@ -173,9 +182,15 @@ def main():
             model.sentences_per_brick = args.sentences_per_brick
             model._report_stream_rounds = True
             counters = Counter()
+            occupancy = {}
             stack = []
             regions = []
-            def timed(fn, *, rounds_only=False):
+            def count_active(name, mask):
+                # Keep small counts on device until the timing window closes.
+                calls[name + '_capacity'] += mask.numel()
+                occupancy.setdefault(name, []).append(mask.sum())
+
+            def timed(fn, *, rounds_only=False, label=None):
                 def measure(*a, **kw):
                     if torch.compiler.is_compiling():
                         return fn(*a, **kw)
@@ -188,7 +203,28 @@ def main():
                               torch.mps.driver_allocated_memory() // 2**20, flush=True)
                     name = fn.__name__
                     key = "matrix_preparation" if name == "__init__" else name
-                    if args.profile_rounds:
+                    if label is not None:
+                        key = label
+                        calls[key] += 1
+                        if args.profile_occupancy and key in ('refresh_core', 'field_pool_up'):
+                            if key == 'refresh_core':
+                                count_active('dirty_lanes', a[9])
+                                count_active('nonzero_refresh', a[7] != 0)
+                            else:
+                                # Final reading is the aggregate, not an occurrence.
+                                live = a[1][:, :, :-1] != 0
+                                count_active('nonzero_pool', live)
+                                count_active('live_readings', live.any(0).any(-1))
+                        if key == 'refresh_core':
+                            calls['refresh_factors'] += a[4].size(-1) * a[7].numel()
+                        elif key == 'field_pool_up':
+                            calls['pool_factors'] += a[0].size(-1) * a[1].numel()
+                        elif key == 'sparse_pi_up':
+                            calls['wide_products'] += a[0].numel() * len(a[1])
+                        elif key == 'sparse_window':
+                            # Two polarities, each with a signed pair of projections.
+                            calls['sigma_current_macs'] += 4 * a[4].numel() * a[0].size(1) * a[0].size(2)
+                    elif args.profile_rounds:
                         if name in ('_field_pi_columns', 'occupied_products', '_field_codes',
                                     'order_field_pi_sparse', 'order_field_pi_dense', 'field', 'order_fields'):
                             key = ('down.' if 'descend' in regions else 'up.') + name
@@ -254,6 +290,34 @@ def main():
                     (Attends, ('run',))]:
                     for name in names:
                         patch.setattr(cls, name, timed(getattr(cls, name)))
+            if args.profile_graph:
+                import ConceptEvidence, GraphPump, Salience
+                from BasicPercepts import BasicPercepts
+                from SigmaPi4 import SparseSigma4, SparsePi4
+                from Spaces import ConceptualSpace
+                for obj, names in (
+                    (Attends, ('_pump_up', '_choose_round')),
+                    (GraphPump, ('manifest', 'act', 'enqueue', 'cognize')),
+                    (BasicPercepts, ('read_bank',)),
+                    (ConceptEvidence, ('simultaneous', 'mux')),
+                    (ConceptualSpace, ('descend', '_field_codes', '_field_pi_columns',
+                                       '_bind_attended_concepts', '_read_percept_rows',
+                                       '_compose_at_rows', '_concept_rung_presence')),
+                    (Salience, ('imagine', '_refresh_window')),
+                    (SparseSigma4, ('back_targets', 'back_lanes')),
+                    (SparsePi4, ('back_logs_at',)),
+                    (LocalLearningSession, ('append', 'coordinates')),
+                ):
+                    for name in names:
+                        patch.setattr(obj, name, timed(getattr(obj, name), rounds_only=True, label=name))
+                owner = model._concept_owner()
+                for name in ('field_pool_up', 'field_pool_down', 'sparse_pi_up', 'sparse_pi_down',
+                             'principal', 'sparse_window', 'refresh', 'inverse_logs', 'updated_lanes'):
+                    attr = '_compiled_' + name
+                    kernel = getattr(owner, attr, None)
+                    if kernel is not None:
+                        label = 'refresh_core' if name == 'refresh' else name
+                        patch.setattr(owner, attr, timed(kernel, rounds_only=True, label=label))
             if args.profile_rounds:
                 import SparseGraph
                 import GraphPump
@@ -360,6 +424,7 @@ def main():
                         patch.setattr(ops, name, timed(getattr(ops, name), rounds_only=True))
                 counters.clear()
                 calls.clear()
+                occupancy.clear()
                 _sync(device)
                 from torch._dynamo.utils import counters as graph_counts
                 before_graphs = graph_counts['stats']['unique_graphs']
@@ -387,6 +452,8 @@ def main():
                 loss = (owner.primary_costs() or {}).get("input_reconstruction")
                 if args.profile:
                     counters['runBatch'] = (thread_cpu if args.profile_submit else wall) - sum(counters.values())
+                for name, counts_on_device in occupancy.items():
+                    calls[name] = int(torch.stack(counts_on_device).sum())
                 report = dict(brick=len(results), words_s=words/wall, words=words,
                     submit_every=int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0')),
                     device=str(device), B=args.batch_size, S=args.sentences_per_brick,
