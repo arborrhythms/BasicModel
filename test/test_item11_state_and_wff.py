@@ -517,13 +517,13 @@ def _script_tree_ops(model, monkeypatch, plan):
     orig_choose_round = Attends._choose_round
 
     def spy_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                  pool_carry=None, rem_carry=None, cur_live=None):
+                  pool_carry=None, rem_carry=None, cur_live=None, **options):
         if rem_carry is not None:
             seen.append((int(rem_carry[0][0]), tuple(t.clone() for t in held_stack),
                          rem_carry[-1].clone(), int(slots[2][0])))
         return orig_choose_round(
             self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-            pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
+            pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live, **options,
         )
 
     monkeypatch.setattr(chooser, "choose_look", scripted)

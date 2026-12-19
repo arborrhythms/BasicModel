@@ -126,7 +126,7 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
             return choose_look(key, can_look, **options)
 
         def inspect_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                          pool_carry=None, rem_carry=None, cur_live=None):
+                          pool_carry=None, rem_carry=None, cur_live=None, **options):
             if rem_carry is not None:
                 from SentenceAttends import REM_VALID
                 count, nodes, valid = rem_carry[0], rem_carry[1], rem_carry[REM_VALID]
@@ -142,7 +142,7 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
                     depths_after_remember.append(int(held_stack[STMChunks.DEPTH][0].item()))
             return choose_round(
                 self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
+                pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live, **options,
             )
 
         def spy_run(self, *args, **kwargs):

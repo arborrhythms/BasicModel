@@ -74,7 +74,7 @@ def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync, sig
         tested = []
 
         def force(scores, legal, idle, pending, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, *options):
+                  looks, pushes, trees, reverses, act, temperature, *options, **named):
             force_scores = torch.full_like(scores, -4.)
             t = step[0]
             if t in (0, 2):
@@ -86,7 +86,7 @@ def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync, sig
             if t >= 5:
                 force_scores[:, 1] = 4.
             return original(force_scores + scores - scores.detach(), legal, idle - idle.detach(), pending, available, opened, push_open,
-                            looks, pushes, trees, reverses, act, 0., *options)
+                            looks, pushes, trees, reverses, act, 0., *options, **named)
 
         def compare(*reads):
             step[0] += 1

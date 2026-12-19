@@ -117,7 +117,7 @@ def test_snapshot_consumes_previous_unit_and_keeps_replacement(monkeypatch):
         enqueue, step, act = Attends._enqueue, Attends._step_round, Attends._act
 
         def schedule(scores, legal, idle, pending, available, opened, push_open,
-                     looks, pushes, trees, reverses, motor, temperature):
+                     looks, pushes, trees, reverses, motor, temperature, *options, **named):
             # Supply a deterministic schedule, leaving the actual reading,
             # arrival, tree write and motor computations intact.
             scores = torch.full_like(scores, -1.)
@@ -131,7 +131,7 @@ def test_snapshot_consumes_previous_unit_and_keeps_replacement(monkeypatch):
             if turn > 2:
                 scores[:, 1] = 1.
             return original(scores, legal, idle * 0, pending, available, opened, push_open,
-                            looks, pushes, trees, reverses, motor, temperature)
+                            looks, pushes, trees, reverses, motor, temperature, *options, **named)
 
         def arrive(reader, state, inputs, buffer, *args):
             incoming.append(inputs.current.detach().clone())

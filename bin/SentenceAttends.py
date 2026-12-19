@@ -1916,6 +1916,9 @@ class Attends:
                 return grammar, closing, missed
 
 
+            # The pump has already descended: the operators that read this
+            # field (parts, imagine) do not run again after it.
+            down_field = None
             if pump:
                 # Act on the same tree Attention read, before simultaneous
                 # enqueue and grammar writes can replace its operands.
@@ -1968,7 +1971,7 @@ class Attends:
                     pushing, word, pushed = self._no_push(sensation, buffer)
                     released, before_look = buffer, inputs
 
-                projected = down_field = brush = None
+                projected = brush = None
                 if sync:
                     # Freeze requests before any writer runs. The three
                     # field operations all ask about the same current field.
