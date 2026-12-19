@@ -156,7 +156,9 @@ def bucketize(x, boundaries, *, out_int32=False, right=False):
 def rules():
     aten = torch.ops.aten
     from PumpExport import power_of_two
-    return {aten.view.dtype: place_bits, aten.__lshift__.Scalar: scalar_shift, aten.bitwise_left_shift.Scalar_Tensor: tensor_shift,
+    return {aten.new_empty.default: scratch, aten.empty_like.default: torch.zeros_like,
+            aten.cummax.default: cummax,
+            aten.view.dtype: place_bits, aten.__lshift__.Scalar: scalar_shift, aten.bitwise_left_shift.Scalar_Tensor: tensor_shift,
             aten.unfold.default: unfold, aten.cummin.default: cummin, aten.pow.Scalar: scalar_power,
             aten.bucketize.Tensor: bucketize, aten.exp2.default: power_of_two,
             aten.index_add.default: index_add, aten.index_copy.default: index_copy,
@@ -181,7 +183,20 @@ def unfold(x, dimension, size, step):
     return x.index_select(axis, cols.flatten()).unflatten(axis, cols.shape).movedim(axis+1, -1)
 
 
+def scratch(x, size, **options):
+    # MLX has no uninitialized allocator. These destinations are overwritten.
+    return x.new_zeros(size, **options)
+
+
 def cummin(x, dim):
+    return prefix_extreme(x, dim, False)
+
+
+def cummax(x, dim):
+    return prefix_extreme(x, dim, True)
+
+
+def prefix_extreme(x, dim, maximum):
     # Parallel prefix, choosing the latest index on a tie.
     axis = dim % x.ndim
     loc = torch.arange(x.size(axis), device=x.device)
@@ -191,8 +206,8 @@ def cummin(x, dim):
     for bit in range((len(loc)-1).bit_length()):
         previous = (loc - (1 << bit)).clamp_min(0)
         before = x.index_select(axis, previous)
-        pos = torch.where(before < x, pos.index_select(axis, previous), pos)
-        x = torch.minimum(x, before)
+        pos = torch.where(before > x if maximum else before < x, pos.index_select(axis, previous), pos)
+        x = torch.maximum(x, before) if maximum else torch.minimum(x, before)
     return x, pos
 
 

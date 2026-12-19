@@ -153,6 +153,10 @@ def test_pump_masks_prefixes_and_packet_bits():
         expected = x.cummin(dim)
         assert torch.equal(values, expected.values)
         assert torch.equal(indices, expected.indices)
+        values, indices = writes.cummax(x,dim)
+        expected = x.cummax(dim)
+        assert torch.equal(values, expected.values)
+        assert torch.equal(indices, expected.indices)
         assert torch.equal(writes.cumprod(x,dim), x.cumprod(dim))
         assert torch.equal(writes.unfold(x,dim,2,1), x.unfold(dim,2,1))
     offsets = torch.arange(62)
@@ -194,4 +198,22 @@ def test_logical_reductions_and_wire_format_in_one_delegate(tmp_path):
     torch.testing.assert_close(ep.module()(*args), expected, rtol=0, atol=0)
     path = tmp_path / "addresses.pte"
     write_delegate(ep,path)
+    assert path.stat().st_size
+
+
+def test_saved_prefix_and_state_write_lower_in_one_delegate(tmp_path):
+    import export_mlx
+
+    class Journal(torch.nn.Module):
+        def forward(self, values, state):
+            last, indices = values.cummax(1)
+            state.copy_(last)
+            return indices, last.cummin(0).values
+
+    values = torch.tensor([[2, 2, 1], [1, 4, 4]])
+    args = values, torch.zeros_like(values)
+    program = torch.export.export(Journal(), args, strict=False).run_decompositions({})
+    source, path = tmp_path / 'journal.pt2', tmp_path / 'journal.pte'
+    torch.export.save(program, source)
+    assert export_mlx.main([str(source), str(path)]) == 0
     assert path.stat().st_size

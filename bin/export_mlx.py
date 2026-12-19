@@ -1,6 +1,7 @@
 """Export a staged BasicModel tensor program to an ExecuTorch .pte.
 
     python bin/export_mlx.py data/MM_20M_xor.xml out.pte
+    python bin/export_mlx.py training.pt2 training.pte
     python bin/export_mlx.py local-critic.xml page.pte --rounds 50
 
 Use --pump-data math_chain to capture a real training transaction.
@@ -38,7 +39,7 @@ def _parse_args(argv=None):
     p = argparse.ArgumentParser(
         description="Export BasicModel tensor core to ExecuTorch .pte")
     p.add_argument("model_xml",
-                   help="Path to the model XML config (e.g. data/MM_20M_xor.xml)")
+                   help="Model XML config or a saved pump .pt2 with example inputs")
     p.add_argument("output_pte",
                    help="Destination path for the .pte binary")
     p.add_argument('--rounds', type=int, help='per-sentence budget for training capture, or staged decision count')
@@ -351,6 +352,12 @@ def main(argv=None):
     # -----------------------------------------------------------------------
     # Phase 1 — always runs (torch.export only, no executorch needed)
     # -----------------------------------------------------------------------
+    if args.model_xml.endswith('.pt2'):
+        if args.pump_data or args.rounds is not None or not args.output_pte.endswith('.pte'):
+            raise ValueError('a saved training program fixes its data layout and round schedule and requires a .pte destination')
+        from PumpExport import lower_saved
+        lower_saved(args.model_xml, args.output_pte)
+        return 0
     if args.pump_data:
         from PumpExport import training_program
         training_program(args.model_xml, args.pump_data, args.batch_size,

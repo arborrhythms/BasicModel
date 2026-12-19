@@ -89,8 +89,21 @@ def lower(engine, inputs, path):
 def write_delegate(program, path):
     """Never publish a partial lowering as an all-device engine."""
     from executorch import exir
-    from executorch.backends.mlx.partitioner import MLXPartitioner
-    edge = exir.to_edge_transform_and_lower(program, partitioner=[MLXPartitioner()])
+    from executorch.backends.mlx.partitioner import MLXPartitioner, MLXOperatorSupport
+    from torch.fx.passes.infra.partitioner import Partition
+
+    class CompletePump(MLXPartitioner):
+        def generate_partitions(self, edge_program):
+            # We require the entire function. Avoid building transitive
+            # dependency sets for ~100k nodes just to rediscover one group.
+            support = MLXOperatorSupport(edge_program, self.compile_specs)
+            nodes = [n for n in edge_program.graph.nodes if n.op == 'call_function']
+            rejected = {str(n.target) for n in nodes if not support.is_node_supported({}, n)}
+            if rejected:
+                raise RuntimeError(f'MLX does not support {sorted(rejected)}')
+            return [Partition(0, nodes)]
+
+    edge = exir.to_edge_transform_and_lower(program, partitioner=[CompletePump()])
     calls = [str(n.target) for n in edge.exported_program().graph.nodes if n.op == 'call_function']
     delegates = sum('executorch_call_delegate' in op for op in calls)
     remaining = {op for op in calls if 'getitem' not in op and 'executorch_call_delegate' not in op}

@@ -169,6 +169,28 @@ def export(module, inputs, path):
     return functional
 
 
+def lower_saved(source, path):
+    """Check all outputs and input mutations before spending memory on lowering."""
+    import gc
+    from BrickEngine import write_delegate
+    from MLXWrites import rules
+    program = torch.export.load(source)
+    inputs, kwargs = program.example_inputs
+    if kwargs or not all(torch.is_tensor(t) for t in inputs):
+        raise ValueError('pump inputs must be a flat tensor tuple')
+    rewritten = program.run_decompositions(rules())
+    with torch.no_grad():
+        reference = tuple(x.clone() for x in inputs)
+        expected = program.module()(*reference)
+        actual = rewritten.module()(*inputs)
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(inputs, reference)
+    print('CPU replay matched outputs and state changes', flush=True)
+    del program, reference, expected, actual, inputs
+    gc.collect()
+    write_delegate(rewritten, path)
+
+
 class Captured(Exception):
     """End the disposable export epoch before publishing any host receipts."""
 
