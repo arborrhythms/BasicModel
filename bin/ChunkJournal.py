@@ -440,6 +440,10 @@ class ChunkJournal(nn.Module):
         source = left[:, SOURCE]
         marked = chunks.gather(records[:, :, PENDING_CUE], (source - 1).clamp(0, records.shape[1]-1)[:, None])[:, 0]
         application = pair & rule[:, 8].bool() & (source > 0) & marked.eq(CUE_PENDING) & (right[:, IDENTITY] >= 0)
+        # It asserts that participant's event on the participant's own
+        # timeline. Only a modifier of a completed event is modal.
+        timeline = torch.where(application, right[:, TIMELINE], timeline)
+        modal = torch.where(application, right[:, MODAL], modal)
         # Reopening a completed VP binds its previous participant as the object.
         curried = active & rule[:, 11].bool() & (source > 0) & marked.eq(CUE_APPLIED)
         sentence = sentence | application
