@@ -74,7 +74,7 @@ def _read(owner, row, record, children, parts):
             raise ValueError('invalid tree operand type or result order')
         open_roles = contract.open_roles
         for i, part in enumerate(parts):
-            if i == 0 and rule_name(rule) == 'compound' and rule_name(part.rule) == 'pending':
+            if i == 0 and rule_name(rule) == 'modifier' and rule_name(part.rule) == 'pending':
                 continue
             open_roles += part.open_roles
         result = Reading(row, seat, order, category,
@@ -282,4 +282,7 @@ def install(store, state, mtm, *, stream=0, occurrences=None, query=None, top_k=
         sync(mtm, result, store)
     except OverflowError:
         return state
+    if hasattr(store, 'ltm_settled'):
+        from IdentityCredit import settle_birth
+        settle_birth(store, [store.index_of_row(name) for name in names], used=True)
     return result

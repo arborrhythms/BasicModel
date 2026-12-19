@@ -316,7 +316,6 @@ class ReferenceBank(NamedTuple):
     query: torch.Tensor
     predicted: torch.Tensor
     types: object = None
-    cases: object = None
     column_ids: object = None
     interpreter: object = None
     associations: object = None
@@ -672,6 +671,15 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                     torch.where(deferred, closing[2], relative),
                     available | closing[3], found & ~deferred,
                     torch.where(deferred, typed_used, used), requested)
+            # Individual mint/bind alternatives belong to the identity
+            # graph. Keep one typed carrier and defer its attachment.
+            if len(options) > 1 and interpreter is not None:
+                first = options[0]
+                for other in options[1:]:
+                    take = ~first[3] & other[3]
+                    first = tuple(torch.where(take[..., None] if i == 0 else take, b, a)
+                                  for i, (a, b) in enumerate(zip(first, other)))
+                return [first]
             return options
         valid = valid & binding
         if mode == 'mint' and interpreter is None:
@@ -779,15 +787,13 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
             binding = binding & (order != 1)
         return torch.where(binding, torch.where(refs == -1, -2, refs), -1)
 
-    lefts, rights, brefs, brels, bvalid, case_weights, binary_ops = [], [], [], [], [], [], []
+    lefts, rights, brefs, brels, bvalid, binary_ops = [], [], [], [], [], []
     bchoices, uchoices, bfound, ufound = [], [], [], []
     bresolved, uresolved, borders, uorders = [], [], [], []
     binary_dummy = []
 
     def found(option):
         return option[4] if len(option) > 4 else torch.zeros_like(option[3])
-    case_bank = getattr(bank, 'cases', None)
-    case_count = 1 if case_bank is None else len(case_bank.ids)
     for operation, rule in enumerate(rules):
         if getattr(rule, 'method_name', None) == 'bind':
             if chunk_state is None:
@@ -845,7 +851,6 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                 bvalid.append(available & active.any(-1)[:, None, None]
                     & (target_orders_3d >= 0) & ((content.order[:, :, None] < 0) | ~non_dummy[None, None]
                                                  | (target_orders_3d == content.order[:, :, None])))
-                case_weights.append(window.new_zeros(B, N - 1, K, case_count, 2))
             continue
         left_options = propose(window[:, :-1], identities[:, :-1], flags[:, :-1], positions[:, :-1],
                        orders[:, :-1], rule, 'argin1', active[:, :-1] & active[:, 1:])
@@ -865,18 +870,6 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                 bfound.append(torch.stack((found(left), found(right)), -1)[:, :, None])
                 brels.append(torch.stack((left[2], right[2]), -1)[:, :, None])
                 valid = left[3] & right[3]
-                weights = window.new_zeros(B, N-1, case_count, 2)
-                case_head = getattr(rule, 'case_head_role', 0)
-                if case_head and not meaning_blocks:
-                    if case_bank is None:
-                        valid = torch.zeros_like(valid)
-                    else:
-                        from CaseSelection import select_cases
-                        modifier, head = (left[1], right[1]) if case_head == 2 else (right[1], left[1])
-                        selection = select_cases(case_bank, modifier, head)
-                        weights = selection.weights
-                        valid = valid & selection.available
-                case_weights.append(weights[:, :, None])
                 bvalid.append(valid[:, :, None])
     values, urefs, urels, uvalid, unary_ops = [], [], [], [], []
     own_values, record_values, identity_choices = [], [], []
@@ -947,8 +940,6 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                 binary_bind_dummy=tuple(binary_dummy),
                 unary_own=stack(own_values, N, (D,)), unary_record=stack(record_values, N, (D,)),
                 unary_identity=stack(identity_choices, N, dtype=torch.long),
-                binding_choices=interpreter is not None,
-                case_bank=case_bank, case_weights=cat_dim2(case_weights, N-1, (case_count, 2)),
                 left=cat_dim2(lefts, N-1, (D,)), right=cat_dim2(rights, N-1, (D,)), unary=stack(values, N, (D,)),
                 binary_refs=cat_dim2(brefs, N-1, (2,), dtype=torch.long), unary_refs=stack(urefs, N, (2,), dtype=torch.long),
                 binary_choices=cat_dim2(bchoices, N-1, (2,), dtype=torch.long), unary_choices=stack(uchoices, N, (2,), dtype=torch.long),

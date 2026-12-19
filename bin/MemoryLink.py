@@ -203,7 +203,14 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
     pool, resolver = owner.mtm, owner.components.reference_close
     site = occurrence if isinstance(occurrence, Occurrence) else Occurrence(occurrence)
     order = member_order(owner, site, stream=stream)
-    if site.selected is Ellipsis:
+    soft = site.kind == 'reference' and getattr(resolver, 'bind_target', None) is not None
+    if soft:
+        # A fresh ledger handle identifies this mention. Referent sharing
+        # lives on the graph instead of destructively merging two tokens.
+        choices, features, _ = menu(owner, site, candidates, value=value,
+            stream=stream, where=where, when=when)
+        selected = None
+    elif site.selected is Ellipsis:
         choices, features, logits = menu(owner, site, candidates, value=value,
             stream=stream, where=where, when=when)
         index = resolver.select(choices, logits)
@@ -287,6 +294,9 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
     # append_path already recorded the clock for other collection kinds.
     if site.kind == 'reference':
         pool.reference_ledger._record_key(target, site.address, stream, kind=site.kind, order=order)
+    if soft:
+        from IdentityCredit import attach_mention
+        attach_mention(owner, site, choices, features, target, value, where, when, stream)
     pool.record_reading(target, stream, (1., 0.))
     model = getattr(owner, '_model', None)
     errors = getattr(model, '_sentence_close_errors', None)

@@ -8400,7 +8400,7 @@ All ArborStudio runs used `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0
 | Inductor | `57b27db68b` | 17.123 (14) | 11.824 (0) | 4.482 | 22.33 | 0.33544 | 1410.4 / 5483.7 |
 | Inductor | Merged `main` | 16.060 (14) | 11.774 (0) | 4.502 | 22.42 | 0.72285 | 1411.6 / 4452.0 |
 
-Inductor steady driver memory dropped by **1,032 MiB** (`5,483.7 → 4,452.0 MiB`). The `input_reconstruction` baseline shift (`0.33544 → 0.72285`) matches the inventory change and nonnegative candidate bound documented above under Pre-GPU lock CPU checks.
+Inductor steady driver memory dropped by **1,032 MiB** (`5,483.7 → 4,452.0 MiB`). The `input_reconstruction` shift (`0.33544 → 0.72285`) needs a matched MPS ablation. The CPU comparison below identifies a residual beyond inventory and the candidate bound.
 
 **3× fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
 
@@ -8414,3 +8414,80 @@ Inductor steady driver memory dropped by **1,032 MiB** (`5,483.7 → 4,452.0 MiB
 `speed: 1.50 sentences/s (4 sentences in 2.67s)` (vs `1.30` / `3.07s` on `57b27db68b`), `age: 0.0`, `chart_speed: 0.73 sentences/s (8 sentences in 10.98s)` (vs `0.65` / `12.33s`).
 
 All MPS `bf16` acceptance gates passed (`0/1/0` reads, `0/0/0` solves, `0` steady graphs, driver `< 10.66 GiB`, 3× reload `age 1.00` well under `109s`, faster and `-1,032 MiB` leaner under Inductor). Defaults remain off pending the credit-assignment and minimalistic grammar rounds.
+
+## Identity credit and located reading
+
+Branch `codex/bind-credit-grammar-regions` starts at `80ebeca975`.
+CPU eager, AMP off, autoload off, OMP and MKL one thread each. The new
+`architecture.bindTargetCritic` defaults to false. The cost critic, column
+normalization and inverse-chain loss keep their previous defaults.
+
+### Reconstruction ablation
+
+Ran `test/bench_tree_pump.py --batch-size 16 --sentences-per-brick 4 --seed 1 --sparse-graph --no-backprop --sigma-pi-cost-critic --no-branch-on-choice`
+in isolated source copies. Values are brick 1 on CPU fp32. The inventory
+control restores the old grammar files, ask registration, thought contracts
+and part-of-speech flow on the newer code. The bound control removes only
+the final nonnegative strongest-edge limit on the correction in
+`SparseSigma4._complete_inverse`.
+
+| Code | Inventory | Final bound off | Final bound on |
+|---|---|---:|---:|
+| `57b27db68b` | 8104 | 0.3303831816 | — |
+| `80ebeca975` | restored 8104 | 0.5615260601 | 0.6758577824 |
+| `80ebeca975` | 8100 | 0.6835687757 | 0.7590090036 |
+
+At the new inventory the bound adds 0.07544023. At the old inventory it
+adds 0.11433172. The interaction is −0.03889149. Averaging the two
+orders of intervention assigns 0.10259697 (23.94%) to inventory and
+0.09488598 (22.14%) to the bound. The remaining 0.23114288 (53.93%)
+was already present with both controls restored. These percentages apply
+only to this CPU delta of 0.42862582. The historical MPS delta is 0.38741.
+
+Restoring the entire previous completion method with the new inventory
+gave 0.68356884. Restoring the previous absent-factor Pi descent with
+the old inventory and the bound off gave 0.56152606. Neither explains
+the residual. The registered slot count alone cannot identify all
+inventory effects, since the sampled training path also depends on
+initialization and operator order.
+
+Disabling ascent reuse as well gave 0.56152666. The historical MPS
+shares still need the same four interventions on ArborStudio.
+
+### CPU reading order and coverage
+
+Using the eager reading fixture, install a freshly taught cut on
+`data/XOR_grammar.xml`, run `Teacher.train_reader` with the ordinary lesson,
+then call `TeachingMaterials.presentation` in eval mode. After ten epochs,
+validation scored 52/58 sampled and 58/58 deterministic. In the live model,
+the observed enqueue sources and the reported actions agreed on all four
+pairs. Index 1 is the separator.
+
+| Pair | Sources in order | Score |
+|---|---|---:|
+| hello world | 0, 1, 2 | 1/1 |
+| hello there | 0, 1, 2 | 1/1 |
+| loving world | 0, 1, 2 | 1/1 |
+| loving there | 0, 1, 2 | 1/1 |
+
+The chooser breaks neutral ties toward a ready enqueue. The selector
+uses a soft preference for proximity ahead of the previous region.
+No target order or word nominations were supplied in the trained run.
+Cut training alone scored 0/4 with repeated byte pushes. A separate
+diagnostic with nominated training vocabulary scored 4/4. The four-pair
+result does not certify the 122-case chart or checkpoint reload.
+
+CPU pytest passed 113 checks across pre-GPU cleanup, no-backprop, sparse
+graph, Item 10 B=8, located ascent, identity credit, BreakPacket, Sigma/Pi
+coverage, document covers, empty lanes and four projection cases. Item 14
+parthood/imagination passed 7/7 separately. Historical tests constructing
+the removed case banks and reader still need migration. This was a focused
+run, not a full-suite result.
+
+With both critics enabled, `test/probe_brick_host_boundary.py --tree-pump --batch-size 8 --seed 1 --sparse-graph --no-branch-on-choice --no-backprop --sigma-pi-cost-critic --bind-target-critic`
+reported **0 / 1 / 0** reads, 8/8 complete sentences, 0 graphs (eager)
+and 0.78427666 reconstruction on the measured brick.
+
+The final identity, reference-ledger and packet rerun passed 32 checks
+(overlapping the earlier group). Document links passed 139 checks in a
+tracked-file mirror with the WikiOracle parent documentation linked.

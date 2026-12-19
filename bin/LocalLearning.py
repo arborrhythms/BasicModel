@@ -423,12 +423,19 @@ class LocalLearningSession(LocalTrainingStep):
 
     def bind(self, model):
         """Include late-built readers when the batch's answer heads are materialized."""
+        critic = getattr(getattr(model, 'attention_network', None), 'critic', None)
+        store = getattr(model, 'ltm', None)
+        if store is None:
+            store = getattr(getattr(model, 'symbolSpace', None), 'ltm_store', None)
+        if critic is not None and store is not None:
+            from IdentityCredit import configure
+            configure(store, critic, self)
         self.predictor_columns = set()
         for module in model.modules():
             if type(module).__name__ == "Sigma4" and module.normalized:
                 self.predictor_columns.add(module.weight)
             if type(module).__name__ in {
-                'MLPTransformChooser', 'ReferenceClose', 'PrimedSymbolReader',
+                'MLPTransformChooser', 'ReferenceClose',
                 'FieldReadout', 'ActivationPredictor', 'MotorNetwork', 'LookNetwork'
             }:
                 object.__setattr__(module, '_local_session', self)

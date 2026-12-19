@@ -80,15 +80,12 @@ class Reading:
     identity_leaves: Any = None
     timeline_actions: Any = None
     timeline_values: Any = None
-    case_values: Any = None
-    case_selected: Any = None
     # Occurrence-local inverse witnesses; never written into LTM.
     operand_counts: Any = None
     form_wholes: Any = None
     form_whole_counts: Any = None
     form_whole_presence: Any = None
     # One bounded compose bank per path; comprehension rebuilds each case view.
-    case_bank: Any = None
     # Unmasked span witness: the comprehended object can have a different order.
     form_whole_counts_raw: Any = None
     # Requested orders beside the recorded operand references (-1: none).
@@ -122,7 +119,7 @@ class Reading:
         return core + tuple(name for name in ("word_ids", "reference_ids", "reference_orders", "symbol_where", "symbol_when", "word_extents",
                                              "reference_values", "reference_relations", "operation_values", "action_records", "operation_refs", "operation_relations", "operation_probabilities", "leaf_orders", "leaf_evidence",
                                              "identity_origins", "identity_ids", "identity_actions", "identity_values", "identity_leaves",
-                                             "timeline_actions", "timeline_values", "case_values", "case_selected", "operand_counts",
+                                             "timeline_actions", "timeline_values", "operand_counts",
                                              "form_wholes", "form_whole_counts", "form_whole_presence",
                                              "form_whole_counts_raw", "operation_orders", "operation_resolved",
                                              "staged_object_ids", "staged_object_rows", "held_refresh", "held_bind",
@@ -226,14 +223,6 @@ class Reading:
             require(torch.isfinite(values).all(), message)
             require((actions[:, 0] >= -1).all() & in_range(actions[:, 1], 0, 1)
                     & in_range(actions[:, 2], 0, limit) & in_range(actions[:, 3], 0, 1), message)
-        if self.case_values is not None or self.case_selected is not None:
-            tests, selected = self.case_values, self.case_selected
-            if (not torch.is_tensor(tests) or tests.shape != (len(self.actions), self.leaves.shape[-1])
-                    or not tests.is_floating_point()
-                    or not torch.is_tensor(selected) or selected.shape != (len(self.actions),)
-                    or selected.dtype != torch.bool):
-                raise ValueError('case selections must align to the open reading actions')
-            require(in_range(tests, 0, 1), 'case selections must align to the open reading actions')
         from Meaning import require_sentence_tensor
         for group in checks.values():
             verdicts = torch.stack([valid for valid, _ in group])
@@ -271,7 +260,6 @@ class Reading:
         values.update(admissions)
         values = {name: value.detach() if torch.is_tensor(value) else value
                   for name, value in values.items()}
-        values['case_bank'] = None if self.case_bank is None else self.case_bank.detached()
         for name in ('held_initial','held_final'):
             value = getattr(self,name)
             values[name] = None if value is None else value.detached()

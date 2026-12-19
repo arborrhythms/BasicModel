@@ -1,7 +1,30 @@
 """Retained content selection, bilateral folds and unknown phase answers."""
 import torch
 
-from CaseSelection import CaseView
+from typing import NamedTuple
+from Language import ModifierLayer
+
+
+class Projection(NamedTuple):
+    """Fixture for testing a head over supplied coordinates without a case bank."""
+    codes: torch.Tensor
+    weights: torch.Tensor
+    test: torch.Tensor
+    selected: torch.Tensor
+    reference: torch.Tensor | None = None
+
+    def select(self, test):
+        return self._replace(test=torch.minimum(self.test, test), selected=torch.ones_like(self.selected))
+
+    def fold(self, *, meaning_start):
+        return ModifierLayer.restrict_members(self.codes[..., meaning_start:], self.weights,
+                                              self.test[..., meaning_start:])
+
+    def coverage(self, request, *, meaning_start):
+        from IdentityRows import meet_ratios
+        value = self.fold(meaning_start=meaning_start).unflatten(-1, (2, -1))
+        _, fraction = meet_ratios(request[..., meaning_start:].unflatten(-1, (2, -1)), value)
+        return torch.where(self.selected[..., None], fraction, 0.)
 
 
 def view():
@@ -10,7 +33,7 @@ def view():
                            [.6, .4, .5, .3],
                            [.9, .1, .8, .2]]], dtype=torch.float64)
     weights = torch.tensor([[[1., 0.], [1., .5], [1., 1.]]], dtype=torch.float64)
-    return CaseView(codes, weights, torch.ones(1, 4, dtype=torch.float64),
+    return Projection(codes, weights, torch.ones(1, 4, dtype=torch.float64),
                     torch.zeros(1, dtype=torch.bool))
 
 
@@ -76,7 +99,7 @@ def test_paired_compound_uses_one_learned_test_and_preserves_its_head_order(monk
     op = CompoundLayer().double()
     codes = torch.tensor([[[.1, .2, .3, .4, 1., 0., 0., 0., 0., 1., 0., 0.],
                            [.2, .3, .4, .5, 0., 1., 0., 0., 0., 0., 1., 0.]]], dtype=torch.float64)
-    cases = CaseView(codes, torch.ones(1, 2, 2, dtype=torch.float64),
+    cases = Projection(codes, torch.ones(1, 2, 2, dtype=torch.float64),
                      torch.ones(1, 12, dtype=torch.float64), torch.zeros(1, dtype=torch.bool))
     modifier = codes[:, 1].clone().requires_grad_()
     head = torch.cat((codes[..., :4].mean(1), cases.fold(meaning_start=4)), -1)
@@ -276,7 +299,7 @@ def test_explicit_selection_uses_its_object_independently_of_current_reference(m
     codes = torch.zeros(1, 3, 12, dtype=torch.float64)
     for i in range(3):
         codes[0, i, 4+i] = codes[0, i, 8+i] = 1.
-    cases = CaseView(codes, torch.ones(1, 3, 2, dtype=torch.float64),
+    cases = Projection(codes, torch.ones(1, 3, 2, dtype=torch.float64),
         torch.ones(1, 12, dtype=torch.float64), torch.zeros(1, dtype=torch.bool), codes[:, 2])
     referred = base.compose(codes[:, 0], codes.mean(1), case_view=cases)
     torch.testing.assert_close(referred[:, 4:], codes[:, 0, 4:], rtol=0, atol=0)

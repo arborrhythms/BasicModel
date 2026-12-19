@@ -137,7 +137,6 @@ class Value:
     point: torch.Tensor
     reference: int
     order: int
-    cases: object = None
     where: object = None
     when: object = None
 
@@ -201,10 +200,6 @@ class Evaluation:
         self.operand_seats = self._operand_seats(self.control)
         self.refs = (program.actions.new_full((len(program.actions), 2), -1)
                      if program.operation_refs is None else program.operation_refs.clone())
-        self.case_values = None if program.case_values is None else torch.zeros_like(program.case_values)
-        # An unvisited case head has no selection. Allocate its mask
-        # only when this traversal actually evaluates a case.
-        self.case_selected = None
         self.timeline = None if program.timeline_actions is None else program.timeline_actions.clone()
         self.result = None
         self.equality_terms = []
@@ -245,10 +240,6 @@ class Evaluation:
     def recorded_ref(self, action, role):
         refs = self.control.operation_refs
         return -1 if refs is None else int(refs[action, role])
-
-    def _cases(self, identity):
-        bank = self.program.case_bank
-        return None if bank is None else bank.view(self.ids.new_tensor([identity]))
 
     def native_leaf_reference(self, identity, original):
         if identity > 0 and self.owner._concept_row_of(identity) is None:
@@ -303,7 +294,7 @@ class Evaluation:
             for band, offset in ((where, start-WHERE_WIRES), (when, start)):
                 if offset >= 0:
                     point[offset:offset+len(band)] = band
-        self.stack.append(Value(point, identity, order, self._cases(identity),
+        self.stack.append(Value(point, identity, order,
             where, when))
         if self.parse is not None:
             self.nodes[self.parse.word_actions[word]] = self.stack[-1]
@@ -324,7 +315,7 @@ class Evaluation:
             children = self.stack[-arity:]; del self.stack[-arity:]
         else:
             children = [self.nodes[child] for child in self.parse.operands[at]]
-        operands, refs, orders, cases = [], [], [], []
+        operands, refs, orders = [], [], []
         seats = self.operand_seats[at] if self.operand_seats is not None else (-1, -1, -1)
         for role, child in enumerate(children):
             seat = seats[role]
@@ -358,7 +349,6 @@ class Evaluation:
             else:
                 order = child.order
             operands.append(point[None]); refs.append(identity); orders.append(order)
-            cases.append(self._cases(identity) if selected else child.cases)
             self.refs[at, role] = identity
         if rule.method_name == 'bind':
             bound = (None if seats[2] < 0 else
@@ -366,14 +356,6 @@ class Evaluation:
             operands.append(self.program.operation_values[at, 1:2] if bound is None else bound[None])
             refs.append(self.recorded_ref(at, 1))
         head = 2 if getattr(rule, 'clause_form', None) == 'S' else getattr(rule, 'head_role', 0)
-        case = cases[min(head-1, len(cases)-1)] if head else None
-        selected_cases = None
-        if getattr(rule, 'case_head_role', 0) and getattr(operator, 'meaning_layout', None) is None:
-            from CaseSelection import select_cases
-            if self.program.case_bank is None:
-                raise ValueError('compound comprehension requires its recorded compose case bank')
-            selected_cases = select_cases(self.program.case_bank, self.ids.new_tensor([refs[0]]),
-                                         self.ids.new_tensor([refs[1]]))
         form = None
         if self.program.form_wholes is not None:
             number = self.program.form_whole_counts_raw
@@ -384,8 +366,8 @@ class Evaluation:
                 'references': {len(operands): tuple(OrderReference(self.ids.new_tensor([v])) for v in refs)}}
         counts = None if self.program.operand_counts is None else self.program.operand_counts[at].unbind()
         context = StructuralGrammarContext(None, ConceptualSpaceCapability(operands[0].shape[-1]), None,
-            'compose', selected_cases=selected_cases, leaf_counts=counts, form_context=form,
-            action_context=action_context(self.program, at, operator), case_view=case)
+            'compose', leaf_counts=counts, form_context=form,
+            action_context=action_context(self.program, at, operator))
         from EqualityLearning import observation
         equality = observation(rule, operands)
         if equality is not None:
@@ -402,17 +384,6 @@ class Evaluation:
         start = self.model.symbolSpace.ltm_store.when_start
         if start is not None and physical.when is not None:
             value = torch.cat((value[:start], physical.when, value[start+4:]))
-        if case is not None and getattr(rule, 'case_head_role', 0) and getattr(operator, 'meaning_layout', None) is not None:
-            # The same selection used by CaseFlow.apply after a kept action.
-            case = operator.select_view(operands[0], case)
-        if self.case_values is not None and case is not None:
-            layout = getattr(operator, 'meaning_layout', None)
-            width = 0 if layout is None else layout[0]
-            self.case_values = self.case_values.index_copy(0, self.ids.new_tensor([at]),
-                torch.nn.functional.pad(case.fold(meaning_start=width)[0], (width, 0))[None])
-            if self.case_selected is None:
-                self.case_selected = torch.zeros_like(self.program.case_selected)
-            self.case_selected = self.case_selected.index_copy(0, self.ids.new_tensor([at]), case.selected[:1])
         order = denoted_order(rule, tuple(orders), tuple(OrderReference(v) for v in refs[:arity]), None)
         reference = refs[head-1] if head and head <= len(refs) else -1
         if rule.method_name == 'bind' and refs[-1] not in (-1, 0):
@@ -433,7 +404,7 @@ class Evaluation:
         band = getattr(getattr(self.language, 'chunk_journal', None), 'percept_band', None)
         if band is not None and value.shape[-1] == band[2] and physical.where is not None and physical.when is not None:
             working = torch.cat((value[:band[0]], physical.where, physical.when, value[band[1]:]))
-        self.stack.append(Value(working, reference, order, case, physical.where, physical.when))
+        self.stack.append(Value(working, reference, order, physical.where, physical.when))
         if self.parse is not None:
             self.nodes[at] = self.stack[-1]
         if offset:
@@ -459,8 +430,8 @@ class Evaluation:
 
     def closing_value(self, name):
         return getattr(self, dict(leaf_orders='orders', operation_values='_frames',
-            operation_refs='refs', timeline_actions='timeline', case_values='case_values',
-            case_selected='case_selected', identity_values='identity_values',
+            operation_refs='refs', timeline_actions='timeline',
+            identity_values='identity_values',
             timeline_values='timeline_values', end_state='end_state')[name])
 
     def composition(self, value, *, action=None, word=None):

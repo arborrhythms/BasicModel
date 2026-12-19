@@ -36,6 +36,7 @@ def main():
     parser.add_argument('--inverse', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
+    parser.add_argument('--bind-target-critic', action='store_true')
     parser.add_argument('--column-normalized-sigma-pi', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     args = parser.parse_args()
@@ -45,6 +46,8 @@ def main():
     if args.occurrence_capacity is not None:
         config = config.replace('<occurrenceCapacity>64</occurrenceCapacity>',
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
+    if args.bind_target_critic:
+        config = config.replace('<architecture>', '<architecture><bindTargetCritic>true</bindTargetCritic>')
     if args.column_normalized_sigma_pi:
         config = config.replace('<architecture>', '<architecture><columnNormalizedSigmaPi>true</columnNormalizedSigmaPi>')
     if args.inverse_chain_weight:

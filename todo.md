@@ -29,7 +29,8 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
      - [Local learning receipts and Stage 4 commands](doc/Testing.md#local-learning-cpu-checks-and-arborstudio-handoff). CPU sparse probes reached 0 / 1 / 0 at S=1 B=8 and S=2 B=4. The small exported tensor step lowers to one MLX partition. Keep the default off. Antigravity owns the three independent age admissions, native ATen and solve audits, held-out comparison, Assessment and eager/Inductor measurements. Track full-graph receipt coverage, codebook ablations and remaining lazy reader and composition targets separately.
      - [Stage 4 fixes](doc/Testing.md#no-backprop-stage-4-fixes-december-18) restored CPU reload age 1.00 and 19/19 echo. B=8 S=1 and B=16 S=4 passed 0 / 1 / 0. Keep Stage 4 open pending ArborStudio repeat admissions within 109 s and the steady brick comparison. B=16 S=4 still evaluates more window products after warmup.
      - [x] **[Per-operator Attention cost critic](doc/plans/2026-12-18-attention-sigma-pi-critic.md)** merged (`f0aecbc69b`, opt-in) and verified on [ArborStudio MPS bf16](doc/Testing.md#arborstudio-mps-bf16-verification) (0/1/0 reads, 0/0/0 solves, 0 steady graphs, Inductor B=16 S=4 11.824 s / 4.482 sent/s vs 12.609 s / 4.203 control, 3× reload age 1.00 in 70–76 s, Assessment 1.30 / 0.65 sent/s); fixed `bf16` autocast cancellation in `InverseLearning._paired_change` and `LocalLearning.delta`/`stage_target`. Keep defaults `false` pending held-out learning check.
-     - [ ] **[Minimalistic grammar retirement](doc/plans/2026-12-18-minimalistic-grammar-retirement.md):** retire `compound()` (`CompoundLayer`, `CaseSelection.py`, `CaseFlow.py` — ~50 refs across 9 files, replaced by non-commutative `ADJ(NP(everything))` subspace restriction in cognitive space using existing `everything`/`nothing`), `PrimedSymbolReader` (`self.answer_attention`, not in the grammar, `@torch.compiler.disable`), and `MLPTransformChooser.reference_choice` (legacy `mint`/`bind` rule ranker replaced by soft bind-everywhere + `swap()`).
+     - [x] [Minimalistic grammar retirement](doc/plans/2026-12-18-minimalistic-grammar-retirement.md) removes the compound dispatch, case banks, separate answer reader and reference ranker. Migrate remaining historical tests that directly construct retired classes.
+     - [ ] [Temporal identity and remember credit](doc/plans/2026-12-18-bind-and-remember-credit.md) has [CPU checks](doc/Testing.md#identity-credit-and-located-reading). Keep `bindTargetCritic` off pending held-out anaphora, determiner, recall and Stage 5 MPS assessment. Check sustained document traffic at the bounded hub capacity.
    - **[Single pump by default](doc/Testing.md#single-pump-and-sparse-brick-costs).** Attention commits directly to motor cortex, followed by proprioceptive feedback on the next ascent. Steady sparse eager B=8 reached 1.58 sent/s. S=4 B=16 recovered from 0.488 to 2.10. Inductor reached 1.57 and 2.67 respectively after correcting profiler-induced padding, with zero steady captures. Reduce the remaining 13.6 s in compiled S=4 Attention. The 10 sent/s goal remains open.
    - **December 17 single-pump follow-up.** [Packed ascent and batched inverse learning](doc/Testing.md#packed-ascent-and-batched-inverse-learning) raised eager dispatch from 1.75 to 2.26 sentences/s at B=8. The 52 rounds took 2.345 s and the rest of the brick took 1.189 s. Both need to shrink. The [current device schedule](doc/Testing.md#device-only-choice-dispatch) supersedes eager host dispatch.
    - **Static-shape / zero-recompile Inductor regions:** Eliminate data-dependent `shape` / guard recompiles across warmup → steady bricks (including dynamic-allocation/layout guards and `LookForecast` `CheckpointError` at `B>4` plus `cprofile` late-objective gradient leak).
@@ -69,6 +70,11 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
 - GPU/MPS Inductor `bf16` fullgraph gates (`B=8`, `conflicts=0`, `0` OOM, `sent/s` tracking), Sleep/WikiOracle trust-set consolidation verification on MPS, and `Teacher`/`Assessment` end-to-end training runs on MPS.
 
 ### Implementation feedback for Gemini (2026-12-18)
+
+- [ ] Repeat the [four-pair CPU check](doc/Testing.md#cpu-reading-order-and-coverage)
+  after reload and on the full 122 cases. Live epoch 10 reached 4/4 ordered
+  pairs, 58/58 deterministic and 52/58 sampled validation. Keep the broader
+  free-reading issue open.
 
 - [ ] **Gemini — investigate and fix the free-reading regression.**
   Two December 12 ArborStudio runs (`20261212-135834-d845de` and
@@ -154,7 +160,7 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   cover the [cleanup plan](doc/plans/2026-12-18-pre-gpu-lock-cleanup.md) (`0/1/0` reads, `0/0/0` solves, `0` steady graphs, `B=16 S=4` Inductor `4.502 sent/s` / `-1,032 MiB` driver, 3× reload `age 1.00` in `64.80–73.93s`).
   Keep both experiments off until Stage 5. Section 7 is a separate round;
   `test/test_unified_operator.py` has 2 clamp-bound follow-up failures from `87574bc9d5`,
-  and the `input_reconstruction` shift (`0.33544 → 0.72285`) remains open to attribute.
+  and the [CPU factorial comparison](doc/Testing.md#identity-credit-and-located-reading) leaves a residual shift beyond the inventory and final candidate bound. Antigravity should repeat the ablations on MPS before attributing the `0.33544 → 0.72285` change.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
   Measure held-out learning, promotion frequency and conditioning over

@@ -146,10 +146,14 @@ def placement(owner, reading, like):
     from RowTime import encoder
     start, end = reading.where.unbind(-1)
     valid = (start >= 0) & (start < registry.capacity) & (end > start)
-    where = registry.band(torch.where(valid, start, -1)).to(like)
+    from Proprioception import where_code
+    where = where_code(registry, reading.where).to(like)
     wires = getattr(reading, 'wires', None)
     if wires is not None:
+        if wires.size(-1) < where.size(-1):
+            wires = torch.cat((wires, where[..., wires.size(-1):]), -1)
         where = torch.where(wires.any(-1, keepdim=True), wires.to(like), where)
+    where = where * valid[..., None]
     tick, stop = reading.when.unbind(-1)
     when = encoder().encode(tick.clamp_min(0), stop.clamp_min(0)).to(like)
     when = when * ((tick >= 0) & (stop > tick))[..., None]
@@ -167,6 +171,11 @@ def mux(pooled, lanes, bands, width, *, sensory=False):
     if bands is None or not lanes.shape[0]:
         return pooled
     native, bands = bands
+    from architecture import WHERE_WIRES, WHEN_WIRES
+    if width + bands.size(-1) > pooled.size(-1) and bands.size(-1) == 2 * WHERE_WIRES + WHEN_WIRES:
+        # A point-width Pi has tied endpoint coefficients. Preserve the clock.
+        start, end, clock = bands.split((WHERE_WIRES, WHERE_WIRES, WHEN_WIRES), -1)
+        bands = torch.cat(((start + end) * .5, clock), -1)
     if width + bands.shape[-1] > pooled.shape[-1]:
         return pooled
     strength = lanes.amax(0).clamp(0, 1)

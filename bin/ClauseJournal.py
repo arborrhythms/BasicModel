@@ -167,13 +167,6 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         return node['value']
     _ev_cache = [None]
     _orders_cache = [None]
-    _case_selected_cache = [None]
-    def _case_selected_at(action):
-        cached = _case_selected_cache[0]
-        if cached is None:
-            cs = number('case_selected')
-            cached = _case_selected_cache[0] = False if cs is None else cs.detach().cpu().tolist()
-        return False if cached is False else bool(cached[action])
     def input_evidence(words):
         # These are input identification poles, never the source's authority.
         evidence = control.leaf_evidence
@@ -289,7 +282,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 mode = operation_modes(rule).get('argin'+str(role+1))
                 binding_order, binding_mode = binding_spec(
                     rule, 'argin'+str(role+1), operand['order'], implicit=True)
-                if (role == 1 and rule.method_name == 'compound'
+                if (role == 1 and rule.method_name == 'modifier'
                         and getattr(operands[0]['rule'], 'method_name', None) == 'pending'):
                     binding_order = operand['order']
                 binding = (binding_order is not None and binding_order >= 0
@@ -567,7 +560,6 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             alternative=node.get('timeline', False), modifiers=tuple(modifiers),
             timeline_order=number('timeline_actions') is not None,
             timeline_values=number('timeline_values'),
-            case_value=(number('case_values')[action] if action is not None and _case_selected_at(action) else None),
             leaf_count=len(node['leaves']),
             origins=program.identity_origins, ids=program.identity_ids, values=number('identity_values'))
 
@@ -632,7 +624,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
     absolute_starts = set(TheGrammar.ws_absolute_starts)
 
     def application_cue(node):
-        if getattr(node['rule'], 'method_name', None) == 'compound':
+        if getattr(node['rule'], 'method_name', None) == 'modifier':
             left = node['children'][0]
             if getattr(left['rule'], 'method_name', None) == 'pending':
                 return left['children'][0]

@@ -122,7 +122,9 @@ def where_code(registry, where):
     occupied endpoints, which locate even a percept of many bytes. A row
     that has attended no place reads nothing."""
     start, end = where.unbind(-1)
-    return registry.band(torch.stack((start, end - 1), -1)).detach().flatten(1)
+    valid = (start >= 0) & (end > start)
+    endpoints = torch.stack((start, end - 1), -1)
+    return registry.band(torch.where(valid[..., None], endpoints, -1)).detach().flatten(-2)
 
 
 class MotorJunctions(NamedTuple):

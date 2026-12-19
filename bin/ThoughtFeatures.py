@@ -79,7 +79,7 @@ def semantic_metadata(meanings):
     return tuple(m.roles.new_tensor(row) for m, row in zip(meanings, rows))
 
 
-def attend_meanings(query, records, *, incomplete=False, reader=None, work=None, space_id=1):
+def attend_meanings(query, records, *, incomplete=False):
     """Attention over detached, actually observed full role payloads.
 
     Records contain (meaning, signed evidence). The query remains live; no
@@ -111,12 +111,4 @@ def attend_meanings(query, records, *, incomplete=False, reader=None, work=None,
     q = (query.roles * query.role_mask.to(query.roles)[:, None]).reshape(-1)
     scores = F.normalize(keys, dim=-1) @ F.normalize(q, dim=0)
     result = torch.softmax(scores, dim=0) @ torch.stack(values)
-    if reader is not None:
-        observation = reader(concept_q=q[None], symbol_q=None,
-            spaces=[dict(id=space_id, keys=keys)], work=None if work is None else (work,))
-        if observation is not None:
-            # Only semantic content is consumed. Occupancy, evidence and the
-            # incomplete flag retain their original measured meanings.
-            result = torch.cat((reader.consume(result[None, :3*width],
-                observation['content'])[0], result[3*width:]))
     return result

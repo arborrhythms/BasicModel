@@ -80,6 +80,7 @@ class STMFlatView(NamedTuple):
     state: torch.Tensor = None
     recency: torch.Tensor = None
     remembered: torch.Tensor = None
+    region: torch.Tensor = None
 
 
 class STMChunks:
@@ -123,6 +124,7 @@ class STMChunks:
     # 1). Set on the root alone; a node a rule or an arrival makes is cleared
     # when it is allocated, so a root rebuilt from the same parts is new.
     REMEMBERED = 23
+    REGION = 24  # half-open native interval, empty [0, 0)
     OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
     IDENTITY_REF, ACTION = 4, 5
     FIELDS =('buffer', 'depth', 'rule', 'block_ends', 'concept_rows',
@@ -130,14 +132,14 @@ class STMChunks:
               'reserved', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
               'chunk_children', 'chunk_named', 'chunk_vine',
-              'chunk_operator', 'chunk_state', 'chunk_recency', 'chunk_remembered')
+              'chunk_operator', 'chunk_state', 'chunk_recency', 'chunk_remembered', 'chunk_region')
     # Partition of batched STM fields into Idea (content/metadata) and
     # Relation (tree topology, vine stack, and relational structure) tensors.
     IDEA_FIELDS = ('buffer', 'rule', 'block_ends', 'concept_rows',
                    'concept_activations', 'chunk_identity', 'chunk_timeline',
                    'chunk_where', 'chunk_when', 'chunk_truth', 'chunk_percepts',
                    'chunk_percept_activity', 'chunk_named', 'chunk_operator',
-                   'chunk_state', 'chunk_recency', 'chunk_remembered')
+                   'chunk_state', 'chunk_recency', 'chunk_remembered', 'chunk_region')
     RELATION_FIELDS = ('chunk_refs', 'chunk_heads', 'chunk_children', 'reserved',
                        'chunk_read', 'chunk_vine', 'depth')
     M0_FIELDS = IDEA_FIELDS
@@ -180,7 +182,7 @@ class STMChunks:
                 longs(fill=-1),
                 floats((STATE_WIRES,)),
                 floats(),
-                longs())
+                longs(), longs((2,)))
 
     @staticmethod
     def block_ends(batch, caps, device):
@@ -337,6 +339,7 @@ class STMChunks:
             state=chunk_state,
             recency=recency,
             remembered=remembered,
+            region=gather(state[STMChunks.REGION], safe) * valid[..., None],
         )
 
     @staticmethod
@@ -533,7 +536,7 @@ class STMChunks:
         return tuple(result)
 
     @staticmethod
-    def closed(state, *, pending=None, compound=None):
+    def closed(state, *, pending=None, modifier=None):
         """``[B]`` bool: whether each row's root is a clause that can be
         remembered: there is a root, and no node at or under it holds an
         operator without an operand. A leaf is closed.
@@ -541,7 +544,7 @@ class STMChunks:
         ``pending``: the operator of an application that waits for its
         operand (``PartsOfSpeech`` ``pending``), a concept, ``None`` where
         the grammar has none. Such a node holds its cue as its child, so it
-        has a child and still waits: it is closed only once a ``compound``
+        has a child and still waits: it is closed only once a ``modifier``
         (that operator's concept) holds it on the left and its operand on
         the right."""
         root = STMChunks.root(state)
@@ -551,11 +554,11 @@ class STMChunks:
         waiting = (operator >= 0) & (children[..., 0] < 0)
         if pending is not None:
             cue = (operator == pending) & (pending >= 0)
-            if compound is not None:
+            if modifier is not None:
                 # A pending root is still open even if another root
                 # has consumed it. Check each use within this clause.
                 left, right = children.unbind(-1)
-                takes = (operator == compound) & (compound >= 0) & (right >= 0)
+                takes = (operator == modifier) & (modifier >= 0) & (right >= 0)
                 bad_left = (left >= 0) & cue.gather(1, left.clamp_min(0)) & ~takes
                 bad_right = (right >= 0) & cue.gather(1, right.clamp_min(0))
                 cue = (cue & (slots == root[:, None])) | bad_left | bad_right
@@ -1279,6 +1282,14 @@ class STMChunks:
             st_old = STMChunks.gather(state[STMChunks.STATE], older.clamp_min(0)[:, None])[:, 0]
             joined_state = torch.maximum(st_new, st_old)
             result[STMChunks.STATE] = STMChunks.write(result[STMChunks.STATE], node, joined_state, binary & valid)
+        if len(state) > STMChunks.REGION:
+            regions = state[STMChunks.REGION]
+            a = STMChunks.gather(regions, older.clamp_min(0))
+            b = STMChunks.gather(regions, newest.clamp_min(0))
+            lo = torch.minimum(torch.where(a[:, 1] > a[:, 0], a[:, 0], b[:, 0]),
+                               torch.where(b[:, 1] > b[:, 0], b[:, 0], a[:, 0]))
+            span = torch.stack((lo, torch.maximum(a[:, 1], b[:, 1])), 1)
+            result[STMChunks.REGION] = STMChunks.write(result[STMChunks.REGION], node, span, binary)
         truth_action = getattr(choice, 'truth_action', None)
         if truth_action is not None:
             from FieldLogic import scoped_truth
@@ -2389,7 +2400,7 @@ class Memory(MemoryStore, nn.Module):
             """The reference a relation holds for the idea at ``row``."""
             return (OCCURRENCE, self.row_name(row))
 
-        def write_wff(self, clauses, *, trust=1., limit=1, owner=None):
+        def write_wff(self, clauses, *, trust=1., limit=1, owner=None, witnesses=None):
             """Write the sentence as one tree, including clauses joined in STM.
 
             ``clauses``: a sequence, each a mapping of one clause's record
@@ -2415,7 +2426,7 @@ class Memory(MemoryStore, nn.Module):
             The write is planned before a row is touched. Returns ``roots``
             (the row of the sentence's root); ``None`` and nothing written where the store has not
             the room."""
-            if self._defer_idea_op('write_wff', clauses, trust=trust, limit=limit, owner=owner):
+            if self._defer_idea_op('write_wff', clauses, trust=trust, limit=limit, owner=owner, witnesses=witnesses):
                 return None
             from RecalledTrees import describe, validate_admission, CONCEPT, LEFT
             if owner is None:
@@ -2490,7 +2501,12 @@ class Memory(MemoryStore, nn.Module):
                     self._has_trees = True
                     self._observation_revision = None
                 written.append(row)
-            return dict(roots=tuple(written[index] for index in roots))
+            seats = tuple(written[index] for index in roots)
+            if witnesses is not None and hasattr(self, 'ltm_settled'):
+                for row, witness in zip(seats, witnesses, strict=True):
+                    self.ltm_choose_witness[row].copy_(witness)
+                    self.ltm_settled[row] = False
+            return dict(roots=seats)
 
         def operands_of(self, row):
             """The rows of the operands of the idea at ``row``, by position:
@@ -2566,6 +2582,9 @@ class Memory(MemoryStore, nn.Module):
             if owner is not None:
                 removed = [self.occurrence_of(row) for row in range(n_before) if row not in kept_set]
             if len(keep_sorted) < n_before:
+                if hasattr(self, 'ltm_settled'):
+                    from IdentityCredit import settle_birth
+                    settle_birth(self, [i for i in range(n_before) if i not in kept_set], used=False)
                 self._forget_transitions(keep)
             temporal = self.__dict__.get('_temporal_owner')
             if temporal is not None and temporal() is not None and len(keep_sorted) < n_before:
@@ -2575,7 +2594,7 @@ class Memory(MemoryStore, nn.Module):
             for name in self.columns:
                 value = getattr(self, name)
                 retained = value.index_select(0, keep) if keep.numel() else None
-                value.fill_(-1 if name == 'episodic_concepts' else 0)
+                value.fill_(-1 if name == 'episodic_concepts' else int(name == 'ltm_settled'))
                 if name == 'referent':
                     value[:, 1] = -1
                 if retained is not None:
@@ -4845,12 +4864,27 @@ class MediumTermMemory(Memory):
         if getattr(self, 'bind_links', None) is not None:
             self.bind_links.sweep_deleted(stream)
 
+    def state(self):
+        saved = self.reference_ledger.state()
+        saved['identity_graph'] = {k: v.cpu() for k, v in self.bind_links.snapshot().items()}
+        return saved
+
     def restore(self, state, *, device=None):
-        if state is None and hasattr(self, 'bind_links') and self.bind_links is not None:
-            self.bind_links.reset()
+        graph = None if state is None else state.get('identity_graph')
+        if graph is not None:
+            for key, buf in self.bind_links.named_buffers():
+                if key not in graph or graph[key].shape[1:] != buf.shape[1:] or graph[key].dtype != buf.dtype:
+                    raise ValueError('invalid identity graph column ' + key)
+            if any(len(value) != len(graph['sigma_weight']) for value in graph.values()):
+                raise ValueError('different stream counts in identity graph')
         self.__dict__.pop('_tree_pins', None)
         self.__dict__.pop('_tree_store', None)
         self.reference_ledger.restore(state, device=device)
+        if graph is None:
+            self.bind_links.reset()
+        else:
+            self.bind_links.resize_streams(len(graph['sigma_weight']), device)
+            self.bind_links.restore(graph)
 
     def __getattr__(self, name):
         try:
@@ -4979,6 +5013,9 @@ class LongTermMemory(Memory, Memory.Ideas):
     def _write_point(self,row,point):
         from RowTime import name_row
         self.slots[row].copy_(point)
+        if hasattr(self, 'ltm_settled'):
+            self.ltm_choose_witness[row].zero_()
+            self.ltm_settled[row] = True
         self._write_name(row, name_row(self))
 
     def retain_ideas(self, source, rows, names, referents):
@@ -5002,6 +5039,9 @@ class LongTermMemory(Memory, Memory.Ideas):
         end = first + sum(rows.numel() for _, rows, _, _ in selections)
         if end > self.capacity:
             raise OverflowError('LTM0 construction capacity exhausted')
+        if hasattr(self, 'ltm_settled'):
+            self.ltm_choose_witness[first:end].zero_()
+            self.ltm_settled[first:end] = True
         names = torch.cat([names for _, _, names, _ in selections])
         referents = torch.cat([refs for _, _, _, refs in selections])
         for column in ('slots', 'trust', 'activity', 'episodic_concepts', 'episodic_values'):
@@ -5100,6 +5140,9 @@ class LongTermMemory(Memory, Memory.Ideas):
         elif int(state[prefix+'tree_schema']) != int(self.tree_schema):
             raise ValueError('unsupported durable tree schema')
         self._import_legacy_orders(state, prefix)
+        if hasattr(self, 'ltm_settled') and prefix+'ltm_settled' not in state:
+            state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
+            state[prefix+'ltm_choose_witness'] = torch.zeros_like(self.ltm_choose_witness)
         allowed={*self.columns,*self.auxiliary}
         for key in tuple(state):
             if key.startswith(prefix) and key[len(prefix):] not in allowed:

@@ -3268,7 +3268,6 @@ class GrammarLayer(Layer):
     footprint_reads = ('form', 'meaning', 'poles')
     footprint_writes = ('form', 'meaning')
     field_eligible = False
-    case_head_role = 0
     inverse_kind = None
     clause_form = None
     head_role = 0
@@ -3319,8 +3318,6 @@ class GrammarLayer(Layer):
         from MeaningCodes import compose
         if self.meaning_rule is not None:
             meaning = compose(self.meaning_rule, *meanings)
-        elif callable(getattr(self, 'compose_case_meaning', None)):
-            meaning = self.compose_case_meaning(*meanings, view=kwargs.get('case_view'))
         elif getattr(self, 'meaning_action', None) is not None:
             context = {} if action_context is None or self.rule_name == 'modifier' else dict(action_context)
             if context.get('object_value') is not None:
