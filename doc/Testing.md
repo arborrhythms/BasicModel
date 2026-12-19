@@ -8809,3 +8809,33 @@ Merged onto `a86eaeeb2c`:
 - Single-kernel calls lose to MLX boundary overhead (`~0.18–0.20 ms`/call, CPU/unified-memory inputs only): `OperatorCritic` 1-round `0.247 ms` MLX vs `0.108 ms` MPS Inductor (`0.44×`); `FieldPi._field_pool_core` `bf16` `W=16` `0.324 ms` vs `0.185 ms` (`0.57×`), `W=47` `0.467 ms` vs `0.371 ms` (`0.79×`).
 - Multi-round calls win decisively with bit-exact `0.00` parity and `1` partition: `OperatorCritic` 10-round **`0.791 ms` MLX vs `0.906 ms` Inductor (`1.15×`)**; 50-round **`2.910 ms` MLX vs `4.466 ms` Inductor (`1.53×`, `0.054` vs `0.089 ms/round`)**.
 - Two blockers on `main`: (1) `bin/export_mlx.py` fails Phase 1 (`STM batch exceeds its constructed nStreams`) and still imports `executorch.backends.apple.mlx` instead of `executorch.backends.mlx.partitioner.MLXPartitioner`; (2) `ContinuousBrick.replay` splits into `3` partitions due to `4` `aten.gather.default` calls.
+
+## Single-pump failures and the two-place band (claude/post-integration-tier1, 2026-12-19)
+
+CPU (`BASICMODEL_DEVICE=cpu`), local and on ArborStudio. The branch contains `main` `54660665f8`.
+
+| Found | Change |
+|---|---|
+| A radix part's place was written one point wide into a band that holds a start and an end; every configuration on that path stopped with a shape mismatch. | `_embed_radix` uses the indices resolved at construction (`e689bc1753`). |
+| `encode_place` read any two places in a row as the corners of one region, so a row of two positions took one merged code. | `encode_region` takes corners; `encode_place` takes places (`90020ba82d`). |
+| Provisioning swapped in a memory built without the concept width, so its links kept one number of each concept. | It is built at the caller's width (`90020ba82d`). |
+| The pump's round allowance counted tiles. A tiler with no learned boundary gives a sentence as one tile, so a seven-word truth ended after 12 rounds. | The pump is allowed the bound its history reserves (`8570a099cf`). |
+| A kept one-leaf idea had no place. | The close gives it its node's, and leaves an idea that has a place as it is (`9d279f9d79`, `e427a65781`). |
+| A tree the close turned down was not charged as silence, and a supplied choice was credited as if drawn. | `9d279f9d79`. |
+| A trial read kept its rows of the request slab. | `03c03257e3`. No slab overflow recurs; the leak is not shown to be the cause of the original 22. |
+| Place cones failed on a bank with no slots. | `e427a65781`. |
+
+Most of the other changes are tests that named the old band width.
+
+| Full CPU sweep on ArborStudio (`test/test_report.py`) | Cases | Passed | Failed | Errors | Skipped | Seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| `1ed8f69ded` | 9,424 | 8,476 | 591 | 1 | 336 | 3,081 |
+| `8570a099cf` | 9,430 | 8,860 | 213 | 1 | 336 | 3,231 |
+
+Of the 214 left at `8570a099cf`, 185 also failed on `main` `54660665f8` when rerun there. The other 29:
+
+- 11 were this branch's: fixtures it had widened, read by tests with a literal 16. They are fixed after the sweep, with one more in `test_stm_chunk_gates.py` that fails on `main` too. Only tests changed, and their four files were rerun.
+- 4 are `test_doc_links.py`, which needs the parent repository's `doc/`.
+- The remaining 14 fail on both trees, or passed in three reruns on the branch. `test_brick_host_boundary.py` `[1-8]`, `[2-4]`, `[2-8]` fail only in the sweep.
+
+Age gate at `8570a099cf` on ArborStudio, run alone after the sweep: passed with reload, age 1.00, `one word` 8/8, `recognise a form` 8/8, echo 19/19, `Felix` 10/11, speed 1.16, chart speed 3.32, 91 s.

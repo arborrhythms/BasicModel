@@ -89,12 +89,12 @@ def test_content_cue_is_pushed_at_the_end_of_the_vine_with_stored_stamp_and_iden
     from Queries import ThoughtLTMCapability
     store,rows,_,_,_,chain = pending_chain()
     owner = store._concept_owner()
-    owner.stm = ShortTermMemory(batch=1,capacity=8,concept_dim=16)
+    owner.stm = ShortTermMemory(batch=1,capacity=8,concept_dim=store.nDim)
     from clock_fixtures import for_stm
     clock = for_stm(owner.stm)
     for key in tuple(owner.mtm.entries):owner.mtm.forget(key)
     for number in range(1,8):
-        state,_ = chunks.deposit(owner.stm.state,torch.full((1,16),number/10),torch.tensor([True]))
+        state,_ = chunks.deposit(owner.stm.state,torch.full((1,store.nDim),number/10),torch.tensor([True]))
         owner.stm.set_state(state)
     old = owner.stm.state[chunks.READ].clone()
     reader = ThoughtLTMCapability(store=lambda:store,equal=lambda *_:0.,tau_id=.9)
@@ -113,7 +113,7 @@ def test_content_cue_is_pushed_at_the_end_of_the_vine_with_stored_stamp_and_iden
     assert int(chunks.at(state)[0]) == 7
     assert all(owner.mtm.token_of(store.occurrence_of(row)) is not None for row in rows)
     # The tree now holds eight nodes; the next arrival is dropped.
-    state,index = chunks.deposit(state,torch.full((1,16),.9),torch.tensor([True]))
+    state,index = chunks.deposit(state,torch.full((1,store.nDim),.9),torch.tensor([True]))
     assert index.tolist() == [-1]
 
 
@@ -143,7 +143,7 @@ def test_expired_and_promoted_transient_ids_cannot_alias_resident_chunks():
 def test_unpublished_timeline_cannot_survive_as_a_recent_identity(monkeypatch):
     from test_clause_acceptance import SentenceFixture
     f = SentenceFixture(monkeypatch)
-    row = f.store.append_meaning(ConceptualMeaning.from_description(torch.eye(16)[0]))
+    row = f.store.append_meaning(ConceptualMeaning.from_description(torch.eye(f.store.nDim)[0]))
     key = f.store.occurrence_of(row)
     f.cs.mtm.open(key,kind=None,when=1,value=f.store.slots[row],pending=False)
     f.cs.mtm.record_link(key,key,0,kind='reference',order=1)

@@ -412,11 +412,12 @@ def test_an_empty_query_concludes_its_unanswered_operand_not_the_request(monkeyp
     from MemoryIndex import configure_model_index
     from QueryWork import QueryWorkBudget
     from ThoughtReferences import evidence_pair, open_slots
+    from test_cs_sparse_weights import _D
     from test_normal_thought_controller import _catalog_world
     model, registry, memory, part, _whole = _catalog_world()
-    store = model.symbolSpace.ltm_store = __import__('Memory').Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store = model.symbolSpace.ltm_store = __import__('Memory').Ideas(_D, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     configure_model_index(model, store)
-    cue = replace(ConceptualMeaning.from_description(torch.eye(16)[0]), role_refs=(part, None, None))
+    cue = replace(ConceptualMeaning.from_description(torch.eye(_D)[0]), role_refs=(part, None, None))
     with model._query_boundary_scope((0,)):
         context = model._thought_grammar_context(cue, row=0, work=QueryWorkBudget(256), continuation=None)
         question = registry.form('recall', cue, context=context)
@@ -441,18 +442,19 @@ def test_an_empty_read_inside_a_conclusion_writes_its_operand_recursively():
     from QueryWork import QueryWorkBudget
     from ThoughtReferences import evidence_pair, with_slots
     from ThoughtStream import integrate, write
+    from test_cs_sparse_weights import _D
     from test_normal_thought_controller import _catalog_world
     model, registry, _memory, part, _whole = _catalog_world()
-    store = model.symbolSpace.ltm_store = __import__('Memory').Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
+    store = model.symbolSpace.ltm_store = __import__('Memory').Ideas(_D, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     configure_model_index(model, store)
-    cue = replace(ConceptualMeaning.from_description(torch.eye(16)[0]), role_refs=(part, None, None))
+    cue = replace(ConceptualMeaning.from_description(torch.eye(_D)[0]), role_refs=(part, None, None))
     row = store.append_meaning(cue)
     with model._query_boundary_scope((0,)):
         context = model._thought_grammar_context(cue, row=0, work=QueryWorkBudget(256), continuation=None)
         request = registry.form('recall', store.occurrence_of(row), context=context)
         result = registry.execute(request, context)
         child = integrate(registry, request, result, (), stm=model.conceptualSpace.stm)
-        parent = with_slots(replace(ConceptualMeaning.from_description(torch.eye(16)[1]),
+        parent = with_slots(replace(ConceptualMeaning.from_description(torch.eye(_D)[1]),
             role_refs=(('constituent', 0), None, None), constituents=(child,)), (), pair=(0., 0.))
         index = write(model, parent, row=0)
     retained = store.meaning_of(store.location(store.meaning_of(index).role_refs[0]))
