@@ -117,9 +117,9 @@ def test_sentence_boundary_cuts_prior_writes_and_retains_perception(tmp_path, mo
             old = torch.autograd.grad(cost, first_choices, allow_unused=True, retain_graph=True)
             assert all(value is None for value in old)
             evidence_grad, sigma_grad = torch.autograd.grad(cost,
-                (opening_evidence[-1], model._concept_owner().order_zero.value),
+                (opening_evidence[-1], model._concept_owner().order_zero.candidate_weight),
                 allow_unused=True, retain_graph=True)
-            assert all(g is not None and torch.isfinite(g).all() for g in (evidence_grad, sigma_grad))
+            assert all(g is not None and torch.isfinite(g).all() and g.any() for g in (evidence_grad, sigma_grad))
         result = original_step(loss)
         steps.append(1)
         return result

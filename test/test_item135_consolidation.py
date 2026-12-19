@@ -166,9 +166,9 @@ def test_empty_pending_leaves_all_parameters_unchanged():
     assert torch.equal(pi.svd_u, snap["p_u"])
 
 
-def _seed_store_rows():
+def _seed_store_rows(**options):
     from test_cs_sparse_weights import _cs, _mint_row
-    cs = _cs(nS=64, order=3)
+    cs = _cs(nS=64, order=3, **options)
     store = cs._concept_allocator.layer(0)
     a_id, b_id = cs.new_concept(), cs.new_concept()
     a_row = _mint_row(cs, 0, a_id)

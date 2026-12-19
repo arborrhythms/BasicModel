@@ -158,7 +158,7 @@ def test_tree_operands_survive_release_sleep_reload_and_recall(tmp_path, limit):
     from test_sleep_implicit_raising import _reload, _sleep
     from test_item135_consolidation import _seed_store_rows
     from test_item11_state_and_wff import _clause_of
-    cs, *_ = _seed_store_rows()
+    cs, *_ = _seed_store_rows(dim=36)  # wide enough for a place and a time
     store = LTM0(cs.nDim, capacity=16)
     basis = torch.eye(cs.nDim)
     state = C.empty(1, 3, cs.nDim, order_caps=(8, 8))

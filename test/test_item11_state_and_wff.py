@@ -387,13 +387,13 @@ def test_one_tree_keeps_distinct_operand_times_and_seated_orders():
     from OrderContract import rule_id
     import weakref
     for difference in ('time', 'order'):
-        store = LTM0(24, capacity=8, percept_width=16, content_width=8)
-        a = torch.randn(24)
+        store = LTM0(36, capacity=8, percept_width=28, content_width=8)
+        a = torch.randn(36)
         b = a.clone()
         if difference == 'time':
             b[store.when_start] += 1
         clause = _clause_of(_stm_tree([a, b, a + b], [(-1, -1), (-1, -1), (0, 1)], [2]))
-        owner = _cs(nS=64, order=3, dim=24)
+        owner = _cs(nS=64, order=3, dim=36)
         store._concept_owner = weakref.ref(owner)
         clause['rows'][0] = _mint_row(owner, 0, owner.new_concept())
         clause['rows'][1] = (_mint_row(owner, 2, owner.new_concept())
