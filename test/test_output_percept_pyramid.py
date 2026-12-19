@@ -64,9 +64,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
         record = last_round(rounds, **kwargs)
         place = Proprioception.rows(rounds.history.logits.shape[-1])
         location = state.last_where.clone()
-        endpoints = location.clone()
-        endpoints[:, 1] -= 1
-        expected = model.where_registry.band(endpoints).flatten(1)
+        expected = model.where_registry.span_band(location)
         torch.testing.assert_close(record[:, place['where']], expected.to(record))
         torch.testing.assert_close(record[:, place['now']],
                                    model.present_code().expand(len(location), -1).to(record))
