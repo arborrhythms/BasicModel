@@ -15126,9 +15126,6 @@ class BasicModel(BaseModel):
             _ss._staged_unit_parent = None
             _ss._staged_word_primitive_counts = None
             _ss._staged_word_property_spans = None
-        # Drop the global-attention soft-read (consume-once; the consumer in
-        # Finish read it earlier this forward) so a stale obs can never leak
-        # into the next forward's head.
 
     def set_sentence_expectation(self, enabled):
         """Toggle expectation without replacing understanding or What memory.

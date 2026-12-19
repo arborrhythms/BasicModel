@@ -185,7 +185,7 @@ def test_real_next_batch_matches_checkpoint_losses_and_kept_programs(tmp_path, m
             if bool(active[b]):
                 entry = observation['entries'][b]
                 selected.append(None if entry is None else fingerprint({key: getattr(entry, key)
-                    for key in ('actions', 'word_ids', 'case_values', 'case_selected')}))
+                    for key in ('actions', 'word_ids')}))
         result = original(model, state, sid, active, observation)
         programs.extend(selected)
         return result

@@ -167,10 +167,11 @@ grammar-to-vector-composition reading of sentence meaning.
 
 ### Addressable attention — the typed `.where`
 
-The answer-owned `PrimedSymbolReader` (`bin/Attention.py`)
-ranges over a **typed addressable space**: one choice competes across every
-store at once and emits a typed `.where` = `(space-id, bracket)` plus a soft-read
-$\sum_k \alpha_k \cdot \mathrm{key}_k$. Six stores (the `SPACE_*` ids):
+A separate reader (`PrimedSymbolReader`) once chose among these stores for
+the answer. It was retired with the
+[minimalistic grammar](plans/2026-12-18-minimalistic-grammar-retirement.md);
+an answer now comes from the same rounds that read. The stores it ranged over
+remain the model's **typed addressable space**:
 
 | id | store |
 |---|---|
@@ -181,10 +182,8 @@ $\sum_k \alpha_k \cdot \mathrm{key}_k$. Six stores (the `SPACE_*` ids):
 | `WHOLE` | the WholeSpace property codebook (whole-percepts only) |
 | `SYMBOL` | the symbols, rows of the Pi above order zero |
 
-`PART`/`WHOLE` appear whenever their tower has a codebook. Pointing `.where` at a codebook/LTM store is recall; at the input
-window it is reading — one mechanism, the type tag distinguishes them. The
-selected read enters the answer through a gate initialized at zero, so output
-loss trains retrieval.
+`PART`/`WHOLE` appear whenever their tower has a codebook. Attending to a codebook or to LTM is recall; attending to the input
+window is reading.
 
 A symbol is held apart from its concept: it has no vector, place, form or
 trust read as a direction, and its value is the activation of its row.

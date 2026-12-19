@@ -828,7 +828,7 @@ def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step
     import re
     # A count of the rows with a spare seat (a tensor's size) is no column.
     pattern = re.compile(r'(?<!new_full\(\(store\.)nOutput\s*\+\s*1|\(\s*n\s*\+\s*1\s*\)|_bias\s*\+\s*1')
-    readers = ('Layers.py', 'Spaces.py', 'FieldProjection.py', 'CaseSelection.py', 'DefinitionFold.py')
+    readers = ('Layers.py', 'Spaces.py', 'FieldProjection.py', 'DefinitionFold.py')
     found = [(name, number, line.strip()) for name in readers
              for number, line in enumerate(Path('bin', name).read_text().splitlines(), 1)
              if pattern.search(line)]

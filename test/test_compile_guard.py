@@ -230,14 +230,14 @@ def test_whole_sentence_stm_tensor_write_does_not_guard_or_update_host_depth():
 
 
 def test_output_semantic_banks_are_declared_but_their_widths_are_fixed():
-    def walk(x, *, basis=None, constituents=None, case_bank=None, whole_bank=None):
-        return x + sum(value.sum() for value in (basis, constituents, case_bank, whole_bank)
+    def walk(x, *, basis=None, constituents=None, whole_bank=None):
+        return x + sum(value.sum() for value in (basis, constituents, whole_bank)
                        if value is not None)
     call = guarded_compile(walk, initial_phase=output_walk_phase,
                            backend='eager', fullgraph=True, dynamic=False)
     x = torch.ones(2)
     for _ in range(2):
-        for banks in ({}, dict(basis=x), dict(basis=x, constituents=x, case_bank=x, whole_bank=x)):
+        for banks in ({}, dict(basis=x), dict(basis=x, constituents=x, whole_bank=x)):
             torch.testing.assert_close(call(x, **banks), walk(x, **banks))
     with pytest.raises(RuntimeError, match='Unexpected model recompilation.*walk'):
         call(x, basis=torch.ones(3))

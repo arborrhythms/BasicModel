@@ -59,7 +59,7 @@ def test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar(
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
     from reading_fixtures import take_binary_rules
-    take_binary_rules(model, monkeypatch, operation='compound')
+    take_binary_rules(model, monkeypatch, operation='modifier')
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     try:
         from nomination_fixtures import nominated_forms

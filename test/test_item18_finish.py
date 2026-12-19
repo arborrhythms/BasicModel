@@ -113,11 +113,8 @@ def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):
 
 def name_then_output(model):
     """``symbolize`` and ``interpret``, the two steps of naming, preferred by hand over every other choice of the
-    walk (``generation_fixtures.prefer``) until it is taken. Kept only
-    for the test of a reference without semantic support: taught naming
-    (:func:`teach_naming`) also trains ``answer_attention.consume_gate``,
-    so the zero point then reaches the walk with attention's content added
-    (an open question for Alec, group-L.md)."""
+    walk (``generation_fixtures.prefer``) until it is taken. For the test of a reference
+    without semantic support."""
     language = model.languageSpace
     if language.name_action is not None:
         from generation_fixtures import prefer

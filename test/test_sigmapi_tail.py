@@ -40,10 +40,9 @@ def test_mlp_transform_chooser_sigmapi_paths_and_reload():
     assert torch.isfinite(copy_s).all() and torch.isfinite(apply_s).all()
 
     reduced = torch.randn(B, N - 1, 2, d_model)
-    ref_ctx = torch.randn(B, N - 1, 2, 2 * d_model)
     c2, r2 = ch_sp.score_binary(
         x, reduced, what_ctx=what_ctx, op_indices=torch.tensor([2, 3]),
-        reference_ctx=ref_ctx, budget=budget,
+        budget=budget,
     )
     assert c2.shape == (B, N, 1) and r2.shape == (B, N - 1, 2)
     assert torch.isfinite(c2).all() and torch.isfinite(r2).all()

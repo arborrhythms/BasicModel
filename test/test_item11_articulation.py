@@ -161,18 +161,6 @@ def test_pending_gain_learns_only_on_buffered_units():
     assert read().count_nonzero() == 1
 
 
-def test_single_sleep_claim_cannot_consume_two_sentence_streams():
-    from Models import BasicModel
-    claim = torch.rand(1, 1, 8)
-    owner = NS(answer_attention=NS(consume=lambda idea, content, **kw: idea + content[:, None]),
-               perceptualSpace=NS(subspace=None), _answer_attention_step=lambda *args, **kw: None,
-               _answer_attention_obs={'content': torch.ones(2, 8)})
-    assert BasicModel._generation_read(owner, claim) is claim
-    assert owner._answer_attention_obs is None
-    owner._answer_attention_obs = {'content': torch.ones(1, 8)}
-    assert torch.equal(BasicModel._generation_read(owner, claim), claim + 1)
-
-
 def test_short_decision_history_keeps_last_receipt():
     from SentenceAttends import Attends
     path = NS(_walk_state=NS(live=torch.ones(2, 1, dtype=torch.bool)),

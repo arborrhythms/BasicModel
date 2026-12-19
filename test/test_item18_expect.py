@@ -89,7 +89,7 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         from reading_fixtures import read_in_source_order
         read_in_source_order(model, monkeypatch)
         from reading_fixtures import take_binary_rules
-        take_binary_rules(model, monkeypatch, operation='compound')
+        take_binary_rules(model, monkeypatch, operation='modifier')
         omit_second(monkeypatch, model, column=2)
         optimizer = model.getOptimizer(lr=.01)
         for presentation in range(200):

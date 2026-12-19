@@ -4,7 +4,7 @@ def _output_generate_walk(self, event, budget, stamped_events=False,
                           targets=None, sample_actions=False,
                           basis=None, basis_valid=None, candidate_limit=16,
                           *, basis_priming=None, return_trace=False,
-                          return_candidates=False, case_bank=None,
+                          return_candidates=False,
                           initial_depth=None, require_symbols=True,
                           constituents=None, constituent_valid=None, constituent_families=None,
                           terminal_valid=None, whole_bank=None):
@@ -31,8 +31,6 @@ def _output_generate_walk(self, event, budget, stamped_events=False,
     basis, basis_valid, basis_priming = map(own, (basis, basis_valid, basis_priming))
     constituents, constituent_valid = map(own, (constituents, constituent_valid))
     terminal_valid, n_live0 = own(terminal_valid), own(n_live0)
-    if case_bank is not None:
-        case_bank = type(case_bank)(*(own(value) for value in case_bank))
     if whole_bank is not None:
         whole_bank = type(whole_bank)(*(own(value) for value in whole_bank))
     draws = torch.rand(B, T, device=event.device) if sample_actions else None
@@ -68,7 +66,7 @@ def _output_generate_walk(self, event, budget, stamped_events=False,
         with torch.set_grad_enabled(torch.is_grad_enabled() and (not selected_graph or first_graph)):
             menu_options = dict(
                 basis=basis, basis_valid=basis_valid, priming=basis_priming,
-                limit=candidate_limit, case_bank=case_bank,
+                limit=candidate_limit,
                 constituents=constituents, constituent_valid=constituent_valid,
                 constituent_families=constituent_families,
                 require_symbols=require_symbols, terminal_valid=terminal_valid, whole_bank=whole_bank)
@@ -94,7 +92,7 @@ def _output_generate_walk(self, event, budget, stamped_events=False,
         if selected_graph:
             left, right = selected_inverse(language, parent, choice, live & ~missing,
                 basis=basis, basis_valid=basis_valid, priming=basis_priming,
-                limit=candidate_limit, case_bank=case_bank, constituents=constituents,
+                limit=candidate_limit, constituents=constituents,
                 constituent_valid=constituent_valid, require_symbols=require_symbols, whole_bank=whole_bank)
         binary = live & (choice < R2) & (depth < N) & ~missing
         unary = live & (choice >= R2) & (choice < stop) & ~missing

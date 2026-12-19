@@ -29,7 +29,7 @@ def inventory_kind(file, function, reason):
                 'Understanding.py', 'ReadingIndex.py', 'ReferenceContext.py', 'HeldConcepts.py',
                 'Interpret.py', 'IdeaStack.py', 'IdentityRows.py', 'FormCentroids.py'):
         return 'M'
-    if file in ('CaseSelection.py',) or 'menu' in function or 'propose_actions' in function:
+    if 'menu' in function or 'propose_actions' in function:
         return 'U'
     if file in ('IntuitionField.py', 'LookForecast.py', 'WhereRegistry.py', 'MemoryActivity.py',
                 'FamiliarTier.py', 'Expectation.py', 'FieldReverse.py', 'Memory.py', 'Layers.py', 'Spaces.py', 'BasicPercepts.py', 'FeatureTable.py',

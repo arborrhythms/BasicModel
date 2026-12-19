@@ -412,9 +412,7 @@ root is never normalized by its own norm. Thus the reader remains affine and
 the sum control remains additive. This scaling is a reader operation and never
 changes composition or stored meanings.
 
-The learned `PrimedSymbolReader` is excluded from `_forward_head` for every
-configuration. Its scorer and consume gate remain available to
-`reverseOutput` and to the row-owned STM/LTM reads of selected thought.
+No learned reader stands between the root and `_forward_head`.
 Generation consumes an owned operand without changing the reconstruction
 carrier. Thought preserves its metadata and charges its shared work meter.
 Keys remain detached. No numeric gate can learn a nonlinear bag-of-words

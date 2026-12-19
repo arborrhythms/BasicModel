@@ -26,16 +26,15 @@ def test_inverse_recovers_each_lane_from_an_against_only_candidate(name, stance)
 @pytest.mark.parametrize('count', (2, 7, 33))
 def test_initial_reference_candidates_are_uniform_and_the_difference_can_learn(count, sigma_pi):
     from Language import MLPTransformChooser
-    from chooser_fixtures import module_weights, trunk_weight
+    from chooser_fixtures import trunk_weight
     chooser = MLPTransformChooser(d_model=8, n_copy=1, n_op=1, binding_choices=True, sigma_pi=sigma_pi)
     source = torch.randn(2, 2, 8)
     # Wide candidate magnitudes expose why shrinking random weights alone
     # cannot establish the conditional initialization contract.
     candidates = torch.randn(2, 2, count, 8) * torch.logspace(-2, 2, count)[None, None, :, None]
-    context = torch.randn(2, 2, count, 18)
     def scored():
         return chooser.score_unary(source, candidates,
-            op_indices=torch.zeros(count, dtype=torch.long), reference_ctx=context)[1]
+            op_indices=torch.zeros(count, dtype=torch.long))[1]
     logits = scored()
     torch.testing.assert_close(logits.softmax(-1), torch.full_like(logits, 1 / count),
                                rtol=0, atol=0)
@@ -43,14 +42,13 @@ def test_initial_reference_candidates_are_uniform_and_the_difference_can_learn(c
     if sigma_pi:
         # The Sigma/Pi head's last stage starts at zero: the first cost
         # reaches that top alone. One step on it, and the next cost reaches
-        # the reference reader and the trunk below.
+        # the trunk below.
         top = chooser.sp_head.stages[-1].sigma.weight
         assert bool(top.grad.ne(0).any())
         with torch.no_grad():
             top.sub_(top.grad)
         chooser.zero_grad(set_to_none=True)
         (-scored().log_softmax(-1)[..., 0].mean()).backward()
-    assert any(p.grad is not None and bool(p.grad.ne(0).any()) for p in module_weights(chooser.reference_choice))
     if sigma_pi:
         # One trunk reads the slot and the candidate together.
         assert bool(trunk_weight(chooser).grad.ne(0).any())

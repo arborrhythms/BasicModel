@@ -359,8 +359,8 @@ def test_think_additive_and_cognize_curried_step_in_field_step():
     assert float(pumped.current[0, combined, 0].detach()) > 0.2
 
 
-def test_implies_compound_and_pending_reverse_on_graph():
-    from Language import CompoundLayer, ImpliesLayer, PendingLayer
+def test_implies_and_pending_reverse_on_graph():
+    from Language import ImpliesLayer, PendingLayer
 
     owner, _, basic, upper = _build_two_order_world(not_scale=0.0)
     n_vec = torch.zeros(owner.nVectors, 1, 1, 2)
@@ -372,14 +372,11 @@ def test_implies_compound_and_pending_reverse_on_graph():
         composed, _ = IP.compose_curried(owner, (n_vec, v_vec))
         event = torch.cat((torch.zeros_like(composed[:order1_start]), composed[order1_start:]), 0)
 
-    imp = ImpliesLayer()
-    cmp_layer = CompoundLayer()
-    for layer in (imp, cmp_layer):
-        left, right = layer.reverse(event, owner=owner)
-        # Distinct antecedent vs consequent (subject vs delayed predicate), never (parent, parent).
-        assert not torch.allclose(left, right)
-        assert int(left[:order1_start, 0, 0, 0].argmax()) == basic[0]
-        assert int(right[:order1_start, 0, 0, 0].argmax()) == basic[2]
+    left, right = ImpliesLayer().reverse(event, owner=owner)
+    # Distinct antecedent vs consequent (subject vs delayed predicate), never (parent, parent).
+    assert not torch.allclose(left, right)
+    assert int(left[:order1_start, 0, 0, 0].argmax()) == basic[0]
+    assert int(right[:order1_start, 0, 0, 0].argmax()) == basic[2]
 
     pending = PendingLayer()
     assert getattr(pending, "meaning_kernel", None) is None

@@ -77,8 +77,8 @@ def test_every_rule_with_a_kernel_names_a_concept(built):
     print('kernels', names)
     assert len(names) == len(set(names)) >= 10
     assert len({concept for concept, _, _, _ in table}) == len(table)
-    # bind's referent and compound's cases are not functions of their children.
-    assert not {'bind', 'compound', 'swap'} & set(names)
+    # bind's referent is not a function of its children.
+    assert not {'bind', 'swap'} & set(names)
 
 
 def test_the_tree_computed_at_once_equals_what_each_rule_stored(built):
@@ -157,15 +157,17 @@ def test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it(tmp_pat
     # The cut is taught on a separate grammar. Record only the sentence
     # model's trees so every recorded operator belongs to its evaluator.
     taught_cut()
+    import GraphTree
     seen = []
-    name = C.name_operator
+    attach = GraphTree._attach_tree
 
-    def recorded(state, choice):
-        out = name(state, choice)
-        if bool(choice.applied.any()):
-            seen.append(tuple(value.detach().clone() for value in out))
+    def recorded(*args):
+        out = attach(*args)
+        tree, applied = out[0], out[5]
+        if bool(applied.any()):
+            seen.append(tuple(value.detach().clone() for value in tree))
         return out
-    monkeypatch.setattr(C, 'name_operator', staticmethod(recorded))
+    monkeypatch.setattr(GraphTree, '_attach_tree', recorded)
     model, _ = taught_lower(tmp_path, monkeypatch, passes=2)
     try:
         language = model.languageSpace

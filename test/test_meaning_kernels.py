@@ -159,14 +159,14 @@ def test_given_parent_trains_the_meaning_inverse_without_a_form_kernel(paired):
 
 
 def test_other_catalogue_faces_use_the_same_centroid_contract(paired):
-    from Language import (SynthesizeLayer, CompoundLayer, MinLayer, MaxLayer,
+    from Language import (SynthesizeLayer, MinLayer, MaxLayer,
         IsEqualLayer, IsPartLayer, PartLayer, WholeLayer, AssertPartLayer, NullLayer)
     a, b = torch.linspace(.1, .8, 12), torch.linspace(.8, .2, 12)
-    for cls in (SynthesizeLayer, CompoundLayer, MinLayer, MaxLayer, IsEqualLayer,
+    for cls in (SynthesizeLayer, MinLayer, MaxLayer, IsEqualLayer,
                 IsPartLayer, PartLayer, WholeLayer, AssertPartLayer):
         op = cls()
         result = op.compose(a, b)
-        assert torch.equal(result[4:], b[4:] if cls is CompoundLayer else a[4:])
+        assert torch.equal(result[4:], a[4:])
         torch.testing.assert_close(result[:4], (a[:4]+b[:4])*.5)
         assert tuple(op.named_parameters()) and all('meaning_kernel' in name for name, _ in op.named_parameters())
     op = NullLayer()
@@ -294,18 +294,14 @@ def test_versioned_swap_drops_form_parameters_and_keeps_new_checkpoints(paired):
 
 
 def test_direct_paired_reverses_reject_a_retired_split(paired):
-    from Language import SynthesizeLayer, CompoundLayer
+    from Language import SynthesizeLayer
     from Layers import EqualLayer
     a, b = torch.linspace(.15, .75, 12), torch.linspace(.8, .2, 12)
-    for cls in (SynthesizeLayer, CompoundLayer, EqualLayer):
+    for cls in (SynthesizeLayer, EqualLayer):
         op = cls()
         result = op.compose(a, b)
         with pytest.raises(NotImplementedError, match='candidate search'):
             op.reverse(result)
-        if cls is CompoundLayer:
-            with pytest.raises(NotImplementedError, match='candidate search'):
-                op.reverse_blocks(result, b)
-            continue
         left, right = op.reverse_blocks(result, b)
         torch.testing.assert_close(left, a)
         torch.testing.assert_close(right, b)

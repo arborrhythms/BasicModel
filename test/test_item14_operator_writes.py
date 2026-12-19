@@ -158,14 +158,8 @@ def test_a_compose_rules_kernel_writes_no_store(built):
         for rule, operation in zip(rules, operations):
             before = snapshot(built)
             with torch.no_grad():
-                if rule.method_name == 'compound':
-                    # Its cases are staged by the owner for a sentence; with
-                    # none staged it refuses, and its refusal writes nothing.
-                    with pytest.raises(ValueError, match='owner-staged native cases'):
-                        operation(left, right)
-                else:
-                    value = operation(left, right) if binary else operation(left)
-                    assert torch.is_tensor(value) and torch.isfinite(value).all(), rule.method_name
+                value = operation(left, right) if binary else operation(left)
+                assert torch.is_tensor(value) and torch.isfinite(value).all(), rule.method_name
             changed = written(before, snapshot(built))
             assert not changed, (rule.method_name, changed)
             ran.append(rule.method_name)

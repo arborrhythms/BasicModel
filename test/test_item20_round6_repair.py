@@ -298,37 +298,6 @@ def test_arrival_eligibility_reads_the_identity_after_shared_site_preparation(or
             owner.link(occurrence, {}, **options)
 
 
-def test_event_staging_keeps_the_accessible_collections_selected_token(monkeypatch):
-    from test_modal_timelines import fixture, recording, close, same
-    from CaseSelection import CaseBank, stage_event_cases
-    f, action, modifier = fixture(monkeypatch)
-    _, frame, _, _ = close(f, recording(f, ('change', ('lower_unary', 'subject'), 'move')),
-        actions=(action, modifier), evidence=(.8, .2))
-    token, entry = next(iter(f.cs.mtm.entries.items()))
-    verb = f.words['move'][1]
-    code = f.cs.similarity_codebook.W[f.cs._concept_row_of(verb)].clone()
-    bank = CaseBank(torch.tensor([verb]), code[None, None], code.new_zeros(1, 1, 2),
-        code.new_zeros(1, 1, 2), torch.ones(1, 1, dtype=torch.bool))
-    resolver = f.cs.components.reference_close
-    native = resolver.individuals
-    def named_view(records):
-        candidates = native(records)
-        key = next(key for key, value in candidates.items() if value.get('token', key) == token)
-        record = candidates.pop(key)
-        candidates[verb] = dict(record, token=token)
-        return candidates
-    monkeypatch.setattr(resolver, 'individuals', named_view)
-    assert f.cs.mtm.value_of(verb) is None, 'the view key alone is not the selected collection'
-    before = f.cs.mtm.state()
-    staged = stage_event_cases(bank, resolver, [(frame,)], limit=4)
-    assert staged.codes.shape == (1, 4, f.cs.nDim)
-    torch.testing.assert_close(staged.view(torch.tensor([verb])).reference[0], f.cs.mtm.value_of(token))
-    for actual, expected in zip(staged.codes[0, 1:],
-            (entry.events[0].before, code, f.cs.mtm.event_value(entry.events[0]))):
-        torch.testing.assert_close(actual, expected)
-    same(f.cs.mtm.state(), before)
-
-
 @pytest.mark.parametrize('order', (0, 1))
 def test_arrival_menu_keeps_the_planned_member_instead_of_a_duplicate_occurrence(order):
     from dataclasses import replace

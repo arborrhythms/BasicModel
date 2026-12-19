@@ -294,8 +294,7 @@ def credit_chain_world(monkeypatch):
     monkeypatch.setattr('ThoughtStream.candidates',menu)
     with torch.no_grad():
         scorer = model.shared_grammar.chooser
-        if not hasattr(scorer, 'reference_choice'):
-            neutral_head(scorer)
+        neutral_head(scorer)
     from meaning_fixtures import replay_first_choice
     replay_first_choice(model,monkeypatch,0)
     model.train()

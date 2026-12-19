@@ -94,8 +94,7 @@ def test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient(kind):
     journal = SimpleNamespace(
         _choice_values=values, _choice_refs=torch.tensor([[[11, 12], [21, 22]]]),
         _choice_ref_relations=torch.ones(1, 2, 2, dtype=torch.bool),
-        _choice_log_probabilities=torch.tensor([[-.3, -.7]]),
-        _case_state=(None, None, None, torch.full((1, 2, 8), .7), torch.ones(1, 2, dtype=torch.bool)))
+        _choice_log_probabilities=torch.tensor([[-.3, -.7]]))
     # Since the tables round the entries index their reading (ReadingIndex):
     # it reads the declared unary rule and accepts only a reading a walk can
     # record. A transposition addresses an already composed binary node.
@@ -114,7 +113,7 @@ def test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient(kind):
                torch.tensor([[1 if row == operation else -1 for row in range(len(actions))]]))
     entry, = BasicModel._program_entries(owner, program, torch.ones(1, 2, 8),
         torch.tensor([[1, 2]]), torch.tensor([[1, 2]]), torch.ones(1, 2), torch.ones(1, 3, 8))
-    for name in ('operation_values', 'operation_refs', 'operation_relations', 'case_values', 'case_selected'):
+    for name in ('operation_values', 'operation_refs', 'operation_relations'):
         table = getattr(entry, name)
         fill = -1 if name == 'operation_refs' else 0
         assert (table[nonoperations] == fill).all()

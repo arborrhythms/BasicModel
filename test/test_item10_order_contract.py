@@ -50,7 +50,7 @@ def test_derived_type_changes_with_seats_and_ordered_operands_in_one_graph():
     state = apply(tree([4, 7]), 'part')
     # The same live node can become an operand in another expression.
     state, _ = C.deposit(state, torch.ones(1, 6), torch.tensor([True]), row=torch.tensor([0]))
-    state = apply(state, 'compound')
+    state = apply(state, 'modifier')
     assert state[C.RESERVED].numel() == 0
     assert C.positions(state)[0, :5].tolist() == [-1, -1, -1, -1, 0]
     compiled = torch.compile(tree_types, backend='eager', fullgraph=True)
@@ -59,7 +59,8 @@ def test_derived_type_changes_with_seats_and_ordered_operands_in_one_graph():
         eager = tree_types(state)
         torch.testing.assert_close(compiled(state), eager, atol=0, rtol=0)
         assert eager[0][0, [2, 4]].tolist() == [expected, expected]
-        assert eager[1][0, [2, 4]].tolist() == ([2, 1] if row >= 0 else [0, 0])
+        # The modifier keeps its head's category: the part's judgment.
+        assert eager[1][0, [2, 4]].tolist() == ([2, 2] if row >= 0 else [0, 0])
     state[C.ROWS][0, 1] = 7
     state[C.CHILDREN][0, 2, 0] = 4
     assert C.orders(state)[0, [2, 4]].tolist() == [-1, -1]

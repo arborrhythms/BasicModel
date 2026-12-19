@@ -309,7 +309,7 @@ def test_kept_journal_commits_two_verbs_one_identity_and_immutable_occurrences(m
     tree = ('add', first,
         application('affect', ('bind', 'alias')))
     entry, inputs, handle = recorded_identity_reading(f, tree)
-    lifts = [record for record in inputs if record[0] == 'compound']
+    lifts = [record for record in inputs if record[0] == 'modifier']
     # The alias is a description mention and joins before the next VP reads it.
     alias = entry.leaves[entry.word_ids.tolist().index(f.words['alias'][0])]
     torch.testing.assert_close(lifts[1][1][:, 1], torch.maximum(lifts[0][2], alias))

@@ -73,22 +73,17 @@ def test_lower_rejects_non_cube_identity_input(value):
 
 def test_chart_consumers_stay_in_cube_after_both_signs_of_learning():
     from Layers import cube_translate
-    from Attention import PrimedSymbolReader
     from Models import BasicModel
     values = torch.tensor([[[0., .2, .5, .8, 1.]]])
-    reader = PrimedSymbolReader()
     model = BasicModel()
     module = model._question_conditioner(5, device=values.device, dtype=values.dtype)
     context = torch.ones(1, module.in_features)
-    torch.testing.assert_close(reader.consume(values, values[:, 0]), values, rtol=0, atol=0)
     torch.testing.assert_close(model._condition_answer_on_question(values, context), values, rtol=0, atol=0)
     for shift in (-2., 2.):
         with torch.no_grad():
-            reader.consume_gate.fill_(shift)
             module.weight.fill_(shift)
-        for result in (reader.consume(values, values[:, 0]),
-                       model._condition_answer_on_question(values, context)):
-            assert bool((torch.isfinite(result) & (result >= 0) & (result <= 1)).all())
+        result = model._condition_answer_on_question(values, context)
+        assert bool((torch.isfinite(result) & (result >= 0) & (result <= 1)).all())
     x = values[..., 1:-1]
     torch.testing.assert_close(cube_translate(cube_translate(x, .2), -.2), x,
                                rtol=1e-5, atol=1e-6)

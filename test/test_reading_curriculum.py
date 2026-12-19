@@ -37,7 +37,7 @@ def test_derivation_inverse_recovers_composed_children_and_depends_on_the_root()
     frames[5] = torch.stack((leaves[0,2],leaves[0,3],second[0]))
     frames[6] = torch.stack((first[0],second[0],root.detach()[0]))
     record = SimpleNamespace(word_values=leaves,word_valid=torch.ones(1,4,dtype=torch.bool),
-        end_depth=torch.tensor([1]),end_slots=root[:,None],primed=SimpleNamespace(case_bank=None))
+        end_depth=torch.tensor([1]),end_slots=root[:,None],primed=SimpleNamespace())
     program = SimpleNamespace(tree=None,actions=actions,operation_values=frames)
     recovered,bad,defined = reconstruct(Language(),record,[program],lambda b:torch.arange(4))
     torch.testing.assert_close(recovered,leaves)
@@ -121,7 +121,7 @@ def test_partial_product_inverse_keeps_defined_coordinates_and_root_gradient():
     words = torch.tensor([[[2., 7.], [3., 0.]]])
     root = torch.tensor([[[6., 0.]]],requires_grad=True)
     record = SimpleNamespace(word_values=words,word_valid=torch.ones(1,2,dtype=torch.bool),
-        end_depth=torch.tensor([1]),end_slots=root,primed=SimpleNamespace(case_bank=None))
+        end_depth=torch.tensor([1]),end_slots=root,primed=SimpleNamespace())
     frames=torch.zeros(3,3,2);frames[2,:2]=words[0]
     program=SimpleNamespace(tree=None,actions=torch.tensor([[0,-1,0],[0,-1,1],[1,0,-1]]),operation_values=frames)
     recovered,missing,defined=reconstruct(Language(),record,[program],lambda b:torch.arange(2))

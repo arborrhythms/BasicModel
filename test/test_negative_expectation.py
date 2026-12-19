@@ -177,9 +177,6 @@ def test_native_nonzero_composition_is_bit_identical_at_every_stance(tmp_path, m
             from reading_fixtures import read_in_source_order
             read_in_source_order(model, monkeypatch)
             with torch.no_grad():
-                # A nonzero readout makes the snapshot sensitive to content;
-                # the zero-init cursor bootstrap alone could hide leaked inputs.
-                model.answer_attention.consume_gate.fill_(.25)
                 model.expectation_gain = gain
                 # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
                 from nomination_fixtures import nominated_sentences; nominated_sentences(model, ["a bicycle has a wheel"])

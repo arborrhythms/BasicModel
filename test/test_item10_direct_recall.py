@@ -136,7 +136,7 @@ def test_recalled_judgment_as_a_shared_operand_does_not_become_s0():
     gate = torch.ones(1, dtype=torch.bool)
     for _ in range(2):
         selected = choice(1, gate, candidate=torch.ones(1, owner.nDim))
-        selected.operator, selected.rule_id = torch.tensor([18]), torch.tensor([rule_id('compound')])
+        selected.operator, selected.rule_id = torch.tensor([18]), torch.tensor([rule_id('modifier')])
         state = C.apply_choice(state, selected)
         if _ == 0:
             child = state[C.CHILDREN][0, C.root(state)[0], 0]
@@ -144,7 +144,8 @@ def test_recalled_judgment_as_a_shared_operand_does_not_become_s0():
     clause = {k: v[0] for k, v in C.clause(state).items()}
     root, = store.write_wff([clause], owner=owner)['roots']
     reading = store.tree_reading(root, owner=owner)
-    assert reading.category == 'IDEA' and reading.has_rel and not reading.s0
+    # A modifier keeps its head's category, here the recalled judgment's.
+    assert reading.category == 'REL' and reading.has_rel and not reading.s0
     assert reading.order == 2
 
 
