@@ -3,10 +3,11 @@
     python bin/export_mlx.py data/MM_20M_xor.xml out.pte
     python bin/export_mlx.py local-critic.xml page.pte --rounds 50
 
-A single-pump no-backprop model with a cost critic uses BrickEngine.
-The caller supplies chooser features, legal menus, costs and ring state.
-Lowering requires one MLX delegate and fails on any unsupported compute.
-Other models use the staged body/head adapter, with publication by the host.
+Use --pump-data math_chain to capture a real training transaction.
+A .pt2 destination saves the PyTorch program. A .pte destination must
+pass single-partition MLX lowering. Without --pump-data a no-backprop pump
+with a cost critic consumes staged decisions through BrickEngine. Other
+models use the staged body/head adapter.
 """
 
 from __future__ import annotations
@@ -40,7 +41,10 @@ def _parse_args(argv=None):
                    help="Path to the model XML config (e.g. data/MM_20M_xor.xml)")
     p.add_argument("output_pte",
                    help="Destination path for the .pte binary")
-    p.add_argument('--rounds', type=int, help='number of staged decisions per ring window')
+    p.add_argument('--rounds', type=int, help='per-sentence budget for training capture, or staged decision count')
+    p.add_argument('--pump-data', help='capture a complete training transaction from this dataset')
+    p.add_argument('--batch-size', type=int, default=2)
+    p.add_argument('--sentences-per-brick', type=int, default=2)
     return p.parse_args(argv)
 
 
@@ -347,6 +351,11 @@ def main(argv=None):
     # -----------------------------------------------------------------------
     # Phase 1 — always runs (torch.export only, no executorch needed)
     # -----------------------------------------------------------------------
+    if args.pump_data:
+        from PumpExport import training_program
+        training_program(args.model_xml, args.pump_data, args.batch_size,
+                         args.sentences_per_brick, args.rounds, args.output_pte)
+        return 0
     m = _build_model(args.model_xml)
     critic = getattr(getattr(m, 'attention_network', None), 'critic', None)
     if args.rounds is not None and critic is None:

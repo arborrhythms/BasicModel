@@ -8834,3 +8834,43 @@ CPU checks include 35 stream, cursor, ring and Sigma/Pi passes and 146 passes in
 The ring, engine, compiler, sparse-work and document-cover group passed 56 checks, including comparison against LocalTrainingStep for both critic normalizations.
 
 The final B=16 S=4 Dynamo profile captured 39 warm-up graphs and zero steady graphs. The B=8 S=1 queue audit also exited zero with 0/0/0 measured producer reads, 0/0/0 solves and decompositions and zero post-init Jacobi calls. All 141 documentation-link checks passed using a staged source mirror with the parent WikiOracle documentation available.
+
+## Independent sentence slots and training export
+
+Branch `codex/finish-item10-speed` starts at `ab6660d605` and integrates the original ring and staged critic export. Use the CPU environment and the two commands under [Sentence ring and staged MLX engine](#sentence-ring-and-staged-mlx-engine), with B=16 S=4 for the second command as well. The ring now stores separate NUL-terminated sentences. The lexer, property runs, words and reconstruction share physical slot offsets. No synthetic space becomes a unit. The one-dimensional byte addresses are a view of those slots. The closed grammar journal still contains all admitted words.
+
+| CPU math_chain, seed 1 | Warm-up | Steady |
+|---|---:|---:|
+| Admitted / finished | 54 / 54 | 53 / 53 |
+| Scheduled / drain rounds | 160 / 8 | 156 / 4 |
+| Active word capacity / journal width | 11 / 33 | 11 / 33 |
+| Rewound | 0 | 0 |
+| Dynamo graphs, eager backend | 40 | 0 |
+| Pool elements | 14,478,213,120 | 17,477,271,552 |
+| Window sources | 11,136 | 10,880 |
+| Input reconstruction | 0.6775772572 | 0.7158377767 |
+
+Two input workers prefetched the next delivery. The measured queue audit recorded 0/0/0 reads, and both bricks reported zero direct or iterative solves, native decompositions and post-init Jacobi. Steady drain was 4/156 rounds (2.56%). Idle lane-rounds were 6.25%. Warm-up remained 64 sources above 11,072. The same CPU schedule with separator tokens previously measured 0.6883557439 steady reconstruction. Removing the separator and changing byte addresses changes the objective. Sequential parity for learned parameters, memory and motor strokes is still open. These CPU checks do not establish MPS timing, memory or accuracy.
+
+The core group passed 113 checks across break packets, no-backprop, sparse graph, two-place locations, Attention, Sigma/Pi and stream checkpoints. The original serial snapshot failure remains assigned to the separate harness follow-up.
+
+### Training transaction capture
+
+Use a fresh CPU process and a dev4096 XML copy with `singlePump`, `sparseGraph`, `noBackprop` and `sigmaPiCostCritic` enabled. To reproduce the short capture, run
+
+```sh
+MODEL_COMPILE=none .venv/bin/python bin/export_mlx.py CONFIG.xml /tmp/pump-full.pt2 \
+  --pump-data math_chain --batch-size 1 --sentences-per-brick 4 --rounds 1
+```
+
+Here `--rounds` sets the per-sentence attention budget. This deliberately short diagnostic admitted two sentences in one lane. The exporter traces the actual training pass through the local proposal barrier on a disposable model. Inputs include the ring's physical bytes, admitted tables and random draws. The output tuple starts with the four motor canvas tensors, the check packet and the next read, written, reset and commit tensors. Local proposals follow. Host-side answer inspection and packet decoding are outside the capture.
+
+The first CPU artifact traced 65,255 nodes with 594 inputs. After functionalization and serialization, `torch.export.load` reported 60,769 nodes, zero module weights or tensor constants, 129 user outputs and 91 input mutations. Replaying the included example returned finite tensors, read = written = 2 and one commit. The first two packet words were zero. This exercises serialization, including the motor path, without establishing learned speech accuracy or next-page equivalence. The input signature specializes the admitted geometry. Regenerating runtime inputs for changed pages and publishing accepted updates to a live model still need verification.
+
+The `.pte` target checks for exactly one MLX partition and rejects undelegated compute. Use `--pump-data` to request real training. Without it the separate staged critic page has a different interface and cannot execute a training brick.
+
+After adding device-side packet gating, a second fresh capture traced 65,438 nodes with 602 inputs. The saved program reloaded with 60,952 nodes, 129 outputs, 91 input mutations and no embedded module weights or tensor constants. Its example returned finite outputs, two consumed sentences, a single commit and zero strokes. This short run did not verify a speaking response. The 11 export tests include rollback for each lane and the shared flag, explicit random draws, bit-preserving row scales, tied sorts and MLX lowering of indexed writes. The broader ring, compiler, sparse work, packet, engine and document-cover group had 83 passes before the last two export cases were added.
+
+The MLX-specific transformations expanded the first CPU graph from 60,769 to 95,313 nodes. Replaying both graphs with cloned copies of the same inputs matched all returned tensors and all mutated inputs with the default PyTorch comparisons. This checks the operator replacements on CPU up to the delegate boundary, without testing execution on Metal.
+
+The guarded program's MLX rewrite produced 97,171 nodes. Default `torch.testing.assert_close` comparisons matched all 129 outputs and the post-call inputs on the included CPU example. The additional replacements cover packet shifts, cumulative minima, logical reductions, finite binary32 place storage and byte windows. Separate unit tests check bit identity for the finite place coordinates, including signed zero and subnormals. These transformations run only for export. The MLX hardware still needs a runtime check for subnormal handling and signed zero.

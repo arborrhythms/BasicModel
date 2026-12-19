@@ -341,6 +341,9 @@ class SentenceReplay:
         next_ring = r._replace(read=r.read+n, reset=torch.where(n > 0, last == 2, r.reset),
                                output=n[:, None], sent=r.sent+(n > 0).long(), commits=r.commits+1)
         drained, receipt, _ = receive(next_ring, n > 0)
+        if getattr(packet, 'capture', None) is not None:
+            packet.capture.previous_ring = r.read, r.written, r.reset, r.commits
+            packet.capture.next_ring = drained.read, drained.written, drained.reset, drained.commits
         def commit(values):
             publish(values)
             self.committed = drained

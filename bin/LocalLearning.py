@@ -792,6 +792,11 @@ class LocalLearningSession(LocalTrainingStep):
             if packet.device is not None:
                 sound = packet.sound().all()
                 updates = {p: torch.where(sound, value, p) for p, value in updates.items()}
+        if packet is not None and getattr(packet, 'capture', None) is not None:
+            # Everything after the queued publication is host inspection.
+            # The export model returns the proposal without publishing.
+            delivery, packet._delivery = packet._delivery, None
+            packet.capture.barrier(delivery, updates)
         @torch.no_grad()
         def publish():
             for parameter, value in updates.items():

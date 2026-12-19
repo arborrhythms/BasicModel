@@ -2565,6 +2565,9 @@ class Attends:
         self._failed_ops = final_slots[2]
         self._painted = (GraphPump.collect(scheduled[1].completed)
                          if pump and scheduled[1].completed is not None else buffer.painted)
+        capture = getattr(self.model, '_pump_capture', None)
+        if capture is not None:
+            capture.strokes = self._painted
         self.surface = buffer.surface
         self._motor_output = self.model.languageSpace.motor_output_enabled()
         walk.accepted, walk.descended, walk.values = reading

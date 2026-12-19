@@ -77,13 +77,19 @@ def example(critic, batch, rounds):
 
 
 def lower(engine, inputs, path):
-    from executorch import exir
-    from executorch.backends.mlx.partitioner import MLXPartitioner
     from torch.utils._pytree import _register_namedtuple, SUPPORTED_SERIALIZED_TYPES
     for cls in (State, Ring):
         if cls not in SUPPORTED_SERIALIZED_TYPES:
             _register_namedtuple(cls, serialized_type_name="BasicModel." + cls.__name__)
     program = torch.export.export(engine, inputs, strict=False)
+    write_delegate(program, path)
+    return program
+
+
+def write_delegate(program, path):
+    """Never publish a partial lowering as an all-device engine."""
+    from executorch import exir
+    from executorch.backends.mlx.partitioner import MLXPartitioner
     edge = exir.to_edge_transform_and_lower(program, partitioner=[MLXPartitioner()])
     calls = [str(n.target) for n in edge.exported_program().graph.nodes if n.op == 'call_function']
     delegates = sum('executorch_call_delegate' in op for op in calls)
@@ -92,4 +98,3 @@ def lower(engine, inputs, path):
         raise RuntimeError(f'{delegates} MLX partitions, remaining ops {remaining}')
     with open(path, 'wb') as stream:
         stream.write(edge.to_executorch().buffer)
-    return program

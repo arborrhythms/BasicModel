@@ -15753,6 +15753,9 @@ class BasicModel(BaseModel):
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
                 self.environment.packet.training_brick(streams, TheDevice.get(),
                     queued=bool(call['train'] and getattr(self, 'no_backprop', False))):
+            capture = getattr(self, '_pump_capture', None)
+            if capture is not None:
+                capture.trace(self, call)
             result = self._run_batch_once(**call)
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
@@ -17554,12 +17557,14 @@ class BasicModel(BaseModel):
         consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
 
         from StreamBrick import can_split_stream_separator
-        use_stream_bricks = (
-            use_sentence_cursor and training and split == "train" and brick_sentences > 1
-            and can_split_stream_separator(getattr(self.inputSpace, "_unit_span_fn", None)))
-        ring_training = (use_stream_bricks and getattr(self, 'no_backprop', False)
+        multi = use_sentence_cursor and training and split == "train" and brick_sentences > 1
+        ring_training = (multi and getattr(self, 'no_backprop', False)
                          and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
                          and not self.environment.packet.eager)
+        # Independent slots have their own end markers, even before a
+        # language has learned that whitespace separates adjacent units.
+        use_stream_bricks = multi and (ring_training or
+            can_split_stream_separator(getattr(self.inputSpace, "_unit_span_fn", None)))
         if use_stream_bricks and resume_skip:
             raise ValueError(
                 'Cannot resume multi-sentence training from a mid-epoch checkpoint '
