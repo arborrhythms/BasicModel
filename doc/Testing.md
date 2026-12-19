@@ -8522,3 +8522,28 @@ and 0.78427666 reconstruction on the measured brick.
 The final identity, reference-ledger and packet rerun passed 32 checks
 (overlapping the earlier group). Document links passed 139 checks in a
 tracked-file mirror with the WikiOracle parent documentation linked.
+
+## Integrated claude/post-integration-tier1 + codex/bind-credit-grammar-regions MPS bf16 verification (2026-12-18)
+
+Base `2b46548e1d` = `cc6083b779` (2-place `.where`) +
+`origin/claude/post-integration-tier1` (`a2e4883fcc`, merge `4615451f9c`; subsumes `origin/claude/clear-remaining-bugs` `901f89ffdf`) +
+`origin/codex/bind-credit-grammar-regions` (`094e60edb8`, merge `2b46548e1d`).
+Reconciled Codex's `2 * WHERE_WIRES` compatibility shims onto native 2-place `WHERE_WIRES = 24` (`POINT_WIRES = 12`) in `Proprioception.py`, `AttentionNetwork.py`, `BasicPercepts.py`, `ConceptEvidence.py`, and `test/test_identity_credit.py`.
+Deferred `origin/codex/incremental-candidate-frames` (`7684d8938f`, branched 36 commits back at `207d93bbae`) into [Continuous GPU Execution](plans/2026-12-18-continuous-gpu-execution.md).
+
+**CPU 20-file suite (`BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`):**
+- `382 passed, 38 failed, 2 skipped` in `600.84s`.
+- **All merged/core suites passed:** `test_identity_credit.py`, `test_where_two_place.py`, `test_unified_operator.py` (`11/11`, Claude's `c302b13970` fixed both clamp failures), `test_case_empty_lane_finite.py`, `test_mtm_remember_and_states.py`, `test_pre_gpu_lock.py`, `test_no_backprop_everywhere.py`, `test_sparse_graph.py`, `test_item14_parthood_imagine.py`, `test_item10_b8.py`, `test_motor_cortex.py`, `test_doc_links.py`, `test_document_covers.py`.
+- The 38 failures are `test_case_views.py` (6 tests importing retired `CompoundLayer` / `CaseSelection` / `case_values`) and pre-existing Tier-1 failures (`test_ltm_consolidation.py` 9, `test_item10_stage3.py` 7, `test_item10_sentence_bricks.py` 7, `test_item11_state_and_wff.py` 7, `test_item115_stm_cognition_bind.py` 1, `test_item18_expect.py` 1).
+
+**ArborStudio `MPS bf16` acceptance (strictly sequential, `MODEL_COMPILE=inductor`, `max-autotune`):**
+
+| Check | Flags | Reads (before/at/after) | Solves (direct/iter/SVD) | Warmup / Steady graphs | Brick 1 s | sent/s | Input recon | Alloc / Driver MiB |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| `B=8 S=1` census | `--no-backprop --sigma-pi-cost-critic` | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `4.013` | `1.993` | `0.70952` | `942.9 / 2,357.7` |
+| `B=16 S=4` census | `--no-backprop --sigma-pi-cost-critic` | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `15.409` | `3.440` | `0.75707` | `1,412.4 / 4,452.0` |
+| `B=16 S=4` clean | `--no-backprop --sigma-pi-cost-critic` | — | — | `14 / 0` | `14.085` | `3.763` | `0.75707` | `1,412.2 / 4,459.7` |
+| `B=8 S=1` census | `+ --bind-target-critic` | `0 / 1 / 0` | `0 / 0 / 0` | `14 / 0` | `4.153` | `1.926` | `0.69147` | `942.9 / 2,357.7` |
+
+**Fresh `age_gate` (`AGE_GATE_ARGS="--no-backprop --sigma-pi-cost-critic"`, `MODEL_COMPILE=none`):**
+PASS — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`88.05s`** (`real 89.82s`), `speed 1.00`, `chart_speed 2.84`.

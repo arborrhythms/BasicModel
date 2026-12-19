@@ -159,8 +159,11 @@ Defects not yet closed on `main` (remove each line when its regression passes on
   and [integrated ArborStudio MPS bf16 acceptance](doc/Testing.md#integrated-clear-remaining-bugs--pre-gpu-lock-mps-bf16-verification-2026-12-18)
   cover the [cleanup plan](doc/plans/2026-12-18-pre-gpu-lock-cleanup.md) (`0/1/0` reads, `0/0/0` solves, `0` steady graphs, `B=16 S=4` Inductor `4.502 sent/s` / `-1,032 MiB` driver, 3× reload `age 1.00` in `64.80–73.93s`).
   Keep both experiments off until Stage 5. Section 7 is a separate round;
-  `test/test_unified_operator.py` has 2 clamp-bound follow-up failures from `87574bc9d5`,
-  and the [CPU factorial comparison](doc/Testing.md#identity-credit-and-located-reading) leaves a residual shift beyond the inventory and final candidate bound. Antigravity should repeat the ablations on MPS before attributing the `0.33544 → 0.72285` change.
+  `test/test_unified_operator.py` is back to `11/11` (`c302b13970`), and
+  [integrated tier1 + bind-credit MPS bf16 acceptance](doc/Testing.md#integrated-claudepost-integration-tier1--codexbind-credit-grammar-regions-mps-bf16-verification-2026-12-18)
+  passed (`0/1/0` reads with and without `--bind-target-critic`, `age 1.00` in `88.05s`).
+  Next round: [Continuous GPU Execution and Compiler Handcuff Removal](doc/plans/2026-12-18-continuous-gpu-execution.md) (rebasing `codex/incremental-candidate-frames`).
+  The [CPU factorial comparison](doc/Testing.md#identity-credit-and-located-reading) leaves a residual shift beyond the inventory and final candidate bound. Repeat the ablations on MPS before attributing the `0.33544 → 0.72285` change.
 - **Item 1.0 receptive fields.** [Device factors and receptive fields](doc/Testing.md#device-factors-and-receptive-fields)
   reached 1.73 sentences/s at B=8 and 2.34 at S=4 B=16 on ArborStudio.
   Measure held-out learning, promotion frequency and conditioning over
