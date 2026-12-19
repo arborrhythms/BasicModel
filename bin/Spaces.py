@@ -17602,7 +17602,7 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_wave_qe', None)
 
     @staticmethod
-    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None):
+    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None, salience=None):
         """One actual concept/reading pair per stream, across all orders.
 
         Rank by total For + Against activity. Keep both lanes of the same
@@ -17618,13 +17618,15 @@ class ConceptualSpace(Space):
         valid = (rows >= 0) & (rows < capacity)
         score = evidence.detach().clamp_min(0).sum(-1)
         strength, seat = score.masked_fill(~valid[..., None], 0.).max(0)
+        if salience is not None:
+            strength = strength * salience
         eligible = strength.masked_fill(~live, 0.)
         power, place = eligible.max(1)
         if support is not None:
             # Saturated concepts often tie. Resolve the tie by the joint
             # sensory support at the same location, never by a word label.
             best = live & (eligible == power[:, None])
-            place = support.detach().masked_fill(~best, -1.).argmax(1)
+            place = support.detach().masked_fill(~best, -torch.inf).argmax(1)
         stream = torch.arange(batch, device=place.device)
         at = seat[stream, place]
         ok = power > 0
@@ -17634,7 +17636,7 @@ class ConceptualSpace(Space):
                     torch.where(ok[:, None], evidence[at, stream, place], 0.))
 
 
-    def select_concept(self, field, inventory, sensory, live, *, located):
+    def select_concept(self, field, inventory, sensory, live, *, located, previous=None):
         """Select on concept × occurrence. Map to a grammar slot only after selection."""
         if not located:
             mask = torch.nn.functional.pad(live, (0, field.evidence.size(2) - live.size(1)))
@@ -17642,8 +17644,18 @@ class ConceptualSpace(Space):
         parent = sensory.reading
         observed = sensory.events.amax((0, 3)) > 0
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
+        support = sensory.values.sum((0, 3))
+        salience = None
+        if previous is not None:
+            # Modulate selection only. Prefer nearby forward evidence and
+            # jointly supported extents, retaining each witness's own truth.
+            start = field.where[..., 0]
+            distance = start - previous[:, 1:].clamp_min(0)
+            distance = torch.where(distance >= 0, distance, start + start.amax(1, keepdim=True) + 1)
+            support = support.float()
+            salience = (support / (1 + support)) / (1 + distance.float().clamp_min(0))
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
-                                      support=sensory.values.sum((0, 3)))
+                                      support=support, salience=salience)
         batch = torch.arange(len(parent), device=parent.device)
         position = peak.place.clamp_min(0)
         return peak._replace(occurrence=peak.place, span=field.where[batch, position],

@@ -84,31 +84,15 @@ class GrammarContext:
 class StructuralGrammarContext(GrammarContext):
     """Pure compose/generate context; it has no memory or controller access."""
     phase: str
-    selected_cases: object = None
     leaf_counts: object = None
     action_context: object = None
     reference: object = None
     form_context: object = None
-    case_view: object = None
 
     def __post_init__(self):
         super().__post_init__()
         if self.phase not in ('compose', 'generate'):
             raise ValueError('structural grammar context phase must be compose or generate')
-        if self.selected_cases is not None:
-            from CaseSelection import SelectedCases
-            if not isinstance(self.selected_cases, SelectedCases):
-                raise TypeError('structural case selection requires the bounded tensor carrier')
-            object.__setattr__(self, 'selected_cases', SelectedCases(
-                *(value.clone() for value in self.selected_cases)))
-        for name in ('case_view',):
-            value = getattr(self, name)
-            if value is None:
-                continue
-            from CaseSelection import CaseView
-            if not isinstance(value, CaseView):
-                raise TypeError('structural case view requires the bounded tensor carrier')
-            object.__setattr__(self, name, CaseView(*(item.clone() if torch.is_tensor(item) else item for item in value)))
         if not isinstance(self.conceptual_space, ConceptualSpaceCapability):
             raise ValueError('structural context requires a geometry-only conceptual capability')
 

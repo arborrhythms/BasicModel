@@ -30,7 +30,7 @@ def output_walk_phase(args, kwargs):
     sample = kwargs.get('sample_actions', args[4] if len(args) > 4 else False)
     basis = kwargs.get('basis', args[5] if len(args) > 5 else None)
     banks = (basis is not None, *(kwargs.get(key) is not None for key in
-             ('basis_priming', 'terminal_valid', 'case_bank', 'whole_bank',
+             ('basis_priming', 'terminal_valid', 'whole_bank',
               'constituents', 'constituent_valid', 'constituent_families', 'initial_depth')),
              bool(kwargs.get('forecast_bank')))
     return (route, kwargs.get('return_trace', False), kwargs.get('return_candidates', False),

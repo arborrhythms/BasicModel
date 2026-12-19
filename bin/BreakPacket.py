@@ -52,6 +52,7 @@ class BreakPacket:
         self._late, self._was_read = [], False
         self._reports = []
         self._identities = []
+        self._rollback = {}
 
     @contextmanager
     def training_brick(self, streams, device):
@@ -66,6 +67,11 @@ class BreakPacket:
                 yield self
             finally:
                 self._training_scope = None
+
+    def on_rejection(self, owner, snapshot):
+        """Keep one device undo operation per mutable graph, not per edge."""
+        if owner not in self._rollback:
+            self._rollback[owner] = snapshot()
 
     def before_step(self):
         scope = getattr(self, '_training_scope', None)
@@ -96,7 +102,12 @@ class BreakPacket:
             if not self._was_read:
                 self.read()
             self._late = [(code, condition.all()) for code, condition in self._pending]
+        except BaseException:
+            for undo in reversed(self._rollback.values()):
+                undo()
+            raise
         finally:
+            self._rollback.clear()
             _open.reset(token)
             self._transaction = None
             self._pending, self._flags, self._failed = [], [], None

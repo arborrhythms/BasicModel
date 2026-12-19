@@ -32,14 +32,13 @@ REM_VALID, REM_ROUND, REM_LOSS = range(1 + len(REM_TREE), 4 + len(REM_TREE))
 
 def open_cues(language):
     """What :meth:`STMChunks.closed` needs to see an application that still
-    waits for its operand: the concepts of the grammar's ``pending`` and
-    ``compound`` operators, each absent where the grammar has none."""
+    waits for its operand: the grammar's optional ``pending`` concept."""
     speech = getattr(language, 'parts_of_speech', None)
     symbols = getattr(speech, '_operation_symbols', None)
     if symbols is None or not symbols.numel():
         return {}
     return {name: symbols[speech.operations.index(name)]
-            for name in ('pending', 'compound') if name in speech.operations}
+            for name in ('pending', 'modifier') if name in speech.operations}
 
 
 def admissible_clause(clause, ends):
@@ -255,8 +254,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
     if pump and projected is not None:
         from GraphPump import Ascent
         reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
-                                       sal.row_lanes, model.expectation_beta, projected[2:] or None,
-                                       location=sal.where_when))
+                                       sal.row_lanes, model.expectation_beta, projected[2:4] or None,
+                                       location=sal.where_when, region=projected[4] if len(projected) > 4 else None))
     else:
         reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
                             row_filter=row_filter, proprio=proprio, expectation=sal.row_lanes if pump else None,
@@ -1431,15 +1430,10 @@ class Attends:
             unary_history = torch.where(mask[:, None], -1, lang[22])
             occupation_words = torch.where(mask[:, None, None], 0., lang[24])
             id_cursor = torch.where(mask, 0, lang[30])
-            if len(lang) > 31:
-                import CaseFlow
-                case_tail = CaseFlow.reset(lang[31:], mask)
-            else:
-                case_tail = ()
             lang = (
                 *lang[:7], wholes, *lang[8:17], clause_state, *lang[18:22],
                 unary_history, lang[23], occupation_words, *lang[25:30],
-                id_cursor, *case_tail,
+                id_cursor,
             )
         feedback = _zero_tree(feedback)
         latches = _zero_tree(latches)
@@ -1583,6 +1577,8 @@ class Attends:
                 )
             )
         bind_links = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
+        resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
+        bind_scorer = getattr(resolver, 'bind_target', None) if self.model.single_pump else None
         stm0 = grammar[2][0]
         if bind_links is not None and s.bind_slots > 0:
             d_pool = (int(stm0[STMChunks.BUFFER].shape[-1])
@@ -1590,6 +1586,9 @@ class Attends:
             pool_carry = bind_links.initial_loop_carry(
                 B_init, width=d_pool, device=inputs.current.device, dtype=inputs.current.dtype
             )
+            if bind_scorer is not None:
+                from IdentityCredit import open_links
+                pool_carry = open_links(pool_carry, bind_links)
         else:
             pool_carry = None
         s.quantize_unidentified = (pool_carry is None)
@@ -1608,6 +1607,7 @@ class Attends:
             def _record(field, fill=0):
                 like = stm0[field]
                 return torch.full((B_init, rem_cap, *like.shape[1:]), fill, dtype=like.dtype, device=like.device)
+            witness_width = getattr(getattr(s.attention_network, 'critic', None), 'inputs', 0)
             rem_carry = (
                 torch.zeros((B_init,), dtype=torch.long, device=dev0),
                 _record(STMChunks.BUFFER), _record(STMChunks.CHILDREN, -1),
@@ -1624,6 +1624,7 @@ class Attends:
                 torch.full((B_init, rem_cap), -1, dtype=torch.long, device=dev0),
                 torch.cat((cover_loss(torch.zeros_like(open0), open0)[:, None].detach(),
                            open0.new_zeros((B_init, rem_cap))), 1),
+                open0.new_zeros((B_init, rem_cap, witness_width), dtype=torch.bfloat16),
                 torch.zeros_like(open0),
             )
         else:
@@ -1837,6 +1838,7 @@ class Attends:
                 if self.supplied is not None:
                     eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
                 peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
+                                              previous=inputs.where if s.bank.image_offset is None else None,
                                               located=s.bank.native_width is not None)
                 scheduled = self._choose_round(state, incoming, inputs, grammar[2][0], slots, grammar,
                     buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
@@ -1952,6 +1954,18 @@ class Attends:
                 closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
                 grammar, inputs, node, seed, missed = GraphTree.attach(
                     self.model, state.chooser, rule, column, grammar, inputs)
+                if bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
+                    from IdentityCredit import bind_round
+                    at = node.clamp_min(0)
+                    tree_state = grammar[2][0]
+                    child = STMChunks.gather(tree_state[STMChunks.CHILDREN], at)[:, 0].clamp_min(0)
+                    def operand(index):
+                        return STMChunks.gather(tree_state[index], child)
+                    binding = ((node >= 0) & (rule >= 0) & (rule < state.chooser.r_reduce)
+                               & state.chooser._bind_rules[rule.clamp(0, state.chooser.r_reduce-1)].bool())
+                    order = (operand(STMChunks.ROWS)[:, None] >= tree_state[STMChunks.BLOCK_ENDS]).sum(1)
+                    pool_carry = bind_round(pool_carry, bind_scorer, binding, operand(STMChunks.BUFFER),
+                                            operand(STMChunks.WHERE), operand(STMChunks.TRUTH), order)
             elif acting_now is not None:
                 # Each reader has a private cursor. Reserve the departing
                 # address without waiting for the grammar's arrival result.
@@ -2236,10 +2250,11 @@ class Attends:
                             refused = novel_gate & pool_carry[4].all(-1)
                             leaving = leaving & ~refused
                             failed_ops = failed_ops + refused.long()
-                            pool_carry = BindSymbolLinks.allocate_in_carry(
-                                pool_carry, novel_gate,
+                            allocated = BindSymbolLinks.allocate_in_carry(
+                                pool_carry[:5], novel_gate,
                                 intension=root_vec, order=root_order, evidence=deq_ev,
                             )
+                            pool_carry = (*allocated, *pool_carry[5:])
                         else:
                             composed_deq = dequeuing & ~known_base
                             inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
@@ -2247,7 +2262,7 @@ class Attends:
                     need_remember = (rem_carry is not None and ('remember' in enabled_tree)
                                      and (active_trees is None or names.index('remember') in active_trees))
                     if need_remember:
-                        rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_cover = rem_carry
+                        rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover = rem_carry
                         # remember requires a closed root that it has not
                         # recorded as it stands, and room in the records.
                         # Otherwise it does nothing, and is charged as any
@@ -2281,11 +2296,13 @@ class Attends:
                         rem_round = torch.where(slot_mask, (rounds.turn - 1).reshape(-1)[:1], rem_round)
                         after = F.pad(slot_mask, (1, 0))
                         rem_loss = torch.where(after, joined['loss'].detach()[:, None].to(rem_loss), rem_loss)
+                        if local_costs and critic:
+                            rem_birth = _keep(rem_birth, scheduled[11][3].detach())
                         rem_count = rem_count + remembering.long()
                         # STM keeps the clause: only the root's flag is set,
                         # so later clauses of the WFF can share its parts.
                         stm = STMChunks.mark_remembered(stm, remembering)
-                        rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_cover)
+                        rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover)
                         failed_ops = failed_ops + remember_failed.long()
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_reverse and getattr(self.model, 'round_reverse_rules', False):
@@ -2312,7 +2329,13 @@ class Attends:
                         ids, powers = self._visualize_entry(STMChunks.act(previous_stm, inspect))
                         buffer = buffer._replace(percepts=torch.where(inspect[:, None], ids, buffer.percepts),
                                                  activity=torch.where(inspect[:, None], powers, buffer.activity))
-                outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach())
+                region = torch.zeros_like(carry.region)
+                if previous_stm is not None and ('visualize' in enabled_tree or 'imagine' in enabled_tree):
+                    root = STMChunks.root(previous_stm)
+                    intent = (tree == names.index('visualize')) | (tree == names.index('imagine'))
+                    span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
+                    region = torch.where((intent & (root >= 0))[:, None], span, region)
+                outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region)
             elif sync:
                 # read_look already composed the full hierarchy and spread
                 # its selected reading. Field operations own their pump too.
@@ -2474,7 +2497,12 @@ class Attends:
         if not torch.compiler.is_compiling() and isinstance(final_pool_carry, tuple):
             mtm_bl = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
             if mtm_bl is not None:
-                mtm_bl.sync_from_carry(final_pool_carry)
+                if bind_scorer is None:
+                    mtm_bl.sync_from_carry(final_pool_carry)
+                else:
+                    from LocalLearning import local
+                    from IdentityCredit import publish_links
+                    publish_links(mtm_bl, final_pool_carry, bind_scorer, local(resolver))
         self._compose_rounds = scheduled[0]
         self._failed_ops = final_slots[2]
         self._painted = (GraphPump.collect(scheduled[1].completed)
@@ -2832,10 +2860,8 @@ class Attends:
                     ans_delta = ans_delta * (2.0 / float(self.model.languageSpace.not_trying_cost))
             if records is not None:
                 valid, loss, charge = records[REM_VALID][:, 0], records[REM_LOSS], records[-1]
-                present = self.present.to(charge.device)
-                baseline = (charge * present).sum() / present.sum().clamp_min(1)
                 remembered = loss[:, 1] - loss[:, 0]
-                term = torch.where(valid, remembered, charge - baseline)
+                term = torch.where(valid, remembered, 0.)
             else:
                 term = step_cost.new_zeros((len(self.present),))
             advantages, _, critic_loss = bellman_trace_backup(
@@ -2918,10 +2944,8 @@ class Attends:
         valid, at, loss, charge = records[REM_VALID][:, 0], records[REM_ROUND][:, 0], records[REM_LOSS], records[-1]
         turn = torch.arange(self._round_count, device=at.device)[None]                   # [1, R]
         remembered = (loss[:, 1] - loss[:, 0]) + float(round_cost) * (at + 1).to(loss)
-        # No sentence: the row's loss against the batch's, and its rounds.
-        present = self.present.to(charge.device)
-        baseline = (charge * present).sum() / present.sum().clamp_min(1)
-        empty = (charge - baseline) + float(round_cost) * taken.sum(-1).to(loss)
+        # A missing write incurs only ordinary round costs.
+        empty = float(round_cost) * taken.sum(-1).to(loss)
         difference = torch.where(valid, remembered, empty)[:, None].expand(-1, self._round_count)
         inside = torch.where(valid[:, None], taken & (turn <= at[:, None]), taken)
         if answer is not None:
@@ -3446,7 +3470,9 @@ class Attends:
                 if critic:
                     from Proprioception import control_phase
                     phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
-                    attention = s.attention_network.decide(encoded, held_stack, phase)
+                    from Proprioception import where_code
+                    attention = s.attention_network.decide(encoded, held_stack, phase,
+                        where_code(self.model.where_registry, inputs.where))
                 else:
                     attention = s.attention_network.decide(encoded, held_stack)
             elif committed is None:
@@ -3464,12 +3490,17 @@ class Attends:
                 encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         scores = attention.scores
         if not critic and s.has_act and chooser._push_menu_column.numel():
-            if concept_ready is None:
-                scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, buffer.unit >= 0)
+            available = buffer.unit >= 0 if concept_ready is None else concept_ready
+            scores = s.attention_network.pending_scores(scores, chooser._push_menu_column, available)
             if buffer.painted is not None:
                 unseen = words_left & ~(live & state.accepted).any(-1)
                 scores = s.attention_network.progress_scores(
                     scores, unseen & (buffer.unit < 0), ~unseen & (buffer.unit < 0), buffer.painted[3] > 0)
+        if concept_ready is not None and chooser._push_menu_column.numel():
+            # On a neutral menu prefer a live sensory acquisition to a
+            # no-op. Learned evidence can override this tie preference.
+            bonus = (push_open & words_left).to(scores) * torch.finfo(scores.dtype).eps
+            scores = scores.index_add(1, chooser._push_menu_column, bonus[:, None])
         if self.articulation is not None and buffer.painted is not None:
             from Articulation import Temporal
             if isinstance(self.articulation, Temporal):
@@ -3652,7 +3683,7 @@ class Attends:
             if projected is not None and len(projected) > 2:
                 idx, valid = (o_idx, o_valid) if bank.native_width is not None else (w_idx, w_valid)
                 match = (idx == projected[3][:, None]) & valid
-                projected = (*projected[:3], torch.where(match.any(1), match.long().argmax(1), -1))
+                projected = (*projected[:3], torch.where(match.any(1), match.long().argmax(1), -1), *projected[4:])
         else:
             bank_arg, own_arg, concepts_arg, known_arg, unread_arg = (
                 bank, own, concepts, state.known, unread)
@@ -3707,7 +3738,7 @@ class Attends:
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),
                                   None if inputs.observed is None else inputs.observed.transpose(0, 1),
-                                  seats, None, (carry.expected.detach(), modality, *attachment), sent_idx, modality)
+                                  seats, None, (carry.expected.detach(), modality, *attachment, carry.region), sent_idx, modality)
         fresh = at_rows(ascent[6], ascent[0], s.owner.nVectors, len(active),
                         detach=s.attention_network.viterbi_credit)
         symbols = torch.where(active[:, None, None], fresh, inputs.current)

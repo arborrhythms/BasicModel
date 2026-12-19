@@ -54,6 +54,9 @@ class ReferenceClose(nn.Module):
         # coverage therefore ties underspecified re-mentions at initialization;
         # candidate coverage remains a separately trainable content feature.
         self.policy = nn.Parameter(torch.tensor([0., 1., 1., 1.] + [0.] * (FEATURES - 4)))
+        from util import TheXMLConfig
+        from IdentityCredit import BindTargetCritic
+        self.bind_target = BindTargetCritic() if TheXMLConfig.get('architecture.bindTargetCritic', default=False) else None
         self.last_audit = ()
 
     @property
@@ -433,6 +436,8 @@ class ReferenceClose(nn.Module):
 
     def logits(self, features, cue=None):
         """Score the retained alternatives of the choice."""
+        if self.bind_target is not None:
+            return self.bind_target(features.detach())
         return features.detach() @ self.policy.clone()
 
     def cue(self, value):
@@ -788,7 +793,7 @@ class ReferenceClose(nn.Module):
             forward_identity=forward_identity)
         from LocalLearning import local
         session = local(self)
-        if session is not None and selected > 0:
+        if session is not None and self.bind_target is None and selected > 0:
             f = features[selected-1]
             cost = (1-f[1]).clamp_min(0) - f[2]
             session.q(self.policy, (-cost - menu[selected]) * f / (1.e-6 + f.square().sum()))
@@ -958,6 +963,17 @@ class ReferenceClose(nn.Module):
             evidence['reference'] = ('sym', concept)
             evidence['binding_value'] = owner.similarity_codebook.lookup_rows(
                 owner._concept_row_of(concept)).detach().to(point)
+        if self.bind_target is not None and entry is not None:
+            from Language import round_cost
+            from LocalLearning import local
+            links = pool.bind_links
+            token = entry.transient if entry.transient is not None else entry.symbol
+            if token is not None:
+                lane = torch.arange(links.batch_size, device=features.device) == (plan.get('stream') or 0)
+                hubs = links.sigma_ledger & (links.sigma_occ[..., 0] == token) & lane[:, None]
+                err = (1. - features[index, 1]).clamp(0., 1.)
+                cost = round_cost()
+                links.route(hubs.float() * probability, err, cost=cost, rebate=2*cost+.001, step=local(self))
         result = fill(meaning, evidence, witnesses=witnesses,
                       operation='bind', slots=(('referent', role),))
         result = with_slots(result, open_slots(result), pair=(probability, 1-probability))

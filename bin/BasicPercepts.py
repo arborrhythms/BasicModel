@@ -278,9 +278,20 @@ def where_of(table, width):
     return wires_of(table, width)[..., :WHERE_WIRES, :]
 
 
+def location_width(table, width):
+    # .where is natively a 2-place [start, end] vector of width WHERE_WIRES.
+    return WHERE_WIRES
+
+
+def region_of(table, width):
+    """Two occupied endpoints, each with its own independent evidence lanes."""
+    return where_of(table, width)
+
+
 def when_of(table, width):
     """The when wires of a muxed row, ``[..., WHEN_WIRES, 2]``."""
-    return wires_of(table, width)[..., WHERE_WIRES:WHERE_WIRES + WHEN_WIRES, :]
+    start = location_width(table, width)
+    return wires_of(table, width)[..., start:start + WHEN_WIRES, :]
 
 
 def muxed_with_state(what, wires, state_wires):
@@ -291,7 +302,7 @@ def muxed_with_state(what, wires, state_wires):
 def state_of(table, width):
     """Extract the ``.state`` 2-wire quadrature channel ``[..., STATE_WIRES, 2]``."""
     wires = wires_of(table, width)
-    start = WHERE_WIRES + WHEN_WIRES
+    start = location_width(table, width) + WHEN_WIRES
     if wires.shape[-2] < start + STATE_WIRES:
         raise ValueError(
             f"table carries {wires.shape[-2]} wire pairs after width {width}; "
@@ -302,7 +313,7 @@ def state_of(table, width):
 
 def has_state(table, width):
     """Whether ``table`` carries the trailing ``.state`` wire pair modality."""
-    return wires_of(table, width).shape[-2] >= WHERE_WIRES + WHEN_WIRES + STATE_WIRES
+    return wires_of(table, width).shape[-2] >= location_width(table, width) + WHEN_WIRES + STATE_WIRES
 
 
 def stamp_bank_state(bank, state_pair, *, basic=None, for_read=False):
@@ -323,7 +334,7 @@ def stamp_bank_state(bank, state_pair, *, basic=None, for_read=False):
     tail = s_lanes.flatten(-2)
     had_state = has_state(table, bank.width)
     if had_state:
-        prefix_cols = bank.width + 2 * (WHERE_WIRES + WHEN_WIRES)
+        prefix_cols = bank.width + 2 * (location_width(table, bank.width) + WHEN_WIRES)
         new_table = torch.cat((table[..., :prefix_cols], tail), dim=-1)
     else:
         new_table = torch.cat((table, tail), dim=-1)
@@ -2824,7 +2835,7 @@ class BasicPercepts(nn.Module):
         parallel_state = bool(options.get('parallel_state', self.parallel_state))
         state_width = max(1, int(options.get('parallel_state_width', self.parallel_state_width)))
         place = torch.where(real, spans[..., 0], -1)
-        wires = (registry.encode('text', place).detach().to(what) if registry is not None
+        wires = (registry.encode_span('text', torch.where(real[..., None], spans, -1)).detach().to(what) if registry is not None
                  else what.new_zeros(*place.shape, WHERE_WIRES))
         ticks = (when_encoding.encode(time.clamp_min(0)).to(what) * (time >= 0)[..., None]
                  if when_encoding is not None else what.new_zeros(*place.shape, WHEN_WIRES))
@@ -2960,13 +2971,21 @@ class BasicPercepts(nn.Module):
         if direction is not None:
             match = [spatial_match(bank, lane, activity=tick.activity) for lane in direction.unbind(-1)]
             location = 2 * torch.sigmoid(torch.stack(match, -1))
+        if tick.region is not None:
+            # An imagined phrase lights its entire extent, including each
+            # constituent. Leave ordinary sensory pumps untouched.
+            lo, hi = tick.region.unbind(-1)
+            start, end = bank.span.unbind(-1)
+            inside = (start >= lo[:, None]) & (end <= hi[:, None]) & (end > start)
+            aperture = torch.where((hi > lo)[:, None], inside, True)[..., None]
+            location = aperture if location is None else location * aperture
         events = occurrence_gate(field.events, tick.expectation, location, tick.beta)
         # Containment alone must not turn a union of parts into a new identity.
         # Only a witnessed row of this extent can be a native motor address.
         extent = bank.span[..., 1] - bank.span[..., 0]
         native = (bank.native_width[:, None, None] == extent[None]) & (extent > 0)[None]
         support = events * native[..., None]
-        wires = where_of(bank.table, bank.width)[..., 0]
+        wires = region_of(bank.table, bank.width)[..., 0]
         field = replace(field, values=events, events=support, shared_instant=bank.shared_instant)
         return tick._replace(percepts=field, wires=wires)
 

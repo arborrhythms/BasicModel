@@ -126,7 +126,6 @@ class PrimedSymbols:
     own: torch.Tensor
     bytes: torch.Tensor | None
     byte_valid: torch.Tensor | None
-    case_bank: object = None
     percept_width: int | None = None
     forms: torch.Tensor | None = None
     meaning_start: int | None = None

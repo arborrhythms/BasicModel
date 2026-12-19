@@ -93,6 +93,13 @@ def attach(model, chooser, rule, column, grammar, inputs):
     # Carry the grammatical head until the next ascent reads this node.
     source = torch.where(binary & ~bind & (head != 2), C.at(before, 1), top)
     value = C.gather(before[C.BUFFER], source.clamp_min(0))
+    # A modifier conditions the head. Its occurrence can be a noun or
+    # an event phase. No extra case table or grammar network is needed.
+    from Language import ModifierLayer
+    modifier = binary & lookup(journal.binary[:, 8]).bool()
+    test = C.gather(before[C.BUFFER], top.clamp_min(0))
+    restricted = ModifierLayer.restrict(value, test)
+    value = torch.where(modifier[:, None], restricted, value)
     contract = None
     if getattr(language, '_typed_orders', False):
         contract = torch.where(binary, lookup(language._binary_contracts), lookup(language._unary_contracts))
@@ -126,6 +133,12 @@ def attach(model, chooser, rule, column, grammar, inputs):
         moved = torch.where(swap[:, None, None], swapped, folded)
         field = arrivals, torch.where(pair[:, None, None], moved, window), parts
     current, seed = highlight(owner, inputs.current, tree, node)
+    # Keep the restricted response in the head basis for the next ascent.
+    head_row = C.gather(before[C.ROWS], source.clamp_min(0))
+    valid = applied & modifier & (head_row >= 0) & (head_row < seed.size(1))
+    at = head_row.clamp(0, seed.size(1) - 1)[:, None, None].expand(-1, 1, 2)
+    response = seed.gather(1, at) * restricted.amax(-1)[:, None, None].clamp(0., 1.)
+    seed = torch.where(valid[:, None, None], seed.scatter(1, at, response), seed)
     inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(current))
     grammar = sub, sym, (tree, tuple(columns), feedback), latches, percept, field, lanes
     return grammar, inputs, node, seed, (attempted & ~applied).long()

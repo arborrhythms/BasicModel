@@ -81,7 +81,7 @@
       <rule orders="k k:k" sentence="IDEA IDEA:IDEA">O1 = subtract(I1, I2)</rule>
       <rule orders="k k:k" sentence="IDEA IDEA:IDEA">O1 = multiply(I1, I2)</rule>
       <rule orders="k k:k" sentence="IDEA IDEA:IDEA">O1 = divide(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" sentence="S S:IDEA">O1 = compound(I1, I2)</rule>
+      <rule orders="i j:i" head="I1" sentence="S S:I1">O1 = modifier(I1, I2)</rule>
       <rule orders="i j:j" head="I2" sentence="S S:I2">O1 = surface(I1, I2)</rule>
       <rule>O1, O2 = swap(I1, I2)</rule>
       <rule orders="k:k-1" implementation="lower_unary" sentence="S:I1">O1 = lower(I1)</rule>
@@ -136,8 +136,8 @@
       <rule>I1, I2 = subtract(O1)</rule>
       <rule>I1, I2 = multiply(O1)</rule>
       <rule>I1, I2 = divide(O1)</rule>
-      <rule>I1, I2 = compound(O1)</rule>
       <rule>I1 = marker(O1)</rule>
+      <rule>I1, I2 = modifier(O1)</rule>
       <rule>I1, I2 = surface(O1)</rule>
       <rule>I1, I2 = swap(O1, O2)</rule>
       <rule implementation="lower_unary">I1 = lower(O1)</rule>

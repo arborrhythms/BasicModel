@@ -202,34 +202,20 @@ def empty_menu(parent, lefts, rights, available):
 
 
 def native_recompose(op, parent, left, right=None, *, form_width=None,
-                     whole_bank=None, case_bank=None, action_context=None):
+                     whole_bank=None, action_context=None):
     """The proposal's actual forward map, with its native count witnesses."""
     op = getattr(op,'gl',op)
     if form_width is not None:
         if right is None:
             whole = None if whole_bank is None else whole_bank.read_presence(left)
-            view = (case_bank.for_values(left,form_width=form_width) if case_bank is not None
-                and callable(getattr(op,'compose_case_meaning',None)) else None)
-            return op.compose_blocks(op.compose,left,whole=whole,case_view=view,
+            return op.compose_blocks(op.compose,left,whole=whole,
                                      action_context=action_context)
         from FormCentroids import fit
         ratio, whole = fit(parent[..., :form_width],left,right,whole_bank)
-        view = (case_bank.for_values(right,form_width=form_width) if case_bank is not None
-            and callable(getattr(op,'compose_case_meaning',None)) else None)
         return op.compose_blocks(op.compose,left,right,counts=(ratio,1-ratio),whole=whole,
-                                 case_view=view,action_context=action_context)
+                                 action_context=action_context)
     if right is None:
         return op.compose(left)
-    if getattr(op,'inverse_kind',None)=='case_search':
-        if case_bank is None:
-            # No proposal exists in this domain. The inverse's unavailable
-            # flag excludes this row; no case code is invented for scoring.
-            return torch.zeros_like(parent)
-        from CaseSelection import select_cases, fold_cases
-        codes=case_bank.codes if case_bank.codes.ndim==3 else case_bank.codes[None]
-        li=(codes-left[:,None]).square().sum(-1).argmin(-1)
-        ri=(codes-right[:,None]).square().sum(-1).argmin(-1)
-        return fold_cases(select_cases(case_bank,case_bank.ids[li],case_bank.ids[ri]))
     folded=left if getattr(op,'reconstructs_left',False) else op.compose(left,right)
     if getattr(op,'same_reference_idempotent',False):
         from MeaningCodes import repeated_symbol
@@ -239,7 +225,7 @@ def native_recompose(op, parent, left, right=None, *, form_width=None,
 
 def eligibility_menu(parent,lefts,rights,available,binary,unary,proposals,recomposed,
                      exact_pairs,singular,terminal,terminal_available,form_width,*,
-                     whole_bank=None,case_bank=None,cube_domain=True,action_candidates=None):
+                     whole_bank=None,cube_domain=True,action_candidates=None):
     """Admissibility preserves domain and witnesses; exactness measures error."""
     forms, meanings = [], []
     for value in recomposed:
@@ -253,7 +239,7 @@ def eligibility_menu(parent,lefts,rights,available,binary,unary,proposals,recomp
         valid=available[:,index]&domain&value.ne(parent).any(-1)
         safe=torch.where(valid[:,None],value,.5)
         folded=native_recompose(wrapped,parent,safe,form_width=form_width,
-            whole_bank=whole_bank,case_bank=case_bank,
+            whole_bank=whole_bank,
             action_context=candidate_action_context(wrapped,safe,action_candidates))
         f,m=absolute_residual(parent,folded,form_width,numeric=not cube_domain)
         proposals.append(valid); forms.append(f); meanings.append(m)
@@ -288,7 +274,7 @@ def eligibility_menu(parent,lefts,rights,available,binary,unary,proposals,recomp
 
 
 def selected_residual(language,parent,left,right,choice,active,*,form_width=None,
-                      whole_bank=None,case_bank=None,numeric=False,action_candidates=None):
+                      whole_bank=None,numeric=False,action_candidates=None):
     """A fresh pullback through only the selected native recomposition."""
     binary,unary=language._generate_binary_ops,language._generate_unary_ops
     total=parent.new_zeros(len(parent),3)
@@ -308,7 +294,7 @@ def selected_residual(language,parent,left,right,choice,active,*,form_width=None
             p=torch.where(mask[:,None],p,.5)
             a=torch.where(mask[:,None],a,.5); b=torch.where(mask[:,None],b,.5)
             folded=native_recompose(op,p,a,b if index<len(binary) else None,
-                form_width=form_width,whole_bank=whole_bank,case_bank=case_bank,
+                form_width=form_width,whole_bank=whole_bank,
                 action_context=candidate_action_context(op,b,action_candidates))
             f,m=absolute_residual(p,folded,form_width,numeric=numeric)
             return torch.where(mask[:,None],torch.cat((f[:,None],m),-1),0.)
@@ -606,7 +592,7 @@ def inverse_basis(parent, basis, basis_valid, priming, constituents, constituent
 
 @preserve_operator_activations
 def selected_inverse(language, parent, choice, live, *, basis, basis_valid, priming=None,
-                     limit=16, case_bank=None, constituents=None, constituent_valid=None,
+                     limit=16, constituents=None, constituent_valid=None,
                      require_symbols=True, whole_bank=None,action_candidates=None):
     """Pull back the hard choice without retaining every rejected inverse graph."""
     basis, basis_valid, priming = inverse_basis(
@@ -623,7 +609,7 @@ def selected_inverse(language, parent, choice, live, *, basis, basis_valid, prim
             basis=basis if require_symbols else None,
             basis_valid=basis_valid if require_symbols else None,
             basis_priming=priming, candidate_limit=limit,
-            free=require_symbols, case_bank=case_bank, whole_bank=whole_bank,
+            free=require_symbols, whole_bank=whole_bank,
             action_candidates=action_candidates)
         left = torch.where(use_binary[:, None], a, left)
         right = torch.where(use_binary[:, None], b, right)
@@ -636,7 +622,7 @@ def selected_inverse(language, parent, choice, live, *, basis, basis_valid, prim
         operand = torch.where(selected[:, None], parent, .5)
         def apply(value, active):
             result, unavailable = language.generate_unary_step(value, torch.zeros_like(local), active,
-                whole_bank=whole_bank, case_bank=case_bank, ops=(unary[index],), return_status=True)
+                whole_bank=whole_bank, ops=(unary[index],), return_status=True)
             torch._assert_async((~active | ~unavailable).all(), 'selected unary inverse became unavailable')
             return result.clone()
         if compiling:
@@ -689,7 +675,7 @@ class InverseMenuRead:
 
 
 def inverse_menu(language, parent, live, *, basis, basis_valid, priming=None,
-                 limit=16, case_bank=None, constituents=None,
+                 limit=16, constituents=None,
                  constituent_valid=None, constituent_families=None, require_symbols=True,
                  terminal_valid=None, whole_bank=None,action_candidates=None):
     from Language import LanguageSpace
@@ -713,13 +699,13 @@ def inverse_menu(language, parent, live, *, basis, basis_valid, priming=None,
                 ops=(op,), basis=basis if require_symbols else None,
                 basis_valid=basis_valid if require_symbols else None,
                 basis_priming=priming, candidate_limit=limit,
-                free=require_symbols, return_status=True, case_bank=case_bank, whole_bank=whole_bank,
+                free=require_symbols, return_status=True, whole_bank=whole_bank,
                 action_candidates=action_candidates)
         lefts.append(left); rights.append(right); missing.append(unavailable)
     for op in unary:
         value, unavailable = language.generate_unary_step(
             parent, torch.zeros_like(live, dtype=torch.long), live, return_status=True,
-            whole_bank=whole_bank, case_bank=case_bank, ops=(op,))
+            whole_bank=whole_bank, ops=(op,))
         unavailable = unavailable | ~value.detach().ne(parent.detach()).any(-1)
         lefts.append(value); rights.append(parent); missing.append(unavailable)
     lefts.append(parent); rights.append(parent); missing.append(torch.zeros_like(live))
@@ -739,7 +725,7 @@ def inverse_menu(language, parent, live, *, basis, basis_valid, priming=None,
     from GenerateOccupation import features as occupation_features
     if require_symbols:
         menu = LanguageSpace.decoder_eligibility(parent,lefts,rights,available,
-            binary,basis,basis_valid,case_bank=case_bank,whole_bank=whole_bank,
+            binary,basis,basis_valid,whole_bank=whole_bank,
             details=True,unary_ops=unary,action_candidates=action_candidates,**options)
         return menu._replace(occupation=occupation_features(language, parent, menu.left, menu.right))
     # A caller without symbolic guards still receives explicit residuals.
@@ -747,7 +733,7 @@ def inverse_menu(language, parent, live, *, basis, basis_valid, priming=None,
         for op in (*binary,*unary) if getattr(getattr(op,'gl',op),'meaning_layout',None)),None)
     width=None if layout is None else layout[0]
     folded=[native_recompose(op,parent,lefts[i],rights[i],form_width=width,
-        whole_bank=whole_bank,case_bank=case_bank,
+        whole_bank=whole_bank,
         action_context=candidate_action_context(op,rights[i],action_candidates)) for i,op in enumerate(binary)]
     exact_pairs=[]
     for value in folded:
@@ -759,5 +745,5 @@ def inverse_menu(language, parent, live, *, basis, basis_valid, priming=None,
     proposals=[available[:,i] for i in range(len(binary))]
     menu=eligibility_menu(parent,lefts,rights,available,binary,unary,
         proposals,folded,exact_pairs,available[:,-1],parent,available[:,-1],width,
-        whole_bank=whole_bank,case_bank=case_bank,cube_domain=False,action_candidates=action_candidates)
+        whole_bank=whole_bank,cube_domain=False,action_candidates=action_candidates)
     return menu._replace(occupation=occupation_features(language, parent, menu.left, menu.right))

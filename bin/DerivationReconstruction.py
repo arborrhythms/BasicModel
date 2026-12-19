@@ -22,7 +22,7 @@ def certified_map(op):
             and getattr(op, 'meaning_layout', None) is not None)
 
 
-def inverse_step(language, kind, operation, parent, frame, *, coordinates=None, case_bank=None,
+def inverse_step(language, kind, operation, parent, frame, *, coordinates=None,
                  counts=(1, 1), whole=None, live_witness=False, action_context=None):
     """Invert one step and return each child's value and defined coordinates.
 
@@ -67,19 +67,6 @@ def inverse_step(language, kind, operation, parent, frame, *, coordinates=None, 
         # Binding retains the mention as an occurrence witness in the journal.
         witness = witness_frame[:1]
         return ((witness, torch.isfinite(witness)),)
-    if (getattr(op, 'meaning_layout', None) is not None
-                and callable(getattr(op, 'compose_case_meaning', None))):
-        from MeaningKernels import split_centroid
-        width = op.meaning_layout[0]
-        witness = witness_frame[0:1]
-        if whole is not None:
-            from FormCentroids import pad_whole
-            whole = pad_whole(whole, width)
-        form = split_centroid(parent[..., :width], witness[..., :width], counts,
-                              known_right=False, whole=whole)
-        missing = torch.cat((form, torch.zeros_like(parent[..., width:])), -1)
-        domain = torch.cat((coordinates[..., :width], torch.zeros_like(coordinates[..., width:])), -1)
-        return ((witness, coordinates), (missing, domain))
     if getattr(op, 'meaning_layout', None) is not None and (
             getattr(op, 'meaning_kernel', None) is not None or
             getattr(op, 'meaning_action', None) is not None or
@@ -105,7 +92,7 @@ def inverse_step(language, kind, operation, parent, frame, *, coordinates=None, 
         defined = torch.zeros_like(coordinates)
         return ((child, defined), (child, defined))
     left, right, bad = language.reverse_binary_step(parent, op_index, live,
-        reference=witness, reference_side=side, return_status=True, case_bank=case_bank)
+        reference=witness, reference_side=side, return_status=True)
     if inverse == 'product':
         remainder_defined = coordinates & (witness.abs() > 1e-8)
         left_defined, right_defined = ((remainder_defined, coordinates)
@@ -242,7 +229,6 @@ def reconstruct(language, record, programs, positions, stm=None):
                 # address code itself is not a concept value to invert.
                 parent = (swapped_frames[index][2:3] if index in swapped_frames
                           else program.operation_values[index, 2:3])
-            bank = getattr(getattr(record, 'primed', None), 'case_bank', None)
             from FormCentroids import inverse_context
             layer = language._tree_layer(2 if kind == 1 else 1)
             op = (layer.ops if kind == 1 else layer.unary_ops)[operation]
@@ -262,7 +248,7 @@ def reconstruct(language, record, programs, positions, stm=None):
             from ChunkJournal import action_context
             children = inverse_step(language, kind, operation, parent,
                 frame, coordinates=coordinates,
-                case_bank=None if bank is None else bank.for_stream(b), live_witness=native_exact,
+                live_witness=native_exact,
                 action_context=action_context(program, index, face),
                 **dict(inverse_context(program, index), **(
                     {'counts': tuple(swapped_counts[index].unbind())} if index in swapped_counts else {})))

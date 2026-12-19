@@ -144,10 +144,15 @@ def placement(owner, reading, like):
     if reading is None or registry is None or reading.where is None or reading.when is None:
         return None
     from RowTime import encoder
+    start, end = reading.where.unbind(-1)
+    valid = (start >= 0) & (start < registry.capacity) & (end > start)
     where = registry.span_band(reading.where).to(like)
     wires = getattr(reading, 'wires', None)
     if wires is not None:
+        if wires.size(-1) < where.size(-1):
+            wires = torch.cat((wires, where[..., wires.size(-1):]), -1)
         where = torch.where(wires.any(-1, keepdim=True), wires.to(like), where)
+    where = where * valid[..., None]
     tick, stop = reading.when.unbind(-1)
     when = encoder().encode(tick.clamp_min(0), stop.clamp_min(0)).to(like)
     when = when * ((tick >= 0) & (stop > tick))[..., None]

@@ -1,0 +1,194 @@
+"""Temporal edges, deferred write credit, and located conceptual composition."""
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from AttentionNetwork import OperatorCritic
+from BreakPacket import BreakPacket
+from IdentityCredit import BindTargetCritic, configure, settle_birth
+from LocalLearning import LocalTrainingStep
+from TemporaryPools import BindSymbolLinks
+
+
+def attach(pool, scorer, step, name, evidence):
+    rows = torch.tensor([name])
+    pool.bind_everywhere(scorer, rows > 0, rows, rows + 100,
+        torch.ones(1, pool.width), torch.zeros(1, pool.where_wires), rows,
+        torch.rand(1, pool.bind_slots, 14), pool.sigma_active.clone(),
+        evidence=torch.tensor([evidence]), step=step)
+
+
+def test_temporal_subtree_routes_mass_not_sibling_blame():
+    pool = BindSymbolLinks(1, bind_slots=3)
+    scorer = BindTargetCritic()
+    step = LocalTrainingStep(.1)
+    attach(pool, scorer, step, 1, [1., 0.])
+    attach(pool, scorer, step, 2, [0., 1.])
+    earlier = pool.sigma_weight.clone()
+    attach(pool, scorer, step, 3, [1., 0.])
+    tail = pool.sigma_occ == 103
+    assert tail.sum() == 3 and (tail & pool.link_is_fresh).sum() == 1
+    assert pool.link_settled[tail].tolist() == [False, True, False]
+    mass = pool.sigma_weight[tail]
+    assert (mass > 0).all() and (mass <= 1).all()
+    torch.testing.assert_close(mass.sum(), torch.tensor(1.))
+    assert torch.equal(earlier[0, 1, :2], pool.sigma_weight[0, 1, :2])
+    pool.route(torch.tensor([[1., 0., 0.]]), torch.zeros(1, 3), cost=.05, rebate=.2, step=step)
+    assert pool.sigma_weight[tail][0] > mass[0]
+    torch.testing.assert_close(pool.sigma_weight[tail].sum(), torch.tensor(1.))
+    before = scorer.cost_sigma.clone()
+    step.publish_offline()
+    assert not torch.equal(before, scorer.cost_sigma)
+    saved = pool.snapshot()
+    pool.resize_streams(2)
+    assert torch.equal(pool.link_target_features[0], saved['link_target_features'][0])
+    pool.reset()
+    pool.resize_streams(1)
+    pool.restore(saved)
+    assert all(torch.equal(buf, saved[name]) for name, buf in pool.named_buffers())
+
+
+def test_rollback_and_unused_eviction():
+    pool = BindSymbolLinks(1)
+    scorer = BindTargetCritic()
+    step = LocalTrainingStep(.1)
+    packet = BreakPacket()
+    with pytest.raises(ValueError, match='reject'), packet.brick(1, 'cpu'):
+        attach(pool, scorer, step, 1, [1., 0.])
+        packet.require(torch.tensor(False), 'reject')
+    assert not pool.sigma_active.any() and not step.changes
+    attach(pool, scorer, step, 1, [1., 0.])
+    attach(pool, scorer, step, 2, [1., 0.])
+    pool.release_identity(1)
+    pool.sweep_deleted()
+    assert step.changes[scorer.cost_sigma]['Q'].abs().sum() > 0
+    assert not pool.link_valid[:, 0].any()
+
+
+def test_recalled_birth_rebate_and_unused_cost_are_once_only():
+    store = torch.nn.Module()
+    store.columns = ()
+    store.capacity = 3
+    store.slots = torch.zeros(3, 4)
+    step = LocalTrainingStep(1.)
+    critic = OperatorCritic(('bind', 'remember'), 8, normalized=False)
+    configure(store, critic, step)
+    store.ltm_settled[:2] = False
+    store.ltm_choose_witness[:2].fill_(1.)
+    def settle(row, used):
+        settle_birth(store, [row], used=used, cost=.05, rebate=.2)
+        step.publish_offline()
+    with pytest.raises(ValueError, match='reject'), BreakPacket().brick(1, 'cpu') as packet:
+        settle_birth(store, [0], used=True, cost=.05, rebate=.2)
+        packet.require(torch.tensor(False), 'reject')
+    assert not store.ltm_settled[0]
+    settle(0, True)
+    assert critic.bias[1, 0] < 0 and not critic.bias[0].any()
+    first = critic.bias.clone()
+    settle(0, False)
+    settle(2, False)
+    assert torch.equal(critic.bias, first)
+    settle(1, False)
+    assert critic.bias[1, 0] > first[1, 0] and store.ltm_settled.all()
+
+
+def test_head_restriction_and_phase():
+    from Language import ModifierLayer, GRAMMAR_LAYER_CLASSES
+    assert 'compound' not in GRAMMAR_LAYER_CLASSES
+    restrict = ModifierLayer.restrict
+    gun, oil = torch.tensor([[1., 1., 0.]]), torch.tensor([[0., 1., 1.]])
+    universe = torch.ones_like(gun)
+    assert torch.equal(restrict(universe, gun), gun)
+    assert torch.equal(restrict(gun, universe), gun)
+    assert not restrict(gun, 0 * universe).any()
+    assert not restrict(0 * universe, gun).any()
+    assert not torch.equal(restrict(gun, oil), restrict(oil, gun))
+    phases = torch.eye(3)
+    assert torch.equal(restrict(phases, phases[1]), phases * phases[1])
+
+
+def test_region_end_survives_state_stamp_and_tree_join():
+    from architecture import POINT_WIRES
+    from BasicPercepts import muxed, region_of, when_of, has_state
+    from Proprioception import where_code
+    from Memory import STMChunks as C
+    from GraphTree import Attachment
+    def _span_band(spans):
+        lo, hi = spans.unbind(-1)
+        valid = (lo >= 0) & (hi > lo)
+        pts = torch.stack((torch.where(valid, lo, -1), torch.where(valid, torch.maximum(lo, hi - 1), -1)), -1)
+        return torch.where(valid[..., None, None], pts[..., None].expand(*pts.shape, POINT_WIRES).float(), 0.).flatten(-2)
+    registry = SimpleNamespace(span_band=_span_band)
+    span = torch.tensor([[[6, 9], [2, 5]]])
+    code = where_code(registry, span)
+    assert code[0, :, POINT_WIRES].tolist() == [8., 4.]
+    clock = torch.ones(1, 2, 4)
+    all_wires = torch.cat((code, clock), -1)
+    table = muxed(torch.ones(1, 2, 1), torch.stack((all_wires, 1 - all_wires), -1))
+    assert not has_state(table, 1)
+    assert torch.equal(region_of(table, 1)[..., 0], code)
+    assert torch.equal(when_of(table, 1)[..., 0], clock)
+    state = C.empty(1, 3, 5, percepts=1)
+    x = torch.ones(1, 5)
+    one = torch.ones(1, dtype=torch.long)
+    for point in span.unbind(1):
+        state, node = C.deposit(state, x, one.bool())
+        state = C.put(state, node, {C.REGION: point}, one.bool())
+    action = Attachment(one, one, one*0, one*2, one.bool(), one.bool(), one, one, one,
+                        -one, one, x, None)
+    state = C.apply_choice(state, action)
+    assert C.gather(state[C.REGION], C.at(state)).tolist() == [[2, 9]]
+
+
+def test_functional_bind_round_reaches_hubs_and_rolls_back():
+    from IdentityCredit import open_links, bind_round, publish_links
+    links = BindSymbolLinks(2, bind_slots=3, max_members=3, width=5)
+    carry = open_links(links.initial_loop_carry(2, width=5, device='cpu', dtype=torch.float32), links)
+    scorer = BindTargetCritic()
+    step = LocalTrainingStep(.1)
+    args = (scorer, torch.tensor([True, False]), torch.rand(2, 5),
+            torch.rand(2, links.where_wires), torch.tensor([[1., 0.], [0., 1.]]), torch.ones(2, dtype=torch.long))
+    carry = bind_round(carry, *args)
+    carry = torch.compile(bind_round, fullgraph=True, backend='eager')(carry, *args)
+    held = links.snapshot()
+    with pytest.raises(ValueError, match='reject'), BreakPacket().brick(2, 'cpu') as packet:
+        publish_links(links, carry, scorer, step)
+        packet.require(torch.tensor(False), 'reject')
+    assert all(torch.equal(value, held[key]) for key, value in links.named_buffers())
+    publish_links(links, carry, scorer, step)
+    assert links.link_valid.sum((1, 2)).tolist() == [3, 0]
+    assert links.link_is_fresh.sum() == 2
+    torch.testing.assert_close(links.sigma_weight[0, 0, 1] + links.sigma_weight[0, 1, 0], torch.tensor(1.))
+
+
+def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
+    from xml.etree import ElementTree as ET
+    from data import Data
+    from Models import BaseModel
+    from HostReads import accelerator_rules
+    from test_item10_sentence_bricks import _install_space_cut
+    from test_no_backprop_everywhere import config
+    path = config(tmp_path, 'BasicModel_dev4096.xml', critic=True)
+    xml = ET.parse(path)
+    ET.SubElement(xml.find('architecture'), 'bindTargetCritic').text = 'true'
+    xml.write(path)
+    data = Data()
+    data.load('math_chain')
+    data.refresh_math_chain(answer_line=False)
+    model, _ = BaseModel.from_config(path, data=data)
+    try:
+        model._batch_size_calibrated = True
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        session = model.getOptimizer()
+        assert model._concept_owner().components.reference_close.bind_target is not None
+        assert model.ltm.ltm_choose_witness.shape == (model.ltm.capacity, model.attention_network.critic.inputs)
+        with accelerator_rules(), torch.no_grad():
+            model.runEpoch(optimizer=session, batchSize=2, max_batches=1)
+        saved = model.mtm.state()
+        model.mtm.restore(saved)
+        for name, value in model.mtm.bind_links.named_buffers():
+            assert torch.equal(value, saved['identity_graph'][name])
+    finally:
+        model.End()
