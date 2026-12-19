@@ -406,8 +406,7 @@ def test_relation_evidence_with_both_ends_reads_one_row(monkeypatch):
     assert reads == [edges[2]] and found['records_scanned'] == 1
 
 
-@pytest.mark.parametrize('operation', ['recall', 'ask'])
-def test_an_empty_query_concludes_its_unanswered_operand_not_the_request(monkeypatch, operation):
+def test_an_empty_query_concludes_its_unanswered_operand_not_the_request(monkeypatch):
     from Memory import LTM0
     from Meaning import ConceptualMeaning
     from MemoryIndex import configure_model_index
@@ -420,11 +419,11 @@ def test_an_empty_query_concludes_its_unanswered_operand_not_the_request(monkeyp
     cue = replace(ConceptualMeaning.from_description(torch.eye(16)[0]), role_refs=(part, None, None))
     with model._query_boundary_scope((0,)):
         context = model._thought_grammar_context(cue, row=0, work=QueryWorkBudget(256), continuation=None)
-        question = registry.form(operation, cue, context=context)
+        question = registry.form('recall', cue, context=context)
     def choose(root, active, actions, **kw):
         if kw.get('evidence') is not None:
             return None
-        return next(action for action in actions if action and action.semantic_id == operation)
+        return next(action for action in actions if action and action.semantic_id == 'recall')
     monkeypatch.setattr(model, '_choose_selected_thought_action', choose)
     with model._query_boundary_scope((0,)):
         result = model.run_selected_thought(question, work_budget=256)
@@ -435,8 +434,7 @@ def test_an_empty_query_concludes_its_unanswered_operand_not_the_request(monkeyp
     assert open_slots(result.meaning) == open_slots(cue)
 
 
-@pytest.mark.parametrize('operation', ['recall', 'ask'])
-def test_an_empty_read_inside_a_conclusion_writes_its_operand_recursively(operation):
+def test_an_empty_read_inside_a_conclusion_writes_its_operand_recursively():
     from Memory import LTM0
     from Meaning import ConceptualMeaning
     from MemoryIndex import configure_model_index
@@ -451,7 +449,7 @@ def test_an_empty_read_inside_a_conclusion_writes_its_operand_recursively(operat
     row = store.append_meaning(cue)
     with model._query_boundary_scope((0,)):
         context = model._thought_grammar_context(cue, row=0, work=QueryWorkBudget(256), continuation=None)
-        request = registry.form(operation, store.occurrence_of(row), context=context)
+        request = registry.form('recall', store.occurrence_of(row), context=context)
         result = registry.execute(request, context)
         child = integrate(registry, request, result, (), stm=model.conceptualSpace.stm)
         parent = with_slots(replace(ConceptualMeaning.from_description(torch.eye(16)[1]),

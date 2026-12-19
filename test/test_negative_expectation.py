@@ -130,7 +130,7 @@ def test_native_unlabelled_batch_trains_the_same_chooser(tmp_path, monkeypatch, 
 
 
 
-def test_open_question_and_nested_what_spare_the_same_role():
+def test_open_question_spares_its_open_role():
     from Queries import QueryWorkBudget
     model, discourse, meaning = _anticipating_model()
     registry = model.grammatical_thoughts
@@ -138,52 +138,12 @@ def test_open_question_and_nested_what_spare_the_same_role():
     from test_item6_2_thinking import pending_part
     question = pending_part(registry, source, whole)
     model.expectation_gain = 1.
-    memory = model._what_memory()
-    record = memory.begin_thought_episode(question, work_budget=8)
-    reference = memory.thought_reference(record)
-    memory.finish_thought(question)
-    memory.end_what_episode()
     with model._query_boundary_scope((0,)):
-        context = model._thought_grammar_context(question, row=0,
-            work=QueryWorkBudget(64), continuation=None)
-        outer = registry.form("ask", reference, context=context)
         direct = model._selected_thought_expectation(question, row=0, work=QueryWorkBudget(64))
-        nested = model._selected_thought_expectation(outer, row=0, work=QueryWorkBudget(64))
-    torch.testing.assert_close(direct[-4:-1], nested[-4:-1])
     width = question.roles.shape[-1]
     assert direct[-4:-1].tolist() == [1., 0., 0.]
     torch.testing.assert_close(direct[:3*width], question.roles.flatten())
     assert direct[-1] == 0  # no sentence estimate
-
-
-
-
-@pytest.mark.parametrize("budget", [1, 64])
-def test_nested_object_mask_reads_a_later_thought_on_the_shared_budget(budget):
-    from QueryWork import QueryWorkBudget
-    model, discourse, meaning = _anticipating_model()
-    registry = model.grammatical_thoughts
-    from test_item6_2_thinking import pending_part
-    question = pending_part(registry, meaning.role_refs[0], meaning.role_refs[2])
-    memory = model._what_memory()
-    memory.begin_thought_episode(question, work_budget=8)
-    memory.commit_thought(question, operation="part")
-    memory.finish_thought(question)
-    memory.end_what_episode()
-    with model._query_boundary_scope((0,)):
-        context = model._thought_grammar_context(question, row=0,
-            work=QueryWorkBudget(64), continuation=None)
-        outer = registry.form("ask", memory.thought_reference(memory.thought_history()[1]), context=context)
-        meter = QueryWorkBudget(budget)
-        nested = model._selected_thought_expectation(outer, row=0, work=meter)
-        if budget == 64:
-            direct = model._selected_thought_expectation(question, row=0,
-                work=QueryWorkBudget(64))
-            torch.testing.assert_close(nested[-4:-1], direct[-4:-1])
-            assert meter.spent == 2
-        else:
-            assert meter.remaining == 0
-            assert nested[-4:-1].tolist() == [0., 0., 0.]
 
 
 

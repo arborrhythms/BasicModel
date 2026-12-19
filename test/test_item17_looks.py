@@ -290,6 +290,7 @@ def start_request(model, B=1):
     return read.look(x)
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_path, monkeypatch):
     """A request for one word's concept returns that word alone; the
     request at its start returns both, with no reading lowered by the where
@@ -350,6 +351,7 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         model.End()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     """With each push supplied (the supplied reading) each word of a sentence is read once: none
     twice, none left; the order is the draw's."""
@@ -627,6 +629,7 @@ def test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence(monkeypat
     assert not SilenceLayer().reverse(like).any() and not SilenceLayer()(like).any()
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_unknown_word(tmp_path, monkeypatch):
     """Certificate 30 (rule 33): no ``materialize()`` on a look's path,
     counted over a sentence's looks. 33 (a) (rule 47): the where wires equal

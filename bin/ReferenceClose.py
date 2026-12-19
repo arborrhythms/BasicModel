@@ -1558,7 +1558,7 @@ class ReferenceClose(nn.Module):
             resolved_bind = (request.get('compose_bind', 0) > 0 and not unresolved
                              and (kind is not None or alias is not None or token is not None))
             site = dict(role=item['role'], leaves=item['leaves'], member_order=item.get('member_order'),
-                request=ledger.keep_request(request))
+                request=ledger.trial_request(request) if preview else ledger.keep_request(request))
             meaning = replace(node.meaning, bindings=dict(bindings(node.meaning), _reference_sites=((0, site),)))
             named = request.get('forward_identity') is not None and not resolved_bind
             if resolved_bind:

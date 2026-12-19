@@ -109,13 +109,13 @@ def _build_model(config, *, identified_input, controlled):
             return (x.new_full((*x.shape[:2], 1), 1e6),
                     x.new_full(candidates.shape[:-1], -1e6))
         chooser.score_binary, chooser.score_unary = binary, unary
-        # The fixture supplies the reading: the look in source order and the
-        # enqueue after each look. No untaught chooser decides them.
-        from reading_fixtures import SourceOrder, pushing_rounds
-        m.languageSpace.learned_legality = False
+        # The fixture supplies the reading: the look in source order, the
+        # enqueue after each look and the rule that joins two words. No
+        # untaught chooser decides them, and none ends the sentence with its
+        # words apart.
+        from reading_fixtures import SourceOrder, take_binary_rules
         m._attention_supplied_reading = SourceOrder()
-        reducer = m._stm_reducer()
-        reducer.choose_look = pushing_rounds(reducer)
+        take_binary_rules(m, pytest.MonkeyPatch(), operation='verb')
         # Provisioning mechanism: independently identified input. This fixture
         # forces reading evidence as well as grammar, never authority.
         from dataclasses import replace
@@ -187,7 +187,7 @@ class TestProvisioning(unittest.TestCase):
         self.assertEqual(len(m.symbolSpace.ltm_store), 0)
         self.assertFalse(m._ltm_provisioned)
 
-    @pytest.mark.usefixtures('eager_reading')
+    @pytest.mark.usefixtures('eager_reading', 'taught_models')
     def test_truthset_rows_land_via_real_forward(self):
         from Memory import LTM0 as T
         m = _make_model_provisioned(_SERIAL_CONFIG)
@@ -205,7 +205,7 @@ class TestProvisioning(unittest.TestCase):
         self.assertEqual(store.ideas().tolist(), asserted)
         self.assertTrue((store.parts.refs[store.relations()] > 0).all())
 
-    @pytest.mark.usefixtures('eager_reading')
+    @pytest.mark.usefixtures('eager_reading', 'taught_models')
     def test_provisioned_trust_and_store_order(self):
         m = _make_model_provisioned(_SERIAL_CONFIG)
         store = m.symbolSpace.ltm_store
@@ -231,7 +231,7 @@ class TestProvisioning(unittest.TestCase):
         for i in list(range(3)):
             self.assertGreater(float(store.row(i)['meaning'].roles[0].norm()), 0.0)
 
-    @pytest.mark.usefixtures('eager_reading')
+    @pytest.mark.usefixtures('eager_reading', 'taught_models')
     def test_provision_idempotent_count_via_runepoch_trigger(self):
         # The lazy trigger at first runEpoch provisions exactly once (the
         # _ltm_provisioned guard), then conversation appends continue past it.
@@ -643,7 +643,7 @@ class TestRuntimeUserIngestion(unittest.TestCase):
         m = _make_model(_SERIAL_CONFIG)
         return m, m.symbolSpace.ltm_store, m.symbolSpace.truth_layer
 
-    @pytest.mark.usefixtures('eager_reading')
+    @pytest.mark.usefixtures('eager_reading', 'taught_models')
     def test_unary_preference_still_ends_and_records_user_truth(self):
         m, store, _ = self._fresh()
         m.provision_ltm(); m._ltm_provisioned = True
@@ -702,7 +702,7 @@ class TestRuntimeUserIngestion(unittest.TestCase):
         self.assertGreater(float(r0['meaning'].roles[0].norm()), 0.0,
                            "real parse, not a placeholder")
 
-    @pytest.mark.usefixtures('eager_reading')
+    @pytest.mark.usefixtures('eager_reading', 'taught_models')
     def test_view_and_serve_surface_read_ltm_backed_data(self):
         m, store, tl = self._fresh()
         with warnings.catch_warnings():
@@ -730,7 +730,7 @@ class TestRuntimeUserIngestion(unittest.TestCase):
         # The view is non-degenerate: luminosity reads the LTM-backed rows.
         self.assertNotEqual(tl.luminosity(), 0.0)
 
-    @pytest.mark.usefixtures('eager_reading')
+    @pytest.mark.usefixtures('eager_reading', 'taught_models')
     def test_resubmit_appends_rows_without_replacing_prior_truths(self):
         m, store, tl = self._fresh()
         m.store_truths([{'content': 'hello world', 'trust': .9}, {'content': 'loving there', 'trust': -.5}])
@@ -742,7 +742,7 @@ class TestRuntimeUserIngestion(unittest.TestCase):
         self.assertEqual(int(tl.count), int(store.trust[:len(store)].ne(0).sum()))
         self.assertIn(store.occurrence_of(len(previous)), tl._sources)
 
-    @pytest.mark.usefixtures('eager_reading')
+    @pytest.mark.usefixtures('eager_reading', 'taught_models')
     def test_store_truths_after_load_keeps_all_existing_truths(self):
         m = _make_model_provisioned(_SERIAL_CONFIG)
         store = m.symbolSpace.ltm_store

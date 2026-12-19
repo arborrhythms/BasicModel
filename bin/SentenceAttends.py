@@ -1551,6 +1551,10 @@ class Attends:
 
     def _run_compose_loop_body(self):
         """Inner compose loop executed with LTM held read-only during the sentence."""
+        # The loop body closes over these on every path. A traced loop reads
+        # each cell, including those only a stream or local costs use.
+        from StreamBrick import stream_active_live, stream_active_own, stream_sentence_limit, step_stream_state
+        transition = immediate = inverse_flags = None
         from Attention import SentenceReading
         from Models import _carries_with_grad
         from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten
@@ -1648,7 +1652,6 @@ class Attends:
             rem_carry = None
         stream_plan = getattr(s, 'stream_plan', None)
         if stream_plan is not None:
-            from StreamBrick import stream_active_live, stream_active_own, stream_sentence_limit, step_stream_state
             dev_s = self.present.device
             init_sent_idx = torch.zeros((B_init,), dtype=torch.long, device=dev_s)
             init_completed = torch.zeros((B_init,), dtype=torch.long, device=dev_s)
@@ -3454,7 +3457,9 @@ class Attends:
                     if needs_pair_cache is None or needs_pair_cache[0] != left.device:
                         pair_flags = [not is_bind for is_bind in chooser.bind_rules] + [False] * chooser.r_apply
                         needs_pair = torch.tensor(pair_flags, dtype=torch.bool, device=left.device)
-                        chooser.__dict__['_learned_needs_pair_cache'] = (left.device, needs_pair)
+                        # A traced loop may not write outside itself.
+                        if not torch.compiler.is_compiling():
+                            chooser.__dict__['_learned_needs_pair_cache'] = (left.device, needs_pair)
                     else:
                         needs_pair = needs_pair_cache[1]
                     executable = torch.where(needs_pair[None], (depth >= 2)[:, None], (depth >= 1)[:, None])

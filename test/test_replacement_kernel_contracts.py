@@ -143,19 +143,17 @@ def test_complete_fact_end_reads_preserve_conflicting_and_mixed_degrees(positive
     assert result.posture == posture
 
 
-def test_supplied_mechanism_walk_uses_one_controller_at_every_level(monkeypatch):
+def test_supplied_mechanism_walk_uses_the_one_shared_controller(monkeypatch):
     model,registry,store,(a,b,_,_)=_world()
     model.conceptualSpace.add_whole(a[1],b)
     from test_thought_answer_adapters import _open_goal
     from meaning_fixtures import replay_thought_plan
     query=_open_goal(model, registry, a, b)
-    from itertools import chain, repeat
-    replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('recall')))
-    result=model.reason_about(registry.form('ask',query))
+    from itertools import repeat
+    replay_thought_plan(model, monkeypatch, repeat('recall'))
+    result=model.reason_about(query)
     operations = [(r.level,r.operation) for r in result.records if r.kind=='thought']
-    assert operations[0] == (0,'ask')
-    assert set(operations[1:]) == {(1,'recall')}
-    assert any(r.kind == 'return' for r in result.records)
+    assert set(operations) == {(0,'recall')}
     assert not hasattr(model,'selected_thought_choosers')
     assert model._selected_thought_chooser(query) is model.shared_grammar
 

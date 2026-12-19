@@ -78,11 +78,10 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     from reading_fixtures import take_binary_rules, remember_at_close
     model.languageSpace.make_available('remember')
     remembered = remember_at_close(model, monkeypatch)
-    # The per-sentence thought loop is retired: thinking is the thought loop
-    # running on, not a think over each closed sentence. A close that keeps
-    # its reading still offers one (SentencePath.think), whose untaught
-    # draws can replace a field with what they concluded. None concludes
-    # here, so each field is the sentence as stored.
+    # Every completed field is offered a thought episode at the close
+    # (ThoughtStream.resolve_fields), whose untaught draws can replace a
+    # field with what they concluded. None concludes here, so each field is
+    # the sentence as stored.
     import ThoughtStream
     monkeypatch.setattr(ThoughtStream, 'resolve_fields', lambda *args, **kwargs: ())
     # The push of each word is supplied in the test only: the loop forces none.

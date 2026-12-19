@@ -311,7 +311,6 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
             if declared:
                 from ClauseRow import Clause, Composition
                 from Extension import ConceptSet, Node
-                from Models import _append_observed_meaning
                 owner = model._concept_owner()
                 for text in sentences:
                     word, obj = words[text]
@@ -322,7 +321,7 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
                         role_refs=(('sym', obj), None, None), extension=extension)
                     clause = Clause(meaning, point=point, evidence=(1., 0.),
                         composition=Composition(point, reference=obj, word_id=word, extension=meaning.extension))
-                    row = _append_observed_meaning(store, clause, trust=1., stream=0)
+                    row = store.write_clause(clause, trust=1., stream=0)
                     retained_reads.append(store.meaning_of(row))
                     model._advance_when_time()
                 model._end_step()

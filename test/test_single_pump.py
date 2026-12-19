@@ -62,7 +62,7 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
         events = []
         choose = Attention.stage_choices
         def forced(scores, legal, idle, pending, available, opened, push_open,
-                   looks, pushes, trees, reverses, act, temperature, *options):
+                   looks, pushes, trees, reverses, act, temperature, *options, **named):
             tick = events.count('choose')
             events.append('choose')
             f = torch.full_like(scores, -8.)
@@ -75,7 +75,7 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
             else:
                 f[:, 1] = 8.
             return choose(f, legal, torch.zeros_like(idle), pending, available, opened, push_open,
-                          looks, pushes, trees, reverses, act, 0., *options)
+                          looks, pushes, trees, reverses, act, 0., *options, **named)
         monkeypatch.setattr(Attention, 'stage_choices', forced)
         def wrap(module, name, event):
             original = getattr(module, name)
@@ -581,7 +581,7 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
         events = []
 
         def forced(scores, legal, idle, pending, available, opened, push_open,
-                   looks, pushes, trees, reverses, act, temperature, *options):
+                   looks, pushes, trees, reverses, act, temperature, *options, **named):
             # Closed lanes continue through the masked schedule.
             i = events.count('choose')
             action = (pushes, looks + rule, 1)[min(i, 2)]
@@ -590,7 +590,7 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
             forced_scores = torch.full_like(scores, -8.)
             forced_scores[:, action] = 8.
             return choose(forced_scores, legal, torch.zeros_like(idle), pending, available, opened,
-                          push_open, looks, pushes, trees, reverses, act, 0., *options)
+                          push_open, looks, pushes, trees, reverses, act, 0., *options, **named)
 
         def forbidden(*args, **kw):
             raise AssertionError('legacy compose ran in a graph pump')

@@ -213,6 +213,7 @@ def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('serial_loop')
 def test_one_look_says_only_the_word_it_read(tmp_path, monkeypatch, eager_reading):
     from Attention import ComposeRounds
     from reading_fixtures import push_action
@@ -259,12 +260,14 @@ def test_echo_a_word_with_its_own_look(tmp_path, monkeypatch):
     cell(tmp_path, monkeypatch, mark='', grammar=True)
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_echo_a_word_and_its_mark_with_its_own_looks(tmp_path, monkeypatch):
     from test_item18_expect import CANONICAL_READING
     # The untaught echo model repeated ask, lift and bind.
     cell(tmp_path, monkeypatch, mark='.', grammar=True, rules=CANONICAL_READING)
 
 
+@pytest.mark.usefixtures('serial_loop')
 def test_echo_a_word_read_whole_by_a_model_that_reads(tmp_path, monkeypatch):
     cell(tmp_path, monkeypatch, mark='', grammar=False)
 

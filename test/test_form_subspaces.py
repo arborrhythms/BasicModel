@@ -212,12 +212,13 @@ def test_thought_description_operands_keep_cube_forms_and_existing_tail(
         entry = memory.begin_thought_episode(description, work_budget=8)
         reference = memory.thought_reference(entry)
         context = _context(cs, memory=memory)
-        requests = [registry.form('ask', description),
+        requests = [registry.form('recall', description),
                     registry.form('bind', description),
-                    registry.form('ask', reference, context=context)]
-        requests.extend(item.request for item in registry.controller_candidates(
-            description, description, description,
-            descriptions=((description, reference),)) if item.semantic_id == 'ask')
+                    registry.form('recall', reference, context=context)]
+        import ThoughtStream
+        requests.extend(item.request for item in ThoughtStream.candidates(
+            registry, description, description, description, (), stm=None)
+            if item.semantic_id == 'recall')
         assert len(requests) == 4  # System 1 offers one read, not one point per order.
         for request in requests:
             torch.testing.assert_close(request.roles[0], expected)

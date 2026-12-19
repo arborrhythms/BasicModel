@@ -207,7 +207,7 @@ def test_tiny_concept_inventory_keeps_thought_families_structural_not_partial():
     from Queries import GrammaticalThoughtRegistry
 
     space = _cs()
-    # IDs start at one, so quantize and what do not fit a two-row inventory.
+    # IDs start at one, so exist and recall do not fit a two-row inventory.
     # Part and the equality formula are grammar predicates, not inventory rows.
     # The underlying fixture basis stays intact; this owns only the allocator's
     # physical-capacity boundary used by setup preflight. The concept store
@@ -223,15 +223,15 @@ def test_tiny_concept_inventory_keeps_thought_families_structural_not_partial():
         "O1 = part(I1, I2)",
         "O1 = equal(I1, I2)",
         "O1 = exist(I1)",
-        "O1 = ask(I1)",
+        "O1 = recall(I1)",
     ]}}})
 
     registry = GrammaticalThoughtRegistry.install(space, grammar)
 
     assert tuple(item.semantic_id for item in registry.operations) == (
-        "part", "equal", "exist", "ask")
+        "part", "equal", "exist", "recall")
     assert registry.executable_operation_ids == ("part", "equal")
-    assert registry.unavailable_operation_ids == ("exist", "ask")
+    assert registry.unavailable_operation_ids == ("exist", "recall")
     assert not any(name.startswith("grammatical-vp:")
                    for name in getattr(space, "_frozen_named", {}))
     point = torch.zeros(space.outputShape[-1])
@@ -239,7 +239,7 @@ def test_tiny_concept_inventory_keeps_thought_families_structural_not_partial():
     assert space._concept_row_of(question.role_refs[1][1]) is None
     equality = registry.form("equal", point, point)
     assert space._concept_row_of(equality.role_refs[1][1]) is None
-    for name in ("exist", "ask"):
+    for name in ("exist", "recall"):
         with pytest.raises(RuntimeError, match="concept inventory exhausted"):
             registry.form(name, point, point)
 
@@ -566,7 +566,7 @@ def test_complete_grammar_exposes_its_declared_canonical_thought_operations():
     registry = GrammaticalThoughtRegistry.install(_cs(), grammar)
     # whole and inferBackward declare reversed arguments in the part and infer families.
     assert set(registry.executable_operation_ids) == {
-        "ask", "recall", "part", "not", "non", "bind",
+        "recall", "part", "not", "non", "bind",
         "is-a", "has-a", "boundary", "internalIdentity", "externalIdentity",
         "referentialIdentity",
         "define", "infer", "intuit", "implies", "act", "measure",
@@ -856,7 +856,7 @@ def test_canonical_thought_executors_use_only_their_named_capability_views():
     arguments.update({name: {'argin1':value, 'argin2':value} for name in (
         'part', 'equal', 'implies', 'define', 'is-a', 'has-a', 'boundary',
         'internalIdentity', 'externalIdentity', 'referentialIdentity')})
-    arguments.update({name: {'argin1':meaning} for name in ('isTrue','ask','recall','not','non','act','measure')})
+    arguments.update({name: {'argin1':meaning} for name in ('isTrue','recall','not','non','act','measure')})
     arguments.update({name: {'argin1':value} for name in ('exist','gain')})
     from dataclasses import replace
     arguments['bind'] = {'argin1': replace(meaning, bindings={'_bind_role': 0})}
@@ -936,7 +936,7 @@ def test_descriptor_scopes_hide_undeclared_capability_methods_at_execution():
 
 
 def test_description_thought_preparation_uses_only_its_declared_ltm_view():
-    """A description operand has no reasoner fallback before an what call."""
+    """A description operand has no reasoner fallback before a recall."""
     import torch
     from Meaning import ConceptualMeaning
     from Queries import GrammaticalThoughtRegistry, ThoughtGrammarContext
@@ -944,8 +944,7 @@ def test_description_thought_preparation_uses_only_its_declared_ltm_view():
 
     grammar = Grammar()
     grammar.configure({'Symbolic': {
-        "compose": {"rule": ["O1 = ask(I1)"]},
-        "thought": {"rule": ["O1 = ask(I1)"]},
+        "thought": {"rule": ["O1 = recall(I1)"]},
     }})
     space = _cs()
     registry = GrammaticalThoughtRegistry.install(space, grammar)
@@ -963,7 +962,7 @@ def test_description_thought_preparation_uses_only_its_declared_ltm_view():
             return description, 1
 
         def recall(self, value, **limits):
-            self.calls.append(("ask", value, limits))
+            self.calls.append(("recall", value, limits))
             assert value is not description
             assert not value.roles.requires_grad
             torch.testing.assert_close(value.roles, description.roles)
@@ -978,11 +977,11 @@ def test_description_thought_preparation_uses_only_its_declared_ltm_view():
         word_stream=("finished",), conceptual_space=space, primed_symbols=(),
         ltm=ltm, taxonomy=object(), work=QueryWorkBudget(32),
         continuation=None, boundary=lambda _row: None)
-    request = registry.form("ask", occurrence, context=context)
+    request = registry.form("recall", occurrence, context=context)
     result = registry.execute(request, context)
 
     assert result.support_true == 1.0
-    assert [call[0] for call in ltm.calls] == ["description", "description", "ask"]
+    assert [call[0] for call in ltm.calls] == ["description", "description", "recall"]
 
 
 def test_grammar_declares_whole_as_one_part_family_with_a_role_permutation():
@@ -1109,7 +1108,7 @@ def test_normal_boundary_execution_uses_the_thought_registry_and_common_context(
         "begin", "thought", "thought", "finish"]
 
 
-def test_completed_structural_whole_and_what_program_forms_one_canonical_request():
+def test_completed_structural_whole_program_forms_one_canonical_request():
     """Program recovery uses grammar forms, not `query` flags or alias tables."""
     import torch
     from Language import LanguageSpace
@@ -1122,13 +1121,11 @@ def test_completed_structural_whole_and_what_program_forms_one_canonical_request
             "O1 = part(I1, I2)",
             {"_": "O1 = whole(I1, I2)",
              "family": "part", "permutation": "I2,I1"},
-            "O1 = ask(I1)",
         ]},
         "thought": {"rule": [
             "O1 = part(I1, I2)",
             {"_": "O1 = whole(I1, I2)",
              "family": "part", "permutation": "I2,I1"},
-            "O1 = ask(I1)",
         ]},
     }})
     space = _cs()
@@ -1140,16 +1137,14 @@ def test_completed_structural_whole_and_what_program_forms_one_canonical_request
         space._csw_concept_row(space._concept_source_order(reference[1]), reference[1])
     whole_rule = next(rule for rule in grammar.rules_upward
                       if rule.method_name == "whole")
-    what_rule = next(rule for rule in grammar.rules_upward
-                     if rule.method_name == "ask")
     owner = LanguageSpace.__new__(LanguageSpace)
     object.__setattr__(owner, "_compose_binary_rules", (whole_rule,))
-    object.__setattr__(owner, "_compose_unary_rules", (what_rule,))
+    object.__setattr__(owner, "_compose_unary_rules", ())
     leaves = torch.stack((torch.full((_D,), -0.25), torch.full((_D,), 0.75)))
     program = Reading(
         rows=torch.tensor([3, 5]), word_rows=torch.tensor([7, 9]),
         activations=torch.tensor([-0.25, 0.75]), leaves=leaves,
-        actions=torch.tensor([[0, -1, 0], [0, -1, 1], [1, 0, -1], [2, 0, -1]]),
+        actions=torch.tensor([[0, -1, 0], [0, -1, 1], [1, 0, -1]]),
         targets=torch.tensor([0, -1]), end_state=torch.zeros(3, _D),
         concept_ids=torch.tensor([whole[1], part[1]]))
 

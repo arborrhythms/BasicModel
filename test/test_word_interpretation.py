@@ -266,7 +266,6 @@ def test_selected_relation_grammar_ends_the_interpreted_kinds(monkeypatch):
     """
     from dataclasses import replace
     from Memory import LTM0
-    from Models import _append_observed_meaning
     from test_selected_relation_meaning import _program_owner
     # A word of order zero reads a kind of order two at its ladder's rung
     # of order three: the inventory has that order.
@@ -309,7 +308,7 @@ def test_selected_relation_grammar_ends_the_interpreted_kinds(monkeypatch):
     host = SimpleNamespace(languageSpace=language, grammatical_thoughts=registry)
     attach_clause_index(host, store, cs)
     from reading_fixtures import finish_reading
-    row = _append_observed_meaning(store, finish_reading(language, entry, registry=registry), trust=.9)
+    row = store.write_clause(finish_reading(language, entry, registry=registry), trust=.9)
     assert store.row(row)['meaning'].role_refs == meaning.role_refs
     for word, kind in zip(words, refs.tolist()):
         assert cs.interpret.reverse(kind) == word

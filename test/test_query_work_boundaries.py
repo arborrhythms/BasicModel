@@ -11,7 +11,6 @@ from Meaning import ConceptualMeaning
 from Queries import THOUGHT_EXECUTORS, ThoughtSignature
 from QueryWork import QueryWorkBudget, QueryWorkExhausted
 from test_grammatical_query_vps import _world
-from test_cs_symbol_table import _cs
 from test_query_vp_boundaries import _context, _signature
 
 
@@ -45,25 +44,13 @@ def test_registry_description_resolution_and_fact_scan_use_one_budget():
     description = ConceptualMeaning.from_description(torch.eye(cs.nDim)[0])
     slot = store.append_meaning(description,  trust=.6)
     context = _context(cs, store=store)
-    question = registry.form("ask", store.occurrence_of(slot), context=context)
+    question = registry.form("recall", store.occurrence_of(slot), context=context)
     meter = QueryWorkBudget(3)
     result = registry.execute(question, replace(context, work=meter))
     assert result.support_true == 0 and "work_budget" in result.incomplete
     assert meter.spent == 3
     assert result.evidence["resolution_records_scanned"] == 1
     assert result.evidence["records_scanned"] == 0
-
-
-def test_nested_executor_keeps_same_meter_and_does_not_start_an_allowance():
-    from meaning_fixtures import unsupported as question
-    meaning = question(ConceptualMeaning.from_description(torch.eye(16)[0]), (('referent', 0),))
-    meter = QueryWorkBudget(2)
-    context = _context(_cs(), work=meter)
-    query = _signature('ask', 'argin1')
-    context = replace(context, continuation=lambda value: query.invoke(context, value))
-    result = query.invoke(context, meaning)
-    assert result['support_true'] == 0 and 'work_budget' in result['incomplete']
-    assert meter.spent == 2 and dict(meter.counts) == {'operation': 2}
 
 
 def test_arma_reserves_context_reads_before_running_the_predictor(monkeypatch):

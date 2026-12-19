@@ -52,11 +52,11 @@ def test_taxonomy_capture_and_expansion_share_one_meter(monkeypatch):
 def test_selected_operation_is_charged_before_its_executor():
     calls = []
     descriptor = replace(
-        THOUGHT_EXECUTORS["ask"],
+        THOUGHT_EXECUTORS["recall"],
         executor=lambda context, arguments: calls.append(arguments) or {"value": None},
     )
     signature = ThoughtSignature(
-        SimpleNamespace(semantic_id='what', operand_roles=('argin1',)),
+        SimpleNamespace(semantic_id='recall', operand_roles=('argin1',)),
         descriptor, ('argin1',))
     question = ConceptualMeaning.from_description(torch.ones(16))
     context = _context(_cs(), work=budget(0))

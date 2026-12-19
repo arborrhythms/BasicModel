@@ -38,7 +38,6 @@ def _build(config_path):
     init_config(path=str(config_path), defaults_path=str(_DATA / "model.xml"))
     Language.TheGrammar._configured = False
     TheData.load("xor")
-    torch.manual_seed(0)
     m, _ = Models.BaseModel.from_config(str(config_path), data=TheData)
     return m
 
@@ -117,7 +116,7 @@ def test_gate_off_keeps_the_projected_head_and_state_dict(model_off=None):
     assert not m.answer_synthesis
     x, _ = _batch(m)
     with torch.no_grad():
-        answer = m.ask(What.supervised(0), input_data=x)
+        answer = m._answer_batch(What.supervised(0), input_data=x)
     assert answer.what is answer.execution[2]
     assert m._last_answer_construction is None
     assert not any(k.endswith("percept_adapter.W") or "percept_adapter" in k
@@ -151,7 +150,7 @@ def test_what_reaches_output_not_the_legacy_head(loop_model):
     # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
     from nomination_fixtures import nominated_sentences; nominated_sentences(m, ['alpha beta', 'beta alpha'])
     with torch.no_grad():
-        answer = m.ask(What.supervised(0), input_data=_loop_batch(m)[0])
+        answer = m._answer_batch(What.supervised(0), input_data=_loop_batch(m)[0])
     assert answer.what is m._last_answer_construction.actual
     assert answer.what is not answer.execution[2]
 
@@ -572,7 +571,7 @@ def test_model_trains_with_teacher_detached(synth_config):
     assert "output" in names and "reconstruction" in names
     m.runEpoch(optimizer=opt, batchSize=2, split="train", max_batches=2)
     with torch.no_grad():
-        answer = m.ask(What.supervised(0), input_data=batch[0])
+        answer = m._answer_batch(What.supervised(0), input_data=batch[0])
     assert answer.available
     assert m.inputSpace.data.what(What.supervised(0)).provenance == "data"
 

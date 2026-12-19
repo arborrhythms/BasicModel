@@ -106,37 +106,21 @@ def test_open_first_menu_keeps_the_search_rule(monkeypatch):
 
 def test_mode_api_and_old_semantic_layout_are_rejected():
     import ThoughtReferences
-    from Language import AskLayer, Grammar
+    from Language import Grammar
     from Memory import LTM0
     assert 'mode' not in {f.name for f in fields(ConceptualMeaning)}
     assert 'mode' not in ConceptualMeaning.from_description(torch.ones(4)).metadata()
-    assert not hasattr(AskLayer, 'meaning_mode') and not hasattr(ThoughtReferences, 'question')
+    assert not hasattr(ThoughtReferences, 'question')
     assert 'meaning_mode' not in Grammar.RuleDef._fields
     store = Ideas(4, capacity=4, relation_capacity=8192, address_domain='stm-v1', working=True)
     assert not hasattr(store,'semantic_extras')
 
 
-@pytest.mark.parametrize('body', ['atom', ('part', 'atom', 'whole')])
-def test_ask_kept_head_zeroes_positive_evidence_in_every_recovery_path(monkeypatch, body):
-    from test_clause_acceptance import SentenceFixture
-    from reading_fixtures import finish_reading
-    f = SentenceFixture(monkeypatch)
-    def recover(tree):
-        reading = f.program(tree)
-        reading = replace(reading, leaf_evidence=torch.tensor([[.8, .2]]).expand(len(reading.leaves), 2))
-        return finish_reading(f.language, reading, registry=f.registry)
-    asserted, asked = recover(body), recover(('ask', body))
-    assert asserted.evidence == pytest.approx((.8, .2))
-    assert asked.evidence == (0., 0.) and evidence_pair(asked.meaning) == (0., 0.)
-    assert bindings(asked.meaning)['_source_evidence'] == (0., 0.)
-
-
 def test_closed_zero_is_unverified_and_only_open_references_make_question(monkeypatch):
     from test_clause_acceptance import SentenceFixture
-    from Models import _append_observed_meaning
     f = SentenceFixture(monkeypatch)
-    closed = f.clause(('ask', ('part', 'atom', 'whole')))
-    index = _append_observed_meaning(f.store, closed)
+    closed = replace(f.clause(('part', 'atom', 'whole')), evidence=(0., 0.))
+    index = f.store.write_clause(closed)
     assert f.store.row(index)['evidence'] == (0., 0.)
     from ReferenceClose import ReferenceClose
     assert ReferenceClose.link_events(SimpleNamespace(), {'prepared_root': closed}, {}, when=1) == set()
@@ -146,7 +130,7 @@ def test_closed_zero_is_unverified_and_only_open_references_make_question(monkey
     opened = replace(closed, composition=None, children=(child,), refs=(('clause', 0), *closed.refs[1:]),
         meaning=with_slots(replace(closed.meaning, role_refs=(None, None, None)),
                            (('referent', 0),), pair=(0., 0.)))
-    row = _append_observed_meaning(f.store, opened)
+    row = f.store.write_clause(opened)
     assert f.store.row(row)['trust'] == 0
     with f.store.clause_assertions(trust=1., ):
         with pytest.raises(ValueError, match='open reference'):

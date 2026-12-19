@@ -202,13 +202,16 @@ def test_38_query_operators_combine_row_results():
     assert rows(recall_tree('not',a)) == [3]
 
 
-def test_39_open_operand_reads_only_the_same_generate_operator_path():
+def open_node(node):
+    """An unfilled operand: its region is missing, which is not a withheld one."""
     from Extension import ConceptSet,Context,Node
-    from Language import AskLayer,UnionLayer,IntersectionLayer
+    return Node(ConceptSet(node.field.ids,torch.zeros_like(node.field.values),True),(node,),
+                context=Context(name='open',open=True))
+
+
+def test_39_open_operand_reads_only_the_same_generate_operator_path():
     a,b=reference_node(10),reference_node(20)
-    ask=AskLayer()
-    context=Context(name='ask',open=True)
-    hole=Node(ask.compose_extend(b.field,context=context),(b,),ask,context)
+    hole=open_node(b)
     question=recall_tree('union',a,hole)
     recalled=recall_tree('union',a,b)
     path,=question.open_paths()
@@ -241,8 +244,7 @@ def test_39_cued_rows_preserves_extension_relevance_without_role_matching():
 def test_39_generated_sentence_preserves_its_object_extension(monkeypatch):
     from dataclasses import replace
     from test_clause_acceptance import SentenceFixture
-    from Extension import ConceptSet,Context,Node,generated,held_context,stored
-    from Language import AskLayer
+    from Extension import ConceptSet,generated,held_context,stored
     from ThoughtReferences import fill,with_slots,open_slots
     from Understanding import ConceptualField
     f=SentenceFixture(monkeypatch)
@@ -274,8 +276,7 @@ def test_39_generated_sentence_preserves_its_object_extension(monkeypatch):
     root,=trees[0]
     predicate_node=root.children[1].children[0]
     object_node=root.children[1].children[1]
-    ask=AskLayer();context=Context(name='ask',open=True)
-    hole=Node(ask.compose_extend(object_node.field,context=context),(object_node,),ask,context)
+    hole=open_node(object_node)
     vp=root.children[1]
     question_vp=replace(vp,children=(predicate_node,hole),field=vp.operator.compose_extend(
         predicate_node.field,hole.field,context=vp.context))

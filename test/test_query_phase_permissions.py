@@ -221,7 +221,7 @@ def test_every_input_execution_entry_masks_checked_queries(monkeypatch, entry):
         monkeypatch.setattr(
             model, "_what_grammar_context", lambda *args, **kwargs: (torch.zeros(1, 4), ({},))
         )
-        call = lambda: model.ask(
+        call = lambda: model._answer_batch(
             What.inference(0), torch.ones(1, 1, 8), executor=query
         )
     with pytest.raises(RuntimeError, match="sentence|query|queries"):
@@ -235,11 +235,9 @@ def test_operand_occurrence_reads_require_permission_before_preparation(monkeypa
 
     model = _model()
     grammar = __import__('Language').Grammar()
-    grammar.configure({'Symbolic': {'compose': {'rule': [
-        'O1 = ask(I1)']},
-        'thought': {'rule': ['O1 = ask(I1)']}}})
+    grammar.configure({'Symbolic': {'thought': {'rule': ['O1 = recall(I1)']}}})
     registry = GrammaticalThoughtRegistry.install(model.conceptualSpace, grammar)
-    vp = registry._reference(("conceptual-subgoal", "ask"))
+    vp = registry._reference(("conceptual-lookup", "recall"))
     meaning = ConceptualMeaning(
         torch.ones(3, 8), torch.tensor([True, True, False]),
          role_refs=(("ltm", "missing", 0), vp, None),

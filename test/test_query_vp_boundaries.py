@@ -92,25 +92,6 @@ def test_foreign_width_query_fails_before_the_taxonomy_executor(monkeypatch):
         registry.execute(replace(question, roles=question.roles[:, :4]), context)
 
 
-def test_what_cannot_turn_assertive_content_into_an_executed_subgoal():
-    from ThoughtReferences import with_slots
-    from meaning_fixtures import unsupported as question
-    calls = []
-    content = ConceptualMeaning.from_description(torch.ones(16))
-    cs = _cs()
-    context = _context(cs, continuation=lambda value: calls.append(value) or dict(
-        value=value, meaning=value, support_true=0., support_false=0.))
-    _signature('ask', 'argin1').invoke(context, content)
-    assert not calls
-    requested = question(content, (('referent', 0),))
-    result = _signature('ask', 'argin1').invoke(context, requested)
-    assert __import__('ThoughtReferences').open_slots(result['value']) and len(calls) == 1
-    torch.testing.assert_close(calls[0].roles, requested.roles)
-    bound = replace(with_slots(requested, (), pair=(1., 0.)))
-    _signature('ask', 'argin1').invoke(context, bound)
-    assert len(calls) == 1
-
-
 def test_registry_installation_reuses_native_bindings_and_checkpoint(tmp_path):
     from Models import BaseModel
     cs, grammar, registry, a, b, _ = _world()
@@ -151,13 +132,13 @@ def test_occurrence_namespace_and_bound_are_never_rebound_to_matching_row():
     second = store.append_meaning(description)
     context = _context(cs, store=store, max_records=1)
     # A direct occurrence address costs one read regardless of row age.
-    question = registry.form('ask', store.occurrence_of(second), context=context)
+    question = registry.form('recall', store.occurrence_of(second), context=context)
     assert question.role_refs[0] == store.occurrence_of(second)
     with pytest.raises(ValueError, match='limit|unavailable'):
-        registry.form('ask', store.occurrence_of(second), context=replace(context, max_records=0))
+        registry.form('recall', store.occurrence_of(second), context=replace(context, max_records=0))
     foreign = ('ltm', 'foreign-namespace', store.occurrence_of(first)[2])
     with pytest.raises(ValueError, match='namespace'):
-        registry.form('ask', foreign, context=context)
+        registry.form('recall', foreign, context=context)
     assert len(store) == 2
 
 

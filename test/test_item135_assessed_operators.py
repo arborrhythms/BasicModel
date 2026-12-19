@@ -17,7 +17,7 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         # The order in which the operators are learned is the chart's: every
         # operator of the grammar is opened once, but for look (which runs
         # from the start), done (the echo lesson raises it), the fragments
-        # and the delimiters; negation and ask come after the first
+        # and the delimiters; negation comes after the first
         # sentences are read.
         order = operator_order()
         names = [name for _, name in order]
@@ -28,6 +28,6 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         assert held - set(names) == {'look', 'done'}
         assert set(names) <= held
         opened = dict((name, age) for age, name in order)
-        assert opened['not'] > opened['bind'] and opened['ask'] > opened['bind']
+        assert opened['not'] > opened['bind']
     finally:
         model.End()

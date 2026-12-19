@@ -1144,12 +1144,17 @@ class SparseSigma4(SelectedSigma):
                                       missing_keys, unexpected_keys, error_msgs)
 
     @torch.no_grad()
-    def bound_motor_gradients(self, scale):
-        """Limit each candidate derivative in its own initialization units."""
+    def bound_motor_gradients(self, scale, normalized=()):
+        """Limit each candidate derivative in its own initialization units.
+
+        ``normalized`` holds the ids of the parameters Adam steps. Its step
+        does not grow with the gradient, and clamping one there only turns
+        the descent into steps of one size, which never settle."""
         limit = self._candidate_init_scale() * scale
         for name in ('candidate_weight', 'candidate_against'):
-            grad = getattr(getattr(self, name, None), 'grad', None)
-            if grad is not None:
+            parameter = getattr(self, name, None)
+            grad = getattr(parameter, 'grad', None)
+            if grad is not None and id(parameter) not in normalized:
                 # Preserve nonfinite entries for the optimizer guard.
                 grad.copy_(torch.where(grad.isfinite(), grad.clamp(-limit, limit), grad))
 
@@ -1358,6 +1363,12 @@ class SparseSigma4(SelectedSigma):
             out = out + projected.to(out)
         return out
 
+    def back_columns(self, device):
+        """A full bank's way back answers for every input."""
+        if getattr(self, '_graph_matrix', None) is not None or hasattr(self, 'source_range'):
+            return index_range(self.nInput, device)
+        return super().back_columns(device)
+
     def back_lanes(self, sums, active_rows, known=None, *, full_routes=None, products=None):
         matrix = getattr(self, '_graph_matrix', None)
         if matrix is not None:
@@ -1454,17 +1465,23 @@ class SparseSigma4(SelectedSigma):
             # Powers of two: the scaling itself rounds nothing.
             norm = w.detach().norm(dim=0)
             scale = torch.where(norm > 0, torch.exp2(torch.log2(norm.clamp_min(2. ** -126)).round()), 1.)
+            # A float32 sum errs in proportion to its row's weights, so the
+            # rows are put on one scale too. Otherwise a heavy row's rounding
+            # outvotes the light row that alone weighs a faint column well.
+            reach = w.detach().norm(dim=1)
+            level = torch.where(reach > 0, torch.exp2(torch.log2(reach.clamp_min(2. ** -126)).round()), 1.)
+            matrix = w / scale / level[:, None]
+            scaled_residual = residual / level.reshape(-1, *([1] * (residual.ndim - 1)))
             if getattr(self, '_factor_learning', False):
-                matrix = w / scale
                 if allowed.ndim == 1:
-                    delta = row_inverse(matrix * allowed) @ residual.flatten(1)
+                    delta = row_inverse(matrix * allowed) @ scaled_residual.flatten(1)
                 else:
-                    masks = allowed.expand(*residual.shape[1:], matrix.size(1)).flatten(0, -2)
+                    masks = allowed.expand(*scaled_residual.shape[1:], matrix.size(1)).flatten(0, -2)
                     inv = torch.vmap(row_inverse)(matrix * masks[:, None])
-                    delta = (inv @ residual.flatten(1).T.unsqueeze(-1)).squeeze(-1).T
+                    delta = (inv @ scaled_residual.flatten(1).T.unsqueeze(-1)).squeeze(-1).T
                 delta = delta.reshape_as(base)
             else:
-                delta = Operator(w / scale, lazy=True).restricted_inverse(residual, allowed)
+                delta = Operator(matrix, lazy=True).restricted_inverse(scaled_residual, allowed)
             delta = delta / scale.reshape(-1, *([1] * (delta.ndim - 1)))
             if nonneg_both_lanes:
                 # A sensory presence cannot exceed the evidence available

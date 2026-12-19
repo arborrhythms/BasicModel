@@ -92,7 +92,7 @@ def test_forming_candidates_does_not_mint_or_write_memory_after_setup():
     records = tuple(cs._concept_allocator._layers[0].constituents(a[1]))
     registry.form('part', a, b)
     registry.form('whole', b, a)
-    registry.form('ask', registry.form('part', a, b))
+    registry.form('recall', registry.form('part', a, b))
     assert cs._concept_allocator.concepts == placement
     assert cs._frozen_named == named
     assert tuple(cs._concept_allocator._layers[0].constituents(a[1])) == records

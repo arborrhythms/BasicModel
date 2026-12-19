@@ -8585,6 +8585,10 @@ class SelectedSigma(Layer):
             return (*result, signed_lanes(torch.where(active_act, difference, 0.)))
         return result
 
+    def back_columns(self, device):
+        """The input columns :meth:`back_lanes` returns, in its order."""
+        return self._back_lanes_layout(device)[3]
+
     def back_lanes(self, sums, active_rows, known=None, *, gate=False):
         """Transpose a concept's two residuals onto the lower-order input lanes.
 

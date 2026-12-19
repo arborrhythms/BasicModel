@@ -9,6 +9,7 @@ import torch
 from Language import Grammar
 from Layers import WhatInteractionMemory
 from Meaning import ConceptualMeaning
+from Memory import LTM0
 from Queries import GrammaticalThoughtRegistry
 from test_cs_symbol_table import _cs
 from test_query_vp_boundaries import _context
@@ -33,17 +34,18 @@ def _world():
     entry = memory.begin_thought_episode(question, work_budget=8)
     model = SimpleNamespace(conceptualSpace=cs, symbolSpace=SimpleNamespace(what_memory=memory))
     context = _context(
-        cs, model=model, memory=memory,
-        continuation=lambda value: dict(value=value.roles.square(), support_true=.5, support_false=0.))
+        cs, model=model, memory=memory, store=LTM0(cs.nDim))
     return registry, memory, source, memory.thought_reference(entry), context
 
 
-def test_what_reads_live_complete_question_across_a_detached_boundary():
+def test_recall_reads_live_complete_question_across_a_detached_boundary():
     registry, memory, source, reference, context = _world()
-    outer = registry.form("ask", reference, context=context)
+    outer = registry.form("recall", reference, context=context)
     assert outer.role_refs[0] == reference
     result = registry.execute(outer, context)
-    assert not result.value.requires_grad
+    read = result.evidence["requested_meaning"]
+    torch.testing.assert_close(read.roles, source.detach())
+    assert not read.roles.requires_grad
     assert source.grad is None
     assert memory.thought_state().level == 0
     assert result.evidence["resolution_records_scanned"] == 1
@@ -53,7 +55,7 @@ def test_reading_a_reference_or_forming_a_candidate_does_not_change_level_or_his
     registry, memory, _, reference, context = _world()
     before = memory.thought_history()
     for _ in range(3):
-        registry.form("ask", reference, context=context)
+        registry.form("recall", reference, context=context)
     assert memory.thought_history() == before
     assert memory.thought_state().level == 0
 
@@ -61,19 +63,20 @@ def test_reading_a_reference_or_forming_a_candidate_does_not_change_level_or_his
 def test_thought_occurrences_cannot_read_another_batch_row():
     registry, memory, _, reference, context = _world()
     with pytest.raises(ValueError, match="row|unavailable"):
-        registry.form("ask", reference, context=replace(context, row=1))
+        registry.form("recall", reference, context=replace(context, row=1))
 
 
 def test_thought_read_after_restore_retains_all_roles_binding_scope_and_mode():
     registry, memory, _, reference, context = _world()
     snapshot = memory.thought_extras()
     memory.load_thought_extras(snapshot)
-    seen = []
-    context = replace(context, continuation=lambda value: seen.append(value) or dict(value=value, meaning=value, support_true=.5, support_false=0.))
-    result = registry.execute(registry.form("ask", reference, context=context), context)
-    assert result.value is not seen[0]
-    assert __import__("ThoughtReferences").evidence_pair(seen[0]) == (0., 0.)
-    assert seen[0].scope == (("place", "workshop"),)
-    assert dict(seen[0].bindings)["x"] == ("sym", 7)
-    torch.testing.assert_close(seen[0].roles, memory.thought_history()[0].meaning.roles)
-    torch.testing.assert_close(result.value.roles, seen[0].roles)
+    result = registry.execute(registry.form("recall", reference, context=context), context)
+    read = result.evidence["requested_meaning"]
+    held = memory.thought_history()[0].meaning
+    assert read is not held
+    from ThoughtReferences import evidence_pair, open_slots
+    assert evidence_pair(read) == (0., 0.) and open_slots(read) == (("referent", 0),)
+    assert read.scope == (("place", "workshop"),)
+    assert dict(read.bindings)["x"] == ("sym", 7)
+    torch.testing.assert_close(read.role_mask, held.role_mask)
+    torch.testing.assert_close(read.roles, held.roles)

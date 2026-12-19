@@ -2942,13 +2942,15 @@ class BaseModel(Mereology, nn.Module):
         # cross_weight_gate on unseen percepts.
         owner = self._concept_owner()
         if owner is not None:
+            from Optimizer import normalized_step_parameters
+            normalized = normalized_step_parameters(optimizer)
             alloc = getattr(owner, '_concept_allocator', None)
             layer0 = None if alloc is None else alloc.layer(0)
             sigmas = (getattr(owner, 'order_zero', None),
                       *(getattr(layer0, 'orders', ()) if layer0 is not None else ()))
             for sigma in sigmas:
                 if hasattr(sigma, 'bound_motor_gradients'):
-                    sigma.bound_motor_gradients(scale)
+                    sigma.bound_motor_gradients(scale, normalized)
         self._single_backward_calls = getattr(self, '_single_backward_calls', 0) + 1
 
     def getOptimizer(self, lr=None):

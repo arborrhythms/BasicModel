@@ -116,7 +116,6 @@ class ForcedGrammar:
                 for identity in ids:
                     names.setdefault(int(identity), set()).add(word.lower())
             reading_names(names)
-            nb, nu = len(data['binary_ops']), len(data['unary_ops'])
             for b in range(len(chosen)):
                 if not bool(active[b]):
                     continue
@@ -129,7 +128,6 @@ class ForcedGrammar:
                 # ``closing`` is one flag or one for each row of the batch.
                 closing = torch.as_tensor(context.get('closing', False)).reshape(-1)
                 ending = bool(closing[b if closing.numel() > 1 else 0]) or word >= last
-                question = self.texts[b].rstrip().endswith('?')
                 operation = None
                 if depth > 1 and any(word.isspace() for word in left):
                     # Zero attention presents the whitespace units too.
@@ -144,26 +142,18 @@ class ForcedGrammar:
                     # §27.1: identity sentences compose as part; define in
                     # thought establishes the two directions of identity.
                     else: operation = 'part'
-                elif ending and depth == 1 and question:
-                    prior = context.get('previous_unary')
-                    ask = next(i for i,r in enumerate(language._compose_unary_rules) if r.method_name=='ask')
-                    if prior is None or int(prior[b,0]) != ask:
-                        operation = 'ask'
                 allowed = torch.isfinite(logits[b])
                 if operation is None:
                     candidates = [len(logits[b])-1] if bool(allowed[-1]) else []
                 else:
-                    unary = operation == 'ask'
-                    rules = language._compose_unary_rules if unary else language._compose_binary_rules
-                    ops = data['unary_ops' if unary else 'binary_ops']
-                    refs = data['unary_refs' if unary else 'binary_refs'][b,0]
-                    offset = nb if unary else 0
-                    candidates = [offset+i for i,op in enumerate(ops)
-                                  if rules[op].method_name == operation and bool(allowed[offset+i])]
+                    rules, ops = language._compose_binary_rules, data['binary_ops']
+                    refs = data['binary_refs'][b,0]
+                    candidates = [i for i,op in enumerate(ops)
+                                  if rules[op].method_name == operation and bool(allowed[i])]
                     def rank(action):
-                        identities = refs[action-offset].tolist()
+                        identities = refs[action].tolist()
                         score = 0
-                        for role, labels in enumerate((left,right) if not unary else (right,)):
+                        for role, labels in enumerate((left,right)):
                             identity = identities[role]
                             if identity == -1: score += 1  # mint when there is no retained bond
                             if names.get(identity,set()).intersection(labels): score += 3

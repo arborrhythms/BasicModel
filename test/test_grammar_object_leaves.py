@@ -7,6 +7,7 @@ import torch
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('configuration', ['XOR_grammar.xml', 'MM_grammar.xml', 'aligned'])
+@pytest.mark.usefixtures('serial_loop')
 def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, configuration):
     import util
     from Memory import ShortTermMemory

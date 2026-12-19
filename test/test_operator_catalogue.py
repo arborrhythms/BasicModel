@@ -326,13 +326,13 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
 
     shared = table['Compose and generate']
     assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
-    accepted_generate = set(("conjunction disjunction symbolize interpret part whole implies ask not non "
+    accepted_generate = set(("conjunction disjunction symbolize interpret part whole implies not non "
                              "lift lower add subtract multiply divide compound surface swap marker").split())
     accepted_compose = accepted_generate | set("overlap underlap complement connected internalIdentity externalIdentity referentialIdentity sign bind measure pending".split())
     assert rules('compose') == accepted_compose
     assert rules('generate') == accepted_generate == shared
     assert rules('compose') == shared | table['Additional compose rules']
-    accepted_thought = set(("ask recall part whole not non bind define is-a has-a infer "
+    accepted_thought = set(("recall part whole not non bind define is-a has-a infer "
                             "inferBackward intuit implies act measure boundary internalIdentity externalIdentity "
                             "referentialIdentity").split())
     assert rules('thought') == accepted_thought == table['Thought operators']
@@ -398,7 +398,6 @@ LINKED_BEHAVIOR = {
     'externalIdentity referentialIdentity': 'test_identity_equations_compare_external_isomorphic_and_referential_identity',
     'overlap underlap complement connected': 'test_book_relations_return_their_witness_fields',
     'implies': 'test_closing_part_and_implies_never_ask_thought_authorization',
-    'ask': 'test_ask_preserves_the_complete_open_question_and_schedules_same_controller',
     'lift lower': 'test_72_lift_and_lower_have_opposite_orders_and_kernels',
     'add subtract multiply divide': 'test_71_arithmetic_is_in_the_chart_on_each_lane',
     'compound': 'test_compound_inverse_search_is_bounded_by_the_supplied_primed_symbols',

@@ -80,12 +80,13 @@ def test_sleep_presents_without_reinforcing_or_minting(relation, monkeypatch):
         store.append_idea(points[0], trust=0., surprise=.95)
     reader = owner.concept_expectation
     before = [p.detach().clone() for p in reader.parameters()]
-    loss = reader.loss_concepts
+    score = reader.score_concepts
     examples = []
-    def capture(keys, activation, target, *, context):
-        examples.append((keys.detach().clone(), target.detach().clone(), context.detach().clone()))
-        return loss(keys, activation, target, context=context)
-    monkeypatch.setattr(reader, 'loss_concepts', capture)
+    # The local learner's replay credits the score with its target.
+    def capture(keys, activation, *, context, credit):
+        examples.append((keys.detach().clone(), credit[0].detach().clone(), context.detach().clone()))
+        return score(keys, activation, context=context, credit=credit)
+    monkeypatch.setattr(reader, 'score_concepts', capture)
     held = [store.activity, store.trust, store.referent, store.parts.activity]
     saved = [t.clone() for t in held]
     monkeypatch.setattr(owner, 'new_concept', lambda **kw: pytest.fail('replay minted a concept'))

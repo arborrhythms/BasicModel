@@ -1,4 +1,5 @@
 """Small reference problems for the shared paired operator."""
+import pytest
 import torch
 from HostReads import HostReads, accelerator_rules
 from SigmaPiOperator import Operator, paired
@@ -176,3 +177,55 @@ def test_numeric_support_varies_by_lane_and_extent():
     torch.testing.assert_close(actual.movedim(0, -1), expected)
     actual.sum().backward()
     assert torch.isfinite(w.grad).all()
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
+@pytest.mark.parametrize('rows,columns,rank', [(16, 65, 1), (16, 65, 2), (16, 65, 9), (40, 12, 3), (8, 8, 2)])
+def test_inverse_of_a_map_restricted_to_few_columns_is_its_pseudo_inverse(rows, columns, rank, dtype):
+    """Rounding in the null directions is not a supported direction. Counted
+    as one, it lies in the span of the true ones, and completing the frame
+    then turned them: an exact two-column solve lost half its answer."""
+    from SigmaPiOperator import factors, inverse_matrix
+    kept = torch.rand(64, columns).argsort(-1) < rank
+    w = torch.randn(64, rows, columns, dtype=dtype) * kept[:, None]
+    u, s, v = torch.vmap(factors)(w)
+    assert ((s > 0).sum(-1) == rank).all()
+    torch.testing.assert_close((u * s[:, None]) @ v.mT, w, rtol=0, atol=2e-5)
+    # Read through the map, so a draw's conditioning is not the measure.
+    back = torch.vmap(lambda a: inverse_matrix(factors(a)))(w)
+    torch.testing.assert_close(w @ back @ w, w, rtol=0, atol=2e-3)
+
+
+def test_a_lightly_read_column_is_recovered_beside_heavy_ones():
+    """A float32 sum errs in proportion to its row, so a row of large weights
+    must not outvote a small row, the only one to weigh a faint column well."""
+    from SigmaPi4 import SparseSigma4
+    layer = SparseSigma4(3, 8, 1, n_candidates=8)
+    layer.negation.scale = 0.
+    layer.seat_candidates(0, 8)
+    layer.full_start = 0
+    # Four heavy rows, and four light ones that read the same two places.
+    weight = torch.tensor([[1.1e-4, .37, .13], [2.3e-4, .41, .29], [1.7e-4, .17, .43], [3.1e-4, .23, .31],
+                           [1.3e-4, 3.7e-4, 1.9e-4], [2.9e-4, 1.1e-4, 4.1e-4], [1.9e-4, 2.3e-4, 2.9e-4],
+                           [3.7e-4, 4.3e-4, 1.3e-4]])
+    layer._full_weights_lanes = lambda cols: (weight[:, cols], torch.zeros(8, len(cols)))
+    presence = torch.tensor([[1., 1., 0.], [1., 0., 1.], [1., 1., 1.]])
+    sums = torch.stack((weight @ presence.T, torch.zeros(8, 3)), -1)
+    out = layer._complete_inverse(torch.zeros(3, 3), sums, torch.arange(3), None, None, nonneg_both_lanes=True)
+    torch.testing.assert_close(out, presence.T, rtol=0, atol=1e-6)
+
+
+def test_the_candidate_gradient_bound_leaves_a_normalized_step_alone():
+    """Adam's step does not grow with its gradient. Clamping one only turns
+    the descent into steps of one size, which never settle."""
+    from Optimizer import Adam, MultiOptimizer, SGD, normalized_step_parameters
+    from SigmaPi4 import SparseSigma4
+    layer = SparseSigma4(4, 2, 2, symbols=None, n_candidates=2)
+    ours, theirs = layer.candidate_weight, layer.candidate_against
+    optimizer = MultiOptimizer([Adam([ours], lr=1.), SGD([theirs], lr=1.)])
+    for parameter in (ours, theirs):
+        parameter.grad = torch.ones_like(parameter)
+    layer.bound_motor_gradients(1., normalized_step_parameters(optimizer))
+    assert (ours.grad == 1.).all()
+    assert (theirs.grad == .5 / 4).all()
+    assert normalized_step_parameters(torch.optim.Adam([ours])) == {id(ours)}

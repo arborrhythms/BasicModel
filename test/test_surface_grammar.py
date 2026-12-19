@@ -49,7 +49,7 @@ def test_selected_surface_preserves_complete_content_meaning(monkeypatch):
     from types import SimpleNamespace
     from test_selected_relation_meaning import _program_owner
     _cs, _grammar, registry, owner, _leaves, program, _a, _b = _program_owner(
-        monkeypatch, interrogative=True)
+        monkeypatch)
     entry = program()
     original = owner.program_meaning(entry, registry)
     surface = len(owner._compose_binary_rules)
@@ -86,7 +86,6 @@ def run_wording_curriculum(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     from test_output_walk import _capture_program_probe
     from GrammarLessons import compose_loss, generate_loss
-    torch.manual_seed(931)
     curriculum = json.loads((Path(__file__).resolve().parents[1] / "data/grammar_wording.json").read_text())
     training = curriculum["train"]
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="8",
@@ -207,7 +206,6 @@ def test_normal_batch_trains_supplied_grammar_lessons(tmp_path, monkeypatch, eag
     curriculum = json.loads((Path(__file__).resolve().parents[1] / "data/grammar_wording.json").read_text())
     chosen = ("wheels belong to bicycles", "bicycles are equal to wheels")
     lessons = [next(row for row in curriculum["train"] if row["text"] == text) for text in chosen]
-    torch.manual_seed(942)
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="8")
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None

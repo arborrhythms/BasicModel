@@ -313,7 +313,7 @@ def test_what_reconstructs_then_resolves_then_realizes(tmp_path, monkeypatch):
         return cost, rebuilt, observation
 
     def prepare(understanding, questions, **kwargs):
-        # The single path resolves its closed thoughts in place. ask()
+        # The single path resolves its closed thoughts in place. _answer_batch()
         # then consumes that construction without a second resolution.
         assert events == ["reconstruct"]
         assert kwargs["selected_thoughts"] is not None
@@ -341,7 +341,7 @@ def test_what_reconstructs_then_resolves_then_realizes(tmp_path, monkeypatch):
         from nomination_fixtures import nominated_sentences; nominated_sentences(model, ["1 plus 2", "3 plus 4"])
         with torch.no_grad():
             questions = (What.supervised(0), What.supervised(1))
-            model.ask(questions, model.inputSpace.prepInput(["1 plus 2", "3 plus 4"]))
+            model._answer_batch(questions, model.inputSpace.prepInput(["1 plus 2", "3 plus 4"]))
             construction = model._last_answer_construction
             model.reverseOutput(model._last_understanding, construction.derivation)
         assert events == ["reconstruct", "resolve", "generate", "generate"]

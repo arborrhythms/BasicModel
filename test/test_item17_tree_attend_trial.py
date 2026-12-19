@@ -17,8 +17,7 @@ import torch.nn.functional as F
 
 def fresh_start():
     """A start drawn afresh, printed by each caller."""
-    start = int.from_bytes(os.urandom(6), 'little')
-    torch.manual_seed(start)
+    start = torch.seed()
     return start
 
 
@@ -735,6 +734,7 @@ def test_one_lit_concept_for_each_task_reading_and_counting_a_toy():
 # ---------------------------------------------------------------------------
 # Step 1: the record of each look, and what the tree holds at each look.
 
+@pytest.mark.usefixtures('serial_loop')
 def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_path, monkeypatch):
     """Step 1: each look's decision (``Attends.decisions``) keeps the request
     it was given and the ``.where`` and the code of the word it took, read

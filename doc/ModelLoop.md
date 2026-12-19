@@ -381,7 +381,6 @@ Some operations must return a value, such as a truth value, and a graph has no l
 
 | Operation | Returned as |
 | --- | --- |
-| `ask` | The truth value at the region of conceptual space that a sentence specifies. |
 | `part` | A visualization in which the part of *a* that is present in *b* takes the value 1, and the part of *a* that is not present in *b* takes the value 0. |
 
 `part(a, b)` cannot hand back a number between −1 and 1. Tentatively its answer is the visualization of `intersection(a, b) + (a − b)`. The book states the same thing as a proportion: *a* is a part of *b* to the degree that the visualization of *a* and *b* is the whole of the visualization of *a* (Equation 2.1, and section A.2 for the continuous form).
@@ -453,7 +452,7 @@ The next generation work is to test exact recovery versus semantic replay for th
 
 | Signature | Operators |
 | --- | --- |
-| `O1 = f(I1)` | `symbolize`, `interpret`, `sign`, `ask`, `not`, `non`, `pending`, `lift`, `lower`, `marker`, `measure` |
+| `O1 = f(I1)` | `symbolize`, `interpret`, `sign`, `not`, `non`, `pending`, `lift`, `lower`, `marker`, `measure` |
 | `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `conjunction`, `disjunction`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
 | `O1, O2 = f(I1, I2)` | `swap` |
 | `U = f(U, U)` | `boundary`, `synthesize`, on percepts |
@@ -490,7 +489,7 @@ REL  → part(S, S) | whole(S, S) | implies(S, S)
      | internalIdentity(S, S) | externalIdentity(S, S) | referentialIdentity(S, S)
      | conjunction(REL, REL) | disjunction(REL, REL) | not(REL)
 X    → non(X) | lift(X) | lower(X) | measure(X)
-     | symbolize(X) | interpret(X) | sign(X) | ask(X) | marker(X)
+     | symbolize(X) | interpret(X) | sign(X) | marker(X)
      | surface(S, X) | bind(X, S)
 ```
 
@@ -598,7 +597,7 @@ A thought takes one or two operands, each of a stated kind.
 | Operand kinds | Thoughts |
 | --- | --- |
 | A meaning | `act`, `bind`, `not`, `non`, `measure`, `intuit` |
-| A description | `ask`, `recall` |
+| A description | `recall` |
 | A concept | `exist` |
 | Two event references | `implies` |
 | Two concepts | `part`, `is-a`, `has-a`, `define`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
