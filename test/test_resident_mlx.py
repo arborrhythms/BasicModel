@@ -413,3 +413,21 @@ def test_ring_parameter_diagnostics_preserve_bf16_deltas():
     errors = parameter_errors({name: base}, {name: changed}, {name})
     assert errors[name]['max_abs'] == torch.finfo(base.dtype).eps
     assert errors[name]['changed'] == 1
+
+
+def test_member_matmul_in_place_views_lower_without_mutating_input():
+    from NativeScan import _lower
+    # ATen decomposes weight @ codes into unsqueeze, mm, squeeze_.dim.
+    # The result shape comes from the FX node, including no-op squeezes.
+    weight = torch.rand(7, device='cpu')
+    codes = torch.rand(7, 4, device='cpu')
+    mm = weight[None] @ codes
+    for op, x, dim, shape in (
+        ('squeeze_', mm, 0, (4,)),
+        ('squeeze_', mm, -1, (1, 4)),
+        ('unsqueeze_', weight, -1, (7, 1)),
+    ):
+        result = _lower(torch, op, (x, dim), {}, x.dtype, shape)
+        expected = x.squeeze(dim) if op == 'squeeze_' else x.unsqueeze(dim)
+        assert torch.equal(result, expected)
+    assert mm.shape == (1, 4) and weight.shape == (7,)
