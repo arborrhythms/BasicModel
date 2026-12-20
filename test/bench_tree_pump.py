@@ -109,7 +109,22 @@ def main(native=None, warming=False):
                         help='lower the recurrent round only, with eager admission and commit')
     parser.add_argument('--prewarm-native', action='store_true',
                         help='admit the scan layouts on a disposable student before timing a fresh run')
+    parser.add_argument('--member-streams', type=Path, help='Record or replay independent member RNG states for paired trials')
     args = parser.parse_args()
+    if args.member_streams is not None:
+        if args.prewarm_native or args.prewarm or args.mlx_admit:
+            parser.error('member replay requires a single benchmark process')
+        first = not args.member_streams.exists()
+        states = [] if first else torch.load(args.member_streams, weights_only=True)
+        with member_streams(states, first):
+            result = run(args, parser, native, warming)
+        if first:
+            torch.save(states, args.member_streams)
+        return result
+    return run(args, parser, native, warming)
+
+
+def run(args, parser, native, warming):
     if args.attention_budget is not None and args.attention_budget < 1:
         parser.error('--attention-budget must be positive')
     if args.prewarm_native and native is None:
@@ -202,7 +217,10 @@ def main(native=None, warming=False):
              'synchronousRounds':args.issue_mode == 'three'}
     for key, enabled in flags.items():
         if enabled:
-            config = config.replace('<architecture>', f'<architecture><{key}>true</{key}>')
+            if f'<{key}>false</{key}>' in config:
+                config = config.replace(f'<{key}>false</{key}>', f'<{key}>true</{key}>')
+            else:
+                config = config.replace('<architecture>', f'<architecture><{key}>true</{key}>')
     if args.rounds_per_commit:
         if args.rounds_per_commit < 0 or args.dynamic_batch_rounds or args.drain_first:
             parser.error('rounds-per-commit needs its own positive admission window')
@@ -294,16 +312,17 @@ def main(native=None, warming=False):
                 model._mlx_runtime = admission
             assert model.no_backprop == args.no_backprop
             assert model.continuous_refill == args.continuous_refill
-            assert model.single_pump and model.sparse_graph == args.sparse_graph
+            assert model.single_pump == (args.issue_mode == 'pump')
+            assert model.sparse_graph == (args.sparse_graph and model.single_pump)
             assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
             from AttentionNetwork import AttentionNetwork
             attention = next(m for m in model.modules() if isinstance(m, AttentionNetwork))
             assert model.project_on_demand == args.project_on_demand
             assert model.sensory_field_enabled == args.sensory_field
-            if args.issue_mode != 'pump' and (model.single_pump or
+            if args.issue_mode != 'pump' and (attention.synchronous_rounds != (args.issue_mode == 'three') or
                     attention.lagged_rounds != (args.issue_mode == 'four')):
-                raise RuntimeError('independent issue stages unavailable under mandatory single pump')
+                raise RuntimeError('issue schedule differs from the requested pipeline')
             assert attention.sigma_pi_critic == args.sigma_pi_cost_critic
             assert attention.viterbi_credit == args.viterbi
             assert attention.use_sigma_pi == args.predictors
@@ -624,6 +643,8 @@ def main(native=None, warming=False):
                 for name, counts_on_device in occupancy.items():
                     calls[name] = int(torch.stack(counts_on_device).sum())
                 report = dict(brick=len(results), words_s=words/wall, words=words,
+                    issue_mode=args.issue_mode, single_pump=owner.single_pump,
+                    sparse_graph=owner.sparse_graph, synchronous=owner.synchronous_rounds,
                     submit_every=int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0')),
                     device=str(device), B=args.batch_size, S=args.sentences_per_brick,
                     graphs=graph_counts['stats']['unique_graphs'] - before_graphs,

@@ -1,0 +1,83 @@
+"""Boundary invariants for the local-learning and dispatch gates."""
+import torch
+
+
+def test_learning_contrasts_are_conditional_and_stop_at_prefix_change():
+    from learning_factorial import cells, contrasts
+    arms = dict(cells())
+    assert len(arms) == 12
+    assert all(not (k[1] == '1' and k[0] == '0') for k in arms)
+    def row(count, loss):
+        return dict(lane_counts=[count], words=3, input_reconstruction=loss)
+    effects = contrasts({'1000': [row(1,.25)] * 3,
+                         '1100': [row(1,.5), row(2,.25), row(1,.5)]})
+    assert effects['sigma-pi-cost-critic'] == {'1000': [.25, None, None]}
+
+
+@torch.no_grad()
+def test_bounded_document_hubs_survive_repeated_saturation():
+    from TemporaryPools import BindSymbolLinks
+    from IdentityCredit import BindTargetCritic
+    from LocalLearning import LocalTrainingStep
+    from util import TheDevice
+    device = TheDevice.get()
+    capacity = 8
+    links = BindSymbolLinks(2, bind_slots=capacity, max_members=capacity + 1, device=device)
+    scorer = BindTargetCritic().to(device)
+    shape = {k: (x.shape, x.data_ptr()) for k, x in links.named_buffers()}
+    active = torch.ones(2, dtype=torch.bool, device=device)
+    vector = torch.rand(2, links.width, device=device)
+    place = torch.rand(2, links.where_wires, device=device)
+    for doc in range(32):
+        step = LocalTrainingStep(.01)
+        start = 1 + doc * 100
+        for k in range(capacity):
+            name = torch.full((2,), start+k, device=device, dtype=torch.long)
+            links.bind_everywhere(scorer, active, name, name+50, vector, place, name,
+                torch.rand(2, capacity, 14, device=device), links.sigma_active.clone(), step=step)
+        assert links.sigma_active.all()
+        saved = links.snapshot()
+        extra = name + 1
+        refused = links.bind_batch(active, extra, extra+50, vector, place, extra)
+        assert (refused == -1).all()
+        assert all(torch.equal(saved[k], x) for k, x in links.named_buffers())
+        links.route(torch.ones_like(links.sigma_active, dtype=torch.float32),
+                    torch.zeros_like(links.sigma_active, dtype=torch.float32),
+                    cost=.05, rebate=.2, step=step)
+        for k in range(capacity):
+            links.release_identity(start+k)
+        assert int(links.sweep_deleted()) == 2 * capacity
+        step.publish_offline()
+        assert torch.isfinite(scorer.cost_sigma).all()
+        assert not links.link_valid.any() and (links.sigma_occ == -1).all()
+        assert {k: (x.shape, x.data_ptr()) for k, x in links.named_buffers()} == shape
+
+
+def test_resident_search_backlog_drops_only_obsolete_requests():
+    from types import SimpleNamespace
+    from MemoryCache import request, REQUESTS
+    store = SimpleNamespace(_requests=[])
+    for i in range(REQUESTS*3):
+        request(store, i)
+    assert store._requests == list(range(REQUESTS*2, REQUESTS*3))
+
+
+def test_require_native_fails_before_recording(monkeypatch):
+    import pytest
+    import PumpPrograms
+    monkeypatch.setenv('BASICMODEL_REQUIRE_NATIVE_ROUND', '1')
+    with pytest.raises(RuntimeError, match='recorded round VM'):
+        PumpPrograms.run(None, None, 2, None, None)
+
+
+def test_missing_ltm_domains_do_not_grow_the_catalog_or_match_events():
+    from test_reference_ledger_tables import _mtm
+    from Memory import STMChunks as C
+    ledger = _mtm().reference_ledger
+    domains = dict(ledger._codes._spaces)
+    refs = ledger.entry_rows.new_tensor([[[C.OCCURRENCE, 3], [C.OCCURRENCE, 3]]])
+    for name in ('unseen-a', 'unseen-b'):
+        assert ledger.reference_seats(refs, refs.new_tensor([-1]), name).item() == -1
+    assert domains == ledger._codes._spaces
+    ledger.reserve_admission(48, 8)
+    assert len(ledger.event_live) >= len(ledger.entry_live)*max(4, ledger.horizon)

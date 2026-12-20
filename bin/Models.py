@@ -18169,7 +18169,9 @@ class BasicModel(BaseModel):
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
-        self.single_pump = True
+        # The explicit Stage 3 comparison owns its issue registers. All
+        # ordinary configurations retain the synchronous single pump.
+        self.single_pump = not TheXMLConfig.get("architecture.pipelinedRounds", default=False)
         self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:
             raise ValueError("architecture.sensoryCortex must be positive")
@@ -18186,7 +18188,7 @@ class BasicModel(BaseModel):
             raise ValueError("parallelWff requires singlePump")
         if not 1 <= self.wff_assignments <= 16:
             raise ValueError("wffAssignments must be in [1, 16]")
-        self.sparse_graph = True
+        self.sparse_graph = self.single_pump
         self.activation_placement = TheXMLConfig.get("architecture.activationPlacement", default=False)
         validate_activation_placement(
             self.activation_placement, singlePump=self.single_pump, sparseGraph=self.sparse_graph,
