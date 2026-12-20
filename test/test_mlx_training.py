@@ -424,14 +424,18 @@ def _training_probe(directory, budget):
                              parameters={k: digest(v) for k, v in self.named_parameters()}))
         return result
 
-    from MLXTraining import Admission
+    from MLXTraining import ScanCatalog
     mode = os.environ['ADMISSION']
     catalog = directory / 'plans.json'
-    engine = Admission.load(catalog, reference=True) if mode == 'indexed' else Admission()
+    engine = ScanCatalog.load(catalog, reference=True) if mode == 'indexed' else ScanCatalog()
 
     def execute(graph, inputs):
+        assert len(graph.graph.nodes) < len(graph.rounds_0.step.graph.nodes)
         calls.append(1)
-        return engine(graph, inputs)
+        result = engine(graph, inputs)
+        if mode == 'indexed':
+            assert not engine.last_call['rebuilt']
+        return result
 
     Attends.run, BasicModel.runBatch = record, checked
     xml = str(directory / 'model.xml')
@@ -655,3 +659,34 @@ def test_only_idempotent_admission_lists_repeat_a_live_index():
     assert len(padded[0]) == 64 and padded[1] is ports[1]
     assert all(torch.equal(a, b) for a, b in zip(graph(*ports), graph(*padded), strict=True))
     assert not graph(*padded)[0][0]
+
+
+def test_standalone_scan_lowers_only_recurrence_and_rebinds(tmp_path):
+    from MLXTraining import ReferenceScan
+    engine = ReferenceScan()
+    path = tmp_path / 'cell.pte'
+
+    def execute(module, inputs):
+        assert len(module.graph.nodes) < 16
+        if engine.key is None:
+            lower(module, inputs, path)
+        return engine(module, inputs)
+
+    for brick in range(2):
+        weights = torch.randn(4)
+        state = torch.rand(4)
+        total = torch.zeros_like(state)
+
+        def advance(carry):
+            value = carry[0] + weights
+            total.add_(value)
+            return (value,)
+
+        actual, = Page(execute).repeat(advance, (state,), 5, None, standalone=True)
+        expected = torch.zeros_like(state)
+        for _ in range(5):
+            state = state + weights
+            expected.add_(state)
+        assert torch.equal(actual, state) and torch.equal(total, expected)
+        assert engine.last_call['rebuilt'] == (brick == 0)
+    assert path.stat().st_size > 0

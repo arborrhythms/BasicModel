@@ -251,6 +251,8 @@ class AttentionNetwork(nn.Module):
         self.sigma_pi_critic = bool(TheXMLConfig.training('sigmaPiCostCritic', False))
         self.use_sigma_pi = self.sigma_pi_critic or bool(
             TheXMLConfig.get('architecture.sigmaPiPredictors', default=True) if sigma_pi is None else sigma_pi)
+        # Evidence for forward and backward adjacency in the perceptual cut.
+        self.register_buffer('scan_counts', torch.zeros(2))
         self.width = int(TheXMLConfig.get('architecture.attentionWidth') if width is None else width)
         menu_rows = getattr(operation_layer, '_menu_rows', None)
         menu_size = int(menu_rows.shape[0]) if torch.is_tensor(menu_rows) and menu_rows.numel() else 1
@@ -341,7 +343,11 @@ class AttentionNetwork(nn.Module):
         if TheXMLConfig.get('architecture.attentionDownward', default=False) and encoding.concept_dim:
             # Two query directions per conceptual order. Project only onto
             # the packed codebook, so seat churn never resizes parameters.
-            self.field_width = 2 * encoding.concept_dim * len(encoding.order_caps)
+            orders = len(encoding.order_caps)
+            self.field_rank = min(encoding.concept_dim, 32 // orders)
+            if not self.field_rank:
+                raise ValueError('attentionDownward supports at most 32 conceptual orders')
+            self.field_width = 2 * self.field_rank * orders
             self.downward = sigma_pi_stack(self.width, self.field_width, min(32, self.width))
         if self.sigma_pi_critic:
             names = operation_layer._rule_owner.rule_names
@@ -422,7 +428,7 @@ class AttentionNetwork(nn.Module):
         result.synchronous_rounds = self.synchronous_rounds
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi
-        for name in ('_own', 'has_stm', 'sigma_pi_critic'):
+        for name in ('_own', 'has_stm', 'sigma_pi_critic', 'field_width', 'field_rank', 'region_width'):
             if name in self.__dict__:
                 result.__dict__[name] = self.__dict__[name]
         result.__dict__['_prefix_cache'] = None
@@ -450,6 +456,7 @@ class AttentionNetwork(nn.Module):
         unexpected_keys,
         error_msgs,
     ):
+        state_dict.setdefault(prefix + 'scan_counts', torch.zeros_like(self.scan_counts))
         if self.sigma_pi_critic:
             # The child aligns its own named rows before copying parameters.
             return super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
@@ -522,21 +529,62 @@ class AttentionNetwork(nn.Module):
             hidden = hidden + self.stm_proj(encoded.stm.to(**like))
         return F.relu(hidden)
 
+    @torch.no_grad()
+    def observe_adjacency(self, spans, live):
+        """Learn the direction of contiguous sensory transitions, without action labels."""
+        start, end = spans.unbind(-1)
+        pairs = live[:, 1:] & live[:, :-1]
+        counts = torch.stack(((pairs & (end[:, :-1] == start[:, 1:])).sum(),
+                              (pairs & (start[:, :-1] == end[:, 1:])).sum()))
+        from BreakPacket import current
+        packet = current()
+        def publish():
+            self.scan_counts.add_(counts.to(self.scan_counts))
+        if packet is not None and packet.device is not None:
+            packet.on_success(publish)
+        else:
+            publish()
+
+    def scan_drive(self):
+        forward, backward = self.scan_counts.float().log1p().unbind()
+        return forward - backward
+
+    def _project(self, x):
+        """Fixed disjoint unit-norm directions shared by sensing and issuing."""
+        d = x.size(-1)
+        k = self.field_rank
+        # Interleave coordinates so each port samples the whole code.
+        groups = (d + k - 1) // k
+        sums = F.pad(x, (0, groups*k - d)).unflatten(-1, (groups, k)).sum(-2)
+        if d % k:
+            sizes = groups - (torch.arange(k, device=x.device) >= d % k).to(x.dtype)
+            return sums * sizes.rsqrt()
+        return sums * (groups ** -0.5)
+
     def _directions(self, like):
         enc = self.encoding
         geo = enc._geometry
         if geo is None:
             raise RuntimeError('attentionDownward needs the admitted geometry')
         weights, inv = enc._codebook_weights_and_inv_norm(like.device, torch.float32)
+        # The encoder invalidates the bank on publication or placement edits.
+        cached = enc._field_cache.get('downward')
+        if cached is not None and cached[0] is weights and cached[1] is geo:
+            return cached[2]
         unit = weights.detach().float() * inv.detach()[:, None] * geo.live[:, None]
-        return unit.split(geo.order_widths)
+        directions = self._project(unit).split(geo.order_widths)
+        enc._field_cache['downward'] = weights, geo, directions
+        return directions
 
-    def field_read(self, fields):
+    def field_read(self, fields, directions=None):
         """Current paired centroids from the exact pump_fields packing."""
         enc = self.encoding
         geo = enc._geometry
         if geo is None or (4 * enc.rows > enc.fields_width and 5 * len(geo.rows) > enc.fields_width):
-            return fields[:, :self.field_width]
+            width = 2 * len(enc.order_caps) * enc.concept_dim
+            return self._project(fields[:, :width].reshape(len(fields), -1, enc.concept_dim).float()).flatten(1)
+        if directions is None:
+            directions = self._directions(fields)
         if 4 * enc.rows <= enc.fields_width:
             physical = fields[:, :2*enc.rows].reshape(len(fields), enc.rows, 2)
             current = physical.index_select(1, geo.rows)
@@ -545,14 +593,19 @@ class AttentionNetwork(nn.Module):
         with torch.autocast(fields.device.type, enabled=False):
             return torch.cat([(x.float().transpose(1, 2) @ w).flatten(1)
                               for x, w in zip(current.split(geo.order_widths, 1),
-                                              self._directions(fields), strict=True)], 1)
+                                              directions, strict=True)], 1)
 
-    def emphasis(self, h):
+    def downward_read(self, h, fields, directions):
+        return self.field_read(fields, directions), self.emphasis(h, directions)
+
+    def emphasis(self, h, directions=None):
+        if directions is None:
+            directions = self._directions(h)
         from LookNetwork import sigma_pi_read
         with torch.autocast(h.device.type, enabled=False):
             query = sigma_pi_read(self.downward, h.float()).float().reshape(
-                len(h), len(self.encoding.order_caps), 2, self.encoding.concept_dim)
-            logits = torch.cat([q @ w.T for q, w in zip(query.unbind(1), self._directions(h),
+                len(h), len(self.encoding.order_caps), 2, -1)
+            logits = torch.cat([q @ w.T for q, w in zip(query.unbind(1), directions,
                                                           strict=True)], -1).transpose(1, 2)
             start = self.write_start.float()
             strength = (torch.sigmoid(start + logits * self.SIGMA_PI_LOGIT_SCALE)
@@ -666,7 +719,7 @@ class AttentionNetwork(nn.Module):
             return (sigma_pi_read(self.value_head, h).to(h.dtype) * self.SIGMA_PI_VALUE_SCALE).squeeze(-1)
         return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
 
-    def decide(self, encoded, stm, phase=None, region=None, *, hidden=None):
+    def decide(self, encoded, stm, phase=None, region=None, *, hidden=None, contact=None):
         """Score a shared committed encoding without running the encoder twice."""
         units = None if torch.compiler.is_compiling() else getattr(self, '_compiled_units', None)
         h = hidden if hidden is not None else (self.units(encoded) if units is None else units(self, encoded))
@@ -677,7 +730,9 @@ class AttentionNetwork(nn.Module):
             prior = encoded.proprio[:, -self.own:]
             if region is None:
                 region = h.new_zeros(len(h), self.region_width)
-            contact = (self.field_read(encoded.fields),) if self.downward is not None else ()
+            if self.downward is not None and contact is None:
+                contact = self.field_read(encoded.fields)
+            contact = () if contact is None else (contact,)
             state = torch.cat((h, prior, region.to(h), *contact, phase.to(h)), 1).detach().float()
             cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
             q = self.critic(state) if cost is None else cost(self.critic, state)

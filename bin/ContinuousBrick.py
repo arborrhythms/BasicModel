@@ -379,10 +379,10 @@ class SentenceReplay:
         self.pending = r, ok & (occupied == pages.count)
         return pages._replace(count=occupied, document_end=lane_read(r.boundary, slots) == 2)
 
-    def end(self, stopped, completed, active, segments, cutoff, packet, publish):
+    def end(self, stopped, completed, active, segments, cutoff, packet, publish, kernel=None):
         import PumpPrograms
         r, ok = self.pending
-        valid, used, read, reset, sequence = PumpPrograms.end(
+        valid, used, read, reset, sequence = (kernel or PumpPrograms.end)(
             stopped, completed, self.admitted, active, segments,
             cutoff if torch.is_tensor(cutoff) else completed.new_full((), cutoff),
             r.read, r.boundary, r.reset, r.sent, r.received)

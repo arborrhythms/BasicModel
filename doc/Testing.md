@@ -10631,3 +10631,147 @@ Merged `origin/codex/downward-attention-packing` (`a2de955077`) into `main` (`72
 - **Gate 2c — Inductor `B=48 S=4` `--rounds-per-commit 120 --prewarm --check-drain`:** **PASS** — `where_max_error: 0.0`, **`round_builds: 0`**, **`replay_differences: {}`**, and **`all_done_tail: 0`** on all 4 bricks (clearing the earlier Bricks 2–3 divergence and `528`-slot tail). Steady **`110.51 words/s`** (`2,369` words in `21.438s`; Brick 1 `114.54`, Brick 2 `113.93`, Brick 3 `103.72`; up from `105.43 words/s`), `0` steady graphs, peak driver `9,664.0 MiB`, `waiting_for_peers: 664–828`, losses `0.628841 / 0.697844 / 0.742094 / 0.744239`. Keep `roundsPerCommit=0` until uninstrumented throughput beats `115 words/s` and deprecated `torch.jit.script` is retired.
 - **Gate 3 — MPS `bf16` fresh `MM_early.xml` `age 1.00` (`--attention-downward`, eager):** **PASS** — reload **`age 1.00`**, wall **`61.20s`**, `speed 1.575`, `chart_speed 4.793`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`.
 - **Gate 4 — MLX `--mlx-admit delegate` (`B=16 S=4`, `bf16`):** **ABORTED (wall/memory).** Rehearsal bricks 0–1 completed cleanly (`48.04s` / `52.24s`, `0.655473 / 0.701443`, `5.09 words/s` steady CPU reference). The monolithic two-chain `AdmittedPage` lowering (`~87k` combined outer FX nodes inside one `torch.export`/Edge lowering pass) reached **`20m32s` wall / `16.3 GiB RSS`** (`100.0%` CPU in Python `_PyEval_EvalFrameDefault`) before emitting Brick 0's delegate and was killed. Confirms that lowering two full outer FX graphs inside one `AdmittedPage` does not scale; MLX export must isolate the small shared recurrent scan body instead of unrolling full outer chains.
+
+### Compact attention and recurrent scan checks
+
+CPU branch from `44d49a8780`. The defaults remain `attentionDownward=false` and
+`roundsPerCommit=0`. These are CPU correctness runs with other CPU jobs
+active. Compare speeds on ArborStudio under matched load.
+
+* The field read and write share up to 64 coordinates across both poles and
+  all orders. Each coordinate sums disjoint interleaved code dimensions with
+  unit norm. The encoder caches projected live directions with the published
+  codebook and geometry. This is a lossy projection. Silent output, linked
+  next-tick credit and observed reconstruction retain their previous contracts.
+  For a 48-lane, two-witness tape with 64 hidden, 64 prior, 24 region and
+  three phase coordinates, a 2,048-row chunk gathers at most 2,016 rows
+  of eight products. The compact 219-wide FP32 gather takes 14,128,128 bytes
+  versus 90,510,336 with a 1,248-coordinate field. These sizes concern the
+  largest power gather, not total driver memory.
+* Two downward bricks at B=2 S=4 had no producer reads, zero direct solves,
+  iterative solves or native decompositions, and zero post-init Jacobi calls.
+  Reconstruction was 0.7023586630821228 and 0.771428108215332. Fresh CPU
+  reload certified age 1.00 in 90.88 s (speed 1.858, chart speed 2.597).
+  Scores were 8/8 one word, 8/8 form, 19/19 echo and 10/11 Felix.
+* The 120-round program matched its own rehearsal over four B=2 S=4 bricks.
+  All had zero builds, empty replay differences and zero endpoint error.
+  Waiting for peers took 8, 20, 20 and 8 lane-rounds. The all-done tails
+  took 0, 24, 0 and 0. Steady throughput was 95 words in 39.371 s
+  (2.413 words/s). Start and end now use ordinary tensor functions with
+  model-owned compilation. Flat compiled calls avoid repeated tree walks.
+  The round VM still uses TorchScript IR.
+* In the CPU FX diagnostic, B=2 S=4 produced 592 wrapper nodes around a
+  single 8,540-node round, with 398 input tensors in each brick. Losses
+  matched the two values above. Of those inputs, 93 changed shape, including
+  the history, occurrence bank and exploration draws (151 and 147 ticks).
+  A single static method cannot safely swap those ports. The admitted
+  benchmark now prepares the distinct scans separately ahead of measurement.
+  Each admits fresh values and weights. The first pump, input preparation,
+  final credit reduction and checked publication run eagerly. Rebinding
+  still traces one recurrent step per brick. Report both preparation times
+  and method count when comparing with the old two-chain export.
+
+Run from the BasicModel root with the project environment active.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -u bin/Teacher.py --gate --model data/MM_early.xml --single-pump --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic --attention-downward
+python -u test/probe_brick_host_boundary.py --tree-pump --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --submit-every 0 --timeline --bricks 2 --batch-size 2  --column-normalized-sigma-pi --queue-audit --solve-audit --decomposition-audit --attention-downward
+python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --submit-every 0 --timeline --batch-size 2 --bricks 4 --rounds-per-commit 120 --prewarm --check-drain --require-warm
+MODEL_COMPILE=mlx python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --submit-every 0 --timeline --batch-size 2 --bricks 2 --mlx-admit fx
+python -m pytest -q --tb=short test/test_model_defaults.py test/test_attention_downward.py test/test_break_packet.py test/test_pump_programs.py test/test_no_backprop_everywhere.py test/test_single_pump.py test/test_sparse_graph.py test/test_doc_links.py test/test_document_covers.py
+python -m pytest -q --tb=short test/test_mlx_training.py::test_standalone_scan_lowers_only_recurrence_and_rebinds test/test_mlx_training.py::test_two_real_training_bricks_match_cpu_eager test/test_attention_downward.py::test_chunked_critic_power_gather_has_bounded_workspace -s
+python -m pytest -q --tb=short test/test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading -s
+```
+
+Antigravity should repeat Gate 2b under the 0.35 driver cap at B=48 S=4
+with matched Inductor settings. Require less than 3% slowdown against
+111.61 words/s. Repeat the producer and solve audits, age gate and Gate 2c
+with zero replay differences and over 115 words/s before changing defaults.
+For Gate 4, run B=16 S=4 BF16 with `--mlx-admit delegate`, record lowering
+time and peak RSS separately, check one delegate and no portable kernels
+per exported scan, then compare the complete live losses and weight carry.
+
+**Free reading.** The five-byte brackets in `hello world` were present on
+ascent. The native-width test admitted letters and rejected those brackets
+without an exact motor address. A free text reader now learns forward and
+backward adjacency counts from successive cut extents in unlabeled batches.
+The log ratio favors an intact bracket adjacent to the committed cursor and
+adds a finite enqueue score. This is an explicit spatial prior. It receives
+no word list, answer, or supplied walk. Native motor addresses still require
+exact witnesses. The prior applies to individual free readings without an
+articulation policy. Packed streams and temporal articulation retain their
+own scheduling.
+
+The checkpoint test passed in 673.18 s including the cut lesson. Epoch one
+scored 58/58 in both validation modes. Reload scored **122/122 sampled and
+122/122 evaluation**, with no missed required pairs. The restored reader
+resumed training on XOR. Its separate age assessment was 0.00. This result
+does not establish an age advance. A shorter no-backprop diagnostic with
+a previously taught cut also got 4/4 in each mode. Reproduce the latter
+with the same environment and a freshly prepared cut as follows.
+
+```sh
+python - <<'PY'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from Models import BaseModel
+from data import Data
+from Teacher import Teacher
+from TeachingMaterials import LESSON, load_lesson
+from taught_cut import every_model_taught
+with TemporaryDirectory() as d, every_model_taught():
+    xml = Path(d) / 'model.xml'
+    xml.write_text(Path('data/XOR_grammar.xml').read_text().replace(
+        '<training>', '<training><noBackprop>true</noBackprop><sigmaPiCostCritic>true</sigmaPiCostCritic>'))
+    model, _ = BaseModel.from_config(str(xml), data=Data())
+    model._optimizer = model.getOptimizer()
+    spec = load_lesson(LESSON)
+    spec.update(train=spec['train'][:8], validation=spec['required'], epochs=1)
+    print(Teacher.train_reader(model, spec, model._optimizer))
+    model.End()
+PY
+```
+
+**Regression checks.** The nine-file CPU sweep passed 294 tests in 300.81 s,
+with ten output-shape and output-loss warnings from single-pump fixtures.
+The two-argument `torch.add` replay adapter took 4.30 microseconds per CPU
+call versus 9.04 on the base (minimum of five runs of 10,000 calls).
+This measures dispatch alone. Reproduce from this branch as follows.
+
+```sh
+python - <<'PY'
+import torch, timeit, subprocess, textwrap
+import PumpPrograms as p
+source = subprocess.check_output(['git','show','44d49a8780:bin/PumpPrograms.py'],text=True)
+old = source[source.index('    def region(self,'):source.index('    def tensor(self,')]
+ns=dict(vars(p))
+exec(textwrap.dedent(old),ns)
+x,y=torch.rand(4),torch.rand(4)
+for bind in (ns['region'],p.Recorder.region):
+    r=p.Recorder((x,y))
+    bind(r,torch.add,((x,y),{}),x+y)
+    print('minimum us/call',min(timeit.repeat(lambda:r.regions[0]([x,y]),number=10000,repeat=5))*100)
+PY
+```
+
+The final CPU FX catalog took 3.26 s to restore after rehearsal. It bound
+two distinct scan methods with zero measured rebuilds. Brick 1 processed
+31 words in 15.265 s (2.031 words/s). Both losses exactly matched the
+values above. The four targeted scan and workspace tests passed in 194.66 s.
+They checked the 14,128,128-byte gather, a small serialized scan with one
+MLX delegate and no portable kernels, and two real CPU training bricks at
+each of budgets 1 and 5. Bytes, strokes, ring cursors, reconstruction loss
+and every named parameter digest matched eager execution. The small export
+was inspected on CPU. Full-scale native MLX execution remains unmeasured.
+The follow-up fullgraph downward read, attention and documentation check
+passed 165 tests in 49.59 s.
+
+```sh
+python -m pytest -q --tb=short test/test_attention_downward.py test/test_doc_links.py test/test_document_covers.py
+```
+
+A second fresh run of the same age command after integrating fixation
+again certified 1.00 with identical scores, in 75.05 s (speed 2.618,
+chart speed 3.251). The final defaults and document check passed 159 tests
+in 46.81 s with `python -m pytest -q --tb=short test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py`.

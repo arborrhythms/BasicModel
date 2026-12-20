@@ -154,13 +154,20 @@ class Descent(NamedTuple):
 def highlight(tick, emphasis, geometry, issuing):
     """Add only the selected compact increments to the existing field."""
     field = tick.inputs.current.transpose(0, 1)
+    state = tick.reader._walk_state
+    net = getattr(state, 'attention_network', None)
+    kernel = None if torch.compiler.is_compiling() else getattr(net, '_compiled_highlight', None)
+    result = (kernel or raise_field)(field, emphasis, geometry, issuing, state.owner)
+    return tick._replace(highlighted=result)
+
+
+def raise_field(field, emphasis, geometry, issuing, owner):
     current = geometry.take(field).unsqueeze(2)
-    owner = tick.reader._walk_state.owner
     raised = attend(current, emphasis.to(field).transpose(0, 1).unsqueeze(2),
                     issuing, owner=owner, combine="add")
     delta = torch.where(geometry.live[:, None, None], (raised-current).squeeze(2).relu(), 0.)
     source = field.index_add(0, geometry.rows, delta).unsqueeze(2)
-    return tick._replace(highlighted=(source, delta.ne(0).any((0, 2))))
+    return source, delta.ne(0).any((0, 2))
 
 
 def apply(tick: Descent, request, compilation, pool=None, scorer=None):

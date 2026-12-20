@@ -216,6 +216,13 @@ class BreakPacket:
         """Record one device flag; ``raises()`` reports it if it is set."""
         self._flags.append((failed.detach().reshape(()), raises))
 
+    def on_success(self, publish):
+        """Defer a device-only update to successful delivery without extra payload."""
+        if self._was_read or self.device is None:
+            raise RuntimeError('publication requires an unread brick packet')
+        self._reports.append((torch.empty(0, device=self.device, dtype=torch.long),
+                              lambda _: publish()))
+
     def report_identity(self, identity, publish):
         """Decode one newly assigned transient for the cold token view."""
         if self._was_read or self.device is None:

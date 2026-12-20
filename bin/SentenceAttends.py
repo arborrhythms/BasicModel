@@ -1698,7 +1698,8 @@ class Attends:
         PumpPrograms = None
         if programs:
             import PumpPrograms
-            stream_carry, empty_pump = PumpPrograms.start(
+            regions = getattr(self.model, '_compiled_sentence_regions', {})
+            stream_carry, empty_pump = regions.get('pump_start', PumpPrograms.start)(
                 self.present, stream_plan.count, budget, inputs.current, len(s.bank.row_ids), WHERE_WIRES + 2)
         elif stream_plan is not None:
             dev_s = self.present.device
@@ -1941,7 +1942,9 @@ class Attends:
                 if self.supplied is not None:
                     eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
                 peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
-                                              located=s.bank.native_width is not None)
+                                              located=s.bank.native_width is not None,
+                                              fixation=None if self._scan_drive is None else
+                                              (self._scan_drive, state.spans, inputs.where))
                 snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
                 leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0])
                 scheduled = self._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
@@ -2468,7 +2471,7 @@ class Attends:
                             scheduled[11][4], immediate, pushing, edits, grammar, node, rule)
                 if getattr(s.attention_network, 'downward', None) is not None:
                     net = s.attention_network
-                    command = GraphPump.highlight(command, net.emphasis(scheduled[-1]),
+                    command = GraphPump.highlight(command, scheduled[-1],
                                                   net.encoding._geometry, issuing)
                 inputs, buffer, expected, focus = self.model.reverse(command, field=None)
                 if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
@@ -2564,18 +2567,18 @@ class Attends:
 
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
-            page = getattr(self.model.environment.packet, 'mlx_page', None) if pump and not capturing else None
+            page = getattr(self.model.environment.packet, 'mlx_scan', None) if pump and not capturing else None
             if programs:
                 from BreakPacket import current
                 def advance(current_state):
                     return choose_each(condition(*current_state), body(*current_state), current_state)
                 result = PumpPrograms.run(advance, result, budget, self.model._inverse_session, current())
-            elif page is not None and budget > 2:
+            elif page is not None and budget > 1:
                 def advance(current):
                     return choose_each(condition(*current), body(*current), current)
                 # First contact reserves local destinations and lazy table reads.
                 result = page.repeat(advance, advance(result), budget - 1,
-                                     self.model._inverse_session)
+                                     self.model._inverse_session, standalone=True)
             elif capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
             else:
@@ -2668,7 +2671,7 @@ class Attends:
                             at = final_completed.clamp_max(stream_plan.max_packed - 1)
                             cutoff = 1 + stream_plan.latest_start.gather(1, at[:, None]).flatten()
                         used = packed.end(stopped, final_completed, final_active_hist, final_seg_hist,
-                                          cutoff, packet, publish)
+                                          cutoff, packet, publish, kernel=regions.get("pump_end"))
                     else:
                         if pump:
                             packet.require(stopped, 'single pump exhausted its schedule before all lanes drained')
@@ -3246,6 +3249,9 @@ class Attends:
         if not torch.compiler.is_compiling():
             from ConceptGeometry import prepare_geometry
             prepare_geometry(model, owner)
+        net = getattr(model, 'attention_network', None)
+        if getattr(net, 'downward', None) is not None:
+            self._downward_basis = net._directions(state.keys)
         prepare_place_axes(bank)
         from Attention import ComposeRounds
         # A round of the one loop chooses among look, done, each fragment,
@@ -3334,6 +3340,15 @@ class Attends:
                 and bank.image_offset is None):
             from Articulation import temporal
             self.articulation = temporal(model, live, self.articulation)
+        self._scan_drive = None
+        if (getattr(model, 'single_pump', False) and self.supplied is None
+                and raw_stream_plan is None and self.articulation is None
+                and bank.native_width is not None
+                and bank.image_offset is None and hasattr(net, 'scan_counts')):
+            self._scan_drive = net.scan_drive()
+            if (model._sentence_training and not getattr(owner, '_online_learning_frozen', False)
+                    and not model.inputSpace.data.has_supervised_outputs):
+                net.observe_adjacency(state.spans, live)
         if raw_stream_plan is not None:
             from StreamBrick import (
                 stream_active_live, stream_active_own, build_stream_window,
@@ -3687,9 +3702,14 @@ class Attends:
                 encoded = s.attention_network.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf)
                 kwargs = {}
                 if getattr(s.attention_network, 'downward', None) is not None:
-                    hidden = s.attention_network.units(encoded)
-                    kwargs['hidden'] = hidden
-                    highlight = (hidden,)
+                    net = s.attention_network
+                    units = None if torch.compiler.is_compiling() else getattr(net, '_compiled_units', None)
+                    hidden = net.units(encoded) if units is None else units(net, encoded)
+                    read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
+                    contact, emphasis = (read or type(net).downward_read)(
+                        net, hidden, encoded.fields, self._downward_basis)
+                    kwargs.update(hidden=hidden, contact=contact)
+                    highlight = (emphasis,)
                 if critic:
                     from Proprioception import control_phase
                     phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
@@ -3723,6 +3743,12 @@ class Attends:
             # On a neutral menu prefer a live sensory acquisition to a
             # no-op. Learned evidence can override this tie preference.
             bonus = (push_open & words_left).to(scores) * torch.finfo(scores.dtype).eps
+            if self._scan_drive is not None:
+                # A learned adjacency prior competes with the other commands.
+                # A failed write leaves the fixation and its evidence intact.
+                import math
+                gain = self._scan_drive.abs() * (2 * math.log(scores.size(1)))
+                bonus = bonus + (push_open & words_left).to(scores) * gain.to(scores)
             scores = scores.index_add(1, chooser._push_menu_column, bonus[:, None])
         if self.articulation is not None and buffer.painted is not None:
             from Articulation import Temporal
