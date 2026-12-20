@@ -186,7 +186,6 @@ class Walk:
 RETIRED_COMPOSE = {
     'change': {'_': 'O1 = change(I1, I2)', 'clause': 'S', 'sentence': 'S S:REL', 'orders': 'i j:i'},
     'verb': {'_': 'O1 = verb(I1, I2)', 'clause': 'VP', 'sentence': 'S S:REL', 'orders': 'i j:i'},
-    'modifier': {'_': 'O1 = modifier(I1, I2)', 'sentence': 'S S:I1', 'orders': 'i j:max(i,j)'},
     'preposition': {'_': 'O1 = preposition(I1, I2)', 'sentence': 'S S:I1', 'orders': 'i j:max(i,j)'},
 }
 

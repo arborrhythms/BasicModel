@@ -50,6 +50,7 @@ def test_tree_forward_backward_packet_census(seats):
         _compose_unary_rules=[SimpleNamespace(method_name='square')])
     tree = [None] * len(C.FIELDS)
     tree[C.VINE] = torch.tensor([[0], [-1], [0]])
+    tree[C.RESERVED] = torch.empty(3, 0, dtype=torch.long)
     tree[C.CHILDREN] = torch.full((3, seats, 2), -1, dtype=torch.long)
     tree[C.CHILDREN][0, 0] = 1
     tree[C.CHILDREN][0, 1, 0] = 2

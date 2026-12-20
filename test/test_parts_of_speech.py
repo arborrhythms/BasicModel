@@ -236,8 +236,8 @@ def test_word_flow_follows_the_catalogue_and_ends_at_a_clause():
     assert not set(RETIRED_COMPOSE) & set(rules)
     rules.update({operation_name(r):r for r in retired.rules_upward if operation_name(r)})
     expected=dict(conjunction=3,disjunction=3,add=3,subtract=3,multiply=3,divide=3,
-        **{'not':1,'non':1},modifier=1,preposition=2,surface=2,compound=2,
-        lower=1,lift=1,verb=1,part=0,whole=0,implies=0,ask=0,bind=1)
+        **{'not':1,'non':1},modifier=1,preposition=2,surface=2,
+        lower=1,lift=1,verb=1,part=0,whole=0,implies=0,bind=1)
     assert rules['bind'].arity == 2 and rules['bind'].head_role == 1
     assert rules['modifier'].head_role == 1
     for name,mask in expected.items():

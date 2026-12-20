@@ -93,6 +93,53 @@ def attach(model, chooser, rule, column, grammar, inputs):
     return grammar, inputs, node, seed, missed
 
 
+def observe(model, chooser, rule, column, grammar, *, rounds_left, closing):
+    """Retain this round for a constituent lesson, and install nothing.
+
+    Attention took the rule, so the pump never asks the compose layer. The
+    lesson scores that layer, and needs what it would have read here: the
+    tree before the rule, its clause scope, unary history and occupation.
+    Returns what :func:`observed` completes, or None where no lesson runs.
+    """
+    lesson = getattr(model.languageSpace, '_compose_lesson_states', None)
+    if lesson is None or torch.compiler.is_compiling():
+        return None
+    language = model.languageSpace
+    tree, lang, _ = grammar[2]
+    took = rule >= 0
+    binary = rule < chooser.r_reduce
+    local = torch.where(binary, rule, rule - chooser.r_reduce).clamp_min(0)
+    slots = torch.where(closing, language.clause_scope.slots(lang[17], tree[C.DEPTH]), tree[C.BUFFER].size(1))
+    with torch.no_grad():
+        return language.choose_operation(
+            tree, took, slots=slots, allowance=slots, sample=False, rounds_left=rounds_left, closing=closing,
+            op_prior=model._chunk_structural_prior(lang[7], len(rule), tree[C.BUFFER]),
+            reference_scope=lang[17] if getattr(model, '_sentence_ends', False) else None,
+            form_spans=lang[7], previous_unary=lang[22], occupation=lang[24], lesson_slot=column,
+            only_rule=(torch.where(took, torch.where(binary, 1, 2), 0), local), observe=True), lang[7][:, :, 1]
+
+
+def observed(model, chooser, rule, round_, missed):
+    """Record the rule the tree took, not the one the compose layer prefers."""
+    if round_ is None:
+        return
+    (slot, window, arguments, route), arrivals = round_
+    took = rule >= 0
+    binary = took & (rule < chooser.r_reduce)
+    local = torch.where(binary, rule, rule - chooser.r_reduce).clamp_min(0)
+    def declared(table):
+        return (binary & table[local.clamp_max(len(table) - 1)].bool() if len(table)
+                else torch.zeros_like(binary))
+    swap, bind = declared(chooser._pair_rewrite_rules), declared(chooser._bind_rules)
+    kind = torch.where(swap, 3, torch.where(binary, 1, torch.where(took, 2, 0)))
+    # A unary rule and a bind read the newest chunk, a pair the two newest.
+    newest = (arguments['depth'] - 1).clamp_min(0)
+    position = torch.where((kind == 2) | bind, newest, 0)
+    route = dict(route, valid=took, kind=kind, op=local, bind=bind, position=position)
+    model.languageSpace._compose_lesson_states.record(slot, window, arguments, route,
+                                                      applied=took & (missed == 0), arrivals=arrivals)
+
+
 def _attach_tree(model, chooser, rule, column, before, lang):
     """Update STM and its grammar journal without capturing the sensory carry."""
     language = model.languageSpace
@@ -167,6 +214,8 @@ def _attach_tree(model, chooser, rule, column, before, lang):
     columns[17], ended = language.clause_scope.apply(lang[17], choice, column)
     columns[18] = C.write(lang[18], column, ended, applied)
     columns[22] = language.update_unary_history(lang[22], choice)
+    from PartsOfSpeech import update_flow
+    columns[24] = update_flow(lang[24], choice, language._occupation_binary_flow, language._occupation_unary_flow)
     return tree, tuple(columns), node, pair, swap, applied, modifier, source, restricted, (attempted & ~applied).long()
 
 

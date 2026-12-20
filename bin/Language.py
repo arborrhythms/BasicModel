@@ -13037,7 +13037,7 @@ class LanguageSpace(nn.Module):
                          allowance=None, rounds_left=None, reference_scope=None,
                          previous_unary=None, policy_grad=True, lesson_slot=None, occupation=None,
                          form_spans=None, closing=False, symbol_read=None, only_rule=None,
-                         legality=False):
+                         legality=False, observe=False):
         """The shared compose layer reads the two newest stack chunks.
         ``only_rule``: the rule the loop's round took from the one menu (its
         kind and its place among its kind's rules, each ``[B]``; kind 0
@@ -13045,7 +13045,8 @@ class LanguageSpace(nn.Module):
         chosen or recorded; returned is ``[B, C + 1]`` bool, the rules this
         choice could take in each row (the binary rules and then the unary
         ones), which the loop's round offers, and last whether it could
-        stop."""
+        stop. ``observe``: nothing is applied or recorded; returned is the
+        round as a lesson records it, ``(slot, window, arguments, route)``."""
         from Memory import STMChunks
         if legality and not torch.compiler.is_compiling():
             layer = self.language_layer.operation_layer
@@ -13269,6 +13270,8 @@ class LanguageSpace(nn.Module):
         _, _, route = layer(window, **arguments)
         if legality:
             return route['rule_legal']
+        if observe:
+            return lesson_slot, window, dict(arguments, what_ctx=getattr(layer, '_what_context', None)), route
         lesson = getattr(self, '_compose_lesson_states', None)
         if lesson is not None and replay is None:
             # Freeze the context used by this decision before another sentence

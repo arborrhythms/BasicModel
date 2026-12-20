@@ -409,17 +409,21 @@ def test_10_acts_stroke_reads_the_last_place_only_on_proprioceptions_rows(monkey
         # The way back to the percepts is the owner's; the stroke here is
         # the network's concepts, strongest first.
         seen.append(given)
-        concepts, where = net.act.project_concepts(cognitive_state, **{k: v for k, v in given.items()
-                                                                       if k != 'text_grid'})
+        concepts, where = net.act.project_concepts(cognitive_state, **given)
         strength, percepts = concepts[..., 0].topk(3, -1)
         percepts = torch.where(acting[:, None], percepts, -1)
         return (percepts[:, None], torch.where(acting[:, None], strength, 0.)[:, None],
                 torch.where(acting[:, None], where, 0.)[:, None])
 
     monkeypatch.setattr(net.act, 'stroke', stroke)
+    # A stroke is painted at a place of text. Without the grid it would be
+    # the bare learned offset, which the record (0 to 1) reads as no stroke
+    # at all whenever no wire of it is above zero.
+    at = torch.arange(16)
+    grid = registry.span_band(torch.stack((at, at + 1), -1))
     walker = object.__new__(Attends)
     walker._walk_state = SimpleNamespace(owner=SimpleNamespace(nVectors=V), bind_slots=0, motor_network=net.act,
-                                         motor_text_grid=None)
+                                         motor_text_grid=grid)
     acting = torch.tensor([True, False])
 
     def painted(where, canvas, encoded):
@@ -438,8 +442,10 @@ def test_10_acts_stroke_reads_the_last_place_only_on_proprioceptions_rows(monkey
     after, next_round = handed(where=where_code(registry, here), stroke=last_stroke(first))
     torch.testing.assert_close(after[:, place['stroke']], last_stroke(first).clamp(0, 1))
     assert not bool((after != at_here)[:, :place['stroke'].start].any())
-    second = painted(here[:, None], first, next_round)
-    assert not torch.equal(second[2][0, 1], first[2][0, 0])
+    # On one canvas, at one cursor, only the recorded stroke differs.
+    second, unrecorded = (painted(here[:, None], first, encoded) for encoded in (next_round, one))
+    assert second[3].tolist() == unrecorded[3].tolist() == [2, 0]
+    assert not torch.equal(second[2][0, 1], unrecorded[2][0, 1])
 
 
 def test_the_record_holds_the_carried_state_on_rows_of_its_own():

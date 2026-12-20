@@ -356,15 +356,6 @@ class WeightNoise(nn.Module):
     def forward(self, weight):
         return weight + self.offset if self.training else weight
 
-    def magnitude(self, weight):
-        # Preserve the clean magnitude of signed checkpoint parameters.
-        # A draw can close the gate but cannot reverse its derivative.
-        # At exactly zero use the positive branch for an opening draw.
-        if not self.training:
-            return weight.abs()
-        magnitude = torch.where(weight < 0, -weight, weight)
-        return F.relu(magnitude + self.offset)
-
 
 # ---------------------------------------------------------------------------
 # Dense / rectangular 4-value Pi4 and Sigma4
