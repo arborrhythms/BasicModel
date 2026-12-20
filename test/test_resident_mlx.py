@@ -366,3 +366,39 @@ def test_member_split_preserves_open_and_commit_fake_ports():
     closed = stages.commit((opened[0],), *(args[i] for i in stages.pass_through), *opened[1:-1])
     for got, want in zip(closed[:-1], observe_ordered((expected[0], *args[1:]), .03, .997), strict=True):
         assert torch.equal(got, want)
+
+
+@torch.no_grad()
+def test_four_inherited_admissions_share_one_live_signature(monkeypatch):
+    from types import SimpleNamespace
+    import BreakPacket
+    from reference_scan import CPUScan
+    from SigmaPiOperator import divider, unexplained_bias
+
+    engine = CPUScan()
+    for admission in range(4):
+        page = Page(engine)
+        packet = SimpleNamespace(mlx_scan=page, _fold=lambda: None, _pending=[])
+        monkeypatch.setattr(BreakPacket, 'current', lambda: packet)
+        source = torch.rand(5, 2, 3, 2, device='cpu')
+        unused = torch.rand(5, device='cpu')
+        prior = torch.rand(1, 2, 3, 1, device='cpu')
+        if admission == 3:
+            prior = prior.expand(4, -1, -1, -1)[:1]
+        unused_workspace = torch.rand(admission + 1, device='cpu')
+
+        def tick(carry):
+            if admission == 3:
+                unused_workspace.square()
+            bias = unexplained_bias(carry[0], unused, prev_gain=prior)
+            normalized, state = divider(carry[0], bias=True, incoming_bias=bias)
+            return normalized, state.gain, state.bias
+
+        initial = (source, torch.ones_like(prior), torch.zeros_like(prior))
+        expected = initial
+        for _ in range(admission + 1):
+            expected = tick(expected)
+        actual = page.repeat(tick, initial, admission + 1, None, standalone=True)
+        for x, y in zip(expected, actual, strict=True):
+            assert torch.equal(x, y)
+    assert len(engine.methods) == 1

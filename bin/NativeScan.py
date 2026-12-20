@@ -480,6 +480,13 @@ class NativeRuntime:
             raise ValueError("positive native layout capacity required")
         self.capacity = capacity
         self.methods = {}
+        import os
+        from pathlib import Path
+        audit = os.getenv('BASICMODEL_MLX_LAYOUTS')
+        if audit:
+            self.audit_layouts = Path(audit)
+            self.audit_layouts.mkdir(parents=True, exist_ok=True)
+            self._sequence = 0
 
     def __call__(self, graph, inputs):
         from MLXTraining import Runtime
@@ -504,9 +511,24 @@ class NativeRuntime:
     def scan(self, directory, args, live):
         """Lower the recurrent subgraph on first contact with its tensor ABI."""
         start = time.perf_counter()
-        child, order, draws, cursor, count, width = directory.rounds
+        plan, args = directory.scan_ports(args)
+        child, order, draws, cursor, count, width = plan
+        # contiguous() may preserve arbitrary singleton strides. Give
+        # tracing and DLPack the same canonical layout used by the key.
+        args = tuple(x.view(-1).view(x.shape) if x.is_contiguous() else x for x in args)
         key = (child.signature(), order, draws, cursor, width,
                tuple((x.device, x.dtype, x.shape, x.stride()) for x in args))
+        if getattr(self, 'audit_layouts', False):
+            import hashlib
+            import json
+            receipt = dict(code=key[0].hex(), bindings=repr(key[1:5]),
+                           layouts=[str(item) for item in key[-1]],
+                           instructions=[repr(op) for op in child.slots],
+                           outputs=repr(child.results))
+            fingerprint = hashlib.sha256(repr(key).encode()).hexdigest()
+            self.audit_layouts.joinpath(f'{self._sequence:04}-{fingerprint}.json').write_text(
+                json.dumps(receipt, indent=2))
+            self._sequence += 1
         return self._run(key, lambda: child.module(order, draws, cursor),
                          args, live, width, count, start)
 

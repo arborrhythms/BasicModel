@@ -61,13 +61,13 @@ class Directory:
     def output(self, slots):
         self.results = slots
 
-    def prune(self):
+    def prune(self, required=()):
         """Drop dead temporary expressions before hashing, keeping write order.
 
         Two admissions can create different numbers of temporary Python
         views. Reuse only if every live dependency and mutation agrees.
         """
-        live = set()
+        live = set(required)
         def visit(x):
             if type(x) is Slot:
                 live.add(x)
@@ -151,6 +151,18 @@ class Directory:
             carried += (cursor,)
         order = carried + tuple(inputs[id(x)] for x in fixed)
         self.rounds = child, order, tuple(arrays), cursor, count, len(carried)
+
+    def scan_ports(self, args):
+        """Canonicalize only unused pure work. Preserve writable and random ports."""
+        child, order, draws, cursor, count, width = self.rounds
+        compact, sources = child.prune((*order[:width], *draws))
+        if sources is None:
+            return self.rounds, args
+        mapping = dict(zip(sources, compact.sources, strict=True))
+        kept = [(mapping[s], x) for s, x in zip(order, args, strict=True) if s in mapping]
+        places, values = zip(*kept)
+        return (compact, places, tuple(mapping[s] for s in draws), mapping.get(cursor),
+                count, width), values
 
     def run(self, engine, inputs):
         import time
