@@ -2571,7 +2571,8 @@ class Attends:
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             page = getattr(self.model.environment.packet, 'mlx_scan', None) if pump and not capturing else None
-            if programs:
+            # The ring owns turnover and drain. Only one engine repeats the tick.
+            if programs and page is None:
                 from BreakPacket import current
                 def advance(current_state):
                     return choose_each(condition(*current_state), body(*current_state), current_state)

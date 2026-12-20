@@ -532,8 +532,6 @@ def run(model, call):
         policy._next_draw = (id(policy.rates), policy.rates._version, bool(policy.rates.any()))
     from HostReads import accelerator_rules
     whole = getattr(model._mlx_runtime, 'backend', None) in ('mlx-brick', 'inductor-brick')
-    if getattr(model, 'rounds_per_commit', 0):
-        raise ValueError('a compiled training page owns its recurrent loop')
     page = Page(model._mlx_runtime)
     if whole:
         # The symbol address directory is a topology/admission input.

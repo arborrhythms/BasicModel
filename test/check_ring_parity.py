@@ -56,8 +56,36 @@ def execute(args, sequential):
         canvases.append(self._painted)
         return result
 
+    compiled = not sequential and args.engine != 'recorded'
+
+    if compiled and args.engine == 'resident-cpu':
+        # Exercise the real directory on an integrated checkout. The CPU
+        # executor uses private copies for in-place ATen and returns the
+        # extra validity lane expected at the MLX publication boundary.
+        import NativeScan
+        import ResidentMLX
+        if not hasattr(ResidentMLX.Directory, 'run'):
+            raise RuntimeError('resident tensor directory required')
+        def cpu_page(graph, inputs, **kwargs):
+            def execute_page(*xs, ticks):
+                graph.rounds_0.count = ticks
+                return (*graph(*(x.clone() for x in xs)), torch.tensor(True))
+            execute_page.timings = {}
+            return execute_page
+        NativeScan.compile_page = cpu_page
+
+    def unexpected_vm(*args):
+        raise RuntimeError('compiled replay fell back to the recorded VM')
+
     def capture(self, *a, **kw):
+        if compiled and args.engine in ('reference', 'reference-brick') and not records:
+            from MLXTraining import ReferenceScan
+            self._mlx_runtime = ReferenceScan()
+            if args.engine == 'reference-brick':
+                self._mlx_runtime.backend = 'inductor-brick'
         result = run(self, *a, **kw)
+        if compiled:
+            print('Scan receipt', self._mlx_runtime.last_call, flush=True)
         ring = self._packed_replay.committed
         ledger = self._concept_owner().mtm.reference_ledger
         record = dict(source=digest(kw['batch_override'][0]),
@@ -75,11 +103,12 @@ def execute(args, sequential):
         return result
 
     argv = ['bench_tree_pump','--batch-size',str(args.batch_size),'--sentences-per-brick',
-            str(args.depth),'--rounds-per-commit',str(args.rounds),'--bricks',str(args.bricks),
+            str(args.depth),'--dynamic-batch-rounds' if args.dynamic else '--rounds-per-commit',
+            str(args.rounds),'--bricks',str(args.bricks),
             '--seed',str(args.trial),'--no-backprop','--sigma-pi-cost-critic']
     with patch.object(sys,'argv',argv), patch.object(Attends,'run',observed), \
             patch.object(MemberCut,'_generator',generator), patch.object(BasicModel,'runBatch',capture), \
-            patch.object(PumpPrograms,'run',ticks if sequential else PumpPrograms.run):
+            patch.object(PumpPrograms,'run',ticks if sequential else unexpected_vm if compiled else PumpPrograms.run):
         bench_tree_pump.main()
     if len(records) != args.bricks:
         raise RuntimeError('incomplete brick accounting')
@@ -93,9 +122,14 @@ def main():
     p.add_argument('--rounds',type=int,default=120)
     p.add_argument('--bricks',type=int,default=2)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--dynamic', action='store_true', help='use dynamic admission for both runs')
+    p.add_argument('--engine', default='recorded', choices=(
+        'recorded', 'reference', 'reference-brick', 'resident-cpu', 'mlx-native', 'mlx-brick', 'inductor-round', 'inductor-brick'))
     p.add_argument('--trial',type=int)
     p.add_argument('--mode',choices=('sequential','replay'))
     args = p.parse_args()
+    if args.dynamic and args.engine == 'recorded':
+        p.error('dynamic admission has no recorded VM, select a scan engine')
     if args.mode:
         return execute(args, args.mode=='sequential')
     args.out.mkdir(exist_ok=False, parents=True)
@@ -103,9 +137,13 @@ def main():
     print('trial',trial,flush=True)
     pages = []
     for mode in ('sequential','replay'):
+        backend = 'none' if mode == 'sequential' or args.engine == 'recorded' else (
+            'mlx' if args.engine.startswith('reference') else args.engine)
+        if backend == 'resident-cpu':
+            backend = 'mlx-brick'
         with (args.out/(mode+'.log')).open('w') as log:
             subprocess.run([sys.executable, __file__, *sys.argv[1:], '--trial', str(trial), '--mode',mode],
-                           env=dict(os.environ,PYTHONHASHSEED=str(trial)), check=True,
+                           env=dict(os.environ,PYTHONHASHSEED=str(trial),MODEL_COMPILE=backend), check=True,
                            stdout=log, stderr=subprocess.STDOUT)
         pages.append(json.loads((args.out/(mode+'.json')).read_text()))
     differences = [(i,key) for i,(left,right) in enumerate(zip(*pages,strict=True))

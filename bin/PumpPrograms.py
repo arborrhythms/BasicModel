@@ -75,7 +75,8 @@ def end(stopped: torch.Tensor, completed: torch.Tensor, count: torch.Tensor,
     openings = history[0].long() + ((segments[1:-1] != segments[:-2]) & history[1:-1]).long().sum(0)
     valid = valid & (openings == completed) & (sent == received)
     following = read + completed
-    last = boundary.gather(1, ((following-1) % boundary.size(1)).unsqueeze(1)).squeeze(1)
+    from ContinuousBrick import lane_read
+    last = lane_read(boundary, ((following-1) % boundary.size(1))[:, None])[:, 0]
     next_reset = torch.where(completed > 0, last == 2, reset)
     sequence = sent + (completed > 0).long()
     return valid, used, following, next_reset, sequence

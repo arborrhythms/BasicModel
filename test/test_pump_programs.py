@@ -249,3 +249,23 @@ def test_integer_clamp_ceilings_rebind_without_changing_round():
         with torch.jit.optimized_execution(False):
             actual, = program(2, x, *r.inputs[1:])
         assert torch.equal(actual, x.clamp(0, ceiling))
+
+
+def test_native_end_reads_wrapped_lane_without_portable_gather():
+    from torch.fx.experimental.proxy_tensor import make_fx
+    # Different cursors, including a lane with no delivery. A stale last
+    # document marker on that lane cannot reset the next sentence.
+    n = torch.tensor([2, 1, 0])
+    read = torch.tensor([3, 1, 4])
+    tags = torch.tensor([[2, 1, 1, 1], [1, 1, 2, 1], [1, 1, 1, 2]])
+    history = torch.tensor([[True, True, False], [True, False, False], [False] * 3])
+    args = (torch.ones_like(n, dtype=torch.bool), n, n, history,
+            torch.tensor([[0, 0, 0], [1, 0, 0], [1, 0, 0]]), torch.tensor(2),
+            read, tags, torch.zeros_like(n, dtype=torch.bool), n, n)
+    end = make_fx(programs.end)(*args)
+    assert all(node.target != torch.ops.aten.gather.default for node in end.graph.nodes)
+    valid, used, cursor, reset, sent = end(*args)
+    assert valid.all() and torch.equal(used, n)
+    assert torch.equal(cursor, read + n)
+    assert reset.tolist() == [True, False, False]
+    assert torch.equal(sent, torch.tensor([3, 2, 0]))
