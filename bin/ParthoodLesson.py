@@ -105,6 +105,12 @@ def episode(chooser, lesson, *, training=False):
     correct = answered & (prediction == truth)
     # Only the outcome and effort teach the critic. Depth is held out for scoring.
     targets = tape.returns((~correct).float(), 3, .04)
+    if training:
+        return tape, targets, None
+    gap = optimal.sum(1)
+    by_gap = {steps: dict(total=int((gap == steps).sum()),
+                          exact=int((exact & (gap == steps)).sum()))
+              for steps in range(field.size(1))}
     return tape, targets, dict(total=len(pairs), correct=int(correct.sum()),
                                invalid=int((~answered).sum()), exact_depth=int(exact.sum()),
-                               **errors(prediction, truth))
+                               depth=by_gap, **errors(prediction, truth))

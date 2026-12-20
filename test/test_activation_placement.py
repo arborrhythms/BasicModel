@@ -167,6 +167,14 @@ def test_full_brick_motion_agrees_with_factored_reference():
     torch.testing.assert_close(_motion(q, a, p, s, parent_activity=live), expected)
 
 
+def test_terminal_order_keeps_pi_contrast_without_parent_samples():
+    q = torch.eye(3)
+    a = torch.rand(64, 3)
+    p = a.new_empty(0, 3)
+    expected = _motion(q, a, p, q)
+    torch.testing.assert_close(_motion(q, a, p, q, parent_activity=a[:, :0]), expected)
+
+
 def test_program_replay_writes_distinct_samples_across_grouped_pages():
     import PumpPrograms
     from BreakPacket import BreakPacket

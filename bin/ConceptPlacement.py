@@ -130,8 +130,8 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None,
     """Apply shared membership minus mean symbolic contrast in factored form."""
     n = len(direction)
     # Append mass so each pair contributes a difference of directions.
-    # The diagonal cancels. Work in strips of readings, never a square
-    # array of seats. A weak response keeps its absolute strength.
+    # The diagonal cancels. A weak response keeps its absolute strength.
+    # Large inventories use reading strips instead of a seat square.
     basis = torch.cat((direction, direction.new_ones(n, 1)), 1)
     delta = torch.zeros_like(direction)
     weights = weights * (weights.gt(0).sum(1, keepdim=True) > 1)
@@ -158,10 +158,11 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None,
             if n <= 512 and not projections and overlap is None:
                 contrast = (products @ products.T - 1.) / n
                 force = (weights.T @ weights) * contrast
-                tile = max(1, (1 << 22) // max(1, parents.numel()))
-                for a, live in zip(weights.split(tile), parent_activity.split(tile), strict=True):
-                    x = a[:, None] * parents[None]
-                    force.addmm_(x.flatten(0, 1).T, (x * live[..., None]).flatten(0, 1))
+                if len(parents):
+                    tile = max(1, (1 << 22) // parents.numel())
+                    for a, live in zip(weights.split(tile), parent_activity.split(tile), strict=True):
+                        x = a[:, None] * parents[None]
+                        force.addmm_(x.flatten(0, 1).T, (x * live[..., None]).flatten(0, 1))
                 delta = force @ direction - force.sum(1, keepdim=True) * direction
             else:
                 tile = max(1, (1 << 22) // (max(n, len(parents), products.size(1)) * basis.size(1)))
@@ -502,7 +503,9 @@ class PumpPlacement:
         self.turn = self.at.new_zeros(1)
 
     def observations(self):
-        return torch.cat([page.flatten(0, 1) for page in self.pages]) if len(self.pages) > 1 else self.samples.flatten(0, 1)
+        if len(self.pages) == 1:
+            return self.samples.flatten(0, 1)
+        return torch.cat([page.flatten(0, 1) for page in self.pages])
 
     @torch.no_grad()
     def observe(self, field, active):
@@ -536,8 +539,10 @@ class PumpPlacement:
                 weights = seen[:, block]
                 parent = getattr(store.order_sigma(order + 1), '_graph_matrix', None)
                 if parent is None:
+                    # The terminal order still owns the complete journal.
+                    # An empty parent axis leaves just the Pi contrast.
                     parents = q.new_empty(0, len(at))
-                    live = None
+                    live = weights[:, :0]
                 else:
                     # Direction is a parent's relative positive support across
                     # its members. Neither delay nor bias counts as a member.

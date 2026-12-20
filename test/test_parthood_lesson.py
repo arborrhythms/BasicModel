@@ -31,6 +31,19 @@ def test_chooser_only_observes_fields_and_must_choose_depth():
     assert result['exact_depth'] == 4**2 + 4**2 + 1
     assert result['correct'] == result['exact_depth']
     assert result['lost'] and result['invalid'] == 48
+    assert result['depth'][2] == dict(total=8, exact=0)
+
+
+def test_ordered_transitions_can_reach_every_common_basis():
+    # Exhaust the three available first actions as a diagnostic. The
+    # teacher never supplies this policy or its ordering to the critic.
+    def field_reference(state):
+        left, right = state.view(-1, 2, 3, 8).any(-1).long().argmax(-1).unbind(1)
+        return -torch.stack((left == right, left > right, right > left), 1).float()
+
+    _, _, score = episode(field_reference, branch(True))
+    assert score['correct'] == score['exact_depth'] == 81
+    assert score['invalid'] == score['invented'] == score['lost'] == 0
 
 
 def test_offline_credit_and_held_out_assessment_are_separate():
@@ -68,9 +81,9 @@ def test_overlapping_projection_and_structural_witnesses_are_audited_separately(
     rows = [_mint_row(cs, k, cs.new_concept()) for k in (0, 0, 0, 0, 1, 1)]
     readable(cs, *rows)
     _order_zero(cs, *((rows[i], i, 1.) for i in range(4)))
-    for whole, child in [(4,0),(4,1),(5,0),(5,2)]:
+    for whole, child in [(4, 0), (4, 1), (5, 0), (5, 2)]:
         weigh(cs, cs.add_concept_edge(rows[whole], rows[child]), 1.)
-    truth = torch.eye(6,dtype=torch.bool)
+    truth = torch.eye(6, dtype=torch.bool)
     truth[0, 4:] = truth[1, 4] = truth[2, 5] = True
     table = positions(cs)
     table[rows] = torch.eye(len(rows), table.size(1), device=table.device)

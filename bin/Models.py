@@ -5942,10 +5942,14 @@ class BaseModel(Mereology, nn.Module):
 
 def validate_activation_placement(enabled, *, singlePump, sparseGraph, inverseSigmaPi,
                                   columnNormalizedSigmaPi, noBackprop):
-    if enabled:
-        missing = [key for key, value in locals().items() if not value]
-        if missing:
-            raise ValueError("activationPlacement requires " + ", ".join(missing))
+    if not enabled:
+        return
+    requirements = (("singlePump", singlePump), ("sparseGraph", sparseGraph),
+                    ("inverseSigmaPi", inverseSigmaPi), ("noBackprop", noBackprop),
+                    ("columnNormalizedSigmaPi", columnNormalizedSigmaPi))
+    missing = [name for name, active in requirements if not active]
+    if missing:
+        raise ValueError("activationPlacement requires " + ", ".join(missing))
 
 
 class BasicModel(BaseModel):
