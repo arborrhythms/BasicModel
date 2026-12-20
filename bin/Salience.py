@@ -636,21 +636,28 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only
     return (percepts, delayed_trace) if return_delayed else percepts
 
 
-def past(owner, like, *, present_only=False):
+def past(owner, like, *, present_only=False, held=None):
     """The order-zero inputs one step back as the way up read them, each
     basic percept's presence one step back at ``capacity + row``, ``(values
     [capacity, B, ...], inputs [capacity])`` shaped as ``like`` ``[V, B,
-    ...]``; ``None`` with no unit delay or nothing kept."""
+    ...]``; ``None`` with no unit delay or nothing kept. ``held``: the rows
+    of a pump and what the pump before found of them ``(rows [P], values
+    [P, B, 2])``, in place of the last opening's."""
     if present_only and getattr(owner, 'percept_delay', False):
         # These columns contributed zero on the way up. Exclude their
         # weights from the inverse normalization as well.
         capacity = owner.basic_percepts.capacity
         return DelayedColumns(like.new_zeros(()).expand(capacity, *like.shape[1:]),
                               capacity + index_range(capacity, device=like.device))
-    state = owner._delay_state('percept') if getattr(owner, 'percept_delay', False) else None
-    if state is None:
-        return None
-    previous = state[1][..., 0]                                         # [capacity, streams]
+    if held is not None and getattr(owner, 'percept_delay', False):
+        rows, sensed = held
+        previous = sensed.new_zeros((int(owner.basic_percepts.capacity), sensed.shape[1]))
+        previous = previous.index_copy(0, rows, sensed[..., 0])
+    else:
+        state = owner._delay_state('percept') if getattr(owner, 'percept_delay', False) else None
+        if state is None:
+            return None
+        previous = state[1][..., 0]                                     # [capacity, streams]
     B = like.shape[1]
     if previous.shape[1] < B:
         return None

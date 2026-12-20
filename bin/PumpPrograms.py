@@ -57,7 +57,7 @@ def start(present: torch.Tensor, count: torch.Tensor, budget: int,
     b = count.size(0)
     pump = (current.new_zeros((percepts, b, 2)), torch.zeros_like(current.transpose(0, 1)),
             current.new_zeros((b, feedback_width)), torch.full_like(count, -1),
-            torch.zeros_like(current), count.new_zeros((b, 2)))
+            torch.zeros_like(current), count.new_zeros((b, 2)), current.new_zeros((percepts, b, 2)))
     return streams, pump
 
 

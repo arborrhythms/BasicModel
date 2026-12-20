@@ -15851,7 +15851,8 @@ class ConceptualSpace(Space):
             raise ValueError('concepts one step back are read only with architecture.perceptDelay')
         return self.add_thing_edge(int(row), ('delayed', int(source)))
 
-    def delayed_percepts(self, values, inputs, *, publish=True, keep=True, present_only=False, pair_values=None):
+    def delayed_percepts(self, values, inputs, *, publish=True, keep=True, present_only=False, pair_values=None,
+                         sensed=None):
         """The unit delay on basic percepts (Alec, 2026-11-27): ``values``
         ``[P, B, E, 2]`` of the rows ``inputs`` with, after them, each row's
         activation one step back as an input of its own
@@ -15877,7 +15878,8 @@ class ConceptualSpace(Space):
         A look's read (``keep`` false) is given what is one step back and
         neither ends the step nor is kept in it: the basic percepts step
         from opening to opening, a whole scene against a whole scene
-        (plan §9.5)."""
+        (plan §9.5). A pump gives ``sensed`` ``[P, B, 2]``, what the pump
+        before it found of the same rows: its one step back is one pump."""
         capacity = int(self.basic_percepts.capacity)
         P, B, E = values.shape[:3]
         model = getattr(self, '_model', None)
@@ -15916,8 +15918,8 @@ class ConceptualSpace(Space):
             pair_src_prev = pair_prev if pair_prev is not None else previous[..., 0:1].expand_as(previous)
             before = pair_src_prev.index_select(0, rows).to(pair_values)[:, :, None].expand(P, B, E, 2)
             return torch.cat((pair_values, before)), out_inputs
-        before = previous.index_select(0, rows).to(values)[:, :, None].expand(P, B, E, 2)
-        return torch.cat((values, before)), out_inputs
+        before = previous.index_select(0, rows) if sensed is None else sensed
+        return torch.cat((values, before.to(values)[:, :, None].expand(P, B, E, 2))), out_inputs
 
     def _zero_frozen_entries(self, grad):
         frozen = [row for row in self._frozen_rows() if row < self.order_zero.nOutput]
@@ -16873,12 +16875,13 @@ class ConceptualSpace(Space):
         return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True)
 
     def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False, row_filter=None,
-                           proprio=None, return_pooled=False):
+                           proprio=None, return_pooled=False, sensed=None):
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
         return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep,
                                         present_only=present_only, row_filter=row_filter, proprio=proprio,
-                                        return_pooled=return_pooled, partitioned=getattr(perception, "gain", None) is not None)
+                                        return_pooled=return_pooled, partitioned=getattr(perception, "gain", None) is not None,
+                                        sensed=sensed)
 
     def _with_proprioception(self, values, inputs, proprio, *, filtered=False):
         """``values`` ``[P, B, E, 2]`` of the rows ``inputs`` with, after
@@ -16898,7 +16901,7 @@ class ConceptualSpace(Space):
         return torch.cat((values, own)), inputs
 
     def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False, row_filter=None,
-                            proprio=None, return_pooled=False, partitioned=False):
+                            proprio=None, return_pooled=False, partitioned=False, sensed=None):
         """One Sigma step over the given percept rows and their evidence
         lanes, and over proprioception's rows where ``proprio`` gives them."""
         # The opt-in synchronous path gathers each stream's own row
@@ -16934,7 +16937,8 @@ class ConceptualSpace(Space):
                 out = self._order_zero_filtered(values, inputs, rows)
             return (out, None) if return_pooled else out
         if self.percept_delay:
-            values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep, present_only=present_only)
+            values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep,
+                                                   present_only=present_only, sensed=sensed)
         if own:
             values, inputs = self._with_proprioception(values, inputs, proprio)
         pooled_extra = bool(return_pooled and values.shape[2] > 1)
@@ -17767,7 +17771,7 @@ class ConceptualSpace(Space):
 
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
-                      proprio=None, attachment=None, held=None):
+                      proprio=None, attachment=None, held=None, sensed=None):
         """Read the conceptual field from the percepts at this look's inventory rows.
         ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
         Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
@@ -17779,7 +17783,8 @@ class ConceptualSpace(Space):
         binding = self._bind_attended_concepts(active, rows, opening=opening, previous=previous, live_caps=field_caps)
         caps, inventory, _ = binding
         zero = self._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False,
-                                        present_only=opening, row_filter=row_filter, proprio=proprio)
+                                        present_only=opening, row_filter=row_filter, proprio=proprio,
+                                        sensed=sensed)
         if opening and self.percept_delay:
             previous = zero.new_zeros(self.nVectors, zero.shape[1], 2)
         knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts, held=held,
@@ -20894,7 +20899,8 @@ class ConceptualSpace(Space):
             subspace = subspace._replace(percepts=subspace.percepts.normalized(
                 enabled=getattr(self, 'normalize_percepts', False), bias=getattr(self, 'normalization_bias', False)))
             result = self.bound_content(subspace.percepts, subspace.previous, subspace.caps,
-                                        proprio=subspace.proprio, attachment=subspace.attachment, held=held)
+                                        proprio=subspace.proprio, attachment=subspace.attachment, held=held,
+                                        sensed=subspace.sensed)
             # A partial window cannot be indexed as a complete order bank.
             cache = tuple(held) if held and len(held) == len(result[1][0]) - 1 else ()
             return subspace._replace(composition=result, held=cache)

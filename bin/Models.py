@@ -24434,7 +24434,7 @@ class BasicModel(BaseModel):
         leaf_where = word_view(isp, 'symbol_where')
         leaf_when = word_view(isp, 'symbol_when')
 
-        def leaf_coordinates(peak, current_stm):
+        def leaf_coordinates(peak, current_stm, now=None):
             """Place the winning physical concept without a lexical re-interpretation."""
             from Memory import STMChunks
             index = peak.place.clamp_min(0)
@@ -24443,7 +24443,8 @@ class BasicModel(BaseModel):
                     return torch.zeros_like(current_stm[field][:, 0])
                 return _gather_word(source, index).reshape(B, -1)
             where = band(leaf_where, STMChunks.WHERE) if peak.where is None else peak.where
-            when = band(leaf_when, STMChunks.WHEN)
+            # A concept is dated by the pump that attended it.
+            when = band(leaf_when, STMChunks.WHEN) if now is None else now
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
             from GraphPump import located_value
             value = located_value(codes, where, when, self.symbolSpace.ltm_store.when_start,

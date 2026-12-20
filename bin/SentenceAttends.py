@@ -270,7 +270,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
         reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
                                        sal.row_lanes, model.expectation_beta,
                                        None if getattr(model, 'parallel_wff', False) else projected[2:4] or None,
-                                       location=sal.where_when, region=projected[4] if len(projected) > 4 else None))
+                                       location=sal.where_when, region=projected[4] if len(projected) > 4 else None,
+                                       sensed=projected[5] if len(projected) > 5 else None))
     else:
         reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
                             row_filter=row_filter, proprio=proprio, expectation=sal.row_lanes if pump else None,
@@ -356,8 +357,10 @@ def reset_document_links(pool, hard):
 
 def pump_symbols(rows, evidence, active, current):
     from LookNetwork import row_evidence
+    # A pump only adds evidence. The field fades at its delay copy
+    # (``GraphPump.descend``) and is cleared by ``nothing`` and ``everything``.
     fresh = row_evidence(rows, evidence, current.size(1), len(active))
-    return torch.where(active[:, None, None], fresh, current)
+    return torch.where(active[:, None, None], torch.maximum(fresh, current), current)
 
 
 def round_masks(present, closed, within_budget, words_left, tree, unit, concept_ready,
@@ -1728,8 +1731,9 @@ class Attends:
                 self.model, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BUFFER].size(-1))
         if pump:
             if programs:
-                expected, focus, feedback, node, seed, region = empty_pump
-                opening = GraphPump.Pump(expected, focus, feedback, node=node, seed=seed, region=region)
+                expected, focus, feedback, node, seed, region, sensed = empty_pump
+                opening = GraphPump.Pump(expected, focus, feedback, node=node, seed=seed, region=region,
+                                         sensed=sensed)
             else:
                 opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
             if parallel:
@@ -1938,7 +1942,9 @@ class Attends:
                 peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
                                               located=s.bank.native_width is not None)
                 snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
-                leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0])
+                step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
+                leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0],
+                                         GraphPump.pump_time(self.model, step))
                 scheduled = self._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
                     buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
                     concept_ready=peak.row >= 0, leaf=leaf)
@@ -2447,7 +2453,8 @@ class Attends:
                 slots = (word_at, closed, failed_ops)
             if pump:
                 command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
-                                            issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else ())
+                                            issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
+                                            sensed=carry.sensed)
                 if parallel:
                     swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                     grammar = WffRound.refresh(grammar)
@@ -2486,7 +2493,10 @@ class Attends:
                     span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
                     region = torch.where((intent & (root >= 0))[:, None], span, region)
                 outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
-                                         compilation=effects.state if parallel else None)
+                                         compilation=effects.state if parallel else None,
+                                         sensed=torch.where(active[None, :, None],
+                                                            ascent[5].values.detach().amax(2).to(carry.sensed),
+                                                            carry.sensed))
             elif sync:
                 # read_look already composed the full hierarchy and spread
                 # its selected reading. Field operations own their pump too.
@@ -2632,6 +2642,9 @@ class Attends:
             if checkpoint is not None:
                 checkpoint.finish()
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
+        if pump:
+            # Each pump took one tick of the clock.
+            self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time))
         if local_costs:
             self._local_decisions = final_viterbi_carry
             final_viterbi_carry = None
@@ -3959,6 +3972,8 @@ class Attends:
             # Leaving it static specializes the product to the first brick.
             if projected is not None and projected[0].size(0) >= 2:
                 torch._dynamo.maybe_mark_dynamic(projected[0], 0)
+                if len(projected) > 5:
+                    torch._dynamo.maybe_mark_dynamic(projected[5], 0)
                 # The packed state also holds the variable-length occurrence
                 # mask. Isolate the fixed delay view from its changing stride.
                 if previous is not None and getattr(model, "no_backprop", False):
@@ -4026,7 +4041,7 @@ class Attends:
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),
                                   None if inputs.observed is None else inputs.observed.transpose(0, 1),
-                                  seats, None, (carry.expected.detach(), modality, *attachment, carry.region), sent_idx, modality)
+                                  seats, None, (carry.expected.detach(), modality, *attachment, carry.region, carry.sensed), sent_idx, modality)
         evidence = ascent[0].evidence[:, :len(active)]
         if s.attention_network.viterbi_credit:
             evidence = evidence.detach()
