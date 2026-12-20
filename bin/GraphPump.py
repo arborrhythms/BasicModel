@@ -154,6 +154,8 @@ class Descent(NamedTuple):
 def highlight(tick, emphasis, geometry, issuing):
     """Add only the selected compact increments to the existing field."""
     field = tick.inputs.current.transpose(0, 1)
+    if not torch.compiler.is_compiling():
+        torch._dynamo.mark_dynamic(field, 0)
     state = tick.reader._walk_state
     net = getattr(state, 'attention_network', None)
     kernel = None if torch.compiler.is_compiling() else getattr(net, '_compiled_highlight', None)

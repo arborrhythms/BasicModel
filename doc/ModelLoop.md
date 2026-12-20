@@ -10,7 +10,7 @@ Normative contract for one BasicModel cognitive step, its attention/control poli
 | `architecture.sensoryCortex` | `64` | Bounded located occurrences presented by value per lane per text pump. |
 | `architecture.activationPlacement` | `false` | Opt-in focused placement (`PumpPlacement`) and overlapping higher-order `Sigma` edges. |
 | `architecture.parallelWff` | `false` | Opt-in parallel WFF compilation (`GraphPump.apply`, `wffAssignments=8`). |
-| `architecture.attentionDownward` | `false` | Opt-in spec ([attention downward pass](plans/2026-12-19-attention-downward-pass.md)): inject Attention emphasis via `GraphPump.attend` before `reverse`. |
+| `architecture.attentionDownward` | `true` | Inject compact projected Attention emphasis via `GraphPump.attend` before `reverse` ([spec](plans/2026-12-19-attention-downward-pass.md)). |
 | `training.roundsPerCommit` | `0` | Opt-in compiled start/round/end interval cutoff (`PumpPrograms`). |
 
 ![Single-pump cognitive round sequence and timing](diagrams/single_pump_round.svg)
@@ -51,7 +51,7 @@ Default single-pump transition on tick `t` (device-resident, `0/0/0` host produc
    - `GraphTree.attach`: applies grammar rule / `swap` to `STM`.
    - `GraphPump.enqueue`: commits accepted leaf using its original bank address and advances proprioceptive `.where` cursor.
    - Optional (`parallelWff`): `GraphPump.apply` runs cached `understand(node)` projection.
-4. **Opt-in Attention Emphasis (`attentionDownward=false`):** inject top-down highlight via `GraphPump.attend(current, emphasis, issuing, owner=s.owner, combine="add")` before descent ([spec](plans/2026-12-19-attention-downward-pass.md)). Currently only `GraphTree.attach` calls `GraphPump.attend`.
+4. **Attention Emphasis (`attentionDownward=true`):** inject compact projected top-down highlight via `GraphPump.highlight` / `GraphPump.attend` before descent ([spec](plans/2026-12-19-attention-downward-pass.md)). Explicit `visualize`/`extend` roots take priority.
 5. **Single Descent (`model.reverse`):** `GraphPump.intent` (`SS → CS → PS`; yields to explicit `visualize`/`extend` STM roots) → `Salience.above` → `GraphPump.manifest` emits `(expected, focus)` for tick `t+1` and appends one `order_zero` local-learning receipt anchored to observed input.
 6. **Rollover & Register:** reset closed lanes, seal completed motor canvas, update `rounds` and `Pump` state via `GraphPump.register`.
 

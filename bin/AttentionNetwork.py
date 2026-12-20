@@ -340,7 +340,7 @@ class AttentionNetwork(nn.Module):
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
         self.downward = None
         self.field_width = 0
-        if TheXMLConfig.get('architecture.attentionDownward', default=False) and encoding.concept_dim:
+        if TheXMLConfig.get('architecture.attentionDownward', default=True) and encoding.concept_dim:
             # Two query directions per conceptual order. Project only onto
             # the packed codebook, so seat churn never resizes parameters.
             orders = len(encoding.order_caps)

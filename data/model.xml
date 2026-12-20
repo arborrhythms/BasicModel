@@ -110,7 +110,7 @@
     <bindingDepth>1</bindingDepth>
     <bindTargetCritic>false</bindTargetCritic>
     <columnNormalizedSigmaPi>true</columnNormalizedSigmaPi>
-    <attentionDownward>false</attentionDownward>
+    <attentionDownward>true</attentionDownward>
     <activationPlacement>false</activationPlacement>
     <inverseChainWeight>0.0</inverseChainWeight>
     <!-- Power-of-two upper bound on occurrences (words plus image pixels) per sentence row. -->

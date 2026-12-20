@@ -119,7 +119,7 @@
       </xs:element>
       <xs:element name="bindTargetCritic" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="columnNormalizedSigmaPi" type="xs:boolean" minOccurs="0" default="true"/>
-      <xs:element name="attentionDownward" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="attentionDownward" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="activationPlacement" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="inverseChainWeight" type="nonNegativeFloat" minOccurs="0" default="0.0"/>
       <xs:element name="sparseGraph" type="xs:boolean" minOccurs="0" default="true"/>

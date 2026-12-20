@@ -8687,7 +8687,7 @@ class BasicModel(BaseModel):
                     network._compiled_units = _compile_region(type(network).units, static=True)
                     if network.downward is not None:
                         network._compiled_downward = _compile_region(type(network).downward_read, static=True)
-                        network._compiled_highlight = _compile_region(GraphPump.raise_field, static=True)
+                        network._compiled_highlight = _compile_region(GraphPump.raise_field, static=False)
                     encoding = network.encoding
                     encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
                     encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
