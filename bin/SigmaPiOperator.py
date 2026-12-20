@@ -446,6 +446,9 @@ class Operator:
             self.indices = self.weight.new_empty((self.narrow, 0), dtype=torch.long)
             self.weights = self.weight.new_empty((self.narrow, 0))
         if self.chart == 'pi':
+            connected = (self.indices >= 0) & (self.weights > 0)
+            self.pi_edges = connected, connected.any(1)
+            self.direct_routes = None
             pool = self.weight[self.narrow:]
             self._pool_sign = pool.sign()
             self._pool_mandatory = torch.where(pool.abs() >= 1., self._pool_sign, 0.)

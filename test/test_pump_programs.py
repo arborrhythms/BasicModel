@@ -76,6 +76,8 @@ def transaction(fault_tick):
         assert credit.tolist() == [[1,3,4,0], [3,4,0,0]]
         assert ds.cursor_state()['steps'] == [3,2]
         assert q.committed.read.tolist() == [3,2]
+        assert q.committed.sent is not q.committed.received
+        assert torch.equal(q.committed.sent, q.committed.received)
         assert producer.take('cpu')[0].all_sources == [[3,4,5,6], [10,11,12,13]]
     assert packet.reads == packet.enqueued == 1
 
@@ -231,3 +233,19 @@ def test_drain_defers_only_the_successor_that_does_not_fit():
                               turn=torch.tensor(109))
     assert state[4].tolist() == [False, True]
     assert state[1].tolist() == [3, 3]
+
+
+def test_integer_clamp_ceilings_rebind_without_changing_round():
+    x = torch.tensor([-1, 914, 1250])
+    first = None
+    for ceiling in (913, 915, 991, 999, 1181, 1201):
+        r = programs.Recorder((x,))
+        with r:
+            y = x.clamp(0, ceiling)
+        program = r.compile((y,))
+        if first is None:
+            first = program
+        assert program is first
+        with torch.jit.optimized_execution(False):
+            actual, = program(2, x, *r.inputs[1:])
+        assert torch.equal(actual, x.clamp(0, ceiling))

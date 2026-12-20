@@ -10838,3 +10838,134 @@ The flag responsible was found by a third run with only `sparseGraph` on. Other 
 - **Already on `8b18c7f803`, varying between models:** `test_item17_code.py` test_48 (2 of 3 failed there), and the two echoes of `test_item17_echo.py` read whole. With its mark, a word is read back with a second word in place of the mark (`What.` as `WhatThat.`): 0 of 19 in 3 of 3 runs there. Without the mark, 7 to 19 of 19.
 - **Only with both flags off:** `test_item14_tree_evaluation.py::test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it`, 3 of 3; it passes with both on.
 - **Once in the sweep, then passing alone:** `test_item17_one_reconstruction.py::test_text_model_with_no_grammar_one_reconstruction_is_the_open_fields_inverse` and `test_item17_stacks.py::test_and_or_and_not_are_learned_and_read_back[conjunction]` with the flags off; `test_item14_single_output.py::test_c_the_answer_cost_gives_the_request_a_gradient[sigma_pi]` with them on, on a non-finite gradient of `ask_against_bias`.
+
+### Direct sparse Pi, scan delegation and replay on ArborStudio
+
+Base `0c20562191`. Keep `attentionDownward=true`, `directSparsePi=false` and
+`roundsPerCommit=0`. To test the alternative use `--direct-sparse-pi` on
+the tree benchmark or set the XML element in the architecture section.
+
+**Pi.** Established rows have at most eight positive exponents. The direct
+path gathers the operands by physical address, including a zero for any
+missing connected seat. Padding enters the logarithm as one. An empty
+row is silent. The raw log product can reach negative infinity only in
+no-grad execution. Learning uses the sum of finite terms and excludes
+the held reading. On a change to the held input the direct path rereads
+the established operands and transports only the wide candidate witnesses.
+The gradient path and the candidate threshold retain their original rules.
+
+The CPU fullgraph probe `test_direct_pi_normalized_sigma_in_one_graph`
+matched the original outputs, held state and learning means exactly. The
+production graph keeps an explicit boundary here. Pi returns two learning
+means, and Sigma needs the same symbol page for its partition divisor,
+projection and held reading. A single captured graph can still dispatch
+separate reduction, matrix and indexing kernels on Metal.
+
+**Steady throughput.** ArborStudio B=48 S=4 BF16 Inductor at the 0.35
+cap, excluding Brick 0 compilation. Each run counted 2,400 steady words.
+The control reproduced the base losses exactly. All runs had zero steady
+graphs.
+
+| Execution | Seconds | Words/s | Maximum boundary driver MiB |
+| --- | ---: | ---: | ---: |
+| Base | 19.826 | 121.06 | 9,028 |
+| Branch, direct off | 19.691 | 121.88 | 9,028 |
+| Branch, direct on | 19.996 | 120.02 | 9,028 |
+
+| Brick | Control reconstruction | Direct reconstruction |
+| ---: | ---: | ---: |
+| 0 | 0.6275011897 | 0.6275011897 |
+| 1 | 0.7217741013 | 0.7217741013 |
+| 2 | 0.7783434391 | 0.7783426642 |
+| 3 | 0.7486732602 | 0.7486608624 |
+
+Synchronized profiling on the second brick measured 640 calls to
+`activation_products` in 160 rounds. The base took 205.74 ms (1.286 ms
+per round) and direct Pi took 333.53 ms (2.085 ms per round). Sampling
+`torch.mps.driver_allocated_memory()` every 20 ms during the direct
+profile gave a peak of 9,027.98 MiB. This is a sampled peak. The opt-in
+path did not pass the speed or exact four-brick BF16 reconstruction gate.
+
+Moving the wide candidate exponent sum out of the compiled kernel
+increased the maximum absolute difference from 0.00001240 to
+0.00007415 and shifted Brick 1. Cache only the mandatory mask and
+integer counts. Keep that floating reduction in the kernel. A trial
+matching addresses by comparison and minimum also changed Brick 1
+(0.7500081) and was discarded. Using the original
+`_pi_eval_core` with only the new occupied-window calculation still
+changed Brick 2 (0.77746576). In a separate B=48 CPU diagnostic, the
+first window of every order in each of three bricks had eight reserved
+rows with zero connected edges. All twelve comparisons matched on
+products and both learning means. The benchmark charges the address
+lookup even when these rows have no work. Measure populated receptive
+fields before drawing conclusions about scaling.
+
+**Replay.** The recorder now binds integer clamp ceilings as live scalar
+arguments. The start/end programs request dynamic sizes up front. The
+remaining end guard reported duplicate tensors for sent and received
+after the first drain, so the ring now maintains separate counters across
+every commit. On MPS BF16 at B=48 S=4, the 120-round prewarmed drain
+processed 2,369 steady words in 21.506 s (110.15 words/s). All four
+measured bricks had zero new graphs and zero round builds, empty replay
+differences, zero endpoint error and zero all-done tail. Waiting for peers
+cost 804, 664, 828 and 748 lane-rounds. Peak sampled boundary driver size
+was 9,600 MiB. This clears the warm gate. The ordinary schedule remains
+faster.
+
+**MLX Gate 4.** The journal copy only requires a private logical value
+after view decomposition. Lower it to a contiguous clone and reject
+directly observed storage strides. Bind the active where/when bands at
+opening so the scan sees the same window even when the host has spare
+stream capacity. B=16 S=4 BF16 prepared two separate scans in 180.37 s.
+Both serialized methods passed the one-partition, zero-portable-kernel
+audit and ran without rebuilding. The measured 155-tick second brick
+delivered 266 words in 13.753 s (19.34 words/s). The scan took 8.047 s
+including 7.332 caller CPU seconds. Brick 0 matched CPU BF16 rehearsal
+at 0.6554727554. Brick 1 was 0.7014656663 versus 0.7014428973. The
+partition blocker is cleared. Exact native weight parity remains open.
+
+**Checks.** The first CPU pytest command below passed 312 tests in
+180.35 s. The second passed 15 in 125.13 s, overlapping the first and
+including two-brick CPU FX versus eager training. Both eight-percept
+Attention variants passed. The non-Sigma/Pi writer now has the neutral
+read logit even with downward attention enabled. CPU B=2 S=4 with and without
+`--direct-sparse-pi` matched exactly at 0.7023586630821228 and
+0.771428108215332. Both the CPU run and
+ArborStudio BF16 eager B=8 S=4 reported zero producer reads, direct or
+iterative solves, decompositions and post-initialization Jacobi calls.
+The queued packet is delivered outside the producer. Fresh MM_early
+training with direct Pi and downward attention reload-certified age 1.00
+in 57.01 s on ArborStudio (1.60 cases/s, chart 5.21 cases/s), with 8/8
+one word, 8/8 form, 19/19 echo and 10/11 Felix.
+
+**ArborStudio reproduction.** Use the project virtual environment, one
+device job at a time. The profile synchronizes individual regions. Its
+times should be compared with the corresponding profiled control.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+export PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune-no-cudagraphs BASICMODEL_MPS_FUSE=64 BASICMODEL_MPS_IOBUF=24 BASICMODEL_MPS_AGGRESSIVE=1
+.venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 4 --require-warm
+.venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 4 --require-warm --direct-sparse-pi
+.venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 2 --profile-graph  --require-warm
+.venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 2 --profile-graph --direct-sparse-pi --require-warm
+TORCH_LOGS=recompiles .venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 4 --require-warm --rounds-per-commit 120 --prewarm --check-drain
+MODEL_COMPILE=none .venv/bin/python -u test/probe_brick_host_boundary.py --tree-pump --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --submit-every 0 --timeline --bricks 2 --batch-size 8  --column-normalized-sigma-pi --queue-audit --solve-audit --decomposition-audit --direct-sparse-pi --aten-census
+sed 's#<architecture>#<architecture><directSparsePi>true</directSparsePi>#' data/MM_early.xml > "$TMPDIR/MM_early-direct.xml"
+MODEL_COMPILE=none .venv/bin/python -u bin/Teacher.py --gate --model "$TMPDIR/MM_early-direct.xml" --single-pump --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic --attention-downward
+MODEL_COMPILE=mlx BASICMODEL_DEVICE=cpu .venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 16 --submit-every 0 --timeline --bricks 2 --mlx-admit delegate
+```
+
+The MLX command uses CPU input staging and invokes MLX on the accelerator
+for each recurrent scan. Opening, admission and checked publication remain
+eager. The serialized method audit rejects portable kernels.
+
+**CPU commands.**
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -u test/probe_brick_host_boundary.py --tree-pump --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --submit-every 0 --timeline --bricks 2 --batch-size 2  --column-normalized-sigma-pi --queue-audit --solve-audit --decomposition-audit --direct-sparse-pi
+python -m pytest -q --tb=short test/test_sparse_graph.py test/test_attention_downward.py test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py test/test_pump_programs.py test/test_attention_look_act.py::test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them test/test_mlx_training.py::test_lower_strided_scan_copy test/test_mlx_training.py::test_lower_permuted_stm_slice test/test_mlx_training.py::test_standalone_scan_lowers_only_recurrence_and_rebinds test/test_continuous_brick.py test/test_single_pump.py test/test_log_chart_ascent.py test/test_sparse_brick.py test/test_no_backprop_everywhere.py
+python -m pytest -q --tb=short test/test_mlx_training.py::test_two_real_training_bricks_match_cpu_eager test/test_pump_programs.py test/test_attention_look_act.py::test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them
+```

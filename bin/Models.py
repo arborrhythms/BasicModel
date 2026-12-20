@@ -8613,12 +8613,12 @@ class BasicModel(BaseModel):
                   ChunkJournal.ChunkJournal._apply_core) if (
             exact_pump or (_is_inductor and device_type == "mps" and not local)) else ()
         first_region = True
-        def _compile_region(fn, *, static=False):
+        def _compile_region(fn, *, static=False, dynamic=None):
             nonlocal first_region
             if fn in native:
                 return fn
             compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend,
-                                     dynamic=False if static else None)
+                                     dynamic=False if static else dynamic)
             first_region = False
             if getattr(self, 'rounds_per_commit', 0):
                 from PumpPrograms import region
@@ -8673,8 +8673,8 @@ class BasicModel(BaseModel):
             if exact_pump:
                 import GraphTree, LocalLearning, TreeRead, PumpPrograms
                 self._compiled_sentence_regions.update(
-                    pump_start=_compile_region(PumpPrograms.start),
-                    pump_end=_compile_region(PumpPrograms.end),
+                    pump_start=_compile_region(PumpPrograms.start, dynamic=True),
+                    pump_end=_compile_region(PumpPrograms.end, dynamic=True),
                     attach_tree=_compile_region(GraphTree._attach_tree),
                     pi_updates=_compile_region(LocalLearning.pi_updates),
                     pump_symbols=_compile_region(SentenceAttends.pump_symbols),
@@ -24419,17 +24419,22 @@ class BasicModel(BaseModel):
             current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
             return final_stm, current_cs_lang, clause_state
 
+        # The opening owns these bands for the entire walk. Bind views
+        # before recording a round so spare stream capacity never becomes
+        # an input dimension of the scan (and no tick repeats the slices).
+        leaf_where = word_view(isp, 'symbol_where')
+        leaf_when = word_view(isp, 'symbol_when')
+
         def leaf_coordinates(peak, current_stm):
             """Place the winning physical concept without a lexical re-interpretation."""
             from Memory import STMChunks
             index = peak.place.clamp_min(0)
-            def band(name, field):
-                source = word_view(isp, name)
+            def band(source, field):
                 if source is None:
                     return torch.zeros_like(current_stm[field][:, 0])
                 return _gather_word(source, index).reshape(B, -1)
-            where = band('symbol_where', STMChunks.WHERE) if peak.where is None else peak.where
-            when = band('symbol_when', STMChunks.WHEN)
+            where = band(leaf_where, STMChunks.WHERE) if peak.where is None else peak.where
+            when = band(leaf_when, STMChunks.WHEN)
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
             from GraphPump import located_value
             value = located_value(codes, where, when, self.symbolSpace.ltm_store.when_start,

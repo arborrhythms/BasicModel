@@ -21,6 +21,8 @@
     <singlePump>true</singlePump>
     <parallelWff>false</parallelWff>
     <wffAssignments>8</wffAssignments>
+    <!-- Direct established Pi products during no-grad sparse execution. -->
+    <directSparsePi>false</directSparsePi>
     <!-- Reserve promoted receptive-field rows, learned as SparseGraph banks. -->
     <sparseGraph>true</sparseGraph>
     <!-- At each local commit, the soft threshold (a share of each row's peak)

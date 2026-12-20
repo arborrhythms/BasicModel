@@ -666,7 +666,20 @@ class ScanCatalog(Admission):
             return super().__call__(graph, inputs)
         key = hashlib.sha256(repr(Runtime.signature(graph, inputs)).encode()).hexdigest()
         if key not in self.methods:
-            raise ValueError('round outside the admitted scan layouts')
+            def difference(module, layout):
+                a, b = module.rounds_0, graph.rounds_0
+                if a.count != b.count:
+                    return ('ticks', a.count, b.count)
+                for i, ((dtype, shape), value) in enumerate(zip(layout, inputs)):
+                    if dtype != value.dtype or shape != value.shape:
+                        return ('input', i, dtype, shape, value.dtype, value.shape)
+                for old, new in ((module, graph), (a.step, b.step)):
+                    for x, y in zip(old.graph.nodes, new.graph.nodes):
+                        if x.format_node() != y.format_node():
+                            return (x.format_node()[:180], y.format_node()[:180])
+                return ('ports', len(layout), len(inputs))
+            raise ValueError('round outside the admitted scan layouts',
+                             [difference(m, layout) for m, layout, _ in self.cases.values()])
         module = self.cases[key][0]
         runner = self.methods[key]
         result = runner(module, inputs)

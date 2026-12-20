@@ -3703,7 +3703,7 @@ class Attends:
                 # The pump has already read its active percept window. Only the
                 # separate look network consumes the padded percept projection.
                 encoded = s.attention_network.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf)
-                kwargs = {}
+                prepared = ()
                 if getattr(s.attention_network, 'downward', None) is not None:
                     net = s.attention_network
                     units = None if torch.compiler.is_compiling() else getattr(net, '_compiled_units', None)
@@ -3711,16 +3711,16 @@ class Attends:
                     read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
                     contact, emphasis = (read or type(net).downward_read)(
                         net, hidden, encoded.fields, self._downward_basis)
-                    kwargs.update(hidden=hidden, contact=contact)
+                    prepared = (hidden, contact) if critic else (None, None, hidden, contact)
                     highlight = (emphasis,)
                 if critic:
                     from Proprioception import control_phase
                     phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
                     from Proprioception import attended_where
                     region = attended_where(encoded.proprio, rounds.history.logits.size(-1), self._blink_column)
-                    attention = s.attention_network.decide(encoded, None, phase, region, **kwargs)
+                    attention = s.attention_network.decide(encoded, None, phase, region, *prepared)
                 else:
-                    attention = s.attention_network.decide(encoded, None, **kwargs)
+                    attention = s.attention_network.decide(encoded, None, *prepared)
             elif committed is None:
                 attention = s.attention_network(cognitive)
             else:
