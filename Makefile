@@ -23,7 +23,7 @@ VENV_STAMP := .venv/.installed-$(VENV_BIN_DIR)
 # Ordered list of doc chapters for PDF generation
 # The PDF leaves out doc/FutureWork.md and doc/DevelopmentHistory.md (plans and
 # history, a third of the text): they are read as files, not as chapters.
-PDF_CHAPTERS := README.md  doc/Installation.md doc/Glossary.md doc/Architecture.md doc/Componentization.md doc/BasicModel.md doc/Spaces.md doc/STM.md doc/Language.md doc/Orders.md doc/Mereology.md doc/Logic.md doc/Reasoning.md doc/Training.md doc/ModelAge.md doc/GradientFlow.md doc/Ergodic.md doc/MachineMinds.md doc/Philosophy.md doc/Personalities.md doc/Params.md
+PDF_CHAPTERS := README.md doc/FormalSpec.md doc/ModelLoop.md doc/Installation.md doc/Glossary.md doc/Architecture.md doc/Componentization.md doc/BasicModel.md doc/Spaces.md doc/STM.md doc/Language.md doc/Orders.md doc/Mereology.md doc/Logic.md doc/Reasoning.md doc/Training.md doc/ModelAge.md doc/GradientFlow.md doc/Ergodic.md doc/MachineMinds.md doc/Philosophy.md doc/Personalities.md doc/Params.md
 MODEL ?= data/BasicModel.xml
 PYTHON := PYTHONPATH=bin $(VENV_PYTHON)
 TRAIN_ARGS ?=
@@ -33,7 +33,7 @@ TEST_ARGS ?=
 PYTORCH_MPS_HIGH_WATERMARK_RATIO ?= 0.60
 PYTORCH_MPS_LOW_WATERMARK_RATIO ?= 0.50
 
-.PHONY : all install xor mnist ergodic run compare test testp test_all preflight preflight_full bench doc clean \
+.PHONY : all install xor mnist ergodic run compare test testp test_all preflight preflight_full bench doc spec clean \
          train train_micro bench_local bench_sync bench_remote bench_pull
 
 all : install
@@ -244,16 +244,21 @@ bench_pull :
 		$(ARBOR_USER)@$(ARBOR_HOST):$(ARBOR_DEST)/output/ output/
 
 clean :
-	rm -f BasicModel.pdf
+	rm -f BasicModel.pdf FormalSpec.pdf
 	rm -rf output/*
 
 doc : BasicModel.pdf
+
+spec : FormalSpec.pdf
 
 
 TITLE := Basic Model
 # Markdown to Typst to PDF, in Python: no pandoc and no TeX installation.
 BasicModel.pdf : $(PDF_CHAPTERS) bin/make_pdf.py
 	$(PYTHON) bin/make_pdf.py --title "$(TITLE)" -o $@ $(PDF_CHAPTERS)
+
+FormalSpec.pdf : doc/FormalSpec.md bin/make_pdf.py
+	$(PYTHON) bin/make_pdf.py --compact --title "BasicModel Formal Specification" -o $@ doc/FormalSpec.md
 
 CORPUS_LOCAL_ROOT ?= .
 .PHONY: corpus corpus_audit

@@ -1,5 +1,7 @@
 # Architecture
 
+For the compact equation-level specification, see [FormalSpec.md](FormalSpec.md).
+
 The subject is the system's design as a whole: the pipeline and its spaces
 ([Overview](#overview)), attention ([One attention](#one-attention)),
 the two spaces and the layers that join them

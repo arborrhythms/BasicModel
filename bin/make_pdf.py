@@ -215,6 +215,15 @@ HEAD = '''#set document(title: "{title}")
 #outline(depth: 2)
 '''
 
+HEAD_COMPACT = '''#set document(title: "{title}")
+#set page(paper: "us-letter", margin: 0.7in, numbering: "1")
+#set text(size: 9.5pt)
+#set par(justify: true)
+#show raw.where(block: true): set text(size: 8.5pt)
+#show table: set text(size: 8.5pt)
+#show link: set text(fill: rgb("#1a4f8b"))
+'''
+
 
 def failing_formula(found, scratch):
     """Name the first formula the compiler rejects, for the error message."""
@@ -235,19 +244,23 @@ def main():
     parser.add_argument('--title', default='Basic Model')
     parser.add_argument('--work', type=Path, default=Path('output/pdf'),
                         help='where the intermediate Typst file is written, inside the project')
+    parser.add_argument('--compact', action='store_true',
+                        help='omit cover/outline and use tighter margins and font sizes')
     args = parser.parse_args()
     root = Path.cwd().resolve()
     chapters = [Chapter(path, root) for path in args.chapters]
     parts, found = [], []
-    for chapter in chapters:
+    for i, chapter in enumerate(chapters):
         text, bodies = formulas(Generator(chapter, chapters, root).generate(chapter.document))
         found.extend(bodies)
-        parts.append(f'// {chapter.path}\n#pagebreak(weak: true)\n{text}')
+        brk = '' if (args.compact and i == 0) else '#pagebreak(weak: true)\n'
+        parts.append(f'// {chapter.path}\n{brk}{text}')
     imports = sorted(set(re.findall(r'^#import "@preview/[^\n]*\n', ''.join(parts), flags=re.M)))
     body = re.sub(r'^#import "@preview/[^\n]*\n', '', '\n\n'.join(parts), flags=re.M)
     args.work.mkdir(parents=True, exist_ok=True)
     source = args.work / (args.output.stem + '.typ')
-    source.write_text(''.join(imports) + HEAD.format(title=args.title) + body, encoding='utf-8')
+    header = HEAD_COMPACT if args.compact else HEAD
+    source.write_text(''.join(imports) + header.format(title=args.title) + body, encoding='utf-8')
     try:
         typst.compile(str(source), output=str(args.output), root=str(root))
     except typst.TypstError as error:

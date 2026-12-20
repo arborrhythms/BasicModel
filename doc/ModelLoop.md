@@ -1,6 +1,6 @@
 # The Model Loop (Specification)
 
-Normative contract for one BasicModel cognitive step, its attention/control policy, and its operator inventory. Default configuration (`data/model.xml`):
+Normative contract for one BasicModel cognitive step, its attention/control policy, and its operator inventory. Mathematical definitions live in [FormalSpec.md](FormalSpec.md). Default configuration (`data/model.xml`):
 
 | Switch | Default | Role |
 | --- | --- | --- |

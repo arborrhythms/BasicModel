@@ -6,54 +6,101 @@
 
 ## Documentation
 
-Start with Installation, Architecture and Training; Params is the reference for
-the XML knobs, and Testing for how changes are tested.
+Start with [FormalSpec](doc/FormalSpec.md) for the compact mathematical specification,
+[ModelLoop](doc/ModelLoop.md) for the single-pump runtime contract, [Architecture](doc/Architecture.md)
+for the full design, [Params](doc/Params.md) for XML knobs, and [Testing](doc/Testing.md) for verification rules.
+
+### Core Specifications & Architecture
 
 | Document | Description |
 |---|---|
-| [Installation](doc/Installation.md) | Setup, Makefile targets, `train.py` options, environment variables |
+| [Formal specification](doc/FormalSpec.md) | ~4-page LaTeX spec: dimensions (`.what`, `.where`, `.when`, `.state`), 4-valued truth, Σ/Π, perceptual towers, spaces, and single-pump round |
+| [Model loop](doc/ModelLoop.md) | Normative single-pump cognitive round, attention/control policy, and operator inventory |
 | [Architecture](doc/Architecture.md) | Pipeline design, layer types, invertible LDU factorisation, whole paths |
 | [Runtime architecture](doc/Componentization.md) | Live ownership map, non-modular mechanisms, and componentization sequence |
 | [BasicModel](doc/BasicModel.md) | Cognitive science foundations, and [the model's relation to the article and the book](doc/BasicModel.md#relation-to-the-article-and-the-book) |
+| [Installation](doc/Installation.md) | Setup, Makefile targets, `train.py` options, environment variables |
+| [Params](doc/Params.md) | XML configuration reference and migration notes |
+| [Glossary](doc/Glossary.md) | Single-definition glossary mapping model terms to source identifiers |
+
+### Spaces, Memory & Perceptual/Conceptual Structure
+
+| Document | Description |
+|---|---|
 | [Spaces](doc/Spaces.md) | Runtime spaces: Input, Part/Perceptual, Modal, Conceptual, Whole/Symbolic, Output, and SymbolSpace |
 | [STM](doc/STM.md) | Short-term memory: the working set of ideas, serial and parallel sequencing, attention, end-states and their chain into long-term memory |
-| [Language](doc/Language.md) | The grammar: its layers and operators, and how a sentence is composed and generated |
 | [Orders](doc/Orders.md) | Sets, membership and the ladders of concept order |
 | [Mereology](doc/Mereology.md) | Parthood as the fundamental operation and the relations defined from it, asserted and geometric parthood, synthesis and analysis of the percept lattice |
-| [Lexicon](doc/Lexicon.md) | Word-vector store: surface forms, codebook binding, LBG splitting |
-| [Logic](doc/Logic.md) | Subsymbolic and symbolic logic operations |
+| [Code mereology](doc/CodeMereology.md) | Mereological operators on aligned `[0, 1]^d` codes (`part`, `degree`, `copart`, `fusion`, `complement`, `identity`) |
+| [Nested retention](doc/NestedRetention.md) | Nested occurrence retention in LTM |
+| [SymbolFirewall](doc/SymbolFirewall.md) | Governing principle: the boundary between subsymbolic and symbolic computation |
 | [Extend](doc/Extend.md) | An operator's fourth use, and the field of understanding |
-| [Reasoning](doc/Reasoning.md) | Direct and derived truth, the thought episode and its operators, and intuition, understanding and thought |
-| [Expectation](doc/ExpectationRetention.md) | Expectation at every level, and the maps that compute it |
-| [What and spacetime design](doc/WhatSpacetimeDesign.md) | The question-answering design: the `what` question, queryable spacetime, one understanding with input reconstruction and output construction, the interaction record, and thinking |
+| [Extend proposal](doc/extend_proposal.md) | Shared `extend()` design proposal for points in conceptual space |
+
+### Language, Attention & Grammar
+
+| Document | Description |
+|---|---|
+| [Language](doc/Language.md) | The grammar: its layers and operators, and how a sentence is composed and generated |
+| [Attention](doc/Attention.md) | Attention, `look`, `act`, and execution schedules |
+| [Lexicon](doc/Lexicon.md) | Word-vector store: surface forms, codebook binding, LBG splitting |
+| [Operator catalogue](doc/OperatorCatalogue.md) | Every dispatch spelling in `data/complete.grammar` paired with its covering test |
+| [Three surfaces](doc/three-surfaces.md) | Historical note on the three parallel surfaces of grammar operations |
 | [Selected meaning](doc/SelectedMeaning.md) | Selected linguistic meaning and the one thought controller |
 | [Accessible mind](doc/AccessibleMind.md) | Thought operators as effects on the subsystems of the accessible mind |
 | [Thought-operator contracts](doc/QueryContracts.md) | Contracts of the thought operators and their grammar-owned catalogue |
 | [Query phases](doc/QueryPhases.md) | When query execution is permitted while a sentence is read |
 | [Query work](doc/QueryWork.md) | Shared work accounting for a selected thought |
+
+### Logic, Truth & Reasoning
+
+| Document | Description |
+|---|---|
+| [Logic](doc/Logic.md) | Subsymbolic and symbolic logic operations |
+| [Reasoning](doc/Reasoning.md) | Direct and derived truth, the thought episode and its operators, and intuition, understanding and thought |
+| [Expectation](doc/ExpectationRetention.md) | Expectation at every level, and the maps that compute it |
+| [What and spacetime design](doc/WhatSpacetimeDesign.md) | The question-answering design: the `what` question, queryable spacetime, one understanding with input reconstruction and output construction, the interaction record, and thinking |
 | [Thought history](doc/ThoughtHistory.md) | The chronological history of ordinary thought |
 | [Taxonomy queries](doc/TaxonomyQueries.md) | PartOf evidence read from the conceptual taxonomy |
 | [Existence evidence](doc/ExistenceEvidence.md) | Existence evidence and grammatical descriptions |
-| [Nested retention](doc/NestedRetention.md) | Nested occurrence retention in LTM |
-| [SymbolFirewall](doc/SymbolFirewall.md) | Governing principle: the boundary between subsymbolic and symbolic computation |
+| [Forest regularization](doc/forest-regularization.md) | Regularizing the logical forest and eliminating extraneous logic |
+
+### Training, Testing & Evaluation
+
+| Document | Description |
+|---|---|
 | [Training](doc/Training.md) | Two-phase training, SBOW embeddings, masked prediction modes, lessons and corpora |
 | [Gradient flow](doc/GradientFlow.md) | Which objective trains which parameters |
 | [Ergodic](doc/Ergodic.md) | Gradient energy sensor, adaptive exploration, factor-level noise injection |
 | [Testing](doc/Testing.md) | The bounded test runner, test tiers, and the rules for tests and measurements |
 | [ModelAge](doc/ModelAge.md) | The chart of tasks a model must learn to qualify for a mental age |
-| [Params](doc/Params.md) | XML configuration reference and migration notes |
-| [LLM equivalence](doc/LLMEquivalence.md) | The sense in which a sentence-level model is equivalent to an LLM |
+
+### Foundations, Personas & History
+
+| Document | Description |
+|---|---|
 | [Philosophy](doc/Philosophy.md) | Kant's analysis/synthesis, Ramsey's theoretical roles, Buddhist epistemology (pramana, tetralemma) |
+| [Buddhism](doc/Buddhism.md) | Intention, opening look, and Buddhist epistemology connections |
+| [Personalities](doc/Personalities.md) | Structural personas and cognitive faculty variations |
 | [MachineMinds](doc/MachineMinds.md) | What machine minds are, feel, and know |
+| [LLM equivalence](doc/LLMEquivalence.md) | The sense in which a sentence-level model is equivalent to an LLM |
 | [Future work](doc/FutureWork.md) | Directions decided but not yet built |
 | [Development history](doc/DevelopmentHistory.md) | Superseded mechanisms and measurements, kept as the record |
+
+### Working Plans, Research & Outreach
+
+- Active backlog and roadmap: [todo.md](todo.md)
+- Design plans and sweep receipts: [`doc/plans/`](doc/plans/)
+- Reference papers and research notes: [`doc/research/`](doc/research/)
+- Diagrams and SVG generators: [`doc/diagrams/`](doc/diagrams/)
+- Outreach documents: [`doc/outreach/`](doc/outreach/)
 
 ## Overview
 
 BasicModel is a parameterized neural architecture that answers the question "what is the truest thing we can say of this experience?".
 
 
-Model configurations are specified in XML. See [doc/Architecture.md](doc/Architecture.md) for the full mathematical treatment.
+Model configurations are specified in XML. See [doc/FormalSpec.md](doc/FormalSpec.md) for the compact mathematical specification and [doc/Architecture.md](doc/Architecture.md) for the full design.
 
 Compose fires one operation per round from a joint operation/location softmax.
 In training, each sentence runs one greedy complete path (reading, composition,
