@@ -5085,6 +5085,17 @@ Merged `origin/claude/host-boundary` (`253ed7a805`) and `origin/codex/attention-
 
 ## Admission pages and boundary checks
 
+Rebased on `f4fd9549fc`. Admission now reserves both stream-clock dimensions, access rows and pending records alongside names and entries. The phrase catalog has a stable address for each admitted layout. Excess phrases fail at admission instead of silently discarding rows. The resident idea store checks layout changes and validates capacity before publication. Event overflow still goes through the packet. The typed adapter requires cold reservation for any extra streams. This covers packed text, without certifying every legacy catalog or sustained cache workload.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_growth_boundary.py test/test_reference_ledger_tables.py test/test_memory_cache.py test/test_sparse_graph.py test/test_break_packet.py test/test_doc_links.py test/test_document_covers.py --tb=short
+python -m pytest -q test/test_memory_cache.py test/test_growth_boundary.py --tb=short
+python test/verify_opt_in_stages.py --out /tmp/growth-check --batch 1 --bricks 2 --only base-b1 combined-b1 producer-b1
+```
+
+240 passed, then 16 passed including the new capacity-change test. The base, combined and producer commands exited 0. Two B=1 S=2 bricks showed 0/0/0 producer reads, no solves, decompositions or post-initialization Jacobi, and zero steady graphs.
+
 On `2f2f929661` run `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test python test/verify_opt_in_stages.py --out /tmp/stages-new --batch 1 --bricks 2 --only base-b1 combined-b1 producer-b1`. All three ran successfully. The placement producer reported 0/0/0 reads, zero solves or decompositions and zero Jacobi after initialization. The combined XML check enables sensoryField and projectOnDemand and checks their model settings. It does not demonstrate a speedup. On ArborStudio use a fresh output directory and the default B=4/8 matrix, then `--batch 48 --only producer-b48` for the wide placement audit. The script records separate logs and rejects mismatched schedules. The mandatory single-pump model currently forces synchronous issue and rejects lagged issue. Three-way versus four-way hardware acceptance remains blocked.
 
 `promotionPages` reserves fixed consecutive address pages before geometry and learned factors are built. Only the earliest unfilled page accepts new destinations at commit. An established row still has at most eight inputs. A full final page leaves overflow in the candidate pool. Larger reservations require a compatible new inventory. The CPU sparse, growth, ledger, cache, packet, defaults and docs run passed 236 cases with two incorrect new test expectations (support ordering and packet exception class). The corrected `python -m pytest -q test/test_growth_boundary.py test/test_reference_ledger_tables.py test/test_memory_cache.py` passed all 26. Tests exercise an actual ninth Pi destination, fixed-buffer pointers, rollback and pending close order. Legacy typed growth outside the reserved ledger, vocabulary, chunk and relation publication and complete pair/catalog conversion remain open.

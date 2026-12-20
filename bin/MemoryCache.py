@@ -116,7 +116,11 @@ class IdeaCache:
             return
         durable = model.ltm
         if (self.store is None or self.store.slots.device != durable.slots.device
-                or self.store.columns != durable.columns):
+                or self.store.columns != durable.columns
+                or self.store.slots.shape[0] != min(self.rows, durable.capacity)
+                or any(getattr(self.store, name).dtype != getattr(durable, name).dtype
+                       or getattr(self.store, name).shape[1:] != getattr(durable, name).shape[1:]
+                       for name in durable.columns)):
             self._build(durable)
         store = self.store
         if self._stamp is None or self._stamp != _version(durable):
@@ -134,6 +138,9 @@ class IdeaCache:
         try:
             yield
             store.flush_pending_writes()
+            # Validate capacity before compaction or changing the durable binding.
+            if len(store) > store.capacity:
+                raise OverflowError('LTM0 construction capacity exhausted; forgetting is required')
         except BaseException:
             self._refuse(durable)
             raise
@@ -155,6 +162,7 @@ class IdeaCache:
         """Forget what the brick wrote. LTM has not seen it."""
         store = self.store
         store._pending_writes = None
+        store._requests.clear()
         store._writes_deferred = durable.parts._writes_deferred = False
         written = [name for name in store._occupied_names()[2] if durable.index_of_row(name) is None]
         mtm = self._model()._concept_owner().mtm

@@ -15745,7 +15745,9 @@ class BasicModel(BaseModel):
         # Each stream can publish a different tick. Reserve those columns
         # before opening the transaction, as in the captured reader.
         streams = len(call['batch_override'][0]) if call['batch_override'] is not None else call['batchSize']
-        mtm = self._concept_owner().mtm
+        owner = self._concept_owner()
+        owner.chunk_row_table(TheDevice.get())
+        mtm = owner.mtm
         if streams is not None:
             mtm.reference_ledger.reserve_admission(streams, self.sentences_per_brick)
         proprio = getattr(self.conceptualSpace.stm, 'proprioception', None)

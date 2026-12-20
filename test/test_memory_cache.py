@@ -234,3 +234,19 @@ def test_a_copied_model_reads_its_own_ltm(model):
     with held.resident_ideas(other):
         ideas(other.symbolSpace.ltm_store, 1)
     assert len(other.ltm) == 3 and len(model.ltm) == 2
+
+
+def test_cache_rebinds_after_durable_capacity_changes(model):
+    durable, mtm = model.ltm, resident(model, 16)
+    _, names = ideas(durable, 2)
+    before = durable.capacity
+    try:
+        for capacity in (16, 8, 16):
+            durable.capacity = capacity
+            with mtm.resident_ideas(model):
+                store = model.symbolSpace.ltm_store
+                assert store.slots.shape[0] == capacity
+                assert store._occupied_names()[2] == names
+            assert all(owner is durable for owner in owners(model))
+    finally:
+        durable.capacity = before

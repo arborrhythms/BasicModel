@@ -41,7 +41,7 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 4. **Host boundary, receptive-field growth & opt-in stages:**
    - [ ] Finish moving remaining growth/table ops to brick breaks (`MTM` pending rows/sweeps, vocab/chunk/concept/relation growth, `ReferenceLedger` lookup/doubling, LTM pair reads, `Space` catalogs); stabilize experimental [MTM-as-LTM-cache](doc/Testing.md#mtm-as-the-resident-cache-of-ltm-ideas-experimental-2026-12-16); extend device selection to typed interactive thought.
    - [x] [Admission pages and boundary checks](doc/Testing.md#admission-pages-and-boundary-checks). Page-based RF growth, deferred local MTM closes, opt-in matrix and fail-closed schedule checks.
-   - [ ] Design receptive-field growth beyond the 8 established Pi destinations per order.
+   - [x] Reserve extra established Pi destinations in eight-row pages before training. The default remains one page.
    - [ ] Combined MPS `bf16` verification & graduation of opt-in stages: Stage 1 (`projectOnDemand`), Stage 2 (`sensoryField`), `synchronousRounds`, Stage 3 (3-way vs. 4-way pipelined rounds), Stage 4 expectation audit (all 6 mechanisms), and multi-order perceptual state isolation.
 
 ### Assigned to Claude (Deferred Bugs & Test Hygiene)

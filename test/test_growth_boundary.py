@@ -60,3 +60,38 @@ def test_close_queue_only_sweeps_after_success():
         assert ledger.pending_step == 0
     assert ledger.pending_step == 2 and ledger.closes[0] == 2
     assert address == ledger.entry_live.data_ptr()
+
+
+def test_reserve_all_clock_axes_before_acquiring_views():
+    ledger = _mtm().reference_ledger
+    ledger.closes[0] = 9
+    ledger.accesses['prior'] = {0: 7}
+    ledger.reserve_admission(97, 2)
+    assert len(ledger.pending_live) >= 194
+    tensors = (ledger.closes._values, ledger.accesses._ticks, ledger.accesses._row_codes)
+    with BreakPacket().training_brick(97, 'cpu', queued=True):
+        ledger.closes[96] = 1
+        ledger.accesses['new'] = {96: 3}
+        with pytest.raises(RuntimeError, match='reserve MTM'):
+            ledger.closes[100000] = 42
+    assert ledger.closes[0] == 9 and ledger.accesses['prior'][0] == 7
+    assert ledger.accesses['new'][96] == 3
+    assert all(x is y for x,y in zip(tensors, (ledger.closes._values,
+        ledger.accesses._ticks, ledger.accesses._row_codes), strict=True))
+
+
+def test_phrase_catalog_is_frozen_until_the_next_admission():
+    from types import SimpleNamespace
+    from Spaces import ConceptualSpace
+    state = SimpleNamespace(CHUNK_TABLE_CAPACITY=2, _chunk_rows={(5, 7): 9})
+    table = ConceptualSpace.chunk_row_table
+    admitted = table(state, 'cpu')
+    with BreakPacket().training_brick(1, 'cpu', queued=True):
+        state._chunk_rows[(7, 9)] = 10
+        assert table(state, 'cpu') is admitted
+        assert admitted[1].tolist() == [-2]*3
+    assert table(state, 'cpu') is admitted
+    assert admitted[1].tolist() == [7,9,10]
+    state._chunk_rows[(1,2)] = 3
+    with pytest.raises(OverflowError):
+        table(state, 'cpu')
