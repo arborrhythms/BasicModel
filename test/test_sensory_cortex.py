@@ -202,3 +202,22 @@ def test_output_can_mix_a_wide_stroke_with_a_narrow_held_leaf():
     assert torch.equal(place[0], where[0]) and torch.equal(place[1], -where[1])
     reader._motor_output = True
     assert Attends.output_readings(reader)[0] is painted[0]
+
+
+@pytest.mark.parametrize('capacity', [2, 8])
+def test_admission_token_pairs_survive_late_indexing_and_turnover(capacity):
+    from StreamBrick import build_stream_window
+    raw = opening()
+    plan = SimpleNamespace(starts=torch.tensor([[0, 1]]), ends=torch.tensor([[1, 2]]),
+                           count=torch.tensor([2]), max_words=1)
+    scope = raw.token[:, None] == torch.arange(2)[None, :, None]
+    window = build_stream_window(raw, torch.ones(1, 2, dtype=torch.bool), scope, plan)
+    bank = index_input(raw, capacity)
+    expected = torch.rand(2, 1, 2)
+    for turn in (0, 1):
+        arguments = bank, torch.tensor([turn]), bank.activity
+        new = slice_stream_bank(window, *arguments, expected=expected)
+        old = slice_stream_bank(window._replace(token_pairs=None), *arguments, expected=expected)
+        for attr in ('table', 'token', 'source_token', 'time', 'span'):
+            assert torch.equal(getattr(new[0], attr), getattr(old[0], attr))
+        assert torch.equal(new[0].source_token, raw.token.gather(1, new[4]))

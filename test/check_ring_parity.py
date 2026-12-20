@@ -96,16 +96,23 @@ def execute(args, sequential):
                       mtm={name:digest(getattr(ledger,name+'_rows')[getattr(ledger,name+'_live')])
                            for name in ('name','entry','pending','event')},
                       parameters={name:digest(x) for name,x in self.named_parameters()})
+        if args.parallel_wff:
+            record['wff'] = digest(self._wff_statistics)
         if not canvases:
             raise RuntimeError('no stroke receipt')
         records.append(record)
         canvases.clear()
         return result
 
+    dynamic = args.dynamic or (args.compare_admission and not sequential)
     argv = ['bench_tree_pump','--batch-size',str(args.batch_size),'--sentences-per-brick',
-            str(args.depth),'--dynamic-batch-rounds' if args.dynamic else '--rounds-per-commit',
+            str(args.depth),'--dynamic-batch-rounds' if dynamic else '--rounds-per-commit',
             str(args.rounds),'--bricks',str(args.bricks),
             '--seed',str(args.trial),'--no-backprop','--sigma-pi-cost-critic']
+    if args.unexplained_mass:
+        argv.append('--unexplained-mass')
+    if args.parallel_wff:
+        argv.append('--parallel-wff')
     with patch.object(sys,'argv',argv), patch.object(Attends,'run',observed), \
             patch.object(MemberCut,'_generator',generator), patch.object(BasicModel,'runBatch',capture), \
             patch.object(PumpPrograms,'run',ticks if sequential else unexpected_vm if compiled else PumpPrograms.run):
@@ -122,13 +129,19 @@ def main():
     p.add_argument('--rounds',type=int,default=120)
     p.add_argument('--bricks',type=int,default=2)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--compare-admission', action='store_true',
+                   help='compare the cutoff schedule to dynamic refill, reject unequal prefixes')
+    p.add_argument('--parallel-wff', action='store_true')
+    p.add_argument('--unexplained-mass', action='store_true')
     p.add_argument('--dynamic', action='store_true', help='use dynamic admission for both runs')
     p.add_argument('--engine', default='recorded', choices=(
         'recorded', 'reference', 'reference-brick', 'resident-cpu', 'mlx-native', 'mlx-brick', 'inductor-round', 'inductor-brick'))
     p.add_argument('--trial',type=int)
     p.add_argument('--mode',choices=('sequential','replay'))
     args = p.parse_args()
-    if args.dynamic and args.engine == 'recorded':
+    if args.dynamic and args.compare_admission:
+        p.error('choose one policy comparison')
+    if (args.dynamic or args.compare_admission) and args.engine == 'recorded':
         p.error('dynamic admission has no recorded VM, select a scan engine')
     if args.mode:
         return execute(args, args.mode=='sequential')
@@ -148,6 +161,8 @@ def main():
         pages.append(json.loads((args.out/(mode+'.json')).read_text()))
     differences = [(i,key) for i,(left,right) in enumerate(zip(*pages,strict=True))
                    for key in left if left[key] != right[key]]
+    if any(key in ('source', 'counts', 'ring') for _, key in differences):
+        raise SystemExit(f'Unmatched admission prefixes {differences}')
     if differences:
         raise SystemExit(f'Ring divergence {differences}')
     print('Exact sequential tick parity',len(pages[0]),'bricks')

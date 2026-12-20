@@ -362,6 +362,7 @@ class StreamBankWindow(NamedTuple):
     O_full: int
     W_win: int
     O_win: int
+    token_pairs: torch.Tensor | None = None   # [B,S,O_win,2] original and local
 
 
 def build_stream_window(bank, full_live: torch.Tensor, occ_word_scope: torch.Tensor,
@@ -409,12 +410,16 @@ def build_stream_window(bank, full_live: torch.Tensor, occ_word_scope: torch.Ten
     in_span = occ_valid & (raw_tok >= lo) & (raw_tok < hi)
     occ_local_token = torch.where(in_span, raw_tok - lo, raw_tok.new_full((), -1))
 
+    # Indexing may be installed after this plan. Keep one pair table
+    # with a view of the local column for the non-indexed path.
+    token_pairs = torch.stack((raw_tok, occ_local_token), -1)
     return StreamBankWindow(
         word_idx=word_idx,
         word_valid=word_valid,
         occ_idx=occ_idx,
         occ_valid=occ_valid,
-        occ_local_token=occ_local_token,
+        occ_local_token=token_pairs[..., 1],
+        token_pairs=token_pairs,
         W_full=int(W_full),
         O_full=O_full,
         W_win=W_win,
@@ -434,14 +439,24 @@ def slice_stream_bank(window, bank, sent_idx, own, *, expected=None, location=No
         safe_s = sent_idx.clamp(0, window.word_idx.shape[1] - 1)
         lane = torch.arange(len(sent_idx), device=own.device)
         w_idx, w_valid, o_idx, o_valid = (t[lane, safe_s] for t in window[:4])
+    chosen = None
     if bank.indexed is not None:
         from SensoryCortex import select
-        o_idx, o_valid = select(bank, own, expected, location, attachment, o_idx, o_valid,
-                                bank.indexed.capacity)
-    source_token = bank.token.gather(1, o_idx) if bank.indexed is not None or window is None else None
+        o_idx, o_valid, chosen = select(bank, own, expected, location, attachment, o_idx, o_valid,
+                                        bank.indexed.capacity, return_positions=True)
+    source_token = None
     if window is None:
-        o_tok = source_token
+        source_token = o_tok = bank.token.gather(1, o_idx)
+    elif bank.indexed is not None and window.token_pairs is not None:
+        # The attention ranking changes, but its global and sentence-relative
+        # addresses are fixed for this page. Read both with one selection.
+        if chosen is None:
+            tokens = window.token_pairs[lane, safe_s]
+        else:
+            tokens = window.token_pairs[lane[:, None], safe_s[:, None], chosen]
+        source_token, o_tok = tokens.unbind(-1)
     elif bank.indexed is not None:
+        source_token = bank.token.gather(1, o_idx)
         offset = source_token - w_idx[:, :1]
         o_tok = torch.where(o_valid & (offset >= 0) & (offset < w_valid.long().sum(1, keepdim=True)), offset, -1)
     else:

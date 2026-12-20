@@ -9127,6 +9127,19 @@ Fast-forwarded `main` cleanly from `db6746f3e7` to `2328a6432f` (zero conflicts;
 
 ## Frontier and turnover checks
 
+Rebased on `f4fd9549fc`. Assessment retains all stage, band, modality, split, MNIST and mirror switches together with the independent WFF diagnostic. The active sentence now reads a pair of original and local occurrence addresses with the attention selection, even when indexing starts after window construction.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python bin/Assessment.py --list-stages
+python -m pytest -q test/test_parallel_wff.py test/test_pump_programs.py test/test_continuous_refill.py test/test_sentence_ring.py test/test_doc_links.py test/test_document_covers.py --tb=short
+python test/check_ring_parity.py --batch-size 1 --depth 2 --rounds 1 --engine reference --compare-admission --out /tmp/admission-pair
+python -m pytest -q test/test_sensory_cortex.py test/test_item10_sentence_bricks.py::test_stream_brick_window_parity_and_host_reads test/test_parallel_wff.py test/test_doc_links.py test/test_document_covers.py --tb=short
+python -m pytest -q test/test_sensory_cortex.py --tb=short
+```
+
+Stage listing succeeded and the first suite passed 209 checks. Two B=1 S=2 bricks agreed exactly across cutoff and dynamic admission with one round open for admissions, followed by the full drain. The harness rejects mismatched prefixes and can include WFF counters with `--parallel-wff`. This small trial does not address the historical WFF rates. The window suite passed 191 checks with one empty observer at line 1045, reproduced on unmodified `f4fd9549fc`. All 12 sensory tests passed after adding capped and uncapped late-index tests. Verify peer wait, tail, publication and words/s on matched longer prefixes on ArborStudio.
+
 On `2f2f929661`, the independent intake and motor biases read a common pre-edit snapshot. A ready cached idea can inform the learned pressure head. The idea does not choose a word, replace a lexical address, or certify comprehension. An intermediate attempt to match a word to an idea within the tree was removed. The native bound frontier executes assignment routing and marginalization at the declared scope for up to 16 alternatives. Temporal pool writes still use the ordered tensor implementation.
 
 With `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`, `python -m pytest -q test/test_frontier_binding.py test/test_parallel_wff.py test/test_continuous_refill.py test/test_sentence_ring.py test/test_temporal_articulation.py test/test_pump_programs.py test/test_doc_links.py test/test_document_covers.py` passed 217 cases. After adding separate publication denominators and native lexical routing, the frontier binding, WFF reading curve and parallel WFF suites passed 30 cases.

@@ -1068,8 +1068,8 @@ def main(argv=None):
         if unknown:
             parser.error(f"unknown stage(s): {', '.join(unknown)}")
     if args.speed_only and (args.abilities or args.math or args.teacher_exam or args.synthetic_seed is not None
-                            or args.stages or args.band or args.stage or args.mnist or args.mirror or args.wff):
-        parser.error('--speed-only conflicts with synthetic, math, stage, mnist, mirror, or WFF assessment')
+                            or args.stages or args.band or args.stage or args.mnist or args.mirror):
+        parser.error('--speed-only conflicts with synthetic, math, stage, mnist, or mirror assessment')
     if args.no_backprop or args.wff:
         from tempfile import TemporaryDirectory
         from xml.etree import ElementTree as ET
@@ -1105,7 +1105,8 @@ def _assess(args, cfg_path, root):
             print(json.dumps(dict(wff=scores, stored_age=float(model.age.detach().cpu().item()),
                                   corpus='explicit' if args.wff_text else 'two-forms-in-order')))
             if not (args.age or args.synthetic_seed is not None or args.abilities or
-                    args.teacher_exam or args.math or args.sustained_speed):
+                    args.teacher_exam or args.math or args.sustained_speed or
+                    args.stages or args.band or args.stage or args.mnist or args.mirror):
                 return
         probes = SPEED_PROBE_SENTENCES if args.sentences is None else [
             SPEED_PROBE_SENTENCES[i % len(SPEED_PROBE_SENTENCES)] for i in range(max(0, int(args.sentences)))
