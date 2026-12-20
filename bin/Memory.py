@@ -1145,7 +1145,12 @@ class STMChunks:
     @staticmethod
     def soft_reset_rows(state, gate):
         """A sentence's end: each gated row's tree cleared."""
-        return STMChunks.clear(state, gate.reshape(-1, 1).bool() & STMChunks.held(state))
+        # A lane reset removes *all* its roots. Every child has an
+        # incoming edge and is already in held, including shared children.
+        # No surviving root in that lane can keep one of them alive.
+        lanes = gate.reshape(-1, 1).bool()
+        result = STMChunks._initialize_nodes(state, lanes & STMChunks.held(state))
+        return STMChunks.with_roots(result, STMChunks.vine(state).masked_fill(lanes, -1))
 
 
     @staticmethod

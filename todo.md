@@ -36,6 +36,7 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 3. **Local / no-backprop learning graduation (`noBackprop`, `sigmaPiCostCritic`, `bindTargetCritic`, `NormalizeConcepts`):**
    - [ ] **[Reversible bias-neuron normalization & unexplained mass](doc/plans/2026-12-20-reversible-bias-normalization.md)** — unit-reference `DividingNeuron` is on `main` (`ca23c7b3b3`); inherited unexplained mass (`architecture.normalizationUnexplainedMass=false`) is opt-in pending ArborStudio MPS `bf16` A/B (`age 1.00`, reconstruction, `words/s`, `0` steady graphs, `0/0/0` reads/solves/decomps) and variable-bias lowering into `ResidentMLX.py`.
    - [ ] Run the MPS `bf16` held-out learning gate (anaphora, determiner, recall, Stage 5 assessment, fresh `age 1.00`, sustained document traffic at bounded hub capacity) and factorial ablation for the `0.33544 → 0.74418` `input_reconstruction` shift before flipping defaults and retiring autograd/`Optimizer`.
+   - [x] [Stage five held-out checks](doc/Testing.md#stage-five-held-out-checks). Paired unit and inherited mass age gates passed on CPU. Both use the same Stage 5 held-out documents. CPU parity covers 48-lane STM reset without closure.
    - [ ] Confirm `NormalizeConcepts=true` preserves fresh `age 1.00` and parthood geometry.
    - [ ] Repeat [B=48 S=4 `activationPlacement` attribution](doc/Testing.md#placement-replay-and-order-transfer) on ArborStudio and check folding STM row clearing into the producer.
 4. **Host boundary, receptive-field growth & opt-in stages:**
