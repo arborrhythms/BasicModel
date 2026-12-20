@@ -8671,8 +8671,10 @@ class BasicModel(BaseModel):
                 bind_round=_compile_region(IdentityCredit.bind_round, static=True))
             critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
             if exact_pump:
-                import GraphTree, LocalLearning, TreeRead
+                import GraphTree, LocalLearning, TreeRead, PumpPrograms
                 self._compiled_sentence_regions.update(
+                    pump_start=_compile_region(PumpPrograms.start),
+                    pump_end=_compile_region(PumpPrograms.end),
                     attach_tree=_compile_region(GraphTree._attach_tree),
                     pi_updates=_compile_region(LocalLearning.pi_updates),
                     pump_symbols=_compile_region(SentenceAttends.pump_symbols),
@@ -8683,6 +8685,9 @@ class BasicModel(BaseModel):
                 if network is not None:
                     network._compiled_nodes = _compile_region(TreeRead.node_rows, static=True)
                     network._compiled_units = _compile_region(type(network).units, static=True)
+                    if network.downward is not None:
+                        network._compiled_downward = _compile_region(type(network).downward_read, static=True)
+                        network._compiled_highlight = _compile_region(GraphPump.raise_field, static=True)
                     encoding = network.encoding
                     encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
                     encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)

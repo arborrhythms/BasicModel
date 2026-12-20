@@ -17732,7 +17732,7 @@ class ConceptualSpace(Space):
                     torch.where(ok[:, None], evidence[at, stream, place], 0.))
 
 
-    def select_concept(self, field, inventory, sensory, live, *, located, previous=None):
+    def select_concept(self, field, inventory, sensory, live, *, located, previous=None, fixation=None):
         """Select on concept × occurrence. Map to a grammar slot only after selection."""
         if not located:
             mask = torch.nn.functional.pad(live, (0, field.evidence.size(2) - live.size(1)))
@@ -17741,10 +17741,14 @@ class ConceptualSpace(Space):
         observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
         support = sensory.values.sum((0, 3))
+        salience = None
+        if fixation is not None:
+            from SensoryCortex import fixation_gain
+            mask, salience = fixation_gain(mask, support, parent, live, field.where, *fixation)
         # Spatial attention already illuminated the occurrence during ascent.
         # Support can break exact ties but cannot overturn a stronger concept.
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
-                                      support=support)
+                                      support=support, salience=salience)
         batch = torch.arange(len(parent), device=parent.device)
         position = peak.place.clamp_min(0)
         return peak._replace(occurrence=peak.place, span=field.where[batch, position],

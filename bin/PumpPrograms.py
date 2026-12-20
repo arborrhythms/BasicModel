@@ -44,7 +44,6 @@ def region(compiled):
     return call
 
 
-@torch.jit.script
 def start(present: torch.Tensor, count: torch.Tensor, budget: int,
           current: torch.Tensor, percepts: int, feedback_width: int):
     """Allocate only. Even the very first opening belongs to round()."""
@@ -62,7 +61,6 @@ def start(present: torch.Tensor, count: torch.Tensor, budget: int,
     return streams, pump
 
 
-@torch.jit.script
 def end(stopped: torch.Tensor, completed: torch.Tensor, count: torch.Tensor,
         history: torch.Tensor, segments: torch.Tensor, cutoff: torch.Tensor,
         read: torch.Tensor, boundary: torch.Tensor, reset: torch.Tensor,
@@ -114,15 +112,29 @@ class Recorder(TorchDispatchMode):
         enabled = torch.is_autocast_enabled(device)
         dtype = torch.get_autocast_dtype(device)
 
+        # Resolve the common flat ABI once at recording time. Do not walk
+        # both pytrees for every kernel invocation on every replay tick.
+        positional, named = arguments
+        direct = not named and all(torch.is_tensor(v) for v in positional)
+        single = torch.is_tensor(result)
+        sequence = isinstance(result, (tuple, list)) and all(torch.is_tensor(v) for v in result)
+
         def invoke(tensors):
-            for i, value in zip(positions, tensors, strict=True):
-                flat[i] = value
-            a, k = tree_unflatten(flat, layout)
-            for i in positions:
-                flat[i] = None
+            if direct:
+                a, k = tensors, named
+            else:
+                for i, value in zip(positions, tensors, strict=True):
+                    flat[i] = value
+                a, k = tree_unflatten(flat, layout)
+                for i in positions:
+                    flat[i] = None
             with torch.autocast(device, dtype=dtype, enabled=enabled):
-                leaves, _ = tree_flatten(compiled(*a, **k))
-            return [x for x in leaves if torch.is_tensor(x)]
+                out = compiled(*a, **k)
+            if single:
+                return [out]
+            if sequence:
+                return list(out)
+            return [x for x in tree_flatten(out)[0] if torch.is_tensor(x)]
         values, _ = tree_flatten(result)
         outputs = [x for x in values if torch.is_tensor(x)]
         site = self.graph.insertConstant(len(self.regions))

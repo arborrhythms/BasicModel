@@ -1,9 +1,10 @@
-"""Late-bound training pages. Build tensor metadata on the host, run math once.
+"""Bind the recurrent pump to current tensors at each admission.
 
-A page may have new lexical addresses, changed table sizes and a different
-schedule. Bind by actual tensor identity on every page. Only reuse a method
-when both the computation and the input layout match.
+The full model runs the opening tick and checked publication eagerly.
+Only the stabilized round crosses the delegate boundary. Page also serves
+standalone export fixtures which exercise the publication protocol.
 """
+from contextlib import nullcontext
 import hashlib
 import operator
 from pathlib import Path
@@ -45,7 +46,9 @@ class Runtime:
         code = '\n'.join(m.code for m in graph.modules() if isinstance(m, torch.fx.GraphModule))
         return (hashlib.sha256(code.encode()).digest(),
                tuple(m.count for m in graph.modules() if hasattr(m, 'count') and hasattr(m, 'lowering')),
-               tuple((x.dtype, x.shape, x.stride()) for x in inputs))
+               # A size-one axis may retain any stride after contiguous().
+               # Restoring the same dense layout from its shape is equivalent.
+               tuple((x.dtype, x.shape, None if x.is_contiguous() else x.stride()) for x in inputs))
 
     def prepare(self, graph, inputs):
         key = self.signature(graph, inputs)
@@ -237,9 +240,10 @@ class Page(TorchDispatchMode):
         record(result, n)
         return result
 
-    def repeat(self, step, initial, count, session):
+    def repeat(self, step, initial, count, session, *, standalone=False):
         """Record one stabilized round. State and learning buffers travel together."""
-        with torch.utils._python_dispatch._pop_mode_temporarily():
+        outside = nullcontext if standalone else torch.utils._python_dispatch._pop_mode_temporarily
+        with outside():
             from MLXScan import Rounds
 
         journal = session is not None and session.strokes is not None
@@ -264,7 +268,7 @@ class Page(TorchDispatchMode):
                     op = layer._graph_matrix.op
                     samples_before[op] = getattr(op, 'sample_count', 0)
         nested = Page(None)
-        with torch.utils._python_dispatch._pop_mode_temporarily(), nested:
+        with outside(), nested:
             for x in current:
                 nested.node(x)
             after = step(current)
@@ -298,7 +302,7 @@ class Page(TorchDispatchMode):
         fixed = tuple(x for n, x in nested.inputs.items() if n.users and id(x) not in changing)
         # Preserve interleaved sampling order. Only the rows change with
         # the scan cursor, never the state or the exploration distribution.
-        with torch.utils._python_dispatch._pop_mode_temporarily():
+        with outside():
             samples = {n: [x] for n, x, _ in nested.draws}
             for _ in range(count-1):
                 for n, _, draw in nested.draws:
@@ -332,26 +336,56 @@ class Page(TorchDispatchMode):
             fixed = tuple(arrays.get(inputs[id(x)], x) for x in fixed)
         args = (*ports, cursor) if samples else ports
         self.modules[name] = Rounds(torch.fx.GraphModule({}, g), count, len(args))
-        loop = self.graph.call_module(name, tuple(self.node(x) for x in (*args, *fixed)))
-        result = []
-        for i, x in enumerate(ports):
-            item = self.graph.call_function(operator.getitem, (loop, i))
-            if i < len(current):
-                with torch.utils._python_dispatch._pop_mode_temporarily():
-                    out = torch.empty_like(x)
-                self.values[id(out)] = weakref.ref(out), item
-                result.append(out)
-            else:
-                self.graph.call_function(torch.ops.aten.copy_.default, (self.node(x), item))
-                storage_id = x.untyped_storage()._cdata
-                if storage_id in self.input_storage:
-                    self.written.add(storage_id)
+        if standalone:
+            result = self._execute_scan(name, (*args, *fixed), ports, len(current))
+        else:
+            loop = self.graph.call_module(name, tuple(self.node(x) for x in (*args, *fixed)))
+            result = []
+            for i, x in enumerate(ports):
+                item = self.graph.call_function(operator.getitem, (loop, i))
+                if i < len(current):
+                    with torch.utils._python_dispatch._pop_mode_temporarily():
+                        out = torch.empty_like(x)
+                    self.values[id(out)] = weakref.ref(out), item
+                    result.append(out)
+                else:
+                    self.graph.call_function(torch.ops.aten.copy_.default, (self.node(x), item))
+                    storage_id = x.untyped_storage()._cdata
+                    if storage_id in self.input_storage:
+                        self.written.add(storage_id)
         if journal:
             for group in storage.split(16):
                 session.strokes, session.stroke_count = group, len(group)
                 session.flush_strokes()
             session.strokes = None
         return tuple(result)
+
+    def _execute_scan(self, name, arguments, ports, width):
+        """Lower just one recurrent body. Setup and publication remain eager."""
+        loop = self.graph.call_module(name, tuple(self.node(x) for x in arguments))
+        live = [i for i, x in enumerate(ports) if x.numel()]
+        self.graph.output(tuple(self.graph.call_function(operator.getitem, (loop, i)) for i in live))
+        module = torch.fx.GraphModule(self.modules, self.graph)
+        # Staged constants may be views of the same underlying storage.
+        # Only writable ports need isolation from failed method calls.
+        writable = {id(x) for x in ports}
+        originals = (self.inputs[n] for n in self.graph.nodes if n.op == 'placeholder')
+        inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format)
+                       if id(x) in writable else x.detach().contiguous()
+                       for x in originals)
+        with torch.autocast('cpu', enabled=False):
+            result = self.execute(module, inputs)
+        values = list(ports)
+        for i, y in zip(live, result, strict=True):
+            if y.shape != ports[i].shape or y.dtype != ports[i].dtype:
+                raise ValueError('incompatible MLX scan output')
+            values[i] = y
+        # Only private round accumulators are written here. Weight publication
+        # stays behind the ordinary checked LocalLearning.commit barrier.
+        for x, y in zip(ports[width:], values[width:], strict=True):
+            slices = tuple(slice(0, 1) if stride == 0 else slice(None) for stride in x.stride())
+            x[slices].copy_(y[slices])
+        return values[:width]
 
     def flush(self, packet, updates):
         if self.done:
@@ -424,23 +458,27 @@ def run(model, call):
     policy = model.omission
     if policy._next_draw[:2] != (id(policy.rates), policy.rates._version):
         policy._next_draw = (id(policy.rates), policy.rates._version, bool(policy.rates.any()))
-    page = Page(model._mlx_runtime)
-    packet.mlx_page = page
+    from HostReads import accelerator_rules
+    packet.mlx_scan = Page(model._mlx_runtime)
     try:
-        from HostReads import accelerator_rules
-        with accelerator_rules(), page:
-            result = model._run_batch_once(**call)
-        if not page.done:
-            raise RuntimeError('training brick did not reach the MLX barrier')
-        return result
-    except BaseException:
-        # Shape-only packet checks have no values if tracing was interrupted.
-        if not page.done:
-            packet._was_read = True
-        packet._delivery = None
-        raise
+        with accelerator_rules():
+            return model._run_batch_once(**call)
     finally:
-        packet.mlx_page = None
+        packet.mlx_scan = None
+
+
+class ReferenceScan:
+    """CPU scan runner with the same signature checks as the native method."""
+    key = None
+
+    def __call__(self, graph, inputs):
+        key = Runtime.signature(graph, inputs)
+        self.last_call = dict(reference=True, rebuilt=key != self.key,
+                              wrapper_nodes=len(graph.graph.nodes),
+                              body_nodes=len(graph.rounds_0.step.graph.nodes),
+                              ticks=graph.rounds_0.count, ports=len(inputs))
+        self.key = key
+        return graph(*inputs)
 
 
 class BankLayout:
@@ -600,6 +638,43 @@ class Admission:
         for key, record, inputs, outputs in json.loads(Path(path).read_text()):
             admitted.cases[key] = (_restore(record), layout(inputs), layout(outputs))
         return admitted.seal(reference=reference)
+
+
+class ScanCatalog(Admission):
+    """Two admitted layouts, compiled independently, never concatenated.
+
+    Rehearsal transports tensor-free recipes. Shape literals in views,
+    workspace widths and the scan clock can differ between admissions.
+    Never use padding that would introduce extra learning observations.
+    """
+    def seal(self, *, reference=False):
+        self.methods = {}
+        for key, (module, layout, _) in self.cases.items():
+            if not hasattr(module, 'rounds_0') or len(list(module.children())) != 1:
+                raise ValueError('expected one isolated scan')
+            runner = ReferenceScan() if reference else Runtime()
+            inputs = tuple(torch.empty(shape, dtype=dtype) for dtype, shape in layout)
+            if reference:
+                runner.key = Runtime.signature(module, inputs)
+            else:
+                runner.prepare(module, inputs)
+            self.methods[key] = runner
+        return self
+
+    def __call__(self, graph, inputs):
+        if not hasattr(self, 'methods'):
+            return super().__call__(graph, inputs)
+        key = hashlib.sha256(repr(Runtime.signature(graph, inputs)).encode()).hexdigest()
+        if key not in self.methods:
+            raise ValueError('round outside the admitted scan layouts')
+        module = self.cases[key][0]
+        runner = self.methods[key]
+        result = runner(module, inputs)
+        self.last_call = dict(runner.last_call, admission=list(self.methods).index(key),
+                              methods=len(self.methods), wrapper_nodes=len(graph.graph.nodes),
+                              body_nodes=len(module.rounds_0.step.graph.nodes),
+                              ticks=module.rounds_0.count, ports=len(inputs))
+        return result
 
 
 def _recipe(module):
