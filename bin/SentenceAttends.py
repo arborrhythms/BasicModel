@@ -2575,7 +2575,8 @@ class Attends:
                     return choose_each(condition(*current), body(*current), current)
                 # First contact reserves local destinations and lazy table reads.
                 result = page.repeat(advance, advance(result), budget - 1,
-                                     self.model._inverse_session, standalone=True)
+                                     self.model._inverse_session, standalone=page is not getattr(
+                                         self.model.environment.packet, "mlx_page", None))
             elif capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
             else:

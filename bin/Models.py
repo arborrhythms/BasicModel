@@ -15766,7 +15766,7 @@ class BasicModel(BaseModel):
             capture = getattr(self, '_pump_capture', None)
             if capture is not None:
                 capture.trace(self, call)
-            if call['train'] and os.getenv('MODEL_COMPILE', '').lower() in ('mlx','mlx-native'):
+            if call['train'] and os.getenv('MODEL_COMPILE', '').lower() in ('mlx','mlx-native','inductor-round','inductor-brick','mlx-brick'):
                 from MLXTraining import run
                 result = run(self, call)
             else:
@@ -17574,7 +17574,7 @@ class BasicModel(BaseModel):
         programmed = bool(getattr(self, 'rounds_per_commit', 0))
         multi = use_sentence_cursor and training and split == "train" and (
             programmed or brick_sentences > 1 or getattr(self, "_pump_capture", None) is not None
-            or os.getenv("MODEL_COMPILE", "").lower() == "mlx")
+            or os.getenv("MODEL_COMPILE", "").lower() in ("mlx","mlx-native","inductor-round","inductor-brick","mlx-brick"))
         ring_training = (multi and getattr(self, 'no_backprop', False)
                          and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
                          and not self.environment.packet.eager)

@@ -21,9 +21,9 @@ def _lower(mx, op, args, kw, dtype, shape):
         return mx.broadcast_to(a[0], shape)
     if op == "scalar_tensor":
         return mx.array(x, dtype)
-    if op in ("new_zeros", "zeros_like", "empty_like", "zeros"):
+    if op in ("new_zeros", "zeros_like", "empty_like", "zeros", "zero", "empty", "new_empty", "empty_strided"):
         return mx.zeros(shape, dtype)
-    if op in ("new_ones", "ones_like"):
+    if op in ("new_ones", "ones_like", "ones"):
         return mx.ones(shape, dtype)
     if op in ("fill", "full", "full_like", "new_full"):
         return mx.full(shape, a[-1], dtype)
@@ -35,6 +35,17 @@ def _lower(mx, op, args, kw, dtype, shape):
         return mx.broadcast_to(x, shape)
     if op == "permute":
         return mx.transpose(x, a[0])
+    if op == "t":
+        return x.T
+    if op == "unfold":
+        dim, size, stride = a
+        dim %= x.ndim
+        indices = mx.arange(shape[dim])[:, None] * stride + mx.arange(size)
+        return mx.moveaxis(mx.take(x, indices, axis=dim), dim + 1, -1)
+    if op == "diag_embed":
+        return x[..., None, :] * mx.eye(x.shape[-1], dtype=x.dtype)
+    if op in ("triu", "tril"):
+        return getattr(mx, op)(x, *a)
     if op == "transpose":
         return mx.swapaxes(x, *a)
     if op in ("cat", "stack"):
@@ -47,6 +58,21 @@ def _lower(mx, op, args, kw, dtype, shape):
         key = _axis(x, dim, slice(*slice(*a).indices(x.shape[dim])) if op.startswith("slice") else a[0])
         if not update:
             return x[key]
+        # An int64 payload may carry ledger sentinels. A contiguous
+        # replacement has no data-dependent indices and needs no narrowing.
+        if dtype == mx.int64:
+            dim %= x.ndim
+            at = key[dim]
+            if isinstance(at, int):
+                start = at % x.shape[dim]
+                stop = start + 1
+                src = mx.expand_dims(src, dim)
+            else:
+                start, stop, stride = at.indices(x.shape[dim])
+                if stride != 1:
+                    raise ValueError('noncontiguous int64 slice update')
+            return mx.concatenate((x[_axis(x, dim, slice(start))], src,
+                                   x[_axis(x, dim, slice(stop, None))]), axis=dim)
         out = mx.array(x)
         out[key] = src
         return out
@@ -69,7 +95,7 @@ def _lower(mx, op, args, kw, dtype, shape):
         return mx.take_along_axis(x, a[1], a[0])
     if op in ("index_add", "index_copy", "index_fill", "index_put"):
         if op == "index_put":
-            key, value = tuple(a[0]), a[1]
+            key, value = tuple(slice(None) if v is None else v for v in a[0]), a[1]
         else:
             key, value = _axis(x, a[0], a[1]), a[2]
         if op == "index_add" or (op == "index_put" and len(a) > 2 and a[2]):
@@ -96,18 +122,29 @@ def _lower(mx, op, args, kw, dtype, shape):
                 x, idx, mx.full(idx.shape, init.max if a[3] == "amin" else init.min, dtype), d
             )
         return getattr(x.at[key], a[3][1:] + "imum")(src)
+    if op == "bucketize":
+        x, a = a[0], [x]
+        op = "searchsorted"
     if op == "searchsorted":
+        if not x.size:
+            return mx.zeros(shape, dtype)
         lo = mx.zeros_like(a[0], dtype=mx.int32)
         for power in reversed(range(x.shape[-1].bit_length())):
             j = lo + (1 << power)
             v = mx.take(x, mx.minimum(j, x.shape[-1]) - 1)
-            lo = mx.where((j <= x.shape[-1]) & (v < a[0]), j, lo)
+            lo = mx.where((j <= x.shape[-1]) & (v <= a[0] if kw.get("right") else v < a[0]), j, lo)
         return lo
     if op in ("sort", "topk"):
-        order = mx.argsort(-x if op == "topk" else x)
         if op == "topk":
-            order = order[..., : a[0]]
-        return mx.take_along_axis(x, order, -1), order.astype(mx.int64)
+            d = a[1] if len(a) > 1 else -1
+            desc = a[2] if len(a) > 2 else True
+        else:
+            d = kw.get("dim", a[0] if a else -1)
+            desc = kw.get("descending", a[1] if len(a) > 1 else False)
+        order = mx.argsort(-x if desc else x, axis=d)
+        if op == "topk":
+            order = order[_axis(x, d, slice(a[0]))]
+        return mx.take_along_axis(x, order, d), order.astype(mx.int64)
     if op == "constant_pad_nd":
         pad = [(0, 0)] * x.ndim
         for i in range(0, len(a[0]), 2):
@@ -125,14 +162,23 @@ def _lower(mx, op, args, kw, dtype, shape):
         if op == "sum" and x.dtype != dtype:
             x = x.astype(dtype)
         return getattr(mx, {"amin": "min", "amax": "max"}.get(op, op))(x, *a)
+    if op in ("cummax", "cummin"):
+        d = a[0] % x.ndim
+        values = getattr(mx, op)(x, axis=d)
+        ids = mx.arange(x.shape[d]).reshape([1] * d + [-1] + [1] * (x.ndim - d - 1))
+        return values, mx.cummax(mx.where(x == values, ids, 0), axis=d).astype(mx.int64)
     if op in ("cumsum", "cumprod"):
         return getattr(mx, op)(x.astype(dtype), *a)
-    if op in ("mm", "bmm"):
+    if op in ("mm", "bmm", "mv"):
         # ATen has already inserted the AMP conversions in the recorded
         # program. MLX does no additional autocasting here.
         return x @ a[0]
-    if op == "linalg_vector_norm":
-        return mx.linalg.norm(x, ord=a[0], axis=a[1])
+    if op in ("linalg_vector_norm", "norm"):
+        keep = a[2] if len(a) > 2 else False
+        axes = a[1] or None
+        if a[0] == 2:
+            return mx.sqrt(mx.sum(x * x, axis=axes, keepdims=keep))
+        return mx.linalg.norm(x, ord=a[0], axis=axes, keepdims=keep)
     if op == "_softmax":
         return mx.softmax(x, axis=a[0], precise=True)
     if op == "exp2":
@@ -140,7 +186,7 @@ def _lower(mx, op, args, kw, dtype, shape):
     if op == "relu":
         return mx.maximum(x, 0)
     if op == "clamp":
-        return mx.clip(x, *a)
+        return mx.clip(x, a[0], a[1] if len(a) > 1 else None)
     if op in ("masked_fill", "where"):
         return mx.where(a[0], a[1], x) if op == "masked_fill" else mx.where(*args)
     if op == "lerp":
@@ -164,11 +210,12 @@ def _lower(mx, op, args, kw, dtype, shape):
         "eq": "equal",
         "clamp_min": "maximum",
         "clamp_max": "minimum",
+        "bitwise_left_shift": "left_shift",
         "__lshift__": "left_shift",
         "bitwise_not": "bitwise_invert",
     }
     if op in names or op in (
-        "add",
+        "add", "cos", "sin", "logical_and", "logical_or", "prod", "rsqrt", "sqrt", "tanh",
         "abs",
         "sign",
         "round",
@@ -190,7 +237,7 @@ def _lower(mx, op, args, kw, dtype, shape):
     raise NotImplementedError(op)
 
 
-def compile_step(step, inputs):
+def compile_step(step, inputs, *, loop=None):
     import mlx.core as mx
     from torch.fx.experimental.proxy_tensor import make_fx
 
@@ -200,11 +247,28 @@ def compile_step(step, inputs):
             *inputs
         )
 
+    if loop is not None:
+        marker, = [node for node in body.graph.nodes
+                   if node.target == torch.ops.basicmodel.native_rounds.default]
+        specs = [node.meta['val'] for node in marker.args[0]]
+        examples = tuple(torch.empty_strided(x.shape, x.stride(), device=x.device, dtype=x.dtype)
+                         for x in specs)
+        advance = compile_step(loop.step, examples)
+
     class Trace(torch.fx.Interpreter):
         def run_node(self, node):
             if node.op != "call_function" or node.target is operator.getitem:
                 return super().run_node(node)
             args, kwargs = self.fetch_args_kwargs_from_env(node)
+            if loop is not None and node.target == torch.ops.basicmodel.native_rounds.default:
+                ports, width = args
+                state, fixed = tuple(ports[:width]), tuple(ports[width:])
+                for _ in range(loop.count):
+                    result = advance(*state, *fixed)
+                    state = result[:-1]
+                    self.valid = self.valid & result[-1]
+                return state
+
             op = node.target._schema.name.split("::")[1]
             if op == "_assert_async":
                 self.valid = self.valid & args[0]
@@ -229,8 +293,6 @@ def compile_step(step, inputs):
                     "index_fill",
                     "index_copy",
                     "index_put",
-                    "slice_scatter",
-                    "select_scatter",
                 )
             ):
 
@@ -333,3 +395,52 @@ class NativeRuntime:
         del arrays, state, fixed, result
         mx.clear_cache()
         return outputs
+
+
+@torch.library.custom_op('basicmodel::native_rounds', mutates_args=())
+def _rounds(inputs: list[torch.Tensor], width: int) -> list[torch.Tensor]:
+    raise RuntimeError('native rounds must be lowered during MLX compilation')
+
+
+@_rounds.register_fake
+def _metadata(inputs, width):
+    return [x.contiguous().clone() for x in inputs[:width]]
+
+
+class _Marker(torch.nn.Module):
+    def __init__(self, width):
+        super().__init__()
+        self.width = width
+
+    def forward(self, *inputs):
+        return _rounds(list(inputs), self.width)
+
+
+def compile_page(graph, inputs):
+    """Trace the scan once in FX. Expand its calls inside the MLX compiler."""
+    import mlx.core as mx
+    loop = graph.rounds_0
+    graph.rounds_0 = _Marker(loop.width)
+    try:
+        # The outer page includes CPU-created constants and explicit
+        # transfers. Trace metadata in one device domain. The MLX arrays
+        # are still imported directly from their original storage.
+        for module in (graph, loop.step):
+            for node in module.graph.nodes:
+                if 'device' in node.kwargs:
+                    node.kwargs = dict(node.kwargs, device=torch.device('cpu'))
+            module.recompile()
+        specs = tuple(torch.empty_strided(x.shape, x.stride(), dtype=x.dtype, device='cpu')
+                      for x in inputs)
+        fn = compile_step(graph, specs, loop=loop)
+    finally:
+        graph.rounds_0 = loop
+
+    def execute(*values):
+        if any(x.device.type == 'mps' for x in values):
+            torch.mps.synchronize()
+        result = fn(*(mx.from_dlpack(x) for x in values))
+        mx.eval(result)
+        return tuple(torch.from_dlpack(x) for x in result)
+
+    return execute

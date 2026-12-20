@@ -21,6 +21,8 @@ from test_item10_sentence_bricks import _install_space_cut
 def main(native=None, warming=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-size', type=int, required=True)
+    parser.add_argument('--attention-budget', type=int,
+                        help='Override the sentence budget for compiler scaling probes')
     parser.add_argument('--logical-streams', type=int,
                         help='split the same corpus windows across serial physical batches; bricks per group')
     parser.add_argument('--sentences-per-brick', type=int, default=1)
@@ -79,17 +81,26 @@ def main(native=None, warming=False):
     parser.add_argument('--prewarm-native', action='store_true',
                         help='admit the scan layouts on a disposable student before timing a fresh run')
     args = parser.parse_args()
+    if args.attention_budget is not None and args.attention_budget < 1:
+        parser.error('--attention-budget must be positive')
     if args.prewarm_native and native is None:
-        if os.getenv('MODEL_COMPILE') != 'mlx-native' or args.mlx_admit or args.prewarm:
-            parser.error('--prewarm-native requires MODEL_COMPILE=mlx-native alone')
+        compiler = os.getenv('MODEL_COMPILE', '').lower()
+        if args.mlx_admit or args.prewarm:
+            parser.error('--prewarm-native requires a single compilation schedule')
         import gc
-        from NativeScan import NativeRuntime
-        native = NativeRuntime()
+        if compiler == 'mlx-native':
+            from NativeScan import NativeRuntime
+            native = NativeRuntime()
+        elif compiler in ('inductor-round', 'inductor-brick', 'mlx-brick'):
+            from CompiledBrick import Engine
+            native = Engine(compiler)
+        else:
+            parser.error('--prewarm-native requires a native scan, complete round or brick runtime')
         main(native, warming=True)
         gc.collect()
         if torch.backends.mps.is_available():
             torch.mps.empty_cache()
-        print('MEASURE native scans', len(native.methods), flush=True)
+        print('MEASURE admitted layouts', len(native.methods), flush=True)
         return main(native)
     catalog = os.getenv('BASICMODEL_ADMISSION_REHEARSAL')
     admission = None
@@ -234,6 +245,8 @@ def main(native=None, warming=False):
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
+            if args.attention_budget is not None:
+                model.attention_budget = args.attention_budget
             if native is not None:
                 model._mlx_runtime = native
             if admission is not None:
@@ -589,7 +602,8 @@ def main(native=None, warming=False):
                                   wff_ready_reads=cached)
                 runtime = getattr(owner, '_mlx_runtime', None)
                 if runtime is not None and hasattr(runtime, 'last_call'):
-                    report['mlx'] = runtime.last_call
+                    kind = 'compiled' if 'unit' in runtime.last_call else 'mlx'
+                    report[kind] = runtime.last_call
                 if args.profile_submit:
                     report['exclusive_thread_ms'] = report.pop('exclusive_ms')
                 if stream and (owner._active_stream_plan.refill_until or args.continuous_refill):
@@ -689,6 +703,7 @@ def main(native=None, warming=False):
             steady = [r for i, r in enumerate(results) if i % args.bricks]
             if not rehearsal and not warming and args.require_warm and any(
                     r['graphs'] or r.get('round_builds', 0) or r.get('mlx', {}).get('rebuilt', False)
+                    or r.get('compiled', {}).get('rebuilt', False)
                     for r in steady):
                 raise RuntimeError('measurement rejected: compilation after warmup')
             if steady:
@@ -696,6 +711,7 @@ def main(native=None, warming=False):
                 elapsed = sum(r['seconds'] for r in steady)
                 print("REHEARSAL" if rehearsal or warming else "STEADY", json.dumps(dict(words_s=total/elapsed, words=total,
                     seconds=elapsed, bricks=len(steady), graphs=sum(r['graphs'] for r in steady),
+                    program_rebuilds=sum(r.get('compiled', {}).get('rebuilt', False) for r in steady),
                     mlx_rebuilds=sum(r.get('mlx', {}).get('rebuilt', False) for r in steady))),
                     flush=True)
             if args.timeline:

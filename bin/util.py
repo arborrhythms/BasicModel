@@ -560,8 +560,8 @@ def auto_compile_backend(*, no_backprop=False):
         if _dev.startswith("mps"):
             return "inductor" if no_backprop else "eager"
         return "auto"
-    # MLX executes a whole admitted training brick outside Dynamo.
-    if override in ("mlx", "mlx-native"):
+    # Dedicated training runtimes own the compilation boundary.
+    if override in ("mlx", "mlx-native", "mlx-brick", "inductor-round", "inductor-brick"):
         return "none"
     if override in _COMPILE_OFF:
         return "none"

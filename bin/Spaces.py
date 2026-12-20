@@ -16536,6 +16536,10 @@ class ConceptualSpace(Space):
         reached = reached & live[:, None]
         # Orders above the configured reading depth have no field seat.
         reached[sum(blocks):] = False
+        if live_caps is None and not torch.compiler.is_compiling():
+            from BreakPacket import current
+            if getattr(current(), 'mlx_page', None) is not None:
+                live_caps = self._look_field_caps(())
         rows, caps = field_seats(
             reached, blocks, min(blocks[0], int(self.outputShape[0])),
             live_caps=(blocks if live_caps is None else live_caps) if torch.compiler.is_compiling() else live_caps)
