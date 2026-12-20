@@ -352,7 +352,7 @@ def principal_window(source, addresses, principal, aggregate, output_slot=None, 
 
 
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask,
-                 capture=False, normalized=False, normalization_bias=False):
+                 capture=False, normalized=False, normalization_bias=False, incoming_bias=None):
     if len(stated) != current_weight.size(1):
         # Unbound callers supply the principal rows alone.
         stated = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(y)))
@@ -360,16 +360,27 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
     with torch.autocast(current.device.type, enabled=False):
         projected = paired(current_weight, current.float())
         if normalized:
-            from SigmaPiOperator import partition_divisor, divider
+            from SigmaPiOperator import DivisiveState, MIN_BIAS, partition_divisor, divider
             # The scale belongs to this reading only. Delay and bias do
             # not compete with this order's symbols for activation mass.
-            divisor = partition_divisor(current, (0, -1), bias=normalization_bias)
-            reference = divider.reference(divisor)
-            projected = projected * reference if normalization_bias else projected / divisor
+            if normalization_bias and incoming_bias is not None:
+                b = incoming_bias.float().clamp_min(MIN_BIAS)
+                if b.size(2) < current.size(2):
+                    # Match the aggregate reading appended by window() with no host read.
+                    b = torch.cat((b, b.amax(2, keepdim=True).expand(-1, -1, current.size(2) - b.size(2), -1)), 2)
+                divisor = b + current.float().sum((0, -1), keepdim=True)
+                inv_d = torch.ones_like(divisor, dtype=torch.float32) / divisor
+                reference = DivisiveState(b * inv_d, b)
+                projected = projected * inv_d
+                inv = inv_d.flatten()
+            else:
+                divisor = partition_divisor(current, (0, -1), bias=normalization_bias)
+                reference = divider.reference(divisor)
+                projected = projected * reference if normalization_bias else projected / divisor
+                inv = reference.flatten()
             # Reduce the normalized inputs without writing a normalized
             # page. Each column of the small reduction matrix selects one
             # pole. The held reading is excluded from the learning sample.
-            inv = reference.flatten()
             if capture:
                 inv = F.pad(inv.view(current.size(1), -1)[:, :-1], (0, 1)).flatten()
             zero = torch.zeros_like(inv)
@@ -384,7 +395,10 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
         # another occurrence for the Oja sample or for attention.
         held = current[:, :, -1:]
         if normalized:
-            held = (held * reference[:, :, -1:]).to(held) if normalization_bias else held / divisor[:, :, -1:]
+            if normalization_bias and incoming_bias is not None:
+                held = (held * inv_d[:, :, -1:]).to(held)
+            else:
+                held = (held * reference[:, :, -1:]).to(held) if normalization_bias else held / divisor[:, :, -1:]
         else:
             mean = current[:, :, :-1].mean((1, 2))
         result = (selected[:, :, :-1].to(stated), mean, total[:, :, :-1].mean((1, 2)),
@@ -468,7 +482,7 @@ class Sigma:
         self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
         self.window_gain = products.layer.candidate_gain.detach().clamp(0, 1) if products.candidates else None
 
-    def window(self, store, source, addresses, delay, products, rows, *, pi_core=None, window_core=None, principal_core=None, held=None):
+    def window(self, store, source, addresses, delay, products, rows, *, pi_core=None, window_core=None, principal_core=None, held=None, incoming_bias=None):
         # The no-grad pump owns a private page. Its addresses are fixed
         # for the weight version, independent of the current seat ordering.
         # Share the aggregate reading across principal and product routes.
@@ -506,11 +520,13 @@ class Sigma:
                     torch._dynamo.maybe_mark_dynamic(stated, 2)
                 if y.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(y, 2)
+            extra = {'incoming_bias': incoming_bias} if incoming_bias is not None else {}
             result = fn(
                 stated, y, self.replace, gain, self.current_weight, self.suffix_weight,
                 suffix, slots.clamp_min(0), valid, capture=held is not None,
                 normalized=products.layer.normalized,
-                normalization_bias=getattr(products.layer, 'normalization_bias', False))
+                normalization_bias=getattr(products.layer, 'normalization_bias', False),
+                **extra)
             selected, mean, y_mean = result[:3]
             if held is not None:
                 from GraphPump import HeldOrder

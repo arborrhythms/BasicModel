@@ -51,10 +51,17 @@ class PerceptField:
             return signed
         # ScalarPercepts.join may append a native scalar after the text
         # partition. It did not compete with those readings.
-        from SigmaPiOperator import divider
+        from SigmaPiOperator import DivisiveState, divider
         scale = self.gain[..., 0]
         if signed.size(2) > scale.size(2):
-            scale = torch.nn.functional.pad(scale, (0, signed.size(2) - scale.size(2)), value=1.)
+            pad = signed.size(2) - scale.size(2)
+            if isinstance(scale, DivisiveState):
+                scale = DivisiveState(
+                    torch.nn.functional.pad(scale.gain, (0, pad), value=1.),
+                    torch.nn.functional.pad(scale.bias, (0, pad), value=1.),
+                )
+            else:
+                scale = torch.nn.functional.pad(scale, (0, pad), value=1.)
         return divider.reverse(signed, scale)
 
     def active_what(self):

@@ -1,4 +1,5 @@
 """Shared signed Sigma/Pi maps. Axes are [destination, source] and [source, ..., pole]."""
+from dataclasses import dataclass
 import math
 from typing import NamedTuple
 
@@ -7,6 +8,7 @@ from torch import nn
 from torch.nn import functional as F
 
 K = 8
+MIN_BIAS = 1e-6
 
 
 def normalized_enabled():
@@ -14,8 +16,96 @@ def normalized_enabled():
     return bool(TheXMLConfig.get('architecture.NormalizePercepts', default=True))
 
 
+@dataclass(frozen=True)
+class DivisiveState:
+    """Variable-bias normalization receipt carrying both output gain ``b/d`` and bias ``b``.
+
+    Keeping ``bias`` alongside ``gain`` makes variable-bias reversal exact:
+    ``x = y / (gain / bias) = bias * y / gain``. Implemented as a frozen
+    dataclass so ``__getitem__`` slices both tensors identically to a plain
+    tensor gain.
+    """
+    gain: torch.Tensor
+    bias: torch.Tensor
+
+    def scale(self):
+        return self.gain.float() / self.bias.float().clamp_min(MIN_BIAS)
+
+    def __getitem__(self, key):
+        return DivisiveState(self.gain[key], self.bias[key])
+
+    def clone(self):
+        return DivisiveState(self.gain.clone(), self.bias.clone())
+
+    def detach(self):
+        return DivisiveState(self.gain.detach(), self.bias.detach())
+
+    def to(self, *args, **kwargs):
+        return DivisiveState(self.gain.to(*args, **kwargs), self.bias.to(*args, **kwargs))
+
+    @property
+    def shape(self):
+        return self.gain.shape
+
+    @property
+    def dtype(self):
+        return self.gain.dtype
+
+    @property
+    def device(self):
+        return self.gain.device
+
+    @property
+    def ndim(self):
+        return self.gain.ndim
+
+    def size(self, dim=None):
+        return self.gain.size() if dim is None else self.gain.size(dim)
+
+
+def unused_outgoing_mass(weights):
+    """Per-source fraction of outgoing weight remaining unassigned, clamped to ``[0, 1]``.
+
+    For column-simplex Sigma layers this matches ``op.unknown``. Clamping keeps
+    overlapping Pi layers (where one source may feed multiple wholes) nonnegative.
+    """
+    return (1. - weights.float().abs().sum(-2)).clamp(0., 1.)
+
+
+def unexplained_bias(activations, unused_mass=None, prev_gain=None, *, dims=(0, -1), eps=MIN_BIAS):
+    """Propagated bias mass ``max(eps, g_prev + sum_{j,p} a_{j,p} * u_j)`` in ``float32``.
+
+    When the preceding layer is normalized (``sum a + g_prev = 1``) and weights
+    are unassigned (``u_j = 1``), the result equals ``1.0`` identically.
+    """
+    act = activations.float()
+    if unused_mass is None:
+        weighted = act
+    else:
+        u = unused_mass.float().clamp(0., 1.).reshape(-1)
+        n = act.shape[0]
+        if u.numel() < n:
+            u = F.pad(u, (0, n - u.numel()), value=1.)
+        elif u.numel() > n:
+            u = u[:n]
+        weighted = act * u.view(n, *([1] * (act.ndim - 1)))
+    unexplained = weighted.sum(dims, keepdim=True)
+    if prev_gain is not None:
+        prev = prev_gain.gain if isinstance(prev_gain, DivisiveState) else prev_gain
+        prev_f = prev.float()
+        while prev_f.ndim < unexplained.ndim:
+            prev_f = prev_f.unsqueeze(-2)
+        if prev_f.shape[-1] == 1 and unexplained.shape[-1] == 1:
+            if prev_f.size(-2) == 1 and unexplained.size(-2) > 1:
+                pass
+            elif unexplained.size(-2) == 1 and prev_f.size(-2) > 1:
+                prev_f = prev_f[..., -1:, :]
+        unexplained = unexplained + prev_f
+    return unexplained.clamp_min(eps)
+
+
 class DividingNeuron(nn.Module):
-    """Fixed divisive circuit, one unit reference for each competition.
+    """Fixed divisive circuit, one reference neuron for each competition.
 
     The reference shares the denominator but casts no vote. Its response
     is an activation, never a concept address or a learned coefficient.
@@ -31,9 +121,15 @@ class DividingNeuron(nn.Module):
             shape[dim] = 1
         return evidence.new_ones((), dtype=torch.float32).expand(shape)
 
-    def forward(self, evidence, dims=(0, -1), *, enabled=True, bias=False):
+    def forward(self, evidence, dims=(0, -1), *, enabled=True, bias=False, incoming_bias=None):
         if not enabled:
             return evidence, self.unity(evidence, dims)
+        if bias and incoming_bias is not None:
+            b = incoming_bias.float().clamp_min(MIN_BIAS)
+            denominator = b + evidence.float().sum(dims, keepdim=True)
+            inv = torch.ones_like(denominator, dtype=torch.float32) / denominator
+            normalized = evidence.float() * inv
+            return normalized.to(evidence), DivisiveState(b * inv, b)
         denominator = partition_divisor(evidence, dims, bias=bias)
         gain = self.reference(denominator)
         # One division per competition, shared by every connected seat.
@@ -43,20 +139,35 @@ class DividingNeuron(nn.Module):
     @staticmethod
     def reverse(signal, reference):
         work = torch.float64 if signal.dtype == torch.float64 else torch.float32
-        return (signal.to(work) / reference.to(work)).to(signal)
+        if isinstance(reference, DivisiveState):
+            scale = (reference.gain.to(work) / reference.bias.to(work).clamp_min(MIN_BIAS))
+        else:
+            scale = reference.to(work)
+        return (signal.to(work) / scale).to(signal)
 
 
 divider = DividingNeuron()
 
 
-def concept_softmax(values, *, gains=None, bias=False):
+def concept_softmax(values, *, gains=None, bias=False, incoming_bias=None):
     """A softmax divides active exponentials. Silence has unit reference."""
     live = values > 0
     scores = values.float().masked_fill(~live, -torch.finfo(torch.float32).max)
     if bias:
-        # One unit-mass reference shared by both poles. It is one scalar
-        # competitor, not another for/against pair.
+        # One scalar reference shared by both poles (unit weight 1, or variable b).
         logits = scores.transpose(0, -2).flatten(-2)
+        if incoming_bias is not None:
+            b = incoming_bias.float().clamp_min(MIN_BIAS).transpose(0, -2).squeeze(-1)
+            while b.ndim < logits.ndim:
+                b = b.unsqueeze(-1)
+            b = b.expand(*logits.shape[:-1], 1)
+            ref_logit = b.log()
+            probabilities = torch.cat((logits, ref_logit), -1).softmax(-1)
+            if gains is not None:
+                gain_out = probabilities[..., -1:].unsqueeze(-2).transpose(0, -2)
+                bias_out = b.unsqueeze(-2).transpose(0, -2)
+                gains.append(DivisiveState(gain_out, bias_out))
+            return probabilities[..., :-1].reshape_as(scores.transpose(0, -2)).transpose(0, -2).to(values)
         unit = logits.new_zeros((*logits.shape[:-1], 1))
         probabilities = torch.cat((logits, unit), -1).softmax(-1)
         if gains is not None:
@@ -74,7 +185,8 @@ def concept_softmax(values, *, gains=None, bias=False):
 def restore_concepts(probabilities, gain):
     """Undo competition before leaving the exponential chart."""
     live = probabilities > 0
-    positive = torch.where(live, probabilities.float(), gain)
+    eff_gain = gain.scale() if isinstance(gain, DivisiveState) else gain
+    positive = torch.where(live, probabilities.float(), eff_gain)
     return divider.reverse(positive, gain).log().clamp_min(0.).to(probabilities)
 
 
@@ -95,10 +207,11 @@ def column_simplex(weights, candidates=0):
     return fixed, room.squeeze(-2)
 
 
-def partition_divisor(products, dims, *, bias=False):
+def partition_divisor(products, dims, *, bias=False, incoming_bias=None):
     """One common divisor per observation, including both evidence poles."""
     if bias:
-        return 1. + products.float().sum(dims, keepdim=True)
+        base = 1. if incoming_bias is None else incoming_bias.float().clamp_min(MIN_BIAS)
+        return base + products.float().sum(dims, keepdim=True)
     mass = products.sum(dims, keepdim=True)
     # Leave enough headroom for a reduction in the caller's lane order.
     return torch.where(mass > 1., mass * (1. + 4 * torch.finfo(products.dtype).eps), 1.)
