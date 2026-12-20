@@ -108,7 +108,7 @@
     <bindTargetCritic>false</bindTargetCritic>
     <NormalizePercepts>true</NormalizePercepts>
     <normalizationBias>true</normalizationBias>
-    <normalizationUnexplainedMass>false</normalizationUnexplainedMass>
+    <normalizationUnexplainedMass>true</normalizationUnexplainedMass>
     <NormalizeConcepts>true</NormalizeConcepts>
     <activationPlacement>false</activationPlacement>
     <inverseChainWeight>0.0</inverseChainWeight>

@@ -1,6 +1,6 @@
 # Reversible Bias-Neuron Normalization & Inherited Unexplained Mass
 
-Status: **Unit-reference circuit landed** on `main` via `codex/item10-resident-dispatch` (`ca23c7b3b3`); **inherited unexplained-mass propagation implemented opt-in** (`architecture.normalizationUnexplainedMass=false`) pending ArborStudio MPS `bf16` and `age 1.00` graduation.
+Status: **Graduated to default `true` on `main`** (`architecture.normalizationUnexplainedMass = true`), after passing all ArborStudio MPS `bf16` and `mlx-native` gates (see [Testing](../Testing.md#arborstudio-mps-bf16--mlx-brick-verification-508e73f7d7)).
 
 ## 1. Unit-Reference Divisive Normalization (Default On)
 
@@ -28,7 +28,7 @@ Silent seats remain strictly $0$ and are excluded from the competition. When nor
 
 **Precision:** Denominator and gain are computed in `float32` (or `float64` for `float64` inputs) so `bf16` mantissa loss does not corrupt reversal.
 
-## 2. Inherited Unexplained Activation Mass (`normalizationUnexplainedMass`, Opt-In `false`)
+## 2. Inherited Unexplained Activation Mass (`normalizationUnexplainedMass`, Default On)
 
 To give the bias neuron a cognitive interpretation as **evidence not yet explained by established concepts** (and available for candidate formation / learning), each layer can replace the fixed unit reference $1$ with a propagated bias mass $b_{\text{next}}$:
 
@@ -44,9 +44,9 @@ $$u_j = \operatorname{clamp}_{[0, 1]}\!\left(1 - \sum_i |W_{ij}|\right), \qquad 
    - Linear: $d = b + \sum x$, $y = x / d$, $g_{\text{out}} = b / d$, reverse $x = y / (g_{\text{out}} / b) = b y / g_{\text{out}}$.
    - Exponential: reference enters with logit $\log b$, $Z = b + \sum_{\text{live}} e^x$, $g_{\text{out}} = b / Z$, reverse $x = \log(y / (g_{\text{out}} / b))$.
 
-### Zero overhead when disabled
+### Opt-out fallback
 
-When `architecture.normalizationUnexplainedMass = false` (default), `incoming_bias=None` is passed at every call site, preserving the exact plain-`Tensor` gain path and `ResidentMLX.py` / `NativeScan.py` lowering from `ca23c7b3b3`.
+When `architecture.normalizationUnexplainedMass = false` is explicitly set, `incoming_bias=None` is passed at every call site, preserving the plain-`Tensor` unit-reference gain path from `ca23c7b3b3`.
 
 ## 3. Interaction with Pushed Branches (2026-12-20)
 
@@ -58,15 +58,17 @@ When `architecture.normalizationUnexplainedMass = false` (default), `incoming_bi
 | `codex/item10-packing` (`b0dca739b8`) | Open | Touches ring/frontier/WFF (`StreamBrick.py`, `WffFrontier.py`, `WffKernel.py`, `PumpPrograms.py`, `Assessment.py`). Zero conflict with normalization; minor merge conflict expected in `Assessment.py` vs our earlier `--stages`/`--mnist`/`--mirror` commit. |
 | `claude/graph-state-and-biases` (`023b7b9cc0`) | Open | Large 110-file branch removing `fixation_gain`/sidecars and restoring `Sigma4`/`Pi4` offsets. Independent of activation-level `DividingNeuron` (verify `Sigma4`/`Pi4` offsets stay orthogonal when Claude's branch is reviewed/integrated). |
 
-## 4. Graduation Gate
+## 4. Graduation Gate (Passed, 2026-12-20)
 
-Keep `architecture.normalizationUnexplainedMass=false` until verified on ArborStudio MPS `bf16` (`B=48 S=4`) and fresh `MM_early.xml` `age 1.00`:
+All MPS `bf16` and `mlx-native` gates passed on `ArborStudio.local`, so `architecture.normalizationUnexplainedMass` is now `true` by default on `main`:
 
-1. Fresh `Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --no-backprop --sigma-pi-cost-critic` reload passes (`one word 8/8`, `recognise a form 8/8`, `echo 19/19`).
-2. Matched reconstruction loss, `words/s`, `0` steady graphs, `0/0/0` reads/solves/decomps against `normalizationUnexplainedMass=false`.
-3. Overlapping-$\Pi$ candidate formation audit and variable-bias lowering into `bin/ResidentMLX.py` / `bin/NativeScan.py` if promoted.
+1. **Fresh `MM_early.xml` `age 1.00` reload (MPS `bf16`):** passed in **`56.31 s`** (vs. `59.00 s` unit; chart speed `5.18` vs. `5.16`), identical scores (`one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`).
+2. **Stage-5 mechanisms + reversible bias (MPS `bf16`):** **`47/47 passed`**.
+3. **Host boundary (`B=48 S=2`, `--activation-placement --unexplained-mass`):** `0/0/0` reads/solves/decomps, `0` post-init Jacobi, `0` steady graphs (`driver: 5,995.7 MiB`).
+4. **Inductor `B=48 S=4` (`bf16`):** `109.94 / 104.58 / 96.62 words/s` Bricks 1–3 (`graphs: 0`, recon `0.62660 / 0.62297 / 0.69533 / 0.57508`, vs. unit `109.29 / 106.71 / 99.08`).
+5. **`mlx-native` `B=48 S=4` (`bf16`):** **`153.78 words/s`** (`181.67` peak, `rebuilt=False × 4`, `100.0%` word units, `1,282.2 MiB` MLX, vs. unit `156.18 words/s`). Metal ring audit: `support_flips: 0`, `precommit.sigma.1.x ≤ 8.11e-06`.
 
-See [Testing](../Testing.md#resident-dispatch-and-divisive-normalization) for the unit-reference CPU baseline (`45.07s` age `1.00`, `3.80 words/s` on `B=2`).
+See [Testing](../Testing.md#arborstudio-mps-bf16--mlx-brick-verification-508e73f7d7) for full receipts.
 
 ### Initial CPU A/B Diagnostic (2026-12-20, `B=2 S=2`, seed 1, `noBackprop`, `fp32`)
 

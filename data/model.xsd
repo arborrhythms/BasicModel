@@ -118,7 +118,7 @@
       </xs:element>
       <xs:element name="bindTargetCritic" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="normalizationBias" type="xs:boolean" minOccurs="0" default="true"/>
-      <xs:element name="normalizationUnexplainedMass" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="normalizationUnexplainedMass" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="NormalizeConcepts" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="NormalizePercepts" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="activationPlacement" type="xs:boolean" minOccurs="0" default="false"/>

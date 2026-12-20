@@ -13278,7 +13278,7 @@ class ConceptualSpace(Space):
         the construction below is identical across stages).
         """
         self.normalization_bias = TheXMLConfig.get('architecture.normalizationBias', default=True)
-        self.normalization_unexplained_mass = TheXMLConfig.get('architecture.normalizationUnexplainedMass', default=False)
+        self.normalization_unexplained_mass = TheXMLConfig.get('architecture.normalizationUnexplainedMass', default=True)
         self.normalize_percepts = TheXMLConfig.get('architecture.NormalizePercepts', default=True)
         self.normalize_concepts = TheXMLConfig.get('architecture.NormalizeConcepts', default=True)
         section = self.config_section
