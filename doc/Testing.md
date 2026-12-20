@@ -11285,6 +11285,18 @@ After the scalar join adjustment, `python -m pytest -q test/test_resident_mlx.py
 
 ## Resident dispatch and divisive normalization
 
+The MLX engine keeps up to eight recurrent programs separately from the outer admission cache. Only tensor-port programs with matching code, shapes, dtypes, devices and strides qualify. A changed outer page can still require recording and lowering. The CPU cache test varies weight values, stride and arithmetic. It cannot establish native warm reuse.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_resident_mlx.py test/test_mlx_training.py test/test_compiled_brick.py test/test_doc_links.py test/test_document_covers.py --tb=short
+export TMPDIR=/private/tmp/wff-ind-whole TORCHINDUCTOR_COMPILE_THREADS=1
+mkdir -p "$TMPDIR"
+TORCHINDUCTOR_CACHE_DIR="$TMPDIR/cache" python -m pytest -q test/test_compiled_brick.py --tb=short
+```
+
+199 passed on the first run. Both Inductor tests encountered a stale precompiled C++ header in the shared cache and passed on rerun with the isolated cache. Recheck B=48 S=4 native warm reuse across four distinct admissions, BF16 weight carry, Pi timing and words/s on ArborStudio before retiring the recorded fallback.
+
 CPU follow-up on `2f2f929661`. This branch includes the earlier three-stage MLX changes. Local verification used `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test TORCHINDUCTOR_COMPILE_THREADS=1` and an isolated Inductor cache. No ArborStudio jobs were run for this follow-up.
 
 The unit neuron and both evidence poles share a divisor. With `normalizationBias=true`, one unit joins the percept or symbol competition, and the gain is `1/(1+sum(x))`. The normalized evidence plus gain sums to one. On conceptual softmax the unit has logit zero and competes with the live poles. Inverse division by the neuron's activation recovers relative magnitudes before the inverse chart. When disabled the divisive stage returns unit gain. The gain belongs to the observation, independently of how much weight a candidate can still claim. It has no concept ID. A unit reference protects against empty sums, not singular projections. Coupling the reference to incoming unused edge mass is a separate experiment.

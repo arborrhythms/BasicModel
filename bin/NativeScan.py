@@ -237,7 +237,25 @@ def _lower(mx, op, args, kw, dtype, shape):
     raise NotImplementedError(op)
 
 
-def compile_step(step, inputs, *, loop=None):
+def compiled_round(step, examples, cache):
+    """Share recurrent code across different opening and publication programs."""
+    if cache is None:
+        return compile_step(step, examples)
+    from MLXTraining import Runtime
+    # A recurrent module has no captured weights. Only reuse pure port
+    # programs. Identical source with different get_attr constants is unsafe.
+    if any(n.op not in ('placeholder', 'call_function', 'output') for n in step.graph.nodes):
+        return compile_step(step, examples)
+    key = (Runtime.signature(step, examples), tuple((x.device, x.stride()) for x in examples))
+    if key not in cache:
+        advance = compile_step(step, examples)
+        if len(cache) >= 8:
+            del cache[next(iter(cache))]
+        cache[key] = advance
+    return cache[key]
+
+
+def compile_step(step, inputs, *, loop=None, round_methods=None):
     import mlx.core as mx
     from torch.fx.experimental.proxy_tensor import make_fx
 
@@ -253,7 +271,7 @@ def compile_step(step, inputs, *, loop=None):
         specs = [node.meta['val'] for node in marker.args[0]]
         examples = tuple(torch.empty_strided(x.shape, x.stride(), device=x.device, dtype=x.dtype)
                          for x in specs)
-        advance = compile_step(loop.step, examples)
+        advance = compiled_round(loop.step, examples, round_methods)
 
     class Trace(torch.fx.Interpreter):
         def run_node(self, node):
@@ -531,7 +549,7 @@ class _Marker(torch.nn.Module):
         return _rounds(list(inputs), self.width)
 
 
-def compile_page(graph, inputs):
+def compile_page(graph, inputs, *, round_methods=None):
     """Compile three separate regions sharing MLX arrays by position."""
     import os
     import mlx.core as mx
@@ -548,7 +566,7 @@ def compile_page(graph, inputs):
             module.recompile()
         specs = tuple(torch.empty_strided(x.shape, x.stride(), dtype=x.dtype, device='cpu')
                       for x in inputs)
-        fn = compile_step(graph, specs, loop=loop)
+        fn = compile_step(graph, specs, loop=loop, round_methods=round_methods)
     finally:
         graph.rounds_0 = loop
 

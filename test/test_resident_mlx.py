@@ -7,7 +7,7 @@ from MLXTraining import Page
 
 def test_directory_reuses_program_with_new_values_weights_and_tick_counts(monkeypatch):
     builds = []
-    def compile_page(graph, inputs):
+    def compile_page(graph, inputs, *, round_methods):
         builds.append(graph)
         def execute(*inputs, ticks):
             graph.rounds_0.count = ticks
@@ -224,3 +224,27 @@ def test_reference_mass_is_counted_once_and_reverses_all_poles():
     # Zero activation does not compete. There is just one shared reference.
     y, gain = divider(torch.ones(1, 1, 1, 2), bias=True)
     assert torch.equal(y, gain.expand_as(y))
+
+
+def test_round_cache_ignores_outer_page_but_checks_layout_and_arithmetic(monkeypatch):
+    from NativeScan import compiled_round
+
+    compiled = []
+    def compile_once(step, examples):
+        compiled.append(step.code)
+        return step
+
+    monkeypatch.setattr('NativeScan.compile_step', compile_once)
+    cache = {}
+    weights = torch.rand(4, 4)
+    sample = torch.rand_like(weights)
+    def add(x, w):
+        return x + w
+
+    for changed in (weights, weights * 2):
+        fn = compiled_round(torch.fx.symbolic_trace(add), (sample, changed), cache)
+        assert torch.equal(fn(sample, changed), sample + changed)
+    assert len(compiled) == 1
+    compiled_round(torch.fx.symbolic_trace(add), (sample, weights.T), cache)
+    compiled_round(torch.fx.symbolic_trace(lambda x, w: x - w), (sample, weights), cache)
+    assert len(compiled) == 3

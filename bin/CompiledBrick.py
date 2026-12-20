@@ -12,6 +12,7 @@ class Engine:
             raise ValueError(backend)
         self.backend = backend
         self.methods = {}
+        self.round_methods = {}
 
     def __call__(self, graph, inputs):
         loops = [node for node in graph.graph.nodes if node.op == 'call_module']

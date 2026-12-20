@@ -153,7 +153,7 @@ class Directory:
         if rebuilt:
             if len(engine.methods) >= 8:
                 del engine.methods[next(iter(engine.methods))]
-            engine.methods[key] = compile_page(page.module(), inputs)
+            engine.methods[key] = compile_page(page.module(), inputs, round_methods=engine.round_methods)
         execute = engine.methods[key]
         prepared = time.perf_counter()
         out = execute(*inputs, ticks=count)
