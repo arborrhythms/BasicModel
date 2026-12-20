@@ -70,13 +70,34 @@ def main():
     parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
     parser.add_argument('--bind-target-critic', action='store_true')
     parser.add_argument('--column-normalized-sigma-pi', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--attention-downward', action='store_true')
     parser.add_argument('--activation-placement', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
+    parser.add_argument('--mlx-admit', choices=('fx', 'delegate'),
+                        help='rehearse two distinct training pages and bind one indexed method')
     args = parser.parse_args()
+    catalog = os.getenv('BASICMODEL_ADMISSION_REHEARSAL')
+    admission = None
+    if args.mlx_admit:
+        if (args.bricks != 2 or args.logical_streams or args.prewarm
+                or os.getenv('MODEL_COMPILE') != 'mlx'):
+            parser.error('--mlx-admit needs MODEL_COMPILE=mlx and two consecutive bricks')
+        from MLXTraining import Admission
+        if catalog:
+            admission = Admission()
+        else:
+            import subprocess
+            with tempfile.TemporaryDirectory() as directory:
+                plan = str(Path(directory) / 'admission.json')
+                subprocess.run([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]], check=True,
+                               env=dict(os.environ, BASICMODEL_ADMISSION_REHEARSAL=plan))
+                admission = Admission.load(plan, reference=args.mlx_admit == 'fx')
+            print('MEASURE indexed admission', flush=True)
     if args.require_warm and args.bricks < 2:
         parser.error('warm measurement requires at least two bricks per group')
     rehearsal = os.getenv('BASICMODEL_ROUND_REHEARSAL')
     reference = []
+    programs = {}
     if args.prewarm:
         # Use a throwaway process so the measurement starts with fresh
         # weights, RNG, compiler guards and Metal allocator. Only tensor-free
@@ -94,6 +115,7 @@ def main():
                          (Path(directory) / 'drain.jsonl').read_text().splitlines()]
             for path in Path(directory).glob('*.json'):
                 key, width, code = json.loads(path.read_text())
+                programs[key] = code
                 # The IR printer gives void operators (including asserts)
                 # an empty assignment. The parser accepts the bare call.
                 code = code.replace('\n   = ', '\n  ')
@@ -148,6 +170,8 @@ def main():
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
     if args.bind_target_critic:
         config = config.replace('<architecture>', '<architecture><bindTargetCritic>true</bindTargetCritic>')
+    if args.attention_downward:
+        config = config.replace('<architecture>', '<architecture><attentionDownward>true</attentionDownward>')
     if args.activation_placement:
         config = config.replace('<architecture>', '<architecture><activationPlacement>true</activationPlacement>')
     if not args.column_normalized_sigma_pi:
@@ -195,6 +219,8 @@ def main():
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
+            if admission is not None:
+                model._mlx_runtime = admission
             assert model.no_backprop == args.no_backprop
             assert model.continuous_refill == args.continuous_refill
             assert model.single_pump and model.sparse_graph == args.sparse_graph
@@ -452,12 +478,24 @@ def main():
             native_builds = []
             if args.rounds_per_commit:
                 import PumpPrograms
-                if rehearsal:
+                binds = {}
+                if rehearsal or args.prewarm:
                     bind = PumpPrograms.bind_round
                     def export_body(graph, signature):
                         key, width = signature
-                        path = Path(rehearsal) / (key.hex() + '.json')
-                        path.write_text(json.dumps([key.hex(), width, str(graph)]))
+                        index = len(results)
+                        binds[index] = key.hex()
+                        if rehearsal:
+                            path = Path(rehearsal) / (key.hex() + '.json')
+                            path.write_text(json.dumps([key.hex(), width, str(graph)]))
+                        elif key.hex() not in programs:
+                            original = programs[reference[index]['round_key']].splitlines()
+                            current = str(graph).splitlines()
+                            mismatch = next((i for i, pair in enumerate(zip(original, current))
+                                             if pair[0] != pair[1]), min(len(original), len(current)))
+                            print('ROUND_MISS', json.dumps(dict(brick=index, line=mismatch,
+                                prior=original[mismatch:mismatch+2], actual=current[mismatch:mismatch+2],
+                                instructions=[len(original), len(current)])), flush=True)
                         return bind(graph, signature)
                     patch.setattr(PumpPrograms, 'bind_round', export_body)
                 build_round = PumpPrograms.compile_round
@@ -583,6 +621,8 @@ def main():
                 if args.rounds_per_commit:
                     metrics = {k: report[k] for k in ('words', 'lane_counts', 'lane_rounds',
                                                       'input_reconstruction')}
+                    if rehearsal or args.prewarm:
+                        metrics['round_key'] = binds.get(len(results))
                     if rehearsal:
                         with (Path(rehearsal) / 'drain.jsonl').open('a') as fh:
                             print(json.dumps(metrics), file=fh)
@@ -627,6 +667,10 @@ def main():
                 Teacher.track_reading(model, train, results, every=args.assess_every, size=args.batch_size,
                                        emit=lambda row: print('READING', json.dumps(row), flush=True))
             assert len(results) == groups * args.bricks
+            if catalog and admission is not None:
+                admission.save(catalog)
+            elif args.mlx_admit == 'delegate' and results[1]['mlx']['rebuilt']:
+                raise RuntimeError('MLX method changed between admitted pages')
             steady = [r for i, r in enumerate(results) if i % args.bricks]
             if not rehearsal and args.require_warm and any(r['graphs'] or r.get('round_builds', 0) for r in steady):
                 raise RuntimeError('measurement rejected: compilation after warmup')

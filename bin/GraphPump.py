@@ -148,6 +148,19 @@ class Descent(NamedTuple):
     down: object = None
     learning: object = None
     held: tuple = ()
+    highlighted: object = None
+
+
+def highlight(tick, emphasis, geometry, issuing):
+    """Add only the selected compact increments to the existing field."""
+    field = tick.inputs.current.transpose(0, 1)
+    current = geometry.take(field).unsqueeze(2)
+    owner = tick.reader._walk_state.owner
+    raised = attend(current, emphasis.to(field).transpose(0, 1).unsqueeze(2),
+                    issuing, owner=owner, combine="add")
+    delta = torch.where(geometry.live[:, None, None], (raised-current).squeeze(2).relu(), 0.)
+    source = field.index_add(0, geometry.rows, delta).unsqueeze(2)
+    return tick._replace(highlighted=(source, delta.ne(0).any((0, 2))))
 
 
 def apply(tick: Descent, request, compilation, pool=None, scorer=None):
@@ -215,16 +228,28 @@ def intent(tick):
     names = reader.model.languageSpace.TREE_OPERATORS
     # Ordinary activation directs the next encounter via this descent.
     source = inputs.current.transpose(0, 1).unsqueeze(2)
+    highlight = tick.highlighted
+    if highlight is not None:
+        source, changed = highlight
     if ('visualize' in enabled or 'extend' in enabled) and previous_stm is not None:
         from IntensionProcess import present_stm_root
         root = present_stm_root(owner, previous_stm, before.current,
                                 quantize_unidentified=s.quantize_unidentified)
         use_root = tree == names.index('visualize')
         if 'extend' in enabled:
+            if highlight is not None:
+                extend = tree == names.index('extend')
+                source = torch.where(extend[None, :, None, None],
+                                     inputs.current.transpose(0, 1).unsqueeze(2), source)
+                changed = changed & ~extend
             empty = source.abs().amax((0, 2, 3)) == 0
             use_root = use_root | (empty & (tree == names.index('extend')))
         rooted = use_root & (STMChunks.root(previous_stm) >= 0)
         source = torch.where(rooted[None, :, None, None], root, source)
+        if highlight is not None:
+            changed = changed & ~rooted
+    if highlight is not None:
+        tick = tick._replace(highlighted=(source, changed))
     return tick._replace(source=torch.where(active[None, :, None, None], source, 0.), seed=source)
 
 
@@ -263,7 +288,7 @@ def manifest(tick):
     import Salience
     from SentenceAttends import strongest
     (reader, inputs, before, _, buffer, active, tree, enabled, observed,
-     source, seed, down, learning, _) = tick
+     source, seed, down, learning, _, highlight) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
@@ -277,11 +302,22 @@ def manifest(tick):
         raw = observed.values.detach().amax(2, keepdim=True)
         raw = torch.where(active[None, :, None, None], raw, 0.)
         decoded = (expected[..., 0] - expected[..., 1]).detach().unsqueeze(2)
+        receipt = down[:owner.order_zero.nOutput].detach()
+        if highlight is not None:
+            # A changed request has no uncontaminated inverse on this lane.
+            # Withhold its entire witness, including the local coordinates.
+            active_receipt = active & ~highlight[1]
+            keep = active_receipt[None, :, None, None]
+            raw = torch.where(keep, raw, 0.)
+            decoded = torch.where(keep[..., 0], decoded, 0.)
+            receipt = torch.where(keep, receipt, 0.)
+        else:
+            active_receipt = active
         ids = s.bank.row_ids
         if hasattr(learning, 'coordinates'):
             learning.coordinates(owner.basic_percepts, s.bank, observed,
-                                 raw[..., 0, 0] - decoded[..., 0], active)
-        learning.append((owner, 0, (ids, raw, ids, decoded, down[:owner.order_zero.nOutput].detach())))
+                                 raw[..., 0, 0] - decoded[..., 0], active_receipt)
+        learning.append((owner, 0, (ids, raw, ids, decoded, receipt)))
     if 'imagine' in enabled and buffer.surface is not None:
         image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'), rows=rows)
         buffer = buffer._replace(surface=buffer.surface.commit_image(image))

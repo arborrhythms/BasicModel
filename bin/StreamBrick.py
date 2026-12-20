@@ -192,6 +192,15 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
             refill_until = brick.rounds_per_commit
             # Only starts strictly before the cutoff can enter the drain.
             bound = drain_bound_for_cutoff(caps, refill_until)
+            # Reserve only the excess of the longest sentence over the
+            # one-unit cap. A successor that cannot finish by the barrier
+            # remains unread. Never truncate a first sentence or a short
+            # interval which cannot even cover one sentence cap.
+            durations = [n for lane in caps for n in lane]
+            if durations and refill_until >= max(durations):
+                bound = min(bound, refill_until + max(durations) - min(12, min(durations)))
+                limits = (4 * (ends - starts) + 8).clamp_max(attention_budget)
+                latest_start = (bound - limits).clamp_max(refill_until - 1)
         if brick.batch_rounds:
             # A lane owns its slot for a whole sentence. Its next start
             # depends only on its own close tick and next sentence cap.

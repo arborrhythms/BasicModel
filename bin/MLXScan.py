@@ -86,3 +86,73 @@ class Rounds(torch.nn.Module):
         for _ in range(self.count):
             state = self.step(*state, *fixed)
         return state
+
+
+# The selector is one host-supplied admission bit, independent of the scan.
+# Each case owns its complete recurrent program and writes identical output
+# banks. No device-computed predicate is read back to select a case.
+@torch.library.custom_op('basicmodel::admit_begin', mutates_args=())
+def admit_begin(selector: torch.Tensor, banks: list[torch.Tensor]) -> list[torch.Tensor]:
+    return [x.clone() for x in banks]
+
+
+@admit_begin.register_fake
+def _admit_begin_fake(selector, banks):
+    return [torch.empty_like(x) for x in banks]
+
+
+@torch.library.custom_op('basicmodel::admit_else', mutates_args=())
+def admit_else(result: list[torch.Tensor], banks: list[torch.Tensor]) -> list[torch.Tensor]:
+    return [x.clone() for x in banks]
+
+
+@admit_else.register_fake
+def _admit_else_fake(result, banks):
+    return [torch.empty_like(x) for x in banks]
+
+
+@torch.library.custom_op('basicmodel::admit_end', mutates_args=())
+def admit_end(selector: torch.Tensor, first: list[torch.Tensor],
+              second: list[torch.Tensor]) -> list[torch.Tensor]:
+    return [torch.where(selector.bool(), b, a) for a, b in zip(first, second, strict=True)]
+
+
+@admit_end.register_fake
+def _admit_end_fake(selector, first, second):
+    return [torch.empty_like(x) for x in first]
+
+
+@REGISTRY.register(torch.ops.basicmodel.admit_begin.default)
+def _case_start(p, node):
+    _, inputs = p.args(node)
+    chain = p.new_chain()
+    p.basicmodel_cases = chain, chain.__enter__()
+    for src, dest in zip(inputs, p.make_or_get_slots(node), strict=True):
+        _copy(p, src, dest)
+
+
+@REGISTRY.register(torch.ops.basicmodel.admit_else.default)
+def _case_next(p, node):
+    _, inputs = p.args(node)
+    previous, first = p.basicmodel_cases
+    previous.__exit__(None, None, None)
+    chain = p.new_chain()
+    p.basicmodel_cases = chain, first, chain.__enter__()
+    for src, dest in zip(inputs, p.make_or_get_slots(node), strict=True):
+        _copy(p, src, dest)
+
+
+@REGISTRY.register(torch.ops.basicmodel.admit_end.default)
+def _case_end(p, node):
+    from executorch.backends.mlx.serialization.mlx_graph_schema import IfNode, ItemIntNode
+    selector, saved, result = p.args(node)
+    chain, first, second = p.basicmodel_cases
+    for src, dest in zip(result, saved, strict=True):
+        _copy(p, src, dest)
+    chain.__exit__(None, None, None)
+    del p.basicmodel_cases
+    _, value = p.make_tmp_value_slot()
+    p.emit(ItemIntNode(x=p.slot_to_tid(selector), out=p.slot_to_vid(value)))
+    p.emit(IfNode(cond=p.to_int_or_vid(value), then_chain_idx=second, else_chain_idx=first))
+    for src, dest in zip(saved, p.make_or_get_slots(node), strict=True):
+        _copy(p, src, dest)

@@ -201,6 +201,17 @@ def _attended_state(sal_map, activity):
     return _lit_state(getattr(sal_map, 'state', None), activity)
 
 
+def _zero_tree(value, mask):
+    # Keep the lane mask out of a recursive closure. Its reference cycle
+    # otherwise makes temporary masks survive as arbitrary FX output ports.
+    if torch.is_tensor(value):
+        lane = mask.reshape(len(mask), *([1] * (value.ndim - 1)))
+        return torch.where(lane, value.new_zeros(()), value)
+    if isinstance(value, tuple):
+        return tuple(_zero_tree(item, mask) for item in value)
+    return value
+
+
 def _lit_state(occ_state, activity):
     """The ``.state`` ``[B, 2]`` of the occurrences' ``[B, occurrences, 2]``, weighted by their activity."""
     if occ_state is None or not activity.shape[1]:
@@ -1450,14 +1461,6 @@ class Attends:
         from Memory import ShortTermMemory
         B = len(mask)
 
-        def _zero_tree(value):
-            if torch.is_tensor(value):
-                lane = mask.reshape(B, *([1] * (value.ndim - 1)))
-                return torch.where(lane, value.new_zeros(()), value)
-            if isinstance(value, tuple):
-                return tuple(_zero_tree(v) for v in value)
-            return value
-
         sub, sym, path, latches, percept, field_state, symbol_state = grammar
         stm, lang, feedback = path
         if stm is not None:
@@ -1478,15 +1481,15 @@ class Attends:
                 unary_history, lang[23], occupation_words, *lang[25:30],
                 id_cursor,
             )
-        feedback = _zero_tree(feedback)
-        latches = _zero_tree(latches)
+        feedback = _zero_tree(feedback, mask)
+        latches = _zero_tree(latches, mask)
         if isinstance(field_state, tuple) and len(field_state) == 3:
             f_cols, f_win, f_parts = field_state
             if torch.is_tensor(f_win):
                 f_win = torch.where(mask.reshape(B, *([1] * (f_win.ndim - 1))), 0., f_win)
-            f_parts = _zero_tree(f_parts)
+            f_parts = _zero_tree(f_parts, mask)
             field_state = (f_cols, f_win, f_parts)
-        symbol_state = _zero_tree(symbol_state)
+        symbol_state = _zero_tree(symbol_state, mask)
         return (sub, sym, (stm, lang, feedback), latches, percept, field_state, symbol_state)
 
     @staticmethod
@@ -2463,6 +2466,10 @@ class Attends:
                         viterbi_carry = WffRound.credit(self.model.languageSpace, state.chooser,
                             viterbi_carry, cursor, features, chosen, cost, episode, active,
                             scheduled[11][4], immediate, pushing, edits, grammar, node, rule)
+                if getattr(s.attention_network, 'downward', None) is not None:
+                    net = s.attention_network
+                    command = GraphPump.highlight(command, net.emphasis(scheduled[-1]),
+                                                  net.encoding._geometry, issuing)
                 inputs, buffer, expected, focus = self.model.reverse(command, field=None)
                 if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                     # Explicit replay inspects the committed entry with its
@@ -2654,8 +2661,14 @@ class Attends:
                     packed = getattr(self.model, '_packed_replay', None)
                     report = getattr(self.model, '_report_stream_rounds', False)
                     if programs:
+                        cutoff = stream_plan.refill_until
+                        if stream_plan.latest_start is not None:
+                            # Prove each deferred successor really was too
+                            # late for its own cap, independently per lane.
+                            at = final_completed.clamp_max(stream_plan.max_packed - 1)
+                            cutoff = 1 + stream_plan.latest_start.gather(1, at[:, None]).flatten()
                         used = packed.end(stopped, final_completed, final_active_hist, final_seg_hist,
-                                          stream_plan.refill_until, packet, publish)
+                                          cutoff, packet, publish)
                     else:
                         if pump:
                             packet.require(stopped, 'single pump exhausted its schedule before all lanes drained')
@@ -3664,6 +3677,7 @@ class Attends:
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)
         critic = getattr(s.attention_network, 'sigma_pi_critic', False)
+        highlight = ()
         if view is None:
             cognitive, held_stack, record = self._round_view(
                 state, rounds, inputs, held_stack, buffer, pool_carry, words_left, direct=leaf is not None)
@@ -3671,14 +3685,19 @@ class Attends:
                 # The pump has already read its active percept window. Only the
                 # separate look network consumes the padded percept projection.
                 encoded = s.attention_network.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf)
+                kwargs = {}
+                if getattr(s.attention_network, 'downward', None) is not None:
+                    hidden = s.attention_network.units(encoded)
+                    kwargs['hidden'] = hidden
+                    highlight = (hidden,)
                 if critic:
                     from Proprioception import control_phase
                     phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
                     from Proprioception import attended_where
                     region = attended_where(encoded.proprio, rounds.history.logits.size(-1), self._blink_column)
-                    attention = s.attention_network.decide(encoded, None, phase, region)
+                    attention = s.attention_network.decide(encoded, None, phase, region, **kwargs)
                 else:
-                    attention = s.attention_network.decide(encoded, None)
+                    attention = s.attention_network.decide(encoded, None, **kwargs)
             elif committed is None:
                 attention = s.attention_network(cognitive)
             else:
@@ -3773,6 +3792,7 @@ class Attends:
                 import WffRound
                 extra = (WffRound.plan(self.model, chooser, held_stack, grammar[2][1], scores,
                                        idle, push, rule, availability, open_rows & ~rounds.closed),)
+            extra += highlight
             if (critic or hasattr(s.attention_network, 'local_cost')) and self.model.training:
                 # Read the actual masked draw, including the idle action. Map
                 # compact executable columns back to the permanent menu rows.

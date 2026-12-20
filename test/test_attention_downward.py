@@ -1,0 +1,139 @@
+"""Compact emphasis, sensory contact and temporal ownership."""
+from dataclasses import dataclass
+from types import SimpleNamespace as NS
+
+import torch
+
+import GraphPump as pump
+from ConceptGeometry import Geometry
+from HostReads import HostReads, accelerator_rules
+
+
+def test_highlight_steers_next_encounter_and_keeps_the_observation():
+    from SensoryCortex import select
+    from Salience import visualize
+    from test_cs_sparse_weights import _cs, _mint_row
+    from test_open_attend import _order_zero
+    from symbol_fixtures import readable
+
+    owner = _cs(nS=128, order=3)
+    seats = [_mint_row(owner, 0, owner.new_concept()) for _ in range(2)]
+    readable(owner, *seats)
+    _order_zero(owner, (seats[0], 0, 1.), (seats[1], 1, 1.))
+    geometry = Geometry(torch.tensor(seats), torch.ones(2, dtype=torch.bool), None, (2,))
+    reader = NS(_walk_state=NS(owner=owner), model=NS(languageSpace=NS(TREE_OPERATORS=[])))
+    current = torch.zeros(2, owner.nVectors, 2)
+    inputs = NS(current=current)
+    live = torch.tensor([True, False])
+    tick = pump.Descent(reader, inputs, inputs, None, None, live, None, (), None)
+    from AttentionNetwork import AttentionNetwork
+    from LookNetwork import sigma_pi_stack
+    head = sigma_pi_stack(4, 4, 4)
+    with torch.no_grad():
+        head.stages[0].pi.raw.fill_(.25)
+        head.stages[-1].sigma.weight[1].fill_(1.)
+    net = NS(encoding=NS(concept_dim=2, order_caps=(2,)), downward=head,
+             write_start=torch.tensor(-6.), SIGMA_PI_LOGIT_SCALE=AttentionNetwork.SIGMA_PI_LOGIT_SCALE,
+             _directions=lambda like: (torch.eye(2),))
+    emphasis = AttentionNetwork.emphasis(net, torch.ones(2, 4))
+    assert (emphasis.sum((1, 2)) <= 1.).all()
+    command = pump.intent(pump.highlight(tick, emphasis, geometry, live))
+    assert not current.any() and not command.source[:, 1].any()
+    expected = visualize(owner, command.source, [0, 1]).squeeze(2)
+    drive = torch.zeros(2, 2, 65)
+    drive[0, :, :-1] = 1
+    drive[1, :, -1] = 1
+    bank = NS(indexed=NS(factors=(drive,)))
+    own = torch.ones(2, 65)
+    index = torch.arange(65).expand(2, -1)
+    chosen, _ = select(bank, own, expected, None, None, index, own.bool(), 64)
+    assert chosen[:, -1].tolist() == [64, 63]
+
+    @dataclass
+    class Percepts:
+        values: torch.Tensor
+
+    raw = Percepts(torch.stack((drive, torch.zeros_like(drive)), -1))
+    contact = pump.gate(raw, expected, 1.)
+    assert contact.values[1, 0, -1, 0] > 0
+    assert not contact.values[0].any()
+
+    # A clean peer still contributes an order-zero sample. The transient
+    # request supplies expectation but never becomes its own observation.
+    from SentenceAttends import LookInputs
+    inputs = LookInputs.of(None, current.clone(), None, current, None, None, None, None)
+    reader._walk_state.bank = NS(row_ids=torch.arange(2))
+    reader._walk_state.attention_network = NS(viterbi_credit=True)
+    receipts = []
+    tick = tick._replace(inputs=inputs, before=inputs, active=torch.ones_like(live),
+                         observed=raw, learning=receipts)
+    edited = pump.intent(pump.highlight(tick, emphasis, geometry, live))
+    _, _, expected, _ = pump.manifest(edited._replace(down=edited.source))
+    assert expected[1, 0, 0] > 0
+    assert len(receipts) == 1
+    _, observations, _, decoded, down = receipts[0][2]
+    assert observations[:, 1].any()
+    assert not any(x[:, 0].any() for x in (observations, decoded, down))
+    assert not tick.before.current.any()
+
+
+def test_single_descent_silent_start_and_live_seat_limit(tmp_path, monkeypatch):
+    from test_item18_expect import lesson
+    from test_item17_places import nominate
+    from Assessment import begin_echo_lesson
+    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done',
+                   architecture_overrides={'attentionDownward': 'true'})
+    try:
+        begin_echo_lesson(model, include_act=True)
+        model.eval()
+        nominate(model, ('alpha',))
+        events = []
+        def trace(name):
+            original = getattr(pump, name)
+            def call(*args, **kwargs):
+                events.append(name)
+                if name == 'highlight':
+                    command, emphasis, geo, issuing = args
+                    assert emphasis.shape == (len(issuing), len(geo.rows), 2)
+                    assert not emphasis.any()
+                    highlighted = original(*args, **kwargs)
+                    assert torch.equal(highlighted.highlighted[0].squeeze(2).transpose(0, 1),
+                                       command.inputs.current)
+                    return highlighted
+                return original(*args, **kwargs)
+            monkeypatch.setattr(pump, name, call)
+        for name in ('cognize', 'highlight', 'imagine'):
+            trace(name)
+        model.understand(model.inputSpace.prepInput(['alpha']))
+        assert events and events == ['cognize', 'highlight', 'imagine'] * (len(events)//3)
+    finally:
+        model.End()
+
+
+def test_field_credit_stops_at_rollover(monkeypatch):
+    import LocalLearning as learning
+    from AttentionNetwork import OperatorCritic
+    from LookNetwork import sigma_pi_stack
+    from ViterbiCredit import CostTape
+    critic = OperatorCritic(('a',), 12, normalized=True)
+    network = NS(critic=critic, downward=sigma_pi_stack(4, 4, 4), write=None, width=4, field_width=4)
+    state = torch.rand(3, 2, 12)
+    tape = CostTape.empty(state, 3, 2, 12)._replace(
+        state=state, active=torch.tensor([[True, True], [True, True], [False, True]]),
+        episode=torch.tensor([[0, 0], [0, 1], [0, 1]]))
+    dx = torch.zeros_like(state)
+    dx[:, :, -7:-3] = .5
+    monkeypatch.setattr(learning, 'cost_proposals', lambda *a: (torch.zeros_like(critic.coverage), dx))
+    corrections = []
+    original = learning.real_target
+    def capture(stack, x, delta, submit):
+        corrections.append(delta.clone())
+        return original(stack, x, delta, submit)
+    monkeypatch.setattr(learning, 'real_target', capture)
+    update = learning.LocalTrainingStep(.1)
+    with accelerator_rules(), HostReads() as reads:
+        update.cost_credit(network, tape, tape.cost)
+    reads.assert_boundary()
+    assert corrections[0][:, 0].tolist() == [.5, 0., 0., .5]
+    update.publish_offline()
+    assert network.downward.stages[-1].sigma.weight.abs().sum() > 0

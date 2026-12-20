@@ -321,13 +321,20 @@ class AttentionNetwork(nn.Module):
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
+        self.downward = None
+        self.field_width = 0
+        if TheXMLConfig.get('architecture.attentionDownward', default=False) and encoding.concept_dim:
+            # Two query directions per conceptual order. Project only onto
+            # the packed codebook, so seat churn never resizes parameters.
+            self.field_width = 2 * encoding.concept_dim * len(encoding.order_caps)
+            self.downward = sigma_pi_stack(self.width, self.field_width, min(32, self.width))
         if self.sigma_pi_critic:
             names = operation_layer._rule_owner.rule_names
             if len(names) != menu_size:
                 raise ValueError('Attention menu and cost critic disagree')
             from architecture import WHERE_WIRES
             self.region_width = WHERE_WIRES
-            self.critic = OperatorCritic(names, self.width + own + self.region_width + 3,
+            self.critic = OperatorCritic(names, self.width + own + self.region_width + self.field_width + 3,
                 int(TheXMLConfig.training('sigmaPiCostHidden', 8)))
         if self.use_sigma_pi:
             self._own = own
@@ -500,6 +507,43 @@ class AttentionNetwork(nn.Module):
             hidden = hidden + self.stm_proj(encoded.stm.to(**like))
         return F.relu(hidden)
 
+    def _directions(self, like):
+        enc = self.encoding
+        geo = enc._geometry
+        if geo is None:
+            raise RuntimeError('attentionDownward needs the admitted geometry')
+        weights, inv = enc._codebook_weights_and_inv_norm(like.device, torch.float32)
+        unit = weights.detach().float() * inv.detach()[:, None] * geo.live[:, None]
+        return unit.split(geo.order_widths)
+
+    def field_read(self, fields):
+        """Current paired centroids from the exact pump_fields packing."""
+        enc = self.encoding
+        geo = enc._geometry
+        if geo is None or (4 * enc.rows > enc.fields_width and 5 * len(geo.rows) > enc.fields_width):
+            return fields[:, :self.field_width]
+        if 4 * enc.rows <= enc.fields_width:
+            physical = fields[:, :2*enc.rows].reshape(len(fields), enc.rows, 2)
+            current = physical.index_select(1, geo.rows)
+        else:
+            current = fields[:, :5*len(geo.rows)].reshape(len(fields), -1, 5)[..., :2]
+        with torch.autocast(fields.device.type, enabled=False):
+            return torch.cat([(x.float().transpose(1, 2) @ w).flatten(1)
+                              for x, w in zip(current.split(geo.order_widths, 1),
+                                              self._directions(fields), strict=True)], 1)
+
+    def emphasis(self, h):
+        from LookNetwork import sigma_pi_read
+        with torch.autocast(h.device.type, enabled=False):
+            query = sigma_pi_read(self.downward, h.float()).float().reshape(
+                len(h), len(self.encoding.order_caps), 2, self.encoding.concept_dim)
+            logits = torch.cat([q @ w.T for q, w in zip(query.unbind(1), self._directions(h),
+                                                          strict=True)], -1).transpose(1, 2)
+            start = self.write_start.float()
+            strength = (torch.sigmoid(start + logits * self.SIGMA_PI_LOGIT_SCALE)
+                        - torch.sigmoid(start)).relu()
+            return strength / strength.sum((1, 2), keepdim=True).clamp_min(1.)
+
     def percepts(self, h):
         """Attention's own percepts ``[B, own]`` for this round. The write
         is not detached."""
@@ -607,10 +651,10 @@ class AttentionNetwork(nn.Module):
             return (sigma_pi_read(self.value_head, h).to(h.dtype) * self.SIGMA_PI_VALUE_SCALE).squeeze(-1)
         return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
 
-    def decide(self, encoded, stm, phase=None, region=None):
+    def decide(self, encoded, stm, phase=None, region=None, *, hidden=None):
         """Score a shared committed encoding without running the encoder twice."""
         units = None if torch.compiler.is_compiling() else getattr(self, '_compiled_units', None)
-        h = self.units(encoded) if units is None else units(self, encoded)
+        h = hidden if hidden is not None else (self.units(encoded) if units is None else units(self, encoded))
         if self.sigma_pi_critic:
             if phase is None:
                 phase = h.new_zeros(len(h), 3)
@@ -618,7 +662,8 @@ class AttentionNetwork(nn.Module):
             prior = encoded.proprio[:, -self.own:]
             if region is None:
                 region = h.new_zeros(len(h), self.region_width)
-            state = torch.cat((h, prior, region.to(h), phase.to(h)), 1).detach().float()
+            contact = (self.field_read(encoded.fields),) if self.downward is not None else ()
+            state = torch.cat((h, prior, region.to(h), *contact, phase.to(h)), 1).detach().float()
             cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
             q = self.critic(state) if cost is None else cost(self.critic, state)
             logits = -self.SIGMA_PI_LOGIT_SCALE * q
