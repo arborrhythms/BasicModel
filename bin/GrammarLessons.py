@@ -144,26 +144,45 @@ class ComposeLessonStates:
 
     A round visited again replaces its rows' observations. The current
     attempted mask filters the observations that construct the lesson.
+
+    A round only retains tensors. The host reads them once, when the first
+    lesson is built from a sentence that has already ended.
     """
     def __init__(self):
         self.rounds = {}
+        self.pending = []
 
-    def record(self, slot, window, kwargs, route):
+    def record(self, slot, window, kwargs, route, applied=None):
+        """Retain one round: ``route`` is the choice made there and
+        ``applied`` (``[B]``), where given, the rows whose tree it changed."""
         if slot is None:
             raise ValueError('constituent lesson needs an addressed compose round')
-        payload = detached_state(dict(window=window, kwargs=kwargs))
-        for row in route['valid'].nonzero().flatten().tolist():
-            key = int(slot[row] if torch.is_tensor(slot) and slot.ndim else slot)
-            references = kwargs.get('reference_data') or {}
+        valid = route['valid']
+        kind = route['kind'] if applied is None else torch.where(applied, route['kind'], 0)
+        bind = route.get('bind', torch.zeros_like(valid))
+        slots = torch.as_tensor(slot, device=valid.device).expand(len(valid))
+        action = route.get('action', torch.full_like(slots, -1))
+        facts = torch.stack([value.long().to(valid.device) for value in (
+            valid, slots, kwargs['load_depth'], kind, route['position'], route['op'], bind, action)])
+        self.pending.append((facts.detach().clone(), detached_state(dict(window=window, kwargs=kwargs)),
+                             route['probabilities'].detach().clone()))
+
+    def settle(self):
+        """Read the retained rounds on the host, in the order they ran."""
+        pending, self.pending = self.pending, []
+        if not pending:
+            return
+        table = torch.stack([facts for facts, _, _ in pending]).tolist()
+        for (_, payload, probabilities), facts in zip(pending, table):
+            references = payload['kwargs'].get('reference_data') or {}
             dummies = references.get('binary_bind_dummy', ())
-            bound = bool(route.get('bind', torch.zeros_like(route['valid']))[row])
-            open_bind = bound and bool(dummies) and bool(dummies[int(route['action'][row]) % len(dummies)])
-            self.rounds[row, key] = dict(payload, row=row, open_bind=open_bind,
-                depth=int(kwargs['load_depth'][row]),
-                kind=int(route['kind'][row]), position=int(route['position'][row]),
-                operation=int(route['op'][row]), slot=key,
-                stack_arity=1 if bool(route.get('bind', torch.zeros_like(route['valid']))[row]) else 2,
-                observed_probabilities=route['probabilities'][row].detach().clone())
+            for row, (valid, slot, depth, kind, position, operation, bind, action) in enumerate(zip(*facts)):
+                if not valid:
+                    continue
+                self.rounds[row, slot] = dict(payload, row=row, slot=slot, depth=depth, kind=kind,
+                    position=position, operation=operation, stack_arity=1 if bind else 2,
+                    open_bind=bool(bind and dummies and dummies[action % len(dummies)]),
+                    observed_probabilities=probabilities[row])
 
     def sentence(self, row, positions, *, attempted):
         """The student's rounds of one sentence in the order they were run,
@@ -171,6 +190,7 @@ class ComposeLessonStates:
         the sentence's loop, so the columns are in order; ``positions`` are
         the words in the order they arrived, and a word is on the stack
         before the first round recorded at a depth that needs it."""
+        self.settle()
         positions = positions.tolist()
         source = {position: index for index, position in enumerate(sorted(positions))}
         stack, states, operations = [], [], {}

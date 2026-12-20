@@ -2082,8 +2082,11 @@ class Attends:
                     buffer = buffer._replace(surface=surface)
                 closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
                 if not parallel:
+                    lesson = GraphTree.observe(self.model, state.chooser, rule, column, grammar,
+                                               rounds_left=state.limit - column, closing=closing)
                     grammar, inputs, node, seed, missed = GraphTree.attach(
                         self.model, state.chooser, rule, column, grammar, inputs)
+                    GraphTree.observed(self.model, state.chooser, rule, lesson, missed)
                 if not parallel and bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
                     from IdentityCredit import bind_round
                     if not torch.compiler.is_compiling():
