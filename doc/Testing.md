@@ -11755,3 +11755,23 @@ python test/learning_factorial.py --batch-size 48 --depth 4 --bricks 4 --trial "
 Report warm words/s, steady graphs/rebuilds, peak driver MiB, live ports and
 open/scan/commit times. The >200 words/s target, the WFF throughput gap,
 B=48 peer wait and cold-to-warm reuse remain hardware checks.
+
+## Item 1.0 clean baseline on ArborStudio (`68a03700fe`)
+
+Merged `origin/codex/item10-cpu-closure` (`f7030d3e6b`) onto `835befc535` (`258/258` CPU tests passed), added the approved Attention on Cognitive State spec ([2026-12-20-attention-on-cognitive-state.md](plans/2026-12-20-attention-on-cognitive-state.md), `68a03700fe`, `148/148` doc links), and ran the sequential MPS `bf16` / native MLX baseline sweep on `ArborStudio.local` (`normalizationUnexplainedMass=true` default, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `B=48 S=4`, `4` bricks, `--seed 1 --no-backprop --sigma-pi-cost-critic`).
+
+| Run | Aggregate / Steady `words/s` | Brick 0 / 1 / 2 / 3 `words/s` | Rebuilds / graphs | Word units | Peak memory | Status |
+|---|---:|---|---|---|---|---|
+| **`mlx-native` default** | **153.58 / 159.95** | 180+ / 171 / **165.29** / **146.27** | `false × 4` / `0` | **100.0%** | `1,281.9 MiB` MLX (`8,232.8 MiB` drv) | `EXIT=0` |
+| **`mlx-brick` default** | 48.28 / **64.65** | 28.87 / 68.22 / 64.65 / 61.41 | B0 `true`, B1–3 `false` / `0` | **100.0%** (was `13.0%`) | `7,575.3 MiB` MLX (`8,880.5 MiB` drv) | `EXIT=0` (`open≈0.5s`, `scan≈4.8s`, `commit≈0.7s`; `carry=914.7`, `fixed=86.5`, **`saved=1,774.9`**, `open_active=1,813.4`, `scan_active=2,518.7 MiB`) |
+| `inductor` base (`--submit-every 0`) | 73.04 / — | 43.40 / 103.08 / 102.85 / 95.24 | `graphs: 30 / 1 / 0 / 0` | **100.0%** | `8,000.0 MiB` drv | `EXIT=1` (`--require-warm` on B1 graph) |
+| `inductor` ring (`120`) | 83.22 / **111.90** | 52.32 / 104.12 / **121.73** / 109.85 | `rb=0`, `wait=804/664/828/748`, `tail=0` | **100.0%** | `9,264.0 MiB` drv | `EXIT=1` (`--require-warm` on B1 graph) |
+| **`inductor` ring + `--pack-drain`** | 83.66 / **113.11** | 51.81 / 104.68 / **122.84** / **111.82** | `rb=0`, `wait=768/524/680/796`, `tail=0` | **100.0%** | `9,460.0 MiB` drv | `EXIT=1` (`--require-warm` on B1 graph) |
+| `inductor` dynamic + `--parallel-wff --pack-drain` | — | — | — | — | OOM (`8.49+1.54 > 9.83 GiB` cap) | `EXIT=1` |
+
+**Additional baseline gates on `68a03700fe`:**
+- **`mlx-brick` Metal ring parity (`B=2 depth=2 rounds=32`):** still diverged on `reconstruction`, `strokes`, and `parameters` (`Brick 1`: `identity.basic.pi.raw_values` `max_abs=1.0`, `changed=32`; `what.W` `max_abs=0.2082`, `changed=88`).
+- **`mlx-native` `--dynamic --parallel-wff --compare-drain --audit-learning`:** hit `NotImplementedError: logit` (`torch.ops.aten.logit.default`) at `NativeScan.py:250`.
+- **`inductor-round` Metal ring parity:** hit PyTorch Inductor MPS bug `TypeError: empty(): argument 'dtype' must be torch.dtype, not str` inside `bitwise_and` (`dtype_propagation.py`).
+- **`verify_opt_in_stages.py` (`B=4 bricks=2`, MPS `bf16`):** `expectation`, `isolation`, and `producer-b4` passed (`0`); `base`/`project`/`sensory`/`combined` hit `--require-warm` on 2 bricks; `three-b4` and `four-b4` hit `RuntimeError: expected mat1 and mat2 to have the same dtype, but got: c10::BFloat16 != float`.
+- **`learning_factorial.py` (`B=4 depth=2 bricks=2`, MPS `bf16`, `12/12` cells `EXIT=0`):** Brick 0 / Brick 1 `input_reconstruction` — `0000`: `0.6356 / 0.7111`, `0010`: `0.6494 / 0.6834`, `0011`: `0.6498 / 0.8141`, `1000`: `0.6459 / 0.7616`, `1010`: `0.6611 / 0.6607`, **`1011`: `0.6615 / 0.8411`**, `1110`: `0.6611 / 0.6607`, **`1111`: `0.6615 / 0.8411`**. Notice `bind-target-critic` + `normalize-concepts` accounts for a **`+0.180`** Brick-1 reconstruction jump (`0.6607 → 0.8411`).
