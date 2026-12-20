@@ -10419,3 +10419,201 @@ Merged `origin/codex/placement-drain-parthood` (`3d9592a954`) into `main` (`ca71
 - **Gate 2 — Inductor `make bench_graph BENCH_GRAPH_ARGS="--activation-placement"` (`B=48 S=4`):** **`114.99 words/s`** steady (`2,400` words / `467` sentences in `20.871s`; Brick 2 peaked at **`129.74 words/s` / `25.03 sent/s`**, Brick 3 **`119.82 words/s` / `23.88 sent/s`**), **`0`** steady graphs, `rewound: 0`, peak sampled driver **`9,028.0 MiB`**, exact matching losses `0.627501 / 0.721774 / 0.778343 / 0.748673`. No throughput regression from tiled `PumpPlacement`.
 - **Gate 3 — Fresh `MM_early.xml` `Teacher.py --gate --single-pump --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic --activation-placement` (eager `MPS bf16`):** **PASS** — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`57.61s`**, `speed 1.600`, `chart_speed 5.158`.
 - **Diagnostic Check 4 — `PumpPrograms` `B=48` drain isolation (`--rounds-per-commit 120 --prewarm --check-drain`):** `where_max_error` was **`0.0`** on all 4 bricks (tiled `.where` is bit-exact on MPS `bf16`). Bricks 0–1 had `round_builds: 0` and `replay_differences: {}` (`0.628841`, `0.697841`); Bricks 2–3 triggered `round_builds: 1` and diverged in `input_reconstruction` (`0.747490` vs `0.746722`, `0.709943` vs `0.737896`). Steady throughput was **`105.43 words/s`** (`9,664 MiB` driver) with `all_done_tail: 528` (`11 × 48` ticks) and `waiting_for_peers: 664–828` lane-rounds per brick. Keep `roundsPerCommit=0`.
+
+### Downward attention and bounded replay
+
+Base `dd49747d2f`. CPU FP32 verification used `BASICMODEL_DEVICE=cpu
+MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+MODEL_COMPILE=none PYTHONPATH=bin:test`. The production defaults remain
+sparse and column-normalized, with placement and downward emphasis off
+and zero programmed rounds per commit.
+
+**Attention.** The [downward pass](plans/2026-12-19-attention-downward-pass.md)
+uses one pair of query directions per order and projects them only onto
+the admitted codebook. The sigmoid subtracts the resting response at
+`requestReadStart`. The increment has a shared unit budget. An explicit
+STM request retains its original source. Changed lanes withhold the
+order-zero witness and coordinate correction for that tick. One receipt
+still enters the local learner. This trades some reconstruction samples
+for isolation without a second inverse. The critic gets a read-only
+paired field slice before the phase bits. Only the previous head receives
+the next linked correction. This changes the critic input width, so use
+a fresh recipe for the experiment.
+
+```sh
+python bin/Teacher.py --gate --model data/MM_early.xml --single-pump \
+  --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic --attention-downward
+python test/probe_brick_host_boundary.py --tree-pump --seed 1 --no-backprop \
+  --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --submit-every 0 \
+  --timeline --bricks 2 --batch-size 2 --column-normalized-sigma-pi --queue-audit \
+  --solve-audit --decomposition-audit --attention-downward
+```
+
+Reload age **1.00**, 70.02 s, speed 3.1071, chart speed 3.4964,
+8/8 one word, 8/8 recognise a form, 19/19 echo, 10/11 Felix.
+The tree probe exited 0 with 0/0/0 producer reads and zero direct solves,
+iterative solves, native decompositions and post-init Jacobi calls.
+The steady brick processed 31 words at 0.99 words/s under audit.
+The integration test counts a single typed ascent, highlight and descent
+per round. In a 65-way competition the illuminated last occurrence entered
+a 64-seat cortex on the next encounter with no location override.
+
+**Window and drain.** Principal and product routes share one aggregate
+reading. Reverse refresh reuses the published sign split, principal
+addresses and gains. Unchanged lanes retain their original normalized
+page and sums. The fixed-shape accelerator path still evaluates products
+for clean lanes. A dynamic nonzero or scalar predicate would add a host
+wait. The tests compare the incremental correction to a fresh signed
+projection and check preserved means and held readings.
+
+The original VM baked input extents into the instruction hash. A shape
+change alone was sufficient for a cache miss. Integer-list ports now
+bind the actual extents at call time. Scalar operator constants remain
+part of the key. On a miss the prewarm benchmark reports `ROUND_MISS`
+with the first differing instruction and both lengths. CPU did not
+reproduce the historical MPS-only loss divergence. Capture that diagnostic
+on ArborStudio before attributing its cause to a particular constant.
+
+Where the cutoff covers every first sentence, the drain reserves the
+excess of the largest cap over a one-unit cap. The previous worst case
+was cutoff minus one plus the largest cap. A 12-tick minimum thus saves
+11 ticks, or 528 offered lane-rounds at B=48, when that worst case binds.
+The device tests each next sentence against its own latest safe start
+and the packet verifies early stops against that same deadline. An
+unstarted sentence stays queued. This rule can change the trained prefix.
+It does not guarantee that all idle ticks disappear.
+
+```sh
+python test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph \
+  --sigma-pi-cost-critic --sentences-per-brick 4 --submit-every 0 --timeline \
+  --batch-size 2 --bricks 4 --rounds-per-commit 120 --prewarm --check-drain --require-warm
+```
+
+| CPU brick | Words | Reconstruction | Bound | All done slots | Waiting slots |
+|---|---:|---:|---:|---:|---:|
+| 0 | 33 | 0.7023586631 | 152 | 0 | 8 |
+| 1 | 31 | 0.7652564049 | 160 | 24 | 20 |
+| 2 | 31 | 0.8173050880 | 148 | 0 | 20 |
+| 3 | 33 | 0.7742155194 | 152 | 0 | 8 |
+
+All four measured programs matched fresh rehearsal exactly, with zero
+round builds, zero graphs and zero tile discrepancy. Steady 95 words in
+28.989 s (3.28 words/s). At cutoff 48 all four also matched, with 43
+steady words in 28.834 s (1.49 words/s). These are CPU checks. Repeat
+at B=48 S=4 in MPS BF16 Inductor. Measure speed separately without the
+tile diagnostic. Keep programmed rounds off until matching reconstruction
+and more than 115 words/s. Compare downward on/off at the ordinary
+S=4 setting with a 3% overhead limit.
+
+### Indexed MLX admission
+
+An input-count change was only part of the specialization. On CPU
+B=2 S=4 the initial trace had 702 input tensors and 43,205 outer FX
+nodes. The next had 912 tensors and 44,057 nodes. The additional inputs
+included many small index tables. Initial ring allocation disappeared
+and admission writes changed. A padded argument list alone cannot make
+the first instruction sequence valid for the second brick.
+
+The opt-in benchmark rehearses two pages on a disposable student and
+serializes only tensor layouts, operations and scan structure. It packs
+live inputs and published outputs into separate fixed-capacity banks per
+dtype. A host-supplied admission index selects one of two instruction
+chains inside one MLX delegate. Only the selected chain runs. The next
+brick repacks the actual published weights. Unknown shapes or operations
+require a new plan and fail before publication. The live binder still
+traces FX metadata on every brick. This is a bounded two-program plan,
+with additional conversion and memory costs for the second chain.
+
+A full-model cross-process comparison exposed identical operations with
+different ordering of 1,228 published tensors. Sorting the receipts by
+instruction order removed the effect of Python object-ID reuse. Two
+additional boolean masks sometimes survived until publication on the
+second brick. Moving the recursive grammar reset out of its closure
+removes that cycle without collecting garbage per brick.
+
+On ArborStudio use a separate measurement for each precision. Set
+`BASICMODEL_DEVICE=cpu` for ExecuTorch staging, `MODEL_AMP=bf16`,
+`MODEL_COMPILE=mlx` and the bounded CPU settings above. First check
+`--mlx-admit fx`, then run the delegate command.
+
+```sh
+python test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph \
+  --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 16 \
+  --submit-every 0 --timeline --bricks 2 --mlx-admit delegate
+```
+
+**Host attribution.** The [earlier 10.640 s caller CPU measurement](#full-bf16-training-page-execution-on-arborstudio)
+was already inside a bound invocation. Neither a Python retrace nor a
+second conversion explains that interval. The CPU B=2 recurrent FX
+body had 8,540 nodes, including 766 selections, 710 unsqueezes, 688
+views and 355 scalar tensor constructions per tick. Counts are before
+lowering. They do not establish which MLX kernels ran or how much time
+each took. Scan interpretation, array construction, dispatch and output
+materialization are candidates even when there are zero portable kernels.
+
+Use `mlx.bind_s`, `prepare_s`, `caller_execute_s`, `process_execute_s`,
+`execute_s`, scan counts and bank bytes to isolate those phases. Sample
+the caller during `method.execute` with Time Profiler and align the
+interval with Metal System Trace. Compare two scan lengths at fixed
+batch and bank capacity. Linear caller growth with tick count and gaps
+between launches would justify hoisting scalar constants and fusing
+selection masks first. A large constant tail warrants measuring bank
+writeback and synchronization first. Verify both reconstructions, the
+single serialized delegate, no portable calls, and `rebuilt=false` on
+the second invocation. Exclude the rehearsal and conversion from
+steady words/s and report them separately.
+
+**Indexed replay receipt.** With `--mlx-admit fx` at B=2 S=4, six
+membership lists changed length between runs despite identical outer
+and recurrent instruction sequences. Pure index-fill lists now repeat
+a live index to a capacity bucket (minimum 64). An empty list has
+its own layout. Additive or mixed-use ports are never padded this way.
+The binder settles remaining weak references once before choosing
+published outputs. This host work is outside the scan.
+
+| Brick | Original inputs | Fixed inputs including selector | Input bytes | Scan ticks | Binding ms | CPU FX words/s | Reconstruction |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 702 | 7 | 173,364,550 | 151 | 44.15 | 1.52 | 0.7023586630821228 |
+| 1 | 912 | 7 | 173,364,550 | 147 | 25.35 | 1.36 | 0.771428108215332 |
+
+Both losses and the 33/31 word counts matched the unbanked FX rehearsal.
+Binding measures signature validation and packing after tracing. The
+small two-case delegate tests exercised actual method reuse with fresh
+weights, two scan lengths and zero portable kernels. The large-model
+numbers above are CPU reference timings. The full B=16 BF16 native
+conversion, driver high water, second-call method reuse and host sampling
+are still required on ArborStudio.
+
+**Default-path parity and timing caveat.** Ran the ordinary B=2 S=4
+seed-1 CPU benchmark with sparse graph, no backpropagation, column
+normalization and the cost critic, with both experimental flags off.
+On both `dd49747d2f` and this branch the losses equaled those in the
+indexed FX table, with 33 and 31 words respectively. SHA-256 over
+sorted parameter names and contiguous raw bytes matched exactly after
+each update (prefixes `27f369724174` and `a3349390508b`). Separate runs
+on the shared CPU measured **4.20 vs 1.99 words/s** steady, so the
+end-to-end measurement did not establish an improvement.
+
+To separate the kernel changes, alternated the old and new functions
+on the same live B=2 inputs at each of four orders. Disabled duplicate Oja
+sampling for the timing calls only. The selected ascent outputs, refresh
+sums and refreshed evidence matched bitwise. Summing per-order median
+caller times over ten alternating pairs after two warmups gave 4.506 vs
+4.215 ms for ascent windows and 1.893 vs 1.660 ms for reverse refresh.
+This does not explain the separate wall-time gap. Rerun whole bricks
+on an isolated worker before drawing a speed conclusion.
+
+**Test receipts.** Bounded runs had 62 passes across PumpPrograms,
+continuous refill, sparse graph, log-chart ascent and pre-GPU cleanup,
+86 passes across no-backprop, downward attention, defaults, single
+pump and sensory cortex, then 188 passes across the strengthened
+downward tests, defaults, document links, document covers and MLX
+training. These groups overlap. Only TorchScript deprecation and
+ExecuTorch experimental-API warnings appeared. The two real-model
+B=1 S=4 tests at budgets 1 and 5 compared both consecutive bricks
+across eager, unbanked FX and indexed FX. Input byte digests, motor
+outputs, ring cursors, losses and all named parameter digests matched
+exactly. A final run of the downward audit with
+`--rounds-per-commit 24` also exited 0 with 0/0/0 producer reads,
+zero solves and decompositions, zero Jacobi calls and nine row inverse
+applications per batch. Steady throughput under audit was 0.78 words/s.
