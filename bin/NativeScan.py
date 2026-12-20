@@ -13,6 +13,12 @@ def _axis(x, dim, index):
 def _lower(mx, op, args, kw, dtype, shape):
     """Functional ATen subset emitted by the recurrent body. Fail closed."""
     x, *a = args
+    if op == "bias_pair":
+        # Preserve the fp32 gain and reciprocal as distinct outputs. A
+        # variable reference cannot be recovered from its normalized gain.
+        denominator = x + a[0]
+        inv = mx.ones_like(denominator) / denominator
+        return inv, x * inv
     if op in ("view", "_unsafe_view", "unsqueeze", "squeeze"):
         return mx.reshape(x, shape)
     if op in ("detach", "alias", "clone", "_to_copy"):
@@ -454,6 +460,8 @@ class ResidentStages:
 class NativeRuntime:
     """Cache one compiled function per layout. The tick count is not a shape."""
 
+    backend = "mlx-native"
+
     def __init__(self, capacity=8):
         if capacity < 1:
             raise ValueError("positive native layout capacity required")
@@ -461,8 +469,6 @@ class NativeRuntime:
         self.methods = {}
 
     def __call__(self, graph, inputs):
-        import mlx.core as mx
-        from BreakPacket import current
         from MLXTraining import Runtime
 
         loop = graph.rounds_0
@@ -480,11 +486,26 @@ class NativeRuntime:
         args = tuple(bindings[v] for v in n.args)
         live = [v.args[1] for v in graph.graph.output_node().args[0]]
         key = (device, Runtime.signature(loop.step, args))
+        return self._run(key, lambda: loop.step, args, live, loop.width, loop.count, start)
+
+    def scan(self, directory, args, live):
+        """Lower the recurrent subgraph on first contact with its tensor ABI."""
+        start = time.perf_counter()
+        child, order, draws, cursor, count, width = directory.rounds
+        key = (child.signature(), order, draws, cursor, width,
+               tuple((x.device, x.dtype, x.shape, x.stride()) for x in args))
+        return self._run(key, lambda: child.module(order, draws, cursor),
+                         args, live, width, count, start)
+
+    def _run(self, key, build, args, live, width, count, start):
+        import mlx.core as mx
+        from BreakPacket import current
+        device = args[0].device
         rebuild = key not in self.methods
         if rebuild:
             if len(self.methods) >= self.capacity:
                 del self.methods[next(iter(self.methods))]
-            self.methods[key] = compile_step(loop.step, args)
+            self.methods[key] = compile_step(build(), args)
         fn = self.methods.pop(key)
         self.methods[key] = fn
         # MPS and MLX submit to distinct command queues. DLPack shares
@@ -502,9 +523,9 @@ class NativeRuntime:
             )
             for x in args
         )
-        state, fixed = arrays[: loop.width], arrays[loop.width :]
+        state, fixed = arrays[:width], arrays[width:]
         valid = mx.array(True)
-        for i in range(loop.count):
+        for i in range(count):
             result = fn(*state, *fixed)
             state = result[:-1]
             valid = valid & result[-1]
@@ -519,8 +540,8 @@ class NativeRuntime:
             "prepare_s": bound - start,
             "execute_s": elapsed,
             "caller_execute_s": time.thread_time() - caller,
-            "ticks": loop.count,
-            "scan_ms": 1000 * elapsed / loop.count,
+            "ticks": count,
+            "scan_ms": 1000 * elapsed / count,
             "mlx_peak_mib": mx.get_peak_memory() / 2**20,
         }
         # The allocators share the same physical pool, but cannot reuse

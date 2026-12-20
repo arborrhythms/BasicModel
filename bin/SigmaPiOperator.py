@@ -104,6 +104,20 @@ def unexplained_bias(activations, unused_mass=None, prev_gain=None, *, dims=(0, 
     return unexplained.clamp_min(eps)
 
 
+def variable_reference(bias, mass):
+    """Return the divisor reciprocal and its reversible two-channel receipt."""
+    if not torch.compiler.is_compiling() and not torch.is_grad_enabled():
+        from BreakPacket import current
+        page = getattr(current(), 'mlx_scan', None)
+        if getattr(getattr(page, 'execute', None), 'backend', None) in ('mlx-native', 'mlx-brick'):
+            from ResidentMLX import bias_pair
+            inv, gain = bias_pair(bias, mass)
+            return inv, DivisiveState(gain, bias)
+    denominator = bias + mass
+    inv = torch.ones_like(denominator) / denominator
+    return inv, DivisiveState(bias * inv, bias)
+
+
 class DividingNeuron(nn.Module):
     """Fixed divisive circuit, one reference neuron for each competition.
 
@@ -126,10 +140,8 @@ class DividingNeuron(nn.Module):
             return evidence, self.unity(evidence, dims)
         if bias and incoming_bias is not None:
             b = incoming_bias.float().clamp_min(MIN_BIAS)
-            denominator = b + evidence.float().sum(dims, keepdim=True)
-            inv = torch.ones_like(denominator, dtype=torch.float32) / denominator
-            normalized = evidence.float() * inv
-            return normalized.to(evidence), DivisiveState(b * inv, b)
+            inv, receipt = variable_reference(b, evidence.float().sum(dims, keepdim=True))
+            return (evidence.float() * inv).to(evidence), receipt
         denominator = partition_divisor(evidence, dims, bias=bias)
         gain = self.reference(denominator)
         # One division per competition, shared by every connected seat.

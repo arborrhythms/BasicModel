@@ -288,7 +288,8 @@ class Page(TorchDispatchMode):
                 if hasattr(layer, '_graph_matrix'):
                     op = layer._graph_matrix.op
                     samples_before[op] = getattr(op, 'sample_count', 0)
-        nested = Page(None, resident=self.resident)
+        native_scan = standalone and getattr(self.execute, 'backend', None) == 'mlx-native'
+        nested = Page(None, resident=self.resident or native_scan)
         with outside(), nested:
             for x in current:
                 nested.node(x)
@@ -315,13 +316,13 @@ class Page(TorchDispatchMode):
                    for x, y in zip(values, ports, strict=True)):
                 raise ValueError('unstable MLX round carry')
             nested.graph.output(tuple(nested.node(x) for x in values))
-        if not self.resident:
+        if not nested.resident:
             nested.graph.eliminate_dead_code()
         inputs = {id(x): node for node, x in nested.inputs.items()}
         changing = set(map(id, ports))
         if any(id(sample) in changing for _, sample, _ in nested.draws):
             raise ValueError('exploration draw used as mutable scan state')
-        fixed = tuple(x for n, x in nested.inputs.items() if (self.resident or n.users) and id(x) not in changing)
+        fixed = tuple(x for n, x in nested.inputs.items() if (nested.resident or n.users) and id(x) not in changing)
         # Preserve interleaved sampling order. Only the rows change with
         # the scan cursor, never the state or the exploration distribution.
         with outside():
@@ -332,8 +333,11 @@ class Page(TorchDispatchMode):
             arrays = {key: torch.stack(rows) for key, rows in samples.items()}
         # Placeholders must follow the explicit carry first, regardless of
         # the order in which the body encountered external tensors.
-        if self.resident:
+        if nested.resident:
             name = 'rounds_0'
+            if native_scan:
+                from ResidentMLX import Directory
+                self.graph = Directory()
             self.graph.bind_loop(nested.graph, inputs, ports, fixed, arrays, count)
             if arrays:
                 cursor = torch.zeros(1, dtype=torch.long, device=current[0].device)
@@ -394,19 +398,26 @@ class Page(TorchDispatchMode):
 
     def _execute_scan(self, name, arguments, ports, width):
         """Lower just one recurrent body. Setup and publication remain eager."""
-        loop = self.graph.call_module(name, tuple(self.node(x) for x in arguments))
         live = [i for i, x in enumerate(ports) if x.numel()]
-        self.graph.output(tuple(self.graph.call_function(operator.getitem, (loop, i)) for i in live))
-        module = torch.fx.GraphModule(self.modules, self.graph)
-        # Staged constants may be views of the same underlying storage.
-        # Only writable ports need isolation from failed method calls.
+        # Native scan binds ports directly in carry order. No FX wrapper,
+        # placeholder reconstruction or generated Python on cache hits.
+        direct = getattr(self.execute, 'backend', None) == 'mlx-native'
+        if direct:
+            originals = arguments
+        else:
+            loop = self.graph.call_module(name, tuple(self.node(x) for x in arguments))
+            self.graph.output(tuple(self.graph.call_function(operator.getitem, (loop, i)) for i in live))
+            module = torch.fx.GraphModule(self.modules, self.graph)
+            originals = (self.inputs[n] for n in self.graph.nodes if n.op == 'placeholder')
         writable = {id(x) for x in ports}
-        originals = (self.inputs[n] for n in self.graph.nodes if n.op == 'placeholder')
         inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format)
                        if id(x) in writable else x.detach().contiguous()
                        for x in originals)
         with torch.autocast(inputs[0].device.type, enabled=False):
-            result = self.execute(module, inputs)
+            if direct:
+                result = self.execute.scan(self.graph, inputs, live)
+            else:
+                result = self.execute(module, inputs)
         values = list(ports)
         for i, y in zip(live, result, strict=True):
             if y.shape != ports[i].shape or y.dtype != ports[i].dtype:

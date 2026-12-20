@@ -248,3 +248,85 @@ def test_round_cache_ignores_outer_page_but_checks_layout_and_arithmetic(monkeyp
     compiled_round(torch.fx.symbolic_trace(add), (sample, weights.T), cache)
     compiled_round(torch.fx.symbolic_trace(lambda x, w: x - w), (sample, weights), cache)
     assert len(compiled) == 3
+
+
+@torch.no_grad()
+def test_native_variable_bias_ports_and_reversal(monkeypatch):
+    from types import SimpleNamespace
+    from torch.fx.experimental.proxy_tensor import make_fx
+    import BreakPacket
+    from NativeScan import _lower
+    from SigmaPiOperator import divider, DivisiveState
+
+    x = torch.rand(7, 3, 4, 2)
+    bias = torch.rand(1, 3, 4, 1)
+    bias[:, 0] = 0
+    def forward(x, b):
+        y, state = divider(x, bias=True, incoming_bias=b)
+        assert isinstance(state, DivisiveState)
+        return y, state.gain, state.bias, divider.reverse(y, state)
+
+    expected = forward(x, bias)
+    page = SimpleNamespace(execute=Engine('mlx-brick'))
+    monkeypatch.setattr(BreakPacket, 'current', lambda: SimpleNamespace(mlx_scan=page))
+    graph = make_fx(forward)(x, bias)
+    calls = [n for n in graph.graph.nodes if str(n.target) == 'basicmodel.bias_pair.default']
+    assert len(calls) == 1
+    for got, ref in zip(graph(x, bias), expected, strict=True):
+        assert torch.equal(got, ref)
+    b = expected[2]
+    inv, gain = _lower(torch, 'bias_pair', (b, x.sum((0,-1), keepdim=True)), {}, None, None)
+    assert torch.equal(gain, expected[1]) and torch.equal(x * inv, expected[0])
+    unit = make_fx(lambda t: divider(t, bias=True))(x)
+    assert all(str(n.target) != 'basicmodel.bias_pair.default' for n in unit.graph.nodes)
+
+
+@torch.no_grad()
+def test_pi_published_offset_preserves_zeros_and_learning_means():
+    from Layers import EPS_LOG
+    from SparseGraph import activation_products, product_support
+    weights = torch.rand(11, 29)
+    x = torch.rand(6, 3, 4, 2)
+    x[0] = 0
+    ids = torch.arange(18).reshape(6, 3)
+    ids[-1] = -1
+    floor = weights.new_tensor(EPS_LOG).log()
+    for narrow in (0, 8):
+        support, minimum = product_support(weights, narrow)
+        packed = torch.stack((weights.T, support.T), 1)
+        rf = support, minimum, False, packed
+        args = x, ids, weights, narrow, True
+        ref = activation_products(*args, rf)
+        result = activation_products(*args, (*rf, floor, weights[narrow:].sum(1)*floor))
+        for actual, expected in zip(result, ref, strict=True):
+            assert torch.equal(actual, expected)
+
+
+def test_native_scan_rebinds_ports_without_warm_fx_construction():
+    from NativeScan import NativeRuntime
+
+    class CPUScan(NativeRuntime):
+        def _run(self, key, build, args, live, width, count, start):
+            if key not in self.methods:
+                self.methods[key] = build()
+            carry = args[:width]
+            for _ in range(count):
+                carry = self.methods[key](*carry, *args[width:])
+            return [carry[i] for i in live]
+
+    engine = CPUScan()
+    for ticks in (3, 5, 2):
+        weight = torch.rand(8)
+        x = torch.rand_like(weight)
+        total = torch.zeros_like(x)
+        def advance(state):
+            value = state[0] + weight
+            total.add_(value)
+            return (value,)
+        actual, = Page(engine).repeat(advance, (x,), ticks, None, standalone=True)
+        expected = torch.zeros_like(x)
+        for _ in range(ticks):
+            x = x + weight
+            expected += x
+        assert torch.equal(actual, x) and torch.equal(total, expected)
+    assert len(engine.methods) == 1

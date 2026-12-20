@@ -255,15 +255,22 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
         # banks retain their output seats without reading any established rows.
         skip = narrow if rf is not None and rf[2] else 0
         n = narrow - skip
-        if rf is not None and len(rf) == 4:
+        packed = rf is not None and len(rf) >= 4
+        if packed:
             # The exponent and support test use the same input address.
             # Gather them as one contiguous record per occupied seat.
             pair = rf[3].index_select(0, safe.flatten()).view(*safe.shape, 2, len(weights)-skip)
             w, checks = (pair * valid[..., None, None]).transpose(1, 3).unbind(2)
         else:
             w = weights[skip:, safe].movedim(0, 1) * valid[:, None]
-        logs = membership_log(x)
-        floor = weights.new_tensor(EPS_LOG).log()
+        # x is already clamped. The extra derivative mask in membership_log
+        # is needed only on the autograd path.
+        logs = x.clamp_min(EPS_LOG).log() if not torch.is_grad_enabled() else membership_log(x)
+        if packed and len(rf) == 6:
+            floor, offset = rf[4:]
+        else:
+            floor = weights.new_tensor(EPS_LOG).log()
+            offset = weights[narrow:].sum(1)*floor
         differences = (logs-floor).flatten(2)
         positive = (x > 0).float().flatten(2)
         if rf is None:
@@ -272,16 +279,16 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
             support, minimum = rf[:2]
         # A required edge is itself a presence witness. With none required,
         # one positive connected factor suffices. Both use one contraction.
-        if rf is None or len(rf) != 4:
+        if not packed:
             checks = support[skip:, safe].movedim(0, 1) * valid[:, None]
-        if not n and rf is not None and len(rf) == 4:
+        if not n and packed:
             # All occupied rows are candidates. Fold the two independent
             # contractions into one batch without mixing their operands.
             pages = torch.stack((differences, positive), 1)
             product, hits = (torch.stack((w, checks), 1) @ pages).unbind(1)
         else:
             product, hits = w[:, n:] @ differences, checks @ positive
-        wide = product + weights[narrow:].sum(1)[None, :, None]*floor
+        wide = product + offset[None, :, None]
         mask = hits >= minimum[None, skip:, None]
         if n:
             strict = w[:, :n] @ torch.where(x > 0, x, 1.).log().flatten(2)
@@ -294,7 +301,7 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
 
         out = out.transpose(0, 1).reshape(len(weights), *source.shape[1:])
         readings = source.size(2) - int(aggregate)
-        avg = (logs[:, :, :readings] - floor).mean(2) * valid[..., None]
+        avg = differences.view_as(logs)[:, :, :readings].mean(2) * valid[..., None]
         xm = weights.new_zeros(weights.size(1), 2).index_add(
             0, safe.flatten(), avg.flatten(0, 1)) / source.size(1) + floor
         ym = y.transpose(0, 1).reshape_as(out[skip:])[:, :, :readings].mean((1, 2))
@@ -360,7 +367,7 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
     with torch.autocast(current.device.type, enabled=False):
         projected = paired(current_weight, current.float())
         if normalized:
-            from SigmaPiOperator import DivisiveState, MIN_BIAS, partition_divisor, divider
+            from SigmaPiOperator import variable_reference, MIN_BIAS, partition_divisor, divider
             # The scale belongs to this reading only. Delay and bias do
             # not compete with this order's symbols for activation mass.
             if normalization_bias and incoming_bias is not None:
@@ -368,9 +375,7 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
                 if b.size(2) < current.size(2):
                     # Match the aggregate reading appended by window() with no host read.
                     b = torch.cat((b, b.amax(2, keepdim=True).expand(-1, -1, current.size(2) - b.size(2), -1)), 2)
-                divisor = b + current.float().sum((0, -1), keepdim=True)
-                inv_d = torch.ones_like(divisor, dtype=torch.float32) / divisor
-                reference = DivisiveState(b * inv_d, b)
+                inv_d, reference = variable_reference(b, current.float().sum((0, -1), keepdim=True))
                 projected = projected * inv_d
                 inv = inv_d.flatten()
             else:
@@ -640,7 +645,10 @@ class Pi:
             support, minimum = product_support(op.weight, op.narrow)
             start = op.narrow if empty else 0
             paired = torch.stack((op.weight[start:].T, support[start:].T), 1)
-            op.direct_routes = (support, minimum, empty, paired)
+            from Layers import EPS_LOG
+            floor = op.weight.new_tensor(EPS_LOG).log()
+            offset = op.weight[op.narrow:].sum(1)*floor
+            op.direct_routes = (support, minimum, empty, paired, floor, offset)
         return op.direct_routes
 
     def evaluate(self, field, stated, *, chart=None, core_fn=None, aggregate=False, record_sample=True):
@@ -887,6 +895,10 @@ def prepared(model):
                     if not layer.n_candidates and not layer._product_rows[2].numel():
                         continue
                     layer._graph_matrix = Pi(layer)
+                    if getattr(owner, 'normalization_unexplained_mass', False):
+                        from SigmaPiOperator import unused_outgoing_mass
+                        op = layer._graph_matrix.op
+                        op.unassigned = unused_outgoing_mass(op.weight)
                 if getattr(model, 'no_backprop', False):
                     layer._graph_matrix.op.bounded_samples = True
                 installed.append(layer)

@@ -17867,7 +17867,8 @@ class ConceptualSpace(Space):
                 count = min(count, int(ly._row_next.get(inventory_start, 0)))
             if count <= 0:
                 if scales is not None:
-                    scales.append(torch.ones_like(scales[0]))
+                    previous_scale = scales[0]
+                    scales.append(torch.ones_like(getattr(previous_scale, 'gain', previous_scale)))
                 level_acts.append(field.new_zeros(()))
                 continue
             end = start + count
@@ -17878,7 +17879,9 @@ class ConceptualSpace(Space):
                 prev_gain = scales[-1] if scales else None
                 pi_layer = store.field_pi[k - 1] if hasattr(store, 'field_pi') and k - 1 < len(store.field_pi) else None
                 pi_op = getattr(getattr(pi_layer, '_graph_matrix', None), 'op', None) if pi_layer is not None else None
-                pi_u = unused_outgoing_mass(pi_op.weight) if pi_op is not None and hasattr(pi_op, 'weight') else None
+                pi_u = getattr(pi_op, 'unassigned', None)
+                if pi_u is None and hasattr(pi_op, 'weight'):
+                    pi_u = unused_outgoing_mass(pi_op.weight)
                 b_pi = unexplained_bias(field[src_slice], pi_u, prev_gain=prev_gain)
             held_before = len(held) if held is not None else 0
             raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous,
