@@ -303,6 +303,43 @@ class Arrivals(NamedTuple):
     metadata: list
 
 
+def start(present: torch.Tensor, count: torch.Tensor, budget: int,
+          current: torch.Tensor, percepts: int, feedback_width: int):
+    """Allocate only. Even the very first opening belongs to round()."""
+    live = present & (count > 0)
+    pos = torch.zeros_like(count)
+    history = torch.zeros((budget + 1, count.size(0)), dtype=torch.bool, device=count.device)
+    history[0].copy_(live)
+    segments = torch.zeros_like(history, dtype=torch.long)
+    streams = (pos, pos.clone(), ~live, torch.zeros((), dtype=torch.bool, device=count.device),
+               history, segments, pos.clone())
+    b = count.size(0)
+    pump = (current.new_zeros((percepts, b, 2)), torch.zeros_like(current.transpose(0, 1)),
+            current.new_zeros((b, feedback_width)), torch.full_like(count, -1),
+            torch.zeros_like(current), count.new_zeros((b, 2)))
+    return streams, pump
+
+
+def end(stopped: torch.Tensor, completed: torch.Tensor, count: torch.Tensor,
+        history: torch.Tensor, segments: torch.Tensor, cutoff: torch.Tensor,
+        read: torch.Tensor, boundary: torch.Tensor, reset: torch.Tensor,
+        sent: torch.Tensor, received: torch.Tensor):
+    # An unfinished FIFO may be returned only after the last open sentence
+    # finishes in the drain. An absent lane consumes nothing.
+    used = history[:-1].long().sum(0)
+    valid = stopped & (completed >= count.clamp_max(1)) & (completed <= count)
+    valid = valid & ((completed == count) | (used >= cutoff))
+    # Every segment has one opening and one close, including one-tick
+    # episodes. The first column is the first real command.
+    openings = history[0].long() + ((segments[1:-1] != segments[:-2]) & history[1:-1]).long().sum(0)
+    valid = valid & (openings == completed) & (sent == received)
+    following = read + completed
+    last = lane_read(boundary, ((following-1) % boundary.size(1))[:, None])[:, 0]
+    next_reset = torch.where(completed > 0, last == 2, reset)
+    sequence = sent + (completed > 0).long()
+    return valid, used, following, next_reset, sequence
+
+
 class SentenceReplay:
     """A transactional ring of independent encoded sentences per lane."""
     def __init__(self):
@@ -380,9 +417,8 @@ class SentenceReplay:
         return pages._replace(count=occupied, document_end=lane_read(r.boundary, slots) == 2)
 
     def end(self, stopped, completed, active, segments, cutoff, packet, publish, kernel=None):
-        import PumpPrograms
         r, ok = self.pending
-        valid, used, read, reset, sequence = (kernel or PumpPrograms.end)(
+        valid, used, read, reset, sequence = (kernel or end)(
             stopped, completed, self.admitted, active, segments,
             cutoff if torch.is_tensor(cutoff) else completed.new_full((), cutoff),
             r.read, r.boundary, r.reset, r.sent, r.received)

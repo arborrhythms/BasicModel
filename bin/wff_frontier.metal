@@ -91,7 +91,8 @@ void wff_tail(
                         r = r >= 0 && r < assignments ? r : 0;
                         int ix = 2 * (((base+a)*assignments+l)*width+j);
                         float x = values[ix+p], v;
-                        if (b < 0) v = negate[i] ? values[ix+1-p] : x*w[3];
+                        if (identity[i]) v = x;
+                        else if (b < 0) v = negate[i] ? values[ix+1-p] : x*w[3];
                         else {
                             float y = values[2 * (((base+b)*assignments+r)*width+j)+p];
                             float product = bf16 ? narrow_bf(x*y) : x*y;

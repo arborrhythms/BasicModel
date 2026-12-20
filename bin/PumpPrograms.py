@@ -11,6 +11,7 @@ from collections import OrderedDict
 from contextvars import ContextVar
 
 import torch
+from ContinuousBrick import start, end  # compatibility until Metal parity clears
 from torch.utils._python_dispatch import TorchDispatchMode, _get_current_dispatch_mode, _pop_mode_temporarily
 from torch.utils._pytree import tree_flatten, tree_unflatten
 
@@ -42,44 +43,6 @@ def region(compiled):
             result = compiled(*args, **kwargs)
         return observer.region(compiled, (args, kwargs), result)
     return call
-
-
-def start(present: torch.Tensor, count: torch.Tensor, budget: int,
-          current: torch.Tensor, percepts: int, feedback_width: int):
-    """Allocate only. Even the very first opening belongs to round()."""
-    live = present & (count > 0)
-    pos = torch.zeros_like(count)
-    history = torch.zeros((budget + 1, count.size(0)), dtype=torch.bool, device=count.device)
-    history[0].copy_(live)
-    segments = torch.zeros_like(history, dtype=torch.long)
-    streams = (pos, pos.clone(), ~live, torch.zeros((), dtype=torch.bool, device=count.device),
-               history, segments, pos.clone())
-    b = count.size(0)
-    pump = (current.new_zeros((percepts, b, 2)), torch.zeros_like(current.transpose(0, 1)),
-            current.new_zeros((b, feedback_width)), torch.full_like(count, -1),
-            torch.zeros_like(current), count.new_zeros((b, 2)))
-    return streams, pump
-
-
-def end(stopped: torch.Tensor, completed: torch.Tensor, count: torch.Tensor,
-        history: torch.Tensor, segments: torch.Tensor, cutoff: torch.Tensor,
-        read: torch.Tensor, boundary: torch.Tensor, reset: torch.Tensor,
-        sent: torch.Tensor, received: torch.Tensor):
-    # An unfinished FIFO may be returned only after the last open sentence
-    # finishes in the drain. An absent lane consumes nothing.
-    used = history[:-1].long().sum(0)
-    valid = stopped & (completed >= count.clamp_max(1)) & (completed <= count)
-    valid = valid & ((completed == count) | (used >= cutoff))
-    # Every segment has one opening and one close, including one-tick
-    # episodes. The first column is the first real command.
-    openings = history[0].long() + ((segments[1:-1] != segments[:-2]) & history[1:-1]).long().sum(0)
-    valid = valid & (openings == completed) & (sent == received)
-    following = read + completed
-    from ContinuousBrick import lane_read
-    last = lane_read(boundary, ((following-1) % boundary.size(1))[:, None])[:, 0]
-    next_reset = torch.where(completed > 0, last == 2, reset)
-    sequence = sent + (completed > 0).long()
-    return valid, used, following, next_reset, sequence
 
 
 class Recorder(TorchDispatchMode):

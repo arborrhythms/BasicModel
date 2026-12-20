@@ -8673,10 +8673,11 @@ class BasicModel(BaseModel):
                 bind_round=_compile_region(IdentityCredit.bind_round, static=True))
             critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
             if exact_pump:
-                import GraphTree, LocalLearning, TreeRead, PumpPrograms
+                import GraphTree, LocalLearning, TreeRead, ContinuousBrick
                 self._compiled_sentence_regions.update(
-                    pump_start=_compile_region(PumpPrograms.start, dynamic=True),
-                    pump_end=_compile_region(PumpPrograms.end, dynamic=True),
+                    pump_start=_compile_region(ContinuousBrick.start, dynamic=True),
+                    pump_end=_compile_region(ContinuousBrick.end, dynamic=True),
+                    reset_stm=_compile_region(STMChunks.soft_reset_rows),
                     attach_tree=_compile_region(GraphTree._attach_tree),
                     pi_updates=_compile_region(LocalLearning.pi_updates),
                     pump_symbols=_compile_region(SentenceAttends.pump_symbols),

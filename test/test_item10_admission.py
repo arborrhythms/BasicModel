@@ -81,3 +81,34 @@ def test_missing_ltm_domains_do_not_grow_the_catalog_or_match_events():
     assert domains == ledger._codes._spaces
     ledger.reserve_admission(48, 8)
     assert len(ledger.event_live) >= len(ledger.entry_live)*max(4, ledger.horizon)
+
+
+def test_native_binding_preserves_identity_before_scope_reduction():
+    from WffFrontier import Bindings, Cache, understand
+    from test_parallel_wff import formula, addr
+    f = formula([(-1,-1), (0,-1), (-1,-1), (1,2)])
+    f = f._replace(identity=torch.tensor([[False, True, False, False]]),
+                   weight=torch.rand(2, 4, 3))
+    env = Bindings(torch.tensor([[7]]), torch.tensor([[3]]), torch.tensor([[7,-1,7,-1]]),
+                   torch.rand(1,1,3,3,2), torch.tensor([[[.25,.5,.25]]]), torch.tensor([[0]]))
+    with torch.enable_grad():
+        expected = understand(f, addr(3), Cache.empty(f), env, 3)
+    with torch.no_grad():
+        actual = understand(f, addr(3), Cache.empty(f), env, 3, native=True)
+    assert expected.complete.all() and actual.complete.all()
+    torch.testing.assert_close(actual.idea, expected.idea)
+    assert torch.equal(actual.cache.ready, expected.cache.ready)
+
+
+def test_compiled_stm_producer_clears_only_turning_lanes():
+    from Memory import STMChunks as C
+    stm = list(C.empty(48, 8, 16, nodes=256))
+    stm[C.BUFFER].uniform_()
+    stm[C.ROOTS][:, :2] = torch.tensor([0, 2])
+    stm[C.CHILDREN][:, 2] = torch.tensor([0, 1])
+    state = C.with_roots(stm, stm[C.ROOTS])
+    compiled = torch.compile(C.soft_reset_rows, backend='eager', fullgraph=True)
+    for mask in (torch.arange(48) % 3 == 0, torch.arange(48) % 2 == 1):
+        expected = C.clear(state, mask[:, None] & C.held(state))
+        actual = compiled(state, mask)
+        assert all(torch.equal(a,b) for a,b in zip(actual, expected, strict=True))

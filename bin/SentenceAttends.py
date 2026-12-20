@@ -1463,7 +1463,8 @@ class Attends:
                 import WffRound
                 stm, percept = WffRound.reset(stm, percept, mask)
             else:
-                stm = STMChunks.soft_reset_rows(stm, mask)
+                kernels = getattr(self.model, '_compiled_sentence_regions', None) or {}
+                stm = kernels.get('reset_stm', STMChunks.soft_reset_rows)(stm, mask)
         if lang is not None and len(lang) >= 31:
             scope = self.model.languageSpace.clause_scope
             wholes = ShortTermMemory.functional_wholes_reset(lang[7], mask)
@@ -1700,11 +1701,10 @@ class Attends:
                     return window.live[lanes, index]
                 return stream_active_live(s.full_live, s.word_slots, stream_plan, index)
 
-        PumpPrograms = None
         if programs:
-            import PumpPrograms
+            import ContinuousBrick
             regions = getattr(self.model, '_compiled_sentence_regions', {})
-            stream_carry, empty_pump = regions.get('pump_start', PumpPrograms.start)(
+            stream_carry, empty_pump = regions.get('pump_start', ContinuousBrick.start)(
                 self.present, stream_plan.count, budget, inputs.current, len(s.bank.row_ids), WHERE_WIRES + 2)
         elif stream_plan is not None:
             dev_s = self.present.device
@@ -2586,6 +2586,7 @@ class Attends:
             page = getattr(self.model.environment.packet, 'mlx_scan', None) if pump and not capturing else None
             # The ring owns turnover and drain. Only one engine repeats the tick.
             if programs and page is None:
+                import PumpPrograms
                 from BreakPacket import current
                 def advance(current_state):
                     return choose_each(condition(*current_state), body(*current_state), current_state)

@@ -276,6 +276,8 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
             a = a.gather(2, plan.left[..., None,None].expand_as(a))
             b = b.gather(2, plan.right[..., None,None].expand_as(b))
             fresh = compose(a, b, f.operator[:, :, None], pair[..., None], f.negate[..., None], f.weight)
+            if f.identity is not None:
+                fresh = torch.where(f.identity[..., None, None, None], a, fresh)
             fresh = marginal(fresh, plan)
         if temporal is not None:
             from IdentityCredit import bind_round
@@ -336,7 +338,8 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
         w = initial(values.size(-2), values.device) if f.weight is None else f.weight
         values, ready, depths = bound_tail(
             values, ready, f.children, valid, take(plan.reach, slot).bool(), f.negate,
-            torch.zeros_like(valid), f.operator, w, torch.where(remaining, slot, -1),
+            torch.zeros_like(valid) if f.identity is None else f.identity,
+            f.operator, w, torch.where(remaining, slot, -1),
             [plan.left, plan.right, plan.mass, plan.quantifier])
         step = depths.amax().long()
     elif native and direct:
