@@ -276,7 +276,7 @@ def test_opening_mux_and_temporal_product_have_no_cross_time_gradient(monkeypatc
 
 
 def test_upper_request_uses_full_and_indexed_symbol_columns():
-    from Salience import above
+    from Salience import descend_orders
     model = student()
     try:
         owner = model._concept_owner()
@@ -289,7 +289,7 @@ def test_upper_request_uses_full_and_indexed_symbol_columns():
             upper.candidate_weight[0, lower] = 1.
         request = torch.zeros(owner.nVectors, 1, 1, 2)
         request[upper.candidate_start, 0, 0, 0] = .6
-        returned = above(owner, request)
+        returned = descend_orders(owner, request)
         torch.testing.assert_close(returned[lower, 0, 0, 0], torch.tensor(.6))
         assert not returned[lower+1, 0].any()
     finally:

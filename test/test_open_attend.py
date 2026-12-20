@@ -138,7 +138,7 @@ def test_with_nothing_primed_beyond_the_reading_every_row_keeps_its_own_value():
     cs, (x, y, A), concepts = _read_kind()
     n = cs.order_zero.nOutput
     assert float(concepts[A].amax()) > 0
-    down = Salience.above(cs, concepts, charted=True)
+    down = Salience.descend_orders(cs, concepts, charted=True)
     assert torch.equal(down, concepts)
     alone = concepts.clone()
     alone[n:] = 0.

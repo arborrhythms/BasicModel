@@ -27,7 +27,7 @@ def test_zero_upper_targets_skip_routes_and_preserve_delay(monkeypatch):
         field = torch.zeros(owner.nVectors, 2, 1, 2)
         field[0] = .5
         field.requires_grad_()
-        result, delay = Salience.above(owner, field, charted=True, return_delayed=True)
+        result, delay = Salience.descend_orders(owner, field, charted=True, return_delayed=True)
         assert torch.equal(result, field) and not delay.any()
         assert torch.equal(torch.autograd.grad(result.sum(), field)[0], torch.ones_like(field))
     finally:
@@ -43,7 +43,7 @@ def test_joint_uncharted_readings_match_separate_forecasts(monkeypatch):
     credit.owner, credit.choose_extent = owner, False
     credit.bank = SimpleNamespace(rows=(0, 1), span=torch.zeros(2, 1, 2),
                                   registry=None, place_axes=None, table=None)
-    above = Salience.above
+    above = Salience.descend_orders
     widths = []
 
     def reference(owner, values, **kwargs):
@@ -57,7 +57,7 @@ def test_joint_uncharted_readings_match_separate_forecasts(monkeypatch):
         return above(owner, values, **kwargs)
 
     def read(fn):
-        monkeypatch.setattr(Salience, 'above', fn)
+        monkeypatch.setattr(Salience, 'descend_orders', fn)
         out = credit.forecast(request, field)
         return out, torch.autograd.grad(out.sum(), request)[0]
 
@@ -108,12 +108,12 @@ def test_batched_forecast_queries_isolate_placement_and_coincidence(readings):
         q0.requires_grad_()
         q1 = torch.rand(V, B, readings, 2, requires_grad=True)
 
-        sep0 = Salience.above(owner, q0)
-        sep1 = Salience.above(owner, q1)
+        sep0 = Salience.descend_orders(owner, q0)
+        sep1 = Salience.descend_orders(owner, q1)
         g_sep0, = torch.autograd.grad(sep0.sum(), q0)
         g_sep1, = torch.autograd.grad(sep1.sum(), q1)
 
-        batched = Salience.above(owner, torch.cat((q0, q1), dim=1), queries=2)
+        batched = Salience.descend_orders(owner, torch.cat((q0, q1), dim=1), queries=2)
         b0, b1 = batched.chunk(2, dim=1)
         torch.testing.assert_close(b0, sep0, atol=1e-6, rtol=1e-5)
         torch.testing.assert_close(b1, sep1, atol=1e-6, rtol=1e-5)
@@ -128,7 +128,7 @@ def test_batched_forecast_queries_isolate_placement_and_coincidence(readings):
         # Preserve coincidence within each multi-reading query (disjoint vs coincident must differ).
         if readings == 2:
             owner._percept_field = make_pf(torch.tensor([[[0, 1], [2, 3]]], dtype=torch.long))
-            disjoint0 = Salience.above(owner, q0.detach())
+            disjoint0 = Salience.descend_orders(owner, q0.detach())
             assert (disjoint0 - sep0.detach()).abs().max().item() > 1e-6
     finally:
         model.End()
@@ -173,7 +173,7 @@ def test_forecast_matches_separate_queries_with_placed_readings(monkeypatch, rea
             registry=None, place_axes=None, table=None,
         )
 
-        above_orig = Salience.above
+        above_orig = Salience.descend_orders
 
         def separate_above(owner_arg, values, *, queries=1, **kwargs):
             if queries > 1:
@@ -184,7 +184,7 @@ def test_forecast_matches_separate_queries_with_placed_readings(monkeypatch, rea
         actual = credit.forecast(request, field)
         actual_grad, = torch.autograd.grad(actual.sum(), request, retain_graph=True)
 
-        monkeypatch.setattr(Salience, 'above', separate_above)
+        monkeypatch.setattr(Salience, 'descend_orders', separate_above)
         expected = credit.forecast(request, field)
         expected_grad, = torch.autograd.grad(expected.sum(), request)
 
@@ -219,7 +219,7 @@ def test_vertical_return_shares_gate_and_gradients(monkeypatch):
                 if not reuse:
                     monkeypatch.setattr(layer, "sums_with_routes", None)
             counters.clear()
-            result = Salience.above(owner, value)
+            result = Salience.descend_orders(owner, value)
             gradients = torch.autograd.grad(result, params, error)
             return result.detach(), gradients, len(counters)
 
@@ -246,7 +246,7 @@ def test_compiled_orders_follow_live_targets_and_preserve_gradients():
         error = torch.randn_like(field)
 
         def read(x):
-            return Salience.above(owner, x, charted=True, return_delayed=True)
+            return Salience.descend_orders(owner, x, charted=True, return_delayed=True)
 
         def run(fn, x):
             x = x.detach().requires_grad_()

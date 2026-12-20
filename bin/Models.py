@@ -8643,7 +8643,6 @@ class BasicModel(BaseModel):
                     _cs._compiled_principal = _compile_region(SparseGraph.principal_window)
                     _cs._compiled_inverse_logs = _compile_region(Salience.inverse_logs)
                     _cs._compiled_updated_lanes = _compile_region(Salience.updated_lanes)
-                _cs._compiled_activation_refresh = _compile_region(Salience._activation_refresh, static=True)
         # Native widths are independent of profiling wrappers around narrow.
         self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {
@@ -15767,7 +15766,7 @@ class BasicModel(BaseModel):
             capture = getattr(self, '_pump_capture', None)
             if capture is not None:
                 capture.trace(self, call)
-            if call['train'] and os.getenv('MODEL_COMPILE', '').lower() == 'mlx':
+            if call['train'] and os.getenv('MODEL_COMPILE', '').lower() in ('mlx','mlx-native'):
                 from MLXTraining import run
                 result = run(self, call)
             else:
@@ -18156,7 +18155,7 @@ class BasicModel(BaseModel):
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
-        self.single_pump = TheXMLConfig.get("architecture.singlePump", default=True)
+        self.single_pump = True
         self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:
             raise ValueError("architecture.sensoryCortex must be positive")
@@ -18173,12 +18172,12 @@ class BasicModel(BaseModel):
             raise ValueError("parallelWff requires singlePump")
         if not 1 <= self.wff_assignments <= 16:
             raise ValueError("wffAssignments must be in [1, 16]")
-        self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=True)
+        self.sparse_graph = True
         self.activation_placement = TheXMLConfig.get("architecture.activationPlacement", default=False)
         validate_activation_placement(
             self.activation_placement, singlePump=self.single_pump, sparseGraph=self.sparse_graph,
             inverseSigmaPi=self.inverse_sigma_pi, noBackprop=self.no_backprop,
-            columnNormalizedSigmaPi=TheXMLConfig.get("architecture.columnNormalizedSigmaPi", default=True))
+            columnNormalizedSigmaPi=TheXMLConfig.get("architecture.NormalizePercepts", default=True))
         self.inverse_chain_weight = float(TheXMLConfig.get("architecture.inverseChainWeight", default=0.))
         if not 0 <= self.inverse_chain_weight < float("inf"):
             raise ValueError("inverseChainWeight must be finite and nonnegative")
@@ -23073,12 +23072,17 @@ class BasicModel(BaseModel):
             from HeldConcepts import snapshot as snapshot_held_concepts
             self._sentence_initial_concepts = snapshot_held_concepts(stm)
             self._prime_sentence_symbols(sid)
-            if self._sentence_reconstruction:
-                # The open look's descent is the sentence's reconstruction.
+            self._sentence_order_zero_reverse = None
+            def charge_reading(prediction):
+                # Decode the predictions returned with the first ordinary choice.
                 from SentenceField import charge
                 from SentenceAttends import open_look
                 opened = self._sentence_open_fields[sid]
-                self._sentence_order_zero_reverse = open_look(self, sid)
+                self._opening_prediction = prediction
+                try:
+                    self._sentence_order_zero_reverse = open_look(self, sid)
+                finally:
+                    self._opening_prediction = None
                 self._opening_errors = Error(row_mask=present)
                 # These text brackets came from reading_forms on the delivered
                 # surface. A joined modality has its own coordinate range.
@@ -23469,11 +23473,15 @@ class BasicModel(BaseModel):
                                            record_arrival, packed_round, int(self.syntacticOrder),
                                            packed_legal)
                     looks._hop_safe = bool(native_support)
+                    if self._sentence_reconstruction and self.numeric_percepts is None:
+                        looks.readings = (self._sentence_open_fields[sid], self._concept_owner()._percept_field)
                     reading = looks.run(stack=lambda: path[0])
                     greedy_attention = reading
                     self._attention_greedy = reading
                     handoff(self,reading)
                     self._attention_meters = meters_for(reading)
+                if self._sentence_reconstruction:
+                    charge_reading(getattr(looks, 'prediction', None))
                 # With no walk (``attentionBudget`` 0) no operation is chosen:
                 # no word is looked at, so none arrives and none is composed.
                 # The field as it stands at done, which the single output

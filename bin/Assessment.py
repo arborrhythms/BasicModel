@@ -1119,12 +1119,12 @@ def audit_parthood_visualization(owner, rows, percept_rows, included):
     """Audit an actual published inventory against separately authored answers."""
     from CodeMereology import CodeDomain
     from ParthoodLesson import audit
-    from Salience import above, visualize
+    from Salience import descend_orders, visualize
     domain = CodeDomain.snapshot(owner, rows, percept_rows=percept_rows)
     activity = domain.native.new_zeros(owner.nVectors, len(rows), 1, 2)
     lane = torch.arange(len(rows), device=activity.device)
     activity[rows, lane, 0, 0] = 1
-    down = above(owner, activity, charted=True)
+    down = descend_orders(owner, activity, charted=True)
     shown = visualize(owner, down, percept_rows)[:, :, 0, 0].T
     return audit(domain, shown, included.to(activity.device))
 

@@ -125,7 +125,7 @@ age_gate : $(VENV_STAMP)
 	PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
 		PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
 		BASIC_AUTOLOAD=0 MODEL_COMPILE=none $(PYTHON) bin/Teacher.py --gate \
-		--model data/MM_early.xml --single-pump --epochs 2 --min-age 1.00 $(AGE_GATE_ARGS)
+		--model data/MM_early.xml --epochs 2 --min-age 1.00 $(AGE_GATE_ARGS)
 
 # The integration. It pushes the current branch only if the last complete
 # `make test` is logged, ended, and tested this source, and every case that
@@ -183,7 +183,7 @@ bench_graph : $(VENV_STAMP)
 	PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
 	MODEL_COMPILE=inductor MODEL_COMPILE_MODE=max-autotune-no-cudagraphs \
 	BASICMODEL_MPS_FUSE=64 BASICMODEL_MPS_IOBUF=24 BASICMODEL_MPS_AGGRESSIVE=1 \
-	PYTHONPATH=bin:test $(VENV_PYTHON) test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph \
+	PYTHONPATH=bin:test $(VENV_PYTHON) test/bench_tree_pump.py --seed 1 --no-backprop \
 		--sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 \
 		--timeline --bricks 4 --require-warm $(BENCH_GRAPH_ARGS)
 

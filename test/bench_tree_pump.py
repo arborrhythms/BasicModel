@@ -18,7 +18,7 @@ from SentenceAttends import Attends
 from test_item10_sentence_bricks import _install_space_cut
 
 
-def main():
+def main(native=None, warming=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-size', type=int, required=True)
     parser.add_argument('--logical-streams', type=int,
@@ -44,7 +44,7 @@ def main():
     parser.add_argument('--continuous-refill', action='store_true')
     parser.add_argument('--drain-first', action='store_true')
     parser.add_argument('--parallel-wff', action='store_true')
-    parser.add_argument('--sparse-graph', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--sparse-graph', action='store_true', default=True, help=argparse.SUPPRESS)
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')
     parser.add_argument('--no-backprop', action='store_true')
     parser.add_argument('--no-branch-on-choice', action='store_true',
@@ -69,14 +69,28 @@ def main():
     parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
     parser.add_argument('--bind-target-critic', action='store_true')
-    parser.add_argument('--column-normalized-sigma-pi', action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument('--direct-sparse-pi', action='store_true')
-    parser.add_argument('--attention-downward', action='store_true')
+    parser.add_argument('--normalize-percepts', '--column-normalized-sigma-pi', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--normalize-concepts', action='store_true')
+    parser.add_argument('--attention-downward', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--activation-placement', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     parser.add_argument('--mlx-admit', choices=('fx', 'delegate'),
                         help='lower the recurrent round only, with eager admission and commit')
+    parser.add_argument('--prewarm-native', action='store_true',
+                        help='admit the scan layouts on a disposable student before timing a fresh run')
     args = parser.parse_args()
+    if args.prewarm_native and native is None:
+        if os.getenv('MODEL_COMPILE') != 'mlx-native' or args.mlx_admit or args.prewarm:
+            parser.error('--prewarm-native requires MODEL_COMPILE=mlx-native alone')
+        import gc
+        from NativeScan import NativeRuntime
+        native = NativeRuntime()
+        main(native, warming=True)
+        gc.collect()
+        if torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+        print('MEASURE native scans', len(native.methods), flush=True)
+        return main(native)
     catalog = os.getenv('BASICMODEL_ADMISSION_REHEARSAL')
     admission = None
     if args.mlx_admit:
@@ -139,7 +153,7 @@ def main():
         parser.error('graph attribution requires the original pump and separate round timing')
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
-    config = base.read_text().replace('<architecture>', '<architecture><singlePump>true</singlePump>')
+    config = base.read_text()
     if args.rounds_per_commit:
         if args.rounds_per_commit < 0 or args.dynamic_batch_rounds or args.drain_first:
             parser.error('rounds-per-commit needs its own positive admission window')
@@ -173,22 +187,18 @@ def main():
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
     if args.bind_target_critic:
         config = config.replace('<architecture>', '<architecture><bindTargetCritic>true</bindTargetCritic>')
-    if args.direct_sparse_pi:
-        config = config.replace('<architecture>', '<architecture><directSparsePi>true</directSparsePi>')
-    if args.attention_downward:
-        config = config.replace('<architecture>', '<architecture><attentionDownward>true</attentionDownward>')
+    if args.normalize_concepts:
+        config = config.replace('<architecture>', '<architecture><NormalizeConcepts>true</NormalizeConcepts>')
     if args.activation_placement:
         config = config.replace('<architecture>', '<architecture><activationPlacement>true</activationPlacement>')
-    if not args.column_normalized_sigma_pi:
-        config = config.replace('<architecture>', '<architecture><columnNormalizedSigmaPi>false</columnNormalizedSigmaPi>')
+    if not args.normalize_percepts:
+        config = config.replace('<architecture>', '<architecture><NormalizePercepts>false</NormalizePercepts>')
     if args.inverse_chain_weight:
         config = config.replace('<architecture>', f'<architecture><inverseChainWeight>{args.inverse_chain_weight}</inverseChainWeight>')
     if args.no_backprop:
         config = config.replace('<training>', '<training><noBackprop>true</noBackprop>')
     if args.sigma_pi_cost_critic:
         config = config.replace('<training>', '<training><sigmaPiCostCritic>true</sigmaPiCostCritic>')
-    if not args.sparse_graph:
-        config = config.replace('</singlePump>', '</singlePump><sparseGraph>false</sparseGraph>')
     if not args.viterbi:
         config = config.replace('<architecture>', '<architecture><viterbiCredit>false</viterbiCredit>')
     if not args.predictors:
@@ -224,6 +234,8 @@ def main():
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
+            if native is not None:
+                model._mlx_runtime = native
             if admission is not None:
                 model._mlx_runtime = admission
             assert model.no_backprop == args.no_backprop
@@ -276,8 +288,6 @@ def main():
                                 live = a[0][:, :, :-1] != 0
                                 count_active('nonzero_concepts', live)
                                 count_active('live_readings', live.any(0).any(-1))
-                        elif key == 'activation_refresh' and args.profile_occupancy:
-                            count_active('dirty_lanes', a[5])
                         elif key == 'field_pool_up':
                             calls['pool_factors'] += a[0].size(-1) * a[1].numel()
                         elif key == 'sparse_window':
@@ -385,7 +395,7 @@ def main():
                     (ConceptualSpace, ('descend', '_field_codes', '_field_pi_columns',
                                        '_bind_attended_concepts', '_read_percept_rows',
                                        '_compose_at_rows', '_concept_rung_presence')),
-                    (Salience, ('imagine', '_refresh_window')),
+                    (Salience, ('imagine',)),
                     (SparseSigma4, ('back_targets', 'back_lanes')),
                     (SparsePi4, ('back_logs_at',)),
                     (LocalLearningSession, ('append', 'coordinates')),
@@ -399,7 +409,7 @@ def main():
                         patch.setattr(obj, name, timed(kernel, rounds_only=True, label=name))
                 owner = model._concept_owner()
                 for name in ('field_pool_up', 'field_pool_down', 'sparse_pi_down',
-                             'activation_products', 'activation_refresh',
+                             'activation_products',
                              'principal', 'sparse_window', 'inverse_logs', 'updated_lanes'):
                     attr = '_compiled_' + name
                     kernel = getattr(owner, attr, None)
@@ -424,7 +434,7 @@ def main():
                     (AttentionNetwork, ('units', 'scores', '_pending', 'percepts', 'predict_value')),
                     (ComposeRounds, ('choose',)),
                     (SparseGraph.Pi, ('evaluate', 'adjust')),
-                    (SparseGraph.Sigma, ('forward', 'window', 'refresh')),
+                    (SparseGraph.Sigma, ('forward', 'window')),
                     (GraphPump, ('enqueue', 'register', 'output', 'act')),
                     (LocalLearningSession, ('append', 'coordinates', 'record_stroke', 'flush_strokes')),
                     (ViterbiCredit, ('pump_transition',)),
@@ -470,7 +480,7 @@ def main():
                 import SentenceAttends
                 import Salience
                 # Replay is included in autograd time. Count it separately.
-                for module, name in ((SentenceAttends, 'narrow'), (Salience, 'above')):
+                for module, name in ((SentenceAttends, 'narrow'), (Salience, 'descend_orders')):
                     def count(fn):
                         def counted(*a, **kw):
                             if torch.compiler.is_compiling():
@@ -677,12 +687,14 @@ def main():
             elif args.mlx_admit and any(r['mlx']['rebuilt'] for r in results):
                 raise RuntimeError('MLX method changed between scans')
             steady = [r for i, r in enumerate(results) if i % args.bricks]
-            if not rehearsal and args.require_warm and any(r['graphs'] or r.get('round_builds', 0) for r in steady):
+            if not rehearsal and not warming and args.require_warm and any(
+                    r['graphs'] or r.get('round_builds', 0) or r.get('mlx', {}).get('rebuilt', False)
+                    for r in steady):
                 raise RuntimeError('measurement rejected: compilation after warmup')
             if steady:
                 total = sum(r['words'] for r in steady)
                 elapsed = sum(r['seconds'] for r in steady)
-                print("REHEARSAL" if rehearsal else "STEADY", json.dumps(dict(words_s=total/elapsed, words=total,
+                print("REHEARSAL" if rehearsal or warming else "STEADY", json.dumps(dict(words_s=total/elapsed, words=total,
                     seconds=elapsed, bricks=len(steady), graphs=sum(r['graphs'] for r in steady),
                     mlx_rebuilds=sum(r.get('mlx', {}).get('rebuilt', False) for r in steady))),
                     flush=True)

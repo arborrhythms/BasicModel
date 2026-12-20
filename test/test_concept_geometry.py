@@ -116,8 +116,8 @@ def test_upper_order_salience_matches_dense_values_and_gradients():
     geometry = reader._geometry
     values = torch.rand(4, 2, 1, 2, requires_grad=True)
     dense = values.new_zeros(owner.nVectors, 2, 1, 2).index_copy(0, torch.tensor([word, cat, dog, green]), values)
-    expected = Salience.above(owner, dense, charted=True)
-    compact = Salience.above(owner, geometry.take(dense), charted=True, geometry=geometry)
+    expected = Salience.descend_orders(owner, dense, charted=True)
+    compact = Salience.descend_orders(owner, geometry.take(dense), charted=True, geometry=geometry)
     actual = geometry.expand_rows(compact, owner.nVectors)
     torch.testing.assert_close(actual, expected)
     torch.testing.assert_close(torch.autograd.grad(actual.sum(), values, retain_graph=True),

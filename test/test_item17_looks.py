@@ -175,7 +175,7 @@ def test_56d_a_pair_read_exchanged_gives_its_share_to_the_rows_against_lane():
         only_stated(cs._concept_allocator.layer(0), A)
         request = torch.zeros(int(cs.nVectors), 1, 1, 2)
         request[A, 0, 0, 0] = 1.
-        down = Salience.above(cs, request)
+        down = Salience.descend_orders(cs, request)
         print(dict(negated=negated, row=down[x, 0, 0].tolist()))
         assert float(down[x, 0, 0, lane]) == pytest.approx(1.) and float(down[x, 0, 0, 1 - lane]) == 0.
 
@@ -207,7 +207,7 @@ def test_56d_request_share_is_capped_at_one_regardless_of_own_value():
         request = torch.zeros(int(cs.nVectors), 1, 1, 2)
         request[x, 0, 0, 0] = own
         request[A, 0, 0, 0] = 1.
-        down = Salience.above(cs, request)
+        down = Salience.descend_orders(cs, request)
         assert float(down[x, 0, 0, 0]) == pytest.approx(1.)
         assert float(down[x, 0, 0, 1]) == 0.
 
@@ -831,7 +831,7 @@ def test_31a_the_way_down_keeps_each_row_where_nothing_differs_in_the_model(tmp_
         rows = rows[:, None].expand(-1, field.shape[1]) if rows.ndim == 1 else rows
         index = torch.where(rows >= 0, rows, V)[..., None, None].expand_as(field)
         concepts = field.new_zeros(V + 1, *field.shape[1:]).scatter_add(0, index, field)[:V]
-        down = Salience.above(owner, concepts, charted=True)
+        down = Salience.descend_orders(owner, concepts, charted=True)
         print(dict(lit=int((concepts.amax(-1) > 0).sum()), moved=float((down - concepts).abs().max())))
         assert torch.equal(down, concepts)
         concepts_of = model._attention_word_concepts[:, :2]

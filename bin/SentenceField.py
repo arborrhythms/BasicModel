@@ -385,6 +385,11 @@ def reconstruction(model, field):
         field = replace(field, said=said)
     session = getattr(model, '_inverse_session', None)
     carrier = model.conceptualSpace.subspace.carrier_like()
+    if getattr(model, '_opening_prediction', None) is not None:
+        # The pump already traversed the graph and posted learning receipts.
+        # Only paint the predicted percepts and decode the input modality.
+        rendered = model._reverse_field(carrier, field)
+        return model.inputSpace.reverse(model._reverse_perceptual(rendered))
     if session is None or not model.training or not (
             torch.is_grad_enabled() or (getattr(model, "no_backprop", False) and session.active and not torch.compiler.is_compiling())):
         return model.reverse(carrier, field=field)

@@ -470,7 +470,7 @@ def test_ephemeral_promotion_transfers_and_resets_recycled_order_zero_column(tmp
 
 @pytest.mark.usefixtures('eager_reading')
 def test_salience_above_matches_field_pi_on_forward_output(tmp_path_factory):
-    from Salience import above
+    from Salience import descend_orders
     from test_word_store import _build
 
     model = _build(tmp_path_factory)
@@ -484,7 +484,7 @@ def test_salience_above_matches_field_pi_on_forward_output(tmp_path_factory):
             model.understand(model.inputSpace.prepInput(['1']))
             op = owner._concept_delay_opening[:, :1, None, :]
             prev = torch.zeros(int(owner.nVectors), 1, 2, device=op.device, dtype=op.dtype)
-            down = above(owner, op, charted=True, previous=prev)
+            down = descend_orders(owner, op, charted=True, previous=prev)
         start = int(getattr(oz, 'full_start', 0))
         o0 = slice(start, start + int(oz.n_candidates))
         rel_err = float((down[o0] - op[o0]).norm() / op[o0].norm().clamp_min(1e-12))
@@ -495,7 +495,7 @@ def test_salience_above_matches_field_pi_on_forward_output(tmp_path_factory):
 
 @pytest.mark.usefixtures('eager_reading')
 def test_salience_above_ignores_single_width_percept_spans(tmp_path_factory):
-    from Salience import above
+    from Salience import descend_orders
     from test_word_store import _build
 
     model = _build(tmp_path_factory)
@@ -512,7 +512,7 @@ def test_salience_above_ignores_single_width_percept_spans(tmp_path_factory):
         owner._percept_field = pf
         op = torch.zeros(int(owner.nVectors), 1, 1, 2)
         op[int(getattr(oz, 'full_start', 0)), 0, 0, 0] = 0.5
-        down = above(owner, op, charted=True, previous=op[:, :, 0])
+        down = descend_orders(owner, op, charted=True, previous=op[:, :, 0])
         assert torch.isfinite(down).all()
         assert down.shape == op.shape
     finally:
@@ -526,7 +526,7 @@ def test_salience_above_preserves_sub_eps_order_zero_values_and_gradients():
     symbol's other factor. A symbol held under ``tiny`` has no ratio and the
     word takes the request itself. A floor of 1e-6 would clamp both and cut
     every gradient."""
-    from Salience import above
+    from Salience import descend_orders
     from symbol_fixtures import weigh
     from test_cs_sparse_weights import _cs, _mint_row
 
@@ -543,7 +543,7 @@ def test_salience_above_preserves_sub_eps_order_zero_values_and_gradients():
         for row, value in ((word, amount), (peer, factor), (upper, demand)):
             concepts[row, 0, 0, 0] = value
         concepts.requires_grad_(True)
-        down = above(owner, concepts, charted=True)[word, 0, 0, 0]
+        down = descend_orders(owner, concepts, charted=True)[word, 0, 0, 0]
         down.backward()
         grad = concepts.grad[:, 0, 0, 0]
         assert torch.isfinite(down) and torch.isfinite(grad).all()

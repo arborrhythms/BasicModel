@@ -561,7 +561,7 @@ def auto_compile_backend(*, no_backprop=False):
             return "inductor" if no_backprop else "eager"
         return "auto"
     # MLX executes a whole admitted training brick outside Dynamo.
-    if override == "mlx":
+    if override in ("mlx", "mlx-native"):
         return "none"
     if override in _COMPILE_OFF:
         return "none"
@@ -2361,7 +2361,21 @@ class XMLConfig:
         if root.find('.//WholeSpace/propertyBasis') is not None:
             raise ValueError('WholeSpace propertyBasis is retired: every WholeSpace is a property basis '
                              '(two-truths spec §11.4, September 28). Remove the element.')
-        XMLConfig._validate_against_schema(path)
+        # Saved recipes can contain the old execution switches. They no
+        # longer select implementations. Validate the migrated XML against
+        # the same schema before admitting any remaining settings.
+        migrated = False
+        for arch in root.findall('architecture'):
+            for item in list(arch):
+                if item.tag == 'columnNormalizedSigmaPi':
+                    item.tag = 'NormalizePercepts'
+                    migrated = True
+                elif item.tag in ('singlePump','attentionDownward','sparseGraph','directSparsePi'):
+                    if list(item) or item.attrib or (item.text or '').strip() not in ('true','false','1','0'):
+                        raise ValueError(f'Bad legacy switch {item.tag}')
+                    arch.remove(item)
+                    migrated = True
+        XMLConfig._validate_against_schema(path, tree if migrated else None)
         cfg = {}
         for section in root:
             cfg[section.tag] = _parse_element(section)
@@ -2375,7 +2389,7 @@ class XMLConfig:
     _SCHEMA_VALIDATOR_WARNED = False
 
     @staticmethod
-    def _validate_against_schema(xml_path):
+    def _validate_against_schema(xml_path, migrated=None):
         """Validate ``xml_path`` against the ``model.xsd`` schema.
 
         This is the precursor gate for model creation:
@@ -2413,7 +2427,13 @@ class XMLConfig:
         if (mtime is not None
                 and XMLConfig._SCHEMA_VALIDATION_CACHE.get(abspath) == mtime):
             return
-        errors = XMLConfig._run_schema_validation(xsd_path, abspath)
+        if migrated is None:
+            errors = XMLConfig._run_schema_validation(xsd_path, abspath)
+        else:
+            with tempfile.NamedTemporaryFile(suffix='.xml') as updated:
+                migrated.write(updated, encoding='utf-8')
+                updated.flush()
+                errors = XMLConfig._run_schema_validation(xsd_path, updated.name)
         if errors is None:
             return  # no validator backend; already warned once
         if errors:

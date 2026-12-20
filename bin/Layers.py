@@ -9598,6 +9598,18 @@ class OrderFieldPi(Layer):
         if candidates:
             self.enable_candidates(candidates)
 
+    def _apply(self, fn, *args, **kwargs):
+        # A device or dtype move preserves a known zero bank. A checkpoint
+        # copy changes the buffer version and invalidates that proof.
+        w = getattr(self, 'rf_weights', None)
+        empty = (w is not None and not w.is_inference() and
+                 self.__dict__.get('_empty_rf') == (id(w), w._version))
+        result = super()._apply(fn, *args, **kwargs)
+        if empty:
+            from SparseGraph import mark_empty
+            mark_empty(self)
+        return result
+
     @torch.no_grad()
     def _init_candidate_lanes(self):
         # Bound initial log attenuation independently of the code width.
@@ -10620,7 +10632,7 @@ class ConceptStore(Layer):
         table = layer.__dict__['_symbol_table'] = SymbolTable(symbols, field_rows=bool(field_width))
         if field_width:
             count = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
-            activations = bool(TheXMLConfig.get('architecture.sparseGraph', default=True))
+            activations = True
             layer.field_pi = nn.ModuleList(
                 OrderFieldPi(field_width, room, count if room and order < len(layer._blocks)-1 else 0,
                              device, activations=activations)

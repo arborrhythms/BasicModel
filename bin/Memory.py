@@ -3885,7 +3885,7 @@ class ShortTermMemory(Memory, Layer):
             nodes = max(256, int(nodes))
         self._init_nodes = max(STMChunks.nodes(self._init_capacity), int(nodes))
         self._order_caps = tuple(order_caps)
-        self._response_width = 0 if TheXMLConfig.get('architecture.singlePump', default=True) else None
+        self._response_width = 0
         for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
                 batch, self._init_capacity, concept_dim, nodes=self._init_nodes,
                 percepts=self._response_width, order_caps=self._order_caps)):

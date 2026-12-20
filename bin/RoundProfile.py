@@ -37,7 +37,7 @@ def measure(invoke, *, synchronize=None, single_pump=False):
                        Attends._field_step.__code__: "Field",
                        GraphPump.register.__code__: "Feedback"})
     forecast = OccurrenceCredit.forecast.__code__
-    descents = (Salience.above.__code__, Salience.reverse.__code__, Salience.rows_asked_lanes.__code__)
+    descents = (Salience.descend_orders.__code__, Salience.reverse.__code__, Salience.rows_asked_lanes.__code__)
     seconds, calls, traversals = Counter(), Counter(), Counter()
     stack = []
     masks = []

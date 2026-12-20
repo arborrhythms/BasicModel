@@ -74,6 +74,12 @@ def promote_frame(layer, updates, dest):
     return materialize((fresh, s, v))
 
 
+def mark_empty(layer):
+    w = layer.rf_weights
+    if not w.is_inference():
+        layer._empty_rf = (id(w), w._version)
+
+
 def reserve(layer, start, count):
     """Predeclare destinations so admission never reallocates during a brick."""
     device = layer.candidate_weight.device
@@ -81,6 +87,9 @@ def reserve(layer, start, count):
     layer.rf_capacity = count
     layer.register_buffer('rf_indices', torch.full((count, K), -1, dtype=torch.long, device=device))
     layer.register_buffer('rf_weights', torch.zeros(count, K, device=device))
+    # Fresh storage is provably empty. A load or a write invalidates
+    # this stamp even if the dimensions stay fixed.
+    mark_empty(layer)
     layer.register_buffer('rf_live', torch.zeros(count, dtype=torch.bool, device=device))
     layer.register_buffer('rf_stability', torch.zeros(layer.n_candidates, dtype=torch.long, device=device))
     layer.register_buffer('rf_previous', torch.full((layer.n_candidates, K), -1, dtype=torch.long, device=device))
@@ -221,6 +230,13 @@ def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_ma
     return (out, None, None, *witness)
 
 
+def product_support(weights, narrow):
+    positive = weights > 0
+    required = torch.cat((positive[:narrow], weights[narrow:] >= 1))
+    count = required.sum(1)
+    return torch.where((count > 0)[:, None], required, positive).float(), count.clamp_min(1)
+
+
 def activation_products(source, ids, weights, narrow, aggregate, rf=None):
     """Pi on occupied concept seats. Unseated inputs are exactly zero.
 
@@ -234,54 +250,41 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
         at = ids.T
         valid = (at >= 0) & (at < weights.size(1))
         safe = at.clamp(0, weights.size(1)-1)
-        direct = narrow and rf is not None and not torch.is_grad_enabled()
-        if direct:
-            # Invert unique occupied addresses once per lane, with a sink
-            # for padding. No occurrence-by-inventory activation page.
-            indices, powers, connected, has_edge = rf[:4]
-            sink = weights.size(1)
-            slots = torch.arange(x.size(1), device=x.device).expand_as(at)
-            positions = ids.new_full((len(x), sink + 1), x.size(1))
-            positions.scatter_(1, at.masked_fill(~valid, sink), slots)
-            where = positions.index_select(1, indices.flatten().clamp_min(0))
-            # Flatten lane and seat together for a single indexed read.
-            offset = torch.arange(len(x), device=x.device)[:, None] * (x.size(1) + 1)
-            data = F.pad(x, (0, 0, 0, 0, 0, 1)).flatten(0, 1)
-            lanes = data.index_select(0, (where + offset).flatten()).reshape(
-                len(x), *indices.shape, *x.shape[2:])
-            established, finite = _direct_product(lanes.movedim(0, 2), powers,
-                                                   (connected, has_edge), True)
-        start = narrow if direct else 0
-        w = weights[start:, safe].movedim(0, 1) * valid[:, None]
+        # The occupied sources are unique. Select the columns once for
+        # both poles, independent of the full inventory size. Empty promoted
+        # banks retain their output seats without reading any established rows.
+        skip = narrow if rf is not None and rf[2] else 0
+        n = narrow - skip
+        w = weights[skip:, safe].movedim(0, 1) * valid[:, None]
         logs = membership_log(x)
         floor = weights.new_tensor(EPS_LOG).log()
-        # Match the full-width log chart and keep its zero masks separate.
-        tail = w[:, narrow-start:]
-        if direct and len(rf) > 4:
-            required, counts = rf[4:]
-        else:
-            required = torch.cat((weights[start:narrow] > 0, weights[narrow:] >= 1))
-            counts = required.sum(1)
-        mass = weights[narrow:].sum(1)
-        wide = tail @ (logs-floor).flatten(2) + mass[None, :, None]*floor
+        wide = w[:, n:] @ (logs-floor).flatten(2) + weights[narrow:].sum(1)[None, :, None]*floor
         positive = (x > 0).float().flatten(2)
-        needed = required[:, safe].movedim(0, 1) & valid[:, None]
-        complete = needed.float() @ positive >= counts[None, :, None]
-        present = (w > 0).float() @ positive > 0
-        if direct:
-            y = torch.cat((finite.flatten(2).transpose(0, 1), wide), 1)
-            candidates = torch.where(complete & present, wide.exp(), 0.)
-            out = torch.cat((established.flatten(2).transpose(0, 1), candidates), 1)
+        if rf is None:
+            support, minimum = product_support(weights, narrow)
         else:
-            strict = w[:, :narrow] @ torch.where(x > 0, x, 1.).log().flatten(2)
+            support, minimum = rf[:2]
+        # A required edge is itself a presence witness. With none required,
+        # one positive connected factor suffices. Both use one contraction.
+        checks = support[skip:, safe].movedim(0, 1) * valid[:, None]
+        mask = (checks @ positive) >= minimum[None, skip:, None]
+        if n:
+            strict = w[:, :n] @ torch.where(x > 0, x, 1.).log().flatten(2)
             y = torch.cat((strict, wide), 1)
-            out = torch.where(complete & present, y.exp(), 0.)
+        else:
+            y = wide
+        out = torch.where(mask, y.exp(), 0.)
+        if skip:
+            out = F.pad(out, (0, 0, skip, 0))
+
         out = out.transpose(0, 1).reshape(len(weights), *source.shape[1:])
         readings = source.size(2) - int(aggregate)
         avg = (logs[:, :, :readings] - floor).mean(2) * valid[..., None]
         xm = weights.new_zeros(weights.size(1), 2).index_add(
             0, safe.flatten(), avg.flatten(0, 1)) / source.size(1) + floor
-        ym = y.transpose(0, 1).reshape_as(out)[:, :, :readings].mean((1, 2))
+        ym = y.transpose(0, 1).reshape_as(out[skip:])[:, :, :readings].mean((1, 2))
+        if skip:
+            ym = F.pad(ym, (0, 0, skip, 0))
         return out.to(source), xm, ym
 
 
@@ -446,11 +449,6 @@ class Sigma:
         self.ids = torch.cat((principal.clamp_min(0), rows))
         self.current_weight = self.op.weight.index_select(1, self.ids)
         self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
-        # Immutable for this published version. In particular, the reverse
-        # correction needs no independent sign split per lane or per tick.
-        self.current_poles = (self.current_weight.relu(), (-self.current_weight).relu())
-        self.principal_source = self.principal.clamp_min(0)
-        self.principal_present = (self.principal >= 0)[:, None, None, None]
         self.window_gain = products.layer.candidate_gain.detach().clamp(0, 1) if products.candidates else None
 
     def window(self, store, source, addresses, delay, products, rows, *, pi_core=None, window_core=None, principal_core=None, held=None):
@@ -471,7 +469,7 @@ class Sigma:
         # The last reading is only for descent. It never enters Oja's mean.
         fn = pi_core or activation_products
         op = products.op
-        rf = products.routes() if products.direct and not torch.is_grad_enabled() else None
+        rf = products.routes() if not torch.is_grad_enabled() else None
         y, xm, ym = fn(x, addresses - self.layer.source_range[0], op.weight, op.narrow, held is not None, rf)
         if op.samples is not None and not torch.compiler.is_compiling():
             op.record_sample(xm.detach(), ym.detach())
@@ -524,39 +522,6 @@ class Sigma:
             current = partition(current, (0, -1))
         total = _WindowRead.apply(current, suffix, self)
         return self.layer.negation.from_sums(self.select(total, rows, True), nonlinear=self.layer.nonlinear)
-
-    def refresh(self, held, values, pool, products, dirty):
-        """Update occupied columns only. Delta reads never train the Oja banks twice."""
-        from GraphPump import HeldOrder
-        updated = products.evaluate(pool, values, record_sample=False)
-        poles = getattr(self, 'current_poles', None)
-        if poles is None:
-            gain = products.layer.candidate_gain.detach().clamp(0, 1) if products.candidates else None
-            stated = values.index_select(0, self.principal.clamp_min(0))
-            stated = stated * (self.principal >= 0)[:, None, None, None]
-        else:
-            gain = self.window_gain
-            stated = values.index_select(0, self.principal_source) * self.principal_present
-        if gain is not None:
-            gain = gain.to(updated)
-        page = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(updated)))
-        fresh = write_products(page, updated, self.replace, gain)
-        if products.layer.normalized:
-            from SigmaPiOperator import partition
-            fresh = partition(fresh, (0, -1))
-        # Duplicate destinations (products replacing principals) count once.
-        fresh = torch.where(dirty[None, :, None, None], fresh, held.current)
-        move = fresh - held.current
-        with torch.autocast(values.device.type, enabled=False):
-            if poles is None:
-                correction = paired(self.current_weight, move.float())
-            else:
-                pos, neg = poles
-                x = move.float()
-                correction = (pos @ x.flatten(1) + neg @ x.flip(-1).flatten(1)).reshape_as(held.sums)
-            sums = held.sums + correction
-        lanes = held.lanes.index_add(0, self.ids, move.to(held.lanes))
-        return HeldOrder(lanes, sums, pool, fresh)
 
     def forward(self, values, inputs, rows, stream_rows, *, filtered=False):
         from RoundTensors import index_range
@@ -614,8 +579,6 @@ class Pi:
     @torch.no_grad()
     def __init__(self, layer):
         self.layer = layer
-        from util import TheXMLConfig
-        self.direct = bool(TheXMLConfig.get('architecture.directSparsePi', default=False))
         layout = layer.__dict__.get('_product_rows')
         if layout is None:
             layer.prepare_routes()
@@ -634,13 +597,11 @@ class Pi:
     def routes(self):
         """The operator invalidates this layout whenever it publishes new weights."""
         op = self.op
-        if not op.narrow:
-            return None
         if op.direct_routes is None:
-            pool = op.weight[op.narrow:]
-            required = pool >= 1
-            op.direct_routes = (op.indices, op.weights, *op.pi_edges,
-                                required, required.sum(1))
+            w = getattr(self.layer, 'rf_weights', None)
+            empty = (w is not None and not w.is_inference() and op.narrow == len(w)
+                     and self.layer.__dict__.get('_empty_rf') == (id(w), w._version))
+            op.direct_routes = (*product_support(op.weight, op.narrow), empty)
         return op.direct_routes
 
     def evaluate(self, field, stated, *, chart=None, core_fn=None, aggregate=False, record_sample=True):
@@ -655,7 +616,7 @@ class Pi:
             result = fn(
                 field, op.weight[op.narrow:], op.indices, op.weights,
                 op._pool_sign, op._pool_mandatory, chart, record, aggregate,
-                op.pi_edges if self.direct and not torch.is_grad_enabled() else None)
+                op.pi_edges if not torch.is_grad_enabled() else None)
             out, x_mean, y_mean = result[:3]
             if record:
                 op.record_sample(x_mean, y_mean)
@@ -691,7 +652,7 @@ class Pi:
                 return (weights @ x.flatten(1)).reshape(len(weights), *x.shape[1:])
             w = self.op.weight
             change = project(w[n:], membership_log(new) - membership_log(old))
-            direct = self.direct and n and not torch.is_grad_enabled()
+            direct = n and not torch.is_grad_enabled()
             if direct:
                 established, _ = _direct_product(new[self.op.indices.clamp_min(0)],
                                                   self.op.weights, self.op.pi_edges, False)

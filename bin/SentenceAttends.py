@@ -223,7 +223,7 @@ def _lit_state(occ_state, activity):
 
 
 def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=False, previous=None,
-                field_caps=None, return_state=False, proprio=None, intension=None, return_band=False, projected=None):
+                field_caps=None, return_state=False, proprio=None, intension=None, return_band=False, projected=None, observed=None):
     """One look over ``bank`` with the occurrences' own activity ``own``
     ``[B, occurrences]`` at the current field ``field`` ``[V, B, readings,
     2]``: the returned field, the look's activity over the occurrences, and
@@ -244,6 +244,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
     open_state = bool(getattr(owner, 'open_state_attention', False)) if owner is not None else False
     if lit is not None:
         activity, state = lit
+        if observed is not None:
+            return observed[0], activity, lit_rows(observed[1]), observed
         if (open_state and basic is not None and getattr(basic, 'state_entries', None) is not None
                 and getattr(bank, 'table', None) is not None and bank.table.shape[1] > 0):
             from BasicPercepts import stamp_bank_state
@@ -457,15 +459,7 @@ def lower(own, bank, index, rows):
 
 
 def open_look(model, sid):
-    """The open look's descent (:meth:`Attends.begin` makes its read, place,
-    slot and trace at each path's look zero): after the opening has read the
-    sentence up through every order
-    (:meth:`Spaces.ConceptualSpace.cs_forward_content`) and primed once
-    (:func:`SentenceField.primed`), attention fully open, what goes down is
-    every active concept's value after priming, by the model's way back
-    (:func:`Salience.reverse`, in :func:`FieldReverse.reverse`) to the
-    percepts. That descent is the sentence's reconstruction, made once a
-    sentence, its gradient on every weight it passes."""
+    """Render the ordinary pump prediction at the sentence readings."""
     from SentenceField import reconstruction
     return reconstruction(model, model._sentence_open_fields[int(sid)])
 
@@ -3414,10 +3408,12 @@ class Attends:
             raw = owner._percept_field
             if stream_window is not None:
                 raw = owner.basic_percepts.read_bank(bank, cur_own)
-            lit = lit_rows(raw)
             binding = owner._field_caps(), owner._cs_field_rows, owner._cs_field_concept_ids
             open_reading = (opened, raw, binding, owner._cs_last_a0,
                             owner._cs_level_act_tensor, owner._cs_level_rows)
+            wide = CognitiveState.from_open(held).with_percepts(cur_own).everything()
+            _, looked, lit, open_reading = mapped_look(
+                model, bank, None, cur_own, lit=wide.lit_percepts(), opening=True, observed=open_reading)
         elif stream_window is not None:
             win_bank0, win_own0, w_idx0, w_valid0, o_idx0, o_valid0 = slice_stream_bank(
                 stream_window, bank, init_sent, cur_own)

@@ -7,6 +7,7 @@ standalone export fixtures which exercise the publication protocol.
 from contextlib import nullcontext
 import hashlib
 import operator
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -164,7 +165,7 @@ class Page(TorchDispatchMode):
         entry = self.values.get(id(x))
         if entry is not None and entry[0]() is x:
             return entry[1]
-        if x.device.type != 'cpu':
+        if x.device.type != 'cpu' and os.getenv('MODEL_COMPILE') != 'mlx-native':
             raise ValueError('ExecuTorch expects CPU staging tensors')
         if not x.numel() and self.execute is not None:
             # PyTorch and the MLX runtime disagree about contiguous strides
@@ -230,7 +231,7 @@ class Page(TorchDispatchMode):
             ma, mk = _map(lambda x: _shape(x, 'meta'), (args, kwargs))
             if 'device' in mk:
                 mk['device'] = torch.device('meta')
-            result = _map(lambda x: _shape(x, 'cpu'), op(*ma, **mk))
+            result = _map(lambda x: _shape(x, next(iter(self.inputs.values())).device if self.inputs else 'cpu'), op(*ma, **mk))
         def record(value, node):
             if torch.is_tensor(value):
                 self.values[id(value)] = weakref.ref(value), node
@@ -328,7 +329,7 @@ class Page(TorchDispatchMode):
                 remap[node] = g.node_copy(node, remap.__getitem__)
         name = 'rounds_' + str(len(self.modules))
         if samples:
-            cursor = torch.zeros(1, dtype=torch.long)
+            cursor = torch.zeros(1, dtype=torch.long, device=current[0].device)
             first_fixed = list(g.nodes)[len(ports)]
             first_fixed.prepend(counter)
             output = next(n for n in g.nodes if n.op == 'output')
@@ -373,7 +374,7 @@ class Page(TorchDispatchMode):
         inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format)
                        if id(x) in writable else x.detach().contiguous()
                        for x in originals)
-        with torch.autocast('cpu', enabled=False):
+        with torch.autocast(inputs[0].device.type, enabled=False):
             result = self.execute(module, inputs)
         values = list(ports)
         for i, y in zip(live, result, strict=True):
@@ -454,7 +455,11 @@ def run(model, call):
             and not packet.eager):
         raise ValueError('MLX requires singlePump, sparseGraph, noBackprop, sigmaPiCostCritic and a sentence ring')
     if getattr(model, '_mlx_runtime', None) is None:
-        model._mlx_runtime = Runtime()
+        if os.getenv('MODEL_COMPILE') == 'mlx-native':
+            from NativeScan import NativeRuntime
+            model._mlx_runtime = NativeRuntime()
+        else:
+            model._mlx_runtime = Runtime()
     policy = model.omission
     if policy._next_draw[:2] != (id(policy.rates), policy.rates._version):
         policy._next_draw = (id(policy.rates), policy.rates._version, bool(policy.rates.any()))

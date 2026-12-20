@@ -43,7 +43,7 @@ def run():
             events[noun, verb] = event
     owner._concept_delay_previous.zero_()
     # Capture the inverse Sigma's proposed change on delayed columns before
-    # Salience.above filters them from the current-time Pi projection.
+    # Salience.descend_orders filters them from the current-time Pi projection.
     sigma = store.sigma_of(upper[0])[1]
     method = 'back_sparse' if sigma.negation.scale else 'back_lanes'
     inverse = getattr(sigma, method)

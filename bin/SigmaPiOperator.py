@@ -11,7 +11,15 @@ K = 8
 
 def normalized_enabled():
     from util import TheXMLConfig
-    return bool(TheXMLConfig.get('architecture.columnNormalizedSigmaPi', default=True))
+    return bool(TheXMLConfig.get('architecture.NormalizePercepts', default=True))
+
+
+def concept_softmax(values):
+    """Within one order, equal active poles receive 1/k. Padding has no mass."""
+    live = values > 0
+    scores = values.float().masked_fill(~live, -torch.finfo(torch.float32).max)
+    return scores.transpose(0, -2).flatten(-2).softmax(-1).reshape_as(
+        scores.transpose(0, -2)).transpose(0, -2).masked_fill(~live, 0.).to(values)
 
 
 def column_simplex(weights, candidates=0):

@@ -88,12 +88,12 @@ def test_the_way_back_is_the_sigmas_inverse_and_tallies_evidence_against():
     # A look's request is a charted value: the chart is undone before the way back.
     from Layers import bounded_atanh, EPS_LOG
     request = torch.tensor([[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]])
-    orig_above = Salience.above
-    Salience.above = lambda owner, req, **kw: req
+    orig_above = Salience.descend_orders
+    Salience.descend_orders = lambda owner, req, **kw: req
     try:
         sal = Salience.salience(owner_ns, bank, request[:, None])
     finally:
-        Salience.above = orig_above
+        Salience.descend_orders = orig_above
     uncharted = bounded_atanh(request, EPS_LOG) if sigma.nonlinear else request
     state = sal.state.detach()
     torch.testing.assert_close(state[0], _inverse_lanes(weights, uncharted), atol=1e-5, rtol=1e-5)
@@ -979,8 +979,8 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
         write_place(sigma, 0, 0, 1.0, negated=True)
         write_place(sigma, 1, 1, 1.0)
         owner_ns = SimpleNamespace(nVectors=2, order_zero=sigma)
-        orig_above = Salience.above
-        Salience.above = lambda owner, req, **kw: req
+        orig_above = Salience.descend_orders
+        Salience.descend_orders = lambda owner, req, **kw: req
         try:
             units = torch.ones(1, 4)
             req = rr.request(units)  # [2, 1, 2]
@@ -991,7 +991,7 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
             loss = -out[0, 0, 0, 1]  # encourage higher against pile on concept 0
             loss.backward()
         finally:
-            Salience.above = orig_above
+            Salience.descend_orders = orig_above
         # A Sigma/Pi head's weights are shared by every output: the
         # gradient reaches the head as a whole.
         grads = [p.grad for p in module_weights(rr.ask_against) if p.grad is not None]
