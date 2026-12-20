@@ -331,6 +331,29 @@ Standing rules:
 ### Active Items
 
 - **1.0. Compiler, Speed & Concurrent Roots (target `≥ 10 sent/s` MPS `B=8` `bf16`):**
+  - [ ] After Gemini review on the next main, profile the longest round
+    regions again in words/s at B=48 S=4. Check repeated occurrence-token
+    gathers and whether the masked rollover resets can be fused into the
+    ordinary state writes. Measure activation placement separately.
+  - [ ] **Document and teach order-aware parthood.** Follow up on the
+    [activation placement experiment](doc/Testing.md#activation-gated-placement).
+    Document how Pi distinguishes same-order symbols in the log chart, how
+    their paired activation budget bounds the current Sigma input, and why
+    several parent kinds can each retain a full membership edge. Explain
+    why a common active parent pulls co-observed concepts together and
+    dissimilar Pi profiles push them apart. Include the separate budgets
+    for activation, movement and a parent's relative attraction.
+    Direct `part()` compares structural vectors on one common order and
+    revision. For unequal orders, first expand the higher idea's extension
+    onto the lower basis. Check `CodeDomain.witnesses` and verify that the
+    learned `visualize()` path preserves inclusion before trusting it as
+    that expansion. Keep constitution separate from class inclusion.
+    Add a Teacher/Assessment exercise with `visualize()` and `part()` available,
+    same-order controls, a lower-order member shared by two kinds, reversed
+    pairs, unrelated foils and held-out branches. Give no order labels or
+    forced actions to the chooser. Use known active orders only to score
+    whether it learned when and how far to descend. Report both lost and
+    invented inclusions and compare with an explicit common-basis oracle.
   - [x] **[Verify zero solves on the unified paths](doc/Testing.md#unified-sigmapi-solve-audit-2026-12-17).** ArborStudio MPS bf16, S=1 B=8 default and sparse tree. Warmup and steady through consolidation passed. Both steady host counts were 0 / 1 / 0.
   - [ ] **Tentative — [Local Sigma/Pi learning and one-step Bellman credit](doc/plans/2026-12-17-local-learning.md).** Retire backpropagation and the Optimizer only after verifying learning quality and reproducible end-to-end speedups.
   - [ ] **Device-side control.** Retire the separate close-time thought loop first. [Focused Attention](doc/ModelLoop.md#thought-within-focused-attention) chooses grammar and thought operations from one masked menu over resident STM nodes, sharing one round budget. Keep the old executor for parity checks until decisions, witnesses, credit and work agree. Never execute a completed field again at close.

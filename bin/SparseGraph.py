@@ -93,7 +93,7 @@ def _seats(layer, established):
     return torch.cat((established, promoted, pool))
 
 
-def _bank(layer, rows, fixed, pool, delay, *, nonneg=False):
+def _bank(layer, rows, fixed, pool, delay, *, nonneg=False, independent=False):
     if getattr(layer, 'rf_capacity', 0):
         admitted = fixed.new_zeros(layer.rf_capacity, layer.nInput)
         admitted.scatter_add_(1, layer.rf_indices.clamp_min(0), layer.rf_weights)
@@ -109,12 +109,20 @@ def _bank(layer, rows, fixed, pool, delay, *, nonneg=False):
         w[:len(fixed)] = torch.zeros_like(fixed).scatter(1, top, fixed.gather(1, top))
     if getattr(layer, 'normalized', False):
         from SigmaPiOperator import column_simplex
-        w, unknown = column_simplex(w, len(pool))
+        if independent:
+            # Only the current symbols have a shared activation budget.
+            # Bias and delayed inputs keep their original column budgets.
+            split = layer._bias_column
+            suffix, unknown = column_simplex(w[:, split:], len(pool))
+            w = torch.cat((w[:, :split].clamp(-1., 1.), suffix), 1)
+            unknown = F.pad(unknown, (split, 0))
+        else:
+            w, unknown = column_simplex(w, len(pool))
     held = slice(delay, 2 * delay) if delay else None
     # The factor tensors live across bricks. Invalidate on a changed source
     # parameter, topology, checkpoint restore, dtype or device migration.
     record = layer.training and hasattr(layer, "rf_capacity")
-    stamp = _stamp(layer, delay)
+    stamp = (_stamp(layer, delay), independent)
     cached = layer.__dict__.get('_rf_operator')
     if cached is not None and cached[0] == stamp:
         op = cached[1]
@@ -337,7 +345,7 @@ class _WindowRead(torch.autograd.Function):
 
 class Sigma:
     @torch.no_grad()
-    def __init__(self, layer, delay=None):
+    def __init__(self, layer, delay=None, *, independent=False):
         if layer.negation.scale:
             raise ValueError('paired Sigma requires independent evidence lanes')
         self.layer = layer
@@ -358,7 +366,7 @@ class Sigma:
         if layer.n_candidates:
             pos, neg = layer._full_weights_lanes(torch.arange(layer.nInput, device=device))
             pool = pos - neg
-        self.op = _bank(layer, rows, w, pool, delay)
+        self.op = _bank(layer, rows, w, pool, delay, independent=independent)
 
     def prepare_window(self, store, products):
         # Principal symbols have one occupied slot each. Give each Pi output
@@ -765,7 +773,8 @@ def prepared(model):
                 if kind is Sigma:
                     if layer.negation.scale or (not layer.n_candidates and not layer.nnz):
                         continue
-                    layer._graph_matrix = Sigma(layer, delay)
+                    layer._graph_matrix = Sigma(layer, delay, independent=(
+                        getattr(model, 'activation_placement', False) and layer is not owner.order_zero))
                 else:
                     if not layer.n_candidates and not layer._product_rows[2].numel():
                         continue

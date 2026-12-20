@@ -39,9 +39,9 @@ def _sparse_projection(heads, features, weight, count):
     return project
 
 
-def _profiles(store, order, at, start, width, table):
+def _profiles(store, order, at, start, width, table, *, symbols_only=False):
     """Positive parent membership and Pi composition, in separate bases."""
-    parent = store.order_sigma(order + 1) if hasattr(store, 'order_sigma') else None
+    parent = store.order_sigma(order + 1) if not symbols_only and hasattr(store, 'order_sigma') else None
     parents = table.new_empty((0, len(at)))
     products = table.new_empty((len(at), 0))
     projections = []
@@ -80,6 +80,24 @@ def _profiles(store, order, at, start, width, table):
     if hasattr(store, 'field_pi'):
         pi = store.field_pi[order]
         local = at - start
+        matrix = getattr(pi, '_graph_matrix', None)
+        if symbols_only and matrix is not None and not covered:
+            # The published Pi contains both promoted rows and the wide
+            # candidate pool. A principal without a replacement is one-hot.
+            op = matrix.op
+            seats = at.new_full((pi.nOutput,), len(op.rows))
+            seats[op.rows] = torch.arange(len(op.rows), device=at.device)
+            index = seats[local]
+            source = torch.nn.functional.pad(op.weight.float(), (0, 0, 0, 1))[index]
+            gain = torch.nn.functional.pad(pi.candidate_gain.float().clamp(0., 1.),
+                                           (op.narrow, 1), value=0.) if pi.n_candidates else None
+            direct = (index == len(op.rows)).float()
+            if gain is not None:
+                blend = gain[index]
+                source = source * (1 - blend[:, None])
+                direct = direct + blend
+            source.scatter_add_(1, local[:, None], direct[:, None])
+            return parents, normalize(source, dim=1), projections, None
         indices = pi.coordinates[local]
         stated = indices[:, 0] < 0
         products = table.new_zeros(len(at), pi.nInput)
@@ -108,7 +126,7 @@ def _profiles(store, order, at, start, width, table):
     return parents, products, projections, overlap
 
 
-def _motion(direction, weights, parents, products, projections=(), overlap=None):
+def _motion(direction, weights, parents, products, projections=(), overlap=None, *, parent_activity=None):
     """Apply shared membership minus mean symbolic contrast in factored form."""
     n = len(direction)
     # Append mass so each pair contributes a difference of directions.
@@ -117,9 +135,12 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None)
     basis = torch.cat((direction, direction.new_ones(n, 1)), 1)
     delta = torch.zeros_like(direction)
     weights = weights * (weights.gt(0).sum(1, keepdim=True) > 1)
-    def advance(delta, strip):
+    def advance(delta, strip, live=None):
         x = (strip.T[:, :, None] * basis[:, None]).flatten(1)
-        shared = parents.T @ (parents @ x)
+        grouped = parents @ x
+        if live is not None:
+            grouped = (grouped.view(len(parents), len(strip), basis.size(1)) * live.T[..., None]).flatten(1)
+        shared = parents.T @ grouped
         for project in projections:
             shared += project(x)
         similar = products @ (products.T @ x)
@@ -129,7 +150,10 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None)
         force = (strip.T[:, :, None] * force.view(n, len(strip), -1)).sum(1)
         return delta + (force[:, :-1] - force[:, -1:] * direction)
 
-    if torch.compiler.is_compiling():
+    if parent_activity is not None:
+        for a, live in zip(weights.split(8), parent_activity.split(8), strict=True):
+            delta = advance(delta, a, live)
+    elif torch.compiler.is_compiling():
         # split() specializes the graph on ceil(batch * extents / 8).
         # Keep bounded scratch space and the original accumulation order.
         padded = torch.nn.functional.pad(weights, (0, 0, 0, 7))
@@ -242,13 +266,13 @@ def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
     return out.clamp(0., 1.)
 
 
-def _same_order_mereology(owner, store, order, at, start, width):
+def _same_order_mereology(owner, store, order, at, start, width, *, device_only=False):
     """Boolean [n, n] (parts, wholes) masks from nonnegative same-order Sigma edges."""
     if order == 0:
         # Order zero reads basic percept columns, never order-zero concept rows.
         return None, None
     n = len(at)
-    compiling = torch.compiler.is_compiling()
+    compiling = device_only or torch.compiler.is_compiling()
     orders = getattr(store, 'orders', ())
     layer = orders[order - 1] if 0 < order <= len(orders) else None
     if layer is None or not getattr(layer, 'nnz', 0):
@@ -438,3 +462,85 @@ def class_groups(owner, context):
     for word, obj in sorted(pairs):
         collect((word, obj), ('definition', word, obj))
     return groups
+
+
+class PumpPlacement:
+    """One positive concept observation per occupied seat, lane and focused tick.
+
+    Use the same field Attention sees. A parent's observed activation already
+    includes the partitioned Pi response. Never treat a silent or opposing
+    parent as evidence for shared membership.
+    """
+    def __init__(self, owner, batch, rounds):
+        self.owner = owner
+        self.store = owner._concept_allocator.layer(0)
+        self.rows = sorted(self.store._tensor_row_keys)
+        table = positions(owner)
+        self.at = torch.tensor(self.rows, device=table.device, dtype=torch.long)
+        self.samples = table.new_zeros(rounds, batch, len(self.rows), dtype=torch.float32)
+        self.turn = 0
+
+    @torch.no_grad()
+    def observe(self, field, active):
+        current = field[..., 0].index_select(1, self.at)
+        self.samples[self.turn].copy_(torch.where(active[:, None], current, 0.))
+        self.turn += 1
+
+    @torch.no_grad()
+    def stage(self, updates):
+        from util import TheXMLConfig
+        from bisect import bisect_left
+        owner, store = self.owner, self.store
+        table = positions(owner)
+        rate = float(TheXMLConfig.space('ConceptualSpace', 'placementRate'))
+        if not self.turn or not table.size(1) or not rate:
+            return
+        derived = getattr(owner.similarity_codebook, 'mereology', None)
+        frozen = owner._frozen_rows()
+        writable = torch.tensor([i not in frozen for i in self.rows], device=table.device, dtype=torch.bool)
+        seen = self.samples[:self.turn].flatten(0, 1)
+        moved = table.clone()
+        dirty = torch.zeros(len(table), device=table.device, dtype=torch.bool)
+        with torch.autocast(device_type=table.device.type, enabled=False):
+            for order, width in enumerate(owner._order_caps()):
+                start, end = owner.order_slice(order)
+                block = slice(bisect_left(self.rows, start), bisect_left(self.rows, end))
+                at = self.at[block]
+                if len(at) < 2:
+                    continue
+                q = table.index_select(0, at).float()
+                weights = seen[:, block]
+                parent = getattr(store.order_sigma(order + 1), '_graph_matrix', None)
+                if parent is None:
+                    parents = q.new_empty(0, len(at))
+                    live = None
+                else:
+                    # Direction is a parent's relative positive support across
+                    # its members. Neither delay nor bias counts as a member.
+                    routes = parent.op.weight.index_select(1, at).float()
+                    parents = routes.relu() / routes.abs().sum(1, keepdim=True).clamp_min(1.e-12)
+                    lookup = self.at.new_full((owner.nVectors,), len(self.at))
+                    lookup[self.at] = torch.arange(len(self.at), device=table.device)
+                    live = torch.nn.functional.pad(seen, (0, 1)).index_select(1, lookup[parent.op.rows + end])
+                _, products, _, overlap = _profiles(store, order, at, start, width, q, symbols_only=True)
+                delta = _motion(q, weights, parents, products, overlap=overlap, parent_activity=live)
+                change = writable[block] & delta.ne(0).any(1)
+                proposed = (q + rate * delta).clamp(0., 1.)
+                parts, _ = _same_order_mereology(owner, store, order, at, start, width, device_only=True)
+                if parts is not None:
+                    proposed = preserve_inclusions(q, proposed, parts)
+                moved.index_copy_(0, at, torch.where(change[:, None], proposed, q).to(table))
+                dirty[at] = change
+        updates[table] = moved
+        if derived is not None:
+            updates[derived.placement_dirty] = derived.placement_dirty | dirty
+            updates[derived.placement_witnesses] = derived.placement_witnesses.index_add(
+                0, self.at, ((seen > 0).any(0) & writable).long())
+
+
+def preserve_inclusions(before, proposed, parts):
+    """Keep both endpoints on their own side of each old part/whole midpoint."""
+    lower = _edge_bounds(before, parts, None, lower=True)
+    upper = _edge_bounds(before, parts, None, lower=False)
+    return proposed.clamp(torch.where(parts.any(1, keepdim=True), (before + lower) * .5, 0.),
+                          torch.where(parts.any(0)[:, None], (before + upper) * .5, 1.))

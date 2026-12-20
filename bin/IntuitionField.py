@@ -33,7 +33,8 @@ def open_field(model, field, *, bracket=None):
     model._intuition_bracket = bracket
     with torch.no_grad():
         owner._observed_knowing[:len(knowing)].copy_(knowing.detach())
-        if getattr(model, '_sentence_training', False) and not getattr(owner, '_online_learning_frozen', False):
+        if (getattr(model, '_sentence_training', False) and not getattr(owner, '_online_learning_frozen', False)
+                and not getattr(model, 'activation_placement', False)):
             # Estimate against the OA geometry and weights, before priming,
             # focused attention, sentence-close definitions or optimization.
             from ConceptEvidence import coincidence, simultaneous

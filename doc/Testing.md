@@ -10171,3 +10171,56 @@ replay changed from `p` to `l` after another read. Both tests passed
 when rerun together. The cause of the intermittent differences remains
 open. A separate run of the sensory, defaults and documentation checks
 passed all 167 tests.
+
+### Activation-gated placement
+
+`architecture.activationPlacement` defaults to false. Enable it with
+`singlePump`, `sparseGraph`, `columnNormalizedSigmaPi`, `inverseSigmaPi`
+and `training.noBackprop`. The Teacher switch sets the two graph flags
+in the saved student recipe. To repeat the fresh training and reload check
+from the repository root, run
+
+```sh
+PYTHONPATH=bin .venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml \
+  --single-pump --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic \
+  --activation-placement
+```
+
+The experiment bounds each signed higher-order Sigma membership
+independently in [-1, 1]. A symbol can fully support two different
+kinds. The shared cap on current symbol activity remains in effect.
+Raw sensory inputs, Pi exponents, bias, delay and predictor columns keep
+their existing rules. The current contribution to each parent is bounded.
+The sum over parents can exceed one.
+
+A focused pump records the positive concept peaks Attention sees at
+occupied addresses. A sample is one active lane at one tick. The shared
+parent term for children i and j is the sum over parents of the parent's
+observed support times its two positive membership shares. Shares are
+relative to that parent's incoming absolute weight. The repulsive term
+is one minus the similarity of the two Pi profiles, divided by the
+number of occupied seats at this order. Both terms multiply the two
+children's observed strengths and the vector between their positions.
+The aggregate movement is norm-limited before applying `placementRate`.
+Placement uses the same unpublished update and rejection barrier as
+local learning. It replaces the opening-only placement estimate in this mode.
+
+The same-order constraint uses the old midpoint of each recorded relation
+as a bound for both endpoints. This protects represented inclusions that
+already hold. It gives no general guarantee about a learned projection
+across orders. The age gate tests early reading and echo, not that skill.
+
+Both fresh students reload-certified **age 1.00**. CPU FP32 took
+41.35 s and ArborStudio MPS BF16 eager took 56.78 s. Both scored
+8/8 one word, 8/8 recognise a form, 19/19 echo and 10/11 Felix.
+A diagnostic retained one device count per training commit and read it
+after the gate. The four proposals changed 11, 32, 40 and 60 placement
+rows on CPU and 11, 22, 43 and 58 on MPS. The math_chain test also
+compares the published table with its proposal and rejects a subsequent
+fault-injected brick. The separate B=4 S=2 MPS eager tree-pump probe
+with `--activation-placement --sparse-graph --column-normalized-sigma-pi
+--no-backprop --sigma-pi-cost-critic --queue-audit --aten-census
+--solve-audit --decomposition-audit` reported 0/0/0 producer reads,
+zero direct and iterative solves, zero native decompositions and zero
+post-initialization Jacobi calls. The B=48 throughput above predates
+this experiment. Its cost at that width remains unmeasured.

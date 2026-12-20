@@ -1370,8 +1370,10 @@ class Teacher:
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
                        review=True, batch_size=16, gate=False, reinforcement=None, single_pump=False,
-                       no_backprop=False, sigma_pi_cost_critic=False):
+                       no_backprop=False, sigma_pi_cost_critic=False, activation_placement=False):
         """Train the first unmet lesson, then certify advances on fresh students."""
+        if activation_placement and not (single_pump and no_backprop):
+            raise ValueError('activationPlacement requires singlePump and noBackprop')
         if sigma_pi_cost_critic and not no_backprop:
             raise ValueError('sigmaPiCostCritic requires noBackprop')
         config, output = Path(config), Path(output)
@@ -1395,6 +1397,12 @@ class Teacher:
                 if element is None:
                     element = ElementTree.SubElement(arch, 'singlePump')
                 element.text = 'true'
+            if activation_placement:
+                for key in ('activationPlacement', 'sparseGraph', 'columnNormalizedSigmaPi'):
+                    element = arch.find(key)
+                    if element is None:
+                        element = ElementTree.SubElement(arch, key)
+                    element.text = 'true'
             if batch_size > 1:
                 # Expectations and delay buffers carry a stream dimension.
                 # Standalone Assessment must build the same shapes on reload.
@@ -1885,6 +1893,8 @@ def main(argv=None):
     parser.add_argument('--model', '--config', type=Path)
     parser.add_argument('--output',type=Path)
     parser.add_argument('--local-root', type=Path, help='Include the frozen speech and counting reinforcement course')
+    parser.add_argument('--activation-placement', action='store_true',
+                        help='Use focused placement and normalized sparse orders during training and reload')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true',
                         help='Use the local per-operator Attention cost critic (requires --no-backprop)')
     parser.add_argument('--no-backprop', action='store_true', help='Local learning during age training and reload')
@@ -1904,6 +1914,8 @@ def main(argv=None):
     mode.add_argument('--reading', action='store_true')
     mode.add_argument('--gate', action='store_true')
     args = parser.parse_args(argv)
+    if args.activation_placement and not (args.no_backprop and args.single_pump):
+        parser.error('--activation-placement requires --single-pump and --no-backprop')
     if args.sigma_pi_cost_critic and not args.no_backprop:
         parser.error('--sigma-pi-cost-critic requires --no-backprop')
     age_run = args.gate or args.target is not None
@@ -1945,7 +1957,8 @@ def main(argv=None):
                 args.model, output, target, args.epochs, review=args.review,
                 no_backprop=args.no_backprop, sigma_pi_cost_critic=args.sigma_pi_cost_critic,
                 batch_size=args.batch_size, gate=args.gate, resume=args.resume_early,
-                single_pump=args.single_pump, reinforcement=reinforcement)
+                single_pump=args.single_pump, reinforcement=reinforcement,
+                activation_placement=args.activation_placement)
         if not args.gate:
             print(report['status'], report.get('first_unmet', ''))
             return int(report['status'] != 'passed')

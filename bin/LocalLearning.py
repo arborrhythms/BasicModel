@@ -561,6 +561,7 @@ class LocalLearningSession(LocalTrainingStep):
         self.required = {}
         self.strokes = None
         self.stroke_count = 0
+        self.placement = None
 
     def add_param_group(self, group):
         self.bind(self.model)
@@ -808,6 +809,9 @@ class LocalLearningSession(LocalTrainingStep):
         if self.only is not None:
             updates = {p: v for p, v in updates.items() if p is self.only}
         elif getattr(self.model, 'sparse_graph', False):
+            if self.placement is not None:
+                self.placement.stage(updates)
+                self.placement = None
             from SparseGraph import adopt
             owner = self.model._concept_owner()
             store = owner._concept_allocator.layer(0)

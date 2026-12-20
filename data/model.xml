@@ -110,6 +110,7 @@
     <bindingDepth>1</bindingDepth>
     <bindTargetCritic>false</bindTargetCritic>
     <columnNormalizedSigmaPi>false</columnNormalizedSigmaPi>
+    <activationPlacement>false</activationPlacement>
     <inverseChainWeight>0.0</inverseChainWeight>
     <!-- Power-of-two upper bound on occurrences (words plus image pixels) per sentence row. -->
     <occurrenceCapacity>256</occurrenceCapacity>

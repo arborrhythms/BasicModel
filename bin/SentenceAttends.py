@@ -4003,6 +4003,13 @@ class Attends:
             if evidence.size(2) > 1:
                 torch._dynamo.maybe_mark_dynamic(evidence, 2)
         symbols = kernel(ascent[6], evidence, active, current)
+        if (getattr(self.model, 'activation_placement', False) and self.model._sentence_training
+                and session is not None and session.active and session.only is None
+                and not getattr(s.owner, '_online_learning_frozen', False)):
+            if session.placement is None:
+                from ConceptPlacement import PumpPlacement
+                session.placement = PumpPlacement(s.owner, len(active), self.walk.history.actions.size(1))
+            session.placement.observe(symbols, active)
         cog = inputs.state.with_symbols(symbols)
         if ascent[7] is not None:
             stamps = ascent[7][0]

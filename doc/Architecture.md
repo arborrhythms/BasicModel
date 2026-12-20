@@ -1738,6 +1738,16 @@ Overlapping responses can compete for activation without changing those
 vectors. See the [order-boundary derivation](plans/2026-12-19-order-boundary-normalization.md)
 and [measurements](Testing.md#order-boundary-normalization).
 
+**Focused placement experiment.** With `activationPlacement` enabled,
+higher-order Sigma bounds each current membership edge independently.
+A single symbol can fully support two overlapping kinds. The symbol
+activation cap still applies. At commit, jointly observed concepts move
+toward one another in proportion to their shared membership in active
+parents. Dissimilar Pi profiles push them apart. Each order has its own
+coordinates. A cross-order inclusion query needs a common extension
+basis before those coordinates can be compared. See the
+[rule, constraints and age check](Testing.md#activation-gated-placement).
+
 ### Earlier signed layer formulation
 
 The following account describes the signed scalar formulation and its
