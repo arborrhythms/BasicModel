@@ -200,3 +200,34 @@ def test_metal_prefetch_encodes_without_recording_an_event_on_a_worker(monkeypat
         assert calls == [(get_ident(), (device,), {'non_blocking': True})]
     finally:
         workers.close()
+
+
+def test_shape_lists_rebind_instead_of_specializing_native_round():
+    def record(x):
+        recorder = programs.Recorder((x,))
+        with recorder:
+            out = x.view(len(x), -1) + 1
+        return recorder.compile((out,)), recorder.inputs
+    small, _ = record(torch.ones(2, 3))
+    large, ports = record(torch.ones(7, 3))
+    assert small is large
+    with torch.jit.optimized_execution(False):
+        result, = large(2, *ports)
+    assert torch.equal(result, torch.full((7, 3), 3.))
+
+
+def test_drain_defers_only_the_successor_that_does_not_fit():
+    from StreamBrick import StreamBrickBatch
+    lanes = [['a'*9, 'a'*9, 'a'*9, 'a'*9], ['b'*9, 'b'*9, 'b'*9, 'b']]
+    brick = StreamBrickBatch([], lanes, [], [[False]*4]*2, [], [], None, [False]*2, 4,
+                             continuous=True, rounds_per_commit=120)
+    plan = build_lane_stream_plan(brick, ring=True, attention_budget=52,
+                                  unit_span_fn=lambda s: [(i, i+1) for i in range(len(s))])
+    assert plan.round_bound == 152
+    assert plan.latest_start[:, 3].tolist() == [108, 119]
+    live = torch.ones(2, dtype=torch.bool)
+    idx = torch.full((2,), 2)
+    state = step_stream_state(live, live, plan, idx, idx, ~live, torch.tensor(False),
+                              turn=torch.tensor(109))
+    assert state[4].tolist() == [False, True]
+    assert state[1].tolist() == [3, 3]

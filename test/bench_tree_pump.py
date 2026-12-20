@@ -78,6 +78,7 @@ def main():
         parser.error('warm measurement requires at least two bricks per group')
     rehearsal = os.getenv('BASICMODEL_ROUND_REHEARSAL')
     reference = []
+    programs = {}
     if args.prewarm:
         # Use a throwaway process so the measurement starts with fresh
         # weights, RNG, compiler guards and Metal allocator. Only tensor-free
@@ -95,6 +96,7 @@ def main():
                          (Path(directory) / 'drain.jsonl').read_text().splitlines()]
             for path in Path(directory).glob('*.json'):
                 key, width, code = json.loads(path.read_text())
+                programs[key] = code
                 # The IR printer gives void operators (including asserts)
                 # an empty assignment. The parser accepts the bare call.
                 code = code.replace('\n   = ', '\n  ')
@@ -455,12 +457,24 @@ def main():
             native_builds = []
             if args.rounds_per_commit:
                 import PumpPrograms
-                if rehearsal:
+                binds = {}
+                if rehearsal or args.prewarm:
                     bind = PumpPrograms.bind_round
                     def export_body(graph, signature):
                         key, width = signature
-                        path = Path(rehearsal) / (key.hex() + '.json')
-                        path.write_text(json.dumps([key.hex(), width, str(graph)]))
+                        index = len(results)
+                        binds[index] = key.hex()
+                        if rehearsal:
+                            path = Path(rehearsal) / (key.hex() + '.json')
+                            path.write_text(json.dumps([key.hex(), width, str(graph)]))
+                        elif key.hex() not in programs:
+                            original = programs[reference[index]['round_key']].splitlines()
+                            current = str(graph).splitlines()
+                            mismatch = next((i for i, pair in enumerate(zip(original, current))
+                                             if pair[0] != pair[1]), min(len(original), len(current)))
+                            print('ROUND_MISS', json.dumps(dict(brick=index, line=mismatch,
+                                prior=original[mismatch:mismatch+2], actual=current[mismatch:mismatch+2],
+                                instructions=[len(original), len(current)])), flush=True)
                         return bind(graph, signature)
                     patch.setattr(PumpPrograms, 'bind_round', export_body)
                 build_round = PumpPrograms.compile_round
@@ -586,6 +600,8 @@ def main():
                 if args.rounds_per_commit:
                     metrics = {k: report[k] for k in ('words', 'lane_counts', 'lane_rounds',
                                                       'input_reconstruction')}
+                    if rehearsal or args.prewarm:
+                        metrics['round_key'] = binds.get(len(results))
                     if rehearsal:
                         with (Path(rehearsal) / 'drain.jsonl').open('a') as fh:
                             print(json.dumps(metrics), file=fh)

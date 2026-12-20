@@ -64,7 +64,7 @@ def start(present: torch.Tensor, count: torch.Tensor, budget: int,
 
 @torch.jit.script
 def end(stopped: torch.Tensor, completed: torch.Tensor, count: torch.Tensor,
-        history: torch.Tensor, segments: torch.Tensor, cutoff: int,
+        history: torch.Tensor, segments: torch.Tensor, cutoff: torch.Tensor,
         read: torch.Tensor, boundary: torch.Tensor, reset: torch.Tensor,
         sent: torch.Tensor, received: torch.Tensor):
     # An unfinished FIFO may be returned only after the last open sentence
@@ -155,6 +155,11 @@ class Recorder(TorchDispatchMode):
         if isinstance(x, (list, tuple)):
             if isinstance(typ, torch._C.OptionalType):
                 typ = typ.getElementType()
+            # Admission-dependent ATen extents are host metadata already
+            # known at bind time. Never specialize the VM on their values.
+            if typ.getElementType() == torch._C.IntType.get() and all(type(v) is int for v in x):
+                self.inputs.append(list(x))
+                return self.graph.addInput().setType(typ)
             args = [self.argument(v, typ.getElementType()) for v in x]
             return self.node('prim::ListConstruct', args, [typ])[0]
         if isinstance(x, torch.memory_format):
@@ -226,7 +231,7 @@ def compile_round(body, width):
     """
     graph = torch._C.Graph()
     count = graph.addInput().setType(torch._C.IntType.get())
-    ports = [graph.addInput() for _ in body.inputs()]
+    ports = [graph.addInput().setType(x.type()) for x in body.inputs()]
     always = graph.insertConstant(True)
     loop = graph.create('prim::Loop', [count, always, *ports[:width]], width)
     graph.insertNode(loop)

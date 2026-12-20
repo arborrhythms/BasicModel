@@ -2658,8 +2658,14 @@ class Attends:
                     packed = getattr(self.model, '_packed_replay', None)
                     report = getattr(self.model, '_report_stream_rounds', False)
                     if programs:
+                        cutoff = stream_plan.refill_until
+                        if stream_plan.latest_start is not None:
+                            # Prove each deferred successor really was too
+                            # late for its own cap, independently per lane.
+                            at = final_completed.clamp_max(stream_plan.max_packed - 1)
+                            cutoff = 1 + stream_plan.latest_start.gather(1, at[:, None]).flatten()
                         used = packed.end(stopped, final_completed, final_active_hist, final_seg_hist,
-                                          stream_plan.refill_until, packet, publish)
+                                          cutoff, packet, publish)
                     else:
                         if pump:
                             packet.require(stopped, 'single pump exhausted its schedule before all lanes drained')

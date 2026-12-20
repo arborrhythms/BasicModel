@@ -386,13 +386,21 @@ class Sigma:
         self.ids = torch.cat((principal.clamp_min(0), rows))
         self.current_weight = self.op.weight.index_select(1, self.ids)
         self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
+        # Immutable for this published version. In particular, the reverse
+        # correction needs no independent sign split per lane or per tick.
+        self.current_poles = (self.current_weight.relu(), (-self.current_weight).relu())
+        self.principal_source = self.principal.clamp_min(0)
+        self.principal_present = (self.principal >= 0)[:, None, None, None]
+        self.window_gain = products.layer.candidate_gain.detach().clamp(0, 1) if products.candidates else None
 
     def window(self, store, source, addresses, delay, products, rows, *, pi_core=None, window_core=None, principal_core=None, held=None):
         # The no-grad pump owns a private page. Its addresses are fixed
         # for the weight version, independent of the current seat ordering.
+        # Share the aggregate reading across principal and product routes.
+        x = torch.cat((source, source.amax(2, keepdim=True)), 2) if held is not None else source
         if not torch.is_grad_enabled():
             gather = principal_core or principal_window
-            stated = gather(source, addresses, self.principal, held is not None,
+            stated = gather(x, addresses, self.principal, False,
                             store.symbol_table.pi.output_slot, len(self.replace))
         else:
             routes = self.principal
@@ -401,7 +409,6 @@ class Sigma:
             if held is not None:
                 stated = torch.cat((stated, stated.amax(2, keepdim=True)), 2)
         # The last reading is only for descent. It never enters Oja's mean.
-        x = torch.cat((source, source.amax(2, keepdim=True)), 2) if held is not None else source
         fn = pi_core or activation_products
         op = products.op
         y, xm, ym = fn(x, addresses - self.layer.source_range[0], op.weight, op.narrow, held is not None)
@@ -413,7 +420,7 @@ class Sigma:
             size = min(len(suffix)-1, len(delay))
             suffix[1:1+size, :, 0] = delay[:size]
         if not torch.is_grad_enabled():
-            gain = products.layer.candidate_gain.detach().clamp(0, 1).to(y) if products.candidates else None
+            gain = self.window_gain.to(y) if self.window_gain is not None else None
             row_ids = torch.as_tensor(rows, device=stated.device, dtype=torch.long)
             slots = self.slot[row_ids.clamp(0, self.layer.nOutput - 1)]
             valid = (row_ids >= 0) & (row_ids < self.layer.nOutput) & (slots >= 0)
@@ -461,19 +468,32 @@ class Sigma:
         """Update occupied columns only. Delta reads never train the Oja banks twice."""
         from GraphPump import HeldOrder
         updated = products.evaluate(pool, values, record_sample=False)
-        gain = products.layer.candidate_gain.detach().clamp(0, 1).to(updated) if products.candidates else None
-        stated = values.index_select(0, self.principal.clamp_min(0))
-        stated = stated * (self.principal >= 0)[:, None, None, None]
+        poles = getattr(self, 'current_poles', None)
+        if poles is None:
+            gain = products.layer.candidate_gain.detach().clamp(0, 1) if products.candidates else None
+            stated = values.index_select(0, self.principal.clamp_min(0))
+            stated = stated * (self.principal >= 0)[:, None, None, None]
+        else:
+            gain = self.window_gain
+            stated = values.index_select(0, self.principal_source) * self.principal_present
+        if gain is not None:
+            gain = gain.to(updated)
         page = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(updated)))
         fresh = write_products(page, updated, self.replace, gain)
         if products.layer.normalized:
             from SigmaPiOperator import partition
             fresh = partition(fresh, (0, -1))
         # Duplicate destinations (products replacing principals) count once.
+        fresh = torch.where(dirty[None, :, None, None], fresh, held.current)
         move = fresh - held.current
-        move = torch.where(dirty[None, :, None, None], move, 0.)
         with torch.autocast(values.device.type, enabled=False):
-            sums = held.sums + paired(self.current_weight, move.float())
+            if poles is None:
+                correction = paired(self.current_weight, move.float())
+            else:
+                pos, neg = poles
+                x = move.float()
+                correction = (pos @ x.flatten(1) + neg @ x.flip(-1).flatten(1)).reshape_as(held.sums)
+            sums = held.sums + correction
         lanes = held.lanes.index_add(0, self.ids, move.to(held.lanes))
         return HeldOrder(lanes, sums, pool, fresh)
 

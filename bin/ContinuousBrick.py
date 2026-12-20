@@ -383,7 +383,8 @@ class SentenceReplay:
         import PumpPrograms
         r, ok = self.pending
         valid, used, read, reset, sequence = PumpPrograms.end(
-            stopped, completed, self.admitted, active, segments, cutoff,
+            stopped, completed, self.admitted, active, segments,
+            cutoff if torch.is_tensor(cutoff) else completed.new_full((), cutoff),
             r.read, r.boundary, r.reset, r.sent, r.received)
         packet.require(ok & valid, 'incomplete compiled drain', streams=True)
         packet.require((completed > 0).any(), 'empty sentence ring')

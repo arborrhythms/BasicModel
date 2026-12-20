@@ -713,3 +713,28 @@ def test_sigma_projects_the_raw_page_before_applying_the_reading_budget(monkeypa
     assert len(seen) == 1 and torch.equal(seen[0], torch.ones_like(page))
     assert output.sum() <= 1
     torch.testing.assert_close(output[:, 0, 0], mean)
+
+
+@torch.no_grad()
+def test_cached_reverse_poles_preserve_clean_page_and_dirty_sums():
+    from types import SimpleNamespace as NS
+    from GraphPump import HeldOrder
+    from SigmaPiOperator import paired
+    from SparseGraph import Sigma
+    w = torch.rand(2, 4) - .5
+    principal = torch.arange(3)
+    bank = NS(principal=principal, principal_source=principal, principal_present=torch.ones(3, 1, 1, 1),
+              current_weight=w, current_poles=(w.relu(), (-w).relu()), window_gain=None,
+              replace=torch.tensor([3]), ids=torch.arange(4))
+    source = torch.rand(3, 8, 1, 2)
+    product = torch.rand(1, 8, 1, 2)
+    layer = NS(layer=NS(normalized=False), evaluate=lambda *a, **kw: product)
+    current = torch.rand(4, 8, 1, 2)
+    held = HeldOrder(current, paired(w, current), None, current)
+    dirty = torch.arange(8) == 3
+    refreshed = Sigma.refresh(bank, held, source, source.movedim(0, -1), layer, dirty)
+    assert torch.equal(refreshed.current[:, ~dirty], held.current[:, ~dirty])
+    assert torch.equal(refreshed.sums[:, ~dirty], held.sums[:, ~dirty])
+    raw = torch.cat((source, product))
+    move = torch.where(dirty[None, :, None, None], raw - current, 0.)
+    assert torch.equal(refreshed.sums, held.sums + paired(w, move))
