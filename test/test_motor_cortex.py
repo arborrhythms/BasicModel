@@ -71,8 +71,7 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
     # This test exercises the dense motor stages, not SparseMotor.
     model = _small_model(tmp_path, monkeypatch, architecture={'singlePump': False, 'synchronousRounds': False, 'sparseGraph': False})
     # training.localBoundaryCut, read when nominate's getOptimizer starts
-    # the inverse session: with the cut, a stack's local learner keeps the
-    # error and nothing reaches what enters only through the stack's input.
+    # the inverse session.
     model.local_boundary_cut = cut
     try:
         nominate(model, ("alpha", "beta"))
@@ -129,13 +128,14 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         loss.backward()
         # The symbols are read beside the stack too; the tail only through it.
         assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
-        # tail_scale weighs the tail on its way into the stack.
+        # tail_scale weighs the tail on its way into the stack. The stack
+        # passes its credit down to it, with the local boundary cut or
+        # without. The cut stops at the tail, which the motor only observes.
         if cut:
             assert tail.grad is None or not bool(tail.grad.any())
-            assert mnet.tail_scale.grad is None or not bool(mnet.tail_scale.grad.any())
         else:
             assert tail.grad is not None and bool(tail.grad.ne(0).any())
-            assert mnet.tail_scale.grad is not None and bool(mnet.tail_scale.grad.ne(0).any())
+        assert mnet.tail_scale.grad is not None and bool(mnet.tail_scale.grad.ne(0).any())
         assert _stage_learns(credit, 'stages.0', mnet.stages[0])
         last = len(mnet.stages) - 1
         if hasattr(mnet.stages[-1], '_inverse_receipt'):

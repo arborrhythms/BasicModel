@@ -56,12 +56,17 @@ def test_same_candidate_values_do_not_erase_operand_order():
     candidate = x.sum(1)[:, None, None].expand(-1, 1, 2, -1)
     labels = torch.tensor([0, 1])
     optimizer = torch.optim.Adam(chooser.parameters(), lr=0.03)
-    for _ in range(160):
+
+    def step():
         optimizer.zero_grad()
         _, scores = chooser.score_binary(x, candidate)
         loss = torch.nn.functional.cross_entropy(scores[:, 0], labels)
         loss.backward()
         optimizer.step()
+        return loss.detach()
+
+    from training_fixtures import train_to_plateau
+    train_to_plateau(step, chooser)
     _, scores = chooser.score_binary(x, candidate)
     assert scores[:, 0].argmax(-1).tolist() == labels.tolist()
     assert float(torch.nn.functional.cross_entropy(scores[:, 0], labels).detach()) < 0.05

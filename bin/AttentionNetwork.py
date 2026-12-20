@@ -547,7 +547,8 @@ class AttentionNetwork(nn.Module):
         if cached is not None and cached[0] is weights and cached[1] is geo:
             return cached[2]
         unit = weights.detach().float() * inv.detach()[:, None] * geo.live[:, None]
-        directions = self._project(unit).split(geo.order_widths)
+        # Separate storage for each order: a captured loop takes no aliases.
+        directions = tuple(d.clone() for d in self._project(unit).split(geo.order_widths))
         enc._field_cache['downward'] = weights, geo, directions
         return directions
 

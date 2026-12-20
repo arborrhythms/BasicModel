@@ -91,7 +91,9 @@ def test_the_words_left_row_teaches_attention_what_cannot_run():
     with torch.no_grad():
         init_illegal = float(chances()[1, 0])
     reached = 0.
-    for _ in range(64):
+
+    def step():
+        nonlocal reached
         opt.zero_grad()
         probs = chances()
         # Encourage look when words are left (row 0), penalize the look
@@ -105,7 +107,10 @@ def test_the_words_left_row_teaches_attention_what_cannot_run():
                  else (attention.proprio_proj.weight,))
         reached = max(reached, sum(float(p.grad.abs().sum()) for p in entry if p.grad is not None))
         opt.step()
+        return loss.detach()
 
+    from training_fixtures import train_to_plateau
+    train_to_plateau(step, attention)
     assert reached > 0.0
     with torch.no_grad():
         final_probs = chances()

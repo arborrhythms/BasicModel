@@ -294,7 +294,7 @@ def test_opening_uses_present_concepts_and_close_can_read_one_step_back(monkeypa
         evidence = close(cs, [x, gained, before], given)
         closed.append(round(float(evidence[2, 0, 0, 0]), 4))
     print(dict(read=read, close_before=closed, delayed_entries=[t.tolist() for t in store.delayed_entries('cpu')]))
-    now = round(math.tanh(.9), 4)
+    now = .9  # the linear chart: a whole reading keeps its value
     assert read == [dict(gained=now, before=0.), dict(gained=now, before=0.),
                     dict(gained=0., before=0.), dict(gained=now, before=0.)]
     assert closed == [0., now, now, 0.]

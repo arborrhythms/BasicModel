@@ -28,6 +28,15 @@ def delta(x, error, eps=1.e-6):
         return (error * scale[:, None]).T @ x / active.sum().clamp_min(1)
 
 
+def shared_change(change, value):
+    """The part of ``change`` that can be made to ``value`` ``[..., 2, out]``
+    whose total is held to one (``SigmaPiOperator.partition``). Where the
+    unit is full, what one takes the others give up, each in proportion to
+    its share: a change asked of all alike moves nothing."""
+    full = value.sum((-1, -2), keepdim=True) > 1. - 1e-3
+    return change - torch.where(full, (value * change).sum((-1, -2), keepdim=True), 0.)
+
+
 @torch.no_grad()
 def stage_target(stage, x, error, submit):
     """One local stage. Recompute from the frozen version, without a tape."""
@@ -43,6 +52,8 @@ def stage_target(stage, x, error, submit):
         # An input that says nothing teaches no edge. It does teach the offset,
         # which is the answer to it.
         stated = error.float()
+        if sigma.normalized:
+            stated = shared_change(stated, y.float())
         live = x.ne(0).any((-1, -2), keepdim=True)
         error = torch.where(live, stated, 0.)
         gain = h.float().square().sum((-1, -2), keepdim=True).clamp_min(1.e-6)
@@ -55,9 +66,13 @@ def stage_target(stage, x, error, submit):
             change = stated.transpose(-1, -2).reshape(-1, sigma.bias.numel()).mean(0)
             submit(sigma.bias, magnitude_step(sigma.bias, change) if sigma.normalized else change)
         moved = sigma.reverse(y + error) - sigma.reverse(y)
-        target = (h + moved).clamp(0., 1.)
+        if pi.normalized:
+            moved = shared_change(moved, h)
+        # In logs, a product's change counts by its own size. The log of a
+        # target would not: one that takes a small product below zero has the
+        # floor for its log, and outweighs every product asked to rise.
         logs = membership_log(x.float())
-        diff = membership_log(target) - membership_log(h.float())
+        diff = h * moved / gain
         # The log offset is one more input, of value one on both lanes.
         held = 0. if pi.biasWeight is None else 2.
         denom = (logs.square().sum((-1, -2), keepdim=True) + held).clamp_min(1.e-6)
@@ -66,7 +81,9 @@ def stage_target(stage, x, error, submit):
             raised = (diff / denom).sum(-2).reshape(-1, pi.nOutput).mean(0)
             submit(pi.biasWeight, magnitude_step(pi.biasWeight, -raised))
         submit(pi.raw, proposal.T[None])
-        return pi.reverse(target) - pi.reverse(h)
+        # The same change in the logs of what the Pi read.
+        back = pi.operator().reverse(diff.movedim(-1, 0)).movedim(0, -1)
+        return x * back.clamp(-1., 1.)
 
 
 @torch.no_grad()

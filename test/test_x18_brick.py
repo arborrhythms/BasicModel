@@ -35,14 +35,13 @@ def test_brick_cleanup_preserves_nested_trace_values_and_optimizer_leaves(tmp_pa
     value = parameter.reshape(-1)[:2].square()
     value.sum().backward()
     trace._chunk_state = (value, (value,))
-    trace._case_state = (value,)
     trace._choice_action_records = value
     model.languageSpace._form_wholes = (value, parameter)
     model._tensor_pushed_ideas = value
     model._release_trained_brick()
     assert model.languageSpace._form_wholes[1] is parameter
     assert parameter.requires_grad and parameter.grad is not None
-    for held in (trace._chunk_state[0], trace._chunk_state[1][0], trace._case_state[0],
+    for held in (trace._chunk_state[0], trace._chunk_state[1][0],
                  trace._choice_action_records, model.languageSpace._form_wholes[0],
                  model._tensor_pushed_ideas):
         assert held.grad_fn is None

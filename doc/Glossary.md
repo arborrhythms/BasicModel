@@ -532,7 +532,11 @@ and how much as negative. The two are kept in separate lanes, each from 0 to
 first alone is sought; the second alone is avoided; both is conflict. In
 single-pump text selection, positive demand illuminates matching positive
 percepts. Opposing demand stays on its own lane. Both lanes travel with
-the selected percept. The look stamps the two lanes in the source
+the selected percept. What the input presents stays for the whole sentence:
+a lane loses only what the other lane claims alone
+(`BasicPercepts.written_presence`), so selecting `is` does not mask a `this`
+already presented, and only an explicit negation of `this` takes it away. The
+look stamps the two lanes in the source
 (`BasicPercepts.stamp_bank_state`), and state attention is on by default
 (`architecture.openStateAttention`); the
 [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) lists what remains

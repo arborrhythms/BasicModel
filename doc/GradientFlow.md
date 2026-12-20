@@ -259,6 +259,26 @@ Exact ties do not create a gradient. No walk, verb or modal teacher remains.
 A stored MTM value receives only the current action's local straight-through
 pullback from its recorded forward input; earlier sentence graphs stay cut.
 
+## Inverse credit across a Sigma/Pi stack
+
+With `training.inverseSigmaPi` a Sigma/Pi stack has no autograd tape inside.
+Its backward (`_LocalBridge`) takes the gradient on the output as a change
+asked of it, and each stage passes the change on to what it read
+(`SigmaPi4Layer.reverse_change`, `LocalLearning.stage_target`). With
+`training.localBoundaryCut` the change also crosses the entry of the stack, so
+a projection or a table below it learns. What the cut still detaches is what a
+network only observes: a reader of the shared encoding does not train the
+encoder through it (`Language._cut_observation`).
+
+In a stage whose products share one unit of evidence
+(`architecture.columnNormalizedSigmaPi`), `LocalLearning` follows that unit:
+
+- Where the unit is full, what one output gains the others give up, each by
+  its share (`shared_change`). A change asked of all alike moves nothing.
+- A product's change counts by its own size in the logs of what it read. The
+  log of a target value would not do: a target below zero has the floor for
+  its log and outweighs every product asked to rise.
+
 ## Perception's codes and the chooser's credit
 
 - **Perception's codes have one writer, perception's reconstruction.** In the

@@ -425,13 +425,14 @@ def attended_presence(gain, presence):
 def written_presence(gain, presence):
     """What stands on each percept's two lanes after attention has written
     there. ``presence``, what the input presents, stays for the whole
-    sentence: attention adds what it selects (``gain``'s for lane) and takes
-    away only what it says is not there (its against lane). A percept it does
-    not mention is as it was."""
-    wanted, denied = attended_presence(gain, presence).unbind(-1)
+    sentence. A lane loses only what the other lane claims alone: a percept
+    that is open on both lanes, or that attention does not mention, keeps
+    both; one it selects stands for and not against; only an explicit
+    negation, against and not for, takes a presented percept away."""
+    wanted, denied = gain.unbind(-1)
     present = presence.squeeze(-1)
-    kept = present + wanted - present * wanted
-    return torch.stack((kept * (1. - gain[..., 1]), denied), -1)
+    return torch.stack((present * (1. - denied * (1. - wanted)),
+                        present * (1. - wanted * (1. - denied))), -1)
 
 
 def lesser(a, b):

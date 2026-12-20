@@ -1749,7 +1749,11 @@ Sigma's `bias` is a value added to each lane. With normalized columns it is
 one more column of the same simplex: its lanes are nonnegative, their total
 is at most one, and the output's combined mass is capped at one. The local
 learner trains both offsets. With them a predictor can state an expectation
-when its input is empty. See the [order-boundary derivation](plans/2026-12-19-order-boundary-normalization.md)
+when its input is empty.
+
+Because a wide output shares one unit, each of its coordinates is small. A
+predictor therefore reads its query as a direction, and gives each output lane
+a fixed scale (`Expectation.ActivationPredictor`, `SIGMA_PI_LOGIT_SCALE`). See the [order-boundary derivation](plans/2026-12-19-order-boundary-normalization.md)
 and [measurements](Testing.md#order-boundary-normalization).
 
 **Focused placement experiment (opt-in, default `false`).** With `activationPlacement` enabled,

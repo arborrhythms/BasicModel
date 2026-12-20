@@ -35,13 +35,18 @@ def test_sleep_respects_budget_and_restores_saved_candidates(tmp_path, monkeypat
     from test_item11_joint_candidates import student
     from probe_word_object import candidate_state
     from pretrain_to_age import save_checkpoint
+    from test_reference_close import known_concept
     model = student()
     path = tmp_path / 'student.ckpt'
     try:
         model.normalize_candidates = budget
         owner = model._concept_owner()
         ltm = model.symbolSpace.ltm_store
-        ltm.append_idea(torch.rand(ltm.slots.shape[-1]), trust=0.)
+        idea = torch.nn.functional.normalize(torch.rand(ltm.slots.shape[-1]), dim=0)
+        # The order's Pi reads concept activations, so a recalled idea
+        # teaches through a concept it resembles.
+        known_concept(owner, idea, order=0)
+        ltm.append_idea(idea, trust=0.)
         before = candidate_state(owner)
         project = CandidateBudget.project
         calls = []

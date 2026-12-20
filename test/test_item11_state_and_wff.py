@@ -915,17 +915,18 @@ def test_open_state_attention_open_pass_and_delayed_parity(tmp_path, monkeypatch
         )
         torch.testing.assert_close(out_unfiltered, out_ones, atol=1e-6, rtol=1e-6)
 
-        # Applying a gain before Sigma must match scaling the input.
-        # The already stored delayed row retains its original strength.
-        for strength in (.5, 1.):
-            values = vals1 * (2 * strength)
-            gains = torch.full((1, 1, 2), .25, device=dev)
-            actual = owner._read_percept_lanes(
-                values, [0], torch.tensor([0], device=dev), publish=False, keep=False, row_filter=gains)
-            reference = owner._read_percept_lanes(
-                values * .25, [0], torch.tensor([0], device=dev), publish=False, keep=False,
-                row_filter=torch.ones_like(gains))
-            assert torch.equal(actual, reference)
+        # What is present stays through the sentence: a percept attention
+        # does not mention is read as it was, and only a gain against it that
+        # no gain for it answers takes it away.
+        def filtered(supporting, opposing):
+            return owner._read_percept_lanes(
+                vals1, [0], torch.tensor([0], device=dev), publish=False, keep=False,
+                row_filter=torch.tensor([[[supporting, opposing]]], device=dev))
+        assert torch.equal(filtered(0., 0.), out_ones)
+        denied = filtered(0., 1.)
+        assert float(denied[0, 0, 0, 0].detach()) < float(out_ones[0, 0, 0, 0].detach())
+        halfway = filtered(0., .5)[0, 0, 0, 0].detach()
+        assert float(denied[0, 0, 0, 0].detach()) < float(halfway) < float(out_ones[0, 0, 0, 0].detach())
 
         # Now close lane 1 at step 0 via keep=True and row_filter=[1, 0]; at step 1 even [1, 1] does not reopen it.
         owner.clear_delay()
@@ -1041,7 +1042,7 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
             activity=torch.ones(1, 1),
         )
         req = torch.zeros(int(owner.nVectors), 1, 2)
-        req[c0, 0, 0] = 1.0  # seek c0 only: row0 gets [1, 0], opp_row gets [0, 0]
+        req[c0, 0, 0] = 1.0  # seek c0 only: opp_row is not mentioned
 
         owner._open_state_attention_on = True
         field_on, _, _, reading_on = SentenceAttends.mapped_look(model, bank, req, bank.activity)
@@ -1057,14 +1058,14 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
         # Direct look at the same salience-admitted activity and stamped .state with the filter removed:
         reading_no_filter = SentenceAttends.read_look(owner, activity_off, stamped_off)
 
-        # With filter ON, opp_row [0, 0] blocks against-pile contribution;
-        # with openStateAttention=False, opp_row arrives unfiltered matching read_look(..., row_filter=None).
+        # The input presents opp_row, and seeking c0 does not deny it: it
+        # still speaks against c0 with the filter on. With openStateAttention=False, opp_row arrives unfiltered matching read_look(..., row_filter=None).
         caps, inventory, _ = reading_off[2]
         c0_slot = int((inventory[:caps[0]] == c0).nonzero()[0])
         zero_on = reading_on[3].detach()
         zero_off = reading_off[3].detach()
         zero_no_filter = reading_no_filter[3].detach()
-        assert float(zero_on[c0_slot, 0, 0, 1].abs().max()) == pytest.approx(0.0, abs=1e-6)
+        assert float(zero_on[c0_slot, 0, 0, 1].abs().max()) > 0.0
         assert float(zero_off[c0_slot, 0, 0, 1].abs().max()) > 0.0
         assert torch.equal(zero_off, zero_no_filter)
         assert torch.equal(field_off.evidence, reading_no_filter[0].evidence)
