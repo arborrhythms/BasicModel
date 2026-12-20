@@ -382,10 +382,10 @@ def make_vector_spaces():
         return (f"<path d='{d}' fill='none' stroke='{color}' stroke-width='{sw}'{da}"
                 f" marker-end='url(#{mid})'/>")
 
-    def space(x, y, w, h, code, label, rows, fill, stroke_col, step=31):
+    def space(x, y, w, h, code, label, rows, fill, stroke_col, step=31, title_fs=24):
         out = [rect(x, y, w, h, fill, stroke=stroke_col, sw=2.2, rx=12),
                txt(x + 20, y + 42, code, anchor="start", fs=30, fill=stroke_col, bold=True),
-               txt(x + 24 + 26 * len(code), y + 41, label, anchor="start", fs=24, fill=BLUE_DK, bold=True)]
+               txt(x + 24 + 26 * len(code), y + 41, label, anchor="start", fs=title_fs, fill=BLUE_DK, bold=True)]
         return out + bullets(x + 20, y + 84, rows, fs=19.5, step=step)
 
     # InputSpace above the perceptual towers.
@@ -402,19 +402,19 @@ def make_vector_spaces():
     ps = (54, 258, 412, 246)
     ws = (494, 258, 412, 246)
     parts += space(*ps, "PS", "Part Space", [
-        "bottom-up ordered atoms",
+        "bottom-up ordered parts",
         "starts from zero (synthesis)",
         "code = max of parts",
         "witness gives exact reverse",
         "no learned fold inside tower",
     ], BLUE_L, BLUE)
-    parts += space(*ws, "WS", "Whole Space", [
+    parts += space(*ws, "WS", "WholeSpace (PropertySpace)", [
         "top-down primitive properties",
         "starts from one (analysis)",
         "maximal constant-type runs",
         "coarser low-frequency basis",
         "reads conceptual context",
-    ], GRN_L, GRN)
+    ], GRN_L, GRN, title_fs=21)
 
     # SymbolSpace only (no LanguageSpace).
     ss = (964, 204, 446, 344)

@@ -11,14 +11,14 @@
 <rect x='54' y='258' width='412' height='246' fill='#d6eaf8' fill-opacity='1.0' rx='12' stroke='#2980b9' stroke-width='2.2'/>
 <text x='74' y='300' text-anchor='start' font-size='30' fill='#2980b9' font-weight='bold'>PS</text>
 <text x='130' y='299' text-anchor='start' font-size='24' fill='#2c3e50' font-weight='bold'>Part Space</text>
-<text x='74' y='342' text-anchor='start' font-size='19.5' fill='#2c3e50'>• bottom-up ordered atoms</text>
+<text x='74' y='342' text-anchor='start' font-size='19.5' fill='#2c3e50'>• bottom-up ordered parts</text>
 <text x='74' y='373' text-anchor='start' font-size='19.5' fill='#2c3e50'>• starts from zero (synthesis)</text>
 <text x='74' y='404' text-anchor='start' font-size='19.5' fill='#2c3e50'>• code = max of parts</text>
 <text x='74' y='435' text-anchor='start' font-size='19.5' fill='#2c3e50'>• witness gives exact reverse</text>
 <text x='74' y='466' text-anchor='start' font-size='19.5' fill='#2c3e50'>• no learned fold inside tower</text>
 <rect x='494' y='258' width='412' height='246' fill='#d5f5e3' fill-opacity='1.0' rx='12' stroke='#27ae60' stroke-width='2.2'/>
 <text x='514' y='300' text-anchor='start' font-size='30' fill='#27ae60' font-weight='bold'>WS</text>
-<text x='570' y='299' text-anchor='start' font-size='24' fill='#2c3e50' font-weight='bold'>Whole Space</text>
+<text x='570' y='299' text-anchor='start' font-size='21' fill='#2c3e50' font-weight='bold'>WholeSpace (PropertySpace)</text>
 <text x='514' y='342' text-anchor='start' font-size='19.5' fill='#2c3e50'>• top-down primitive properties</text>
 <text x='514' y='373' text-anchor='start' font-size='19.5' fill='#2c3e50'>• starts from one (analysis)</text>
 <text x='514' y='404' text-anchor='start' font-size='19.5' fill='#2c3e50'>• maximal constant-type runs</text>

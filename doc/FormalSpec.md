@@ -4,47 +4,24 @@
 
 ## 1. Dimensions
 
-Every located representation separates **what** is present from **where** it occurs, **when** it begins, and optionally its modal **state**.
+Every located representation separates **content** (`.what`) from the three dimensions of human experience: **space** (`.where`), **time** (`.when`), and **possibility** (`.state`).
 
-### `.what` — Percepts, Atoms, and Properties
+### `.what` — Percepts, Parts, and Properties
 
 The content of experience is structured by two peer perceptual towers that operate directly on the input field without passing through one another:
 
-- **Part Space (synthesis, bottom-up from zero):** combines ordered atoms (characters, words, or local primitives) into composite parts. Each composite carries an ordered witness of its constituents, allowing exact top-down decomposition.
-- **Whole Space (analysis, top-down from one):** partitions the field into regions using a basis of low-frequency **properties** (coarse classes such as letters, capitals, digits, punctuation, and whitespace). A whole is a maximal constant-type run over the field. Properties are allowed to overlap—a capital letter satisfies both *letter* and *capital*—so conjunctions do not mint redundant property rows.
+- **Part Space (synthesis, bottom-up from zero):** combines ordered elements (characters, words, or local primitives) into composite parts. Each composite carries an ordered witness of its constituents, allowing exact top-down decomposition.
+- **Whole Space (PropertySpace; analysis, top-down from one):** partitions the field into regions using a basis of low-frequency **properties** (coarse classes such as letters, capitals, digits, punctuation, and whitespace). A whole is a maximal constant-type run over the field. Properties are allowed to overlap—a capital letter satisfies both *letter* and *capital*—so conjunctions do not mint redundant properties.
 
-Atoms and properties are both extensional and carry positive presence only: something is either found to a degree or not found at all.
+Parts and properties are both extensional and carry positive presence only: something is either found to a degree or not found at all.
 
-### `.where`, `.when`, and `.state`
+### `.where`, `.when`, and `.state` — Space, Time, and Possibility
 
-Spatial and temporal coordinates use a two-rung quadrature ladder covering a long (coarse) period $P_{\text{lf}}$ and a short (fine) period $P_{\text{hf}}$ so each coordinate retains both wide range and fine resolution:
+The three experiential dimensions are each encoded as sinusoids in quadrature (sine–cosine pairs scaled into $[0, 1]$):
 
-$$
-\phi(u;\, P_{\text{lf}}, P_{\text{hf}}) = \frac{1}{2}\!\left(
-\begin{bmatrix}
-\sin\!\big(\omega_{\text{lf}} u\big) \\
-\cos\!\big(\omega_{\text{lf}} u\big) \\
-\sin\!\big(\omega_{\text{hf}} u\big) \\
-\cos\!\big(\omega_{\text{hf}} u\big)
-\end{bmatrix} + \mathbf{1}
-\right) \in [0, 1]^4,
-\qquad
-\omega_{\text{lf}} = \frac{2\pi}{P_{\text{lf}}},\;\;
-\omega_{\text{hf}} = \frac{2\pi}{P_{\text{hf}}}.
-$$
-
-- **`.where` (24 wires):** a two-place region $[p_{\text{start}}, p_{\text{end}}]$ in three axes $(x, y, z)$, using four ladder wires per axis per corner ($2 \times 3 \times 4 = 24$).
-- **`.when` (4 wires):** a single onset clock $s$ encoded on one two-rung ladder.
-- **`.state` (2 wires):** a discrete modal ordinate $\theta \in [0, 1]$ mapped onto the upper half-circle:
-
-$$
-\phi_{\text{state}}(\theta) = \frac{1}{2}\!\left(
-\begin{bmatrix}
-\sin(\pi \theta) \\
-\cos(\pi \theta)
-\end{bmatrix} + \mathbf{1}
-\right) \in [0, 1]^2.
-$$
+- **`.where` (space, 24 wires):** a two-place region $[p_{\text{start}}, p_{\text{end}}]$ in three axes $(x, y, z)$, using four quadrature wires per axis per corner ($2 \times 3 \times 4 = 24$).
+- **`.when` (time, 4 wires):** a single onset clock $s$ marking when an occurrence begins.
+- **`.state` (possibility, 2 wires):** a discrete modal ordinate $\theta \in [0, 1]$ distinguishing actual from alternative or hypothetical states.
 
 ## 2. Muxed Percepts and Common Sense
 
@@ -63,11 +40,18 @@ With three spatial axes, the positional band adds $2 \times (24 + 4) = 56$ value
 
 ## 3. Modalities
 
-Three external and internal input modalities feed the perceptual and control stages:
+The model interacts with its environment and internal state through **three input modalities** and **two output modalities**:
 
-- **Words:** discrete lexical streams (tokens, characters, and grammatical delimiters) mapped into atomic rows and run-based properties.
+### Inputs
+
+- **Words:** discrete lexical streams (tokens, characters, and grammatical delimiters) mapped into parts and run-based properties.
 - **Intensity:** continuous sensory magnitudes and spatial fields (such as visual brightness or numeric quantities) represented directly as graded activation levels.
 - **Proprioception:** an internal **input** modality—not a memory space—reporting the model's immediate bodily and task state from the previous round: the last chosen operator, motor cursor position, recent look history (`.where` regions), remaining word budget, pending unit status, and attention's own emitted percepts.
+
+### Outputs
+
+- **Motor / Words:** discrete strokes emitted through Motor Cortex and decoded back into text or word sequences through the shared order-0 inverse.
+- **Intensity / Continuous:** graded magnitudes and spatial or numeric readouts emitted directly from the conceptual field without a discrete grammar walk.
 
 ## 4. Truth and Mereology
 
@@ -98,7 +82,7 @@ Fusion joins codes by elementwise maximum; relative complement removes one align
 
 All higher-order mappings are built from two dual operators over paired evidence lanes `(for, against)`. Each signed weight splits into nonnegative parts $W = W^+ - W^-$ with $W^+ = \max(W, 0)$ and $W^- = \max(-W, 0)$: positive edges preserve polarity while negative edges swap lanes.
 
-### Big $\Sigma$ (disjunctive synthesis of kinds)
+### $\Sigma$ (disjunctive synthesis of kinds)
 
 $$
 y_i^+ = \sum_{j} \big(W^+_{ij} x^+_j + W^-_{ij} x^-_j\big),
@@ -108,7 +92,7 @@ $$
 
 $\Sigma$ gathers alternative instances into a general kind, staying active when any supporting input is present.
 
-### Big $\Pi$ (conjunctive composition of things)
+### $\Pi$ (conjunctive composition of things)
 
 $$
 y_i = \prod_{j} x_j^{W_{ij}},
@@ -120,7 +104,7 @@ $\Pi$ multiplies constituent factors in the log chart (with a safe positive floo
 
 ## 6. Normalization and Regularization
 
-Outgoing weights from each source column $j$ share a unit $L_1$ budget. Established rows are normalized first; candidate rows may claim only the remaining slack $u_j$. At each order boundary, total activation mass across rows and poles is capped without amplifying incomplete observations:
+Outgoing weights from each source $j$ share a unit $L_1$ budget. Established units are normalized first; candidate units may claim only the remaining slack $u_j$. At each order boundary, total activation mass across units and poles is capped without amplifying incomplete observations:
 
 $$
 \sum_{i \in \text{est}} |W_{ij}| + \sum_{i \in \text{cand}} |W_{ij}| + u_j = 1 \;\; (u_j \ge 0),
@@ -128,7 +112,7 @@ $$
 \hat{y} = \frac{y}{\max\!\big(1,\; \sum y\big)}.
 $$
 
-Three structural regularizers keep the graph sparse and stable: each established row reads at most $K = 8$ established inputs, small candidate coefficients outside the strongest group are soft-thresholded toward zero at commit boundaries, and missing column mass represents an explicit *unknown* remainder rather than an extra vote.
+Three structural regularizers keep the graph sparse and stable: each established unit reads at most $K = 8$ established inputs, small candidate coefficients outside the strongest group are soft-thresholded toward zero at commit boundaries, and remaining capacity represents an explicit *unknown* slack rather than an extra vote.
 
 ## 7. SVD Weights
 
@@ -140,7 +124,7 @@ W = U \operatorname{diag}(s) V^\top,
 W^+ = V \operatorname{diag}(s^+) U^\top,
 $$
 
-where singular values below a relative cutoff are zeroed in $s^+$. This gives exact conditional reversal: held inputs are projected forward and subtracted as a residual before inverting onto the free variables. Under local learning (without backpropagation), each layer updates its persistent frame $(U, s, V)$ from explicit local error targets using bounded tangent rotations and orthogonal retraction, followed by column-simplex clamping. New candidate rows are admitted via rank-preserving rotations that leave existing weights unchanged.
+where singular values below a relative cutoff are zeroed in $s^+$. This gives exact conditional reversal: held inputs are projected forward and subtracted as a residual before inverting onto the free variables. Under local learning (without backpropagation), each layer updates its persistent frame $(U, s, V)$ from explicit local error targets using bounded tangent rotations and orthogonal retraction, followed by outgoing simplex clamping. New candidate units are admitted via rank-preserving rotations that leave existing weights unchanged.
 
 ## 8. Q Learning
 
@@ -154,7 +138,7 @@ where $s_t$ summarizes the active roots, proprioception, and phase, $a_t$ is the
 
 ## 9. Cognition and Imagination
 
-Both emit located occurrences into the bounded attended sensory buffer (up to 64 active seats per lane per round). The first $\Pi$ binds parts and wholes into **basic percepts**. Above order zero, the same motif repeats across stacked conceptual orders:
+Both emit located occurrences into the bounded attended sensory buffer (up to 64 active seats per lane per round). The first $\Pi$ binds parts and properties into **basic percepts**, and higher-order **symbols** are themselves percepts (intensional things formed by $\Pi_k$):
 
 $$
 \mathcal{P}_0 \;\xrightarrow{\;\Sigma_0\;}\; \mathcal{C}_0
@@ -166,9 +150,9 @@ $$
 
 | Stratum | Operator | Role | Coordinates | Evidence |
 | --- | --- | --- | --- | --- |
-| Basic percepts $\mathcal{P}_0$ | $\Pi_0$ | Concrete occurrence | `.where`, `.when` | Positive only $(p, 0)$ |
-| Concepts $\mathcal{C}_k$ | $\Sigma_k$ | General kind | Opaque (none) | Paired $(e^+, e^-)$ |
-| Symbols $\mathcal{S}_k$ | $\Pi_k$ | Intensional thing | Dimensionless | Paired $(e^+, e^-)$ |
+| **Percepts** — Basic percepts $\mathcal{P}_0$ | $\Pi_0$ | Concrete occurrence | `.where`, `.when` | Positive only $(p, 0)$ |
+|   ↳ Symbols $\mathcal{S}_k$ | $\Pi_k$ | Higher-order percept (intensional thing) | Dimensionless | Paired $(e^+, e^-)$ |
+| **Concepts** $\mathcal{C}_k$ | $\Sigma_k$ | General kind | Opaque (none) | Paired $(e^+, e^-)$ |
 
 Delayed edges supply prior-tick activations inside the same graph to capture relational and verbal arity. **Imagination** runs top-down: descending from symbolic or conceptual intent through the inverse $\Sigma$ and $\Pi$ maps projects expected or requested percepts into perceptual space, guiding the next look without overwriting observed sensory receipts.
 
@@ -179,14 +163,15 @@ See Appendix A ([orders_ladder.svg](diagrams/orders_ladder.svg)).
 | Space | Coordinates | Nature | Role |
 | --- | :---: | --- | --- |
 | Input Space | `.where`, `.when` | Extensional | Raw sensory stream stamped with place and onset |
-| Part Space | `.where`, `.when` | Extensional | Bottom-up synthesis of ordered atoms |
-| Whole Space | `.where`, `.when` | Extensional | Top-down analysis by primitive properties |
+| Part Space | `.where`, `.when` | Extensional | Bottom-up synthesis of ordered parts |
+| Whole Space (PropertySpace) | `.where`, `.when` | Extensional | Top-down analysis by primitive properties |
 | Conceptual Space | None (opaque) | Truth space | Stacked signed orders $[-1, 1]$ measuring luminosity |
 | Symbol Space | `.where`, `.when` | Symbolic host | Zero-dim references and grammar operations |
 | Output Space | None (terminal) | Terminal | Emitted answer or action target |
 
-Memory and motor strata surrounding the graph:
+Sensory, memory, and motor strata surrounding the graph:
 
+- **Sensory Cortex:** bounded attended sensory buffer (up to 64 active perceptual seats per lane per round) at the order-0 boundary, where incoming percepts meet top-down expectations without overwriting observed sensory receipts.
 - **Short-Term Memory (STM):** working root array of pending expression trees.
 - **Medium-Term Memory (MTM):** temporary links for bound references and recalled concepts, reclaimed when unreferenced.
 - **Long-Term Memory (LTM):** durable episodic ideas and relation pairs; a flat truth view exposes nonzero-trust claims for consistency checks. Forgetting runs **only** during Sleep.
