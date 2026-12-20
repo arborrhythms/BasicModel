@@ -293,24 +293,56 @@ def run(args):
     from test_compiled_word_chunk import _tiny_canonical_model
     torch.set_num_threads(1)
     torch.manual_seed(args.seed)  # Measurement reproducibility; never an assertion.
-    util.TheCompileBackend='none'
+    stage = getattr(args, 'stage5', None)
+    if not stage:
+        util.TheCompileBackend='none'
     source=source_snapshot(ROOT)
     corpus_before={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in DEST.glob('*') if p.is_file()}
     texts,labels=load_split(args.split)
     train_texts,_=load_split(args.train_split)
+    if stage:
+        texts = [doc for doc in texts if labels[doc['id']]['family'] in
+                 ('pronoun', 'determiner', 'determiner_conflict', 'same_kind')]
+        if not texts:
+            raise ValueError('empty Stage 5 evaluation split')
     if args.limit is not None: texts=texts[:args.limit]
     if args.train_limit is not None: train_texts=train_texts[:args.train_limit]
     args.out.mkdir(parents=True,exist_ok=True)
     results=[]; observed=[]; start=time.monotonic(); trained=0; failure=None
     with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore')
-            model=_tiny_canonical_model(Path(tmp),patch,input_width=128,word_buckets='64',
-                concept_rows=4096,training_overrides={'reconstructionPlacement':'eager'})
-        (args.out/'model.xml').write_text((Path(tmp)/'tiny_chunk_model.xml').read_text())
+        if stage:
+            from bench_sentence_speed import _build_model_and_data
+            from test_item10_sentence_bricks import _install_space_cut
+            import xml.etree.ElementTree as ET
+            xml = ET.parse(ROOT/'data'/'BasicModel_dev4096.xml')
+            architecture = xml.find('architecture')
+            flags = {'training/noBackprop': stage != 'control',
+                     'training/sigmaPiCostCritic': stage in ('cost','bind'),
+                     'bindTargetCritic': stage == 'bind',
+                     'NormalizeConcepts': args.normalize_concepts}
+            for key, enabled in flags.items():
+                node = architecture.find(key)
+                if node is None:
+                    parent, _, name = key.rpartition('/')
+                    node = ET.SubElement(architecture.find(parent) if parent else architecture, name)
+                node.text = str(enabled).lower()
+            config = args.out/'model.xml'
+            xml.write(config, encoding='unicode')
+            model, optimizer, device = _build_model_and_data(config, 'math_chain', args.seed)
+            _install_space_cut(patch, model)
+            from LocalLearning import LocalLearningSession
+            if model.no_backprop and not isinstance(optimizer, LocalLearningSession):
+                raise RuntimeError('unexpected optimizer on the local path')
+        else:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                model=_tiny_canonical_model(Path(tmp),patch,input_width=128,word_buckets='64',
+                    concept_rows=4096,training_overrides={'reconstructionPlacement':'eager'})
+            (args.out/'model.xml').write_text((Path(tmp)/'tiny_chunk_model.xml').read_text())
+            optimizer=model.getOptimizer(lr=.003) if args.epochs else None
+            device = 'cpu'
         model._tensor_peer_while_eager=True; model.environment.checkpoint_every_batches=0
         model.inputSpace.data.has_supervised_outputs=False
-        optimizer=model.getOptimizer(lr=.003) if args.epochs else None
         data=model.inputSpace.data
         plans=[('train',train_texts)]*args.epochs+[('evaluation',texts)]
         try:
@@ -334,14 +366,14 @@ def run(args):
                     captured={}; error=None
                     try:
                         max_sents=max(len(doc['sentences']) for doc in batch)
-                        with native_observer(model) as captured,torch.set_grad_enabled(training),warnings.catch_warnings():
+                        with native_observer(model) as captured,torch.set_grad_enabled(training and not getattr(model,'no_backprop',False)),warnings.catch_warnings():
                             warnings.simplefilter('ignore')
                             for s_idx in range(max_sents):
                                 step_texts=[doc['sentences'][s_idx] if s_idx<len(doc['sentences']) else '' for doc in batch]
                                 step_rows=[[indices[b][s_idx]] if s_idx<len(indices[b]) else [] for b in range(B)]
                                 inputs=model.inputSpace.prepInput(step_texts)
                                 model.runBatch(train=training,optimizer=optimizer,batchNum=offset//args.batch_size,
-                                    batchSize=B,split=split,batch_override=(inputs,torch.empty(B,0)),source_rows=step_rows,
+                                    batchSize=B,split=split,batch_override=(inputs,torch.empty(B,0,device=device)),source_rows=step_rows,
                                     questions=tuple(What.present(b,split=split) for b in range(B)))
                                 if s_idx+1<max_sents:
                                     model.flush_word_buffers(); model.dispatch_sentence_soft_reset([False]*B)
@@ -376,7 +408,7 @@ def run(args):
         finally:model.End()
     controls={name:summarize([score_document(labels[d['id']],control_observation(labels[d['id']],name))
                             for d in texts]) for name in ('oracle','recent')}
-    report=dict(protocol='native text; no forced reading, binding label supervision or rule retirement',
+    report=dict(stage5=stage, protocol='native text; no forced reading, binding label supervision or rule retirement',
         seed=args.seed, split=args.split, selected=len(texts), train_split=args.train_split,
         epochs=args.epochs, training_documents=trained, requested_training_documents=len(train_texts)*args.epochs,
         failure=failure, corpus_sha256=corpus_before, seconds=time.monotonic()-start,
@@ -393,10 +425,20 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--split',choices=('eval','reversed_eval'),default='eval')
     parser.add_argument('--out',type=Path,required=True)
-    parser.add_argument('--seed',type=int,default=20261010)
+    parser.add_argument('--stage5', choices=('control','local','cost','bind'))
+    parser.add_argument('--normalize-concepts', action='store_true')
+    parser.add_argument('--seed',type=int)
     parser.add_argument('--batch-size',type=int,default=4)
     parser.add_argument('--limit',type=int)
     parser.add_argument('--epochs',type=int,default=0)
     parser.add_argument('--train-split',choices=('train','biased_train'),default='train')
     parser.add_argument('--train-limit',type=int)
-    run(parser.parse_args())
+    args = parser.parse_args()
+    if args.seed is None:
+        import secrets
+        args.seed = secrets.randbits(32)
+    run(args)
+    if args.stage5:
+        result = json.loads((args.out/'results.json').read_text())
+        if result['failure'] or result['summary']['errors'] or result['training_documents'] != result['requested_training_documents']:
+            raise SystemExit('incomplete Stage 5 measurement')

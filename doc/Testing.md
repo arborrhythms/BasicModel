@@ -7885,6 +7885,12 @@ Full sweep of `1bfaae291b` on ArborStudio (`test/test_report.py`, 5,461 s): 8,66
 
 `test/test_doc_links.py`: 135 passed. Age gate (`make age_gate` command on ArborStudio, `1bfaae291b`): passed, achieved age 1.00 with reload, speed 1.04, chart speed 2.03, 114 s.
 
+## Stage five held-out checks
+
+On `2f2f929661` use `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`. `python test/stage5_learning.py --out /tmp/stage5-new --batch-size 1 --epochs 1 --smoke` ran the mechanism checks (40 passed), then one training document and one held-out pronoun per arm. Control, local, local with cost and local with both critics each resolved 0/1 and scored 0/1. This is a plumbing receipt only. Run without `--smoke` in a fresh directory for the complete pronoun, same-kind, determiner and conflicting-cue comparison. The script saves the shared trial seed, observed and expected references, collisions and unresolved counts. Empty answers never count as successes. A nonzero result alone cannot authorize retirement.
+
+With `NormalizeConcepts=true` in a temporary MM_early copy, `python bin/Teacher.py --gate --model <copy> --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic` passed a fresh CPU reload in 57.59 s (8/8, 8/8, 19/19, 10/11). The full-row reset now uses incoming references directly and bypasses the quadratic closure. After this change `python -m pytest -q test/test_stage5_boundary.py test/test_identity_credit.py test/test_activation_placement.py test/test_parthood_lesson.py test/test_item10_direct_recall.py test/test_doc_links.py test/test_document_covers.py` passed 198 cases. The 48-lane reset audit checks all fields against the old release semantics with shared operands and no host reads. Repeat the full learner ablation and placement producer audit on ArborStudio before changing training defaults.
+
 ## Local learning CPU checks and ArborStudio handoff
 
 The [no-backprop experiment](plans/2026-12-18-no-backprop-local-learning.md)
