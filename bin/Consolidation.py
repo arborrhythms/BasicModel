@@ -463,11 +463,26 @@ class Consolidation:
             seats = sigma.candidate_seats
             with torch.no_grad():
                 codes = cs.similarity_codebook.lookup_rows(seats).to(source)
+                if pi.activations:
+                    # A recalled point names the order's actual concepts,
+                    # not only the seats still open in it.
+                    first = seats[0] - sigma.candidate_indices()[0] - sigma.full_start
+                    held = cs.similarity_codebook.lookup_rows(
+                        first + torch.arange(pi.nOutput, device=seats.device)).to(source)
+                    recalled = F.cosine_similarity(held[:, None], source[None], dim=-1).clamp(0, 1)
+                    if previous is not None:
+                        # An unplaced concept stands where the symbols it reads stand.
+                        read = sigma.candidate_weight.index_select(1, previous[0]).to(source) @ previous_codes
+                        codes = torch.where(codes.any(-1, keepdim=True), codes, read)
+                        held = held.index_copy(0, sigma.candidate_indices() + sigma.full_start, codes)
                 # Before placement, a symbol has no coordinate code yet.
                 # Use its own Pi receptive field until it has one.
-                if pi.n_candidates and not pi.activations:
-                    codes = torch.where(codes.any(-1, keepdim=True), codes,
-                                        pi.receptive_weights().to(source).clamp(0, 1))
+                if pi.n_candidates:
+                    read = pi.receptive_weights().to(source).clamp(0, 1)
+                    if pi.activations:
+                        read = read @ held  # the concepts it reads, as coordinates
+                    codes = torch.where(codes.any(-1, keepdim=True), codes, read)
+                    previous_codes = codes
                 affinity = F.cosine_similarity(codes[:, None], destination[None], dim=-1).clamp(0, 1)
                 desired = affinity[..., None] * lanes
             if previous is not None:
@@ -491,13 +506,11 @@ class Consolidation:
                 if not pi.activations:
                     field = FieldPi.field(codes, response)
             if pi.activations:
-                # Address a recalled point once, then carry actual concept
-                # activations up the ladder with the same order-local IDs.
-                if previous is None:
-                    match = F.cosine_similarity(codes[:, None], source[None], dim=-1).clamp(0, 1)
-                    response = torch.stack((match, torch.zeros_like(match)), -1)
-                stated = response.new_zeros(pi.nOutput, *response.shape[1:])
-                stated.index_copy_(0, pi.candidate_indices() + pi.full_start, response)
+                # Carry actual concept activations up the ladder with the
+                # same order-local IDs.
+                stated = torch.stack((recalled, torch.zeros_like(recalled)), -1)
+                if previous is not None:
+                    stated = stated.index_copy(0, pi.candidate_indices() + pi.full_start, response.to(stated))
                 field = stated.movedim(0, -1)
             else:
                 stated = field.new_zeros(pi.nOutput, *field.shape[:-1])
