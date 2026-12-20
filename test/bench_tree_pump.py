@@ -31,6 +31,10 @@ def main():
     parser.add_argument('--commit-every', type=int, default=0,
                         help='group N pages per lane per commit (--bricks counts commits)')
     parser.add_argument('--rounds-per-commit', type=int, default=0)
+    parser.add_argument('--check-drain', action='store_true',
+                        help='compare .where against smaller tiles on identical wires outside the speed gate')
+    parser.add_argument('--drain-elements', type=int,
+                        help='force .where tile size in elements, zero for full scratch on small batches')
     parser.add_argument('--prewarm', action='store_true',
                         help='rehearse the full sequence on a throwaway model before measurement')
     parser.add_argument('--require-warm', action='store_true',
@@ -72,6 +76,7 @@ def main():
     if args.require_warm and args.bricks < 2:
         parser.error('warm measurement requires at least two bricks per group')
     rehearsal = os.getenv('BASICMODEL_ROUND_REHEARSAL')
+    reference = []
     if args.prewarm:
         # Use a throwaway process so the measurement starts with fresh
         # weights, RNG, compiler guards and Metal allocator. Only tensor-free
@@ -85,6 +90,8 @@ def main():
             print('PREWARM', flush=True)
             subprocess.run([sys.executable, str(Path(__file__).resolve()), *flags], check=True,
                            env=dict(os.environ, BASICMODEL_ROUND_REHEARSAL=directory))
+            reference = [json.loads(line) for line in
+                         (Path(directory) / 'drain.jsonl').read_text().splitlines()]
             for path in Path(directory).glob('*.json'):
                 key, width, code = json.loads(path.read_text())
                 # The IR printer gives void operators (including asserts)
@@ -162,6 +169,24 @@ def main():
     if not args.local:
         config = config.replace('<training>', '<training><localBoundaryCut>false</localBoundaryCut>')
     with tempfile.TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch:
+        drain_errors = []
+        if args.drain_elements is not None or args.check_drain:
+            import FieldReverse
+            original_match = FieldReverse.where_match
+            if args.drain_elements is not None and args.drain_elements < 0:
+                parser.error('negative tile size')
+
+            def controlled_match(*inputs, tiled=False):
+                size = args.drain_elements
+                result = original_match(*inputs, tiled=tiled if size is None else bool(size),
+                                        tile_elements=size)
+                if args.check_drain:
+                    with torch.no_grad():
+                        other = original_match(*inputs, tiled=True,
+                                               tile_elements=max(1, (size or (1 << 23)) // 4))
+                        drain_errors.append((result.detach() - other).abs().amax())
+                return result
+            patch.setattr(FieldReverse, 'where_match', controlled_match)
         if args.submit_every is not None:
             if args.submit_every < 0:
                 parser.error("--submit-every must be nonnegative")
@@ -295,6 +320,10 @@ def main():
                         patch.setattr(cls, name, timed(getattr(cls, name)))
             if args.profile_graph:
                 import ConceptEvidence, GraphPump, GraphTree, Salience
+                from ConceptPlacement import PumpPlacement
+                for name in ('observe', 'stage'):
+                    patch.setattr(PumpPlacement, name,
+                                  timed(getattr(PumpPlacement, name), label='placement.' + name))
                 from Attention import ComposeRounds
                 from BasicPercepts import BasicPercepts
                 from SigmaPi4 import SparseSigma4, SparsePi4
@@ -438,6 +467,7 @@ def main():
                 counters.clear()
                 calls.clear()
                 occupancy.clear()
+                drain_errors.clear()
                 _sync(device)
                 from torch._dynamo.utils import counters as graph_counts
                 before_graphs = graph_counts['stats']['unique_graphs']
@@ -481,6 +511,10 @@ def main():
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
+                if args.check_drain:
+                    if not drain_errors:
+                        raise RuntimeError('no .where drain observed')
+                    report['where_max_error'] = float(torch.stack(drain_errors).amax())
                 if args.parallel_wff and getattr(owner, '_wff_statistics', None) is not None:
                     attempts, published, reads, cached = owner._wff_statistics.sum(0).tolist()
                     report.update(wff_attempts=attempts, wff_published=published,
@@ -532,6 +566,15 @@ def main():
                     for b, ids in enumerate(context['brick'].all_sources):
                         slot = group * args.batch_size + b
                         assert all(i // stride == slot for i in ids)
+                if args.rounds_per_commit:
+                    metrics = {k: report[k] for k in ('words', 'lane_counts', 'lane_rounds',
+                                                      'input_reconstruction')}
+                    if rehearsal:
+                        with (Path(rehearsal) / 'drain.jsonl').open('a') as fh:
+                            print(json.dumps(metrics), file=fh)
+                    elif reference:
+                        prior = reference[len(results)]
+                        report['replay_differences'] = {k: prior[k] for k in metrics if prior[k] != metrics[k]}
                 results.append(report)
                 print("TREE", json.dumps(report), flush=True)
                 return result

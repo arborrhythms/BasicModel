@@ -451,7 +451,7 @@ def content(amounts, byte_codes, spellings, form_codes):
     return out + cover.transpose(1, 2) @ form_codes
 
 
-def where_match(wires, grid, axes, sharpness, *, tiled=False):
+def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None):
     """Each leaf's match ``[..., addresses]`` of its ``.where`` wires against
     the grid's rows, axis by axis (each a slice of the wires), by distance:
     a softmax of the summed distances over the three axes."""
@@ -461,10 +461,10 @@ def where_match(wires, grid, axes, sharpness, *, tiled=False):
         return sum((rows[..., None, lo:hi] - points[:, lo:hi]).norm(dim=-1) for lo, hi in axes)
 
     if (tiled and not torch.compiler.is_compiling() and not torch.is_grad_enabled()
-            and wires.numel() * len(grid) > 1 << 24):
+            and (tile_elements is not None or wires.numel() * len(grid) > 1 << 24)):
         # Keep the full address axis and the exact same softmax in each
         # row. Bound both the difference and norm scratch during drain.
-        return _where_tiles(wires, grid, distances, sharpness)
+        return _where_tiles(wires, grid, distances, sharpness, tile_elements or 1 << 23)
     if (not torch.compiler.is_compiling() and torch.is_grad_enabled()
             and (wires.requires_grad or grid.requires_grad)
             and wires.numel() * len(grid) > 1 << 24):
