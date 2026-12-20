@@ -506,3 +506,35 @@ def test_native_place_key_bits_and_batched_member_lookup():
                                       torch.from_numpy(queries), right=right)
         assert np.array_equal(result, expected.numpy())
     assert _lower(np, 'linalg_vector_norm', (np.array([3., 4.]),), {}, np.float32, ()) == 5.
+
+
+def test_commit_only_fill_does_not_cross_scan():
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import ResidentStages, _rounds
+    def page(x):
+        unused_until_commit = torch.full((13,), 2.)
+        live = torch.ones(13)
+        return (_rounds([x + live], 1)[0] + unused_until_commit,)
+    x = torch.rand(13)
+    graph = make_fx(page, tracing_mode='fake')(x)
+    marker, = (n for n in graph.graph.nodes if n.target == torch.ops.basicmodel.native_rounds.default)
+    stages = ResidentStages(graph, marker, lambda m: lambda *a: (*m(*a), True), None, 1)
+    carry, valid = stages.open(x)
+    assert valid and stages.deferred == 1
+    y, valid = stages.commit((carry,))
+    assert valid and torch.equal(y, (x + 1) + 2)
+
+
+def test_inherited_window_compiled_replay_has_live_gain_and_bias():
+    from SparseGraph import window_tensors, _window_core
+    compiled = torch.compile(window_tensors, backend='eager', fullgraph=True)
+    x = torch.rand(3, 2, 4, 2)
+    args = (x[-1:], torch.tensor([1]), None, torch.eye(3), torch.ones(3, 1),
+            torch.rand(1, 2, 1, 2), torch.tensor([[0, 1]]), torch.ones(1, 2, dtype=torch.bool))
+    for _ in range(2):
+        options = dict(capture=True, normalized=True, normalization_bias=True,
+                       incoming_bias=torch.rand(1, 2, 3, 1))
+        *values, receipt = _window_core(x.clone(), *args, **options)
+        actual = compiled(x.clone(), *args, **options)
+        assert all(torch.equal(a, b) for a, b in
+                   zip(actual, (*values, receipt.gain, receipt.bias), strict=True))

@@ -743,7 +743,20 @@ class Operator:
     def record_sample(self, x, y):
         if not getattr(self, 'bounded_samples', False):
             self.samples.append((x, y))
-        elif self.samples:
+            return
+        # Fixed schedules execute masked tail ticks. The recurrent state
+        # freezes on those ticks, but Oja sums are side effects outside it.
+        live = getattr(self, 'sample_live', None)
+        if live is not None:
+            if self.sample_mass is None:
+                self.sample_mass = x.new_full((), self.sample_count if self.samples else 0,
+                                              dtype=torch.float32)
+            self.sample_mass.add_(live)
+            x = torch.where(live, x, 0.)
+            y = torch.where(live, y, 0.)
+        elif getattr(self, 'sample_mass', None) is not None:
+            self.sample_mass.add_(1)
+        if self.samples:
             u, v = self.samples[0]
             self.sample_count += 1
             u.add_(x)
@@ -754,6 +767,10 @@ class Operator:
             self.samples = [(x.to(dtype).clone(), y.to(dtype).clone())]
 
     def sample_matrices(self):
+        if getattr(self, 'sample_mass', None) is not None:
+            u, v = self.samples[0]
+            inv = self.sample_mass.clamp_min(1).reciprocal()
+            return u * inv, v * inv
         if getattr(self, 'bounded_samples', False) and getattr(self, 'sample_count', 0) > 1:
             u, v = self.samples[0]
             inv = 1.0 / self.sample_count

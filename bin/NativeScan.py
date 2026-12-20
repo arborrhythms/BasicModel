@@ -426,6 +426,19 @@ class ResidentStages:
         self.width = width
         split = nodes.index(marker)
         before, after = nodes[:split], nodes[split + 1:]
+        # Recreate literal fills needed only by publication at publication.
+        # Keeping them live across the scan can pin an entire blank journal.
+        # Never move a factory with tensor inputs, random draws or mutations.
+        fills = {torch.ops.aten.zeros.default, torch.ops.aten.ones.default,
+                 torch.ops.aten.full.default}
+        later = set(after)
+        deferred = tuple(n for n in before if n.target in fills and not n.all_input_nodes
+                         and n.users and later.issuperset(n.users))
+        if deferred:
+            moved = set(deferred)
+            before = tuple(n for n in before if n not in moved)
+            after = deferred + after
+        self.deferred = len(deferred)
         # The functionalized graph has explicit dependencies even for
         # mutations through views. Only carry tensors used after the loop.
         reads = {x for n in after for x in n.all_input_nodes}
@@ -475,13 +488,16 @@ class ResidentStages:
         start = time.perf_counter()
         opening = self.open(*arrays)
         state, fixed = opening[:self.width], opening[self.width:self.cut]
+        # Drop references to opening-only arrays before the recurrent call.
+        through = tuple(arrays[i] for i in self.pass_through)
+        del arrays
         valid = opening[-1]
         saved = opening[self.cut:-1]
         if profile:
             mx.eval(opening)
             def mib(xs):
                 return sum(x.nbytes for x in torch.utils._pytree.tree_leaves(xs)) / 2**20
-            layout = dict(open_bypassed=self.bypassed, carry_mib=mib(state),
+            layout = dict(open_bypassed=self.bypassed, deferred_fills=self.deferred, carry_mib=mib(state),
                           fixed_mib=mib(fixed), saved_mib=mib(saved),
                           open_active_mib=mx.get_active_memory()/2**20)
         del opening
@@ -497,7 +513,8 @@ class ResidentStages:
             layout['scan_active_mib'] = mx.get_active_memory()/2**20
         scanned = time.perf_counter()
         del fixed
-        result = self.commit(state, *(arrays[i] for i in self.pass_through), *saved)
+        result = self.commit(state, *through, *saved)
+        del saved, through, state
         valid = valid & result[-1]
         mx.eval(result, valid)
         end = time.perf_counter()
@@ -673,8 +690,8 @@ def compile_page(graph, inputs, *, round_methods=None):
         # other's free lists. Bound the second pool during a transaction.
         limit = mx.set_cache_limit(128 << 20)
         try:
-            arrays = tuple(mx.from_dlpack(x) for x in values)
-            result = fn(arrays, ticks, os.getenv("BASICMODEL_PROFILE_STAGES") == "1")
+            result = fn(tuple(mx.from_dlpack(x) for x in values), ticks,
+                        os.getenv("BASICMODEL_PROFILE_STAGES") == "1")
             execute.timings = fn.timings
             return tuple(torch.from_dlpack(x) for x in result)
         finally:

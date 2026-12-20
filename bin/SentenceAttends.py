@@ -1180,7 +1180,8 @@ class Attends:
         grammar = _advance_where(active, grammar, advanced)
         stm, lang, feedback = grammar[2]
         slot = self._held_slot(stm, pushing, word)
-        stm, _ = STMChunks.hold(stm, percepts, activity, pushing, slot)
+        if stm is not None and stm[STMChunks.PERCEPTS].size(-1):
+            stm, _ = STMChunks.hold(stm, percepts, activity, pushing, slot)
         if buffer.state is not None and stm is not None:
             stm = STMChunks.set_slot_state(stm, slot, buffer.state, pushing)
         grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
@@ -1462,7 +1463,8 @@ class Attends:
                 import WffRound
                 stm, percept = WffRound.reset(stm, percept, mask)
             else:
-                stm = STMChunks.soft_reset_rows(stm, mask)
+                kernels = getattr(self.model, '_compiled_sentence_regions', None) or {}
+                stm = kernels.get('reset_stm', STMChunks.soft_reset_rows)(stm, mask)
         if lang is not None and len(lang) >= 31:
             scope = self.model.languageSpace.clause_scope
             wholes = ShortTermMemory.functional_wholes_reset(lang[7], mask)
@@ -1577,7 +1579,7 @@ class Attends:
         """Inner compose loop executed with LTM held read-only during the sentence."""
         # The loop body closes over these on every path. A traced loop reads
         # each cell, including those only a stream or local costs use.
-        from StreamBrick import stream_active_live, stream_active_own, stream_sentence_limit, step_stream_state
+        from StreamBrick import stream_active_live, stream_active_own, sentence_limits, step_stream_state
         transition = immediate = inverse_flags = None
         from Attention import SentenceReading
         from Models import _carries_with_grad
@@ -1689,11 +1691,20 @@ class Attends:
         else:
             rem_carry = None
         stream_plan = getattr(s, 'stream_plan', None)
-        PumpPrograms = None
+        if stream_plan is not None:
+            limits = sentence_limits(stream_plan, self.model.attention_budget)
+            window = getattr(s, 'stream_window', None)
+            lanes = torch.arange(len(self.present), device=self.present.device)
+
+            def current_live(index):
+                if window is not None and window.live is not None:
+                    return window.live[lanes, index]
+                return stream_active_live(s.full_live, s.word_slots, stream_plan, index)
+
         if programs:
-            import PumpPrograms
+            import ContinuousBrick
             regions = getattr(self.model, '_compiled_sentence_regions', {})
-            stream_carry, empty_pump = regions.get('pump_start', PumpPrograms.start)(
+            stream_carry, empty_pump = regions.get('pump_start', ContinuousBrick.start)(
                 self.present, stream_plan.count, budget, inputs.current, len(s.bank.row_ids), WHERE_WIRES + 2)
         elif stream_plan is not None:
             dev_s = self.present.device
@@ -1707,7 +1718,7 @@ class Attends:
             lane_active_hist[0] = self.present
             stream_carry = (init_sent_idx, init_completed, init_stopped, init_stopping,
                             lane_active_hist, lane_seg_hist, init_sent_rounds)
-            init_cur_live = stream_active_live(s.full_live, s.word_slots, stream_plan, init_sent_idx)
+            init_cur_live = current_live(init_sent_idx)
         else:
             stream_carry = None
             init_cur_live = None
@@ -1834,8 +1845,19 @@ class Attends:
             def condition(*tensors):
                 return _pending_mask(unpack(tensors)).any()
 
+            sample_ops = ()
+            if pump and not capturing and (programs or parallel or getattr(self.model, 'dynamic_batch_rounds', 0)):
+                store = s.owner._concept_allocator.layer(0)
+                sample_ops = tuple(layer._graph_matrix.op for layer in
+                                   (s.owner.order_zero, *store.orders, *store.field_pi)
+                                   if hasattr(layer, '_graph_matrix') and layer._graph_matrix.op.samples is not None)
+
             def body(*tensors):
                 step = unpack(tensors)
+                if sample_ops:
+                    live_tick = _pending_mask(step).any()
+                    for op in sample_ops:
+                        op.sample_live = live_tick
                 if not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
                     look, stroke, fields = _projection_demand(step[0], self.model.languageSpace.TREE_OPERATORS)
                     return pack(_body_step(step, has_look=look, has_stroke=stroke, fields=fields))
@@ -1857,7 +1879,7 @@ class Attends:
                 sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist, sent_rounds = stream_carry
                 active_lane = self.present & ~lane_stopped & ~rounds.closed
                 next_sent_rounds = sent_rounds + active_lane.long()
-                sent_limit = stream_sentence_limit(self.model.attention_budget, stream_plan, sent_idx)
+                sent_limit = limits[lanes, sent_idx]
                 if stream_plan.refill_until:
                     brick_stopping = brick_stopping | (rounds.turn >= stream_plan.refill_until)
                 (sent_idx, completed, lane_stopped, brick_stopping, can_advance, next_closed) = step_stream_state(
@@ -1865,9 +1887,11 @@ class Attends:
                     sent_rounds=next_sent_rounds, sent_limit=sent_limit, turn=rounds.turn)
                 next_sent_rounds = torch.where(can_advance, next_sent_rounds.new_zeros(()), next_sent_rounds)
                 rounds = rounds._replace(closed=next_closed)
-                next_cur_live = stream_active_live(s.full_live, s.word_slots, stream_plan, sent_idx)
+                next_cur_live = current_live(sent_idx)
                 if fixed_schedule or bool(can_advance.any()):
-                    next_cur_own = stream_active_own(s.base_own, s.occ_word_scope, next_cur_live)
+                    next_cur_own = (torch.where(window.occupied[lanes, sent_idx], s.base_own, 0.)
+                                    if window is not None and window.occupied is not None else
+                                    stream_active_own(s.base_own, s.occ_word_scope, next_cur_live))
                     grammar = self._reset_lane_grammar(grammar, can_advance)
                     slots = (
                         torch.where(can_advance, -1, slots[0]),
@@ -1897,7 +1921,7 @@ class Attends:
                        has_tree=True, has_reverse=True, has_stroke=True, fields=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
-                stream_active_live(s.full_live, s.word_slots, stream_plan, stream_carry[0])
+                current_live(stream_carry[0])
                 if stream_carry is not None else s.live
             )
             state = object.__new__(SentenceReading)
@@ -2458,7 +2482,7 @@ class Attends:
                     # its final legal edit wasn't a separate done command.
                     terminal = rounds.closed
                     if stream_carry is not None:
-                        limit = stream_sentence_limit(self.model.attention_budget, stream_plan, stream_carry[0])
+                        limit = limits[lanes, stream_carry[0]]
                         terminal = terminal | (stream_carry[-1] + 1 >= limit)
                     accounted = ~(cur_live & ~state.accepted).any(-1)
                     request = WffCompiler.Request(syntax, WffCompiler.Address(edits.understand, generation),
@@ -2573,6 +2597,7 @@ class Attends:
             page = getattr(self.model.environment.packet, 'mlx_scan', None) if pump and not capturing else None
             # The ring owns turnover and drain. Only one engine repeats the tick.
             if programs and page is None:
+                import PumpPrograms
                 from BreakPacket import current
                 def advance(current_state):
                     return choose_each(condition(*current_state), body(*current_state), current_state)
@@ -2602,6 +2627,8 @@ class Attends:
                     active = condition(*result)
                     stepped = body(*result)
                     result = choose_each(active, stepped, result)
+            for op in sample_ops:
+                op.sample_live = None
             loop_out = unpack(result)
         else:
             loop_out = initial

@@ -6439,7 +6439,10 @@ class BasicModel(BaseModel):
 
         meter = QueryWorkBudget(work_budget) if work is None else work
         reading_options = {'operands': operands} if operands else {}
-        if getattr(self, '_path_thinking', None) is not None:
+        # Closed interactive fields can use the same per-seat eligibility
+        # masks as focused training. Open questions still require the typed
+        # adapter to decide whether there is an advancing operation.
+        if getattr(self, '_path_thinking', None) is not None or not has_open_slots(meaning):
             reading_options['focused'] = True
             reading_options['chooser'] = self._selected_thought_chooser(meaning)
         opening_choice = None
@@ -8636,7 +8639,7 @@ class BasicModel(BaseModel):
             _cs._compiled_field_pool_down = _compile_region(Symbols._field_pool_core)
             _cs._compiled_activation_products = _compile_region(SparseGraph.activation_products)
             _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
-            _cs._compiled_sparse_window = _compile_region(SparseGraph._window_core)
+            _cs._compiled_sparse_window = _compile_region(SparseGraph.window_tensors)
             if local:
                 import Salience
                 if exact_pump:
@@ -8666,14 +8669,15 @@ class BasicModel(BaseModel):
             import IdentityCredit
             from ViterbiCredit import pump_transition
             self._compiled_sentence_regions.update(
-                pump_deposit=_compile_region(GraphPump.deposit),
+                pump_deposit=_compile_region(GraphPump.deposit, static=not exact_pump),
                 bind_round=_compile_region(IdentityCredit.bind_round, static=True))
             critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
             if exact_pump:
-                import GraphTree, LocalLearning, TreeRead, PumpPrograms
+                import GraphTree, LocalLearning, TreeRead, ContinuousBrick
                 self._compiled_sentence_regions.update(
-                    pump_start=_compile_region(PumpPrograms.start, dynamic=True),
-                    pump_end=_compile_region(PumpPrograms.end, dynamic=True),
+                    pump_start=_compile_region(ContinuousBrick.start, dynamic=True),
+                    pump_end=_compile_region(ContinuousBrick.end, dynamic=True),
+                    reset_stm=_compile_region(STMChunks.soft_reset_rows),
                     attach_tree=_compile_region(GraphTree._attach_tree),
                     pi_updates=_compile_region(LocalLearning.pi_updates),
                     pump_symbols=_compile_region(SentenceAttends.pump_symbols),
@@ -15749,7 +15753,9 @@ class BasicModel(BaseModel):
         owner.chunk_row_table(TheDevice.get())
         mtm = owner.mtm
         if streams is not None:
-            mtm.reference_ledger.reserve_admission(streams, self.sentences_per_brick)
+            plan = getattr(self, '_active_stream_plan', None)
+            depth = plan.max_packed if plan is not None else self.sentences_per_brick
+            mtm.reference_ledger.reserve_admission(streams, depth)
             stm = getattr(self.conceptualSpace, 'stm', None)
             if stm is not None and hasattr(stm, 'reserve_pending_ids'):
                 stm.reserve_pending_ids(max(mtm.capacity, len(mtm.reference_ledger.entry_live)), device=TheDevice.get())
@@ -17616,8 +17622,13 @@ class BasicModel(BaseModel):
             from InputWorkers import SentenceProducer, RefillProducer
             replay = SentenceReplay()
             producer_type = RefillProducer if getattr(self, 'continuous_refill', False) else SentenceProducer
+            # Admission policy is independent of the tick executor. In a
+            # matched run use a last-start cutoff on the dynamic producer
+            # too, while keeping its ordinary (non-VM) turnover path.
+            cutoff = getattr(self, 'dynamic_cutoff', False)
             options = (dict(commit_every=self.refill_commit_every, drain_on_first=self.refill_drain_first,
-                            batch_rounds=self.dynamic_batch_rounds, rounds_per_commit=self.rounds_per_commit)
+                            batch_rounds=0 if cutoff else self.dynamic_batch_rounds,
+                            rounds_per_commit=self.dynamic_batch_rounds if cutoff else self.rounds_per_commit)
                        if producer_type is RefillProducer else {})
             producer = producer_type(ds, brick_sentences, workers, self.inputSpace.data.stringTensor, **options,
                 attention_budget=self.attention_budget,
@@ -17754,7 +17765,8 @@ class BasicModel(BaseModel):
                         rows = workers.submit(brick.joined_texts) if workers else brick.joined_texts
                         admit_stage(self, ds, brick.all_sources)
                     plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
-                                                  attention_budget=self.attention_budget, ring=ring_training)
+                                                  attention_budget=self.attention_budget, ring=ring_training,
+                                                  pack_drain=getattr(self, 'pack_drain', False))
                     if replay is not None:
                         plan = replay.bind(plan)
                     inputTensor = self.inputSpace.prepInput(rows)
@@ -18164,7 +18176,9 @@ class BasicModel(BaseModel):
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
-        self.single_pump = True
+        # The explicit Stage 3 comparison owns its issue registers. All
+        # ordinary configurations retain the synchronous single pump.
+        self.single_pump = not TheXMLConfig.get("architecture.pipelinedRounds", default=False)
         self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:
             raise ValueError("architecture.sensoryCortex must be positive")
@@ -18181,7 +18195,7 @@ class BasicModel(BaseModel):
             raise ValueError("parallelWff requires singlePump")
         if not 1 <= self.wff_assignments <= 16:
             raise ValueError("wffAssignments must be in [1, 16]")
-        self.sparse_graph = True
+        self.sparse_graph = self.single_pump
         self.activation_placement = TheXMLConfig.get("architecture.activationPlacement", default=False)
         validate_activation_placement(
             self.activation_placement, singlePump=self.single_pump, sparseGraph=self.sparse_graph,

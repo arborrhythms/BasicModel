@@ -11170,6 +11170,19 @@ class PartSpace(Space):
                                 _clear_opt_col(param, ret_c)
         return len(stale)
 
+    def _recycle_generator(self, device):
+        """Recycled addresses must not depend on how many idle choices ran.
+
+        Derive a distinct stream from this run's random initialization.
+        Its cursor advances only when a recycled column is initialized.
+        """
+        streams = self.__dict__.setdefault('_recycle_streams', {})
+        if device not in streams:
+            rng = torch.Generator(device=device)
+            rng.manual_seed(torch.initial_seed() ^ int.from_bytes(b'recycle', 'big'))
+            streams[device] = rng
+        return streams[device]
+
     def admit_counted_forms(self):
         """Publish word and part seats at reset for forms that reached the threshold."""
         table = self.form_links
@@ -11285,7 +11298,11 @@ class PartSpace(Space):
                                 if param is None:
                                     continue
                                 for c in _cols_for(oz_owner, oz, int(row)):
-                                    param[:, c].normal_().abs_().mul_(scale)
+                                    rng = (self._recycle_generator(param.device)
+                                           if getattr(model, 'parallel_wff', False)
+                                           or getattr(model, 'rounds_per_commit', 0)
+                                           or getattr(model, 'dynamic_batch_rounds', 0) else None)
+                                    param[:, c].normal_(generator=rng).abs_().mul_(scale)
                                     _clear_opt_col(param, c)
         if last_tensor is not None and model is not None and (promoted_updates or ephemeral_new):
             batch, W, _width, slab = last_tensor
@@ -17360,7 +17377,7 @@ class ConceptualSpace(Space):
                 if products is not None and source.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(source, 2)
                 return matrix.window(store, source, rows, delayed, layer._graph_matrix, seats, pi_core=products, principal_core=principal,
-                                     window_core=None if incoming_bias is not None else getattr(self, '_compiled_sparse_window', None),
+                                     window_core=getattr(self, '_compiled_sparse_window', None),
                                      held=held, incoming_bias=incoming_bias)
             # Named cross-order routes and standalone reconstruction use
             # the same physical concept IDs, never a pooled coordinate code.

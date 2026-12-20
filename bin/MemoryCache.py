@@ -152,7 +152,6 @@ class IdeaCache:
     def _close(self, durable):
         store = self.store
         self._carry(store, durable)
-        self._carry_events(store, durable)
         self._bind(durable)
         from MemoryActivity import readdress
         readdress(store, durable)
@@ -212,6 +211,9 @@ class IdeaCache:
             durable._write_count(end)
             durable._has_trees = store._has_trees
             durable.rebuild_after_publication()
+        # Resolve events by name only after new seats have durable addresses.
+        # Rejected bricks must never copy trial events onto durable rows.
+        self._carry_events(store, durable)
         requests, store._requests = store._requests, []
         wanted = self._answer(durable, requests) if self._partial else ()
         room = store.slots.shape[0] - len(store)
@@ -288,10 +290,10 @@ class IdeaCache:
     def _carry_events(self, source, target):
         """Source events are kept by row. Name them by the row of ``target``."""
         rows = source.__dict__.get('_source_event_of_row')
-        if rows is None:
+        if rows is None and target is not self.store:
             return
         moved = {}
-        for row, event in rows.items():
+        for row, event in (rows or {}).items():
             seat = target.index_of_row(source.row_name(row))
             if seat is not None:
                 moved[seat] = event
@@ -312,4 +314,8 @@ def request(store, search):
     resident store that lacks rows of LTM records it."""
     held = store.__dict__.get('_requests')
     if held is not None and not torch.compiler.is_compiling():
+        # _answer only consults the newest requests. Release obsolete
+        # closures (and any captured query tensors) during the walk.
         held.append(search)
+        if len(held) > REQUESTS:
+            del held[:-REQUESTS]

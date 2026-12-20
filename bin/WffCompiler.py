@@ -132,8 +132,12 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
     overflow = overflow | result.overflow
     publish = closing & result.complete & ~overflow
     # Keep the successful WFF with its episode, including the lexical nodes.
-    pinned = tuple(C.write(bank, generation, x, publish) for bank, x in zip(state.pinned, tree))
-    published = C.write(state.published, generation, result.idea, publish)
+    # One physical sentence address for every column of this immutable snapshot.
+    seat = C.seat(state.published.size(1), generation, publish)
+    def pin(bank, value):
+        return torch.where(seat.view(*seat.shape, *([1] * (bank.ndim - 2))), value[:, None], bank)
+    pinned = tuple(pin(bank, x) for bank, x in zip(state.pinned, tree))
+    published = pin(state.published, result.idea)
     stats = torch.stack((closing, publish, target >= 0,
                          result.complete & (result.steps == 0)), 1).long()
     # Inactive addresses have no writes. The evaluator keeps the old

@@ -25,6 +25,8 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 
 ### Assigned to Codex (Finish Item 1.0)
 
+[CPU dispatch, paired drains and factorial results](doc/Testing.md#item-1-cpu-dispatch-packing-and-learning-checks) on the 835befc535 base. The admission experiment is opt-in. Keep the VM until native Metal parity passes.
+
 1. **Whole-brick native MLX & Inductor speed (`words/s` at `B=48 S=4`, `bf16`):**
    - [ ] **Resident 3-stage native MLX brick (`open` / `round` / `commit`)** — `mlx-native` is healthy at **`156.18 words/s`** unit / **`153.78 words/s`** inherited (`rebuilt=False × 4`, `100.0%` word units, `support_flips: 0`, `sigma.1.x ≤ 2.34e-05` Metal drift). `mlx-brick` now runs end-to-end (`70.67 words/s` steady, `8,465 MiB` MLX), **but** corrupts `perceptualSpace._percept_store.identity.basic.pi.raw_values` (`max_abs=1.0`) and `what.W` (`max_abs=0.2624`), dropping `word units` to `13.0%`. Fix `mlx-brick` correctness, cut `scan_ms` (`4.35 s` vs. `2.50 s` `mlx-native`) and peak memory, and push `mlx-native` past `200 words/s`. See [ArborStudio `mlx-brick` verification](doc/Testing.md#arborstudio-mps-bf16--mlx-brick-verification-508e73f7d7).
    - [ ] **Inductor Pi & round dispatch** — `activation_products` (Pi) reached **`1.233 ms/round`** (below the `1.28 ms` reference); profile remaining long poles (`_read_percept_rows` `3.922 ms`, `sparse_window` `3.801 ms`, `imagine` `3.691 ms`, `enqueue` `3.330 ms`, `append` `3.278 ms`, `run` `6.470 ms`) at `B=48 S=4` via `make bench_graph`.

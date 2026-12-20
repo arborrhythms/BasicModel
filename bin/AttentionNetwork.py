@@ -274,7 +274,8 @@ class AttentionNetwork(nn.Module):
             self.proprio_proj = silent(encoding.proprio_width)
             self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.lagged_rounds = bool(TheXMLConfig.get('architecture.laggedRounds', default=False))
-        self.synchronous_rounds = True
+        self.synchronous_rounds = (not TheXMLConfig.get('architecture.pipelinedRounds', default=False)
+                                   or TheXMLConfig.get('architecture.synchronousRounds', default=False))
         if self.synchronous_rounds and self.lagged_rounds:
             raise ValueError('synchronousRounds cannot use laggedRounds')
         staged = self.synchronous_rounds or TheXMLConfig.get('architecture.pipelinedRounds', default=False)
