@@ -274,6 +274,8 @@ def compile_round(body, width):
 def run(step, initial, budget, session, packet):
     """Bind lazy destinations on the first tick, record the second and
     dispatch the same native program for the remaining ticks."""
+    if os.getenv("BASICMODEL_REQUIRE_NATIVE_ROUND") == "1":
+        raise RuntimeError("recorded round VM reached during native parity gate")
     state = step(initial)
     if budget < 2:
         return state

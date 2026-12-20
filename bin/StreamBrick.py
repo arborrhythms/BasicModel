@@ -277,6 +277,13 @@ def stream_round_budget(attention_budget: int, max_units: int, max_packed: int) 
     return min(cap, max(1, 4 * int(max_units) + 8 * packed))
 
 
+def sentence_limits(plan, budget):
+    """Compile duration once per admission, including zero for absent slots."""
+    slots = torch.arange(plan.max_packed, device=plan.starts.device)
+    cap = (4 * (plan.ends - plan.starts).clamp_min(0) + 8).clamp_max(max(1, budget))
+    return torch.where(slots < plan.count[:, None], cap, 0)
+
+
 def stream_sentence_limit(attention_budget: int, plan: LaneStreamPlan,
                           sent_idx: torch.Tensor) -> torch.Tensor:
     """Per-lane round cap for each lane's active packed sentence."""
@@ -363,6 +370,8 @@ class StreamBankWindow(NamedTuple):
     W_win: int
     O_win: int
     token_pairs: torch.Tensor | None = None   # [B,S,O_win,2] original and local
+    live: torch.Tensor | None = None
+    occupied: torch.Tensor | None = None
 
 
 def build_stream_window(bank, full_live: torch.Tensor, occ_word_scope: torch.Tensor,
@@ -420,6 +429,8 @@ def build_stream_window(bank, full_live: torch.Tensor, occ_word_scope: torch.Ten
         occ_valid=occ_valid,
         occ_local_token=token_pairs[..., 1],
         token_pairs=token_pairs,
+        live=sent_live,
+        occupied=occ_mask,
         W_full=int(W_full),
         O_full=O_full,
         W_win=W_win,
