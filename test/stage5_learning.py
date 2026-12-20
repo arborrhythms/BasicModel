@@ -36,6 +36,8 @@ def main():
     parser.add_argument('--batch-size', type=int, default=4)
     parser.add_argument('--epochs', type=int, default=1)
     parser.add_argument('--normalize-concepts', action='store_true')
+    parser.add_argument('--bias', choices=('unit','inherited','both'), default='unit')
+    parser.add_argument('--age-gate', action='store_true', help='fresh MM_early reload per bias')
     parser.add_argument('--trial', type=int)
     parser.add_argument('--smoke', action='store_true', help='one small batch per arm, never a graduation result')
     args = parser.parse_args()
@@ -55,25 +57,49 @@ def main():
            'test/test_activation_placement.py',
            'test/test_parallel_wff.py::test_bind_without_critic_and_saturated_or_wide_mention_banks')
     identities = None
-    for arm in ('control', 'local', 'cost', 'bind'):
-        directory = out/arm
-        launch(arm, 'test/identity_measurement.py','--out',str(directory),'--stage5',arm,
-               '--seed',str(seed),'--epochs',str(args.epochs),'--batch-size',str(args.batch_size),
-               *(['--normalize-concepts'] if args.normalize_concepts else []),
-               *(['--limit',str(args.batch_size),'--train-limit',str(args.batch_size)] if args.smoke else []))
-        report = json.loads((directory/'results.json').read_text())
-        check = (report['corpus_sha256'], [r['id'] for r in report['results']])
-        if identities is not None and identities != check:
-            raise ValueError('different held-out documents')
-        identities = check
-        run['arms'][arm] = scores(report['results'])
-        (out/'ablation.json').write_text(json.dumps(run, indent=2)+'\n')
+    failures = []
+    for bias in (('unit','inherited') if args.bias == 'both' else (args.bias,)):
+        inherited = bias == 'inherited'
+        prefix = bias+'-' if args.bias == 'both' else ''
+        if args.age_gate:
+            from xml.etree import ElementTree as ET
+            recipe = ET.parse(ROOT/'data/MM_early.xml')
+            arch = recipe.find('architecture')
+            for key, value in [('NormalizeConcepts', True), ('normalizationBias', True),
+                               ('normalizationUnexplainedMass', inherited)]:
+                node = arch.find(key)
+                if node is None:
+                    node = ET.SubElement(arch, key)
+                node.text = str(value).lower()
+            model = out/(bias+'.xml')
+            recipe.write(model, encoding='unicode')
+            dest = out/(bias+'-age')
+            launch(bias+'-age','bin/Teacher.py','--model',str(model),'--output',str(dest),
+                   '--gate','--min-age','1.00','--epochs','2','--no-backprop','--sigma-pi-cost-critic')
+            run.setdefault('age', {})[bias] = json.loads((dest/'gate.json').read_text())
+        for arm in ('control', 'local', 'cost', 'bind'):
+            label = prefix + arm
+            directory = out/label
+            launch(label, 'test/identity_measurement.py','--out',str(directory),'--stage5',arm,
+                   '--seed',str(seed),'--epochs',str(args.epochs),'--batch-size',str(args.batch_size),
+                   *(['--normalize-concepts'] if args.normalize_concepts or args.bias != 'unit' or args.age_gate else []),
+                   *(['--unexplained-mass'] if inherited else []),
+                   *(['--limit',str(args.batch_size),'--train-limit',str(args.batch_size)] if args.smoke else []))
+            report = json.loads((directory/'results.json').read_text())
+            check = (report['corpus_sha256'], [r['id'] for r in report['results']])
+            if identities is not None and identities != check:
+                raise ValueError('different held-out documents')
+            identities = check
+            run['arms'][label] = scores(report['results'])
+            (out/'ablation.json').write_text(json.dumps(run, indent=2)+'\n')
+        if not args.smoke:
+            for family in ('pronoun','determiner','determiner_conflict','same_kind'):
+                actual = run['arms'][prefix+'bind'][family]['correct']
+                if not actual or actual < run['arms'][prefix+'control'][family]['correct']:
+                    failures.append((bias, family))
     print(json.dumps(run))
-    if not args.smoke:
-        for family in ('pronoun','determiner','determiner_conflict','same_kind'):
-            actual = run['arms']['bind'][family]['correct']
-            if not actual or actual < run['arms']['control'][family]['correct']:
-                raise SystemExit('No correct held-out answers or regression in '+family)
+    if failures:
+        raise SystemExit(f'No correct held-out answers or regression in {failures}')
 
 
 if __name__ == '__main__':

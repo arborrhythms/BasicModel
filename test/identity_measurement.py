@@ -319,7 +319,8 @@ def run(args):
             flags = {'training/noBackprop': stage != 'control',
                      'training/sigmaPiCostCritic': stage in ('cost','bind'),
                      'bindTargetCritic': stage == 'bind',
-                     'NormalizeConcepts': args.normalize_concepts}
+                     'NormalizeConcepts': args.normalize_concepts,
+                     'normalizationUnexplainedMass': args.unexplained_mass}
             for key, enabled in flags.items():
                 node = architecture.find(key)
                 if node is None:
@@ -425,6 +426,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--split',choices=('eval','reversed_eval'),default='eval')
     parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--unexplained-mass',action='store_true')
     parser.add_argument('--stage5', choices=('control','local','cost','bind'))
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--seed',type=int)
