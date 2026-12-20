@@ -274,7 +274,10 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
             # The exponent and support test use the same input address.
             # Gather them as one contiguous record per occupied seat.
             pair = rf[3].index_select(0, safe.flatten()).view(*safe.shape, 2, len(weights)-skip)
-            w, checks = (pair * valid[..., None, None]).transpose(1, 3).unbind(2)
+            # Keep the paired layout through the candidate-only contraction.
+            # Splitting and stacking again copies every selected edge.
+            paired_rows = (pair * valid[..., None, None]).transpose(1, 2).transpose(2, 3)
+            w, checks = paired_rows.unbind(1)
         else:
             w = weights[skip:, safe].movedim(0, 1) * valid[:, None]
         # x is already clamped. The extra derivative mask in membership_log
@@ -299,7 +302,7 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
             # All occupied rows are candidates. Fold the two independent
             # contractions into one batch without mixing their operands.
             pages = torch.stack((differences, positive), 1)
-            product, hits = (torch.stack((w, checks), 1) @ pages).unbind(1)
+            product, hits = (paired_rows @ pages).unbind(1)
         else:
             product, hits = w[:, n:] @ differences, checks @ positive
         wide = product + offset[None, :, None]
@@ -370,6 +373,18 @@ def principal_window(source, addresses, principal, aggregate, output_slot=None, 
     valid = (principal[:, None] >= 0) & (last > 0)
     stated = torch.where(valid[..., None, None], stated, 0.)
     return torch.cat((stated, stated.amax(2, keepdim=True)), 2) if aggregate else stated
+
+
+def window_tensors(*args, **kwargs):
+    """Flat tensor ABI for compiled regions and the legacy round recorder.
+
+    DivisiveState is a dataclass. Passing it through the recorder as an
+    opaque Python leaf would pin the opening tick's gain on replay.
+    """
+    out = _window_core(*args, **kwargs)
+    if len(out) == 6 and kwargs.get('incoming_bias') is not None and kwargs.get('normalization_bias'):
+        return (*out[:5], out[5].gain, out[5].bias)
+    return out
 
 
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask,
@@ -539,6 +554,8 @@ class Sigma:
                     torch._dynamo.maybe_mark_dynamic(stated, 2)
                 if y.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(y, 2)
+                if incoming_bias is not None and incoming_bias.size(2) >= 2:
+                    torch._dynamo.maybe_mark_dynamic(incoming_bias, 2)
             extra = {'incoming_bias': incoming_bias} if incoming_bias is not None else {}
             result = fn(
                 stated, y, self.replace, gain, self.current_weight, self.suffix_weight,
@@ -551,7 +568,9 @@ class Sigma:
                 from GraphPump import HeldOrder
                 current, sums = result[3:5]
                 from SigmaPiOperator import divider
-                reference = result[5] if products.layer.normalized else divider.unity(current)
+                from SigmaPiOperator import DivisiveState
+                reference = (DivisiveState(*result[5:]) if len(result) == 7 else
+                             result[5] if products.layer.normalized else divider.unity(current))
                 # Principal rows replaced by products have already been
                 # zeroed. Scatter the occupied columns once, never cache
                 # a whole occurrence-by-inventory table.

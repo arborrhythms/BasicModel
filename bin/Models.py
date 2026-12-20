@@ -8636,7 +8636,7 @@ class BasicModel(BaseModel):
             _cs._compiled_field_pool_down = _compile_region(Symbols._field_pool_core)
             _cs._compiled_activation_products = _compile_region(SparseGraph.activation_products)
             _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
-            _cs._compiled_sparse_window = _compile_region(SparseGraph._window_core)
+            _cs._compiled_sparse_window = _compile_region(SparseGraph.window_tensors)
             if local:
                 import Salience
                 if exact_pump:

@@ -17360,7 +17360,7 @@ class ConceptualSpace(Space):
                 if products is not None and source.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(source, 2)
                 return matrix.window(store, source, rows, delayed, layer._graph_matrix, seats, pi_core=products, principal_core=principal,
-                                     window_core=None if incoming_bias is not None else getattr(self, '_compiled_sparse_window', None),
+                                     window_core=getattr(self, '_compiled_sparse_window', None),
                                      held=held, incoming_bias=incoming_bias)
             # Named cross-order routes and standalone reconstruction use
             # the same physical concept IDs, never a pooled coordinate code.
