@@ -189,6 +189,7 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         saved = model.mtm.state()
         model.mtm.restore(saved)
         for name, value in model.mtm.bind_links.named_buffers():
-            assert torch.equal(value, saved['identity_graph'][name])
+            saved_tensor = saved['identity_graph'][name]
+            assert torch.equal(value.to(saved_tensor.device), saved_tensor)
     finally:
         model.End()
