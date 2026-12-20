@@ -431,28 +431,29 @@ class ChunkJournal(nn.Module):
         parent[:, OBJECT] = torch.where(vp, right[:, IDENTITY], parent[:, OBJECT])
         parent[:, RESOLVED] = torch.where(vp, left[:, RESOLVED] & right[:, RESOLVED], parent[:, RESOLVED])
         sentence = active & (rule[:, 4].bool() | rule[:, 5].bool() | rule[:, 7].bool())
-        post = active & rule[:, 8].bool() & (left[:, EVENT] > 0)
-        inherited = active & ~reset & ~sentence & (head[:, EVENT] > 0) & ((rule[:, 0] > 0) | (kind == 2))
+        # A completed pending application acts on the left participant.
+        # SOURCE is one-based for operations and negative for shifted words.
+        source = right[:, SOURCE]
+        def cue_of(source):
+            return chunks.gather(records[:, :, PENDING_CUE],
+                                 (source - 1).clamp(0, records.shape[1]-1)[:, None])[:, 0]
+        marked, reopened = cue_of(source), cue_of(left[:, SOURCE])
+        application = pair & rule[:, 8].bool() & (source > 0) & marked.eq(CUE_PENDING) & (left[:, IDENTITY] >= 0)
+        post = active & rule[:, 8].bool() & (left[:, EVENT] > 0) & ~application
+        inherited = active & ~reset & ~sentence & ~application & (head[:, EVENT] > 0) & ((rule[:, 0] > 0) | (kind == 2))
         wrapped = inherited & (timeline > 0)
         event = sentence | post | wrapped
-        # A completed pending application acts on the right participant.
-        # SOURCE is one-based for operations and negative for shifted words.
-        source = left[:, SOURCE]
-        marked = chunks.gather(records[:, :, PENDING_CUE], (source - 1).clamp(0, records.shape[1]-1)[:, None])[:, 0]
-        application = pair & rule[:, 8].bool() & (source > 0) & marked.eq(CUE_PENDING) & (right[:, IDENTITY] >= 0)
         # It asserts that participant's event on the participant's own
         # timeline. Only a modifier of a completed event is modal.
-        timeline = torch.where(application, right[:, TIMELINE], timeline)
-        modal = torch.where(application, right[:, MODAL], modal)
+        timeline = torch.where(application, left[:, TIMELINE], timeline)
+        modal = torch.where(application, left[:, MODAL], modal)
         # Reopening a completed VP binds its previous participant as the object.
-        curried = active & rule[:, 11].bool() & (source > 0) & marked.eq(CUE_APPLIED)
+        curried = active & rule[:, 11].bool() & (left[:, SOURCE] > 0) & reopened.eq(CUE_APPLIED)
         sentence = sentence | application
         event = event | application
-        subject = torch.where(application, right[:, IDENTITY],
-                              torch.where(sentence, left[:, IDENTITY], head[:, IDENTITY]))
+        subject = torch.where(sentence, left[:, IDENTITY], head[:, IDENTITY])
         obj = torch.where(rule[:, 5].bool(), right[:, IDENTITY], right[:, OBJECT])
-        obj = torch.where(application, left[:, OBJECT], obj)
-        verb = torch.where(application, left[:, VERB], right[:, VERB])
+        verb = right[:, VERB]
         obj = torch.where(sentence, obj, head[:, OBJECT])
         verb = torch.where(sentence, verb, head[:, VERB])
         parent[:, IDENTITY] = torch.where(event, subject, parent[:, IDENTITY])

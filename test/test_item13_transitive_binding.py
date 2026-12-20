@@ -11,7 +11,7 @@ def test_native_journal_keeps_both_curried_participants(monkeypatch, subject, ob
     fixture = SentenceFixture(monkeypatch)
     tree = application(application('chase', obj), subject)
     entry, _, _ = record(fixture, tree, names=('cat', 'dog'))
-    _, object_handle, subject_handle = entry.identity_leaves.tolist()
+    subject_handle, object_handle, _ = entry.identity_leaves.tolist()
     assert object_handle > 0 and subject_handle > 0 and object_handle != subject_handle
     assert entry.identity_actions[-1, 1:4].tolist() == [
         subject_handle, object_handle, fixture.words['chase'][1]]

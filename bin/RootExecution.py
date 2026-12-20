@@ -218,12 +218,12 @@ class RootExecutor:
         has_left, has_right = left >= 0, right >= 0
 
         pending = rules == self.pending
-        consumed = (rules == self.modifier) & pending.gather(1, a) & has_right
+        consumed = (rules == self.modifier) & pending.gather(1, b) & has_left
 
         def propagate(old, waiting, changed):
             bad = old | (has_left & old.gather(1, a)) | (has_right & old.gather(1, b))
-            opened = (waiting | (has_left & ~consumed & waiting.gather(1, a))
-                      | (has_right & waiting.gather(1, b)))
+            opened = (waiting | (has_left & waiting.gather(1, a))
+                      | (has_right & ~consumed & waiting.gather(1, b)))
             return bad, opened, ((bad != old) | (opened != waiting)).any()
 
         changed = (invalid | pending).any()

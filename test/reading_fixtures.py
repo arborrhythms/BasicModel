@@ -56,7 +56,8 @@ def resolve_reading_references(language, entry, *, frames=(), prediction=None,
 
 
 def application(cue, operand):
-    return ('modifier', ('pending', cue), operand)
+    """A sentence: its subject, the head, narrowed by its predicate."""
+    return ('modifier', operand, ('pending', cue))
 
 
 def record_reading(language, entry):

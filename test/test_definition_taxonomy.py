@@ -140,7 +140,7 @@ def test_closing_binds_subject_form_to_particular_without_widening_compose_acces
     from ClauseJournal import finish_clause
     member_id = f.noun('cat', order=1)
     higher_word(f, 'cat')
-    entry, _, _ = record(f, application('runs', ('lower_unary', 'cat')), leaf_orders=(0,2))
+    entry, _, _ = record(f, application('runs', ('lower_unary', 'cat')), leaf_orders=(2,0))
     clause = finish_clause(f.language, entry, registry=f.registry)
     written = {}
     f.store.write_clause(clause, written_rows=written)
@@ -200,10 +200,10 @@ def test_selected_anaphor_form_binds_to_its_own_end_particular(monkeypatch):
     entry = f.program(application('rests', 'he'))
     refs = entry.concept_ids.clone()
     from Occurrence import operand_name
-    refs[1] = operand_name(f.store.row_name(prior))
+    refs[0] = operand_name(f.store.row_name(prior))
     values = entry.leaves.clone()
-    values[1] = f.store.point_of_row(int(refs[1]))
-    entry = replace(entry, reference_ids=refs, reference_orders=torch.tensor([-1, 1]),
+    values[0] = f.store.point_of_row(int(refs[0]))
+    entry = replace(entry, reference_ids=refs, reference_orders=torch.tensor([1, -1]),
                     reference_values=values)
     clause = finish_reading(f.language, entry, registry=f.registry)
     row = f.store.write_clause(clause)
