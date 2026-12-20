@@ -291,6 +291,16 @@ def join(model, sid, field):
         native = torch.where((ids.reshape(len(ids), -1) == cid)[..., None, None],
                              scalar.evidence[i:i+1], native)
     E = field.evidence.shape[2]
+    scales = None
+    if getattr(owner, 'normalize_concepts', False):
+        from SigmaPiOperator import restore_concepts
+        reading_page = getattr(owner, '_percept_field', None)
+        if getattr(reading_page, 'concept_gains', ()):
+            # Recompose from unnormalized text rather than taking a second
+            # softmax of the previously normalized order-zero readings.
+            text = torch.cat((restore_concepts(text[:caps[0]], reading_page.concept_gains[0]),
+                              text[caps[0]:]))
+            scales = []
     evidence = torch.cat((text, native.to(text)), 2)
     width = owner.basic_percepts.width
     live = torch.tensor([value is not None for value in values], device=interval.device)
@@ -303,5 +313,8 @@ def join(model, sid, field):
         torch.cat((field.where, scalar.where), 1),
         torch.cat((field.when, scalar_when), 1), None, wires=wires, what=what)
     updated, _, _ = owner._compose_at_rows(evidence[:caps[0]], caps, addresses, packed=True,
-                                          reading=joined, previous=evidence.new_zeros(owner.nVectors, B, 2))
+                                          reading=joined, previous=evidence.new_zeros(owner.nVectors, B, 2),
+                                          scales=scales)
+    if scales:
+        object.__setattr__(owner, '_percept_field', replace(reading_page, concept_gains=tuple(scales)))
     return replace(joined, evidence=updated, what=None)

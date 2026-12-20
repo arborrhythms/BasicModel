@@ -237,7 +237,25 @@ def _lower(mx, op, args, kw, dtype, shape):
     raise NotImplementedError(op)
 
 
-def compile_step(step, inputs, *, loop=None):
+def compiled_round(step, examples, cache):
+    """Share recurrent code across different opening and publication programs."""
+    if cache is None:
+        return compile_step(step, examples)
+    from MLXTraining import Runtime
+    # A recurrent module has no captured weights. Only reuse pure port
+    # programs. Identical source with different get_attr constants is unsafe.
+    if any(n.op not in ('placeholder', 'call_function', 'output') for n in step.graph.nodes):
+        return compile_step(step, examples)
+    key = (Runtime.signature(step, examples), tuple((x.device, x.stride()) for x in examples))
+    if key not in cache:
+        advance = compile_step(step, examples)
+        if len(cache) >= 8:
+            del cache[next(iter(cache))]
+        cache[key] = advance
+    return cache[key]
+
+
+def compile_step(step, inputs, *, loop=None, round_methods=None):
     import mlx.core as mx
     from torch.fx.experimental.proxy_tensor import make_fx
 
@@ -253,22 +271,13 @@ def compile_step(step, inputs, *, loop=None):
         specs = [node.meta['val'] for node in marker.args[0]]
         examples = tuple(torch.empty_strided(x.shape, x.stride(), device=x.device, dtype=x.dtype)
                          for x in specs)
-        advance = compile_step(loop.step, examples)
+        advance = compiled_round(loop.step, examples, round_methods)
 
     class Trace(torch.fx.Interpreter):
         def run_node(self, node):
             if node.op != "call_function" or node.target is operator.getitem:
                 return super().run_node(node)
             args, kwargs = self.fetch_args_kwargs_from_env(node)
-            if loop is not None and node.target == torch.ops.basicmodel.native_rounds.default:
-                ports, width = args
-                state, fixed = tuple(ports[:width]), tuple(ports[width:])
-                for _ in range(loop.count):
-                    result = advance(*state, *fixed)
-                    state = result[:-1]
-                    self.valid = self.valid & result[-1]
-                return state
-
             op = node.target._schema.name.split("::")[1]
             if op == "_assert_async":
                 self.valid = self.valid & args[0]
@@ -310,12 +319,136 @@ def compile_step(step, inputs, *, loop=None):
                 raise ValueError(f"{op} produced {out.shape}, expected {tuple(value.shape)}")
             return out.astype(dtype) if single else out
 
-    def run(*args):
-        trace = Trace(body)
-        trace.valid = mx.array(True)
-        return (*trace.run(*args), trace.valid)
+    def compile_region(module):
+        for node in module.graph.nodes:
+            if str(node.target) == 'basicmodel.member_scan.default':
+                return split_members(module, node, compile_region, compile_step, mx)
+        def run(*args):
+            trace = Trace(module)
+            trace.valid = mx.array(True)
+            return (*trace.run(*args), trace.valid)
+        return mx.compile(run)
 
-    return mx.compile(run)
+    if loop is None:
+        return compile_region(body)
+    return ResidentStages(body, marker, compile_region, advance, loop.width)
+
+
+def split_members(module, marker, compile_region, compile_tile, mx):
+    """Keep the member learner's recurrence out of the outer FX/MLX unroll.
+
+    Each block reads exactly the state its predecessor wrote. All random
+    draws are external and the original order is part of the contract.
+    """
+    from MemberCut import observe_ordered
+    nodes = tuple(module.graph.nodes)
+    cut = nodes.index(marker)
+    before, after = nodes[:cut], nodes[cut+1:]
+    args, rate, keep = marker.args
+    needed = {n for inst in after for n in inst.all_input_nodes}
+    saved = tuple(n for n in before if n in needed)
+    g = torch.fx.Graph()
+    env = {}
+    for n in before:
+        env[n] = g.node_copy(n, env.__getitem__)
+    g.output(tuple(env[n] for n in (*args, *saved)))
+    enter = compile_region(torch.fx.GraphModule(module, g))
+    g = torch.fx.Graph()
+    env = {n: g.placeholder(n.name) for n in (marker, *saved)}
+    for n in after:
+        env[n] = g.node_copy(n, env.__getitem__)
+    leave = compile_region(torch.fx.GraphModule(module, g))
+
+    def tile(*xs):
+        return tuple(observe_ordered(xs, rate, keep))
+
+    specs = [n.meta['val'] for n in args]
+    length = specs[5].size(0)
+    width = 16
+    programs = {}
+    for size in {min(length, width), length % width} - {0}:
+        example = tuple(torch.empty(x.shape if i < 5 else (size, *x.shape[1:]),
+                                    dtype=x.dtype, device='cpu') for i, x in enumerate(specs))
+        programs[size] = compile_tile(tile, example)
+
+    def apply(*values):
+        outputs = enter(*values)
+        carry, traces, valid = outputs[:5], [], outputs[-1]
+        for start in range(0, length, width):
+            size = min(width, length-start)
+            page = tuple(x[start:start+size] for x in outputs[5:len(args)])
+            result = programs[size](*carry, *page)
+            carry = result[:5]
+            traces.append(result[5])
+            valid = valid & result[-1]
+            if len(traces) % 4 == 0:
+                mx.async_eval(carry, traces[-4:], valid)
+        flags = mx.concatenate(traces, 0)
+        closed = leave((*carry, flags), *outputs[len(args):-1])
+        return (*closed[:-1], valid & closed[-1])
+    return apply
+
+
+class ResidentStages:
+    """Keep the recurrence out of the opening and publication compilers."""
+    def __init__(self, module, marker, compile_region, advance, width):
+        nodes = tuple(module.graph.nodes)
+        self.width = width
+        split = nodes.index(marker)
+        before, after = nodes[:split], nodes[split + 1:]
+        # The functionalized graph has explicit dependencies even for
+        # mutations through views. Only carry tensors used after the loop.
+        reads = {x for n in after for x in n.all_input_nodes}
+        across = tuple(n for n in before if n in reads)
+        arguments = {n: i for i, n in enumerate(before) if n.op == 'placeholder'}
+        saved = tuple(n for n in across if n not in arguments)
+        ports = tuple(marker.args[0])
+        self.cut = len(ports)
+        self.pass_through = tuple(arguments[n] for n in across if n in arguments)
+
+        def region(inputs, instructions, outputs=None):
+            g = torch.fx.Graph()
+            env = {n: g.placeholder(n.name) for n in inputs}
+            for n in instructions:
+                if n.op != 'placeholder':
+                    env[n] = g.node_copy(n, env.__getitem__)
+            if outputs is not None:
+                g.output(tuple(env[n] for n in outputs))
+            return compile_region(torch.fx.GraphModule(module, g))
+
+        self.open = region(arguments, before, (*ports, *saved))
+        self.round = advance
+        self.commit = region((marker, *(n for n in across if n in arguments), *saved), after)
+
+    def __call__(self, arrays, ticks, profile):
+        import mlx.core as mx
+        start = time.perf_counter()
+        opening = self.open(*arrays)
+        state, fixed = opening[:self.width], opening[self.width:self.cut]
+        valid = opening[-1]
+        saved = opening[self.cut:-1]
+        if profile:
+            mx.eval(opening)
+        del opening
+        opened = time.perf_counter()
+        for i in range(ticks):
+            result = self.round(*state, *fixed)
+            state = result[:-1]
+            valid = valid & result[-1]
+            if i % 4 == 3:
+                mx.async_eval(state, valid)
+        if profile:
+            mx.eval(state, valid)
+        scanned = time.perf_counter()
+        del fixed
+        result = self.commit(state, *(arrays[i] for i in self.pass_through), *saved)
+        valid = valid & result[-1]
+        mx.eval(result, valid)
+        end = time.perf_counter()
+        self.timings = dict(open_ms=1000*(opened-start), scan_ms=1000*(scanned-opened),
+                            commit_ms=1000*(end-scanned), synchronized=profile,
+                            peak_mib=mx.get_peak_memory()/2**20)
+        return (*result[:-1], valid)
 
 
 class NativeRuntime:
@@ -416,8 +549,9 @@ class _Marker(torch.nn.Module):
         return _rounds(list(inputs), self.width)
 
 
-def compile_page(graph, inputs):
-    """Trace the scan once in FX. Expand its calls inside the MLX compiler."""
+def compile_page(graph, inputs, *, round_methods=None):
+    """Compile three separate regions sharing MLX arrays by position."""
+    import os
     import mlx.core as mx
     loop = graph.rounds_0
     graph.rounds_0 = _Marker(loop.width)
@@ -432,15 +566,24 @@ def compile_page(graph, inputs):
             module.recompile()
         specs = tuple(torch.empty_strided(x.shape, x.stride(), dtype=x.dtype, device='cpu')
                       for x in inputs)
-        fn = compile_step(graph, specs, loop=loop)
+        fn = compile_step(graph, specs, loop=loop, round_methods=round_methods)
     finally:
         graph.rounds_0 = loop
 
-    def execute(*values):
+    def execute(*values, ticks=loop.count):
         if any(x.device.type == 'mps' for x in values):
             torch.mps.synchronize()
-        result = fn(*(mx.from_dlpack(x) for x in values))
-        mx.eval(result)
-        return tuple(torch.from_dlpack(x) for x in result)
+            torch.mps.empty_cache()
+        # MPS and MLX pools share physical memory but cannot reuse each
+        # other's free lists. Bound the second pool during a transaction.
+        limit = mx.set_cache_limit(128 << 20)
+        try:
+            arrays = tuple(mx.from_dlpack(x) for x in values)
+            result = fn(arrays, ticks, os.getenv("BASICMODEL_PROFILE_STAGES") == "1")
+            execute.timings = fn.timings
+            return tuple(torch.from_dlpack(x) for x in result)
+        finally:
+            mx.clear_cache()
+            mx.set_cache_limit(limit)
 
     return execute

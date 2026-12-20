@@ -1,0 +1,250 @@
+"""Directory reuse and publication can be tested on CPU without an MLX runtime."""
+import torch
+from BreakPacket import BreakPacket
+from CompiledBrick import Engine
+from MLXTraining import Page
+
+
+def test_directory_reuses_program_with_new_values_weights_and_tick_counts(monkeypatch):
+    builds = []
+    def compile_page(graph, inputs, *, round_methods):
+        builds.append(graph)
+        def execute(*inputs, ticks):
+            graph.rounds_0.count = ticks
+            return (*graph(*inputs), torch.tensor(True))
+        execute.timings = {}
+        return execute
+    monkeypatch.setattr('NativeScan.compile_page', compile_page)
+    engine = Engine('mlx-brick')
+    packet = BreakPacket()
+    weight = torch.rand(4)
+    for i, count in enumerate((3, 7, 4)):
+        data = torch.rand_like(weight)
+        total = torch.zeros_like(weight)
+        expected = data + weight
+        credit = total.clone()
+        for _ in range(count):
+            credit += expected
+            expected = expected + data
+        target = weight + credit / 4
+
+        def advance(state):
+            total.add_(state[0])
+            return (state[0] + data,)
+
+        with packet.training_brick(1, 'cpu', queued=True):
+            with Page(engine) as page:
+                packet.mlx_page = page
+                try:
+                    answer, = page.repeat(advance, (weight + data,), count, None)
+                    proposal = weight + total / 4
+                    packet.require(answer.isfinite().all(), "bad answer")
+                    packet.before_step()
+                    page.flush(packet, {weight: proposal})
+                    packet.after_checks(lambda: weight.copy_(proposal))
+                finally:
+                    packet.mlx_page = None
+        assert engine.last_call['rebuilt'] is (i == 0)
+        assert torch.equal(answer, expected)
+        assert torch.equal(weight, target)
+        assert torch.equal(total, credit)
+    assert len(builds) == 1
+
+
+def test_literal_and_address_are_distinct_in_directory_key():
+    from ResidentMLX import Directory
+    def signature(literal):
+        d = Directory()
+        x = d.source()
+        d.output((d.call_function(torch.ops.aten.add.Tensor, (x, 0 if literal else x)),))
+        return d.signature()
+    assert signature(True) != signature(False)
+
+
+def test_percept_scale_restores_each_reading_before_spelling():
+    from PerceptField import PerceptField
+    raw = torch.tensor([[[[1., 0.], [.125, 0.]], [[.5, .5], [0., 0.]]],
+                        [[[1., 0.], [.125, 0.]], [[0., 1.], [0., 0.]]]])
+    where = torch.zeros(2, 2, 2, dtype=torch.long)
+    page = PerceptField((), raw, raw, where, where, where)
+    scaled = page.normalized()
+    assert scaled.normalized() is scaled
+    assert (scaled.values.sum((0, -1)) <= 1).all()
+    signed = scaled.values[..., 0] - scaled.values[..., 1]
+    torch.testing.assert_close(scaled.restore_presence(signed), raw[..., 0] - raw[..., 1])
+    joined = torch.cat((signed, torch.ones_like(signed[:, :, :1])), 2)
+    assert torch.equal(scaled.restore_presence(joined)[:, :, -1], joined[:, :, -1])
+    assert scaled.gain.shape == (1, 2, 2, 1)
+    assert torch.equal(page.values, raw)
+    assert torch.equal(scaled.clone().gain, scaled.gain)
+
+
+def test_equal_concept_distributions_recover_different_strengths():
+    from SigmaPiOperator import concept_softmax, restore_concepts
+    raw = torch.tensor([[[[.25, .25], [.75, .75], [0., 0.]]],
+                        [[[.25, 0.], [.75, 0.], [0., 0.]]]])
+    offsets = []
+    encoded = concept_softmax(raw, gains=offsets)
+    assert torch.equal(encoded[:, :, 0], encoded[:, :, 1])
+    assert torch.equal(encoded, concept_softmax(raw))
+    torch.testing.assert_close(restore_concepts(encoded, offsets[0]), raw)
+
+
+def test_symbol_scale_excludes_bias_and_delay():
+    from SparseGraph import _window_core
+    page = torch.tensor([[[[1., 1.], [1., 1.]]], [[[0., 0.], [.5, .25]]]])
+    result = _window_core(page.clone(), page[-1:], torch.tensor([1]), None,
+                          torch.eye(2), torch.ones(2, 1), torch.full((1, 1, 1, 2), 4.),
+                          torch.arange(2)[:, None], torch.ones(2, 1, dtype=torch.bool),
+                          capture=True, normalized=True)
+    scaled, total, gain = result[3:]
+    torch.testing.assert_close(scaled / gain[:, :, -1:], page[:, :, -1:])
+    torch.testing.assert_close(total, scaled + 4.)
+
+
+def test_opening_motion_matches_reading_strips():
+    from ConceptPlacement import _motion
+    vectors = torch.rand(13, 9)
+    readings = torch.rand(37, 13)
+    parent, product = torch.rand(4, 13), torch.rand(13, 5)
+    edge = torch.rand(13, 13)
+    args = vectors, readings, parent, product, (lambda x: edge @ x,), lambda x: .25 * x
+    with torch.enable_grad():
+        expected = _motion(*args)
+    with torch.no_grad():
+        torch.testing.assert_close(_motion(*args), expected)
+
+
+def test_packed_activation_routes_preserve_products_and_learning_means():
+    from SparseGraph import activation_products, product_support
+    weights = torch.tensor([[.5, 1., 0.], [0., 2., 0.], [.25, .25, .25]])
+    x = torch.rand(3, 2, 4, 2)
+    ids = torch.tensor([[1, 0], [0, 2], [-1, 1]])
+    support, minimum = product_support(weights, 2)
+    for empty in (False, True):
+        rf = support, minimum, empty
+        start = 2 if empty else 0
+        record = torch.stack((weights[start:].T, support[start:].T), 1)
+        args = x, ids, weights, 2, True
+        reference = activation_products(*args, rf)
+        actual = activation_products(*args, (*rf, record))
+        for a, b in zip(reference, actual, strict=True):
+            assert torch.equal(a, b)
+
+
+def test_ordered_member_lowering_has_constant_outer_size_and_exact_carry():
+    from types import SimpleNamespace
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from MemberCut import member_scan, observe_ordered
+    from NativeScan import split_members
+
+    def opened(*x):
+        state = member_scan(list(x), .03, .997)
+        return (*state, x[0] + state[0])
+
+    def compiled(fn):
+        return lambda *xs: (*fn(*xs), torch.tensor(True))
+
+    depths = []
+    for length in (1, 16, 81, 160):
+        counts = torch.randint(4, (length, 7)).float()
+        args = (torch.rand(7, 4), torch.rand(3, 4), torch.rand(3, 4),
+                torch.rand(3), torch.zeros(3, dtype=torch.long), counts,
+                counts.sum(1, keepdim=True), counts > 0, torch.rand(length, 3) > .5,
+                torch.randint(7, counts.shape))
+        plan = make_fx(torch.func.functionalize(opened), tracing_mode='fake')(*args)
+        depths.append(len(plan.graph.nodes))
+        marker, = [n for n in plan.graph.nodes if n.target == torch.ops.basicmodel.member_scan.default]
+        arrays = SimpleNamespace(concatenate=torch.cat, async_eval=lambda *_: None)
+        run = split_members(plan, marker, compiled, lambda f, spec: compiled(f), arrays)
+        actual = run(*args)
+        expected = observe_ordered(args, .03, .997)
+        assert actual[-1]
+        for a, b in zip(actual[:-1], (*expected, args[0]+expected[0]), strict=True):
+            assert torch.equal(a, b)
+    assert len(set(depths)) == 1
+
+
+def test_directory_removes_unused_views_but_retains_writes_and_checks():
+    from ResidentMLX import Directory
+    def admission(extra, mutate=False):
+        d = Directory()
+        x = d.source()
+        if extra:
+            y = d.source()
+            d.call_function(torch.ops.aten.detach.default, (y,))
+        if mutate:
+            d.call_function(torch.ops.aten.add_.Scalar, (x, 1))
+        d.call_function(torch.ops.aten._assert_async.default, (x,))
+        d.output((d.call_function(torch.ops.aten.relu.default, (x,)),))
+        return d.prune()[0]
+    clean = admission(False)
+    assert len(clean.slots) == 3
+    assert clean.signature() == admission(True).signature()
+    assert clean.signature() != admission(True, True).signature()
+
+
+def test_dividing_neuron_is_a_live_reverse_input():
+    from SigmaPiOperator import divider
+    values = torch.tensor([[[[.75, .25], [0., 0.]]], [[[.25, .75], [0., 0.]]]])
+    normalized, channel = divider(values)
+    assert channel.shape == (1, 1, 2, 1)
+    assert 0 < channel[0, 0, 0] <= .5 and channel[0, 0, 1] == 1.
+    torch.testing.assert_close(divider.reverse(normalized, channel), values)
+    torch.testing.assert_close(divider.reverse(normalized, channel / 2.), 2. * values)
+    # Increasing the unit reference reduces both poles in the same ratio.
+    torch.testing.assert_close(divider.reverse(normalized, channel * 2.), .5 * values)
+
+
+def test_disabled_divider_is_identity_even_outside_the_evidence_interval():
+    from SigmaPiOperator import divider
+    evidence = torch.tensor([[[[1.,1.], [0.,0.]]], [[[2.,.3], [0.,0.]]]], dtype=torch.float64)
+    encoded, gain = divider(evidence, enabled=False)
+    assert torch.equal(gain, torch.ones(1,1,2,1))
+    assert encoded is evidence
+    assert torch.equal(divider.reverse(encoded, gain), evidence)
+
+
+def test_reference_mass_is_counted_once_and_reverses_all_poles():
+    from SigmaPiOperator import concept_softmax, restore_concepts, divider
+    values = torch.rand(5, 3, 4, 2)
+    values[:, 1, 2] = 0.
+    for soft in (False, True):
+        if soft:
+            gains = []
+            x = concept_softmax(values, gains=gains, bias=True)
+            g, reverse = gains[0], restore_concepts
+        else:
+            x, g = divider(values, bias=True)
+            reverse = divider.reverse
+        assert g.shape == (1, 3, 4, 1)
+        assert g[0, 1, 2, 0] == 1.
+        torch.testing.assert_close(x.sum((0,-1), keepdim=True) + g, torch.ones_like(g))
+        torch.testing.assert_close(reverse(x, g), values)
+    # Zero activation does not compete. There is just one shared reference.
+    y, gain = divider(torch.ones(1, 1, 1, 2), bias=True)
+    assert torch.equal(y, gain.expand_as(y))
+
+
+def test_round_cache_ignores_outer_page_but_checks_layout_and_arithmetic(monkeypatch):
+    from NativeScan import compiled_round
+
+    compiled = []
+    def compile_once(step, examples):
+        compiled.append(step.code)
+        return step
+
+    monkeypatch.setattr('NativeScan.compile_step', compile_once)
+    cache = {}
+    weights = torch.rand(4, 4)
+    sample = torch.rand_like(weights)
+    def add(x, w):
+        return x + w
+
+    for changed in (weights, weights * 2):
+        fn = compiled_round(torch.fx.symbolic_trace(add), (sample, changed), cache)
+        assert torch.equal(fn(sample, changed), sample + changed)
+    assert len(compiled) == 1
+    compiled_round(torch.fx.symbolic_trace(add), (sample, weights.T), cache)
+    compiled_round(torch.fx.symbolic_trace(lambda x, w: x - w), (sample, weights), cache)
+    assert len(compiled) == 3

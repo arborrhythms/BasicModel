@@ -72,7 +72,8 @@ def main(native=None, warming=False):
     parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
     parser.add_argument('--bind-target-critic', action='store_true')
     parser.add_argument('--normalize-percepts', '--column-normalized-sigma-pi', action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument('--normalize-concepts', action='store_true')
+    parser.add_argument('--normalize-concepts', action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument('--normalization-bias', action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument('--attention-downward', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--activation-placement', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
@@ -198,8 +199,10 @@ def main(native=None, warming=False):
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
     if args.bind_target_critic:
         config = config.replace('<architecture>', '<architecture><bindTargetCritic>true</bindTargetCritic>')
-    if args.normalize_concepts:
-        config = config.replace('<architecture>', '<architecture><NormalizeConcepts>true</NormalizeConcepts>')
+    for name, value in (('NormalizeConcepts', args.normalize_concepts),
+                        ('normalizationBias', args.normalization_bias)):
+        if value is not None:
+            config = config.replace('<architecture>', f'<architecture><{name}>{str(value).lower()}</{name}>')
     if args.activation_placement:
         config = config.replace('<architecture>', '<architecture><activationPlacement>true</activationPlacement>')
     if not args.normalize_percepts:

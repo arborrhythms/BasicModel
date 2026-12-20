@@ -12,6 +12,7 @@ class Engine:
             raise ValueError(backend)
         self.backend = backend
         self.methods = {}
+        self.round_methods = {}
 
     def __call__(self, graph, inputs):
         loops = [node for node in graph.graph.nodes if node.op == 'call_module']
@@ -56,6 +57,7 @@ class Engine:
             result = [state[n.args[1]] for n in graph.graph.output_node().args[0]]
         self.last_call = dict(unit=self.backend, rebuilt=rebuilt, ticks=rounds.count,
                               nodes=len(module.graph.nodes), prepare_s=start - prepared, execute_s=time.perf_counter() - start)
+        self.last_call.update(getattr(fn, "timings", {}))
         return result
 
 

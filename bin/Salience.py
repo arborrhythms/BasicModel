@@ -329,6 +329,13 @@ def descend_orders(owner, concepts, *, charted=False, previous=None, return_dela
                 held_sub = lanes_sub.index_select(0, pos)
             else:
                 held_sub = columns(c_cols, None)
+            if cached is not None and cached.gain is not None:
+                # Undo the symbol partition after the Sigma inverse and
+                # before absolute Pi requests. Delay and bias are excluded.
+                from SigmaPiOperator import divider
+                gain = cached.gain[:, :, -1:]
+                held_sub = divider.reverse(held_sub, gain)
+                c_vals = divider.reverse(c_vals, gain)
             logs_fn = inverse_logs if compiling else getattr(owner, '_compiled_inverse_logs', inverse_logs)
             # Recreate the two clamped log arguments for backward. The
             # inputs keep their original routes and accumulation order.
