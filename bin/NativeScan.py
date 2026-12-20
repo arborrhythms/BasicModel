@@ -19,7 +19,9 @@ def _lower(mx, op, args, kw, dtype, shape):
         denominator = x + a[0]
         inv = mx.ones_like(denominator) / denominator
         return inv, x * inv
-    if op in ("view", "_unsafe_view", "unsqueeze", "squeeze"):
+    # Vector @ matrix can leave squeeze_.dim on the fresh mm result
+    # after functionalization. FX supplies its post-view shape.
+    if op in ("view", "_unsafe_view", "unsqueeze", "squeeze", "squeeze_", "unsqueeze_"):
         return mx.reshape(x, shape)
     if op in ("detach", "alias", "clone", "_to_copy"):
         return x

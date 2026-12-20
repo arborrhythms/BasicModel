@@ -413,3 +413,35 @@ def test_ring_parameter_diagnostics_preserve_bf16_deltas():
     errors = parameter_errors({name: base}, {name: changed}, {name})
     assert errors[name]['max_abs'] == torch.finfo(base.dtype).eps
     assert errors[name]['changed'] == 1
+
+
+def test_member_matmul_in_place_views_lower_without_mutating_input():
+    from NativeScan import _lower
+    # ATen decomposes weight @ codes into unsqueeze, mm, squeeze_.dim.
+    # The result shape comes from the FX node, including no-op squeezes.
+    weight = torch.rand(7, device='cpu')
+    codes = torch.rand(7, 4, device='cpu')
+    mm = weight[None] @ codes
+    for op, x, dim, shape in (
+        ('squeeze_', mm, 0, (4,)),
+        ('squeeze_', mm, -1, (1, 4)),
+        ('unsqueeze_', weight, -1, (7, 1)),
+    ):
+        result = _lower(torch, op, (x, dim), {}, x.dtype, shape)
+        expected = x.squeeze(dim) if op == 'squeeze_' else x.unsqueeze(dim)
+        assert torch.equal(result, expected)
+    assert mm.shape == (1, 4) and weight.shape == (7,)
+
+
+def test_sigma_audit_attributes_a_delay_support_change_before_accumulation():
+    from check_ring_parity import parameter_errors
+    key = 'precommit.sigma.1.'
+    steps = torch.zeros(4, 3, 2, device='cpu')
+    replay = steps.clone()
+    replay[2, 2, 1] = .0625
+    before = {key + 'steps': steps, key + 'x': steps.sum(0), key + 'bias_column': 1}
+    after = {key + 'steps': replay, key + 'x': replay.sum(0)}
+    error = parameter_errors(before, after, after.keys())[key + 'x']
+    assert (error['source'], error['row'], error['pole']) == ('delay', 2, 1)
+    assert error['peak_sample'] == 2 and error['support_flips'] == 1
+    assert error['summed_delta'] == .0625 and error['accumulation_delta'] == 0
