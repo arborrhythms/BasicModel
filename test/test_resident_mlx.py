@@ -402,3 +402,14 @@ def test_four_inherited_admissions_share_one_live_signature(monkeypatch):
         for x, y in zip(expected, actual, strict=True):
             assert torch.equal(x, y)
     assert len(engine.methods) == 1
+
+
+def test_ring_parameter_diagnostics_preserve_bf16_deltas():
+    from check_ring_parity import parameter_errors
+    name = 'critic.cost_sigma'
+    base = torch.ones(3, dtype=torch.bfloat16, device='cpu')
+    changed = base.clone()
+    changed[1] += torch.finfo(base.dtype).eps
+    errors = parameter_errors({name: base}, {name: changed}, {name})
+    assert errors[name]['max_abs'] == torch.finfo(base.dtype).eps
+    assert errors[name]['changed'] == 1
