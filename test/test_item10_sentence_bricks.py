@@ -242,6 +242,7 @@ def test_serial_checkpoint_loads_with_zero_idle_heads(monkeypatch):
         fields_width = 8
         proprio_width = 8
         stm_width = 8
+        concept_dim = 0  # no codebook to look down on
 
     class Menu:
         _menu_rows = torch.arange(8)
@@ -352,7 +353,7 @@ def test_pipelined_stage_selection_and_progress_idle_aot_fullgraph():
     from AttentionNetwork import AttentionNetwork
     from SentenceCredit import reading_pressure
     net = AttentionNetwork(
-        type('E', (), dict(fields_width=4, proprio_width=4, stm_width=4))(),
+        type('E', (), dict(fields_width=4, proprio_width=4, stm_width=4, concept_dim=0))(),
         type('M', (), dict(_menu_rows=torch.arange(6)))(),
         width=4, own=2,
     )

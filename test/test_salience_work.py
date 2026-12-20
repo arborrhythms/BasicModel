@@ -261,3 +261,24 @@ def test_compiled_orders_follow_live_targets_and_preserve_gradients():
         torch.testing.assert_close(run(compiled, empty), run(read, empty))
     finally:
         model.End()
+
+
+@torch.no_grad()
+def test_a_near_absent_factor_rises_no_further_than_the_request():
+    """A product read near zero and asked to rise has a ratio without bound.
+    Its factors stop at what was asked, and a well-read product is exact."""
+    from Salience import inverse_logs, updated_lanes
+    own = torch.tensor([0., 1e-6, .1, .9]).reshape(4, 1, 1, 1).expand(4, 1, 1, 2)
+    for wanted in (.5, 1.45):
+        ceiling = torch.full((1, 1, 1, 2), max(wanted, 1.))
+        for held in (0., 1e-9, 1e-7, 1e-5, 1e-3, .1):
+            product = torch.full((1, 1, 1, 2), held)
+            routed = inverse_logs(product, wanted - product, torch.ones_like(product, dtype=torch.bool),
+                                  torch.float32, 1e-8)
+            moved = updated_lanes(own, routed.expand(4, -1, -1, -1), torch.float32, 1e-8, ceiling)
+            assert (moved >= own).all() and (moved <= ceiling).all(), (wanted, held, moved)
+        product = own[3:]
+        routed = inverse_logs(product, wanted - product, torch.ones_like(product, dtype=torch.bool),
+                              torch.float32, 1e-8)
+        exact = updated_lanes(product, routed, torch.float32, 1e-8, ceiling)
+        torch.testing.assert_close(exact, torch.full_like(exact, wanted))

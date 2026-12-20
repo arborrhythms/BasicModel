@@ -1857,15 +1857,18 @@ parts before a percept or a symbol holds it.
 
 **Normalized variant.** The optional column and activation budgets
 are described in [Sparse conceptual orders](#sparse-conceptual-orders).
-The XML default for `columnNormalizedSigmaPi` remains false.
+`columnNormalizedSigmaPi` is `true` by default.
 
 On the way down, the share of a request that an input receives is
 accordingly a fraction, never more than one: a request of 1 on a concept that
 reads one input gives that input 1, whatever the edge's weight, not 1 divided
 by the weight. This is the rule for requests. It does not change the exact
-inverse that reconstruction uses. `Salience.above` (`updated_lanes`, `max_log=0.`) and `Salience.rows_asked`
+inverse that reconstruction uses. `Salience.above` (`updated_lanes`) and `Salience.rows_asked`
 both clamp shares of a request (`charted=False`) to at most one, matching
-`rows_asked_lanes`; reconstruction (`charted=True`) keeps the exact inverse.
+`rows_asked_lanes`. Reconstruction (`charted=True`) keeps the exact inverse up
+to a ceiling: where a Pi's product reads near zero, the ratio of what is asked
+to what is read has no bound, so no factor rises above the greatest product
+asked for in that reading (or above one, if that is greater).
 
 **Pi, Not, Sigma** ("Pi reads perceptual space, its two
 lanes get passed to Not, and those are combined into on signed lane for
