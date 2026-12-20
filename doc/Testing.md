@@ -10788,3 +10788,63 @@ Merged `origin/codex/compact-attention-scan-reading` (`396c309a43`) into `main` 
 - **Gate 2 — Inductor `B=48 S=4` (`0.35` cap, `--rounds-per-commit 120 --prewarm --check-drain`):** Tripped `--require-warm` (`graphs: 2` on Brick 1 from `pump_start`/`pump_end` regions; `round_builds: 1` on Bricks 1–3). Exact `ROUND_MISS` diagnostic captured: `prim::Constant` `aten::clamp` ceiling differed across bricks (`913 → 915`, `991 → 999`, `1181 → 1201`; `5537–5562` instructions). Steady-like rates were `113.22 / 110.96 / 103.89 words/s` (`where_max_error: 0.0`, `all_done_tail: 0`, `waiting_for_peers: 664–828`, `driver 9,464 MiB`). Keep `roundsPerCommit=0`.
 - **Gate 3 — MPS `bf16` fresh `MM_early.xml` `age 1.00` (`--attention-downward`):** **PASS** — reload **`age 1.00`**, wall **`56.97s`**, `speed 1.616`, `chart_speed 5.136`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`.
 - **Gate 4 — MLX scan-only `--mlx-admit delegate` (`B=16 S=4`, `bf16`):** Rehearsal bricks 0–1 completed cleanly (`33.40s` / `35.04s`, `0.655473 / 0.701443`, `7.59 words/s` steady CPU reference). `ScanCatalog` lowered past `torch.export` and `to_edge_transform_and_lower` in **`~90s`** (down from **`>20m32s / 16.3 GiB RSS`**!) and stopped cleanly at the MLX partitioner on one unsupported op: `prims.copy_strided.default`.
+
+## Downward Pi bound, sleep replay and the age 1.50 audit (`claude/post-downward-sweep`, 2026-12-19)
+
+Branched from `28f513a4ae`. All runs use `BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`.
+
+**Full CPU sweep at `28f513a4ae`.** 9,532 cases: 8,950 passed, 226 failed, 14 errors, 333 skipped, 6 xfailed, 3 xpassed. The sweep's 16 GiB cap allowed two workers, so a second clean clone of the same commit ran 2,631 cases from the back, and the first run was stopped once the two covered every ordinary case. The ten memory-heavy cases ran last, alone, and were all skipped. Four of the failures are `test_doc_links.py`, which needs the parent repository's `doc/`; they pass in the checkout.
+
+```sh
+.venv/bin/python test/test_report.py --workers 5 --suite-timeout 28800 --run-dir ../sweep28_run
+.venv/bin/python test/test_report.py --workers 2 --memory-gib 12 --suite-timeout 28800 --run-dir ../sweep28b_run <last 2,631 cases>
+```
+
+Against the last recorded full sweep (`8570a099cf`, 214 failed or errored): 83 fail in both, 131 no longer fail (77 pass, 54 were removed), and 157 that passed there fail here.
+
+*`attentionDownward`.* Each failure was rerun in a clone whose default is `false`, and the ones that passed there were repeated on both sides. Eight fail only with the flag on:
+
+- Six have linear predictors (`sigmaPiPredictors=false`). The downward stack was built, but not the `write_start` it reads, so every round raised an `AttributeError`: `test_attention_look_act.py::test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them[pump]` and the `[linear]` cases of `test_item115_stm_cognition_bind.py`, `test_item135_sentence_loop.py`, `test_item13_opening_transitions.py`, `test_look_forecast.py` and `test_salience_upward.py`. The buffer is now always made, in the wording `622be8ba1b` uses on `main`. The first test's spy also refused the `hidden` argument.
+- Two in `test_item10_sentence_bricks.py` (`test_serial_checkpoint_loads_with_zero_idle_heads`, `test_pipelined_stage_selection_and_progress_idle_aot_fullgraph`) gave a stand-in encoding with no `concept_dim`.
+
+All eight pass on this branch. Every other failure also fails with the flag off, or is intermittent on both sides (for example `test_native_unseeded_xor[0-8]`: 2 of 12 failed with it off, 0 of 12 with it on; `test_xor_class_accuracy`: 2 of 12 and 1 of 12). So no known failure is tied to `attentionDownward=true`, and the `false` branch can be retired once Alec confirms. The sweep itself ran before this fix and is not clean.
+
+*The other two defaults.* The 157 were rerun once each in clones with one or both defaults set to `false`:
+
+| Passes again with | Cases | Files |
+| --- | ---: | --- |
+| `sparseGraph=false` | 59 | `test_ltm_consolidation.py` 15, `test_item18_trust.py` 10, `test_definition_integrity.py` 3, `test_definition_rows.py` 3, `test_item10_part2.py` 2, `test_item13_reciprocal_naming.py` 2, `test_item18_round_a.py` 2, `test_reciprocal_field.py` 2, `test_review14_addendum.py` 2, `test_sentence_expectation.py` 2, `test_sleep_wikipedia_trust.py` 2, `test_assertion_provenance.py`, `test_basicmodel.py`, `test_derived_concept_codes.py`, `test_epoch_start.py`, `test_expectation_review.py`, `test_item14_full_matrices.py`, `test_item16_scene_field.py`, `test_item17_order_zero.py`, `test_item18_lexical_form.py`, `test_layer_implicit_candidates.py`, `test_objective_ownership.py`, `test_relation_closing.py`, `test_sentence_identity.py`, `test_step2b_storage.py` |
+| `columnNormalizedSigmaPi=false` | 48 | `test_item17_symbols.py` 6, `test_concept_memberships.py` 4, `test_item135_admission.py` 4, `test_concept_evidence.py` 3, `test_cs_sparse_weights.py` 3, `test_field_binding.py` 3, `test_order0_attended_field.py` 3, `test_order0_percept_definitions.py` 3, `test_item135_binary_image.py` 2, `test_concept_sigma_pi.py`, `test_evidence_folds.py`, `test_graph_idea_homomorphism.py`, `test_inverse_sigma_pi.py`, `test_item11_ergodic.py`, `test_item135_sentence_loop.py`, `test_item135_sigma_lanes.py`, `test_item13_personalities.py`, `test_item14_unit_delay.py`, `test_item17_looks.py`, `test_item18_producer_repair.py`, `test_item6_2_thinking.py`, `test_iterated_symbolic_wave.py`, `test_primitive_properties.py`, `test_refine_raise.py`, `test_sigma4.py`, `test_sigma4_pi4.py` |
+| only with both `false` | 3 | `test_item11_field_pi.py` 2, `test_order0_percept_definitions.py` |
+
+Of the other 47, 17 fail because a test stand-in has no `parallel_wff`, 8 are the cases above, and the rest are unattributed or intermittent. `test_item13_reciprocal_naming.py` (2, in the first row) is fixed here without changing the default.
+
+**Downward Pi.** `test_item14_parthood_imagine.py` already passed on the base (8 passed): a request (`charted=False`) was held to one. Reconstruction (`charted=True`) was not. With a product read at `1e-7` and asked to rise by 0.5, `updated_lanes` took a factor of 0.1 to `1.6e5`. A fixed ceiling of one is wrong there, because a linear Sigma's values pass one: it tied two factors whose exact values were 1.05 and 1.45 and broke `test_intension_process.py::test_reduced_np_preorder_replay_without_stm_address`. Each factor now stops at the greatest product asked for in its reading, or at one if that is greater. Below the ceiling the inverse is unchanged. `test_salience_work.py::test_a_near_absent_factor_rises_no_further_than_the_request` checks both. This is the way down only; the upward evaluation in `SparseGraph.py` is untouched.
+
+**Sleep replay.** `Consolidation.present_ltm` already selected the local learner (`286a56f7a6`), but every proposal was zero. Since `c9491be138` the Pi reads concept activations, and replay compared each recalled idea with the order's open seats alone, whose codes are all zero. It now compares the idea with every concept of the order, and an uncoded seat takes its code from the concepts its Pi reads. Both cases of `test_item13_reciprocal_naming.py` pass (2 failed before), with a nonzero change in all eight seated banks. `test_reciprocal_field.py::test_sleep_respects_budget_and_restores_saved_candidates` (2) still fails, as on the base: its student has read nothing, so no concept has a code and the idea reaches none.
+
+**Scan prior at age 1.50 (audit, no code change).**
+
+- *When on, it overrules concepts.* `fixation_gain` multiplies the next unit by `odds` twice and any other whole unit once, with `odds = (1 + forward) / (1 + backward)` up to `e^8`. A farther concept must be stronger than the next one by 11x after 10 adjacent pairs, 123x after 122 and 2,981x at the clamp. A concept's For plus Against is at most about 2.
+- *In the lessons it is off.* `SentenceAttends` builds the drive only where `articulation` is `None`. With `MM_early.xml` and `singlePump`, `articulation` was `Temporal` in unlabelled reading, in the 1.50 question ("This is Felix." / "What is this?") with its operators closed and open, and in evaluation. `fixation_gain`, `scan_drive` and `observe_adjacency` were called 0 times in 11 presentations.
+- *Counts.* `scan_counts` stayed `[0, 0]` through alternating reading and answering. They are stable because nothing writes them. The 122/122 reader's scan therefore does not transfer to the age chart.
+
+**Order transfer (audit, no code change).** Two causes. Three critics per row, 1,200 epochs at rate 0.1, normalized, correct of 81:
+
+| Critic input | Seen branch | Held-out branch |
+| --- | --- | --- |
+| Raw fields (48 columns) | 14, 33, 25 | 0, 0, 0 |
+| Which orders each operand occupies (6) | 16, 64, 16 | 16, 64, 16 |
+
+The held-out branch occupies columns the seen branch never lights, so the raw critic has learned nothing about them. With order occupancy the two branches score the same, but training settles on a poor policy in two of three runs. Without normalization the raw critic falls from 33 to 20-31 held out while the seen branch rises to 42-43, and the occupancy critic stays at the 33 same-order pairs.
+
+**The `1/k` split (audit, no code change).** Inclusions lost of the normalized decode, by how two decoded rows are compared. None was invented.
+
+| Fixture | Raw `part` | Each row over its peak | Which parts are present (> 1e-4) |
+| --- | --- | --- | --- |
+| Two overlapping pairs, equal weights | 4 | 0 | 0 |
+| The same, unequal weights | 4 | 2 | 0 |
+| A pair inside a triple | 6 | 0 | 0 |
+
+Row-peak scaling repairs equal weights only (`[0.862, 0.345]` still loses its second part). These are hand-weighted fixtures.
+

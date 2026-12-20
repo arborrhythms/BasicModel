@@ -349,11 +349,6 @@ class AttentionNetwork(nn.Module):
                 raise ValueError('attentionDownward supports at most 32 conceptual orders')
             self.field_width = 2 * self.field_rank * orders
             self.downward = sigma_pi_stack(self.width, self.field_width, min(32, self.width))
-        if self.use_sigma_pi or self.downward is not None:
-            # Silent until trained: the percepts start at the read's start.
-            # The downward stack reads it beside linear predictors too.
-            self.register_buffer('write_start', torch.tensor(
-                float(TheXMLConfig.get('architecture.requestReadStart'))), persistent=False)
         if self.sigma_pi_critic:
             names = operation_layer._rule_owner.rule_names
             if len(names) != menu_size:
@@ -362,6 +357,10 @@ class AttentionNetwork(nn.Module):
             self.region_width = WHERE_WIRES
             self.critic = OperatorCritic(names, self.width + own + self.region_width + self.field_width + 3,
                 int(TheXMLConfig.training('sigmaPiCostHidden', 8)))
+        # Either the proprioceptive writer or downward head needs the
+        # neutral logit, including the legacy non-Sigma/Pi writer.
+        self.register_buffer('write_start', torch.tensor(
+            float(TheXMLConfig.get('architecture.requestReadStart'))), persistent=False)
         if self.use_sigma_pi:
             self._own = own
             self.write = (sigma_pi_stack(self.width, own, min(self.width, max(32, min(own, 64))))
