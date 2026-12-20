@@ -905,6 +905,8 @@ class Attends:
         # last look what was one step back, observed and primed.
         self.opening_primed = self.opening_before = None
         self.supplied = getattr(model, '_attention_supplied_reading', None)
+        # What each shown place cost Attention's turn, a pump at a time.
+        self._turn_costs = []
         # What the looks read and carry between steps (see begin).
         self._walk_state = None
         # The path's STM as it stands (run's ``stack``); ``forget(rows)``,
@@ -964,6 +966,13 @@ class Attends:
             reading = reading._replace(actions=actions)
         return reading
 
+    def turn_loss(self):
+        """What the shown reading cost Attention's turn, a mean over its
+        pumps; ``None`` where no reading was shown."""
+        if not self._turn_costs:
+            return None
+        return torch.stack(self._turn_costs).mean()
+
     def _supplied_order(self, state):
         """Resolve the lesson against this sentence once at its opening."""
         if self.supplied is None:
@@ -972,7 +981,15 @@ class Attends:
         # (``names_delimiters``) is given every unit's extent.
         words = (state.spans if getattr(self.supplied, 'names_delimiters', False)
                  else torch.where(state.delimiters[..., None], 0, state.spans))
-        order = self.supplied.positions(self.model._attention_forms[0], words)
+        forms = self.model._attention_forms[0]
+        field = getattr(self.model.perceptualSpace, '_forward_input', None) or {}
+        if 'pool_spans' in field:
+            # A native occurrence need not have an assigned symbol: the
+            # lesson names it by the bytes of its own span.
+            raw = field['sentence_bytes']
+            forms = [[bytes(raw[b, lo:hi].tolist()) for lo, hi in row]
+                     for b, row in enumerate(field['pool_spans'].tolist())]
+        order = self.supplied.positions(forms, words)
         width = state.accepted.shape[1]
         return state.spans.new_tensor([row + [-1] * (width - len(row)) for row in order])
 
@@ -1937,10 +1954,39 @@ class Attends:
                     grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
                 field = ascent[0]
                 eligible = cur_live & ~state.accepted & active[:, None]
+                located = s.bank.native_width is not None
+                # Attention turns from the place the graph last held to its
+                # next. A supplied reading shows that place, and is the one
+                # lesson of the turn.
+                shown = None
                 if self.supplied is not None:
-                    eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
-                peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
-                                              located=s.bank.native_width is not None)
+                    shown = s.word_slots == self._supplied(state)[:, None]
+                if located:
+                    parent = ascent[5].reading
+                    observed = (ascent[5].events > 0).any(3).any(0)
+                    def placed(mask):
+                        return observed & (parent >= 0) & mask.gather(1, parent.clamp_min(0))
+                    named = None
+                    if shown is not None:
+                        # The lesson names a word: its own extent, where the
+                        # field holds it, and not the parts within it.
+                        named = placed(shown)
+                        at = self._supplied(state).clamp_min(0)
+                        whole = named & (field.where == state.spans[torch.arange(len(at), device=at.device), at][:, None]).all(-1)
+                        named = torch.where(whole.any(1, keepdim=True), whole, named)
+                    gain, lesson = GraphPump.turn(s.attention_network, self.model.where_registry, grammar[2][0],
+                        field.where, placed(eligible), named)
+                    if named is not None:
+                        # What is shown is what is taken: the word, whole.
+                        gain = torch.where(named.any(1, keepdim=True), gain * named, gain)
+                else:
+                    gain, lesson = GraphPump.turn(s.attention_network, self.model.where_registry, grammar[2][0],
+                        s.bank.where, eligible, shown)
+                if lesson is not None and self.model.training and not torch.compiler.is_compiling():
+                    self._turn_costs.append(lesson)
+                if shown is not None:
+                    eligible = eligible & shown
+                peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible, located=located, gain=gain)
                 snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
                 step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
                 leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0],
@@ -3713,7 +3759,7 @@ class Attends:
                     from Proprioception import control_phase
                     phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
                     import GraphPump
-                    region = self.model.where_registry.span_band(GraphPump.last_place(held_stack)).detach()
+                    region = GraphPump.last_place(held_stack)
                     attention = s.attention_network.decide(encoded, None, phase, region, *prepared)
                 else:
                     attention = s.attention_network.decide(encoded, None, *prepared)
@@ -4032,11 +4078,7 @@ class Attends:
         local = (s.attention_network.viterbi_credit and s.attention_network.use_sigma_pi
                  and session is not None and session.cut_upstream)
         with torch.set_grad_enabled(torch.is_grad_enabled() and not local):
-            from Articulation import Temporal
             own = inputs.own
-            if isinstance(self.articulation, Temporal) and s.bank.native_width is not None:
-                import GraphPump
-                own = self.articulation.illuminate(s.bank.span, own, GraphPump.last_place(tree))
             ascent = self._ascend(state, modality, own, s.concepts,
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),

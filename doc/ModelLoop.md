@@ -45,15 +45,15 @@ Executed once per sentence at admission (`open_look`, `SensoryCortex.index_input
 Default single-pump transition on tick `t` (device-resident, `0/0/0` host producer reads inside the brick):
 
 1. **Ascent (`_pump_up`):** select `≤ 64` live occurrences (`SensoryCortex.select`, gated by `expected` from tick `t-1`); evaluate `concept[k] → Pi[k] → symbol[k] → Sigma[k] → concept[k+1]` with `K=8` established fan-in + order-boundary normalization; restore page; publish `symbols`. Optional: `PumpPlacement.observe(symbols, active)`.
-2. **Attention & Proposal:** `select_concept` picks the peak eligible concept; `GraphPump.propose` forms the provisional leaf; `_choose_round` reads live roots + proprioception (`SharedEncoding.pump_fields` / `root_view`) and runs `OperatorCritic` + policy sampling, recording to `CostTape`.
+2. **Attention & Proposal:** `GraphPump.turn` weighs the candidate places by Attention's learned turn from the place last attended ([Attention](Attention.md#attentions-turn)); `select_concept` picks the peak eligible concept; `GraphPump.propose` forms the provisional leaf; `_choose_round` reads live roots + proprioception (`SharedEncoding.pump_fields` / `root_view`) and runs `OperatorCritic` + policy sampling, recording to `CostTape`.
 3. **Action & Edits:**
    - `GraphPump.act`: commits stroke to `MotorCortex` from pre-edit snapshot `committed_inputs`.
    - `GraphTree.attach`: applies grammar rule / `swap` to `STM`.
    - `GraphPump.enqueue`: commits accepted leaf using its original bank address and advances proprioceptive `.where` cursor.
    - Optional (`parallelWff`): `GraphPump.apply` runs cached `understand(node)` projection.
 4. **Attention Emphasis (`attentionDownward=true`):** inject compact projected top-down highlight via `GraphPump.highlight` / `GraphPump.attend` before descent ([spec](plans/2026-12-19-attention-downward-pass.md)). Explicit `visualize`/`extend` roots take priority.
-5. **Single Descent (`model.reverse`):** `GraphPump.intent` (`SS → CS → PS`; yields to explicit `visualize`/`extend` STM roots) → `Salience.above` → `GraphPump.manifest` emits `(expected, focus)` for tick `t+1` and appends one `order_zero` local-learning receipt anchored to observed input.
-6. **Rollover & Register:** reset closed lanes, seal completed motor canvas, update `rounds` and `Pump` state via `GraphPump.register`.
+5. **Single Descent (`model.reverse`):** `GraphPump.intent` (`SS → CS → PS`; yields to explicit `visualize`/`extend` STM roots) → `Salience.above` → `GraphPump.manifest` emits `(expected, focus)` for tick `t+1`, makes the delay copy (the live symbols kept by `primingDecay`, with no reset between pumps) and appends one `order_zero` local-learning receipt anchored to observed input.
+6. **Rollover & Register:** reset closed lanes, seal completed motor canvas, update `rounds` and `Pump` state via `GraphPump.register`. The present advances by one with every pump (`GraphPump.pump_time`) and proprioception's `now` row shows it.
 
 **Brick-end barrier (once per brick):** `LocalLearning.commit()` + optional `PumpPlacement.stage()` + `SparseGraph.adopt()` run through one async `BreakPacket` (`~33–37 KB`, `~0.03 ms` wait+decode); any non-finite or invalid check rejects the entire brick atomically.
 

@@ -47,6 +47,8 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 
 - All open bugs, test regressions, untriaged failures, intermittent defects, legacy test migrations, device quirks, fixed-seed cleanup (`313` calls), and the `19` dangling `origin/codex/*` branches are moved to [FutureWork — Deferred Bugs and Test Hygiene (assigned to Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
 
+- **`claude/graph-state-and-biases` (2026-12-20, pushed, not merged):** rulings implemented — an application reads `modifier(subject, predicate)`; activation stays on the graph between pumps and fades at the delay copy; the clock counts pumps; reading order is taught by Attention's turn from shown readings, and the hand-written rule is removed. Commands and receipts: [Testing](doc/Testing.md#rulings-of-2026-12-20-operand-order-persistence-the-pump-clock-and-attentions-turn). Open at integration: the reading certificate passes unsampled (`122/122`) and misses the sampled bar by one to three sentences; the reading lesson now shows source order in training; a saved model from before this branch has no `attention_network.saccade` rows.
+
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor & MLX)
 
 - GPU/MPS Inductor `bf16` fullgraph gates (`B=48 S=4`, `conflicts=0`, `0` OOM, `words/s` tracking), native MLX `mlx-native` / 3-stage brick benchmarks, Sleep/WikiOracle consolidation checks on MPS, and `Teacher`/`Assessment` end-to-end training runs on MPS.

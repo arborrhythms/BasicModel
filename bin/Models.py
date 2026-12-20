@@ -23612,6 +23612,11 @@ class BasicModel(BaseModel):
                     if looks._answer_charge is not None and getattr(looks, 'articulation', None) is not None:
                         path.registry.add('output.articulation', looks.articulation.loss(self),
                                           category='output', objective='output', side='A')
+                    import GraphPump
+                    turned = looks.turn_loss()
+                    if turned is not None and turned.requires_grad:
+                        path.registry.add('output.turn', turned, category='output',
+                                          objective='chooser', side='A', weight=GraphPump.TURN_LESSON_WEIGHT)
                     if looks._answer_charge is not None and self.languageSpace.learned_legality:
                         emission = looks.silent_emission_loss()
                         if emission is not None:

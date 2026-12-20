@@ -17704,7 +17704,7 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_wave_qe', None)
 
     @staticmethod
-    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None):
+    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None, gain=None):
         """One actual concept/reading pair per stream, across all orders.
 
         Rank by total For + Against activity. Keep both lanes of the same
@@ -17721,6 +17721,9 @@ class ConceptualSpace(Space):
         score = evidence.detach().clamp_min(0).sum(-1)
         strength, seat = score.masked_fill(~valid[..., None], 0.).max(0)
         eligible = strength.masked_fill(~live, 0.)
+        if gain is not None:
+            # Attention's turn weighs the places. It adds no evidence.
+            eligible = eligible * gain.to(eligible)
         power, place = eligible.max(1)
         if support is not None:
             # Saturated concepts often tie. Resolve the tie by the joint
@@ -17736,19 +17739,20 @@ class ConceptualSpace(Space):
                     torch.where(ok[:, None], evidence[at, stream, place], 0.))
 
 
-    def select_concept(self, field, inventory, sensory, live, *, located, previous=None):
+    def select_concept(self, field, inventory, sensory, live, *, located, previous=None, gain=None):
         """Select on concept × occurrence. Map to a grammar slot only after selection."""
         if not located:
             mask = torch.nn.functional.pad(live, (0, field.evidence.size(2) - live.size(1)))
-            return self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors)
+            if gain is not None:
+                gain = torch.nn.functional.pad(gain, (0, mask.size(1) - gain.size(1)), value=1.)
+            return self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors, gain=gain)
         parent = sensory.reading
         observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
         support = sensory.values.sum((0, 3))
-        # Spatial attention already illuminated the occurrence during ascent.
         # Support can break exact ties but cannot overturn a stronger concept.
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
-                                      support=support)
+                                      support=support, gain=gain)
         batch = torch.arange(len(parent), device=parent.device)
         position = peak.place.clamp_min(0)
         return peak._replace(occurrence=peak.place, span=field.where[batch, position],

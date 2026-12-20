@@ -394,6 +394,17 @@ def words(text):
     return [form for form, _ in parse(text, lex='words') if form.strip()]
 
 
+def source_order(text):
+    """The words of ``text`` as a reading names them, in source order: each
+    with which of its spelling's occurrences it is."""
+    seen = {}
+    named = []
+    for form in words(text):
+        named.append((form, seen.get(form, 0)))
+        seen[form] = seen.get(form, 0) + 1
+    return named
+
+
 @torch.no_grad()
 def presentation(model, texts, batch_size):
     """Measure the completed walk; source order is visible only to the assessor."""

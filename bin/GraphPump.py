@@ -514,15 +514,34 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
         replace_lowest_recency=len(tree) <= STMChunks.TYPES)
 
 
+#: The weight of a shown reading's cost to Attention's turn (:func:`turn`).
+TURN_LESSON_WEIGHT = 100.0
+
+
 def last_place(tree):
-    """The span ``[B, 2]`` of the newest root of the tree, ``-1`` in a row
-    whose tree is empty: the place last attended, as the graph holds it. A
-    reduction's root spans its operands, so its end is the last one read."""
+    """The place last attended ``[B, WHERE_WIRES]``, as the graph holds it:
+    the ``.where`` of the newest root of the tree, zero in a row whose tree
+    is empty."""
     from Memory import STMChunks
     newest = STMChunks.at(tree)
-    span = STMChunks.gather(tree[STMChunks.REGION], newest.clamp_min(0))
-    held = (newest >= 0) & (span[:, 1] > span[:, 0])
-    return torch.where(held[:, None], span, -1)
+    where = STMChunks.gather(tree[STMChunks.WHERE], newest.clamp_min(0))
+    return torch.where((newest >= 0)[:, None], where, 0.).detach()
+
+
+def turn(net, registry, tree, spans, candidates, shown=None):
+    """Attention's turn to its next place. Returns the gain ``[B, W]`` on
+    each candidate place, one at the place it turns to most, and what a
+    shown reading costs it ``[B]``: the surprise of the places ``shown``
+    among the candidates, ``None`` where no reading is shown."""
+    score = net.turn(last_place(tree), registry.span_band(spans).detach())
+    score = score.masked_fill(~candidates, -torch.inf)
+    reach = score.logsumexp(1)
+    gain = torch.where(candidates, (score - score.amax(1, keepdim=True)).exp(), 1.).detach()
+    if shown is None:
+        return gain, None
+    taught = (shown & candidates).any(1)
+    cost = reach - score.masked_fill(~shown, -torch.inf).logsumexp(1)
+    return gain, torch.where(taught, cost, 0.)
 
 
 def responses(rows, sensory, layout):

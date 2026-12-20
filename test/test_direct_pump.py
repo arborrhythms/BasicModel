@@ -120,42 +120,53 @@ def test_distance_cannot_displace_a_stronger_illuminated_concept():
     assert torch.equal(winner.evidence, evidence[0, :, 1])
 
 
-def test_temporal_illumination_preserves_alternatives_and_waits_for_commit():
-    from Articulation import Temporal
-    from BasicPercepts import consume
-    span = torch.tensor([[[0, 1], [0, 3], [1, 2], [2, 3], [0, 0]]]).expand(2, -1, -1)
-    activity = torch.tensor([[1., .6, .7, .9, 0.]]).expand(2, -1)
-    temporal = Temporal(torch.zeros(2, 2, 1, dtype=torch.long),
-                        torch.tensor([[1., 0.], [0., 1.]]), torch.ones(2, 2, dtype=torch.bool))
-    bank = NS(span=span, token=torch.zeros(2, 5, dtype=torch.long))
-    opening = temporal.illuminate(span, activity)
-    assert torch.equal(opening[0], torch.tensor([1., .6, 0., 0., 0.]))
-    assert torch.equal(opening[1], activity[1])
-    for accept in (False, True):
-        own, _ = consume(bank, activity, torch.tensor([0, 0]), torch.tensor([accept, False]))
-        after = temporal.illuminate(span, own)
-        if accept:
-            assert torch.equal(after[0], torch.tensor([0., 0., .7, 0., 0.]))
-        else:
-            assert torch.equal(after, opening)
-
-
-def test_the_newest_root_on_the_graph_is_the_next_reading_origin():
-    """The place last attended is the span of the tree's newest root, and a
-    reduction's root spans its operands: its end is the last one read."""
-    from Articulation import Temporal
+def test_the_graph_holds_the_place_last_attended():
+    """The place last attended is the ``.where`` of the tree's newest root."""
     from GraphPump import last_place
     from Memory import STMChunks, ShortTermMemory
     tree = ShortTermMemory(batch=2, capacity=4, concept_dim=3).state
-    assert last_place(tree).tolist() == [[-1, -1], [-1, -1]]
+    assert not last_place(tree).any()
     live = torch.tensor([True, False])
-    for span in ([0, 1], [2, 4]):
+    for _ in range(2):
+        where = torch.rand(2, WHERE_WIRES)
         tree, _ = STMChunks.deposit(tree, torch.randn(2, 3), live, order=torch.zeros(2, dtype=torch.long),
-                                    region=torch.tensor([span, span]))
-        assert last_place(tree).tolist() == [span, [-1, -1]]
-    temporal = Temporal(torch.zeros(2, 2, 1, dtype=torch.long),
-                        torch.tensor([[1., 0.], [1., 0.]]), torch.ones(2, 2, dtype=torch.bool))
-    spans = torch.tensor([[[0, 1], [2, 3], [2, 4]]]).expand(2, -1, -1)
-    last = torch.tensor([[1, 2], [2, 4]])
-    lit = temporal.illuminate(spans, torch.ones(2, 3), last)
-    assert lit.tolist() == [[0., 1., 1.], [1., 0., 0.]]
+                                    where=where)
+        held = last_place(tree)
+        torch.testing.assert_close(held[0], where[0].to(held))
+        assert not held[1].any()
+
+
+def test_attention_turns_to_the_shown_place_and_starts_with_every_place_equal():
+    """The turn weighs the candidate places and adds no evidence. Untaught it
+    leaves them equal; a shown reading costs it the surprise of that place."""
+    from GraphPump import turn
+    from Memory import ShortTermMemory
+    spans = torch.tensor([[[0, 1], [0, 3], [4, 7]]]).expand(2, -1, -1)
+    band = torch.rand(2, 3, WHERE_WIRES)
+    registry = NS(span_band=lambda given: band)
+    tree = ShortTermMemory(batch=2, capacity=4, concept_dim=3).state
+    candidates = torch.tensor([[True, True, True], [True, False, True]])
+    shown = torch.tensor([[False, True, False], [False, True, False]])
+    silent = NS(turn=lambda last, places: places.new_zeros(places.shape[:2]))
+    gain, cost = turn(silent, registry, tree, spans, candidates, shown)
+    assert gain.eq(1).all()
+    # The second row's shown place is no candidate: it has no lesson.
+    torch.testing.assert_close(cost, torch.tensor([3.]).log().expand(2) * torch.tensor([1., 0.]))
+    taught = NS(turn=lambda last, places: torch.tensor([[0., 2., 1.], [3., 9., 0.]]))
+    gain, cost = turn(taught, registry, tree, spans, candidates, None)
+    assert cost is None
+    torch.testing.assert_close(gain, torch.tensor([[-2., 0., -1.], [0., 1., -3.]]).exp()
+                               .where(candidates, torch.ones(())))
+
+
+def test_the_turn_weighs_equal_concepts_and_cannot_light_an_absent_one():
+    from Spaces import ConceptualSpace
+    evidence = torch.tensor([[[[.5, 0.], [.5, 0.], [0., 0.]]]])
+    live = torch.ones(1, 3, dtype=torch.bool)
+    args = (evidence, torch.tensor([0]), torch.tensor([4]), live, 8)
+    assert ConceptualSpace.strongest_concept(*args).place.item() == 0
+    gain = torch.tensor([[.2, 1., 1.]])
+    assert ConceptualSpace.strongest_concept(*args, gain=gain).place.item() == 1
+    gain = torch.tensor([[0., 0., 1.]])
+    assert ConceptualSpace.strongest_concept(*args, gain=gain).place.item() == -1
+

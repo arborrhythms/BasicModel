@@ -352,6 +352,11 @@ class AttentionNetwork(nn.Module):
             self.region_width = WHERE_WIRES
             self.critic = OperatorCritic(names, self.width + self.region_width + self.field_width + 3,
                 int(TheXMLConfig.training('sigmaPiCostHidden', 8)))
+        # Attention's turn: from the place it last attended, as the graph
+        # holds it, to the place it attends next (:meth:`turn`). It starts
+        # silent, so every place stands equal until a reading is taught.
+        from architecture import WHERE_WIRES
+        self.saccade = sigma_pi_stack(WHERE_WIRES, WHERE_WIRES, WHERE_WIRES)
         # The neutral logit of the downward head (:meth:`emphasis`).
         self.register_buffer('write_start', torch.tensor(
             float(TheXMLConfig.get('architecture.requestReadStart'))), persistent=False)
@@ -359,6 +364,9 @@ class AttentionNetwork(nn.Module):
     #: The range of a Sigma/Pi head's menu scores and emphasis logits, whose
     #: stacks read out in ``[-1, 1]``.
     SIGMA_PI_LOGIT_SCALE = 4.0
+    #: The range of each wire of Attention's turn (:meth:`turn`), whose stack
+    #: reads out in ``[-1, 1]``.
+    TURN_SCALE = 128.0
     #: The range of a Sigma/Pi value estimate: Bellman returns sum the
     #: costs of several rounds, beyond the stack's ``[-1, 1]``.
     SIGMA_PI_VALUE_SCALE = 4.0
@@ -585,6 +593,16 @@ class AttentionNetwork(nn.Module):
             strength = (torch.sigmoid(start + logits * self.SIGMA_PI_LOGIT_SCALE)
                         - torch.sigmoid(start)).relu()
             return strength / strength.sum((1, 2), keepdim=True).clamp_min(1.)
+
+    def turn(self, last, places):
+        """How far Attention turns to each place ``[B, W]``: the idea its
+        learned step makes of the place last attended ``last`` ``[B,
+        WHERE_WIRES]``, matched to the code of each place ``places`` ``[B,
+        W, WHERE_WIRES]``. Zero everywhere until it is taught."""
+        from LookNetwork import sigma_pi_read
+        with torch.autocast(places.device.type, enabled=False):
+            idea = sigma_pi_read(self.saccade, last.float()).float() * self.TURN_SCALE
+            return (places.float() * idea[:, None]).sum(-1)
 
     def _pending(self, stm):
         """Each operator's own read of the pending structure: the tree's

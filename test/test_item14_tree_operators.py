@@ -86,16 +86,20 @@ def read(tmp_path, monkeypatch, after, architecture=None):
         from test_item17_places import nominate
         nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
         trees = supplied(model, monkeypatch, after)
-        with torch.no_grad():
+        # Reading order is taught, and this model is not: the reading is
+        # shown, each word in its turn.
+        from AttentionLesson import supplied_reading
+        shown = [('alpha', 0), ('gamma', 0), ('beta', 0)]
+        with torch.no_grad(), supplied_reading(model, [shown]):
             read(model, 'alpha gamma beta')
         return trees
     finally:
         model.End()
 
 
-# The units 'alpha gamma beta' leaves in STM: its three words and the two
-# spaces between them, each a unit of its own.
-UNITS = 5
+# The units 'alpha gamma beta' leaves in STM: its three words, each a unit
+# of its own. A shown reading names the words and not the spaces between.
+UNITS = 3
 
 
 def leaves(tree):

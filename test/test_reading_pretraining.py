@@ -23,7 +23,7 @@ def test_a_required_pair_fails_even_above_the_percentage_bar():
     assert not qualifies({'sampled': row, 'evaluation': row}, spec['required'], .99)
 
 
-def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypatch, eager_reading):
+def test_reading_lesson_updates_only_during_batches_shown_in_source_order(monkeypatch, eager_reading):
     import SentenceTraining
     from Models import BaseModel
     from data import Data
@@ -35,7 +35,7 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
     install(model, cut)
     optimizer = model.getOptimizer()
     run_batch, step = model.runBatch, optimizer.step
-    batches_seen, steps_seen = [], []
+    batches_seen, steps_seen, shown = [], [], []
     objectives = []
     surrogate = SentenceTraining.surrogate
     inside = False
@@ -49,7 +49,8 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
         nonlocal inside
         assert kwargs['train'] and kwargs['batch_override'][1].numel() == 0
         assert not data.has_supervised_outputs
-        assert getattr(model, '_attention_supplied_reading', None) is None
+        # The lesson shows each sentence read in its source order, and no answer.
+        shown.append(model._attention_supplied_reading.parts)
         batches_seen.append(kwargs['batchSize'])
         inside = True
         try:
@@ -70,9 +71,15 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
         original_inputs = data.train_input
         spec = dict(train=['hello world', 'world hello'], validation=['hello hello'],
                     batch_size=2, epochs=1, minimum_accuracy=.99)
+        turn = [value.detach().clone() for value in model.attention_network.saccade.parameters()]
         train_reader(model, spec, optimizer)
         assert batches_seen == [2] and steps_seen
         assert any('reconstruction' in names for names in objectives)
+        # The shown reading taught Attention's turn.
+        assert any(not torch.equal(now, was) for now, was in zip(model.attention_network.saccade.parameters(), turn))
+        assert {tuple(tuple(part) for part in row) for row in shown[0]} == {
+            ((b'hello', 0), (b'world', 0)), ((b'world', 0), (b'hello', 0))}
+        assert getattr(model, '_attention_supplied_reading', None) is None
         assert data.train_input is original_inputs and data.has_supervised_outputs
         assert model.environment.training_step_count == 1
     finally:

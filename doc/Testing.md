@@ -371,7 +371,9 @@ To produce a reusable reader and an independent test report, run
 `.venv/bin/python bin/pretrain_reading.py --output output/reader` in a fresh
 output directory. The lesson has 72 training, 58 validation and 122 test
 sequences of two or three familiar words. The members of a reversal pair stay
-in one split. A sentence counts only if every occurrence was taken and
+in one split. Training batches are shown read in source order
+(`AttentionLesson.supplied_reading`), which teaches Attention's turn;
+validation and test sentences are read freely. A sentence counts only if every occurrence was taken and
 accepted exactly once in source order. The harness saves the model with
 its assessed age, restores it, and requires at least 99% exact test sequences
 in each mode plus all four verbal XOR pairs. A passing directory contains
@@ -11047,7 +11049,7 @@ BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_T
 | `test_item10_stage3.py`, `test_item135_sentence_loop.py`, `test_learned_legality.py`, `test_grammar_word_learning.py` | 31 | 3 |
 | 62 tests that fail at `76e48e9480` | 16 | 45, and 1 error |
 
-**Reading order without the scan prior.** `test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading` read 122/122 with the adjacency prior (`scan_counts`, `fixation_gain`), which this branch removes. It now reads 6/122 sampled. The ten-epoch cap is not the reason: over 13 epochs the mean input loss went from 0.0736 to 0.0941 by epoch 5 and to 0.0930 by epoch 13, and 0 of 4 validation sentences were read after every epoch.
+**Reading order without the scan prior.** `test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading` read 122/122 with the adjacency prior (`scan_counts`, `fixation_gain`), which this branch removes. It now reads 6/122 sampled. The ten-epoch cap is not the reason: over 13 epochs the mean input loss went from 0.0736 to 0.0941 by epoch 5 and to 0.0930 by epoch 13, and 0 of 4 validation sentences were read after every epoch. The taught turn below replaces the prior (see *Rulings of 2026-12-20*).
 
 **Sequence learning.** The Sigma/Pi predictor misses about one case in eight, whatever the width of its local stage. Failures of the six recalled sequences over four draws:
 
@@ -11064,6 +11066,49 @@ Width 32 with a plateau window of 1,500 steps repaired three earlier misses, the
 **Sleep.** The order's Pi reads concept activations (`sparseGraph`), so an idea that no concept resembles teaches nothing. The Sleep tests gave none; with one concept every candidate bank moves.
 
 **Older failures that remain** (all fail at `76e48e9480`): `test_assessment.py`: `test_probe_restores_memory_clocks_parameters_and_random_streams`; `test_compiled_word_chunk.py`: `test_cuda_selects_region_compile_for_a_sentence_composing_model`; `test_explicit_dimensions.py`: `test_output_mse_is_crisp`; `test_forgetting.py`: `test_unforced_grammar_turnover_reports_its_retained_occurrences`; `test_grammar_schema.py`: `test_each_data_grammar_compiles_to_its_pinned_rule_tables[complete.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[default.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[ladder.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[shamatha.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[tied_reconstruction_output_benchmark.grammar]`; `test_graph_idea_homomorphism.py`: `test_taxonomic_codes_replicate_graph_mereology_after_placement_trials`; `test_identity_corpus.py`: `test_native_observer_uses_owned_individual_not_enclosing_sentence`; `test_item11_joint_candidates.py`: `test_paired_lesson_updates_shared_placement_and_survives_reload`; `test_item14_tree_read.py`: `test_clause_reads_modified_verb_then_object_then_subject`, `test_the_loops_round_gives_the_chooser_the_tree`; `test_item16_scene.py`: `test_s1_the_key`; `test_item17_code.py`: `test_48_the_lessons_concepts_told_apart`; `test_item17_echo.py`: `test_one_look_says_only_the_word_it_read`; `test_item17_look_network.py`: `test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read[sigma_pi]`; `test_item17_places.py`: `test_place_cones_expose_sensory_rows_without_allocating_concepts`; `test_item17_word_from_concept.py`: `test_the_leaf_filled_by_its_concepts_inverse`; `test_item17_word_said_back.py`: `test_the_answer_depends_on_the_spoken_request`; `test_item18_operators_a.py`: `test_73_lowered_word_keeps_its_selected_concept_through_an_event_close`; `test_item18_tree_first.py`: `test_2_first_document_matches_recorded_object_readings`; `test_joint_objectives.py`: `test_real_sentence_roots_and_final_ends_have_same_canonical_roles`; `test_layer_implicit_candidates.py`: `test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates[optimizer]`; `test_math_chain_section14.py`: `test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage`; `test_objective_ownership.py`: `test_trial_consumers_share_one_record_and_answer_cannot_write_it[optimizer]`; `test_operation_signatures.py`: `test_compose_classes_fix_their_positional_operands`; `test_operators_final.py`: `test_unary_lowering_reads_existing_order_without_minting_a_composing_argument`; `test_operators_round4a0.py`: `test_when_reader_inventory_covers_current_attribute_and_dynamic_readers`; `test_orders_learned.py`: `test_kept_clause_and_durable_row_read_the_predication_order[1-1]`, `test_kept_clause_and_durable_row_read_the_predication_order[2-2]`; `test_percept_expectation_final.py`: `test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_word_bricks`; `test_property_configuration.py`: `test_configuration_without_property_element_binds_at_first_sentence`; `test_reading_curriculum.py`: `test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scoring`; `test_reasoning_cde_model.py`: `test_reason_about_returns_honest_posture`; `test_recorded_compose_dispatch.py`: `test_recorded_dispatch_preserves_values_and_gradients_for_mixed_rows[True]`; `test_reduction_pressure.py`: `test_native_packed_unary_preference_still_records_every_sentence`; `test_reference_description.py`: `test_ordinary_description_keeps_its_phrase_and_scores_by_containment[headless]`, `test_ordinary_description_keeps_its_phrase_and_scores_by_containment[noun-head]`; `test_sigmapi_tail.py`: `test_basic_model_dev4096_pi_sigma_coverage_above_93_percent`; `test_stage_caches_retired.py`: `test_terminal_stm_snapshot_available_after_forward`; `test_stm_parse.py`: `test_live_sentence_uses_heads_and_device_costs_without_index_replay`; `test_stm_recon_from_cleared_cache.py`: `test_reverse_from_cleared_cache_is_drivable_and_decodable`; `test_taxonomy_boundary.py`: `test_model_taxonomy_entries_skip_global_vector_proposal_setup`; `test_understanding_reconstruct.py`: `test_runbatch_reverse_cost_equals_reconstruct_of_its_understanding`.
+
+### Rulings of 2026-12-20: operand order, persistence, the pump clock and Attention's turn
+
+Four changes on the same branch, after the merge of `origin/main` at `f4fd9549fc`. No full sweep was run. Every run used the bounded CPU settings, one process per group:
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short <files>
+```
+
+**An application is `modifier(subject, predicate)`** (`89e9cd9e20`). The subject is the left operand and the head; the waiting predicate is the right operand. Over the 36 files that build or read an application, the changed code fixed three failures of the base (`test_item18_operators_a.py::test_73_…`, `test_operators_final.py::test_unary_lowering_reads_existing_order…`, `test_output_walk.py::test_answer_materialises…`). After the fixtures moved: `test_bind_thought.py` 41 passed; `test_definition_taxonomy.py`, `test_item13_transitive_binding.py`, `test_orders_learned.py`, `test_item10_stm_roots.py`, `test_item10_root_execution.py` 70 passed; `test_identity_threading.py`, `test_reference_close.py` 67 passed, 4 skipped; `test_item25_completion.py`, `test_modal_timelines.py`, `test_clause_acceptance.py` 58 passed. The 36 files were not rerun together after the fixtures moved.
+
+**Activation stays on the graph, and the clock counts pumps** (`0a0ed5424f`). A pump adds evidence and resets none; the live symbols fade by `primingDecay` at the delay copy (`GraphPump.manifest`); only `nothing` and `everything` clear. The present advances with every pump (`GraphPump.pump_time`) and proprioception's `now` row shows it, while the sensed input keeps its own time. Base and changed code gave the same result on each group:
+
+| Files | Base | Changed |
+| --- | --- | --- |
+| `test_direct_pump.py`, `test_one_attention.py`, `test_cognitive_state_and_attention_network.py`, `test_priming_energy.py` | 1 failed, 47 passed, 4 skipped | the same |
+| `test_item14_unit_delay.py`, `test_item14_tree_operators.py` | 13 failed, 45 passed | the same 13 |
+| `test_sensory_cortex.py`, `test_parallel_wff.py`, `test_attention_downward.py` | 38 passed | 38 passed |
+
+**Attention's turn replaces the hand-written reading rule.** `Temporal.illuminate` ("attend the next unread start") is removed. Reading order is taught by a shown reading ([Attention](Attention.md#attentions-turn)): `Teacher.train_reader` shows each training sentence read in source order, and validation and test sentences are read freely. A one-epoch diagnostic before the change read 0 of 24 validation sentences in order: every word was taken, in no order. With the turn, all 24 are read in order from the second epoch (turn range 128) or the eighth (range 32); 128 is kept.
+
+`test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading`, one run each:
+
+| Code | Sampled | Evaluation |
+| --- | ---: | ---: |
+| Without the scan prior, before the turn | 6/122 | not reached |
+| The turn | 120/122 | 122/122 |
+| The turn, a shown word taken whole | 119/122 | 122/122 |
+| The same, counting only observed places (the committed code) | 120/122 | 122/122 |
+
+The test still fails: free reading without sampling is exact, and sampled reading misses the 99% bar by one or two sentences. A separate ten-epoch run missed 1 of 122 sampled, twice over, on `world hello hello`: it took the first two words in order and then stopped. So the misses seen are early stops of the sampled operator draw, not order. In that run the unsampled validation read nothing from the sixth epoch on while the sampled reading stayed at 121/122; the harness keeps the best epoch, so the certificate did not show it.
+
+Groups after the turn, against `0a0ed5424f`:
+
+| Files | Base | Changed |
+| --- | --- | --- |
+| `test_cognitive_state_and_attention_network.py`, `test_priming_energy.py`, `test_pump_state.py`, `test_doc_links.py`, `test_document_covers.py` | 1 failed (`test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_state`) | the same 1 failed, 175 passed, 4 skipped |
+| `test_one_attention.py`, `test_direct_pump.py` | passed | 35 passed |
+| `test_item14_unit_delay.py`, `test_item14_tree_operators.py` | 13 failed, 45 passed | the same 13 |
+| `test_sensory_cortex.py`, `test_parallel_wff.py`, `test_attention_downward.py`, `test_item55_mechanisms.py`, `test_attention_lesson.py` | 3 failed (`test_item55_mechanisms.py`: clock independence, offset independence, surface inverses) | the same 3 failed, 44 passed |
+| `test_reading_pretraining.py` | certificate and three fixation cases failed | the same 4 failed, 4 passed |
+
+`test_item14_tree_operators.py` read five units (three words, two spaces) by the removed rule. Its untaught model is now shown the three words, and `UNITS` is 3. The three `test_fixation_error_reaches_the_request_and_preserves_native_displacement` cases fail at `0a0ed5424f` too. `test_reading_lesson_updates_only_during_batches_shown_in_source_order` replaces the test that required unlabeled batches.
 
 ### Native MLX and single-pump reconstruction
 

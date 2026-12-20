@@ -71,10 +71,10 @@ The subjective state is one modality: a record of the previous mental state, wri
 | --- | --- | --- |
 | `operators` | the menu | The primary operator for the previous round. Stage history retains all three choices. |
 | `did_not_run`, `words_left`, `unit_pending`, `motor_room` | 4 | The chosen operator did not run; words are left unread; a unit was looked at and is not yet enqueued; there is room for a stroke. |
-| `now` | `WHEN_WIRES` | The present of the clock, in the encoder's code. |
+| `now` | `WHEN_WIRES` | The present of the clock, in the encoder's code. The clock counts pumps (`GraphPump.pump_time`), so the row changes with every pump of a pass, while the sensed input keeps the time at which it was sensed. |
 | `stroke` | `WHERE_WIRES` | The place of the last stroke, as motor cortex holds it with the stroke (`Proprioception.last_stroke`), clamped to 0 to 1. |
 
-Every row lies in 0 to 1 and none carries a gradient. The record takes the first rows of `SEATS` (256); `Proprioception.seated` raises when a record does not fit them. What Attention lit, and where, is no part of the record: its activation and its `.where` stand on the graph's nodes, and the place last attended is the span of the newest root (`GraphPump.last_place`), which the articulation and the cost critic read there. The rows on either side of the stroke are silent, so that a saved model's later columns keep their places. With `architecture.useProprioception` false the rows are silent.
+Every row lies in 0 to 1 and none carries a gradient. The record takes the first rows of `SEATS` (256); `Proprioception.seated` raises when a record does not fit them. What Attention lit, and where, is no part of the record: its activation and its `.where` stand on the graph's nodes, and the place last attended is the `.where` of the newest root (`GraphPump.last_place`), which Attention's turn and the cost critic read there. The rows on either side of the stroke are silent, so that a saved model's later columns keep their places. With `architecture.useProprioception` false the rows are silent.
 
 [CarriedState](../bin/Proprioception.py) (`stm.proprioception`) owns the state carried from step to step that the record exposes: the active sentence's look history, the cognitive state as the last sentence's looks left it, and the sentence roots each tick names. The clock stays on `Memory.ModelState` (`stm.model_state`), with the looks' costs.
 
@@ -95,6 +95,12 @@ percepts = sigmoid(write · h + write_bias)
 - The scores cover every operator of the one menu. `read_scores` ([TreeRead](../bin/TreeRead.py)) adds each operator's read of the pending structure of STM, the tree's rows in prefix order. [ComposeRounds.choose](../bin/Attention.py) takes the scores and applies legality; under learned legality invalid operations can incur a cost, subject to the schedule’s write reservations, and Attention learns from proprioceptive feedback.
 - `tail_proj`, `proprio_proj`, `stm_proj` and `op_head` start at zero, so every score starts at zero.
 - Attention keeps no memory beside the graph. Each round it reads the state and the tree, and what it did last is on their nodes and, for its own movements, on the proprioceptive record.
+
+### Attention's turn
+
+Reading order is taught, not wired. `AttentionNetwork.saccade` is a Sigma/Pi stack from one `.where` code to another. Each pump `GraphPump.turn` reads the place last attended from the graph (`GraphPump.last_place`: the `.where` of the newest root, zero for an empty tree) and the stack makes of it an idea of the next place, in the same code. The idea is matched to the code of each candidate place, and the match is a gain on the candidates of `ConceptualSpace.select_concept`: one at the place Attention turns to most, less elsewhere. The gain weighs the evidence of a place and adds none, so it settles which of several equal candidates is taken and cannot take an absent one. The last stage of the stack starts at zero, so an untaught turn leaves every place equal.
+
+The turn has one lesson: a reading that is shown. Where a lesson supplies the reading (`AttentionLesson.supplied_reading`), each pump's shown place costs the turn its surprise among the candidates (`output.turn`, weight `GraphPump.TURN_LESSON_WEIGHT`). A lesson names a word, so the shown place is the word's own extent and not the parts within it. Free reading supplies nothing and teaches the turn nothing.
 
 ### Residual into Attention
 

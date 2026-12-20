@@ -34,8 +34,9 @@ from Layers import ModelLoss, Error, TheError
 from What import What
 from AgeChart import Question, chart, early_lessons, echo_lesson
 from Assessment import assess_age, begin_echo_lesson, measure_speed, present_context, present_contexts, _text_row
+from AttentionLesson import supplied_reading
 from TeachingMaterials import (ROOT, LESSON, batches, checked_rows, cohorts, completed_stages, graded_cohorts,
-                               load_lesson, load_speech, measure, practice, qualifies, staged_input, words)
+                               load_lesson, load_speech, measure, practice, qualifies, staged_input, words, source_order)
 from training_corpus import sha256_file
 
 
@@ -1774,9 +1775,12 @@ class Teacher:
                         data.has_supervised_outputs = False
                         source = model.inputSpace.prepInput(batch)
                         questions = tuple(What.present(i, split='runtime') for i in range(len(batch)))
-                        model.runBatch(train=True, optimizer=optimizer, batchSize=len(batch),
-                            split='runtime', questions=questions,
-                            batch_override=(source, torch.empty(len(batch), 0, device=source.device)))
+                        # The lesson shows each sentence read in its source
+                        # order. Attention's turn learns the order from it.
+                        with supplied_reading(model, [source_order(text) for text in batch]):
+                            model.runBatch(train=True, optimizer=optimizer, batchSize=len(batch),
+                                split='runtime', questions=questions,
+                                batch_override=(source, torch.empty(len(batch), 0, device=source.device)))
                 finally:
                     data.has_supervised_outputs = supervised
                     model.End()
@@ -1797,7 +1801,7 @@ class Teacher:
         output.mkdir(parents=True, exist_ok=False)
         data = Data()
         model, _ = BaseModel.from_config(str(config), data=data)
-        manifest = dict(dataset='reading-order', training='unlabeled sentence batches', sha256=hashlib.sha256(lesson.read_bytes()).hexdigest())
+        manifest = dict(dataset='reading-order', training='sentence batches shown read in source order', sha256=hashlib.sha256(lesson.read_bytes()).hexdigest())
         model.inputSpace.data.source_manifest = manifest
         report = dict(lesson=manifest, config=str(config.resolve()),
                       config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(), epochs=[])
