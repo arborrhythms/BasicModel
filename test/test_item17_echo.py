@@ -141,7 +141,16 @@ def echo(model, index, word, *, train, optimizer):
 
 def read_once(model, index, word, *, answered, train, optimizer):
     """One reading; what the model returns: the answer where the model
-    answers, else ``None`` (its reconstruction is read)."""
+    answers, else ``None`` (its reconstruction is read). A measure takes no
+    step and teaches nothing online: counted as evidence, the evaluated words
+    made the mark a delimiter in the middle of the lesson."""
+    from contextlib import nullcontext
+    from eval_nanochat_grammar import frozen_online_learning
+    with nullcontext() if train else frozen_online_learning(model):
+        return _read_once(model, index, word, answered=answered, train=train, optimizer=optimizer)
+
+
+def _read_once(model, index, word, *, answered, train, optimizer):
     from test_item18_expect import read
     try:
         if answered:
