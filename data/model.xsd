@@ -122,6 +122,7 @@
       <xs:element name="attentionDownward" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="activationPlacement" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="inverseChainWeight" type="nonNegativeFloat" minOccurs="0" default="0.0"/>
+      <xs:element name="directSparsePi" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="sparseGraph" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="candidateShrink" type="nonNegativeFloat" minOccurs="0" default="0.01"/>
       <!-- Legacy input only. Device execution always masks choices on the accelerator. -->

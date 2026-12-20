@@ -357,11 +357,12 @@ class AttentionNetwork(nn.Module):
             self.region_width = WHERE_WIRES
             self.critic = OperatorCritic(names, self.width + own + self.region_width + self.field_width + 3,
                 int(TheXMLConfig.training('sigmaPiCostHidden', 8)))
+        # Either the proprioceptive writer or downward head needs the
+        # neutral logit, including the legacy non-Sigma/Pi writer.
+        self.register_buffer('write_start', torch.tensor(
+            float(TheXMLConfig.get('architecture.requestReadStart'))), persistent=False)
         if self.use_sigma_pi:
             self._own = own
-            # Silent until trained: the percepts start at the read's start.
-            self.register_buffer('write_start', torch.tensor(
-                float(TheXMLConfig.get('architecture.requestReadStart'))), persistent=False)
             self.write = (sigma_pi_stack(self.width, own, min(self.width, max(32, min(own, 64))))
                           if own > 0 else None)
             return
@@ -719,7 +720,7 @@ class AttentionNetwork(nn.Module):
             return (sigma_pi_read(self.value_head, h).to(h.dtype) * self.SIGMA_PI_VALUE_SCALE).squeeze(-1)
         return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
 
-    def decide(self, encoded, stm, phase=None, region=None, *, hidden=None, contact=None):
+    def decide(self, encoded, stm, phase=None, region=None, hidden=None, contact=None):
         """Score a shared committed encoding without running the encoder twice."""
         units = None if torch.compiler.is_compiling() else getattr(self, '_compiled_units', None)
         h = hidden if hidden is not None else (self.units(encoded) if units is None else units(self, encoded))

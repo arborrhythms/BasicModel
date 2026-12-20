@@ -189,8 +189,16 @@ class Recorder(TorchDispatchMode):
             raise RuntimeError('scalar predicate in round program')
         schema = op._schema
         kwargs = kwargs or {}
-        ports = [self.argument(args[i] if i < len(args) else kwargs.get(a.name, a.default_value), a.type)
-                 for i, a in enumerate(schema.arguments)]
+        ports = []
+        for i, a in enumerate(schema.arguments):
+            value = args[i] if i < len(args) else kwargs.get(a.name, a.default_value)
+            # Seat/table ceilings change with admission. Like shape-list
+            # ports these are already host metadata, constant within a loop.
+            if schema.name in ('aten::clamp', 'aten::clamp_max') and a.name == 'max' and type(value) is int:
+                self.inputs.append(value)
+                ports.append(self.graph.addInput().setType(torch._C.IntType.get()))
+            else:
+                ports.append(self.argument(value, a.type))
         # TorchScript treats bool scalars as ints. Keep logical operands
         # boolean, otherwise a mask can silently become an index vector.
         if schema.name.startswith('aten::bitwise_') and len(args) == 2 and isinstance(args[1], bool):

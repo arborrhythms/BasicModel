@@ -690,3 +690,15 @@ def test_standalone_scan_lowers_only_recurrence_and_rebinds(tmp_path):
         assert torch.equal(actual, state) and torch.equal(total, expected)
         assert engine.last_call['rebuilt'] == (brick == 0)
     assert path.stat().st_size > 0
+
+
+def test_lower_strided_scan_copy(tmp_path):
+    class Clone(torch.nn.Module):
+        def forward(self, x):
+            y = torch.ops.prims.copy_strided.default(x, [1, 3])
+            return (y * 2,)
+
+    source = torch.rand(3, 4)
+    path = tmp_path / 'copy.pte'
+    lower(Clone(), (source,), path)
+    assert path.stat().st_size

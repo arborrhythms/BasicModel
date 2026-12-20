@@ -149,7 +149,20 @@ def _mask_operands(module):
              aten.bitwise_xor.Tensor, aten.bitwise_xor.Scalar,
              aten.bitwise_not.default}
     casts = {}
+    copies = False
     for node in list(graph.nodes):
+        # Functionalization can emit prims.copy_strided for a journal view.
+        # MLX addresses logical coordinates. After view decomposition the
+        # storage stride is private, so retain the copy and logical shape.
+        if node.target == ops.edge.prims.copy_strided.default:
+            if any('as_strided' in str(user.target) for user in node.users):
+                raise ValueError('MLX cannot discard an observed storage stride')
+            node.target = aten.clone.default
+            node.args = (node.args[0],)
+            node.kwargs = {'memory_format': torch.contiguous_format}
+            node.meta['val'] = node.meta['val'].contiguous()
+            copies = True
+            continue
         if node.target not in masks:
             continue
         for i, arg in enumerate(node.args):
@@ -169,9 +182,9 @@ def _mask_operands(module):
                     typed.meta['val'] = val.contiguous()
                     casts[arg] = typed
             node.update_arg(i, casts[arg])
-    if casts:
+    if casts or copies:
         module.recompile()
-    return PassResult(module, bool(casts))
+    return PassResult(module, bool(casts) or copies)
 
 
 def audit_delegate(binary):

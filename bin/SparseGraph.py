@@ -147,7 +147,22 @@ def _bank(layer, rows, fixed, pool, delay, *, nonneg=False, independent=False):
     return op
 
 
-def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_mandatory, chart, record, aggregate=False):
+def _direct_product(lanes, weights, edges, sample):
+    """K adjacent ports per row. Zero is absorbing only on connected edges."""
+    connected, has_edge = edges
+    extra = (1,) * (lanes.ndim - 2)
+    mask = connected.view(*connected.shape, *extra)
+    safe_x = torch.where(mask, lanes.float().clamp_min(0.), 1.)
+    w = weights.float().masked_fill(~connected, 0.).view(*weights.shape, *extra)
+    terms = w * safe_x.log()
+    out = torch.where(has_edge.view(-1, *extra), terms.sum(1).exp(), 0.)
+    # In the finite learning chart missing factors contribute log(1).
+    finite = torch.where(safe_x > 0., terms, 0.).sum(1) if sample else None
+    return out, finite
+
+
+def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_mandatory,
+                  chart, record, aggregate=False, edges=None):
     from Layers import membership_log
     work_dtype = w_wide.dtype
     x = field.movedim(-1, 0).to(work_dtype)
@@ -156,7 +171,10 @@ def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_ma
     y_parts = []
     hard_parts = []
     pres_parts = []
-    if n:
+    direct = n and edges is not None and not torch.is_grad_enabled()
+    if direct:
+        established, finite = _direct_product(x[indices.clamp_min(0)], weights_narrow, edges, record)
+    elif n:
         lanes = x[indices.clamp_min(0)]
         w = weights_narrow.masked_fill(indices < 0, 0.).view(*weights_narrow.shape, *([1] * (x.ndim - 1)))
         w_sign = w.sign()
@@ -165,6 +183,17 @@ def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_ma
         hard_parts.append((w_sign * (lanes <= 0).to(work_dtype)).sum(1))
         pres_parts.append((w_sign * (lanes > 0).to(work_dtype)).sum(1))
     logs = None
+    if direct and not m:
+        # Empty wide witnesses still carry their batch and pole dimensions.
+        empty = established[:0]
+        witness = (empty[:, :, -1:],) * 3 if aggregate else ()
+        if not record:
+            return established.to(field.dtype), None, None, *witness
+        logs = membership_log(x) if chart is None else chart.movedim(-1, 0).to(work_dtype)
+        if aggregate:
+            logs, finite = logs[:, :, :-1], finite[:, :, :-1]
+        return (established.to(field.dtype), logs.flatten(1, -2).mean(1),
+                finite.flatten(1, -2).mean(1), *witness)
     if m:
         logs = membership_log(x) if chart is None else chart.movedim(-1, 0).to(work_dtype)
         with torch.autocast(x.device.type, enabled=False):
@@ -179,6 +208,10 @@ def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_ma
     pres = pres_parts[0] if len(pres_parts) == 1 else torch.cat(pres_parts, 0)
     out = torch.where((pres > 0) & (hard == 0), y, -torch.inf).exp().to(field.dtype)
     witness = (y[:, :, -1:].clone(), hard[:, :, -1:].clone(), pres[:, :, -1:].clone()) if aggregate else ()
+    if direct:
+        out = torch.cat((established.to(field.dtype), out))
+        if record:
+            y = torch.cat((finite, y))
     if record:
         if logs is None:
             logs = membership_log(x) if chart is None else chart.movedim(-1, 0).to(work_dtype)
@@ -188,7 +221,7 @@ def _pi_eval_core(field, w_wide, indices, weights_narrow, w_wide_sign, w_wide_ma
     return (out, None, None, *witness)
 
 
-def activation_products(source, ids, weights, narrow, aggregate):
+def activation_products(source, ids, weights, narrow, aggregate, rf=None):
     """Pi on occupied concept seats. Unseated inputs are exactly zero.
 
     An established edge always requires evidence, whatever its exponent.
@@ -201,21 +234,48 @@ def activation_products(source, ids, weights, narrow, aggregate):
         at = ids.T
         valid = (at >= 0) & (at < weights.size(1))
         safe = at.clamp(0, weights.size(1)-1)
-        w = weights[:, safe].movedim(0, 1) * valid[:, None]
+        direct = narrow and rf is not None and not torch.is_grad_enabled()
+        if direct:
+            # Invert unique occupied addresses once per lane, with a sink
+            # for padding. No occurrence-by-inventory activation page.
+            indices, powers, connected, has_edge = rf[:4]
+            sink = weights.size(1)
+            slots = torch.arange(x.size(1), device=x.device).expand_as(at)
+            positions = ids.new_full((len(x), sink + 1), x.size(1))
+            positions.scatter_(1, at.masked_fill(~valid, sink), slots)
+            where = positions.index_select(1, indices.flatten().clamp_min(0))
+            # Flatten lane and seat together for a single indexed read.
+            offset = torch.arange(len(x), device=x.device)[:, None] * (x.size(1) + 1)
+            data = F.pad(x, (0, 0, 0, 0, 0, 1)).flatten(0, 1)
+            lanes = data.index_select(0, (where + offset).flatten()).reshape(
+                len(x), *indices.shape, *x.shape[2:])
+            established, finite = _direct_product(lanes.movedim(0, 2), powers,
+                                                   (connected, has_edge), True)
+        start = narrow if direct else 0
+        w = weights[start:, safe].movedim(0, 1) * valid[:, None]
         logs = membership_log(x)
         floor = weights.new_tensor(EPS_LOG).log()
         # Match the full-width log chart and keep its zero masks separate.
-        tail = w[:, narrow:]
-        wide = tail @ (logs-floor).flatten(2) + weights[narrow:].sum(1)[None, :, None]*floor
+        tail = w[:, narrow-start:]
+        if direct and len(rf) > 4:
+            required, counts = rf[4:]
+        else:
+            required = torch.cat((weights[start:narrow] > 0, weights[narrow:] >= 1))
+            counts = required.sum(1)
+        mass = weights[narrow:].sum(1)
+        wide = tail @ (logs-floor).flatten(2) + mass[None, :, None]*floor
         positive = (x > 0).float().flatten(2)
-        hard = weights[:narrow]
-        required = torch.cat((hard > 0, weights[narrow:] >= 1))
         needed = required[:, safe].movedim(0, 1) & valid[:, None]
-        complete = needed.float() @ positive >= required.sum(1)[None, :, None]
+        complete = needed.float() @ positive >= counts[None, :, None]
         present = (w > 0).float() @ positive > 0
-        strict = w[:, :narrow] @ torch.where(x > 0, x, 1.).log().flatten(2)
-        y = torch.cat((strict, wide), 1)
-        out = torch.where(complete & present, y.exp(), 0.)
+        if direct:
+            y = torch.cat((finite.flatten(2).transpose(0, 1), wide), 1)
+            candidates = torch.where(complete & present, wide.exp(), 0.)
+            out = torch.cat((established.flatten(2).transpose(0, 1), candidates), 1)
+        else:
+            strict = w[:, :narrow] @ torch.where(x > 0, x, 1.).log().flatten(2)
+            y = torch.cat((strict, wide), 1)
+            out = torch.where(complete & present, y.exp(), 0.)
         out = out.transpose(0, 1).reshape(len(weights), *source.shape[1:])
         readings = source.size(2) - int(aggregate)
         avg = (logs[:, :, :readings] - floor).mean(2) * valid[..., None]
@@ -411,7 +471,8 @@ class Sigma:
         # The last reading is only for descent. It never enters Oja's mean.
         fn = pi_core or activation_products
         op = products.op
-        y, xm, ym = fn(x, addresses - self.layer.source_range[0], op.weight, op.narrow, held is not None)
+        rf = products.routes() if products.direct and not torch.is_grad_enabled() else None
+        y, xm, ym = fn(x, addresses - self.layer.source_range[0], op.weight, op.narrow, held is not None, rf)
         if op.samples is not None and not torch.compiler.is_compiling():
             op.record_sample(xm.detach(), ym.detach())
         suffix = source.new_zeros(self.suffix_weight.size(1), source.size(1), 1, 2)
@@ -553,6 +614,8 @@ class Pi:
     @torch.no_grad()
     def __init__(self, layer):
         self.layer = layer
+        from util import TheXMLConfig
+        self.direct = bool(TheXMLConfig.get('architecture.directSparsePi', default=False))
         layout = layer.__dict__.get('_product_rows')
         if layout is None:
             layer.prepare_routes()
@@ -568,6 +631,18 @@ class Pi:
         self.candidates = len(pool)
         self.inverse_local = getattr(layer, '_inverse_local', False)
 
+    def routes(self):
+        """The operator invalidates this layout whenever it publishes new weights."""
+        op = self.op
+        if not op.narrow:
+            return None
+        if op.direct_routes is None:
+            pool = op.weight[op.narrow:]
+            required = pool >= 1
+            op.direct_routes = (op.indices, op.weights, *op.pi_edges,
+                                required, required.sum(1))
+        return op.direct_routes
+
     def evaluate(self, field, stated, *, chart=None, core_fn=None, aggregate=False, record_sample=True):
         if not torch.is_grad_enabled() or (not field.requires_grad and not self.inverse_local):
             op = self.op
@@ -579,7 +654,8 @@ class Pi:
             fn = core_fn if core_fn is not None else _pi_eval_core
             result = fn(
                 field, op.weight[op.narrow:], op.indices, op.weights,
-                op._pool_sign, op._pool_mandatory, chart, record, aggregate)
+                op._pool_sign, op._pool_mandatory, chart, record, aggregate,
+                op.pi_edges if self.direct and not torch.is_grad_enabled() else None)
             out, x_mean, y_mean = result[:3]
             if record:
                 op.record_sample(x_mean, y_mean)
@@ -615,14 +691,21 @@ class Pi:
                 return (weights @ x.flatten(1)).reshape(len(weights), *x.shape[1:])
             w = self.op.weight
             change = project(w[n:], membership_log(new) - membership_log(old))
-            if n:
+            direct = self.direct and n and not torch.is_grad_enabled()
+            if direct:
+                established, _ = _direct_product(new[self.op.indices.clamp_min(0)],
+                                                  self.op.weights, self.op.pi_edges, False)
+            elif n:
                 def exact(x):
                     return torch.where(x > 0, x, 1.).log()
                 change = torch.cat((project(w[:n], exact(new) - exact(old)), change))
-            supported = present + project(w.sign(), delta)
-            mandatory = torch.cat((w[:n].sign(), self.op._pool_mandatory))
+            supported = present + project(w[n:].sign() if direct else w.sign(), delta)
+            mandatory = (self.op._pool_mandatory if direct else
+                         torch.cat((w[:n].sign(), self.op._pool_mandatory)))
             blocked = missing - project(mandatory, delta)
             out = torch.where((supported > 0) & (blocked == 0), logs + change, -torch.inf).exp()
+            if direct:
+                out = torch.cat((established, out))
         if self.normalized:
             from SigmaPiOperator import partition
             out = partition(out, (0, -1))

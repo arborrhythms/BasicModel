@@ -738,3 +738,136 @@ def test_cached_reverse_poles_preserve_clean_page_and_dirty_sums():
     raw = torch.cat((source, product))
     move = torch.where(dirty[None, :, None, None], raw - current, 0.)
     assert torch.equal(refreshed.sums, held.sums + paired(w, move))
+
+
+@torch.no_grad()
+def test_direct_established_products_masks_stats_and_packed_addresses():
+    from SparseGraph import activation_products, _pi_eval_core
+    weights = torch.tensor([[.25, 2., 0., 0.], [0., 0., 1., 0.],
+                            [0., 0., 0., 0.], [.5, 0., 0., 1.]])
+    ids = torch.tensor([[1, 2], [0, 0], [2, -1]])
+    x = torch.rand(3, 2, 4, 2)
+    x[0, 0, 0] = 1.
+    x[1, 0, 0] = 1.
+    x[1, 0, 1] = 0.
+    x[2, 0, 2] = 1.
+    w, idx = weights[:3].topk(4)
+    idx[:, -1] = -1
+    connected = (w > 0) & (idx >= 0)
+    rf = (idx, w, connected, connected.any(1))
+    run = torch.compile(activation_products, fullgraph=True, backend='eager')
+    expected = activation_products(x, ids, weights, 3, True)
+    actual = run(x, ids, weights, 3, True, rf)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    y, xm, ym = actual
+    assert y[0, 0, 0].eq(1).all() and y[1, 0, 2].eq(1).all()
+    assert not y[0, 1].any() and not y[0, 0, 1].any() and not y[2].any()
+    assert xm.isfinite().all() and ym.isfinite().all()
+    field = x.new_zeros(5, 2, 4, 2)
+    field[ids, torch.arange(2)] = x
+    pool = weights[3:]
+    args = (field[:-1].movedim(0, -1), pool, idx, w, pool.sign(), pool.ge(1).float(), None, True, True)
+    ref = _pi_eval_core(*args)
+    out = _pi_eval_core(*args, rf[2:])
+    torch.testing.assert_close(out[:3], ref[:3], rtol=0, atol=0)
+    for candidate, full in zip(out[3:], ref[3:], strict=True):
+        assert torch.equal(candidate, full[3:])
+
+
+def test_direct_pi_readjusts_missing_edges_and_keeps_gradients_finite():
+    from types import SimpleNamespace
+    from Layers import OrderFieldPi
+    layer = OrderFieldPi(5, 6, 1)
+    layer.seat_candidates(0, 5)
+    layer.full_start = 5
+    with torch.no_grad():
+        layer.coordinates[1, :2] = torch.tensor([1, 3])
+        layer.exponents[1, :2] = torch.tensor([.25, 2.])
+        layer.candidate_weight[0] = torch.tensor([0., .3, 0., 1., 0.])
+    pi = Pi(layer)
+    pi.direct = True
+    x = torch.rand(2, 4, 2, 5)
+    x[0, -1, :, 1] = 0.
+    with torch.no_grad():
+        pi.op.samples = []
+        old, witness = pi.evaluate(x, x, aggregate=True)
+        assert pi.op.samples and all(t.isfinite().all() for t in pi.op.samples[0])
+        assert old[0, 0, -1].eq(0).all()
+        now = x[:, -1:].clone()
+        now[0, :, :, 1] = 1.
+        now[1, :, :, 3] = 0.
+        held = SimpleNamespace(product=witness, pooled=x[:, -1:])
+        actual = pi.adjust(held, now)
+        expected = pi.evaluate(now, now, record_sample=False)
+        torch.testing.assert_close(actual, expected)
+        assert torch.equal(actual[0], expected[0])
+        assert actual[0, 0].gt(0).all() and not actual[0, 1].any()
+    x.requires_grad_()
+    pi.evaluate(x, x).sum().backward()
+    assert x.grad.isfinite().all()
+
+
+@torch.no_grad()
+def test_direct_pi_only_established_cache_and_silent_empty_slots():
+    from SparseGraph import _pi_eval_core
+    x = torch.rand(2, 4, 2, 10)
+    x[0, 0, :, :8] = 1.
+    x[1, 0, :, 5] = 0.
+    idx = torch.arange(8).repeat(3, 1)
+    w = torch.rand(3, 8) + .25
+    w[1].zero_()
+    idx[2, 1:] = -1
+    w[2, 0] = 1.
+    mask = (idx >= 0) & (w > 0)
+    empty = x.new_empty(0, 10)
+    args = x, empty, idx, w, empty, empty, None, True, True
+    before = _pi_eval_core(*args)
+    after = _pi_eval_core(*args, (mask, mask.any(1)))
+    torch.testing.assert_close(before[:3], after[:3], rtol=0, atol=0)
+    assert all(t.shape[0] == 0 for t in after[3:])
+    assert after[0][0, 0, 0].eq(1.).all()
+    assert after[0][0, 1, 0].eq(0.).all()
+    assert not after[0][1].any()
+
+
+@torch.no_grad()
+def test_direct_pi_normalized_sigma_in_one_graph():
+    """Probe the fusion boundary with both Pi and Sigma learning receipts."""
+    from SparseGraph import activation_products, _window_core
+
+    def combined(x, addresses, weights, rf, current, delayed):
+        y, xm, ym = activation_products(x, addresses, weights, 2, True, rf)
+        page = torch.cat((x, torch.zeros_like(y)))
+        slots = torch.arange(2)[:, None].expand(2, 2)
+        suffix = x.new_ones(1, 2, 1, 2)
+        window = _window_core(page, y, torch.tensor([0, 1, 2]), None, current,
+                              delayed, suffix, slots, slots >= 0, True, True)
+        return xm, ym, *window
+
+    source = torch.rand(4, 2, 5, 2)
+    source[0, 0, 0] = 0.
+    ids = torch.arange(4)[:, None].expand(4, 2)
+    weights = torch.tensor([[.5, 1., 0., 0.], [0., 0., .25, 2.], [.1, .2, .3, .4]])
+    w, indices = weights[:2].topk(2)
+    connected = w > 0
+    rf = indices, w, connected, connected.any(1)
+    current, delayed = torch.rand(2, 7), torch.rand(2, 1)
+    reference = combined(source, ids, weights, None, current, delayed)
+    run = torch.compile(combined, backend='eager', fullgraph=True)
+    result = run(source, ids, weights, rf, current, delayed)
+    torch.testing.assert_close(result, reference, rtol=0, atol=0)
+
+
+def test_direct_routes_never_enter_absorbing_log_with_live_gradients():
+    from SparseGraph import activation_products
+    weights = torch.tensor([[.25, 2.], [0., 0.]], requires_grad=True)
+    ids = torch.arange(2)[:, None]
+    x = torch.tensor([[[[0., 1.]]], [[[.5, .5]]]], requires_grad=True)
+    idx = torch.arange(2).expand(2, 2)
+    connected = weights > 0
+    rf = idx, weights, connected, connected.any(1)
+    out, xm, ym = activation_products(x, ids, weights, 2, False, rf)
+    assert out[0, 0, 0].tolist() == [0., .25]
+    assert not out[1].any()
+    (out.sum() + xm.sum() + ym.sum()).backward()
+    assert weights.grad.isfinite().all() and x.grad.isfinite().all()

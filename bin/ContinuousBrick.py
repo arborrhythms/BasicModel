@@ -389,7 +389,9 @@ class SentenceReplay:
         packet.require(ok & valid, 'incomplete compiled drain', streams=True)
         packet.require((completed > 0).any(), 'empty sentence ring')
         next_ring = r._replace(read=read, reset=reset, output=completed[:, None],
-                               sent=sequence, received=sequence, commits=r.commits+1)
+                               # Keep independent counters, as at ring creation. Sharing
+                               # a tensor specializes Dynamo to an alias on brick two.
+                               sent=sequence, received=sequence.clone(), commits=r.commits+1)
         def commit(counts):
             publish(counts)
             self.committed = next_ring
