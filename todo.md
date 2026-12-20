@@ -51,6 +51,7 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 
 ### Assigned to Claude (Deferred Bugs & Test Hygiene)
 
+- **Attention on Cognitive State (Stage A approved, 2026-12-20):** [Spec](doc/plans/2026-12-20-attention-on-cognitive-state.md) — swappable two-lane `combine_top_down`, budgeted focus idea on the single descent, `primingDecay` persistence, proprioceptive RNN rows for verbs beyond unit delay, `.where` learned purely from concepts, and age 5–6 reading gate (Stage B sparse $\Sigma/\Pi$ subgraph deferred until Stage A passes).
 - All open bugs, test regressions, untriaged failures, intermittent defects, legacy test migrations, device quirks, fixed-seed cleanup (`313` calls), and the `19` dangling `origin/codex/*` branches are moved to [FutureWork — Deferred Bugs and Test Hygiene (assigned to Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
 
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor & MLX)
