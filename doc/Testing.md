@@ -11568,3 +11568,190 @@ python test/check_ring_parity.py --engine stages-cpu --batch-size 2 --depth 2 --
 **ArborStudio handoff.** Recheck the two-brick inherited replay with `--engine mlx-brick` on MPS BF16, then B=48 S=4 with both biases, `--prewarm-native --require-warm` and `BASICMODEL_PROFILE_STAGES=1`. Compare rehearsal and measured Brick 0 using `page_id`, `round_id` and `binding_id` for the outer program, recurrent program and bindings respectively. A cold opening rebuild affects preparation separately from synchronized scan time. Check `carry_mib`, `fixed_mib`, `saved_mib`, `open_active_mib`, `scan_active_mib` and peak before attributing the GPU gap to retained ports. The CPU data does not establish the cause of the 4.35 s Metal scan or the 8,465 MiB MLX peak. No Metal speedup is claimed.
 
 A separate CPU `mx.compile` smoke on MLX 0.33.0 also returned exact binary32 bit patterns and independent batched search positions for the fixtures in `test_native_place_key_bits_and_batched_member_lookup`. Full model CPU timing with fusion disabled is not a GPU benchmark.
+
+## Item 1 CPU dispatch, packing and learning checks
+
+Base `835befc535`. CPU only. Keep the native and recorded paths available until the
+Metal checks below pass. No change to the inherited-mass default. The recorded
+trial IDs below replay particular measurements. Omit `--trial` for fresh trials.
+Run from the repository root with the project virtualenv active and fresh output directories.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_item10_admission.py test/test_memory_cache.py test/test_reference_ledger_tables.py test/test_growth_boundary.py test/test_unified_thought_controller.py test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py test/test_local_compile.py test/test_pump_programs.py test/test_continuous_refill.py test/test_sentence_ring.py test/test_parallel_wff.py test/test_stage5_boundary.py test/test_sparse_graph.py test/test_reversible_bias_normalization.py test/test_resident_mlx.py test/test_continuous_brick.py --tb=short
+python test/bench_tree_pump.py --batch-size 2 --sentences-per-brick 2 --bricks 3 --profile-rounds --no-backprop --sigma-pi-cost-critic --seed 3705454476
+python test/verify_opt_in_stages.py --batch 2 --bricks 2 --trial 832337058 --out /tmp/finalopt835
+python test/learning_factorial.py --out /tmp/f835 --batch-size 1 --depth 1 --bricks 2 --trial 402833323
+```
+
+The combined CPU selection passed **353 tests**. After adding the matched
+dynamic deadline, the overlapping subset below passed **199 tests**.
+The opt-in matrix runs in separate processes.
+
+```sh
+python -m pytest -q test/test_item10_admission.py test/test_continuous_refill.py test/test_sentence_ring.py test/test_pump_programs.py test/test_doc_links.py test/test_document_covers.py --tb=short
+```
+
+The round profile compares the parent and the initial dispatch changes at B=2 S=2.
+The steady rates were 4.971 and 4.945 words/s. All three reconstruction values
+matched (0.62707293, 0.76910412, 0.54462218). These small eager CPU runs provide
+no evidence of a speedup. They do not measure Inductor or MLX.
+
+| Brick 2 exclusive ms per round | parent | dispatch |
+|---|---:|---:|
+| run | 3.878 | 3.879 |
+| _read_percept_rows | 0.139 | 0.137 |
+| count_window (includes sparse window work) | 4.014 | 4.018 |
+| imagine | 1.846 | 1.826 |
+| enqueue | 3.697 | 3.691 |
+| append | 2.326 | 2.323 |
+| up._field_pi_columns | 0.035 | 0.037 |
+
+Inherited bias previously bypassed the compiled sparse window. Pass the
+gain and bias as tensor results and retain the paired Pi gather for the
+candidate contraction. Reuse admitted occupancy and live-unit masks, compute
+sentence limits once, share the WFF publication mask, and compile the STM reset
+on the producer. The reset test compares B=48, 256 nodes and two rollover masks
+against full row clearing. This is a separate compiled reset, not evidence of
+Metal fusion with the preceding write. Resident MLX defers publication-only
+literal fills, releases opening references, and reports deferred fills and
+stage MiB under BASICMODEL_PROFILE_STAGES. Actual driver memory and scan time
+need a device run.
+
+All nine opt-in jobs exited 0, including 7 expectation and 10 isolation checks.
+B=2 S=2 with 16 then 17 words gave the following input reconstruction.
+
+| configuration | opening | second |
+|---|---:|---:|
+| base and project on demand | .64865941 | .27684462 |
+| sensory field with or without projection | .64865941 | .27703083 |
+| three-way pipeline | .64766735 | .66901588 |
+| four-way pipeline | .64766735 | .66921777 |
+| activation placement producer | .64865941 | .27684474 |
+
+The explicit pipeline comparisons use the legacy non-sparse issue registers.
+They used to request a second XML flag and still run a single pump. Three and
+four match on opening only. The producer reported 0/0/0 reads, 0/0/0 direct,
+iterative and decomposition calls and zero post-init Jacobi calls. Nine
+row-inverse applications per brick remain. The probe covers packed training.
+Open interactive questions still require typed enumeration. Closed questions
+use the focused chooser. Ledger reservations cover actual admitted depth and
+event room, read-only lookup cannot allocate a domain, and cache publication
+maps source events only after new addresses exist. This audit does not certify
+every cold growth, relation, pair lookup or catalog path.
+
+The learning sweep uses the same trial and replays independent member draws
+across all 12 valid cells. The cost critic requires local learning. The JSON
+drops contrasts after a lane-count or word-count mismatch. Bit order is
+noBackprop, sigmaPiCostCritic, bindTargetCritic, NormalizeConcepts.
+
+| cell | opening | second |
+|---|---:|---:|
+|0000|.674093|.438328|
+|0001|.673566|.412788|
+|0010|.675774|.290763|
+|0011|.669454|.494122|
+|1000|.674093|.432748|
+|1001|.673566|.342143|
+|1010|.675774|.305005|
+|1011|.669454|.387055|
+|1100|.674093|.432748|
+|1101|.673566|.342143|
+|1110|.675774|.305005|
+|1111|.669454|.387054|
+
+The four switches alone did not reproduce the historical .33544 to .74418
+jump on this small trial. Do not infer a historical cause from it. The hub
+stress test fills two eight-slot lanes for 32 synthetic documents, checks
+refusal of the ninth identity, routes credit, releases and sweeps, and checks
+storage addresses and finite updates through 512 admissions.
+
+### Paired packing and publication
+
+```sh
+python test/check_ring_parity.py --engine stages-cpu --pack-drain --trial 2869468757 --rounds 32 --out /tmp/last835
+python test/check_ring_parity.py --engine scan-cpu --dynamic --parallel-wff --compare-drain --audit-learning --trial 3904799887 --rounds 32 --out /tmp/pair835
+# Negative control. Different admission policies are expected to fail on this trial.
+python test/check_ring_parity.py --engine scan-cpu --compare-admission --batch-size 1 --depth 2 --rounds 32 --trial 3904799887 --out /tmp/admit835
+python test/check_ring_parity.py --engine scan-cpu --compare-admission --dynamic-cutoff --batch-size 1 --depth 2 --rounds 32 --trial 3904799887 --out /tmp/cut835
+python test/check_ring_parity.py --engine scan-cpu --compare-admission --dynamic-cutoff --parallel-wff --batch-size 2 --depth 2 --rounds 32 --trial 3904799887 --out /tmp/wcut835
+```
+
+* Admission negative control. A 32-tick dynamic end deadline allowed only
+  one sentence on the second brick where a 32-tick ring start deadline
+  admitted two. Strict comparison rejected different prefixes (8 vs 11
+  words total). With `--dynamic-cutoff`, the dynamic producer admits the
+  same FIFO depth and permits a drain after the start deadline without
+  using the recorded VM. B=1 depth 2 matched both bricks exactly, including
+  all weights, with counts [1] and [2], reconstruction .70773858/.57926208.
+  B=2 with parallel WFF also matched both bricks exactly on 28 words,
+  counts [1,2] then [2,2], 2 then 4 WFFs published (6/7 sentences),
+  reconstruction .68038785/.52558142. Peer waits were 10 and 2 lane-rounds
+  but all-done tails were 42 and 90. Matching alone does not minimize work.
+  Cutoff and packing are independent benchmark options.
+* B=2 depth 2 cutoff. The CPU three-stage replay matched ordinary sequential ticks
+  for both bricks on source, counts, reconstruction (.65150237, .74566054),
+  emitted strokes, ring cursors, MTM and all 351 named parameters. Counts were
+  [1,1] then [2,2]. The two cold layouts retained 38,163 of 39,776 and 38,874
+  of 40,469 directory nodes. Both built once. CPU stage preparation took 17.99
+  and 15.51 s, execution 3.43 and 3.86 s. These are cold ATen reference runs.
+* B=2 depth 2 dynamic + parallel WFF. Unpacked sequential ticks vs packed
+  scan replay passed bitwise, including the learning audit and WFF digest.
+  Both consumed [1,1] on each brick, reconstructed .68038785 and .49198347,
+  and published 1 then 2 WFFs in 4 completed sentences. Scheduled ticks
+  44/32 became 44/28. All-done lane-rounds 0/30 became 0/22. Peer wait
+  stayed 13/5. No forced closure, oracle action or synthetic command.
+* The static loop selected the previous recurrent state on idle ticks but
+  still accumulated Oja samples, including the bias column. The sample sum
+  and denominator now use the same device predicate. Remaining differences
+  were confined to columns 88 and 2136 (a recycled percept and its delay)
+  in all four order-zero banks. Address recycling now uses a separate random
+  stream derived from the run initialization, independent of idle policy draws.
+  The audit reports effective sample counts. Physical iteration counts can
+  differ. The reset stream advances at admission and is local to the model.
+* `--pack-drain` is experimental. It maximizes admitted word units per tick
+  over whole FIFO endpoints under worst-case sentence caps. It guarantees
+  first-sentence room but can defer later starts, changing the prefix.
+  Use `--compare-drain` to reject such mismatches. Neither full lane
+  compaction nor the historical large-batch publication gap is closed.
+  Independent enqueue/act scores and the cached-root motor input are tested
+  separately. Native scoped binding now honors identity nodes. A live temporal
+  scorer with side effects still uses tensor execution.
+
+### ArborStudio acceptance commands for this slice
+
+Use fresh output directories. Set TRIAL once for paired measurements. Compare
+unprofiled runs for speed, profile separately, and retain the recorded VM
+until **both** native training and Inductor replay pass the Metal parity gate.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 PYTHONPATH=bin:test
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export MODEL_COMPILE=inductor
+TRIAL=$(python -c 'import secrets; print(secrets.randbits(32))')
+bench() {
+  python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --bricks 4 --seed "$TRIAL" --no-backprop --sigma-pi-cost-critic "$@"
+}
+bench --require-warm
+bench --profile-rounds
+bench --profile-graph --activation-placement
+bench --rounds-per-commit 120 --prewarm --check-drain --require-warm
+bench --rounds-per-commit 120 --pack-drain --prewarm --check-drain --require-warm
+bench --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+bench --dynamic-batch-rounds 120 --dynamic-cutoff --parallel-wff --require-warm
+python test/check_ring_parity.py --engine mlx-native --compare-admission --dynamic-cutoff --parallel-wff --trial "$TRIAL" --rounds 32 --out "/tmp/cutoff-$TRIAL"
+for engine in mlx-brick inductor-round; do
+  BASICMODEL_REQUIRE_NATIVE_ROUND=1 MODEL_COMPILE="$engine" bench --prewarm-native --require-warm
+  python test/check_ring_parity.py --engine "$engine" --depth 2 --rounds 32 --trial "$TRIAL" --out "/tmp/$engine-$TRIAL"
+done
+BASICMODEL_PROFILE_STAGES=1 MODEL_COMPILE=mlx-brick bench --prewarm-native --require-warm
+python test/check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --trial "$TRIAL" --rounds 32 --out "/tmp/drain-$TRIAL"
+python test/verify_opt_in_stages.py --batch 4 8 --bricks 4 --trial "$TRIAL" --out "/tmp/stages-$TRIAL"
+python test/learning_factorial.py --batch-size 48 --depth 4 --bricks 4 --trial "$TRIAL" --out "/tmp/learning-$TRIAL"
+```
+
+Report warm words/s, steady graphs/rebuilds, peak driver MiB, live ports and
+open/scan/commit times. The >200 words/s target, the WFF throughput gap,
+B=48 peer wait and cold-to-warm reuse remain hardware checks.
