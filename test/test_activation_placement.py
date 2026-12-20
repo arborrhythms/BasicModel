@@ -128,3 +128,74 @@ def test_real_pump_commits_placement_and_rejects_an_unsound_brick(tmp_path, monk
         assert torch.equal(table, after)
     finally:
         model.End()
+
+
+def test_overlapping_parents_leave_each_candidate_one_incoming_budget():
+    from SparseGraph import _bank
+    layer = torch.nn.Module()
+    layer.normalized, layer.training, layer._bias_column = True, False, 3
+    layer.nInput = 4
+    fixed = torch.tensor([[1., 0., 0., 1.], [1., 0., 0., 0.]])
+    pool = torch.tensor([[2., -1., 1., .2], [0., .1, -.25, .4]])
+    op = _bank(layer, torch.arange(4), fixed, pool, None, independent=True)
+    torch.testing.assert_close(op.weight[:2], fixed)
+    torch.testing.assert_close(op.weight[2], torch.tensor([.5, -.25, .25, 0.]))
+    torch.testing.assert_close(op.weight[3], torch.tensor([0., .1, -.25, 0.]))
+
+
+def test_inverted_edges_converge_without_crossing_feasible_neighbours():
+    edges = torch.zeros(4, 4, dtype=torch.bool)
+    edges[1, 0] = edges[2, 1] = edges[3, 2] = True
+    x = torch.tensor([[.8], [.5], [.2], [.3]])
+    for _ in range(5):
+        y = preserve_inclusions(x, torch.ones_like(x), edges)
+        assert y[0] < x[0] and y[2] > x[2]
+        assert y[2] <= (x[2]+x[3])/2 <= y[3]
+        assert (y[0] - y[2]).abs() < (x[0] - x[2]).abs()
+        x = y
+
+
+def test_full_brick_motion_agrees_with_factored_reference():
+    q = torch.rand(24, 16)
+    a = torch.rand(48 * 160, 24)
+    s = torch.nn.functional.normalize(torch.rand(24, 32), dim=1)
+    p = torch.nn.functional.normalize(torch.rand(25, 24), p=1, dim=1)
+    live = torch.rand(len(a), len(p))
+    # A zero overlap forces the general factored implementation.
+    expected = _motion(q, a, p, s, overlap=lambda x: torch.zeros_like(x), parent_activity=live)
+    torch.testing.assert_close(_motion(q, a, p, s, parent_activity=live), expected)
+
+
+def test_program_replay_writes_distinct_samples_across_grouped_pages():
+    import PumpPrograms
+    from BreakPacket import BreakPacket
+    store = SimpleNamespace(_tensor_row_keys=range(2), orders=[], field_pi=[])
+    owner = SimpleNamespace(order_zero=None, similarity_codebook=SimpleNamespace(W=torch.eye(2)),
+                            _concept_allocator=SimpleNamespace(layer=lambda _: store))
+    session = SimpleNamespace(model=SimpleNamespace(_concept_owner=lambda: owner), strokes=None)
+    packet = BreakPacket()
+    placement = PumpPlacement(owner, 2, 5)
+    def step(state):
+        value, mask = state
+        placement.observe(value, mask)
+        return value + 1, mask.clone()
+    with packet.training_brick(2, 'cpu', queued=True):
+        with accelerator_rules(), HostReads() as census:
+            PumpPrograms.run(step, (torch.ones(2, 2, 2), torch.tensor([True, False])), 5, session, packet)
+            placement.begin_page(1, 3)
+            PumpPrograms.run(step, (torch.full((1, 2, 2), 6.), torch.tensor([True])), 3, session, packet)
+        census.assert_boundary()
+        packet.before_step()
+    assert placement.observations()[:, 0].tolist() == [1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 7, 8]
+
+
+def test_placement_dependency_matrix():
+    from Models import validate_activation_placement
+    flags = dict(singlePump=True, sparseGraph=True, inverseSigmaPi=True,
+                 columnNormalizedSigmaPi=True, noBackprop=True)
+    validate_activation_placement(True, **flags)
+    for key in flags:
+        missing = {**flags, key: False}
+        validate_activation_placement(False, **missing)
+        with pytest.raises(ValueError, match=key):
+            validate_activation_placement(True, **missing)

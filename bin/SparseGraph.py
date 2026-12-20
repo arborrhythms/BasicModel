@@ -114,7 +114,13 @@ def _bank(layer, rows, fixed, pool, delay, *, nonneg=False, independent=False):
             # Bias and delayed inputs keep their original column budgets.
             split = layer._bias_column
             suffix, unknown = column_simplex(w[:, split:], len(pool))
-            w = torch.cat((w[:, :split].clamp(-1., 1.), suffix), 1)
+            # An established kind may overlap any other kind. Until
+            # admission each candidate instead has one incoming L1 unit
+            # across its current signed edges, shared by both poles.
+            established = w[:len(fixed), :split].clamp(-1., 1.)
+            candidates = w[len(fixed):, :split]
+            candidates = candidates / candidates.abs().sum(1, keepdim=True).clamp_min(1.)
+            w = torch.cat((torch.cat((established, candidates)), suffix), 1)
             unknown = F.pad(unknown, (split, 0))
         else:
             w, unknown = column_simplex(w, len(pool))

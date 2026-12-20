@@ -1588,6 +1588,17 @@ class Attends:
         s, walk = self._walk_state, self.walk
         open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         budget = walk.history.actions.shape[1]
+        self._placement = None
+        session = getattr(self.model, '_inverse_session', None)
+        if (getattr(self.model, 'activation_placement', False) and self.model._sentence_training
+                and session is not None and session.active and session.only is None
+                and not getattr(s.owner, '_online_learning_frozen', False)):
+            from ConceptPlacement import PumpPlacement
+            if session.placement is None:
+                session.placement = PumpPlacement(s.owner, len(self.present), budget)
+            else:
+                session.placement.begin_page(len(self.present), budget)
+            self._placement = session.placement
         capturing = torch.compiler.is_compiling()
         programs = getattr(s, "stream_plan", None) is not None and bool(getattr(self.model, 'rounds_per_commit', 0))
         fixed_schedule = (programs or capturing or not free(self.present)
@@ -2734,6 +2745,7 @@ class Attends:
         if pump and opening_tree is not None:
             final_tree = STMChunks.restore_responses(opening_tree, grammar[2][0], self.present)
             grammar = (*grammar[:2], (final_tree, *grammar[2][1:]), *grammar[3:])
+        self._placement = None
         close_state(grammar)
         if pump:
             self._field_count = 0
@@ -4003,13 +4015,8 @@ class Attends:
             if evidence.size(2) > 1:
                 torch._dynamo.maybe_mark_dynamic(evidence, 2)
         symbols = kernel(ascent[6], evidence, active, current)
-        if (getattr(self.model, 'activation_placement', False) and self.model._sentence_training
-                and session is not None and session.active and session.only is None
-                and not getattr(s.owner, '_online_learning_frozen', False)):
-            if session.placement is None:
-                from ConceptPlacement import PumpPlacement
-                session.placement = PumpPlacement(s.owner, len(active), self.walk.history.actions.size(1))
-            session.placement.observe(symbols, active)
+        if getattr(self, '_placement', None) is not None:
+            self._placement.observe(symbols, active)
         cog = inputs.state.with_symbols(symbols)
         if ascent[7] is not None:
             stamps = ascent[7][0]
