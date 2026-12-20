@@ -14268,12 +14268,27 @@ class ConceptualSpace(Space):
         that tensor as a loop constant, so an admission changes values, not
         the graph.
         """
+        from BreakPacket import current
+        previous = getattr(self, '_chunk_row_table', None)
+        if current() is not None:
+            if previous is None or previous.device != torch.device(device):
+                raise RuntimeError('prepare phrase catalog before the brick')
+            return previous
         rows = self.__dict__.get("_chunk_rows") or {}
         T = int(self.CHUNK_TABLE_CAPACITY)
-        table = torch.full((T, 3), -2, dtype=torch.long)
-        for i, ((a, b), row) in enumerate(sorted(rows.items())[:T]):
-            table[i, 0], table[i, 1], table[i, 2] = int(a), int(b), int(row)
-        table = table.to(device)
+        if len(rows) > T:
+            raise OverflowError('phrase catalog exceeds constructed capacity')
+        if previous is not None and previous.device == torch.device(device) and previous.shape == (T, 3):
+            table = previous
+            if not rows and getattr(self, '_chunk_catalog_empty', False):
+                return table
+            table.fill_(-2)
+        else:
+            table = torch.full((T, 3), -2, dtype=torch.long, device=device)
+        if rows:
+            ordered = [(int(a), int(b), int(row)) for (a,b), row in sorted(rows.items())]
+            table[:len(ordered)].copy_(table.new_tensor(ordered))
+        self._chunk_catalog_empty = not rows
         self._chunk_row_table = table
         return table
 
@@ -15455,7 +15470,10 @@ class ConceptualSpace(Space):
             if sparse:
                 from SparseGraph import reserve
                 start = first + count
-                room = min(8, count, hi - start)
+                # Reserve the address interval once, then open pages
+                # in the device admission mask at successful breaks.
+                pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
+                room = min(min(8, count) * pages, hi - start)
                 for i, cid in enumerate(self._new_concepts(room, context='promoted receptive fields')):
                     self._declare_concept_row(order, cid, seat=start+i)
                 reserve(sigma, start-lo, room)

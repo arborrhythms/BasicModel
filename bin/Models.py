@@ -15745,6 +15745,11 @@ class BasicModel(BaseModel):
         # Each stream can publish a different tick. Reserve those columns
         # before opening the transaction, as in the captured reader.
         streams = len(call['batch_override'][0]) if call['batch_override'] is not None else call['batchSize']
+        owner = self._concept_owner()
+        owner.chunk_row_table(TheDevice.get())
+        mtm = owner.mtm
+        if streams is not None:
+            mtm.reference_ledger.reserve_admission(streams, self.sentences_per_brick)
         proprio = getattr(self.conceptualSpace.stm, 'proprioception', None)
         if proprio is not None and streams is not None:
             proprio.reserve_heads(streams, streams)
@@ -15758,7 +15763,8 @@ class BasicModel(BaseModel):
             from DefinitionFold import prepare_host
             prepare_host(self._concept_owner(), TheDevice.get())
         import SparseGraph
-        with SparseGraph.prepared(self), self._concept_owner().mtm.resident_ideas(self), \
+        with SparseGraph.prepared(self), mtm.resident_ideas(self), \
+                mtm.training_closes(call['train'] and getattr(self, 'no_backprop', False)), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
                 self.environment.packet.training_brick(streams, TheDevice.get(),

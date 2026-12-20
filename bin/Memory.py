@@ -4878,6 +4878,24 @@ class MediumTermMemory(Memory):
                         tick.reshape(-1)[:1].expand(batch))
         return token
 
+    @contextmanager
+    def training_closes(self, enabled):
+        """Resolve payloads, expiry and tombstones after packet acceptance.
+
+        Run before releasing resident rows. An exception or rejected
+        packet discards the ordered requests together with the trial.
+        """
+        if not enabled or '_close_queue' in self.__dict__:
+            yield
+            return
+        queue = self._close_queue = []
+        try:
+            yield
+        finally:
+            del self._close_queue
+        for store, stream, references in queue:
+            self.close(store, stream=stream, references=references)
+
     def resident_ideas(self, model):
         """One brick answered from MTM's resident rows of LTM (:mod:`MemoryCache`)."""
         from MemoryCache import IdeaCache
@@ -4916,6 +4934,10 @@ class MediumTermMemory(Memory):
         return self.__dict__.get('_tree_pins', {}).get(int(name), 0)
 
     def close(self, store, *, stream=None, references=()):
+        queue = self.__dict__.get('_close_queue')
+        if queue is not None:
+            queue.append((store, stream, tuple(references)))
+            return
         self.reference_ledger.close(store, stream=stream, references=references)
         if getattr(self, 'bind_links', None) is not None:
             self.bind_links.sweep_deleted(stream)

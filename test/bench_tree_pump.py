@@ -77,6 +77,9 @@ def main(native=None, warming=False):
     parser.add_argument('--unexplained-mass', action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument('--attention-downward', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--activation-placement', action='store_true')
+    parser.add_argument('--project-on-demand', action='store_true')
+    parser.add_argument('--sensory-field', action='store_true')
+    parser.add_argument('--issue-mode', choices=('pump','three','four'), default='pump')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     parser.add_argument('--mlx-admit', choices=('fx', 'delegate'),
                         help='lower the recurrent round only, with eager admission and commit')
@@ -167,6 +170,12 @@ def main(native=None, warming=False):
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text()
+    flags = {'projectOnDemand':args.project_on_demand, 'sensoryField':args.sensory_field,
+             'pipelinedRounds':args.issue_mode != 'pump', 'laggedRounds':args.issue_mode == 'four',
+             'synchronousRounds':args.issue_mode == 'three'}
+    for key, enabled in flags.items():
+        if enabled:
+            config = config.replace('<architecture>', f'<architecture><{key}>true</{key}>')
     if args.rounds_per_commit:
         if args.rounds_per_commit < 0 or args.dynamic_batch_rounds or args.drain_first:
             parser.error('rounds-per-commit needs its own positive admission window')
@@ -263,6 +272,11 @@ def main(native=None, warming=False):
             assert model.local_boundary_cut == args.local
             from AttentionNetwork import AttentionNetwork
             attention = next(m for m in model.modules() if isinstance(m, AttentionNetwork))
+            assert model.project_on_demand == args.project_on_demand
+            assert model.sensory_field_enabled == args.sensory_field
+            if args.issue_mode != 'pump' and (model.single_pump or
+                    attention.lagged_rounds != (args.issue_mode == 'four')):
+                raise RuntimeError('independent issue stages unavailable under mandatory single pump')
             assert attention.sigma_pi_critic == args.sigma_pi_cost_critic
             assert attention.viterbi_credit == args.viterbi
             assert attention.use_sigma_pi == args.predictors

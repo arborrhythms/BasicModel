@@ -302,6 +302,12 @@ class Token:
         return replace(self, timelines=(actual, *self.timelines[1:]), **metadata)
 
 
+def _require_cold_resize():
+    from BreakPacket import current
+    if current() is not None:
+        raise RuntimeError('reserve MTM tables before the brick')
+
+
 class _StreamClockTensorMap(collections.abc.MutableMapping):
     """Preallocated tensor-backed map from stream key (None or non-neg int) to close tick."""
 
@@ -339,6 +345,7 @@ class _StreamClockTensorMap(collections.abc.MutableMapping):
         if idx >= self._values.shape[0]:
             if not grow:
                 return None
+            _require_cold_resize()
             old_size = self._values.shape[0]
             new_size = max(idx + 1, old_size * 2)
             nv = torch.zeros(new_size, dtype=torch.long, device=self._values.device)
@@ -547,6 +554,7 @@ class _AccessClockTensorMap(collections.abc.MutableMapping):
         if idx >= old_w:
             if not grow:
                 return None
+            _require_cold_resize()
             new_w = max(idx + 1, old_w * 2)
             rows = self._ticks.shape[0]
             nt = torch.zeros((rows, new_w), dtype=torch.long, device=self._ticks.device)
@@ -556,18 +564,23 @@ class _AccessClockTensorMap(collections.abc.MutableMapping):
             self._ticks, self._present = nt, np_
         return idx
 
+    def reserve_rows(self, additional):
+        if len(self._free_rows) >= additional:
+            return
+        _require_cold_resize()
+        old_cap, width = self._ticks.shape
+        new_cap = max(old_cap * 2, len(self._rows) + additional)
+        nt = torch.zeros((new_cap, width), dtype=torch.long, device=self._ticks.device)
+        np_ = torch.zeros((new_cap, width), dtype=torch.bool, device=self._present.device)
+        nt[:old_cap].copy_(self._ticks)
+        np_[:old_cap].copy_(self._present)
+        nc = torch.full((new_cap,), _NONE, dtype=torch.long, device=self._row_codes.device)
+        nc[:old_cap].copy_(self._row_codes)
+        self._ticks, self._present, self._row_codes = nt, np_, nc
+        self._free_rows.extend(range(new_cap - 1, old_cap - 1, -1))
+
     def _alloc_row(self):
-        if not self._free_rows:
-            old_cap, width = self._ticks.shape
-            new_cap = old_cap * 2
-            nt = torch.zeros((new_cap, width), dtype=torch.long, device=self._ticks.device)
-            np_ = torch.zeros((new_cap, width), dtype=torch.bool, device=self._present.device)
-            nt[:old_cap].copy_(self._ticks)
-            np_[:old_cap].copy_(self._present)
-            nc = torch.full((new_cap,), _NONE, dtype=torch.long, device=self._row_codes.device)
-            nc[:old_cap].copy_(self._row_codes)
-            self._ticks, self._present, self._row_codes = nt, np_, nc
-            self._free_rows.extend(range(new_cap - 1, old_cap - 1, -1))
+        self.reserve_rows(1)
         return self._free_rows.pop()
 
     def __contains__(self, key):
@@ -924,8 +937,21 @@ class ReferenceLedger(nn.Module):
         self._births += 1
         return self._births
 
+    def reserve_admission(self, streams, depth):
+        """Size typed record tables before acquiring a brick's tensor views."""
+        additions = max(1, int(streams)) * max(1, int(depth))
+        last = max(0, int(streams) - 1)
+        self._close_ticks._slot(last, grow=True)
+        self._access_clocks._col(last, grow=True)
+        self._access_clocks.reserve_rows(additions)
+        for kind in ('entry', 'name', 'pending'):
+            required = len(getattr(self, '_' + kind + '_table')) + additions
+            while len(getattr(self, kind + '_live')) < required:
+                self._grow(kind)
+
     def _grow(self, kind):
         """Cold import of a table larger than its initial capacity."""
+        _require_cold_resize()
         rows = getattr(self, kind + '_rows')
         live = getattr(self, kind + '_live')
         setattr(self, kind + '_rows', torch.cat((rows, torch.full_like(rows, _NONE))))
