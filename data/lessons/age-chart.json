@@ -25,5 +25,22 @@
   {"age": 4.5, "measure": "bigger than", "cases": [{"text": "x is bigger than y", "answer": "x", "prompt": "what is bigger than y ?"}, {"text": "y is bigger than x", "answer": "y", "prompt": "what is bigger than x ?"}]},
   {"age": 4.5, "measure": "count to nine", "opens": ["implies", "multiply", "divide", "infer", "intuit"], "cases": [{"text": "This is Felix and that is Ciao here.", "answer": "1 2 3 4 5 6 7 8 9"}]},
   {"age": 5.0, "measure": "reading_four", "cases": ["red blue green gold", "gold green blue red", "blue gold red green", "green red gold blue"]},
-  {"age": 6.0, "measure": "exclusive or", "maximum_mse": 0.20}
+  {"age": 6.0, "measure": "exclusive or", "maximum_mse": 0.20},
+  {"age": 6.5, "measure": "piaget class inclusion", "cases": [{"text": "4 red flowers and 2 blue flowers.", "answer": "flowers", "prompt": "more red flowers or more flowers ?"}, {"text": "5 red beads and 3 green beads.", "answer": "beads", "prompt": "more red beads or more beads ?"}]},
+  {"age": 7.0, "measure": "piaget conservation", "cases": [{"text": "4 coins tight. 4 coins spread.", "answer": "yes", "prompt": "same number ?"}, {"text": "3 coins tight. 4 coins spread.", "answer": "no", "prompt": "same number ?"}]},
+  {"age": 7.5, "measure": "piaget seriation", "cases": [{"text": "A > B. B > C.", "answer": "A", "prompt": "which is greatest ?"}, {"text": "A > B. B > C.", "answer": "yes", "prompt": "is A > C ?"}]},
+  {"age": 8.0, "measure": "piaget reversibility", "cases": [{"text": "start 5. add 3. subtract 3.", "answer": "5", "prompt": "result ?"}, {"text": "start 4. times 2. divide 2.", "answer": "4", "prompt": "result ?"}]},
+  {"age": 9.0, "measure": "piaget perspective", "cases": [{"text": "cup is left of ball.", "answer": "ball", "prompt": "from behind, what is left ?"}, {"text": "hat is left of box.", "answer": "box", "prompt": "from behind, what is left ?"}]},
+  {"age": 10.0, "measure": "piaget fractions", "cases": [{"text": "2 of 4 tiles are red.", "answer": "1/2", "prompt": "fraction red ?"}, {"text": "3 of 6 tiles are blue.", "answer": "1/2", "prompt": "fraction blue ?"}]},
+  {"age": 11.0, "measure": "analogical reasoning", "cases": [{"text": "petal is to flower as wheel is to ?", "answer": "car"}, {"text": "2 is to 6 as 4 is to ?", "answer": "12"}]},
+  {"age": 12.0, "measure": "piaget proportions", "cases": [{"text": "2 maps to 6. 5 maps to ?", "answer": "15"}, {"text": "left 3 at 2. right at 1 ?", "answer": "6"}]},
+  {"age": 13.0, "measure": "ssat quantitative", "cases": [{"text": "25 percent of 80 ?", "answer": "20"}, {"text": "gcd of 12 and 18 ?", "answer": "6"}]},
+  {"age": 14.0, "measure": "ssat algebra", "cases": [{"text": "solve 3x + 2 = 14", "answer": "4"}, {"text": "solve 2x + 5 = 11", "answer": "3"}]},
+  {"age": 14.5, "measure": "kindness and reciprocity", "cases": [{"text": "A friend is hurt. Comfort or ignore ?", "answer": "comfort"}, {"text": "You made a mistake. Admit or blame ?", "answer": "admit"}]},
+  {"age": 16.0, "measure": "sat algebra", "cases": [{"text": "x+y=7, x-y=3. find x", "answer": "5"}, {"text": "f(x)=2x+3. find f(4)", "answer": "11"}]},
+  {"age": 17.0, "measure": "sat data and probability", "cases": [{"text": "3 red, 1 blue. P(red) ?", "answer": "3/4"}, {"text": "start 3, double 3 times ?", "answer": "24"}]},
+  {"age": 18.0, "measure": "sat advanced math", "cases": [{"text": "x^2 - 5x + 6 = 0. larger root ?", "answer": "3"}, {"text": "legs 3 and 4. hypotenuse ?", "answer": "5"}]},
+  {"age": 20.0, "measure": "gre quantitative comparison", "cases": [{"text": "A: 3^2. B: 2^3. Compare ?", "answer": "A"}, {"text": "x>0. A: x^2. B: x. Compare ?", "answer": "cannot"}]},
+  {"age": 21.0, "measure": "gre combinatorics and probability", "cases": [{"text": "C(5, 2) ?", "answer": "10"}, {"text": "|A|=4, |B|=3, |A&B|=1. |A|B| ?", "answer": "6"}]},
+  {"age": 22.0, "measure": "gre college math", "cases": [{"text": "f(t)=2t^2. find f'(3)", "answer": "12"}, {"text": "det [[3,1],[2,4]]", "answer": "10"}]}
 ]

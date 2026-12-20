@@ -131,6 +131,35 @@ cover. Their ages are estimates.
 | 3.00 | "And" and "or" over two properties | estimate | the same certificates |
 | 6.00 | One or the other but not both (exclusive or) | estimate: a rule over two features at once is late in children | `test/test_mm_xor.py`, the standing gate |
 
+### Piaget concrete & formal operational (6.5–12.0)
+
+| Age | Task that must be learned | Basis | Measured by |
+| ---: | --- | --- | --- |
+| 6.50 | Class inclusion ("more roses or more flowers?") | sourced: Piaget concrete-operational transition | `piaget class inclusion` (`age-chart.json` + `AssessmentStages.py`) |
+| 7.00 | Conservation of number and quantity under rearrangement | sourced: Piaget concrete operational stage (6–7 yrs) | `piaget conservation` |
+| 7.50 | Seriation and transitive ordering (`A > B, B > C`) | sourced: Piaget concrete operational stage | `piaget seriation` |
+| 8.00 | Reversibility and inverse operations (`+b/-b`, `*b//b`) | sourced: Piaget concrete operational stage | `piaget reversibility` |
+| 9.00 | Spatial perspective taking (left/right reversal from behind) | estimate: Piaget three-mountains / perspective | `piaget perspective` |
+| 10.00 | Area invariance and part-whole fractions | estimate: upper elementary concrete operational | `piaget fractions` |
+| 11.00 | Simple analogical reasoning (`A:B::C:?`) | estimate: relational mapping across words, numbers, and intensity | `analogical reasoning` |
+| 12.00 | Proportional reasoning and balance-beam ratios | sourced: Piaget formal operational stage (~12 yrs) | `piaget proportions` |
+
+### Standardized quantitative exams (SSAT, SAT, GRE: 13.0–22.0)
+
+| Age | Task that must be learned | Basis | Measured by |
+| ---: | --- | --- | --- |
+| 13.00 | SSAT arithmetic, percent, GCD/LCM | estimate: middle-school SSAT quantitative | `ssat quantitative` |
+| 14.00 | SSAT pre-algebra, linear equations, plane geometry | estimate: middle-school SSAT quantitative | `ssat algebra` |
+| 14.50 | Kindness, compassion, and Golden Rule reciprocity | estimate: prosocial / spiritual ethics assessment | `kindness and reciprocity` |
+| 16.00 | SAT Heart of Algebra (systems, linear functions) | estimate: high-school SAT quantitative | `sat algebra` |
+| 17.00 | SAT Problem Solving & Data Analysis (probability, growth) | estimate: high-school SAT quantitative | `sat data and probability` |
+| 18.00 | SAT Advanced Math, Geometry & Trig (quadratics, Pythagoras) | estimate: high-school SAT quantitative | `sat advanced math` |
+| 20.00 | GRE Quantitative Comparison (`A`, `B`, `equal`, `cannot`) | estimate: college / graduate GRE quantitative | `gre quantitative comparison` |
+| 21.00 | GRE discrete probability & combinatorics (`C(n,k)`, inclusion-exclusion) | estimate: college / graduate GRE quantitative | `gre combinatorics and probability` |
+| 22.00 | GRE college math (derivatives, integrals, 2×2 det, mod, logic) | estimate: college / graduate GRE quantitative | `gre college math` |
+
+For the full multimodal stage battery (including Piaget scalar/scene translations, analogical reasoning, local MNIST digits, synthetic 8×8 digits and letters, SHRDLU-style Blocksworld, two-stage embodied mirror self-recognition — digit `1` moved by familiar `act()` channels vs. unseen motor channels in the mirror half — kindness/compassion, and parametric SSAT/SAT/GRE generators), run `bin/Assessment.py --list-stages`, `bin/Assessment.py --stages --band piaget|visual|self|exams|all`, `bin/Assessment.py --mnist`, or `bin/Assessment.py --mirror` (implemented in [AssessmentStages.py](../bin/AssessmentStages.py)). Multi-step reasoning (generalizing over numbers, properties, and simple proofs) belongs in [SyntheticMath.py](../bin/SyntheticMath.py). See [CorpusSurvey](CorpusSurvey.md) for dataset choices.
+
 ## Metal Baby's age today
 
 Assessed age tracks the highest row in [age-chart.json](../data/lessons/age-chart.json) with all lower measured rows passing (default target for `Teacher` + `Assessment` Stage 1 is advancing from `0.70` to `2.00`).

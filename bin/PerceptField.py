@@ -32,6 +32,38 @@ class PerceptField:
     shared_instant: bool = False
     selected_table: torch.Tensor | None = None  # only the cortex-sized inverse learning witness
 
+    # The scale is per batch element and reading. It is shared by both
+    # poles, and is never part of concept identity or a learned weight.
+    gain: torch.Tensor | None = None
+
+    concept_gains: tuple = ()
+
+    def normalized(self, *, enabled=True, bias=False):
+        if self.gain is not None:
+            return self
+        from dataclasses import replace
+        from SigmaPiOperator import divider
+        values, gain = divider(self.values, enabled=enabled, bias=bias)
+        return replace(self, values=values, gain=gain)
+
+    def restore_presence(self, signed):
+        if self.gain is None:
+            return signed
+        # ScalarPercepts.join may append a native scalar after the text
+        # partition. It did not compete with those readings.
+        from SigmaPiOperator import DivisiveState, divider
+        scale = self.gain[..., 0]
+        if signed.size(2) > scale.size(2):
+            pad = signed.size(2) - scale.size(2)
+            if isinstance(scale, DivisiveState):
+                scale = DivisiveState(
+                    torch.nn.functional.pad(scale.gain, (0, pad), value=1.),
+                    torch.nn.functional.pad(scale.bias, (0, pad), value=1.),
+                )
+            else:
+                scale = torch.nn.functional.pad(scale, (0, pad), value=1.)
+        return divider.reverse(signed, scale)
+
     def active_what(self):
         """Sum the activity-scaled native products of alternative percepts."""
         if self.codes is None:
@@ -54,7 +86,9 @@ class PerceptField:
             self.parts, None if self.reading is None else self.reading.clone(),
             None if self.index is None else self.index.clone(),
             self.narrowed, None if self.row_tensor is None else self.row_tensor.clone(), self.codes,
-            self.shared_instant, None if self.selected_table is None else self.selected_table.clone())
+            self.shared_instant, None if self.selected_table is None else self.selected_table.clone(),
+            None if self.gain is None else self.gain.clone(),
+            tuple(offset.clone() for offset in self.concept_gains))
 
     def select(self, batch, reading):
         """One stream's one reading: its attended percepts are those the
@@ -68,7 +102,9 @@ class PerceptField:
                           None if self.boundaries is None else self.boundaries[:, :, b, e],
                           None, torch.where(held, 0, -1), None if self.index is None else self.index[b],
                           self.narrowed, self.row_tensor, self.codes, self.shared_instant,
-                          None if self.selected_table is None else self.selected_table[b])
+                          None if self.selected_table is None else self.selected_table[b],
+                          None if self.gain is None else self.gain[:, b, e],
+                          tuple(offset[:, b, e] for offset in self.concept_gains))
 
     def selected(self, keys):
         lookup = {key: i for i, key in enumerate(self.keys)}

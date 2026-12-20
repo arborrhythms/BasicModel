@@ -13257,6 +13257,10 @@ class ConceptualSpace(Space):
         per-stage cascade (used by callers that need stage-aware wiring;
         the construction below is identical across stages).
         """
+        self.normalization_bias = TheXMLConfig.get('architecture.normalizationBias', default=True)
+        self.normalization_unexplained_mass = TheXMLConfig.get('architecture.normalizationUnexplainedMass', default=False)
+        self.normalize_percepts = TheXMLConfig.get('architecture.NormalizePercepts', default=True)
+        self.normalize_concepts = TheXMLConfig.get('architecture.NormalizeConcepts', default=True)
         section = self.config_section
         ergodic = TheXMLConfig.get("architecture.ergodic")
         hasAttention = TheXMLConfig.space(section, "hasAttention")
@@ -15413,6 +15417,7 @@ class ConceptualSpace(Space):
         for sigma in (self.order_zero, *store.orders):
             order = sigma.candidate_order
             pi = store.field_pi[order]
+            pi.normalization_bias = self.normalization_bias
             lo, hi = self.order_slice(order)
             count = sigma.n_candidates
             if not count:
@@ -16517,6 +16522,10 @@ class ConceptualSpace(Space):
         reached = reached & live[:, None]
         # Orders above the configured reading depth have no field seat.
         reached[sum(blocks):] = False
+        if live_caps is None and not torch.compiler.is_compiling():
+            from BreakPacket import current
+            if getattr(current(), 'mlx_page', None) is not None:
+                live_caps = self._look_field_caps(())
         rows, caps = field_seats(
             reached, blocks, min(blocks[0], int(self.outputShape[0])),
             live_caps=(blocks if live_caps is None else live_caps) if torch.compiler.is_compiling() else live_caps)
@@ -16831,6 +16840,8 @@ class ConceptualSpace(Space):
         lane.
         """
         self._open_read()
+        if hasattr(perception, 'normalized'):
+            perception = perception.normalized(enabled=getattr(self, 'normalize_percepts', False), bias=getattr(self, 'normalization_bias', False))
         if publish:
             object.__setattr__(self, '_percept_field', perception)
             object.__setattr__(self, '_cs_field_where', perception.where)
@@ -16867,7 +16878,7 @@ class ConceptualSpace(Space):
                   else [key[1] for key in perception.keys])
         return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep,
                                         present_only=present_only, row_filter=row_filter, proprio=proprio,
-                                        return_pooled=return_pooled)
+                                        return_pooled=return_pooled, partitioned=getattr(perception, "gain", None) is not None)
 
     def _with_proprioception(self, values, inputs, proprio, *, filtered=False):
         """``values`` ``[P, B, E, 2]`` of the rows ``inputs`` with, after
@@ -16887,7 +16898,7 @@ class ConceptualSpace(Space):
         return torch.cat((values, own)), inputs
 
     def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False, row_filter=None,
-                            proprio=None, return_pooled=False):
+                            proprio=None, return_pooled=False, partitioned=False):
         """One Sigma step over the given percept rows and their evidence
         lanes, and over proprioception's rows where ``proprio`` gives them."""
         # The opt-in synchronous path gathers each stream's own row
@@ -16900,6 +16911,9 @@ class ConceptualSpace(Space):
         # parameter gradient. All streams can read this layout together.
         if getattr(model, 'single_pump', False) and getattr(getattr(self, 'order_zero', None), '_inverse_local', False):
             batched = True
+        if not partitioned and getattr(self, 'normalize_percepts', False):
+            from SigmaPiOperator import divider
+            values, _ = divider(values, bias=getattr(self, 'normalization_bias', False))
         own = proprio is not None and bool(self.proprioceptive_rows)
         if row_filter is not None and self.open_state_attention:
             from BasicPercepts import written_presence
@@ -17290,7 +17304,7 @@ class ConceptualSpace(Space):
         return out, names
 
     def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None, pools=None,
-                          *, source_range=None, prior=None, source_seats=None, window=None, held=None):
+                          *, source_range=None, prior=None, source_seats=None, window=None, held=None, incoming_bias=None):
         """Pool selected seats per source order, independently for each stream.
 
         Full and indexed products share the symbol columns. The bias and
@@ -17311,7 +17325,8 @@ class ConceptualSpace(Space):
                 if products is not None and source.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(source, 2)
                 return matrix.window(store, source, rows, delayed, layer._graph_matrix, seats, pi_core=products, principal_core=principal,
-                                     window_core=getattr(self, '_compiled_sparse_window', None), held=held)
+                                     window_core=None if incoming_bias is not None else getattr(self, '_compiled_sparse_window', None),
+                                     held=held, incoming_bias=incoming_bias)
             # Named cross-order routes and standalone reconstruction use
             # the same physical concept IDs, never a pooled coordinate code.
             columns = store.full_column_lanes_at(field, addresses, delayed)
@@ -17492,7 +17507,7 @@ class ConceptualSpace(Space):
         result = torch.cat((*results, columns[lo:])), ids
         return result if prior is None else (*result, tuple(products))
 
-    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None, support=None, ascent=None, source_seats=None, held=None):
+    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None, support=None, ascent=None, source_seats=None, held=None, incoming_bias=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), each column's for less against (the store's
@@ -17555,7 +17570,7 @@ class ConceptualSpace(Space):
                     result = self._field_pi_columns(
                         store, field, addresses, _get_delayed(), target_order, bands, support,
                         prior=prior, source_range=source_range, source_seats=source_seats,
-                        window=(reader._graph_matrix, per_order[0][1]), held=held)
+                        window=(reader._graph_matrix, per_order[0][1]), held=held, incoming_bias=incoming_bias)
                     ascent.append(None)
                     return result
                 if (not compiling and torch.is_grad_enabled() and field.requires_grad
@@ -17636,7 +17651,8 @@ class ConceptualSpace(Space):
         inventory = self._field_inventory_rows(a_0.device)
         pf = getattr(self, '_percept_field', None)
         reading = pf if (pf is not None and pf.values.shape[1:3] == a_0.shape[1:3]) else None
-        field, acts, selected = self._compose_at_rows(a_0, self._field_caps(), inventory,
+        scales = [] if publish and reading is not None and getattr(self, 'normalize_concepts', False) else None
+        field, acts, selected = self._compose_at_rows(a_0, self._field_caps(), inventory, scales=scales,
                                                       packed=hasattr(self, '_cs_field_caps'),
                                                       reading=reading,
                                                       previous=(a_0.new_zeros(self.nVectors, a_0.shape[1], 2)
@@ -17673,6 +17689,9 @@ class ConceptualSpace(Space):
                                 pooled_oz = self.order_zero_field(pooled_percepts, inputs, rows_oz)[:, :, 0]
                                 self._concept_delay_opening[:n_out, :B_cur].copy_(
                                     pooled_oz.to(self._concept_delay_opening))
+        if scales:
+            from dataclasses import replace
+            object.__setattr__(self, '_percept_field', replace(reading, concept_gains=tuple(scales)))
         return field
 
     def _publish_levels(self, acts, selected):
@@ -17768,7 +17787,7 @@ class ConceptualSpace(Space):
         return knowing, binding, zero.detach(), acts, selected
 
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
         store = _concept_alloc_of(self).layer(0)
@@ -17783,6 +17802,18 @@ class ConceptualSpace(Space):
                 support = coincidence(reading.when)
         ly = store
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
+        from SigmaPiOperator import concept_softmax, unexplained_bias, unused_outgoing_mass
+        normalize = getattr(self, 'normalize_concepts', False)
+        norm_bias = getattr(self, 'normalization_bias', False)
+        use_unexplained = bool(getattr(self, 'normalization_unexplained_mass', False) and norm_bias)
+        if normalize:
+            b0 = None
+            if use_unexplained and reading is not None and getattr(reading, 'gain', None) is not None:
+                oz = self.__dict__.get('_modules', {}).get('order_zero')
+                oz_op = None if oz is None else getattr(getattr(oz, '_graph_matrix', None), 'op', None)
+                oz_u = getattr(oz_op, 'unknown', None) if oz_op is not None else None
+                b0 = unexplained_bias(reading.values, oz_u, prev_gain=reading.gain)
+            a_0 = concept_softmax(a_0, gains=scales, bias=norm_bias, incoming_bias=b0)
         n0 = int(a_0.shape[0])
         field = torch.cat((a_0, a_0.new_zeros(S - n0, B, L, 2)))
         if attachment is not None:
@@ -17812,13 +17843,24 @@ class ConceptualSpace(Space):
                 inventory_start, _ = self.order_slice(k)
                 count = min(count, int(ly._row_next.get(inventory_start, 0)))
             if count <= 0:
+                if scales is not None:
+                    scales.append(torch.ones_like(scales[0]))
                 level_acts.append(field.new_zeros(()))
                 continue
             end = start + count
             rows = torch.arange(start, end, device=field.device)
+            src_slice = slice(start - caps[k - 1], start) if packed and caps[k - 1] else None
+            b_pi = None
+            if use_unexplained and src_slice is not None:
+                prev_gain = scales[-1] if scales else None
+                pi_layer = store.field_pi[k - 1] if hasattr(store, 'field_pi') and k - 1 < len(store.field_pi) else None
+                pi_op = getattr(getattr(pi_layer, '_graph_matrix', None), 'op', None) if pi_layer is not None else None
+                pi_u = unused_outgoing_mass(pi_op.weight) if pi_op is not None and hasattr(pi_op, 'weight') else None
+                b_pi = unexplained_bias(field[src_slice], pi_u, prev_gain=prev_gain)
+            held_before = len(held) if held is not None else 0
             raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous,
                                               target_order=k, bands=bands, support=support, ascent=ascent, held=held,
-                                              source_seats=slice(start - caps[k - 1], start) if packed and caps[k - 1] else None)
+                                              source_seats=src_slice, incoming_bias=b_pi)
             addresses = inventory[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)
@@ -17831,6 +17873,17 @@ class ConceptualSpace(Space):
                 candidate = candidate * support.any(-1)[None, ..., None]
             if attachment is not None:
                 candidate = torch.maximum(candidate, field[start:end])
+            if normalize:
+                b_sigma = None
+                if use_unexplained:
+                    sigma_gain = held[-1].gain if (held is not None and len(held) > held_before) else (scales[-1] if scales else None)
+                    sigma_acts = held[-1].current if (held is not None and len(held) > held_before) else raw
+                    sigma_u = None
+                    if k - 1 < len(store.orders):
+                        sg_op = getattr(getattr(store.orders[k - 1], '_graph_matrix', None), 'op', None)
+                        sigma_u = getattr(sg_op, 'unknown', None) if sg_op is not None else None
+                    b_sigma = unexplained_bias(sigma_acts, sigma_u, prev_gain=sigma_gain)
+                candidate = concept_softmax(candidate, gains=scales, bias=norm_bias, incoming_bias=b_sigma)
             rank = symbols(candidate).amax(-1)
             score = None
             if p_rel is not None:
@@ -20838,6 +20891,8 @@ class ConceptualSpace(Space):
         import GraphPump
         if isinstance(subspace, GraphPump.Ascent):
             held = [] if not torch.is_grad_enabled() else None
+            subspace = subspace._replace(percepts=subspace.percepts.normalized(
+                enabled=getattr(self, 'normalize_percepts', False), bias=getattr(self, 'normalization_bias', False)))
             result = self.bound_content(subspace.percepts, subspace.previous, subspace.caps,
                                         proprio=subspace.proprio, attachment=subspace.attachment, held=held)
             # A partial window cannot be indexed as a complete order bank.

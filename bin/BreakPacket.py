@@ -131,7 +131,7 @@ class BreakPacket:
         if scope is not None:
             self._training_scope = None
             scope.close()
-            if self._delivery is not None:
+            if self._delivery is not None and getattr(self, 'mlx_page', None) is None:
                 self._delivery.prefetch()
 
     def after_checks(self, publish):

@@ -23,13 +23,13 @@ def test_shared_imagination_matches_independent_requests(monkeypatch):
                   Salience.visualize(owner, motor, [0, 1], signed=True, present_only=True),
                   Salience.visualize(owner, image, [0, 1]))
         return result, torch.autograd.grad(sum(t.square().sum() for t in result), fields)
-    expected = render([Salience.above(owner, x, charted=True) for x in fields])
+    expected = render([Salience.descend_orders(owner, x, charted=True) for x in fields])
     calls = []
-    above = Salience.above
+    above = Salience.descend_orders
     def count(owner, values, **kw):
         calls.append((values.size(1), kw['queries']))
         return above(owner, values, **kw)
-    monkeypatch.setattr(Salience, 'above', count)
+    monkeypatch.setattr(Salience, 'descend_orders', count)
     actual = render(Salience.imagine(owner, fields, present_only=(False, True, False)))
     assert calls == [(6, 3)]
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)

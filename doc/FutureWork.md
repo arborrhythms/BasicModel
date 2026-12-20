@@ -2884,3 +2884,69 @@ user's answer returns as a truth at their trust.
 ## Bayesian Sigma/Pi (moved from Item 0.5, 2026-12-18)
 
 The full four-valued Bayesian circuit proposal ([Bayesian Sigma/Pi](plans/2026-12-18-bayesian-sigma-pi.md)) — storing normalized joint tables $J[i,j] = P(A=i, B=j)$, four-valued $(F, G, d)$ evidence masses, shared-variable exact marginalization, and marginal-MAP vs Viterbi separation — is deferred to future work (Alec, 2026-12-18). A lightweight edge-mass / candidate-residual normalization for the $\Sigma$/$\Pi$ stack (without full Bayesian circuit machinery) is evaluated separately in Item 1.0.
+
+## Deferred Bugs and Test Hygiene from Items 1.0 and 0.5 (assigned to Claude, 2026-12-20)
+
+Moved out of [todo](../todo.md) so Item 1.0 can close on engineering/performance deliverables and Item 0.5 can focus on curriculum & assessment. **Owner: Claude.**
+
+### 1. Reading, Echo & Curriculum Bugs (from Item 0.5)
+
+- **Free-reading certification regression (without `fixation_gain`).** Two December 12 ArborStudio runs (`20261212-135834-d845de`, `20261212-140928-59d1f8`) reached `122/122` in both modes, while the later CPU cleanup run scored `22/122` sampled / `0/122` deterministic (enqueuing only one position `[2]`, `[0]`, `[0]`, `[0]` on the four required phrases). Reproduce with [test_reading_pretraining.py](../test/test_reading_pretraining.py) (`test_checkpoint_certifies_sampled_and_evaluation_reading`) on `data/XOR_grammar.xml`; restore `≥99%` sampled and deterministic validation/reload without supplying source order. Also repeat the four-pair CPU check ([Testing](Testing.md#cpu-reading-order-and-coverage)) after reload and on all 122 cases.
+- **Read-whole echo bug.** Without the delimiter mark, one model misses the same few look-alike words across rounds (`7–19` of `19`); with it, a second word is read back in place of the mark (`What.` → `WhatThat.`, usually `0/19`). Both also occurred on `8b18c7f803`.
+- **Opening/multiword collapse diagnostic.** Follow up the `[act, done]` / single-push response on multiword cues (`515`-case curriculum recheck, delayed recall & form recognition `0/8`, `rounds/sent=12.0 → 1.0`) documented in [Testing](Testing.md#developmental-chooser-and-metal-recheck-2026-12-14).
+- **Order transfer held-out critic.** The offline critic scored `0/81` held out because the held-out branch lights unseen columns (exploration fault); unary lift invented reverse inclusion and structural decoding lost four overlap inclusions under raw coordinatewise `part()`. See [Testing](Testing.md#placement-replay-and-order-transfer) and [Testing](Testing.md#downward-pi-bound-sleep-replay-and-the-age-150-audit-claudepost-downward-sweep-2026-12-19).
+- **Text cut shifting during lessons.** `.` becomes a delimiter at reading 61 (boundary weight starts at `-4.0` and gains `0.259` every 4 readings); ensure lessons stay resilient to emergent percept/concept innovations without hard-coding delimiter categories ([Testing](Testing.md#lesson-rounds-echo-and-the-flag-sweep-claudedefect-closure-round-2026-12-19)).
+
+### 2. Local Learning, Σ/Π & Exact Inverse Bugs (from Item 1.0)
+
+- **Stand-alone no-autograd XOR failure.** [test_inverse_sigma_pi.py](../test/test_inverse_sigma_pi.py) fails with loss `1.00001168` (same on `76e48e9480`).
+- **XOR readout under local learning.** `test_explicit_dimensions.py::TestXorExactCliReconstruction::test_output_mse_is_crisp` collapses to `0.5` since `e0e498163e` (`0.38/0.62` with all new defaults off).
+- **Exact Σ way back.** `SparseSigma4._complete_inverse` (`nonneg_both_lanes`) uses damping `1e-7`, scoring `1.4e-14` instead of `0` on `test_output_synthesis.py::test_numeric_field_inverse_scores_identity_and_a_changed_target`. Four exact patches broke 4–12 XOR certificates (`exact_sigma_refine.patch`, `exact_sigma_equilibrated.patch`, uncommitted).
+- **Unified Σ/Π default XML loss gap.** Investigate the `0.8271` vs `0.7472` gap ([Testing](Testing.md#sparse-training)) and the `0.33544 → 0.74418` MPS `bf16` `input_reconstruction` shift under local learning ([Testing](Testing.md#identity-credit-and-located-reading)).
+- **Σ/Π parameter coverage.** `test_sigmapi_tail.py` on `BasicModel_dev4096.xml` measures `90.78%` vs the `93%` bar ([Testing](Testing.md#lesson-rounds-echo-and-the-flag-sweep-claudedefect-closure-round-2026-12-19)); re-audit after sidecar/motor cleanup.
+- **Constituent lessons under the single pump.** Migrate `GraphTree.observe` legacy softmax/`only_rule` lesson tests to Bellman Q-cost; note `parallelWff` does not yet record lesson rounds.
+- **Native scan reconstruction divergence (`23087a81f7`).** Audit the `0.6275/0.7218 → 0.7572/0.9263` reconstruction jump (92.5–99.5% from `_opening_prediction` / removing `_refresh_window`, not order-0 normalization) on matched inputs ([Testing](Testing.md#native-mlx-and-single-pump-reconstruction)).
+
+- **Σ/Π predictors that still miss their bar** ([receipt and the list of 46 older failures](Testing.md#graph-state-sigmapi-offsets-and-inverse-credit-claudegraph-state-and-biases-2026-12-20)): one recalled sequence in eight at any width (`test_item13_sequence_learning.py`, four cases at the library seed), `test_learned_legality.py` (0.191 against 0.125, at a plateau), `test_grammar_word_learning.py::test_same_candidate_values_do_not_erase_operand_order`, `test_item18_expect.py` test_81 (a tie at 0.25), `test_item13_opening_transitions.py` (2).
+- **Fixed seed in library code.** `SigmaPi4Stack(seed=0)` (`bfdcc708fa`) gives every stack of one shape the same start. Removing it changes the start of every model.
+- **Stale subjects to retire or rewrite:** `CaseSelection` (`test_item18_tree_first.py`), `_reasoning_spaces` (`test_taxonomy_boundary.py`), the pinned catalogs of `test_grammar_schema.py` (5), the reader inventory of `test_operators_round4a0.py`.
+- **Reading one word names four concepts with no row or parts** (`test_item17_places.py`). Their creator is not found.
+
+### 3. Named Regressions, Untriaged & Intermittent Test Failures
+
+- **3 regressions from `9bb5e13eae` (flags on or off):**
+  - `test_item14_tree_read.py::test_the_loops_round_gives_the_chooser_the_tree`
+  - `test_item14_unit_delay.py::test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back`
+  - `test_item17_word_said_back.py::test_the_answer_depends_on_the_spoken_request`
+- **5 untriaged failures (also on `c234758a3f`):**
+  - `test_forgetting.py::test_unforced_grammar_turnover_reports_its_retained_occurrences`
+  - `test_item10_sentence_bricks.py::test_eager_compose_skips_inactive_field_operators_with_fixed_parity` (Inductor zero-size axis)
+  - `test_item10_stage3.py::test_registered_network_read_orders[False-True-linear, sigma_pi]`
+  - `test_item10_stage3.py::test_committed_schedule_gradients_and_registered_restart`
+  - `test_joint_objectives.py::test_real_sentence_roots_and_final_ends_have_same_canonical_roles`
+- **Single-test defects & contract updates:**
+  - `test_item17_code.py::test_48_the_lessons_concepts_told_apart`
+  - `test_reading_curriculum.py::test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scoring`
+  - `test_corpus_checkpoint.py::test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear` (`'FakeTensor' object has no attribute 'get_dtype'`)
+  - `test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams` (`reading_forest` `IndexError: pop from empty list` during contextual `read_sentence` at `bin/Assessment.py:417`)
+  - `test_doc_links.py` (4) in clones outside `~/github/claude` where `../../doc/Ethics.md` and `Freedom.md` are absent
+- **Weak-signal unseeded convergence.** `test_item13_sequence_exchange.py` (order-1 → order-0 mixed prior differs by `0.009–0.022`) and `test_item13_opening_transitions.py[linear]` (forecasts coincide to `1e-7` after `8192` steps).
+- **Intermittent & sweep-order failures:**
+  - Non-finite gradient on `look_network.ask_against_bias` in `test_item14_single_output.py::test_c_the_answer_cost_gives_the_request_a_gradient[sigma_pi]` (`1/4`) and `place_entries.where_entries` first step `~1e18`.
+  - Intermittent word read-back (`5` → `a`, unresolved first words of 4-word derivations in combined runs).
+  - Sweep-order `test_brick_host_boundary.py::test_packed_training_one_packet[1-8]`, `[2-4]`, `[2-8]`.
+  - `test_item10_sensory_surface.py::test_model_retains_both_sources_after_on_demand_look_and_imagination`.
+  - `test_output_path_supervised.py::test_native_answer_uses_owned_ideas_without_dense_symbol_state[True-development]`.
+  - Unseeded repeat of `test_parts_of_speech.py::test_kept_readings_alone_supply_argument_views` and ergodic zero-init check `test_parameter_draw_escapes_zero_symmetry_and_learns_clean_target[False]`.
+  - `test_order0_unions_alternative_percept_conjunctions` signed-lane regression and `test_item10_order_contract.py` vs [Testing](Testing.md) wording conflict.
+
+### 4. Legacy Cleanup, Device Quirks & Repo Hygiene
+
+- **Cold callers after retiring grammar `ask`:** migrate `test_item18_trust.py`, `test_item18_extend.py`, `test_item17_query.py`, `test_retire_mode.py`, and recheck `test_sentence_compose.py`. Retire legacy `SymbolField` (unused under default `singlePump`).
+- **Fixed seeds:** remove remaining `313` `manual_seed(` calls across `133` files under `test/`.
+- **Device quirks:** `_tiny_canonical_model` calls `init_device("cpu")` unconditionally (~230 callers); `Salience.descend`'s static chart caps accelerators at 4,096 lower-order rows while CPU is uncapped; `WhereRegistry.place`/`address` copy CPU inputs via `as_tensor`; `MLPTransformChooser`'s `fork_rng(devices=[])` advances the MPS RNG stream.
+- **Dangling `origin/codex/*` branches (19 audited against `e943ce1368`):**
+  - Retire 5 reviewed candidates: `codex/host-boundary-steps-bcd`, `codex/item11-independent-readers`, `codex/item11-age150-and-indexed-placement`, `codex/item10-salience-look`, `codex/item11-age2-curriculum`.
+  - Confirm and prune 9 appearing landed: `item10-stage1-conceptual-selection`, `item10-stage2-sensory-field`, `item10-stage3-pipelined-execution`, `item10-concurrent-roots-and-mereology`, `item11-ergodic-and-enqueue`, `item125-personality-eval`, `reverse-wording-probe`, `attention-sync-beta-act`, `item1-3-review-fixes`.
+  - Audit/retire 5 older/superseded: `sentence-stall-optimization`, `suite-cleanup-and-sweep`, `operator-inverses`, `bf16-requestread-oom`, `sequence-and-imagine-tests`.
+

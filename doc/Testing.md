@@ -10652,7 +10652,9 @@ active. Compare speeds on ArborStudio under matched load.
   iterative solves or native decompositions, and zero post-init Jacobi calls.
   Reconstruction was 0.7023586630821228 and 0.771428108215332. Fresh CPU
   reload certified age 1.00 in 90.88 s (speed 1.858, chart speed 2.597).
-  Scores were 8/8 one word, 8/8 form, 19/19 echo and 10/11 Felix.
+  Scores were 8/8 one word, 8/8 form, 19/19 echo and 10/11 Felix. With NormalizeConcepts
+also enabled a second fresh reload certified 1.00 with identical scores
+in 59.25 seconds.
 * The 120-round program matched its own rehearsal over four B=2 S=4 bricks.
   All had zero builds, empty replay differences and zero endpoint error.
   Waiting for peers took 8, 20, 20 and 8 lane-rounds. The all-done tails
@@ -11062,3 +11064,290 @@ Width 32 with a plateau window of 1,500 steps repaired three earlier misses, the
 **Sleep.** The order's Pi reads concept activations (`sparseGraph`), so an idea that no concept resembles teaches nothing. The Sleep tests gave none; with one concept every candidate bank moves.
 
 **Older failures that remain** (all fail at `76e48e9480`): `test_assessment.py`: `test_probe_restores_memory_clocks_parameters_and_random_streams`; `test_compiled_word_chunk.py`: `test_cuda_selects_region_compile_for_a_sentence_composing_model`; `test_explicit_dimensions.py`: `test_output_mse_is_crisp`; `test_forgetting.py`: `test_unforced_grammar_turnover_reports_its_retained_occurrences`; `test_grammar_schema.py`: `test_each_data_grammar_compiles_to_its_pinned_rule_tables[complete.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[default.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[ladder.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[shamatha.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[tied_reconstruction_output_benchmark.grammar]`; `test_graph_idea_homomorphism.py`: `test_taxonomic_codes_replicate_graph_mereology_after_placement_trials`; `test_identity_corpus.py`: `test_native_observer_uses_owned_individual_not_enclosing_sentence`; `test_item11_joint_candidates.py`: `test_paired_lesson_updates_shared_placement_and_survives_reload`; `test_item14_tree_read.py`: `test_clause_reads_modified_verb_then_object_then_subject`, `test_the_loops_round_gives_the_chooser_the_tree`; `test_item16_scene.py`: `test_s1_the_key`; `test_item17_code.py`: `test_48_the_lessons_concepts_told_apart`; `test_item17_echo.py`: `test_one_look_says_only_the_word_it_read`; `test_item17_look_network.py`: `test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read[sigma_pi]`; `test_item17_places.py`: `test_place_cones_expose_sensory_rows_without_allocating_concepts`; `test_item17_word_from_concept.py`: `test_the_leaf_filled_by_its_concepts_inverse`; `test_item17_word_said_back.py`: `test_the_answer_depends_on_the_spoken_request`; `test_item18_operators_a.py`: `test_73_lowered_word_keeps_its_selected_concept_through_an_event_close`; `test_item18_tree_first.py`: `test_2_first_document_matches_recorded_object_readings`; `test_joint_objectives.py`: `test_real_sentence_roots_and_final_ends_have_same_canonical_roles`; `test_layer_implicit_candidates.py`: `test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates[optimizer]`; `test_math_chain_section14.py`: `test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage`; `test_objective_ownership.py`: `test_trial_consumers_share_one_record_and_answer_cannot_write_it[optimizer]`; `test_operation_signatures.py`: `test_compose_classes_fix_their_positional_operands`; `test_operators_final.py`: `test_unary_lowering_reads_existing_order_without_minting_a_composing_argument`; `test_operators_round4a0.py`: `test_when_reader_inventory_covers_current_attribute_and_dynamic_readers`; `test_orders_learned.py`: `test_kept_clause_and_durable_row_read_the_predication_order[1-1]`, `test_kept_clause_and_durable_row_read_the_predication_order[2-2]`; `test_percept_expectation_final.py`: `test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_word_bricks`; `test_property_configuration.py`: `test_configuration_without_property_element_binds_at_first_sentence`; `test_reading_curriculum.py`: `test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scoring`; `test_reasoning_cde_model.py`: `test_reason_about_returns_honest_posture`; `test_recorded_compose_dispatch.py`: `test_recorded_dispatch_preserves_values_and_gradients_for_mixed_rows[True]`; `test_reduction_pressure.py`: `test_native_packed_unary_preference_still_records_every_sentence`; `test_reference_description.py`: `test_ordinary_description_keeps_its_phrase_and_scores_by_containment[headless]`, `test_ordinary_description_keeps_its_phrase_and_scores_by_containment[noun-head]`; `test_sigmapi_tail.py`: `test_basic_model_dev4096_pi_sigma_coverage_above_93_percent`; `test_stage_caches_retired.py`: `test_terminal_stm_snapshot_available_after_forward`; `test_stm_parse.py`: `test_live_sentence_uses_heads_and_device_costs_without_index_replay`; `test_stm_recon_from_cleared_cache.py`: `test_reverse_from_cleared_cache_is_drivable_and_decodable`; `test_taxonomy_boundary.py`: `test_model_taxonomy_entries_skip_global_vector_proposal_setup`; `test_understanding_reconstruct.py`: `test_runbatch_reverse_cost_equals_reconstruct_of_its_understanding`.
+
+### Native MLX and single-pump reconstruction
+
+Branch base `76e48e9480389481e16abb480f6edfc239c5cf60`. The graph uses
+sparse Sigma/Pi, downward Attention and a single pump. Saved recipes
+with retired flags are migrated at load. `NormalizePercepts` replaces
+`columnNormalizedSigmaPi` and covers percepts and symbols.
+`NormalizeConcepts` defaults to false.
+
+**Native runtime.** Install MLX on Apple silicon (tested with 0.33.0).
+`MODEL_COMPILE=mlx-native` keeps opening, the first tick, local updates
+and checked publication on PyTorch MPS. The recorder captures one
+stabilized ATen tick including the credit tape and local accumulators.
+It functionalizes mutations on fake tensors, traces the operator
+translation under `mx.compile` and reuses the compiled body. DLPack
+carries the actual data. An explicit MPS queue fence precedes MLX and
+the MLX result is evaluated before consumption by MPS. The host still
+dispatches ticks and handles admission. Unsupported translations raise.
+This path does not invoke the ExecuTorch interpreter.
+
+The runtime caches eight body layouts. Ticks may vary under a fixed
+layout. In three consecutive B=48 bricks the percept rows changed
+27 → 302 → 340, and state widths changed 8,221 → 8,253 → 8,251.
+`--prewarm-native` runs a disposable student on the same layouts and
+repeats with fresh weights. Report cold admission separately. A warm
+measurement is not a prediction for a corpus of unseen shapes.
+
+**Structural checks.** Tests cover all four combinations of the two
+normalization flags on seen and held-out branches. Stored coordinates,
+native witnesses and positive extension support had zero lost or
+invented inclusions. Raw amplitude comparisons on the overlapping-kind
+fixture still lose four inclusions when parent mass splits across
+children. This is why raw cross-order activation is unsuitable for
+`part`. Percept normalization also changes the model input scale.
+Compare reconstruction and throughput separately.
+
+
+**ArborStudio BF16 results.** B=48 S=4 with one process on the GPU,
+0.35 high watermark and the same four seeded math_chain bricks. Brick
+0 warms up. Bricks 1–3 contain 2,400 words. The supplied historical
+Inductor baseline was 122.33 words/s.
+
+| Configuration | Steady seconds | Words/s | New graphs | Maximum boundary driver MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Inductor, NormalizePercepts | 24.712 | 97.12 | 0 | 7,976 |
+| Inductor, both normalization flags | 24.753 | 96.96 | 0 | 7,976 |
+
+Native MLX completed the same 2,400 steady words in 18.214 s,
+**131.77 words/s** (+7.7% against 122.33). The 477 recurrent ticks
+took 7.643 s (16.02 ms/tick). The caller thread spent 4.513 CPU s
+in scan execution and 9.794 CPU s across the three full bricks.
+MLX peak allocation was 1,275 MiB. Driver memory sampled every 20 ms
+peaked at 9,875 MiB including rehearsal. Sampling can miss short peaks.
+These memory figures overlap and should not be summed.
+
+Rehearsal achieved 105.37 words/s with three additional layouts after
+Brick 0. The rerun matched all four layouts and recorded zero steady
+graphs and zero scan rebuilds. An earlier warm attempt failed the
+warmth check on Brick 3 with one rebuild. The precise source of that
+layout change remains open. The standalone native scan probe matched
+both replay lengths including state mutations on Metal.
+
+On the second profiled brick, the 640 Pi calls took 231.90 ms over
+160 rounds (1.449 ms/round). This misses 1.28 ms. The address scatter
+is gone. Every input seat occurs at most once per lane. Two compact
+matrix products read the powers and check support. A required factor
+also witnesses presence. With no required factors, any positive edge
+can witness presence. An empty established bank can skip the strict
+product without suppressing candidate reads. The zero proof is versioned,
+survives device moves, and is republished via the existing packet.
+The old first-move invalidation caused two extra graphs on Brick 1.
+
+The B=8 S=4 MPS eager audit recorded zero reads before, at and after
+the producer packet, zero direct, iterative or native decompositions,
+and zero post-initialization Jacobi calls. The host still receives the
+queued delivery between bricks. A fresh MM_early reload certified age
+1.00 in 58.72 seconds with percept normalization. Scores were 8/8 one
+word, 8/8 form, 19/19 echo and 10/11 Felix.
+
+**Numerical limits.** Local CPU BF16 B=48 reconstructed at 0.7890181541
+and 0.9373238683. On ArborStudio the first two Inductor losses were
+0.7571761012 and 0.9262774587. Native MLX produced 0.7571506500 and
+0.9262774587 in the first warm replay attempt. Exact CPU reproduction
+remains open. Equal seed and inputs do not guarantee identical device
+random draws or reductions. With identical captured CPU inputs to one
+B=16 scan tick during development, integer and Boolean outputs matched,
+but 31 floating outputs differed by up to 0.000003815. This comparison
+does not establish equal learned weights. The higher reconstruction loss
+compared with the previous architecture requires follow-up independently
+of backend drift.
+
+**CPU checks.** The core, defaults, parthood and document suites passed
+313 tests in 190.97 seconds. Both real two-brick CPU FX/eager parity cases passed.
+The extra inverse, geometry and pre-lock suites passed 31 tests with
+one failure. The no-autograd XOR predictor ended at 1.000011682510376
+against a required loss below 0.25, identical on the unmodified base
+commit. Independent CPU reference forecasts use double precision for
+the uncharted gradient path to prevent GEMV/GEMM rounding differences
+from being amplified near zero factors. The single-reading query
+isolation test passed 60 repeated trials after this change.
+
+**Reproduction.** Install MLX in the Python environment or add its
+installation directory to PYTHONPATH. Use the project virtual environment.
+
+```sh
+export BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export MODEL_COMPILE_MODE=max-autotune-no-cudagraphs BASICMODEL_MPS_FUSE=64 BASICMODEL_MPS_IOBUF=24 BASICMODEL_MPS_AGGRESSIVE=1
+MODEL_COMPILE=inductor .venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 4 --require-warm
+MODEL_COMPILE=inductor .venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 4 --require-warm --normalize-concepts
+MODEL_COMPILE=inductor .venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 2 --profile-graph --require-warm
+MODEL_COMPILE=mlx-native .venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 4 --prewarm-native --require-warm
+MODEL_COMPILE=mlx-native .venv/bin/python test/probe_native_scan.py
+MODEL_COMPILE=none .venv/bin/python -u test/probe_brick_host_boundary.py --tree-pump --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 4 --submit-every 0 --timeline --bricks 2 --batch-size 8 --queue-audit --solve-audit --decomposition-audit --aten-census
+MODEL_COMPILE=none .venv/bin/python -u bin/Teacher.py --gate --model data/MM_early.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic
+sed 's#<architecture>#<architecture><NormalizeConcepts>true</NormalizeConcepts>#' data/MM_early.xml > ../MM-normal.xml; MODEL_COMPILE=none .venv/bin/python -u bin/Teacher.py --gate --model ../MM-normal.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=bf16 python -u test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 2
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off
+python -m pytest -q --tb=short test/test_sparse_graph.py test/test_model_defaults.py test/test_single_pump.py test/test_attention_downward.py test/test_open_attend.py test/test_shared_imagination.py test/test_salience_work.py test/test_parthood_lesson.py test/test_no_backprop_everywhere.py test/test_doc_links.py test/test_document_covers.py
+python -m pytest -q --tb=short test/test_mlx_training.py::test_two_real_training_bricks_match_cpu_eager
+python -m pytest -q --tb=short test/test_inverse_sigma_pi.py test/test_concept_geometry.py test/test_pre_gpu_lock.py
+```
+
+### Compiled round and brick boundaries
+
+The opt-in training runtimes require a queued text ring, no backpropagation
+and the Sigma/Pi cost critic. Leave roundsPerCommit at zero. They disable
+per-operation compile wrappers. An unsupported operation fails the run.
+
+| MODEL_COMPILE | Unit submitted to the compiler | Who drives recurrence |
+| --- | --- | --- |
+| inductor-round | Complete stabilized round, including local learning accumulators | Python issues one call per recurrent tick |
+| inductor-brick | Opening, first choice, loop, closing, packet and weight proposals | Inductor higher-order while loop |
+| mlx-brick | Same transaction as one outer mx.compile call | Fixed count traced into MLX |
+| mlx-native | Stabilized round only | Python with four-tick asynchronous submission |
+
+One compiled program can launch many GPU kernels. The host admits input
+and topology, binds tensors, supplies exploration draws, checks the queued
+packet and releases successful writes. The recorder still constructs the
+binding graph on each admission. Reuse requires the same layout. Look at
+`compiled.rebuilt` and `program_rebuilds` in the benchmark. Direct FX
+compilation does not increment Dynamo's graph count. Use
+`--prewarm-native --require-warm` to reject builds during measurement.
+
+```sh
+export BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 BASIC_AUTOLOAD=0
+export MODEL_AMP=off PYTHONPATH=bin:test TORCHINDUCTOR_COMPILE_THREADS=1
+MODEL_COMPILE=none python -m pytest -q test/test_compiled_brick.py test/test_break_packet.py test/test_mlx_training.py::test_standalone_scan_lowers_only_recurrence_and_rebinds test/test_mlx_training.py::test_live_training_pages_match_eager_and_lower test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py
+MODEL_COMPILE=inductor-round python -u test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 2 --batch-size 1 --bricks 2 --submit-every 0
+BASICMODEL_DEVICE=mps MODEL_COMPILE=mlx-brick python test/test_compiled_brick.py
+```
+
+On the CPU B=1 S=2 test the complete Inductor round had 8,305 FX nodes.
+The 71 recurrent calls took 1.270 and 1.226 seconds per brick after
+compilation. Both bricks compiled distinct layouts. Reconstruction was
+0.8316206932067871 and 0.9003061056137085, identical to the full-page FX
+reference. The five-tick transaction tests on CPU Inductor and Metal
+MLX checked accepted and rejected proposals with one cached program.
+
+The generated Inductor wrapper may drive a Python while loop even
+when the compiler receives a single higher-order graph. Its loop
+counter is host-local, depends only on the admitted length and does
+not inspect device completion masks. CPU code generation on PyTorch
+2.15 raised a missing-buffer error during outer-loop fusion. The CPU
+brick splits those fused nests after scheduling and preserves fusion
+within each nest.
+
+ArborStudio MLX BF16 B=1 S=2, 0.35 high watermark, seed 1. The full
+72-round schedule spent over three minutes in compilation before I
+stopped it. Process samples found MLX in compile_fuse. A separate run
+with MLX_MAX_FUSE_DISTANCE=8 and MLX_COMPILE_RECOMPUTE=0 remained in
+that pass after 90 seconds. Shorten the schedule to distinguish compiler
+cost from runtime correctness.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+MODEL_COMPILE=mlx-brick python test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 2 --batch-size 1 --bricks 2 --submit-every 0 --attention-budget 6 --prewarm-native --require-warm
+```
+
+At six rounds the two compiled transactions each handled a complete
+sentence including opening, five further choices and learning. The
+first cold run with both layouts took 35.72 and 19.75 seconds. MLX
+reconstruction was 0.7830151916 and 0.8373807073 against MPS eager
+0.7830151320 and 0.8377693295. This fails exact parity. The earlier
+131.77 words/s result remains specific to the recurrent scan.
+
+In the prewarmed run, Brick 0 still rebuilt. Brick 1 reused its program
+and ran in 4.732 s (0.634 words/s compared with 3.029 eager). The compiled
+call including synchronization and DLPack took 0.147 s. About 97% of
+wall time remained outside it, including re-recording and binding the
+page. The next step is to bind a stable admission table without recording
+the Python setup and publication paths again. A six-round schedule is
+a compiler test and gives no B=48 S=4 throughput estimate.
+
+The focused CPU tests above passed 179 cases. The Metal transaction
+probe also tested exact signed 64-bit slice replacement. Narrowing
+payloads in that operation had rejected two valid ledger values.
+
+For the CPU full-brick check, repeat the Inductor benchmark above with
+`MODEL_COMPILE=inductor-brick`. The 36,003-node outer graph completed
+72 rounds (opening plus 71 recurrent ticks), two sentences and eight
+words in one program invocation. Execution took 2.456 s. Cold wall
+time including admission and compilation was 902.697 s with one
+compiler worker on a loaded machine. Reconstruction was 0.8316207528,
+one float32 increment above the FX reference. I stopped the second
+layout's compilation. No warm full-brick CPU rate or MPS Inductor
+whole-brick performance is claimed.
+
+## Scale neurons and three-stage MLX training
+
+On base `2f2f929661`, a scale neuron is a separate scalar channel per lane and independent reading. Its incoming edges measure only the other neurons. Neither membership, parthood nor the competition itself includes this channel. Percept and symbol partitions save the actual divisor, including the guard above unit mass. Recovery multiplies by that divisor. A symbol's delayed and bias inputs stay outside this operation. Concept softmax instead loses a common additive offset. The opening records log Z for each order and reading and the order-zero spelling inverse restores positive entries with log(p) + log Z. Inactive poles stay zero. This recovers scale in real arithmetic, subject to quantization and underflow. It cannot undo clipping, deletion of support, a rank-deficient projection or a merge across readings.
+
+The located opening previously inherited a pooled attention delta and decoded through separately bounded for/against gates. The current pump separates the bounded gate for the next encounter from the signed order-zero projection for spelling. It restores scale after the inverse. Local Sigma learning compares like-scaled observations and predictions. There is one graph descent with two order-zero reads on opening.
+
+ArborStudio B=48 S=4 BF16 ablation, seed 1. Restoring the old independent opening charge alone produced 0.685730 / 0.924095. Also disabling percept normalization while retaining symbol normalization yielded 0.627505 / 0.721850 / 0.781563 / 0.751829. A located signed read in the ordinary pump with the same percept bypass gave 0.627505 / 0.719204 / 0.781196 / 0.761480. These experiments kept the retired forward refresh disabled. The effect of normalization depends on how the inverse is read.
+
+For reproduction use `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 MODEL_COMPILE_MODE=max-autotune-no-cudagraphs BASICMODEL_MPS_FUSE=64 BASICMODEL_MPS_IOBUF=24 BASICMODEL_MPS_AGGRESSIVE=1 PYTHONPATH=bin:test` in the environment with MLX installed.
+
+```sh
+bench() {
+  .venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 4 "$@"
+}
+MODEL_COMPILE=inductor bench --require-warm
+MODEL_COMPILE=mlx-brick BASICMODEL_PROFILE_STAGES=1 bench --prewarm-native --require-warm
+sed 's#<architecture>#<architecture><NormalizeConcepts>true</NormalizeConcepts>#' data/MM_early.xml > "$TMPDIR/MM-normal.xml"; MODEL_COMPILE=none .venv/bin/python -u bin/Teacher.py --gate --model "$TMPDIR/MM-normal.xml" --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic
+```
+
+MLX opening, one recurrent tick and commit have separate compiled functions. Array arguments cross stages on device. The scan submits asynchronously every four ticks. Stage profiling adds synchronization at the two boundaries. The tensor directory still intercepts Python dispatch to identify the layout on each admission. Only a matching signature avoids FX construction. The tiled schedule still needs PumpPrograms until its replacement passes replay and performance gates.
+
+An intermediate B=48 S=4 trial before the final scale and placement changes used 159 scan ticks. The MLX cache was bounded to 128 MiB after publication ran out of shared memory. Peak MLX allocation was 8,210 MiB. The MPS driver and MLX allocator report different pools. The warm gate rejected this run.
+
+| Measured brick | words/s | open ms | scan ms | commit ms | caller CPU s | rebuilt |
+|---|---:|---:|---:|---:|---:|---|
+| 0 | 11.76 | 4577 | 4155 | 1843 | 65.65 | yes |
+| 1 | 31.68 | 660 | 4416 | 703 | 22.73 | no |
+| 2 | 8.32 | 6409 | 4946 | 13928 | 91.20 | yes |
+| 3 | 7.53 | 9763 | 5485 | 14880 | 99.25 | yes |
+
+Brick 3 contained 354,939 recorded instructions versus 354,451 in rehearsal. Reuse would have been unsafe. Brick 2 had the same count but failed the full signature check. Fix the variable outer workload and make live output ports explicit before retrying. Even the cache hit spent 25.54 s end to end for 5.80 s inside the three stages. Full BF16 weight parity remains open.
+
+With the scale channels and packed Pi exponent/support reads on ArborStudio, MPS BF16 Inductor measured **104.18 words/s** over 2,400 words in 23.036 s, zero steady graphs and zero program rebuilds. The four input reconstruction losses were **0.626297 / 0.700259 / 0.610066 / 0.638670**. These are below the historical references but are different trajectories. Boundary driver samples reached 7,999 MiB. The 122 words/s gate is still open. A fresh MM_early reload with NormalizeConcepts enabled passed **age 1.00** in 60.74 s with one word 8/8, recognise a form 8/8, own-look echo 19/19 and Felix 10/11. This was a text test, before adding neutral gain for independently joined scalar readings.
+
+A synchronized two-brick `--profile-graph` run measured 640 Pi calls in 160 rounds. Pi took 224.81 ms (1.405 ms/round), above the 1.286 ms reference. Sparse Sigma took 579.86 ms, the percept-row read 626.10 ms and imagination 553.93 ms.
+
+A CPU FP32 dispatch audit with `python test/probe_activation_clamps.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 2 --batch-size 1 --bricks 2 --submit-every 0` counted actual changes across ATen floating clamps. Swapping only the opening manifest back to the base implementation clipped 1,148 negative inverse entries to zero (minimum −0.0312865). The new manifest clipped zero values at that gate across 144 calls. Reconstruction changed from 0.831621 / 0.900306 to 0.710548 / 0.538719. The comparison includes the choice of inverse, delayed inputs and scale restoration. It does not isolate clipping alone. The upward Pi and Attention bounds left all inputs unchanged. The inverse Pi nonnegative floor changed 6,183 entries (minimum −2.37e−7). One memory-trace input exceeded 1 by 1.43e−6. Numerical log floors, masked arguments and unused branches are not evidence of semantic saturation.
+
+CPU regression run under `BASICMODEL_DEVICE=cpu MODEL_AMP=off MODEL_COMPILE=none BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test` covered sensory cortex, parthood, single pump, open and downward attention, sparse graph, local learning, defaults, docs, compiled brick, pump programs and placement. It passed 341 tests and caught one unnormalized five-result unpack regression. Restoring that return contract gave **62 passed** in `python -m pytest -q test/test_resident_mlx.py test/test_sparse_graph.py test/test_placement_surface.py test/test_activation_placement.py`. Separate doc links and document covers run passed 157 tests.
+
+After the scalar join adjustment, `python -m pytest -q test/test_resident_mlx.py test/test_item18_perceptual_scalar.py test/test_doc_links.py test/test_document_covers.py` passed 175 tests.
+
+## Resident dispatch and divisive normalization
+
+The MLX engine keeps up to eight recurrent programs separately from the outer admission cache. Only tensor-port programs with matching code, shapes, dtypes, devices and strides qualify. A changed outer page can still require recording and lowering. The CPU cache test varies weight values, stride and arithmetic. It cannot establish native warm reuse.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_resident_mlx.py test/test_mlx_training.py test/test_compiled_brick.py test/test_doc_links.py test/test_document_covers.py --tb=short
+export TMPDIR=/private/tmp/wff-ind-whole TORCHINDUCTOR_COMPILE_THREADS=1
+mkdir -p "$TMPDIR"
+TORCHINDUCTOR_CACHE_DIR="$TMPDIR/cache" python -m pytest -q test/test_compiled_brick.py --tb=short
+```
+
+199 passed on the first run. Both Inductor tests encountered a stale precompiled C++ header in the shared cache and passed on rerun with the isolated cache. Recheck B=48 S=4 native warm reuse across four distinct admissions, BF16 weight carry, Pi timing and words/s on ArborStudio before retiring the recorded fallback.
+
+CPU follow-up on `2f2f929661`. This branch includes the earlier three-stage MLX changes. Local verification used `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test TORCHINDUCTOR_COMPILE_THREADS=1` and an isolated Inductor cache. No ArborStudio jobs were run for this follow-up.
+
+The unit neuron and both evidence poles share a divisor. With `normalizationBias=true`, one unit joins the percept or symbol competition, and the gain is `1/(1+sum(x))`. The normalized evidence plus gain sums to one. On conceptual softmax the unit has logit zero and competes with the live poles. Inverse division by the neuron's activation recovers relative magnitudes before the inverse chart. When disabled the divisive stage returns unit gain. The gain belongs to the observation, independently of how much weight a candidate can still claim. It has no concept ID. A unit reference protects against empty sums, not singular projections. Coupling the reference to incoming unused edge mass is a separate experiment.
+
+With a fresh MM_early model and both normalizations enabled, the reference participating in the competition passed a reload at age 1.00 in 45.07 s (one word 8/8, recognition 8/8, echo 19/19, Felix 10/11). The earlier version retaining a reference outside the competition also passed, in 57.90 s. The following matched CPU sweeps used two measured bricks (29 words) after one warm-up. CPU load varied. These are diagnostics, not hardware acceptance.
+
+```sh
+python bin/Teacher.py --gate --model data/MM_early.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic
+pump() { python test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 2 --batch-size 2 --bricks 3 --submit-every 0 "$@"; }
+pump --normalization-bias --normalize-concepts
+pump --no-normalization-bias --no-normalize-concepts
+pump --no-normalize-percepts --no-normalize-concepts
+```
+
+| Competition | words/s | Reconstruction 0 / 1 / 2 |
+|---|---:|---|
+| Unit bias, both stages | 3.80 | 0.63252 / 0.69286 / 0.47121 |
+| Prior percept partition only | 4.05 | 0.63293 / 0.69545 / 0.74771 |
+| Both off | 4.47 | 0.63462 / 0.70565 / 0.76995 |
+
+The resident directory discards dead temporary views before constructing its key and retains side effects. A separately compiled 16-unit member-learning tile plus a short remainder replaces the other long FX unroll. CPU tests compare all five carries and the side history bitwise at 1, 16, 81 and 160 units. The no-promoted-edge Pi case batches the support and exponent contractions. Prefix reads combine the child indices and seat projections. The CPU suite for resident, sparse, parthood, pump, compiled brick, defaults and docs passed 253 tests. The earlier MLX training, resident and sparse run passed 74 tests. The two tree-read failures reproduced unchanged on the base. Antigravity still needs full-model weight parity, signature stability across Brick 3, admission CPU time, Pi below 1.28 ms/round and warm B=48 S=4 speed. No retirement of the tiled VM until those gates pass.

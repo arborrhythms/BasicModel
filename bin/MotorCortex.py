@@ -179,21 +179,7 @@ class MotorNetwork(nn.Module):
         self.stages = nn.ModuleList()
         inputs = self.fields_width + 8 + encoding.proprio_width + encoding.stm_width
         self.four_lane = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4
-        self.sparse = (SparseMotor(self.fields_width, encoding.proprio_width, self.query_width + WHERE_WIRES)
-                       if (TheXMLConfig.get('architecture.singlePump', default=True) or
-                           TheXMLConfig.get('architecture.synchronousRounds', default=False)) else None)
-        for i in range(depth if self.sparse is None else 0):
-            last = i == depth - 1
-            outputs = self.query_width + WHERE_WIRES if last else self.width
-            if self.four_lane:
-                from SigmaPi4 import SigmaPi4Layer
-                layer = SigmaPi4Layer(inputs, self.width, outputs, reduce_output=last,
-                                      ergodic=ergodic, certainty=certainty)
-            else:
-                from Legacy import SigmaPiLayer
-                layer = SigmaPiLayer(inputs, self.width, outputs)
-            self.stages.append(layer)
-            inputs = outputs
+        self.sparse = SparseMotor(self.fields_width, encoding.proprio_width, self.query_width + WHERE_WIRES)
 
         # Keep the extra input channels silent until the first update,
         # without zeroing a Pi membership (abs has zero derivative there).
@@ -201,8 +187,7 @@ class MotorNetwork(nn.Module):
         self.proprio_scale = nn.Parameter(torch.zeros(encoding.proprio_width))
         self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
         self.selection = nn.Parameter(torch.zeros(self.rows, 2))
-        self.temporal_selection = (nn.Parameter(torch.zeros(8, 2))
-                                   if TheXMLConfig.get('architecture.singlePump', default=True) else None)
+        self.temporal_selection = nn.Parameter(torch.zeros(8, 2))
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
         # Temporal contrast across opening/delayed frames on unit-normalized coordinates.

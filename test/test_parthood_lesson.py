@@ -82,7 +82,7 @@ def test_overlapping_projection_and_structural_witnesses_are_audited_separately(
     from ConceptPlacement import positions
     get = TheXMLConfig.get
     monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **kw:
-                        normalized if key == 'architecture.columnNormalizedSigmaPi' else get(key, *a, **kw))
+                        normalized if key == 'architecture.NormalizePercepts' else get(key, *a, **kw))
     cs = _cs(nS=128, order=3)
     rows = [_mint_row(cs, k, cs.new_concept()) for k in (0, 0, 0, 0, 1, 1)]
     readable(cs, *rows)
@@ -100,3 +100,41 @@ def test_overlapping_projection_and_structural_witnesses_are_audited_separately(
     # losing all 4 overlap inclusions under raw coordinatewise part().
     assert report['visualize'] == dict(lost=expected_lost, invented=0)
     assert report['empty'] == 0
+
+
+@pytest.mark.parametrize('percepts', [False, True])
+@pytest.mark.parametrize('concepts', [False, True])
+def test_normalization_preserves_native_witnesses_and_extension_support(percepts, concepts):
+    from SigmaPiOperator import concept_softmax, partition
+    for lesson in (branch(False), branch(True)):
+        domain = lesson.domain
+        native, decoded = domain.native.clone(), domain.decoded.clone()
+        indices = torch.arange(len(native))
+        # Each query has its own activation page. A control may activate
+        # more than one coordinate in its order, including the shared atom.
+        field = lesson.field.permute(2, 0, 1)
+        values = torch.stack((field, torch.zeros_like(field)), -1)
+        if percepts:
+            values = partition(values, (0, -1))
+        if concepts:
+            values = concept_softmax(values)
+        assert torch.equal(values > 0, torch.stack((field.bool(), torch.zeros_like(field).bool()), -1))
+        if percepts or concepts:
+            assert (values.sum((0, -1)) <= 1).all()
+        common = lesson.visualize(lesson.visualize(values[..., 0].permute(1, 2, 0))).sum(1)
+        assert torch.equal(common > 0, decoded > 0)
+        assert torch.equal(native, domain.native) and torch.equal(decoded, domain.decoded)
+        assert torch.equal(domain.witnesses(indices, downward=True).T, lesson.included)
+        assert torch.equal(domain.witnesses(indices, downward=False), lesson.included)
+        assert audit(domain, common.gt(0).float(), lesson.included)['visualize'] == dict(lost=0, invented=0)
+
+
+def test_concept_competition_is_local_and_preserves_vacuous_inputs():
+    from SigmaPiOperator import concept_softmax
+    values = torch.zeros(3, 2, 4, 2)
+    values[:2, 0, 0] = 1.
+    values[0, 1, 3, 0] = .2
+    expected = torch.zeros_like(values)
+    expected[:2, 0, 0] = .25
+    expected[0, 1, 3, 0] = 1.
+    assert torch.equal(concept_softmax(values), expected)

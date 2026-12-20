@@ -1061,17 +1061,17 @@ class InverseConceptualOrderTrainer:
         if target_concepts is not None:
             c_settled = c_settled + cfg.settle_rate * (target_concepts.to(c_settled) - c_settled)
 
-        # 2. Fast bidirectional settling rounds between bottom-up reads and top-down Salience.above
+        # 2. Fast bidirectional settling rounds between bottom-up reads and top-down Salience.descend_orders
         n_settle = max(1, int(cfg.settle_steps)) if cfg.settle_steps > 0 else 0
         for _ in range(n_settle):
-            above_prop = Salience.above(cs, c_settled, charted=True)
+            above_prop = Salience.descend_orders(cs, c_settled, charted=True)
             c_settled = ((1.0 - cfg.settle_rate) * c_bottom + cfg.settle_rate * above_prop).clamp(0.0, 1.0)
             if target_concepts is not None:
                 cap0 = cs._order_caps()[0]
                 c_settled[cap0:] = target_concepts[cap0:].to(c_settled)
 
         # 3. Top-down inverse projection down to Order 0 and percepts
-        down_concepts = Salience.above(cs, c_settled, charted=True) if n_settle == 0 else c_settled
+        down_concepts = Salience.descend_orders(cs, c_settled, charted=True) if n_settle == 0 else c_settled
         # Order-0 expectation back onto percept rows (charted inverse)
         o0_n = cs.order_zero.nOutput
         o0_sum_tgt = bounded_atanh(down_concepts[:o0_n].clamp(-0.999, 0.999), EPS_LOG) if cs.order_zero.nonlinear else down_concepts[:o0_n]

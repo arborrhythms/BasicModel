@@ -74,6 +74,7 @@ for the full design, [Params](doc/Params.md) for XML knobs, and [Testing](doc/Te
 | [Ergodic](doc/Ergodic.md) | Gradient energy sensor, adaptive exploration, factor-level noise injection |
 | [Testing](doc/Testing.md) | The bounded test runner, test tiers, and the rules for tests and measurements |
 | [ModelAge](doc/ModelAge.md) | The chart of tasks a model must learn to qualify for a mental age |
+| [Corpus survey](doc/CorpusSurvey.md) | Survey of developmental, visual (MNIST/EMNIST/Omniglot/Tiny ImageNet/dSprites), Blocksworld, and exam corpora |
 
 ### Foundations, Personas & History
 

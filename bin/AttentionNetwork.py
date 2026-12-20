@@ -276,17 +276,15 @@ class AttentionNetwork(nn.Module):
             self.proprio_proj = silent(encoding.proprio_width)
             self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.lagged_rounds = bool(TheXMLConfig.get('architecture.laggedRounds', default=False))
-        self.synchronous_rounds = (TheXMLConfig.get('architecture.singlePump', default=True) or
-                                   TheXMLConfig.get('architecture.synchronousRounds', default=False))
+        self.synchronous_rounds = True
         if self.synchronous_rounds and self.lagged_rounds:
             raise ValueError('synchronousRounds cannot use laggedRounds')
         staged = self.synchronous_rounds or TheXMLConfig.get('architecture.pipelinedRounds', default=False)
         if self.lagged_rounds and not staged:
             raise ValueError('laggedRounds requires pipelinedRounds')
         if self.sigma_pi_critic:
-            if not (TheXMLConfig.training('noBackprop', False)
-                    and TheXMLConfig.get('architecture.singlePump', default=True)):
-                raise ValueError('sigmaPiCostCritic requires noBackprop and singlePump')
+            if not TheXMLConfig.training('noBackprop', False):
+                raise ValueError('sigmaPiCostCritic requires noBackprop')
             self.viterbi_credit = True
             self.encoder.requires_grad_(False)
         else:
@@ -337,7 +335,7 @@ class AttentionNetwork(nn.Module):
         from util import TheXMLConfig
         self.downward = None
         self.field_width = 0
-        if TheXMLConfig.get('architecture.attentionDownward', default=True) and encoding.concept_dim:
+        if encoding.concept_dim:
             # Two query directions per conceptual order. Project only onto
             # the packed codebook, so seat churn never resizes parameters.
             orders = len(encoding.order_caps)

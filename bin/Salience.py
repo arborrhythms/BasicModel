@@ -12,7 +12,7 @@ reconstruction takes too (:func:`FieldReverse._reverse_core`):
 * the request is over concepts: entry ``r`` is concept row ``r``'s ask, of
   any order;
 * above order zero the orders are undone one by one, the top order first
-  (:func:`above`): each row below keeps its own value, plus what the
+  (:func:`descend_orders`): each row below keeps its own value, plus what the
   order's inverse returns of the difference between each active concept's
   value and what it reads of the rows as they stand: the kinds' Sigma by
   its way back, each column's change given to its lanes, the symbols' Pi by its way back in
@@ -61,8 +61,8 @@ def concepts_asked(owner, request, previous=None):
     """Each concept's request with what reaches it from above order zero,
     ``[V, B, 2]``: the request over concepts ``request`` ``[V, B, 2]``
     (entry ``r`` concept row ``r``'s ask, of any order) taken down the
-    first stage of :func:`reverse` (:func:`above`)."""
-    return above(owner, _at_concepts(owner, request), previous=previous)[:, :, 0]
+    first stage of :func:`reverse` (:func:`descend_orders`)."""
+    return descend_orders(owner, _at_concepts(owner, request), previous=previous)[:, :, 0]
 
 
 def _at_concepts(owner, request):
@@ -89,24 +89,6 @@ def _lower_rows(values, lo, capacity=512):
         active = active.index_select(0, ids)
         lower = lower.index_select(0, ids)
     return torch.where(active[:, None, None, None], lower, 0.), ids
-
-
-def _refresh_window(owner, store, order, sigma, cached, original, values):
-    """Refresh from the current order's activations after the attention edit."""
-    a, b = sigma.source_range
-    old = original[:, a:b].transpose(0, 1).unsqueeze(2)
-    new = values[a:b]
-    dirty = (old != new).any((0, 2, 3))
-    layer = store.field_pi[order - 1]
-    if free(values) and not dirty.any():
-        return cached._replace(operands=new.movedim(0, -1))
-    core = getattr(owner, '_compiled_activation_refresh', _activation_refresh)
-    return core(sigma._graph_matrix, layer._graph_matrix, cached, values, new, dirty)
-
-
-def _activation_refresh(bank, pi, cached, values, source, dirty):
-    # The local learning receipt is a view of this order's actual inputs.
-    return bank.refresh(cached, values, source.movedim(0, -1), pi, dirty)
 
 
 def inverse_logs(held, delta, valid, log_dtype, tiny):
@@ -136,7 +118,7 @@ def updated_lanes(own, routed, log_dtype, tiny, ceiling=None):
     return torch.where(direct > relative, direct, relative)
 
 
-def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None, percept_field=..., compact_learning=False, held=(), original=None):
+def descend_orders(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None, queries=1, learning=None, percept_field=..., compact_learning=False, held=(), original=None):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -164,6 +146,16 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     if not torch.compiler.is_compiling() and not store.nnz and not any(
             hasattr(layer, 'full_start') for layer in store.orders):
         return (values, torch.zeros_like(values)) if return_delayed else values
+    # An independent forecast can switch between GEMV and GEMM when
+    # queries are batched. A small change in the residual near a missing
+    # Pi factor is amplified by log division. Keep the entire CPU reference
+    # descent in one precision, including its gradients and partition sums.
+    if (not charted and not held and values.device.type == 'cpu'
+            and values.dtype == torch.float32 and torch.is_grad_enabled()
+            and not hasattr(store.orders[0], '_graph_matrix')):
+        values = values.double()
+        if previous is not None:
+            previous = previous.double()
     V, B = values.shape[:2]
     if isinstance(queries, bool) or not isinstance(queries, int) or queries < 1 or B % queries != 0:
         raise ValueError('queries must divide the stream batch width')
@@ -207,7 +199,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     delayed_trace = values.new_zeros(N + 1, *values.shape[1:]) if return_delayed else None
     has_field_pi = hasattr(store, 'field_pi') and hasattr(owner, '_field_pi_columns')
     bands = support = None
-    if has_field_pi and not store.field_pi[0].activations:
+    if has_field_pi and not held and (not charted or not store.field_pi[0].activations):
         pf = getattr(owner, '_percept_field', None) if percept_field is ... else percept_field
         expected_span = (B_stream, values.shape[2], 2)
         if (pf is not None and getattr(pf, 'values', None) is not None
@@ -217,7 +209,8 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 and pf.where.shape == expected_span
                 and pf.when.shape == expected_span):
             from ConceptEvidence import placement, coincidence
-            bands = placement(owner, pf, values)
+            if not store.field_pi[0].activations:
+                bands = placement(owner, pf, values)
             support = coincidence(pf.when)
             if queries > 1:
                 if bands is not None:
@@ -225,6 +218,13 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                     bands = (None if native is None else native.repeat(queries, 1, 1),
                              loc.repeat(queries, 1, 1))
                 support = support.repeat(queries, 1, 1)
+    if support is not None and store.field_pi[0].activations:
+        # An uncharted forecast is indexed by instant. Combine simultaneous
+        # requests at the same address once, before the topmost inverse.
+        # Never merge independent query streams or observed locations.
+        from ConceptEvidence import simultaneous
+        values = simultaneous(values, support)
+        support = None
     for order, sigma in reversed(list(zip(store._order_of_sigma, store.orders))):
         full = hasattr(sigma, 'full_start')
         if not compiling and not sigma.nnz and not full:
@@ -256,11 +256,15 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             cached = None
             if (held and source_range is not None and geometry is None and queries == 1
                     and not compiling and not torch.is_grad_enabled() and bands is None):
-                cached = _refresh_window(owner, store, order, sigma, held[order - 1], original, values)
+                # The descent changes the target, never the observation.
+                # Use the exact symbol page and sums captured by this ascent.
+                cached = held[order - 1]
             if cached is not None:
                 lanes_sub = cached.lanes
                 if pools is not None:
-                    pools = [None] * (order - 1) + [cached.operands]
+                    a, b = source_range
+                    operands = original[:, a:b].unsqueeze(1).transpose(-1, -2)
+                    pools = [None] * (order - 1) + [operands]
             elif full and has_field_pi:
                 if geometry is not None:
                     addr = geometry.rows.to(device)[:, None].expand(-1, B)
@@ -325,6 +329,13 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
                 held_sub = lanes_sub.index_select(0, pos)
             else:
                 held_sub = columns(c_cols, None)
+            if cached is not None and cached.gain is not None:
+                # Undo the symbol partition after the Sigma inverse and
+                # before absolute Pi requests. Delay and bias are excluded.
+                from SigmaPiOperator import divider
+                gain = cached.gain[:, :, -1:]
+                held_sub = divider.reverse(held_sub, gain)
+                c_vals = divider.reverse(c_vals, gain)
             logs_fn = inverse_logs if compiling else getattr(owner, '_compiled_inverse_logs', inverse_logs)
             # Recreate the two clamped log arguments for backward. The
             # inputs keep their original routes and accumulation order.
@@ -431,8 +442,8 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         if return_delayed and has_delayed:
             delayed_trace = result[1]
     if delayed_trace is not None:
-        return values, delayed_trace[:N]
-    return values
+        return values.to(concepts), delayed_trace[:N].to(concepts)
+    return values.to(concepts)
 
 
 def rows_asked(sigma, rows, concepts, *, charted=False, known=None, checkpointed=False):
@@ -560,12 +571,12 @@ def imagine(owner, requests, *, previous=None, present_only=None, charted=True, 
             delay = owner.delayed_concepts(index_range(store.nOutput, device=field.device),
                                            requests[0].shape[1], field.device)
         def project(source, prior):
-            return above(owner, source, charted=charted, previous=prior, queries=count,
+            return descend_orders(owner, source, charted=charted, previous=prior, queries=count,
                          transpose=transpose, geometry=geometry, percept_field=percept_field)
         down = checkpoint(project, field, delay, use_reentrant=False, preserve_rng_state=False,
                           context_fn=checkpoint_context)
     else:
-        down = above(owner, field, charted=charted, previous=delay, queries=count,
+        down = descend_orders(owner, field, charted=charted, previous=delay, queries=count,
                      transpose=transpose, geometry=geometry, learning=learning,
                      compact_learning=learning is not None and not torch.compiler.is_compiling(),
                      held=held, original=original)
@@ -586,7 +597,7 @@ def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, presen
     """Two-lane way back from concepts to unsigned ``(sought, avoided)`` per basic percept row."""
     if present_only and getattr(owner, 'percept_delay', False):
         previous = concepts.new_zeros(*concepts.shape[:2], 2)
-    concepts = above(owner, concepts, charted=charted, previous=previous)
+    concepts = descend_orders(owner, concepts, charted=charted, previous=previous)
     known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
     return rows_asked_lanes(owner.order_zero, rows, concepts, charted=charted, known=known, gate=gate)
 
@@ -596,7 +607,7 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only
     """The model's way back from the concepts to the basic percepts, the one
     that attention's request and the reconstruction both take: the concepts
     of every order ``concepts`` ``[V, B, readings, 2]`` taken down the
-    orders above zero (:func:`above`), then by the order-zero Sigma's way
+    orders above zero (:func:`descend_orders`), then by the order-zero Sigma's way
     back to ``rows`` (:func:`rows_asked`), ``[R, B, readings]``, one signed
     number for each row's presence.
     ``charted``: the concepts are values their Sigmas' charts gave, each
@@ -606,10 +617,10 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only
     if present_only and getattr(owner, 'percept_delay', False):
         previous = concepts.new_zeros(*concepts.shape[:2], 2)
     if return_delayed:
-        concepts, delayed_trace = above(owner, concepts, charted=charted, previous=previous, return_delayed=True)
+        concepts, delayed_trace = descend_orders(owner, concepts, charted=charted, previous=previous, return_delayed=True)
     else:
-        concepts = above(owner, concepts, charted=charted, previous=previous, learning=learning,
-                         compact_learning=learning is not None and not torch.compiler.is_compiling())
+        concepts, = imagine(owner, (concepts,), charted=charted, previous=(previous,),
+                             learning=learning)
     known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
     percepts = rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known,
                           checkpointed=checkpointed)
@@ -770,7 +781,7 @@ def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None, *,
         if field is not None:
             both = both_of(geometry.take(field.detach()), len(compact)).to(compact)
             compact = compact + both[..., None]
-        down = above(owner, compact[:, :, None], charted=True, previous=previous, geometry=geometry)
+        down = descend_orders(owner, compact[:, :, None], charted=True, previous=previous, geometry=geometry)
         sigma = owner.order_zero
         down_zero = bounded_atanh(down, EPS_LOG) if sigma.nonlinear else down
         zero = geometry.expand_rows(down_zero, sigma.nOutput)
@@ -782,7 +793,7 @@ def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None, *,
         both = both_of(field, len(req)).to(req)
         req = req + torch.stack((both, both), -1)
     concepts = _at_concepts(owner, req)
-    down = above(owner, concepts, charted=True, previous=previous)
+    down = descend_orders(owner, concepts, charted=True, previous=previous)
     row_lanes = rows_asked_lanes(owner.order_zero, rows, down, charted=True, gate=gate,
                                  known=past(owner, down[..., 0]))[:, :, 0, :]
     return row_lanes, down[:, :, 0, :]
