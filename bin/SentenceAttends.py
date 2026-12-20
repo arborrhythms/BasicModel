@@ -3964,7 +3964,7 @@ class Attends:
             from dataclasses import replace
             from StreamBrick import _scatter_dim
             perceived = replace(perceived, index=o_idx.masked_fill(~o_valid, -1),
-                                reading=bank.token.gather(1, o_idx).masked_fill(~o_valid, -1),
+                                reading=bank_arg.source_token.masked_fill(~o_valid, -1),
                                 selected_table=bank_arg.table)
             looked = _scatter_dim(looked, o_idx, o_valid, own.size(1), dim=1)
         elif use_window:

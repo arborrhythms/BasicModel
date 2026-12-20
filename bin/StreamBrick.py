@@ -408,10 +408,11 @@ def slice_stream_bank(window, bank, sent_idx, own, *, expected=None, location=No
         from SensoryCortex import select
         o_idx, o_valid = select(bank, own, expected, location, attachment, o_idx, o_valid,
                                 bank.indexed.capacity)
+    source_token = bank.token.gather(1, o_idx) if bank.indexed is not None or window is None else None
     if window is None:
-        o_tok = bank.token.gather(1, o_idx)
+        o_tok = source_token
     elif bank.indexed is not None:
-        offset = bank.token.gather(1, o_idx) - w_idx[:, :1]
+        offset = source_token - w_idx[:, :1]
         o_tok = torch.where(o_valid & (offset >= 0) & (offset < w_valid.long().sum(1, keepdim=True)), offset, -1)
     else:
         o_tok = window.occ_local_token[lane, safe_s]
@@ -422,7 +423,7 @@ def slice_stream_bank(window, bank, sent_idx, own, *, expected=None, location=No
         table = bank.table.gather(1, o_idx[..., None].expand(-1, -1, bank.table.shape[-1])) * o_valid[..., None]
     else:
         from SensoryCortex import materialize
-        table = materialize(bank, o_idx, o_valid, span, bank.token.gather(1, o_idx))
+        table = materialize(bank, o_idx, o_valid, span, source_token)
     activity = bank.activity.gather(1, o_idx) * o_valid
     win_own = own.gather(1, o_idx) * o_valid
 
@@ -473,6 +474,7 @@ def slice_stream_bank(window, bank, sent_idx, own, *, expected=None, location=No
     object.__setattr__(win_bank, 'indexed', None)
     object.__setattr__(win_bank, 'span', span)
     object.__setattr__(win_bank, 'token', o_tok)
+    object.__setattr__(win_bank, 'source_token', source_token)
     object.__setattr__(win_bank, 'time', time)
     object.__setattr__(win_bank, 'table', table)
     object.__setattr__(win_bank, 'activity', activity)

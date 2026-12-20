@@ -194,6 +194,9 @@ class PerceptBank:
     part_support: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     # The indexed source and its materialized windows have disjoint
     # lifetimes. replace(bank, ...) deliberately drops derived reads.
+    # A materialized window retains the source addresses for the reading
+    # receipt even when token has been rebased to a sentence-local cursor.
+    source_token: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     indexed: object = field(default=None, init=False, repr=False, compare=False)
     cortex: tuple = field(default=None, init=False, repr=False, compare=False)
     # Part, whole, live location factor, stored location factor.
