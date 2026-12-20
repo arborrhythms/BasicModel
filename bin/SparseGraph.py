@@ -255,7 +255,13 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
         # banks retain their output seats without reading any established rows.
         skip = narrow if rf is not None and rf[2] else 0
         n = narrow - skip
-        w = weights[skip:, safe].movedim(0, 1) * valid[:, None]
+        if rf is not None and len(rf) == 4:
+            # The exponent and support test use the same input address.
+            # Gather them as one contiguous record per occupied seat.
+            pair = rf[3].index_select(0, safe.flatten()).view(*safe.shape, 2, len(weights)-skip)
+            w, checks = (pair * valid[..., None, None]).transpose(1, 3).unbind(2)
+        else:
+            w = weights[skip:, safe].movedim(0, 1) * valid[:, None]
         logs = membership_log(x)
         floor = weights.new_tensor(EPS_LOG).log()
         wide = w[:, n:] @ (logs-floor).flatten(2) + weights[narrow:].sum(1)[None, :, None]*floor
@@ -266,7 +272,8 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
             support, minimum = rf[:2]
         # A required edge is itself a presence witness. With none required,
         # one positive connected factor suffices. Both use one contraction.
-        checks = support[skip:, safe].movedim(0, 1) * valid[:, None]
+        if rf is None or len(rf) != 4:
+            checks = support[skip:, safe].movedim(0, 1) * valid[:, None]
         mask = (checks @ positive) >= minimum[None, skip:, None]
         if n:
             strict = w[:, :n] @ torch.where(x > 0, x, 1.).log().flatten(2)
@@ -371,8 +378,9 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
             held = held / divisor[:, :, -1:]
         else:
             mean = current[:, :, :-1].mean((1, 2))
-        return (selected[:, :, :-1].to(stated), mean, total[:, :, :-1].mean((1, 2)),
-                held.contiguous(), total[:, :, -1:].contiguous())
+        result = (selected[:, :, :-1].to(stated), mean, total[:, :, :-1].mean((1, 2)),
+                  held.contiguous(), total[:, :, -1:].contiguous())
+        return (*result, divisor.detach()) if normalized else result
     if not normalized:
         mean = current.flatten(1, 2).mean(1)
     return selected.to(stated), mean, total.flatten(1, 2).mean(1)
@@ -496,14 +504,15 @@ class Sigma:
             selected, mean, y_mean = result[:3]
             if held is not None:
                 from GraphPump import HeldOrder
-                current, sums = result[3:]
+                current, sums = result[3:5]
+                divisor = result[5] if products.layer.normalized else None
                 # Principal rows replaced by products have already been
                 # zeroed. Scatter the occupied columns once, never cache
                 # a whole occurrence-by-inventory table.
                 lanes = current.new_zeros(self.layer.nInput, *current.shape[1:])
                 lanes.index_add_(0, self.ids, current)
                 lanes[self.layer._bias_column:] = suffix
-                held.append(HeldOrder(lanes.detach(), sums.detach(), None, current.detach()))
+                held.append(HeldOrder(lanes.detach(), sums.detach(), None, current.detach(), divisor))
             if self.op.samples is not None and not torch.compiler.is_compiling():
                 sample = mean.new_zeros(self.layer.nInput, 2)
                 sample.index_add_(0, self.ids, mean)
@@ -601,7 +610,10 @@ class Pi:
             w = getattr(self.layer, 'rf_weights', None)
             empty = (w is not None and not w.is_inference() and op.narrow == len(w)
                      and self.layer.__dict__.get('_empty_rf') == (id(w), w._version))
-            op.direct_routes = (*product_support(op.weight, op.narrow), empty)
+            support, minimum = product_support(op.weight, op.narrow)
+            start = op.narrow if empty else 0
+            paired = torch.stack((op.weight[start:].T, support[start:].T), 1)
+            op.direct_routes = (support, minimum, empty, paired)
         return op.direct_routes
 
     def evaluate(self, field, stated, *, chart=None, core_fn=None, aggregate=False, record_sample=True):

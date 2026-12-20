@@ -136,7 +136,18 @@ class BoundRing:
 
 
 def _map(fn, obj):
-    return tree_map_only(torch.Tensor, fn, obj)
+    # Dispatcher arguments are almost entirely flat tensor tuples. Avoid
+    # flattening and reconstructing a PyTreeSpec for each ATen operation.
+    if torch.is_tensor(obj):
+        return fn(obj)
+    kind = type(obj)
+    if kind is tuple or kind is list:
+        return kind(_map(fn, item) for item in obj)
+    if kind is dict:
+        return {k: _map(fn, item) for k, item in obj.items()}
+    if isinstance(obj, (list, tuple, dict)):
+        return tree_map_only(torch.Tensor, fn, obj)
+    return obj
 
 
 def _shape(x, device):
@@ -149,10 +160,15 @@ class Page(TorchDispatchMode):
     Pending tensors have storage so the original view/alias relationships
     survive. No user of the page may read them before the packet barrier.
     """
-    def __init__(self, execute):
+    def __init__(self, execute, *, resident=False):
         super().__init__()
         self.execute = execute
-        self.graph = torch.fx.Graph()
+        self.resident = resident or getattr(execute, 'backend', None) == 'mlx-brick'
+        if self.resident:
+            from ResidentMLX import Directory
+            self.graph = Directory()
+        else:
+            self.graph = torch.fx.Graph()
         self.modules = {}
         self.inputs = {}
         self.values = {}
@@ -175,9 +191,12 @@ class Page(TorchDispatchMode):
                                             {'dtype': x.dtype, 'device': x.device})
             self.values[id(x)] = weakref.ref(x), node
             return node
-        name = 'input_' + str(len(self.inputs))
-        with self.graph.inserting_before(next(iter(self.graph.nodes), None)):
-            node = self.graph.placeholder(name)
+        if self.resident:
+            node = self.graph.source()
+        else:
+            name = 'input_' + str(len(self.inputs))
+            with self.graph.inserting_before(next(iter(self.graph.nodes), None)):
+                node = self.graph.placeholder(name)
         self.inputs[node] = x
         self.input_storage.add(x.untyped_storage()._cdata)
         self.values[id(x)] = weakref.ref(x), node
@@ -269,7 +288,7 @@ class Page(TorchDispatchMode):
                 if hasattr(layer, '_graph_matrix'):
                     op = layer._graph_matrix.op
                     samples_before[op] = getattr(op, 'sample_count', 0)
-        nested = Page(None)
+        nested = Page(None, resident=self.resident)
         with outside(), nested:
             for x in current:
                 nested.node(x)
@@ -296,12 +315,13 @@ class Page(TorchDispatchMode):
                    for x, y in zip(values, ports, strict=True)):
                 raise ValueError('unstable MLX round carry')
             nested.graph.output(tuple(nested.node(x) for x in values))
-        nested.graph.eliminate_dead_code()
+        if not self.resident:
+            nested.graph.eliminate_dead_code()
         inputs = {id(x): node for node, x in nested.inputs.items()}
         changing = set(map(id, ports))
         if any(id(sample) in changing for _, sample, _ in nested.draws):
             raise ValueError('exploration draw used as mutable scan state')
-        fixed = tuple(x for n, x in nested.inputs.items() if n.users and id(x) not in changing)
+        fixed = tuple(x for n, x in nested.inputs.items() if (self.resident or n.users) and id(x) not in changing)
         # Preserve interleaved sampling order. Only the rows change with
         # the scan cursor, never the state or the exploration distribution.
         with outside():
@@ -312,32 +332,42 @@ class Page(TorchDispatchMode):
             arrays = {key: torch.stack(rows) for key, rows in samples.items()}
         # Placeholders must follow the explicit carry first, regardless of
         # the order in which the body encountered external tensors.
-        g = torch.fx.Graph()
-        remap = {}
-        for x in (*ports, *fixed):
-            old = inputs[id(x)]
-            remap[old] = g.placeholder(old.name)
-        if samples:
-            counter = g.placeholder('draw_cursor')
-            for x in fixed:
-                if inputs[id(x)] in arrays:
-                    old = inputs[id(x)]
-                    row = g.call_function(torch.ops.aten.index_select.default, (remap[old], 0, counter))
-                    remap[old] = g.call_function(torch.ops.aten.squeeze.dim, (row, 0))
-            g.call_function(torch.ops.aten.add_.Scalar, (counter, 1))
-        for node in nested.graph.nodes:
-            if node.op != 'placeholder':
-                remap[node] = g.node_copy(node, remap.__getitem__)
-        name = 'rounds_' + str(len(self.modules))
-        if samples:
-            cursor = torch.zeros(1, dtype=torch.long, device=current[0].device)
-            first_fixed = list(g.nodes)[len(ports)]
-            first_fixed.prepend(counter)
-            output = next(n for n in g.nodes if n.op == 'output')
-            output.args = ((*output.args[0], counter),)
-            fixed = tuple(arrays.get(inputs[id(x)], x) for x in fixed)
-        args = (*ports, cursor) if samples else ports
-        self.modules[name] = Rounds(torch.fx.GraphModule({}, g), count, len(args))
+        if self.resident:
+            name = 'rounds_0'
+            self.graph.bind_loop(nested.graph, inputs, ports, fixed, arrays, count)
+            if arrays:
+                cursor = torch.zeros(1, dtype=torch.long, device=current[0].device)
+                fixed = tuple(arrays.get(inputs[id(x)], x) for x in fixed)
+                args = (*ports, cursor)
+            else:
+                args = ports
+        else:
+            g = torch.fx.Graph()
+            remap = {}
+            for x in (*ports, *fixed):
+                old = inputs[id(x)]
+                remap[old] = g.placeholder(old.name)
+            if samples:
+                counter = g.placeholder('draw_cursor')
+                for x in fixed:
+                    if inputs[id(x)] in arrays:
+                        old = inputs[id(x)]
+                        row = g.call_function(torch.ops.aten.index_select.default, (remap[old], 0, counter))
+                        remap[old] = g.call_function(torch.ops.aten.squeeze.dim, (row, 0))
+                g.call_function(torch.ops.aten.add_.Scalar, (counter, 1))
+            for node in nested.graph.nodes:
+                if node.op != 'placeholder':
+                    remap[node] = g.node_copy(node, remap.__getitem__)
+            name = 'rounds_' + str(len(self.modules))
+            if samples:
+                cursor = torch.zeros(1, dtype=torch.long, device=current[0].device)
+                first_fixed = list(g.nodes)[len(ports)]
+                first_fixed.prepend(counter)
+                output = next(n for n in g.nodes if n.op == 'output')
+                output.args = ((*output.args[0], counter),)
+                fixed = tuple(arrays.get(inputs[id(x)], x) for x in fixed)
+            args = (*ports, cursor) if samples else ports
+            self.modules[name] = Rounds(torch.fx.GraphModule({}, g), count, len(args))
         if standalone:
             result = self._execute_scan(name, (*args, *fixed), ports, len(current))
         else:
@@ -416,19 +446,28 @@ class Page(TorchDispatchMode):
         # The weak-reference table is keyed by Python id. Reclamation
         # reuses insertion positions and used to permute published ports
         # across identical traces. Use the instruction order on both sides.
-        ordinal = {node: i for i, node in enumerate(self.graph.nodes)}
-        outputs.sort(key=lambda pair: ordinal[pair[1]])
-        self.graph.output(tuple(node for _, node in outputs))
-        module = torch.fx.GraphModule(self.modules, self.graph)
-        self.graph.eliminate_dead_code()
-        for node in list(self.inputs):
-            if not node.users:
-                self.graph.erase_node(node)
-        module.recompile()
-        originals = tuple(self.inputs[n] for n in self.graph.nodes if n.op == 'placeholder')
-        inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format) for x in originals)
-        with torch.utils._python_dispatch._pop_mode_temporarily(), torch.autocast(delivery.payload.device.type, enabled=False):
-            results = self.execute(module, inputs)
+        if self.resident:
+            outputs.sort(key=lambda pair: pair[1])
+            self.graph.output(tuple(node for _, node in outputs))
+            # MLX arrays are functional. Import all dense ports by reference,
+            # then publish only the selected outputs after the packet check.
+            with torch.utils._python_dispatch._pop_mode_temporarily(), torch.autocast(delivery.payload.device.type, enabled=False):
+                inputs = tuple(x.detach().contiguous() for x in self.inputs.values())
+                results = self.graph.run(self.execute, inputs)
+        else:
+            ordinal = {node: i for i, node in enumerate(self.graph.nodes)}
+            outputs.sort(key=lambda pair: ordinal[pair[1]])
+            self.graph.output(tuple(node for _, node in outputs))
+            module = torch.fx.GraphModule(self.modules, self.graph)
+            self.graph.eliminate_dead_code()
+            for node in list(self.inputs):
+                if not node.users:
+                    self.graph.erase_node(node)
+            module.recompile()
+            originals = tuple(self.inputs[n] for n in self.graph.nodes if n.op == 'placeholder')
+            inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format) for x in originals)
+            with torch.utils._python_dispatch._pop_mode_temporarily(), torch.autocast(delivery.payload.device.type, enabled=False):
+                results = self.execute(module, inputs)
         native_valid = None
         if getattr(self.execute, 'backend', None) == 'mlx-brick':
             results, native_valid = results[:-1], results[-1].to(delivery.payload.device)

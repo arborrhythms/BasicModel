@@ -11240,3 +11240,45 @@ compiler worker on a loaded machine. Reconstruction was 0.8316207528,
 one float32 increment above the FX reference. I stopped the second
 layout's compilation. No warm full-brick CPU rate or MPS Inductor
 whole-brick performance is claimed.
+
+## Scale neurons and three-stage MLX training
+
+On base `2f2f929661`, a scale neuron is a separate scalar channel per lane and independent reading. Its incoming edges measure only the other neurons. Neither membership, parthood nor the competition itself includes this channel. Percept and symbol partitions save the actual divisor, including the guard above unit mass. Recovery multiplies by that divisor. A symbol's delayed and bias inputs stay outside this operation. Concept softmax instead loses a common additive offset. The opening records log Z for each order and reading and the order-zero spelling inverse restores positive entries with log(p) + log Z. Inactive poles stay zero. This recovers scale in real arithmetic, subject to quantization and underflow. It cannot undo clipping, deletion of support, a rank-deficient projection or a merge across readings.
+
+The located opening previously inherited a pooled attention delta and decoded through separately bounded for/against gates. The current pump separates the bounded gate for the next encounter from the signed order-zero projection for spelling. It restores scale after the inverse. Local Sigma learning compares like-scaled observations and predictions. There is one graph descent with two order-zero reads on opening.
+
+ArborStudio B=48 S=4 BF16 ablation, seed 1. Restoring the old independent opening charge alone produced 0.685730 / 0.924095. Also disabling percept normalization while retaining symbol normalization yielded 0.627505 / 0.721850 / 0.781563 / 0.751829. A located signed read in the ordinary pump with the same percept bypass gave 0.627505 / 0.719204 / 0.781196 / 0.761480. These experiments kept the retired forward refresh disabled. The effect of normalization depends on how the inverse is read.
+
+For reproduction use `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 MODEL_COMPILE_MODE=max-autotune-no-cudagraphs BASICMODEL_MPS_FUSE=64 BASICMODEL_MPS_IOBUF=24 BASICMODEL_MPS_AGGRESSIVE=1 PYTHONPATH=bin:test` in the environment with MLX installed.
+
+```sh
+bench() {
+  .venv/bin/python -u test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 --submit-every 0 --timeline --bricks 4 "$@"
+}
+MODEL_COMPILE=inductor bench --require-warm
+MODEL_COMPILE=mlx-brick BASICMODEL_PROFILE_STAGES=1 bench --prewarm-native --require-warm
+sed 's#<architecture>#<architecture><NormalizeConcepts>true</NormalizeConcepts>#' data/MM_early.xml > "$TMPDIR/MM-normal.xml"; MODEL_COMPILE=none .venv/bin/python -u bin/Teacher.py --gate --model "$TMPDIR/MM-normal.xml" --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic
+```
+
+MLX opening, one recurrent tick and commit have separate compiled functions. Array arguments cross stages on device. The scan submits asynchronously every four ticks. Stage profiling adds synchronization at the two boundaries. The tensor directory still intercepts Python dispatch to identify the layout on each admission. Only a matching signature avoids FX construction. The tiled schedule still needs PumpPrograms until its replacement passes replay and performance gates.
+
+An intermediate B=48 S=4 trial before the final scale and placement changes used 159 scan ticks. The MLX cache was bounded to 128 MiB after publication ran out of shared memory. Peak MLX allocation was 8,210 MiB. The MPS driver and MLX allocator report different pools. The warm gate rejected this run.
+
+| Measured brick | words/s | open ms | scan ms | commit ms | caller CPU s | rebuilt |
+|---|---:|---:|---:|---:|---:|---|
+| 0 | 11.76 | 4577 | 4155 | 1843 | 65.65 | yes |
+| 1 | 31.68 | 660 | 4416 | 703 | 22.73 | no |
+| 2 | 8.32 | 6409 | 4946 | 13928 | 91.20 | yes |
+| 3 | 7.53 | 9763 | 5485 | 14880 | 99.25 | yes |
+
+Brick 3 contained 354,939 recorded instructions versus 354,451 in rehearsal. Reuse would have been unsafe. Brick 2 had the same count but failed the full signature check. Fix the variable outer workload and make live output ports explicit before retrying. Even the cache hit spent 25.54 s end to end for 5.80 s inside the three stages. Full BF16 weight parity remains open.
+
+With the scale channels and packed Pi exponent/support reads on ArborStudio, MPS BF16 Inductor measured **104.18 words/s** over 2,400 words in 23.036 s, zero steady graphs and zero program rebuilds. The four input reconstruction losses were **0.626297 / 0.700259 / 0.610066 / 0.638670**. These are below the historical references but are different trajectories. Boundary driver samples reached 7,999 MiB. The 122 words/s gate is still open. A fresh MM_early reload with NormalizeConcepts enabled passed **age 1.00** in 60.74 s with one word 8/8, recognise a form 8/8, own-look echo 19/19 and Felix 10/11. This was a text test, before adding neutral gain for independently joined scalar readings.
+
+A synchronized two-brick `--profile-graph` run measured 640 Pi calls in 160 rounds. Pi took 224.81 ms (1.405 ms/round), above the 1.286 ms reference. Sparse Sigma took 579.86 ms, the percept-row read 626.10 ms and imagination 553.93 ms.
+
+A CPU FP32 dispatch audit with `python test/probe_activation_clamps.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 2 --batch-size 1 --bricks 2 --submit-every 0` counted actual changes across ATen floating clamps. Swapping only the opening manifest back to the base implementation clipped 1,148 negative inverse entries to zero (minimum −0.0312865). The new manifest clipped zero values at that gate across 144 calls. Reconstruction changed from 0.831621 / 0.900306 to 0.710548 / 0.538719. The comparison includes the choice of inverse, delayed inputs and scale restoration. It does not isolate clipping alone. The upward Pi and Attention bounds left all inputs unchanged. The inverse Pi nonnegative floor changed 6,183 entries (minimum −2.37e−7). One memory-trace input exceeded 1 by 1.43e−6. Numerical log floors, masked arguments and unused branches are not evidence of semantic saturation.
+
+CPU regression run under `BASICMODEL_DEVICE=cpu MODEL_AMP=off MODEL_COMPILE=none BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test` covered sensory cortex, parthood, single pump, open and downward attention, sparse graph, local learning, defaults, docs, compiled brick, pump programs and placement. It passed 341 tests and caught one unnormalized five-result unpack regression. Restoring that return contract gave **62 passed** in `python -m pytest -q test/test_resident_mlx.py test/test_sparse_graph.py test/test_placement_surface.py test/test_activation_placement.py`. Separate doc links and document covers run passed 157 tests.
+
+After the scalar join adjustment, `python -m pytest -q test/test_resident_mlx.py test/test_item18_perceptual_scalar.py test/test_doc_links.py test/test_document_covers.py` passed 175 tests.

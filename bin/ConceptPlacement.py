@@ -168,6 +168,21 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None,
                 tile = max(1, (1 << 22) // (max(n, len(parents), products.size(1)) * basis.size(1)))
                 for a, live in zip(weights.split(tile), parent_activity.split(tile), strict=True):
                     delta = advance(delta, a, live)
+    elif 0 < n <= 512 and not torch.is_grad_enabled() and len(weights) > 8:
+        # Opening has no per-reading parent activity. All of its linear
+        # projections commute with the sum over readings, so evaluate the
+        # small seat kernel once, including the sparse projections.
+        with torch.autocast(direction.device.type, enabled=False):
+            shared = parents.T @ parents
+            similar = products @ products.T
+            if projections or overlap is not None:
+                eye = torch.eye(n, device=direction.device, dtype=direction.dtype)
+                for project in projections:
+                    shared = shared + project(eye)
+                if overlap is not None:
+                    similar = similar + overlap(eye)
+            force = (weights.T @ weights) * (shared + (similar - 1.) / n)
+            delta = force @ direction - force.sum(1, keepdim=True) * direction
     elif torch.compiler.is_compiling():
         # split() specializes the graph on ceil(batch * extents / 8).
         # Keep bounded scratch space and the original accumulation order.

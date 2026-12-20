@@ -16854,6 +16854,8 @@ class ConceptualSpace(Space):
         lane.
         """
         self._open_read()
+        if getattr(self, 'normalize_percepts', False) and hasattr(perception, 'normalized'):
+            perception = perception.normalized()
         if publish:
             object.__setattr__(self, '_percept_field', perception)
             object.__setattr__(self, '_cs_field_where', perception.where)
@@ -16890,7 +16892,7 @@ class ConceptualSpace(Space):
                   else [key[1] for key in perception.keys])
         return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep,
                                         present_only=present_only, row_filter=row_filter, proprio=proprio,
-                                        return_pooled=return_pooled)
+                                        return_pooled=return_pooled, partitioned=getattr(perception, "divisor", None) is not None)
 
     def _with_proprioception(self, values, inputs, proprio, *, filtered=False):
         """``values`` ``[P, B, E, 2]`` of the rows ``inputs`` with, after
@@ -16910,7 +16912,7 @@ class ConceptualSpace(Space):
         return torch.cat((values, own)), inputs
 
     def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False, row_filter=None,
-                            proprio=None, return_pooled=False):
+                            proprio=None, return_pooled=False, partitioned=False):
         """One Sigma step over the given percept rows and their evidence
         lanes, and over proprioception's rows where ``proprio`` gives them."""
         # The opt-in synchronous path gathers each stream's own row
@@ -16923,7 +16925,7 @@ class ConceptualSpace(Space):
         # parameter gradient. All streams can read this layout together.
         if getattr(model, 'single_pump', False) and getattr(getattr(self, 'order_zero', None), '_inverse_local', False):
             batched = True
-        if getattr(self, 'normalize_percepts', False):
+        if not partitioned and getattr(self, 'normalize_percepts', False):
             from SigmaPiOperator import partition
             values = partition(values, (0, -1))
         own = proprio is not None and bool(self.proprioceptive_rows)
@@ -17662,7 +17664,8 @@ class ConceptualSpace(Space):
         inventory = self._field_inventory_rows(a_0.device)
         pf = getattr(self, '_percept_field', None)
         reading = pf if (pf is not None and pf.values.shape[1:3] == a_0.shape[1:3]) else None
-        field, acts, selected = self._compose_at_rows(a_0, self._field_caps(), inventory,
+        scales = [] if publish and reading is not None and getattr(self, 'normalize_concepts', False) else None
+        field, acts, selected = self._compose_at_rows(a_0, self._field_caps(), inventory, scales=scales,
                                                       packed=hasattr(self, '_cs_field_caps'),
                                                       reading=reading,
                                                       previous=(a_0.new_zeros(self.nVectors, a_0.shape[1], 2)
@@ -17699,6 +17702,9 @@ class ConceptualSpace(Space):
                                 pooled_oz = self.order_zero_field(pooled_percepts, inputs, rows_oz)[:, :, 0]
                                 self._concept_delay_opening[:n_out, :B_cur].copy_(
                                     pooled_oz.to(self._concept_delay_opening))
+        if scales:
+            from dataclasses import replace
+            object.__setattr__(self, '_percept_field', replace(reading, concept_offsets=tuple(scales)))
         return field
 
     def _publish_levels(self, acts, selected):
@@ -17800,7 +17806,7 @@ class ConceptualSpace(Space):
         return knowing, binding, zero.detach(), acts, selected
 
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
         store = _concept_alloc_of(self).layer(0)
@@ -17818,7 +17824,7 @@ class ConceptualSpace(Space):
         from SigmaPiOperator import concept_softmax
         normalize = getattr(self, 'normalize_concepts', False)
         if normalize:
-            a_0 = concept_softmax(a_0)
+            a_0 = concept_softmax(a_0, scales=scales)
         n0 = int(a_0.shape[0])
         field = torch.cat((a_0, a_0.new_zeros(S - n0, B, L, 2)))
         if attachment is not None:
@@ -17848,6 +17854,8 @@ class ConceptualSpace(Space):
                 inventory_start, _ = self.order_slice(k)
                 count = min(count, int(ly._row_next.get(inventory_start, 0)))
             if count <= 0:
+                if scales is not None:
+                    scales.append(torch.zeros_like(scales[0]))
                 level_acts.append(field.new_zeros(()))
                 continue
             end = start + count
@@ -17868,7 +17876,7 @@ class ConceptualSpace(Space):
             if attachment is not None:
                 candidate = torch.maximum(candidate, field[start:end])
             if normalize:
-                candidate = concept_softmax(candidate)
+                candidate = concept_softmax(candidate, scales=scales)
             rank = symbols(candidate).amax(-1)
             score = None
             if p_rel is not None:
@@ -20874,6 +20882,8 @@ class ConceptualSpace(Space):
         import GraphPump
         if isinstance(subspace, GraphPump.Ascent):
             held = [] if not torch.is_grad_enabled() else None
+            if getattr(self, 'normalize_percepts', False):
+                subspace = subspace._replace(percepts=subspace.percepts.normalized())
             result = self.bound_content(subspace.percepts, subspace.previous, subspace.caps,
                                         proprio=subspace.proprio, attachment=subspace.attachment, held=held)
             # A partial window cannot be indexed as a complete order bank.

@@ -32,6 +32,30 @@ class PerceptField:
     shared_instant: bool = False
     selected_table: torch.Tensor | None = None  # only the cortex-sized inverse learning witness
 
+    # The scale is per batch element and reading. It is shared by both
+    # poles, and is never part of concept identity or a learned weight.
+    divisor: torch.Tensor | None = None
+
+    concept_offsets: tuple = ()
+
+    def normalized(self):
+        if self.divisor is not None:
+            return self
+        from dataclasses import replace
+        from SigmaPiOperator import partition_divisor
+        scale = partition_divisor(self.values, (0, -1))
+        return replace(self, values=self.values / scale, divisor=scale)
+
+    def restore_presence(self, signed):
+        if self.divisor is None:
+            return signed
+        # ScalarPercepts.join may append a native scalar after the text
+        # partition. It did not compete with those readings.
+        scale = self.divisor[..., 0].to(signed)
+        if signed.size(2) > scale.size(2):
+            scale = torch.nn.functional.pad(scale, (0, signed.size(2) - scale.size(2)), value=1.)
+        return signed * scale
+
     def active_what(self):
         """Sum the activity-scaled native products of alternative percepts."""
         if self.codes is None:
@@ -54,7 +78,9 @@ class PerceptField:
             self.parts, None if self.reading is None else self.reading.clone(),
             None if self.index is None else self.index.clone(),
             self.narrowed, None if self.row_tensor is None else self.row_tensor.clone(), self.codes,
-            self.shared_instant, None if self.selected_table is None else self.selected_table.clone())
+            self.shared_instant, None if self.selected_table is None else self.selected_table.clone(),
+            None if self.divisor is None else self.divisor.clone(),
+            tuple(offset.clone() for offset in self.concept_offsets))
 
     def select(self, batch, reading):
         """One stream's one reading: its attended percepts are those the
@@ -68,7 +94,9 @@ class PerceptField:
                           None if self.boundaries is None else self.boundaries[:, :, b, e],
                           None, torch.where(held, 0, -1), None if self.index is None else self.index[b],
                           self.narrowed, self.row_tensor, self.codes, self.shared_instant,
-                          None if self.selected_table is None else self.selected_table[b])
+                          None if self.selected_table is None else self.selected_table[b],
+                          None if self.divisor is None else self.divisor[:, b, e],
+                          tuple(offset[:, b, e] for offset in self.concept_offsets))
 
     def selected(self, keys):
         lookup = {key: i for i, key in enumerate(self.keys)}
