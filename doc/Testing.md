@@ -11506,3 +11506,26 @@ Brick-3 rebuild under `--unexplained-mass` is **resolved** (`rebuilt=False × 4`
 Both unit and inherited matched **`source`, `counts`, `reconstruction`, `strokes`, `ring`, `mtm`, and all `.count` sample accumulators bitwise**. Only `parameters` diverged (`Ring divergence [(0, 'parameters'), (1, 'parameters')]`), all `float32`:
 - **Unit (`mps-ring-audit-unit`):** Brick 0: `12` published (max `orders.0.candidate_against` = `2.841e-06`), `19` precommit (max `precommit.pi.3.x` = `2.136e-04`). Brick 1: `16` published (max `orders.0.candidate_against` = `1.189e-04`, `changed=44,900`), `20` precommit (max `precommit.sigma.1.x` = **`4.817e-02`**, `changed=38`; `precommit.sigma.1.y` = `4.152e-04`).
 - **Inherited (`mps-ring-audit-inherited`):** Brick 0: `13` published (max `orders.0.candidate_weight` = `7.847e-06`), `19` precommit (max `precommit.pi.2.x` = `1.038e-03`). Brick 1: `16` published (max `orders.0.candidate_against` = `8.478e-05`), `24` precommit (max `precommit.sigma.1.y` = `5.941e-04`, `precommit.pi.*.unused` max `5.960e-08`).
+
+## Native member views and first-order Sigma input audit on 096d4e4837
+
+CPU only, from the BasicModel checkout alongside the parent WikiOracle documentation, with the project virtual environment active.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_resident_mlx.py test/test_identity_credit.py test/test_parthood_lesson.py test/test_parallel_wff.py::test_bind_without_critic_and_saturated_or_wide_mention_banks test/test_reversible_bias_normalization.py test/test_doc_links.py test/test_document_covers.py --tb=short
+receipts=$(mktemp -d)
+python test/check_ring_parity.py --engine scan-cpu --batch-size 2 --depth 2 --rounds 32 \
+  --audit-learning --audit-sigma-steps 128 --out "$receipts/unit"
+```
+
+The CPU regression reproduced `NotImplementedError: squeeze_` before the fix. Functionalized `observe_ordered` emits `unsqueeze → mm → squeeze_.dim` twice per member. The only in-place view in the two-member trace was `squeeze_.dim`. The lowering uses the recorded output shape for both in-place singleton view variants. The restored identity buffer comparison now uses the snapshot device and still requires exact equality.
+
+**What the 0.048172 difference measures.** The audit compares a pre-adoption sum. In `SparseGraph._window_core` the normalized current input sample is an FP32 paired reduction over streams and readings, excluding the held reading. `Sigma.window` scatters it by symbol ID and replaces the suffix with the bias and delayed inputs averaged over streams. The suffix bypasses Pi. `Operator.record_sample` adds each contribution in the bank weight dtype (FP32 here). Only `sample_matrices` divides by the count. The upstream Pi clamps inputs to [0, 1], uses the same recorded 1e-6 floor for candidate logs, and tests positive support separately. Native lowering maps these to clip, maximum, log and comparisons. No second epsilon or clamp occurs in the accumulator.
+
+CPU BF16 trial 4233982573 recorded 77 and 85 samples. On Brick 1 the bias row was 8100. The largest contribution was 0.03343 in current rows and 0.08498 in delayed rows. Reversing the sample order and using a tensor sum changed the FP32 total by at most 5.25e-6. Re-summing in FP64 gave a maximum gap of 5.28e-6. Rounding an individual recorded contribution to BF16 changed it by at most 1.13e-4. These effects alone cannot explain 0.048172 on this trace. A delayed value entering or leaving support could, as could multiple changes upstream. The Metal summary lacks the affected row and sample, so attribution to a boundary flip or lowering error remains open.
+
+For Antigravity, repeat the unit command under MPS BF16 with `--engine mlx-native` and the original trial if available. The optional journal travels as a device carry and is read only after the brick. For the worst `precommit.sigma.1.x` entry, inspect `source`, `row`, `pole`, `peak_sample`, `peak_pair`, `support_flips`, `changed_samples`, `summed_delta` and `accumulation_delta` in the error JSON. The last two split the signed error into changed inputs and residual accumulation error. Capacity overflow rejects the audit. Disable journaling for timing. Repeat both B=48 S=4 mlx-brick bias modes and the 47 Stage 5 cases on Metal.
+
+**CPU receipts.** 207 tests passed in 52.73 s. The two-brick scan matched sequential execution bitwise, including the first-order sample journal and all published parameters. An earlier fresh trial (1729924768) also matched both bricks, with a Brick 1 FP64 re-sum gap of 4.50e-6. The first isolated worktree run lacked the parent Ethics and Freedom documents, causing four link failures. Restoring the normal parent documentation layout resolved all four without modifying tests or link targets.
