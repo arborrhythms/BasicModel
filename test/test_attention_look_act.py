@@ -552,10 +552,10 @@ def test_a_model_built_with_eight_own_percepts_runs_its_rounds_on_them(tmp_path,
         assert record_width(menu) <= SEATS - 8
         calls, decide = [], attention.decide
 
-        def spied(encoded, *args):
+        def spied(encoded, *args, **kwargs):
             # Both loops score the round's encoding here; the pump's never
             # goes through ``forward``.
-            out = decide(encoded, *args)
+            out = decide(encoded, *args, **kwargs)
             calls.append((encoded.proprio, out))
             return out
 
