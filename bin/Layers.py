@@ -10620,7 +10620,7 @@ class ConceptStore(Layer):
         table = layer.__dict__['_symbol_table'] = SymbolTable(symbols, field_rows=bool(field_width))
         if field_width:
             count = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
-            activations = bool(TheXMLConfig.get('architecture.sparseGraph', default=False))
+            activations = bool(TheXMLConfig.get('architecture.sparseGraph', default=True))
             layer.field_pi = nn.ModuleList(
                 OrderFieldPi(field_width, room, count if room and order < len(layer._blocks)-1 else 0,
                              device, activations=activations)

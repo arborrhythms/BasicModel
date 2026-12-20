@@ -27,7 +27,7 @@ def xor_model(request, tmp_path):
     if not request.param:
         variant = tmp_path / 'ordinary.xml'
         variant.write_text(Path(cfg).read_text().replace(
-            '<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>'))
+            '<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>').replace('<architecture>', '<architecture><sparseGraph>false</sparseGraph>'))
         cfg = str(variant)
     init_config(path=cfg, defaults_path=str(_ROOT / "data" / "model.xml"))
     data = Data()

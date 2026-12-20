@@ -128,6 +128,7 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
         base_xml
         # Here the critic is deliberately optimizer-owned. Inverse
         # ownership and parameter updates are checked separately below.
+        .replace('<architecture>', '<architecture><sparseGraph>false</sparseGraph>')
         .replace('<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>')
         .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
         .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>8</attentionBudget>')

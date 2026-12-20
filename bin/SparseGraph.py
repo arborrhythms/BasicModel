@@ -538,8 +538,7 @@ class Pi:
         pool = layer.receptive_weights().clamp_min(0) if layer.n_candidates else fixed[:0]
         self.op = _bank(layer, _seats(layer, rows), fixed, pool, None, nonneg=True)
         self.rows = self.op.rows[:self.op.narrow]
-        from SigmaPiOperator import normalized_enabled
-        self.normalized = normalized_enabled()
+        self.normalized = getattr(layer, 'normalized', False)
         self.candidates = len(pool)
         self.inverse_local = getattr(layer, '_inverse_local', False)
 

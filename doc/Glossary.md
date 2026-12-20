@@ -567,6 +567,13 @@ and end addresses. The source supplies its observation time.
 during one pump. `architecture.sensoryCortex` defaults to 64 seats per
 lane. Each selected occurrence carries its `.what`, both endpoints of
 `.where`, the source `.when` and the current attention `.state`.
+
+**Sparse graph defaults.** `architecture.sparseGraph` and
+`architecture.columnNormalizedSigmaPi` default to `true`, executing
+direct 8-input same-order `Pi` conjunctions and order-boundary
+normalized `Sigma` projections. `architecture.activationPlacement`
+(`PumpPlacement`, opt-in `false`) stages focused-activity concept
+placement updates through the local-learning commit barrier.
 Unselected occurrences remain available in the bank. See the original
 [attended table, §19.116](plans/2026-11-14-sigma-pi-layers.md).
 

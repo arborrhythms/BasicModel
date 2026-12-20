@@ -40,7 +40,7 @@ def main():
     parser.add_argument('--continuous-refill', action='store_true')
     parser.add_argument('--drain-first', action='store_true')
     parser.add_argument('--parallel-wff', action='store_true')
-    parser.add_argument('--sparse-graph', action='store_true')
+    parser.add_argument('--sparse-graph', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')
     parser.add_argument('--no-backprop', action='store_true')
     parser.add_argument('--no-branch-on-choice', action='store_true',
@@ -65,7 +65,7 @@ def main():
     parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
     parser.add_argument('--bind-target-critic', action='store_true')
-    parser.add_argument('--column-normalized-sigma-pi', action='store_true')
+    parser.add_argument('--column-normalized-sigma-pi', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--activation-placement', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     args = parser.parse_args()
@@ -143,16 +143,16 @@ def main():
         config = config.replace('<architecture>', '<architecture><bindTargetCritic>true</bindTargetCritic>')
     if args.activation_placement:
         config = config.replace('<architecture>', '<architecture><activationPlacement>true</activationPlacement>')
-    if args.column_normalized_sigma_pi:
-        config = config.replace('<architecture>', '<architecture><columnNormalizedSigmaPi>true</columnNormalizedSigmaPi>')
+    if not args.column_normalized_sigma_pi:
+        config = config.replace('<architecture>', '<architecture><columnNormalizedSigmaPi>false</columnNormalizedSigmaPi>')
     if args.inverse_chain_weight:
         config = config.replace('<architecture>', f'<architecture><inverseChainWeight>{args.inverse_chain_weight}</inverseChainWeight>')
     if args.no_backprop:
         config = config.replace('<training>', '<training><noBackprop>true</noBackprop>')
     if args.sigma_pi_cost_critic:
         config = config.replace('<training>', '<training><sigmaPiCostCritic>true</sigmaPiCostCritic>')
-    if args.sparse_graph:
-        config = config.replace('</singlePump>', '</singlePump><sparseGraph>true</sparseGraph>')
+    if not args.sparse_graph:
+        config = config.replace('</singlePump>', '</singlePump><sparseGraph>false</sparseGraph>')
     if not args.viterbi:
         config = config.replace('<architecture>', '<architecture><viterbiCredit>false</viterbiCredit>')
     if not args.predictors:

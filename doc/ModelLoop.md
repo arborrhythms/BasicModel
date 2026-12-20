@@ -256,8 +256,11 @@ up to 64 located percepts per lane by default. A word and its parts can
 occupy several seats. If the sentence has more than 64 occurrences,
 attention can bring other occurrences into view on later rounds.
 
-The ascent proposes a leaf. An accepted `enqueue` commits the leaf using
-its original bank address and updates the reading position in
+The ascent proposes a leaf. Attention reads the live STM roots and
+proprioceptive cursor directly (`SharedEncoding.pump_fields` / `root_view`),
+and single-pump STM sizes response storage dynamically from native spans
+rather than a fixed 256-slot buffer. An accepted `enqueue` commits the leaf
+using its original bank address and updates the reading position in
 proprioception. Discarding a proposal leaves the occurrence available.
 A seat can therefore be reused without losing the reader's place.
 

@@ -67,7 +67,7 @@ def serial_loop(monkeypatch):
     from util import TheXMLConfig
     get = TheXMLConfig.get
     monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        False if key in ('architecture.singlePump', 'architecture.synchronousRounds')
+        False if key in ('architecture.singlePump', 'architecture.synchronousRounds', 'architecture.sparseGraph')
         else get(key, *args, **kwargs)))
 
 

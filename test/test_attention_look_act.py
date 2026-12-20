@@ -42,7 +42,7 @@ B, V, D, CAPACITY, MENU = 2, 6, 5, 4, 7
 # the motor is the dense ``MotorNetwork`` with a weight on each part of the
 # shared encoding. The single pump replaces all three, so a test of their
 # own parts names the loop it is about.
-SERIAL = {'singlePump': False, 'synchronousRounds': False}
+SERIAL = {'singlePump': False, 'synchronousRounds': False, 'sparseGraph': False}
 
 
 def _settings(monkeypatch, **held):

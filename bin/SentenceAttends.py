@@ -1681,6 +1681,7 @@ class Attends:
         else:
             rem_carry = None
         stream_plan = getattr(s, 'stream_plan', None)
+        PumpPrograms = None
         if programs:
             import PumpPrograms
             stream_carry, empty_pump = PumpPrograms.start(
@@ -1710,6 +1711,7 @@ class Attends:
             checkpoint.start()
         pump = getattr(self.model, 'single_pump', False)
         parallel = pump and getattr(self.model, 'parallel_wff', False)
+        WffRound = WffCompiler = None
         if parallel:
             import WffRound, WffCompiler
             grammar = WffRound.start(grammar)

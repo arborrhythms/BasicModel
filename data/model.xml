@@ -22,7 +22,7 @@
     <parallelWff>false</parallelWff>
     <wffAssignments>8</wffAssignments>
     <!-- Reserve promoted receptive-field rows, learned as SparseGraph banks. -->
-    <sparseGraph>false</sparseGraph>
+    <sparseGraph>true</sparseGraph>
     <!-- At each local commit, the soft threshold (a share of each row's peak)
          on a SparseGraph bank's weights outside its kept support. -->
     <candidateShrink>0.01</candidateShrink>
@@ -109,7 +109,7 @@
          the symbolic codebook geometrically (see Reasoning.md). -->
     <bindingDepth>1</bindingDepth>
     <bindTargetCritic>false</bindTargetCritic>
-    <columnNormalizedSigmaPi>false</columnNormalizedSigmaPi>
+    <columnNormalizedSigmaPi>true</columnNormalizedSigmaPi>
     <activationPlacement>false</activationPlacement>
     <inverseChainWeight>0.0</inverseChainWeight>
     <!-- Power-of-two upper bound on occurrences (words plus image pixels) per sentence row. -->

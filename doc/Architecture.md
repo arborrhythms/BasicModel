@@ -1702,7 +1702,7 @@ See [Thought-operator contracts](QueryContracts.md).
 
 ### Sparse conceptual orders
 
-On the sparse single pump, the graph reads activations at stable addresses.
+By default (`architecture.sparseGraph=true`), the sparse single pump reads activations at stable addresses.
 Above the sensory entry, one step is
 `concept[k] → Pi[k] → symbol[k] → Sigma[k] → concept[k+1]`.
 Pi stays at the same order. A symbol's hypercone lies in the conceptual
@@ -1716,7 +1716,7 @@ contributes the multiplicative identity. An absent mandatory member
 blocks the product. An entirely empty row is silent. Wide candidates
 retain their own weights until admission.
 
-With `architecture.columnNormalizedSigmaPi=true` two distinct limits apply.
+By default (`architecture.columnNormalizedSigmaPi=true`), two distinct limits apply.
 
 * **Edge mass at publication.** For each input column of either learned
   bank, the sum of absolute weights plus unused mass is one. Established
@@ -1738,7 +1738,7 @@ Overlapping responses can compete for activation without changing those
 vectors. See the [order-boundary derivation](plans/2026-12-19-order-boundary-normalization.md)
 and [measurements](Testing.md#order-boundary-normalization).
 
-**Focused placement experiment.** With `activationPlacement` enabled,
+**Focused placement experiment (opt-in, default `false`).** With `activationPlacement` enabled,
 higher-order Sigma bounds each current membership edge independently.
 A single symbol can fully support two overlapping kinds. The symbol
 activation cap still applies. At commit, jointly observed concepts move
@@ -1746,7 +1746,7 @@ toward one another in proportion to their shared membership in active
 parents. Dissimilar Pi profiles push them apart. Each order has its own
 coordinates. A cross-order inclusion query needs a common extension
 basis before those coordinates can be compared. See the
-[rule, constraints and age check](Testing.md#activation-gated-placement).
+[rule, constraints and age check](Testing.md#activation-gated-placement). Kept opt-in pending `B=48` `_motion` tiling, device-safe `PumpPlacement.turn`, inverted-edge feasibility in `preserve_inclusions`, and candidate edge-mass budgeting under `independent=True`.
 
 ### Earlier signed layer formulation
 

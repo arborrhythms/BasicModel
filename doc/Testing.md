@@ -10237,3 +10237,29 @@ with `--activation-placement --sparse-graph --column-normalized-sigma-pi
 zero direct and iterative solves, zero native decompositions and zero
 post-initialization Jacobi calls. The B=48 throughput above predates
 this experiment. Its cost at that width remains unmeasured.
+## Integrated `codex/start-round-end` (`b8514f5a62`) and `sparseGraph`/`columnNormalizedSigmaPi` defaults (2026-12-19)
+
+Fast-forwarded `main` from `ac7024daa3` through `origin/main` (`8b18c7f803`) to `b8514f5a62`, cherry-picked the doc-only MLX receipt `819e50937c` (`63d1d202fc`), and flipped `architecture.sparseGraph` and `architecture.columnNormalizedSigmaPi` defaults to `true` in `data/model.xml`, `data/model.xsd`, `bin/Models.py`, `bin/Layers.py`, and `bin/SigmaPiOperator.py`. Kept `architecture.activationPlacement=false` and `training.roundsPerCommit=0`.
+
+**Fixes landed with the default flip:**
+
+- `bin/SparseGraph.py` (`Pi.__init__`): read `layer.normalized` instead of the global XML switch so non-activation `OrderFieldPi` instances stay consistent with `Pi(layer)`.
+- `bin/LocalLearning.py` (`_bind_frames`, `stage_frames`): initialize normalized `Sigma4` frames from `layer.coefficients()` and rescale singular values by the maximum column L1 norm (`>= 1`) before staging so Newton–Schulz orthogonalization keeps `(u * s) @ v.T == child.coefficients()` inside the column simplex.
+- `bin/SigmaPiOperator.py` (`Operator.M`, `Operator._map`): compute inverses without mutating `_inverse` / `free_inverse` when `torch.compiler.is_compiling()` is true, fixing Dynamo `HOP: Unsafe side effect` inside `_LogRead.backward` under `sparseGraph=true` + autograd `fullgraph=True`.
+- `bin/SentenceAttends.py` (`_run_compose_loop_body`): initialize `PumpPrograms = None` and `WffRound = WffCompiler = None` before their conditional imports so `_body_step` never raises Dynamo `Read uninitialized cell` on non-parallel fullgraph compile.
+- Updated legacy serial / non-inverse / bare unnormalized test fixtures (`test/conftest.py`, `test/bench_tree_pump.py`, `test/test_attention_look_act.py`, `test/test_item14_tree_operators.py`, `test/test_motor_cortex.py`, `test/test_reading_pretraining.py`, `test/test_sentence_path.py`, `test/test_cognitive_state_and_attention_network.py`, `test/test_sentence_fullgraph_regions.py`, `test/test_viterbi_sigmapi.py`, `test/test_sparse_graph.py`, `test/test_no_backprop_everywhere.py`) to explicitly declare the non-default mode they test. No tolerances were loosened.
+
+**CPU verification (`BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1`):**
+
+- `test_model_defaults.py`, `test_doc_links.py`, `test_document_covers.py`: **157 passed** in `16.68s`.
+- `test_sparse_graph.py`, `test_no_backprop_everywhere.py`, `test_pre_gpu_lock.py`: **77 passed** in `51.39s` (plus the other 10 sparse/pump/sensory/activation/program files passed in the initial sweep: 94 passed, 6 skipped).
+- `test_cognitive_state_and_attention_network.py`, `test_viterbi_sigmapi.py`, `test_motor_cortex.py`: **31 passed**; `test_sentence_fullgraph_regions.py`: **4 passed, 2 skipped** in `106.63s`.
+- `test_item18_placement.py`, `test_placement_surface.py`: **11 passed** in `3.69s`; `test_item11_age100_echo_forms.py`: **24 passed** in `8.13s`; `test_item14_parthood_imagine.py`: **7 passed** in `162.39s`; `test_sentence_path.py`: **19 passed** (14 before tail rerun + 5 tail in `135.31s`).
+
+**ArborStudio `MPS bf16` gates (strictly sequential):**
+
+- **Gate 1 — Default-flags eager audit (`probe_brick_host_boundary.py --tree-pump --queue-audit --aten-census --solve-audit --decomposition-audit --no-backprop --sigma-pi-cost-critic --batch-size 4 --sentences-per-brick 2 --bricks 2 --seed 1`, no sparse/norm flags):** producer reads **`0/0/0`**, direct/iterative/native decompositions **`0/0/0`** on both bricks, post-init Jacobi **`0`** (`8` row inverse calls), `graphs: 0`, `rewound: 0`, `sensory_cortex: 64`, `driver: 4,919.7 MiB`, `input_reconstruction: 0.653 → 0.580`.
+- **Gate 2 — Inductor `make bench_graph` (`B=48 S=4`, 1 warmup + 3 steady bricks, no `--column-normalized-sigma-pi` flag):** **`110.19 words/s`** steady (`2,400` words / `467` completed sentences in `21.780s`; Brick 2 peaked at **`123.35 words/s` / `23.79 sent/s`**, Brick 3 **`115.28 words/s` / `22.97 sent/s`**), **`0`** steady graphs, `rewound: 0`, `sensory_cortex: 64`, peak sampled driver **`9,028.0 MiB`**, per-brick reconstruction `0.627501 / 0.721774 / 0.778343 / 0.748673`.
+- **Gate 3 — Fresh `MM_early.xml` `Teacher.py --gate --single-pump --epochs 2 --min-age 1.00` (eager `MPS bf16`):**
+  - Default autograd (1×): **PASS** — reload `age 1.00`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`, wall **`90.62s`**, `speed 1.089`, `chart_speed 4.169`.
+  - `noBackprop + sigmaPiCostCritic` (3×): **3/3 PASS** — reload `age 1.00`, `8/8`, `8/8`, `19/19`, `10/11`, walls **`56.50s`**, **`59.80s`**, **`59.48s`** (`speed 1.601–1.605`, `chart_speed 4.837–5.122`).

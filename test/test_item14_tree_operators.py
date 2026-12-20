@@ -70,7 +70,7 @@ def supplied(model, monkeypatch, after):
 # The serial loop: one operator a round, with ``act`` a choice of the menu and
 # each stroke the dense ``MotorNetwork``'s. The single pump has neither: there
 # ``act`` is a continuous drive and the strokes are ``SparseMotor``'s.
-SERIAL = {'singlePump': False, 'synchronousRounds': False}
+SERIAL = {'singlePump': False, 'synchronousRounds': False, 'sparseGraph': False}
 
 
 def read(tmp_path, monkeypatch, after, architecture=None):

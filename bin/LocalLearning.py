@@ -528,7 +528,8 @@ class LocalLearningSession(LocalTrainingStep):
                 layer._factor_learning = True
                 p = layer.weight if isinstance(layer, Sigma4) else layer.raw
                 if p not in self.predictors:
-                    initialize_frame(layer, p if p.ndim == 2 else p[0].T)
+                    source = layer.coefficients() if p in self.predictor_columns else (p if p.ndim == 2 else p[0].T)
+                    initialize_frame(layer, source)
                     self.predictors[p] = layer
             elif (getattr(layer, '_factor_learning', False) and
                   getattr(layer, 'n_candidates', 0) and hasattr(layer, 'full_start')):
@@ -545,8 +546,12 @@ class LocalLearningSession(LocalTrainingStep):
                 continue
             delta = updates[p].float() - p.float()
             triple = advance_frame(frame_of(layer), delta if p.ndim == 2 else delta[0].T)
-            stage_frame(layer, triple, updates)
             w = materialize(triple)
+            if p in self.predictor_columns:
+                scale = w.abs().sum(0).amax().clamp_min(1.)
+                triple = triple[0], triple[1] / scale, triple[2]
+                w = materialize(triple)
+            stage_frame(layer, triple, updates)
             updates[p] = (w if p.ndim == 2 else w.T[None]).to(p)
         for p, layer in self.pools.items():
             if layer._local_s not in updates and (p in updates or

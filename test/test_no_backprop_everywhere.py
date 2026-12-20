@@ -17,6 +17,7 @@ def test_normalized_delta_contracts_and_ignores_absence():
 def test_paired_log_inverse_caches_both_maps_and_retracts_nulls():
     from SigmaPi4 import Pi4
     pi = Pi4(3, 2, free=True)
+    pi.normalized = False
     with torch.no_grad():
         pi.raw.copy_(torch.tensor([[[.6, -.1], [-.2, .5], [0., 0.]]]))
         x = torch.tensor([[[.6, .3, .2], [.6, .8, .4]]])
@@ -143,7 +144,7 @@ def test_math_chain_local_brick(monkeypatch, tmp_path, critic):
             assert not any(hasattr(network, k) for k in (
                 'local_cost', 'progress_menu', 'progress_idle', 'pending_gain', 'idle_head', 'idle_bias', 'op_head'))
             encoder = {k: v.clone() for k, v in network.encoder.named_parameters()}
-            head = network.critic.bias
+            head = network.critic.cost_sigma if network.critic.normalized else network.critic.bias
             counts = network.critic.coverage
         else:
             head = network.op_head.stages[-1].sigma.weight
@@ -751,12 +752,12 @@ def test_cost_critic_add_train_drop_not(monkeypatch):
     from types import SimpleNamespace
     forbid(monkeypatch)
     state = torch.randn(7, 131)
-    old = OperatorCritic(('enqueue', 'done'), state.size(1))
+    old = OperatorCritic(('enqueue', 'done'), state.size(1), normalized=False)
     old.cost_sigma.normal_()
     old.bias.uniform_()
     old.coverage.uniform_()
     expected = old(state)
-    expanded = OperatorCritic(('done', 'NOT', 'enqueue'), state.size(1))
+    expanded = OperatorCritic(('done', 'NOT', 'enqueue'), state.size(1), normalized=False)
     expanded.load_state_dict(old.state_dict())
     assert expanded(state)[:, 1].eq(0).all()
 
@@ -778,7 +779,7 @@ def test_cost_critic_add_train_drop_not(monkeypatch):
         unchanged(expanded)
     assert expanded.coverage[1] == 2 * len(state)
     assert expanded(state)[:, 1].ne(0).all()
-    restored = OperatorCritic(old.names[:-1], state.size(1))
+    restored = OperatorCritic(old.names[:-1], state.size(1), normalized=False)
     restored.load_state_dict(expanded.state_dict())
     unchanged(restored)
 
@@ -786,7 +787,7 @@ def test_cost_critic_add_train_drop_not(monkeypatch):
 def test_cost_critic_phase_xor():
     from AttentionNetwork import OperatorCritic
     from Proprioception import control_phase
-    model = OperatorCritic(('enqueue',), 11)
+    model = OperatorCritic(('enqueue',), 11, normalized=False)
     # A quadratic product and a linear product straddle the mixed phases.
     model.cost_pi.zero_()
     model.cost_pi[:, 0, -3:-1] = 2

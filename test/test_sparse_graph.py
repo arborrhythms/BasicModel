@@ -19,6 +19,7 @@ def test_rectangular_svd_handles_dependent_rows():
 def test_sigma_pairs_share_one_signed_map_and_prune_in_place(monkeypatch):
     from SigmaPi4 import SparseSigma4
     layer = SparseSigma4(7, 5, 2, n_candidates=2)
+    layer.normalized = False
     layer.negation.scale = 0.
     layer.enable_four_route(init_existing=False)
     layer.seat_candidates(1, 3)

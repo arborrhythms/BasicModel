@@ -11,7 +11,7 @@ K = 8
 
 def normalized_enabled():
     from util import TheXMLConfig
-    return bool(TheXMLConfig.get('architecture.columnNormalizedSigmaPi', default=False))
+    return bool(TheXMLConfig.get('architecture.columnNormalizedSigmaPi', default=True))
 
 
 def column_simplex(weights, candidates=0):
@@ -375,22 +375,30 @@ class Operator:
 
     @property
     def M(self):
-        if self._inverse is None and self.projected:
+        if self._inverse is not None:
+            return self._inverse
+        if torch.compiler.is_compiling():
+            if self.projected:
+                return row_inverse(self.weight)
+            if self._triple is not None:
+                return inverse_matrix(self.triple)
+            return _published_inverse(self.weight.detach())
+        if self.projected:
             self._inverse = row_inverse(self.weight)
-        if self._inverse is None and self._triple is not None:
+        else:
             self._inverse = inverse_matrix(self.triple)
-        if self._inverse is None:
-            self._inverse = (_published_inverse(self.weight.detach()) if torch.compiler.is_compiling()
-                             else inverse_matrix(self.triple))
         return self._inverse
 
     def _map(self, conditional=False, support=None):
         w = self.weight
-        if conditional and self.free_inverse is None and self.projected and self.held is not None:
+        free_inv = self.free_inverse
+        if conditional and free_inv is None and self.projected and self.held is not None:
             free = self.weight.clone()
             free[:, self.held] = 0
-            self.free_inverse = row_inverse(free)
-        if conditional and self.free_inverse is None:
+            free_inv = row_inverse(free)
+            if not torch.compiler.is_compiling():
+                self.free_inverse = free_inv
+        if conditional and free_inv is None:
             raise ValueError("no held layout published for this operator")
         if conditional and (support is not None or w.requires_grad):
             w = w.clone()
@@ -399,7 +407,7 @@ class Operator:
             w = w * support.to(w)
             m = row_inverse(w) if self.projected else inverse_matrix(factors(w))
         else:
-            m = self.free_inverse if conditional else self.M
+            m = free_inv if conditional else self.M
         return _Inverse.apply(w, m) if w.requires_grad and torch.is_grad_enabled() else m
 
     @torch.no_grad()

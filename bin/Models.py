@@ -18156,11 +18156,11 @@ class BasicModel(BaseModel):
             raise ValueError("parallelWff requires singlePump")
         if not 1 <= self.wff_assignments <= 16:
             raise ValueError("wffAssignments must be in [1, 16]")
-        self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=False)
+        self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=True)
         self.activation_placement = TheXMLConfig.get("architecture.activationPlacement", default=False)
         if self.activation_placement and not (
                 self.no_backprop and self.single_pump and self.sparse_graph and self.inverse_sigma_pi
-                and TheXMLConfig.get("architecture.columnNormalizedSigmaPi", default=False)):
+                and TheXMLConfig.get("architecture.columnNormalizedSigmaPi", default=True)):
             raise ValueError("activationPlacement requires singlePump, sparseGraph, inverseSigmaPi, "
                              "columnNormalizedSigmaPi and noBackprop")
         self.inverse_chain_weight = float(TheXMLConfig.get("architecture.inverseChainWeight", default=0.))
