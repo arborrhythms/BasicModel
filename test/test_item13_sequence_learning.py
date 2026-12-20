@@ -5,6 +5,18 @@ from Layers import SymbolExpectation
 from SymbolField import replay_transitions
 from architecture import WHEN_WIRES, WHERE_WIRES
 from part_fixtures import native_store
+from training_fixtures import train_to_plateau
+
+
+def _replay(predictor, store, links, optimizer):
+    """One step of training on the store's recalled transitions."""
+    def step():
+        optimizer.zero_grad()
+        loss = replay_transitions(predictor, store, links)
+        loss.backward()
+        optimizer.step()
+        return loss.detach()
+    return step
 
 
 def test_linked_m0_extensions_train_both_lanes_with_one_predictor():
@@ -23,12 +35,8 @@ def test_linked_m0_extensions_train_both_lanes_with_one_predictor():
     store.parts.add_transition(before, after)
     optimizer = torch.optim.Adam(predictor.parameters(), lr=.04)
     initial = float(replay_transitions(predictor, store, 3).detach())
-    for _ in range(60):
-        loss = replay_transitions(predictor, store, 3)
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-    assert float(loss.detach()) < .05 * initial
+    train_to_plateau(_replay(predictor, store, 3, optimizer))
+    assert float(replay_transitions(predictor, store, 3).detach()) < .05 * initial
     # The unlinked neighbor never supplied a training target. Teaching it
     # as another successor introduces additional error under the same fit.
     store.parts.add_transition(before, store.row_name(distractor))
@@ -60,10 +68,7 @@ def test_recalled_sequence_runs_from_the_first_symbol(path, signs):
     store.end_transitions(0)
     assert len(store.parts.transition_rows()) == links
     optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
-    for _ in range(max(180, 40 * links)):
-        optimizer.zero_grad()
-        replay_transitions(predictor, store, links).backward()
-        optimizer.step()
+    train_to_plateau(_replay(predictor, store, links, optimizer))
     seed = keys.new_zeros(1, length, 2)
     seed[0, 0, 0] = 1.
     # No second observation, M1 index or teacher-forced symbol is supplied.
@@ -108,10 +113,7 @@ def test_two_recalled_sequences_choose_different_exits_from_the_same_symbol():
     for start, end in ((0, 2), (2, 4), (1, 3), (3, 5)):
         store.parts.add_transition(occurrences[start], occurrences[end])
     optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
-    for _ in range(240):
-        optimizer.zero_grad()
-        replay_transitions(predictor, store, 4).backward()
-        optimizer.step()
+    train_to_plateau(_replay(predictor, store, 4, optimizer))
     cues = keys.new_zeros(2, 5, 2)
     cues[0, 0, 0] = cues[1, 2, 0] = 1.
     with torch.no_grad():
@@ -139,10 +141,7 @@ def test_consecutive_ltm_openings_teach_simultaneous_successors_after_reset():
     store.keep_transitions(0, before)
     store.end_transitions(0)
     optimizer = torch.optim.Adam(predictor.parameters(), lr=.02)
-    for _ in range(120):
-        optimizer.zero_grad()
-        replay_transitions(predictor, store, 1).backward()
-        optimizer.step()
+    train_to_plateau(_replay(predictor, store, 1, optimizer))
     seed = keys.new_zeros(1, 3, 2)
     seed[0, 0, 0] = 1.
     with torch.no_grad():
@@ -170,10 +169,7 @@ def test_consolidated_order_zero_context_changes_the_exit_at_a_shared_symbol():
             store.keep_transitions(stream, before)
         store.end_transitions(stream)
     optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
-    for _ in range(200):
-        optimizer.zero_grad()
-        replay_transitions(predictor, store, 4).backward()
-        optimizer.step()
+    train_to_plateau(_replay(predictor, store, 4, optimizer))
     at_a = keys.new_zeros(2, 6, 2)
     at_a[:, 1, 0] = 1
     at_a[0, 4, 0] = at_a[1, 5, 0] = 1

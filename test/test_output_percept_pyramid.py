@@ -46,28 +46,18 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     comparisons = []
     gradients = []
     walk_gradients = []
-    requests = []
+    records = []
     import Proprioception
-    state = model.conceptualSpace.stm.proprioception
     last_round = Proprioception.last_round
-    observe = state.observe
-
-    def observe_extent(spans, index):
-        observe(spans, index)
-        for row in (index >= 0).nonzero().flatten():
-            torch.testing.assert_close(state.last_where[row], spans[row, index[row]])
 
     def read_state(rounds, **kwargs):
         # Supplied readings bypass LookNetwork.look. Inspect the record
         # Attention receives, before it is cast to the cognitive field dtype.
         record = last_round(rounds, **kwargs)
         place = Proprioception.rows(rounds.history.logits.shape[-1])
-        location = state.last_where.clone()
-        expected = model.where_registry.span_band(location)
-        torch.testing.assert_close(record[:, place['where']], expected.to(record))
         torch.testing.assert_close(record[:, place['now']],
-                                   model.present_code().expand(len(location), -1).to(record))
-        requests.append(location)
+                                   model.present_code().expand(len(record), -1).to(record))
+        records.append(record)
         return record
 
     def scored(output, targets):
@@ -109,14 +99,13 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
         monkeypatch.setattr(model.inputSpace.data, 'text_answers', {'train': ['Felix.'], 'validation': []})
         monkeypatch.setattr(model, '_output_target_cost', scored)
-        monkeypatch.setattr(state, 'observe', observe_extent)
         monkeypatch.setattr(Proprioception, 'last_round', read_state)
         batch = echo(model, 0, 'Felix.', train=True, optimizer=model.getOptimizer())
         assert bytes(batch.outputPred.detach().flatten().tolist()).rstrip(b'\0') == b'Felix.'
         assert comparisons and all(correct < min(errors) for correct, *errors in comparisons)
         assert all(spaces < untouched for *_, spaces, untouched in comparisons)
         assert gradients and max(gradients) > 0
-        assert any(bool((extent[:, 0] >= 0).any()) for extent in requests)
+        assert records
         print('Felix. exact, substituted, reordered, shifted, missing mark, spaces, untouched:', comparisons[-1])
         print('Gradient L1 at emitted bytes and walk leaves:',
               max(gradients), max(walk_gradients, default=0.))

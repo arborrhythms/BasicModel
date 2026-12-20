@@ -374,7 +374,7 @@ def manifest(tick):
 
 def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn):
     """Publish prior command, motor feedback and cognitive time together."""
-    from Proprioception import SEATS, last_round, seated, where_code
+    from Proprioception import last_round, seated
     if not getattr(state.chooser, 'use_proprioception', False):
         return rounds
     model = reader.model
@@ -386,13 +386,11 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     record = last_round(rounds, words_left=(live & ~state.accepted).any(-1),
         unit_pending=(buffer.unit >= 0) if critic else torch.zeros_like(active),
         motor_room=torch.ones_like(active) if canvas is None else canvas[3] < canvas[0].size(1),
-        now=now, where=where_code(model.where_registry, inputs.where),
-        stroke=outgoing.feedback[:, :-2], looked=None,
+        now=now, stroke=outgoing.feedback[:, :-2],
         motor_fill=None if canvas is None else canvas[3][:, None] / canvas[0].size(1))
     blink = reader._blink_column
     if blink is not None:
         record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
-    own = reader._walk_state.attention_network.own
     # Reserve the first two spare rows after the established public record.
     record = torch.cat((record, outgoing.feedback[:, -2:]), 1)
     if critic:
@@ -400,7 +398,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
         phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),
                               buffer.unit >= 0, canvas)
         record = torch.cat((record, phase[:, :1].to(record)), 1)
-    new = seated(record, rounds.seats[:, SEATS - own:])[..., 0]
+    new = seated(record)[..., 0]
     return rounds._replace(seats=torch.where((active & (step > 0))[:, None], new.to(rounds.seats), 0.))
 
 
@@ -468,6 +466,17 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
         where=where, when=when, chunk_state=stamp, region=peak.span,
         percepts=percepts, percept_activity=activity,
         replace_lowest_recency=len(tree) <= STMChunks.TYPES)
+
+
+def last_place(tree):
+    """The span ``[B, 2]`` of the newest root of the tree, ``-1`` in a row
+    whose tree is empty: the place last attended, as the graph holds it. A
+    reduction's root spans its operands, so its end is the last one read."""
+    from Memory import STMChunks
+    newest = STMChunks.at(tree)
+    span = STMChunks.gather(tree[STMChunks.REGION], newest.clamp_min(0))
+    held = (newest >= 0) & (span[:, 1] > span[:, 0])
+    return torch.where(held[:, None], span, -1)
 
 
 def responses(rows, sensory, layout):

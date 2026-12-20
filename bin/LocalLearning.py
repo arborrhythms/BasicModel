@@ -319,8 +319,8 @@ class LocalTrainingStep:
         destinations = tuple(self.accumulator(p, 'Q') for p in params)
         coverage, dx = cost_proposals(critic, tape, targets, destinations)
         self.stats.setdefault(critic.coverage, torch.zeros_like(coverage)).add_(coverage)
-        # The current proprioceptive correction belongs to the previous
-        # write. Never send credit to the encoder or through a rollover.
+        # The current field correction belongs to the previous emphasis.
+        # Never send credit to the encoder or through a rollover.
         if getattr(network, 'downward', None) is not None:
             # The critic's paired field coordinates immediately precede phase.
             linked = tape.active[1:] & tape.active[:-1] & (tape.episode[1:] == tape.episode[:-1])
@@ -329,20 +329,6 @@ class LocalTrainingStep:
             correction = torch.where(linked[..., None], change, 0.).clamp(-1., 1.)
             real_target(network.downward, tape.state[:-1, :, :network.width].flatten(0, 1),
                         correction.flatten(0, 1), self.q)
-        if network.write is not None:
-            hidden, own = network.width, network.own
-            previous = tape.state[:-1, :, :hidden]
-            linked = tape.active[1:] & tape.active[:-1] & (tape.episode[1:] == tape.episode[:-1])
-            change = dx[1:, :, hidden:hidden+own]
-            # Invert the sigmoid used by Attention.percepts. Its constant
-            # start offset cancels between the old and desired logits.
-            old = tape.state[1:, :, hidden:hidden+own]
-            def logit(x):
-                p = x.clamp(1.e-6, 1. - 1.e-6)
-                return p.log() - (1. - p).log()
-            correction = (logit(old + change) - logit(old)) / network.SIGMA_PI_LOGIT_SCALE
-            correction = torch.where(linked[..., None], correction, 0.).clamp(-1., 1.)
-            real_target(network.write, previous.reshape(-1, hidden), correction.reshape(-1, own), self.q)
 
     @torch.no_grad()
     def composition(self, layer, ports, code, pair, target, live):

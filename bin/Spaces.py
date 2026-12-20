@@ -13063,9 +13063,6 @@ class ConceptualSpace(Space):
         if name == "word_ties":
             ConceptualSpace.word_ties.fset(self, value)
             return
-        if name == "_mtm_placement_contexts":
-            self._lexicon().placement_contexts = value
-            return
         if name == "CSsub":
             sub_ps = self._modules.get("_subspaceForPS")
             if value is sub_ps:
@@ -13179,15 +13176,6 @@ class ConceptualSpace(Space):
     def word_ties(self, value):
         self._lexicon().word_ties = value
 
-    def placement_contexts(self):
-        return self._lexicon().placement_contexts
-
-    def record_placement_context(self, batch, context, key):
-        self._lexicon().record_placement_context(batch, context, key)
-
-    def set_placement_contexts(self, value):
-        self._lexicon().placement_contexts = value
-
     def word_lexicon_state(self):
         return self._lexicon().state()
 
@@ -13196,14 +13184,6 @@ class ConceptualSpace(Space):
         identity = self.form_identity
         if identity is not None:
             identity._definitions_stamp = None
-
-    @property
-    def _mtm_placement_contexts(self):
-        return self._lexicon().placement_contexts
-
-    @_mtm_placement_contexts.setter
-    def _mtm_placement_contexts(self, value):
-        self._lexicon().placement_contexts = value
 
     @property
     def stm(self):
@@ -17698,7 +17678,7 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_wave_qe', None)
 
     @staticmethod
-    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None, salience=None):
+    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None):
         """One actual concept/reading pair per stream, across all orders.
 
         Rank by total For + Against activity. Keep both lanes of the same
@@ -17714,8 +17694,6 @@ class ConceptualSpace(Space):
         valid = (rows >= 0) & (rows < capacity)
         score = evidence.detach().clamp_min(0).sum(-1)
         strength, seat = score.masked_fill(~valid[..., None], 0.).max(0)
-        if salience is not None:
-            strength = strength * salience
         eligible = strength.masked_fill(~live, 0.)
         power, place = eligible.max(1)
         if support is not None:
@@ -17732,7 +17710,7 @@ class ConceptualSpace(Space):
                     torch.where(ok[:, None], evidence[at, stream, place], 0.))
 
 
-    def select_concept(self, field, inventory, sensory, live, *, located, previous=None, fixation=None):
+    def select_concept(self, field, inventory, sensory, live, *, located, previous=None):
         """Select on concept × occurrence. Map to a grammar slot only after selection."""
         if not located:
             mask = torch.nn.functional.pad(live, (0, field.evidence.size(2) - live.size(1)))
@@ -17741,14 +17719,10 @@ class ConceptualSpace(Space):
         observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
         support = sensory.values.sum((0, 3))
-        salience = None
-        if fixation is not None:
-            from SensoryCortex import fixation_gain
-            mask, salience = fixation_gain(mask, support, parent, live, field.where, *fixation)
         # Spatial attention already illuminated the occurrence during ascent.
         # Support can break exact ties but cannot overturn a stronger concept.
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
-                                      support=support, salience=salience)
+                                      support=support)
         batch = torch.arange(len(parent), device=parent.device)
         position = peak.place.clamp_min(0)
         return peak._replace(occurrence=peak.place, span=field.where[batch, position],

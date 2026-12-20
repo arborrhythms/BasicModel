@@ -5,8 +5,7 @@ Each round the cognitive state and STM are encoded once
 (:class:`SharedEncoding`): the summaries of the current field and of the
 trace, proprioception's rows, and the working tree. With
 the unit delay (``architecture.perceptDelay``) the trace is what the cycle
-of each look leaves (:func:`prime`; plan §9.5). ``look`` reads the encoding,
-in which proprioception's rows hold the place of its own last look, and
+of each look leaves (:func:`prime`; plan §9.5). ``look`` reads the encoding and
 forms the whole request (:class:`LookNetwork`)."""
 import weakref
 from typing import NamedTuple
@@ -285,8 +284,8 @@ class Encoded(NamedTuple):
     #: the gradient, which its stroke's loss returns to the seats.
     tail: torch.Tensor
     #: Proprioception's rows ``[B, Proprioception.SEATS]``, one value each:
-    #: the record, which holds the place of the last look and of the last
-    #: stroke, and Attention's own percepts. Read by all three.
+    #: the record, which holds the place of the last stroke. Read by all
+    #: three.
     proprio: torch.Tensor
     #: The percepts' rows ``[B, 3 * percept_seats]``. Read by ``look`` only.
     percepts: torch.Tensor
@@ -627,9 +626,9 @@ class SharedEncoding(_CodebookBank, nn.Module):
 class LookNetwork(_CodebookBank, nn.Module):
     """``look``'s own network: it forms the whole request, what to look
     for on each lane and where and when, from the round's shared encoding
-    (:class:`Encoded`). The place of its own last look and the present
-    reach it on proprioception's rows (``Proprioception.rows``: ``where``
-    and ``now``). Where the reading ends is not read here: it is
+    (:class:`Encoded`). The places it has read reach it on the graph, each
+    with its node (``Encoded.stm``), and the present on proprioception's
+    rows (``Proprioception.rows``: ``now``). Where the reading ends is not read here: it is
     Attention's choice of ``done``.
 
     Its first layer is its own: ``first`` over the fields' summaries, and a
@@ -689,8 +688,7 @@ class LookNetwork(_CodebookBank, nn.Module):
             return layer
         self.tail_proj = silent(8)
         # Proprioception's rows, one value each: the record of the last
-        # round, with the place of the reader's own last look and the
-        # present, and what Attention wrote this round.
+        # round, with the present.
         self.proprio_proj = silent(encoding.proprio_width)
         # The percepts' rows of the state: for each occurrence its own
         # activity and what the last look lit of it, sought and avoided.

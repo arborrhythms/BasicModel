@@ -22,7 +22,7 @@ def test_stroke_and_fill_receive_menu_credit_through_proprioception():
     fill = places['motor_fill']
     record[1, stroke] = 1.
     record[1, fill] = .25
-    state = _state().with_proprioception(seated(record, torch.zeros(2, chooser.own)))
+    state = _state().with_proprioception(seated(record))
     scores = chooser(state, None).scores
     torch.testing.assert_close(scores[0], scores[1], rtol=0, atol=0)
     loss = torch.nn.functional.cross_entropy(scores, torch.tensor([2, 0]))

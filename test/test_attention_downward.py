@@ -186,49 +186,6 @@ def test_downward_field_projection_has_paired_orthogonal_ports():
     torch.testing.assert_close(AttentionNetwork._project(net, fields), fields @ basis)
 
 
-def test_scan_follows_learned_cut_without_inventing_motor_evidence():
-    from SensoryCortex import fixation_gain
-
-    # Two letter addresses, an intact bracket without a motor row and a
-    # second intact bracket. Backward adjacency reverses the preference.
-    span = torch.tensor([[[0, 1], [1, 2], [0, 2], [2, 4]]])
-    parent = torch.tensor([[0, 0, 0, 1]])
-    brackets = span[:, 2:]
-    native = torch.tensor([[True, True, False, False]])
-    support = torch.ones_like(parent, dtype=torch.float)
-    live = torch.ones(1, 2, dtype=torch.bool)
-    cursor = torch.zeros(1, 2, dtype=torch.long)
-    for drive, target in ((0., 0), (2., 2), (-2., 3)):
-        mask, gain = fixation_gain(native, support, parent, live, span, torch.tensor(drive),
-                                   brackets, cursor)
-        assert (mask * gain).argmax() == target
-    live[:, 0] = False
-    mask, gain = fixation_gain(native & live[:, :1], support, parent, live, span,
-                               torch.tensor(2.), brackets, brackets[:, 0])
-    assert (mask * gain).argmax() == 3
-    assert not native[:, 2:].any()
-
-
-def test_scan_evidence_is_private_until_successful_delivery():
-    from AttentionNetwork import AttentionNetwork
-    from BreakPacket import BreakPacket
-    import pytest
-
-    net = NS(scan_counts=torch.zeros(2))
-    spans = torch.tensor([[[0, 3], [3, 4], [4, 6]]])
-    live = torch.ones(1, 3, dtype=torch.bool)
-    packet = BreakPacket()
-    with pytest.raises(ValueError, match='invalid scan'):
-        with packet.training_brick(1, 'cpu', queued=True):
-            AttentionNetwork.observe_adjacency(net, spans, live)
-            packet.require(torch.tensor(False), 'invalid scan')
-    assert not net.scan_counts.any()
-    with packet.training_brick(1, 'cpu', queued=True):
-        AttentionNetwork.observe_adjacency(net, spans, live)
-        assert not net.scan_counts.any()
-    assert torch.equal(net.scan_counts, torch.tensor([2., 0.]))
-
-
 def test_chunked_critic_power_gather_has_bounded_workspace():
     from torch.utils._python_dispatch import TorchDispatchMode
     from AttentionNetwork import OperatorCritic

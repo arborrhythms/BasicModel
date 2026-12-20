@@ -26,7 +26,7 @@ Normative contract for one BasicModel cognitive step, its attention/control poli
 | `MTM` | `Memory.MTM` / `BindSymbolLinks` | Temporary concept links for `bind`, novel `dequeue`/`apply`, and recalled references; reclaimed on zero refs. |
 | `LTM` | `LongTermMemory` (`Ideas`, `Relations`) | Durable episodic/relational store. Forgetting runs **only** in Sleep. |
 | `Motor` | `MotorCortex` | Accumulated output strokes (`canvas`); emits feedback `(where, strength)` on next ascent. |
-| `Proprio` | `Proprioception` | Previous-round record (last op, ran flag, words left, pending unit, motor room, clock, last look/stroke `.where[2]`, look history) + Attention's own percepts (`64` in pump mode). |
+| `Proprio` | `Proprioception` | Previous-round record (last op, ran flag, words left, pending unit, motor room, clock, last stroke's `.where`, canvas fill). The place last attended is the newest root's span on the graph (`GraphPump.last_place`). |
 
 **Core terms:** *Percept* = primitive sensory observation (`PS`); *Concept* = higher-order `Sigma`/`Pi` node (`CS`); *Symbol* = word/token tying percepts to concepts (`SS`); *Order* = height in the conceptual ladder; *Tick* = one pump round; *Brick* = packed batch interval ending at one atomic commit barrier.
 
@@ -79,7 +79,7 @@ Non-default multi-way execution modes (`synchronousRounds`, `pipelinedRounds`, `
 ## Attention
 
 - **Reads:** `CognitiveState` (present + delayed primed concept lanes, temporary `BindSymbolLinks` pools, `Proprioception`, optional percept rows) and `STM` live roots in prefix order (`SharedEncoding.pump_fields` / `root_view`). Nothing else.
-- **Outputs:** (1) one score per menu operator (`OperatorCritic` under `noBackprop=true` + `sigmaPiCostCritic`); (2) Attention's own percepts written onto the tail of `Proprioception` (`synchronousAttentionPercepts=64` in pump mode).
+- **Output:** one score per menu operator (`OperatorCritic` under `noBackprop=true` + `sigmaPiCostCritic`).
 - **Motor commitment:** under `singlePump=true`, `act` commits strokes directly from the pre-edit snapshot; only accepted strokes enter the next ascent via `Proprioception`.
 
 ## State

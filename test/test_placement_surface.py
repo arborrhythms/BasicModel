@@ -132,11 +132,8 @@ def test_repeated_bindings_preserve_placement_without_minting(monkeypatch):
         cs.mtm.event(addresses[0], addresses[-1], verb=cs.concept_id_at_row(rows[0]),
                      role=0, when=i, before=value)
     cs.prime_seen(torch.tensor([rows[:2]]))
-    context = derived.observe_close(reading)
+    derived.observe_close(reading)
     before_codes = derived.placement.clone()
-    placed = derived.placement_witnesses > 0
-    key = derived.reading_key(reading)
-    cs._mtm_placement_contexts = {0: (context,key)}
     assert all(cs.mtm.token_of(address) == addresses[0] for address in addresses)
     assert cs.mtm.entries[addresses[0]].symbol is None
     torch.testing.assert_close(derived.placement, before_codes, rtol=0, atol=0)

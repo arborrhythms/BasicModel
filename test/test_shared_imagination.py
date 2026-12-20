@@ -5,7 +5,7 @@ import torch
 
 import Salience
 from MotorCortex import MotorNetwork, SparseMotor, empty_canvas, sum_stroke
-from Proprioception import SEATS, adopt_checkpoint, seated, sources, width
+from Proprioception import SEATS
 from test_open_attend import _read_kind
 
 
@@ -33,24 +33,6 @@ def test_shared_imagination_matches_independent_requests(monkeypatch):
     actual = render(Salience.imagine(owner, fields, present_only=(False, True, False)))
     assert calls == [(6, 3)]
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)
-
-
-def test_nominal_proprioception_and_writer_upgrade():
-    layout = sources(32, 64)
-    record = torch.rand(2, width(32))
-    own = torch.rand(2, 64)
-    values = seated(record, own)
-    assert values.shape == (2, SEATS, 2)
-    assert torch.equal(values[:, layout['attention'], 0], own)
-    assert torch.equal(values[:, :record.size(1), 0], record)
-    assert not values[..., 1].any() and values.min() >= 0 and values.max() <= 1
-    assert layout['motor_fill'] < layout['attention'].start
-    old = torch.rand(16, 8)
-    key = 'attention_network.write.'
-    state = {key+'weight': old, key+'bias': torch.rand(16)}
-    adopt_checkpoint(state, 32, 64)
-    assert torch.equal(state[key+'weight'][-16:], old)
-    assert not state[key+'weight'][:-16].any()
 
 
 def test_sparse_motor_learns_tonic_and_conditional_activity():

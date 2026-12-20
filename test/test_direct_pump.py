@@ -140,20 +140,19 @@ def test_temporal_illumination_preserves_alternatives_and_waits_for_commit():
             assert torch.equal(after, opening)
 
 
-def test_proprioceptive_span_is_the_next_reading_origin_with_or_without_blink():
+def test_the_newest_root_on_the_graph_is_the_next_reading_origin():
+    """The place last attended is the span of the tree's newest root, and a
+    reduction's root spans its operands: its end is the last one read."""
     from Articulation import Temporal
-    from Proprioception import attended_where, record, seated
-    positions = torch.rand(2, WHERE_WIRES)
-    false = torch.zeros(2, dtype=torch.bool)
-    public = record(false[:, None].expand(-1, 9), false, words_left=~false,
-                    unit_pending=false, motor_room=~false, now=torch.zeros(WHEN_WIRES),
-                    where=positions, stroke=1 - positions)
-    for blink in (None, 4):
-        packed = public if blink is None else torch.cat(
-            (public[:, :blink], public[:, blink+1:], public[:, blink:blink+1]), 1)
-        seats = seated(packed, torch.ones(2, 8))[..., 0]
-        assert torch.equal(attended_where(seats, 9, blink), positions)
-        assert not attended_where(torch.zeros_like(seats), 9, blink).any()
+    from GraphPump import last_place
+    from Memory import STMChunks, ShortTermMemory
+    tree = ShortTermMemory(batch=2, capacity=4, concept_dim=3).state
+    assert last_place(tree).tolist() == [[-1, -1], [-1, -1]]
+    live = torch.tensor([True, False])
+    for span in ([0, 1], [2, 4]):
+        tree, _ = STMChunks.deposit(tree, torch.randn(2, 3), live, order=torch.zeros(2, dtype=torch.long),
+                                    region=torch.tensor([span, span]))
+        assert last_place(tree).tolist() == [span, [-1, -1]]
     temporal = Temporal(torch.zeros(2, 2, 1, dtype=torch.long),
                         torch.tensor([[1., 0.], [1., 0.]]), torch.ones(2, 2, dtype=torch.bool))
     spans = torch.tensor([[[0, 1], [2, 3], [2, 4]]]).expand(2, -1, -1)

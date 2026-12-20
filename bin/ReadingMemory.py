@@ -452,31 +452,28 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     from SentenceAttends import read_look, request_occurrences, lit_rows, returned
     owner, reader = model._concept_owner(), model.inputSpace.look_network
     chooser = model._stm_reducer()
-    observation = model.conceptualSpace.stm.proprioception
     batch = torch.arange(len(opened), device=opened.device)
     budget = min(capacity, model.attention_budget)
     left = bank.activity > 0
     own = bank.activity.clone()
     attention = model.attention_network
 
-    from Proprioception import record, seated, where_code
+    from Proprioception import record, seated, where_after
     now = model.conceptualSpace.stm.model_state.when_code
 
-    def choose(looked, memory, left, allowed, where):
+    def choose(looked, memory, left, allowed):
         """Attention's round: the rows that take a look, and the round's
         shared encoding, which the look reads. These looks take no round
-        of the compose loop, so proprioception's record holds the place of
-        the last look and the present and nothing else, and Attention's
-        own percepts are what it writes at this look."""
+        of the compose loop, so proprioception's record holds the present
+        and which words are left, and nothing else."""
         can = left.any(-1) & allowed
         round_ = attention(CognitiveState(looked, memory, None, None, opened), None)
-        scores, percepts, encoded = round_.scores, round_.percepts, round_.encoded
+        scores, encoded = round_.scores, round_.encoded
         if getattr(chooser, 'use_proprioception', False):
             still = torch.zeros_like(can)
             rows = record(torch.zeros_like(scores, dtype=torch.bool), still, words_left=left.any(-1),
-                          unit_pending=still, motor_room=still, now=now,
-                          where=where_code(model.where_registry, where))
-            encoded = encoded._replace(proprio=seated(rows, percepts)[..., 0].to(encoded.proprio))
+                          unit_pending=still, motor_room=still, now=now)
+            encoded = encoded._replace(proprio=seated(rows)[..., 0].to(encoded.proprio).contiguous())
         return can & chooser.choose_look(scores, can)['looks'], encoded
 
     memory = torch.zeros_like(opened)
@@ -498,10 +495,10 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
             sigma._compact_layout(opened.device)
         owner._mark_owner_sparse_dynamic(opened.device)
     graph = structure(owner, opened.device)
-    active, encoded = choose(opened, memory, left, torch.ones_like(left[:, 0]), observation.last_where)
+    active, encoded = choose(opened, memory, left, torch.ones_like(left[:, 0]))
     attended, _ = returned(bank, credit.observed.amax(1).T)
     initial = (indices.new_zeros(()), active, left, own, opened.clone(), memory,
-               observation.last_where.clone(), *encoded, attended, indices, trust, wires, ids, values, *grade)
+               bank.span.new_full((len(opened), 2), -1), *encoded, attended, indices, trust, wires, ids, values, *grade)
 
     def running(turn, active, *state):
         return (turn < budget) & active.any()
@@ -517,7 +514,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         index = select_occurrence(occurrence_probabilities(scores), sample=model.training)
         index = torch.where(active, index, -1)
         found = index >= 0
-        where = observation.observe_look(bank.span, index, where)
+        where = where_after(bank.span, index, where)
         field, perception, binding, _, _, _ = read_look(owner, activity, bank, fixation=index)
         seats = index.clamp_min(0)
         episode = select(field, episode_width, found)
@@ -535,12 +532,11 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         looked = torch.where(found[:, None, None], current, looked)
         next_rows, _ = returned(bank, lit_rows(perception))
         attended = torch.where(found[:, None], next_rows, attended)
-        active, encoded = choose(looked, memory, left, active & found.any() & (turn + 1 < budget), where)
+        active, encoded = choose(looked, memory, left, active & found.any() & (turn + 1 < budget))
         return (turn + 1, active, left, torch.where(left, own, 0.), looked, memory,
                 where, *encoded, attended, *saved)
 
-    count, _, _, _, _, _, where, _, _, _, _, _, _, *history = _reconstruction_while_loop(running, step, _carries_with_grad(initial))
-    observation.last_where = where
+    count, _, _, _, _, _, _, _, _, _, _, _, _, *history = _reconstruction_while_loop(running, step, _carries_with_grad(initial))
     return count, history
 
 
@@ -587,7 +583,7 @@ def read(model, bank, concepts):
                 else torch.full_like(bank.time, -1))
     clock = model.conceptualSpace.stm.model_state
     observation = model.conceptualSpace.stm.proprioception
-    observation.begin_looks(bank.span, left.any(-1), like=clock.when_code)
+    observation.begin_looks(left.any(-1), like=clock.when_code)
     clock.look_costs = None
     credit = OccurrenceCredit(owner, bank)
     count, history = _memory_looks(model, bank, opened, content, surface,

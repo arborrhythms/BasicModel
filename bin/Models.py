@@ -4794,16 +4794,16 @@ class BaseModel(Mereology, nn.Module):
                 state.setdefault('omission.' + key, value.clone())
         look, motor = look_and_act_networks(self)
         if getattr(self, 'attention_network', None) is not None:
-            # Proprioception holds the place of the last look and of the
-            # last stroke, which ``look`` and ``act`` read on its rows.
+            # Proprioception holds the place of the last stroke, which
+            # ``act`` reads on its rows.
+            from AttentionNetwork import saved_percepts
             from Proprioception import adopt_checkpoint, adopt_inputs
-            for key in adopt_checkpoint(state, int(self._stm_reducer()._menu_rows.shape[0]),
-                                        self.attention_network.own):
+            for key in adopt_checkpoint(state, int(self._stm_reducer()._menu_rows.shape[0])):
                 TheMessage(f"[{self.name}] Moved checkpoint key {key} onto proprioception's rows")
             for name, module in self.named_modules(remove_duplicate=False):
                 sigma = module.__dict__.get('_modules', {}).get('order_zero')
                 if sigma is not None and getattr(module, 'proprioceptive_rows', 0):
-                    if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), self.attention_network.own):
+                    if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), saved_percepts(state)):
                         TheMessage(f"[{self.name}] Widened {name}.order_zero to proprioception's seats")
             if motor is not None:
                 for name, module in self.named_modules(remove_duplicate=False):
@@ -9522,10 +9522,6 @@ class BasicModel(BaseModel):
                                 if _stm is not None:
                                     if getattr(_stm, '_scope_columns', 2) != 2:
                                         _stm._scope_columns = 2
-                                    _ms = getattr(_stm, 'proprioception', None)
-                                    if _ms is not None and getattr(_ms, 'last_where', None) is None:
-                                        _ms.last_where = torch.full(
-                                            (len(input_data), 2), -1, dtype=torch.long, device=input_data.device)
                                 _carrier = getattr(_space, 'subspace', None)
                                 if _carrier is not None:
                                     for _name in ('_concept_activations', '_concept_codes',
@@ -15240,7 +15236,6 @@ class BasicModel(BaseModel):
             raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         key = prefix + 'when_time'
         if getattr(self, 'when_time', None) is not None:
-            self.conceptualSpace.stm.proprioception.last_where = None
             tick = state_dict.pop(key, None)
             if tick is None:
                 self.set_present(0)

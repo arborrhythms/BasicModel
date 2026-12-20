@@ -73,7 +73,7 @@ of 2026-12-14.
   [Philosophy](Philosophy.md#feelings-vedana-and-the-neither-position)
   now carries the same conditional reading.
 - **Proprioception is body.** It is one modality of percepts: a record of
-  where attention last rested and what the last looks found, read as the
+  what attention last did and the marks it has made, read as the
   other percepts are ([Attention](Attention.md#proprioceptions-rows)).
   Mind (*citta*) is then the concepts active over the percepts.
 - **Dharmas as medium-term memory, in part.** It holds temporary concepts

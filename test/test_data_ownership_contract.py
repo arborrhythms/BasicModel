@@ -420,7 +420,7 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert mtm.bind_links.release_ref(0, slot) == 0
     assert bool(mtm.bind_links.sigma_scheduled_delete[0, slot])
 
-    # 3. WordLexicon (owned by ConceptualSpace) holds placement contexts, without a candidate index.
+    # 3. WordLexicon (owned by ConceptualSpace) holds the word ties, without a candidate index or a post-sentence placement store.
     bp_tok = mtm.open(("bp", 4), kind=5, when=2, value=torch.ones(4, device="cpu"))
     assert bp_tok in mtm.entries
     mtm.forget(("bp", 4))
@@ -430,12 +430,7 @@ def test_memory_hierarchy_and_m0_m1_representations():
     lex = WordLexicon()
     assert not hasattr(lex, 'sightings') and not hasattr(lex, 'word_pool')
     assert 'word_pool' not in lex.state() and 'sightings' not in lex.state()
-    ctx_obj = object()
-    lex.record_placement_context(0, ctx_obj, 13)
-    assert lex.placement_contexts[0] == (ctx_obj, 13)
-    del lex.placement_contexts[0]
-    assert 0 not in lex.placement_contexts
-    lex.record_placement_context(0, ctx_obj, 13)
+    assert not hasattr(lex, 'placement_contexts') and not hasattr(lex, 'record_placement_context')
 
     copied_entries = copy.deepcopy(mtm.entries)
     assert type(copied_entries) is dict and tok in copied_entries
@@ -453,7 +448,6 @@ def test_memory_hierarchy_and_m0_m1_representations():
     # Verify forget/restore keep entries/names consistent.
     mtm.forget(occ)
     mtm.pending.clear()
-    lex.placement_contexts.clear()
     tok = mtm.open(occ, kind=5, when=1, value=torch.ones(4, device="cpu"))
     mtm.promote(tok, 7)
     saved_state = mtm.state()

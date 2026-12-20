@@ -277,8 +277,7 @@ class CognitiveState(NamedTuple):
         """The state with proprioception's record ``[B, R, 2]`` on rows of
         its own after every other. The record is of the present round only:
         the trace, the opening and the observed fields hold nothing there.
-        The rows are taken as given: Attention's own percepts among them
-        carry their gradient."""
+        The rows are taken as given."""
         if self.proprio_slots:
             raise ValueError('the cognitive state already holds a proprioceptive record')
         seats = seats.to(device=self.symbols.device, dtype=self.symbols.dtype)

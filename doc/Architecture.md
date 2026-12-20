@@ -929,9 +929,9 @@ two lanes, and learned. It names a place in the tree of concepts, and the
 more particular the concept asked for, the fewer words it selects. `look`'s
 map starts small on every concept and is taught from what it reads; no
 concept is declared for it to ask for.
-`look` reads four things and maps them to the request (`LookNetwork`):
+`look` reads three things and maps them to the request (`LookNetwork`):
 the sentence's open field; the trace, which is what the looks before left
-("The look cycle" below); the place of the last look; and the vine of the STM
+("The look cycle" below); and the vine of the STM
 tree as the last look's shift and reduces left it, each of its entries, the
 end first, with its length (`STMChunks.request_view`). The stack is read
 through a weight of its own that starts at zero (`LookNetwork.stack_weight`),

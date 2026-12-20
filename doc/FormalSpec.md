@@ -46,7 +46,7 @@ The model interacts with its environment and internal state through **three inpu
 
 - **Words:** discrete lexical streams (tokens, characters, and grammatical delimiters) mapped into parts and run-based properties.
 - **Intensity:** continuous sensory magnitudes and spatial fields (such as visual brightness or numeric quantities) represented directly as graded activation levels.
-- **Proprioception:** an internal **input** modality—not a memory space—reporting the model's immediate bodily and task state from the previous round: the last chosen operator, motor cursor position, recent look history (`.where` regions), remaining word budget, pending unit status, and attention's own emitted percepts.
+- **Proprioception:** an internal **input** modality—not a memory space—reporting the model's immediate bodily and task state from the previous round: the last chosen operator, motor cursor position, remaining word budget and pending unit status. What attention lit, and its `.where`, stand on the graph's nodes and not here.
 
 ### Outputs
 

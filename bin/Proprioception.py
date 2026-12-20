@@ -11,30 +11,21 @@ second copy of any of them. Its rows, in order (:func:`rows`):
 - the rows of :data:`LOOP_ROWS`;
 - the now: the present of the clock in the encoder's own code
   (``Memory.ModelState.when_code``), a row to each of its wires;
-- the place last attended (``CarriedState.last_where``) in the where code
-  of its two occupied endpoints (:func:`where_code`), a row to each wire.
-  With the now it is what ``look`` reads of its own last look;
 - the place of the last stroke, as motor cortex holds it with the stroke
   (:func:`last_stroke`), a row to each wire;
-- the rows of :data:`LOOK_ROWS`, the look history in two values
-  (:func:`looks`);
 - the fraction of the motor canvas that contains strokes.
 
-Each round replaces the last, and no row carries a gradient.
+Each round replaces the last, and no row carries a gradient. What Attention
+lit, and where, is no part of the record: it stands on the graph, as the
+activation and the place of its nodes (:func:`GraphPump.last_place`). The
+rows on either side of the stroke (:data:`SPARE`) are silent, so that the
+rows after them keep their places in a saved model's readers.
 
 The record is part of the field Attention reads: it takes reserved rows of
 the cognitive state after the concepts' (:meth:`CognitiveState.with_proprioception`),
 :data:`SEATS` of them, each row's presence on its for lane. Attention,
 ``look`` and ``act`` read the same rows, one value each, through the
 round's shared encoding (``LookNetwork.Encoded.proprio``).
-
-The last rows are Attention's own percepts: what it wrote at the last
-round (``AttentionNetwork.percepts``, the sigmoid of a linear head on its
-hidden state), carried with the record on ``ComposeRounds.seats``. How many
-there are is the width of that head (``AttentionNetwork.own``, from
-``architecture.attentionPercepts`` when the network is built), and every
-reader takes the count from the network or from the tensor it is handed.
-They are its working memory, and unlike the record they carry a gradient.
 
 The rows have a range of places of their own (``WhereRegistry``,
 ``'proprioception'``). No input feeds them, and no look selects them:
@@ -48,8 +39,8 @@ from typing import NamedTuple
 import torch
 import torch.nn.functional as F
 
-#: The rows of the field kept for the record and Attention's own percepts.
-#: A menu, the loop's rows and the carried state must fit them.
+#: The rows of the field kept for the record. A menu, the loop's rows and
+#: the rest of the record must fit them.
 SEATS = 256
 
 #: The rows after the operators' own: the chosen operator did not run;
@@ -57,30 +48,17 @@ SEATS = 256
 #: there is room for a stroke.
 LOOP_ROWS = ('did_not_run', 'words_left', 'unit_pending', 'motor_room')
 
-#: The look history in two rows: the last look found an occurrence; and the
-#: share of the sentence's looks that have found one.
-LOOK_ROWS = ('look_found', 'looks_found')
+#: How many silent rows stand after the stroke, before the motor fill. A
+#: where code's width of them stands before the stroke.
+SPARE = 2
 
 
-def sources(operators, own):
-    """Nominal addresses. The loop reports operator, status, clock,
-    attended place, stroke, look history and fill. Attention writes the
-    trailing private rows. Unused seats carry zero on the same [0,1] scale.
-    """
-    if width(operators) + own > SEATS:
-        raise ValueError("proprioceptive sources overlap")
-    return dict(rows(operators), attention=slice(SEATS - own, SEATS))
-
-
-def seated(record, own):
+def seated(record):
     """The record ``[B, R]`` on its seats ``[B, SEATS, 2]``: presence on
-    the for lane, nothing against, and the seats past the record silent.
-    ``own`` ``[B, n]``, Attention's own percepts, takes the last ``n``
-    rows; the record has the rows before them."""
-    room = SEATS - own.shape[-1]
-    if room < 0 or record.shape[-1] > room:
-        raise ValueError(f'proprioception has {room} rows for its record; the record needs {record.shape[-1]}')
-    presence = torch.cat((F.pad(record, (0, room - record.shape[-1])), own.to(record)), -1)
+    the for lane, nothing against, and the seats past the record silent."""
+    if record.shape[-1] > SEATS:
+        raise ValueError(f'proprioception has {SEATS} rows for its record; the record needs {record.shape[-1]}')
+    presence = F.pad(record, (0, SEATS - record.shape[-1]))
     return torch.stack((presence, torch.zeros_like(presence)), -1)
 
 
@@ -103,34 +81,15 @@ def rows(operators):
     places = {'operators': slice(0, operators)}
     places.update((name, operators + index) for index, name in enumerate(LOOP_ROWS))
     start = operators + len(LOOP_ROWS)
-    for name, wires in (('now', WHEN_WIRES), ('where', WHERE_WIRES), ('stroke', WHERE_WIRES)):
-        places[name] = slice(start, start + wires)
-        start += wires
-    places.update((name, start + index) for index, name in enumerate(LOOK_ROWS))
-    places['motor_fill'] = start + len(LOOK_ROWS)
+    places['now'] = slice(start, start + WHEN_WIRES)
+    start = places['now'].stop + WHERE_WIRES
+    places['stroke'] = slice(start, start + WHERE_WIRES)
+    places['motor_fill'] = places['stroke'].stop + SPARE
     return places
 
 
 def width(operators):
-    from architecture import WHEN_WIRES, WHERE_WIRES
-    return operators + len(LOOP_ROWS) + WHEN_WIRES + 2 * WHERE_WIRES + len(LOOK_ROWS) + 1
-
-
-def attended_where(seats, operators, blink=None):
-    """Both endpoints of the last accepted span in the incoming record.
-
-    A movable blink column is packed after the public record. All other
-    operator columns precede the clock and spatial channels.
-    """
-    return seats[:, rows(operators - int(blink is not None))['where']]
-
-
-def where_code(registry, where):
-    """A place attended ``where`` ``[B, 2]`` (a span of registry addresses,
-    ``-1`` none) in the 2-place where code ``[B, WHERE_WIRES]``: its two
-    occupied endpoints, which locate even a percept of many bytes. A row
-    that has attended no place reads nothing."""
-    return registry.span_band(where).detach()
+    return rows(operators)['motor_fill'] + 1
 
 
 class MotorJunctions(NamedTuple):
@@ -158,26 +117,12 @@ def last_stroke(canvas):
     return where.gather(1, index)[:, 0] * (count > 0)[:, None].to(where)
 
 
-def looks(occurrences):
-    """The look history (:class:`Attention.LookHistory`) in the two values
-    of :data:`LOOK_ROWS`, ``[B, 2]``: the history holds an occurrence for
-    each look, a column to a look, and these are what a chooser can use of
-    it at a fixed width."""
-    found = occurrences.actions >= 0
-    if not found.shape[1]:
-        return found.new_zeros((len(found), len(LOOK_ROWS)), dtype=torch.float32)
-    last = (occurrences.turn - 1).clamp_min(0).reshape(1, 1).expand(len(found), 1)
-    latest = found.gather(1, last)[:, 0] & (occurrences.turn > 0)
-    return torch.stack((latest.float(), found.float().mean(-1)), -1)
-
-
-def record(drawn, failed, *, words_left, unit_pending, motor_room, now, where=None, stroke=None, looked=None, motor_fill=None):
+def record(drawn, failed, *, words_left, unit_pending, motor_room, now, stroke=None, motor_fill=None):
     """The record ``[B, width(operators)]`` from its parts: ``drawn``
     ``[B, operators]``, the operator each row drew (no row lit before its
     first round); ``failed`` and the loop's state now, each ``[B]``;
     ``now``, the clock's code ``[WHEN_WIRES]``, the same for every row;
-    ``where`` (:func:`where_code`), ``stroke`` (:func:`last_stroke`) and
-    ``looked`` (:func:`looks`), each silent where the path carries none.
+    ``stroke`` (:func:`last_stroke`), silent where the path carries none.
     The last row holds the fraction of the motor canvas written so far.
     Every row is detached and lies in 0 to 1."""
     from architecture import WHERE_WIRES
@@ -192,11 +137,11 @@ def record(drawn, failed, *, words_left, unit_pending, motor_room, now, where=No
     loop = torch.stack((failed, words_left, unit_pending, motor_room), -1)
     return torch.cat((drawn.detach().to(**like), loop.detach().to(**like),
                       now.detach().to(**like).clamp(0, 1).expand(batch, -1),
-                      held(where, WHERE_WIRES), held(stroke, WHERE_WIRES), held(looked, len(LOOK_ROWS)),
+                      held(None, WHERE_WIRES), held(stroke, WHERE_WIRES), held(None, SPARE),
                       held(motor_fill, 1)), -1)
 
 
-def last_round(rounds, *, words_left, unit_pending, motor_room, now, where=None, stroke=None, looked=None, motor_fill=None):
+def last_round(rounds, *, words_left, unit_pending, motor_room, now, stroke=None, motor_fill=None):
     """The record as a round finds it: what the last round drew and whether
     it ran, from ``rounds`` (``ComposeRounds``), and the rest as
     :func:`record` takes it. Before a row's first round no operator's row
@@ -214,15 +159,14 @@ def last_round(rounds, *, words_left, unit_pending, motor_room, now, where=None,
         drawn = (torch.arange(operators, device=action.device) == actions[..., None]).any(1) & began
         failed = stages.failed.index_select(0, last)[0].any(-1) & began
     return record(drawn, failed, words_left=words_left, unit_pending=unit_pending, motor_room=motor_room,
-                  now=now.to(history.probability.dtype), where=where, stroke=stroke, looked=looked,
-                  motor_fill=motor_fill)
+                  now=now.to(history.probability.dtype), stroke=stroke, motor_fill=motor_fill)
 
 
 def widened(weight, own):
     """A projection of proprioception's rows ``[width, seats]`` saved at
     another count of seats, on :data:`SEATS`: the record's columns keep
-    their places from the first, Attention's ``own`` percepts theirs from
-    the last, and the columns between start at zero."""
+    their places, those of the ``own`` percepts Attention wrote then go,
+    and the new columns start at zero."""
     seats = weight.shape[1]
     if seats == SEATS:
         return weight
@@ -230,46 +174,34 @@ def widened(weight, own):
     kept = min(seats, SEATS) - own
     wide = weight.new_zeros((weight.shape[0], SEATS))
     wide[:, :kept] = weight[:, :kept]
-    if own:
-        wide[:, SEATS - own:] = weight[:, seats - own:]
     return wide
 
 
-def adopt_checkpoint(state, operators, own):
+def adopt_checkpoint(state, operators):
     """Bring a saved model's readers of proprioception to the present rows,
     in ``state`` (a state dict, changed in place), for a menu of
-    ``operators`` and ``own`` percepts of Attention:
+    ``operators``:
 
     - each network's projection of the rows (``proprio_proj``), saved at
       another count of seats, is :func:`widened`, and its columns on the
       seats no record had lit then (those past the now) start at zero;
-    - ``look``'s weights on the place of its last look and on the present
-      (``inputSpace.look_network.state_weight``) become its projection's columns on
-      the ``where`` and ``now`` rows, which hold the same codes;
+    - ``look``'s weights on the present, the last columns of
+      ``inputSpace.look_network.state_weight``, become its projection's
+      columns on the ``now`` rows, which hold the same code;
     - ``act``'s weights on the place of its last stroke
       (``outputSpace.motor_network.stroke_proj.weight``) become its projection's
       columns on the ``stroke`` rows.
 
     Returns the keys it retired."""
     places = rows(operators)
-    # Own percepts are right aligned. Newly exposed wires are silent
-    # on existing readers, including the first Pi of the sensory gate.
-    saved = state.get('attention_network.write.weight')
-    if saved is not None and saved.size(0) != own:
-        old = saved.size(0)
-        for suffix in ('weight', 'bias'):
-            key = 'attention_network.write.' + suffix
-            if key in state:
-                src = state[key]
-                dst = src.new_zeros((own, *src.shape[1:]))
-                dst[-min(old, own):] = src[-min(old, own):]
-                state[key] = dst
+    from AttentionNetwork import saved_percepts
+    own = saved_percepts(state)
     for name in ('attention_network', 'inputSpace.look_network', 'outputSpace.motor_network'):
         key = name + '.proprio_proj.weight'
         saved = state.get(key)
         if torch.is_tensor(saved) and saved.ndim == 2 and saved.shape[1] != SEATS:
             state[key] = widened(saved, own).clone()
-            state[key][:, places['now'].stop:SEATS - own] = 0
+            state[key][:, places['now'].stop:] = 0
     retired = []
 
     def fold(saved, target, columns):
@@ -283,15 +215,11 @@ def adopt_checkpoint(state, operators, own):
         if held.shape[0] != weight.shape[0] or width(operators) > held.shape[1]:
             return
         held = state[target] = held.clone()
-        at = 0
-        for place in columns:
-            wires = place.stop - place.start
-            held[:, place] += weight[:, at:at + wires].to(held)
-            at += wires
+        held[:, columns] += weight[:, -(columns.stop - columns.start):].to(held)
     if torch.is_tensor(state.get('inputSpace.look_network.state_weight')):
-        fold('inputSpace.look_network.state_weight', 'inputSpace.look_network.proprio_proj.weight', (places['where'], places['now']))
+        fold('inputSpace.look_network.state_weight', 'inputSpace.look_network.proprio_proj.weight', places['now'])
     if torch.is_tensor(state.get('outputSpace.motor_network.stroke_proj.weight')):
-        fold('outputSpace.motor_network.stroke_proj.weight', 'outputSpace.motor_network.proprio_proj.weight', (places['stroke'],))
+        fold('outputSpace.motor_network.stroke_proj.weight', 'outputSpace.motor_network.proprio_proj.weight', places['stroke'])
     return retired
 
 
@@ -300,8 +228,9 @@ def adopt_inputs(state, prefix, inputs, own):
     changed in place) to ``inputs`` inputs, where it was saved with fewer
     seats of proprioception. The seats are the Sigma's last inputs
     (``ConceptualSpace.proprioceptive_input``): the record's keep their
-    places, Attention's ``own`` percepts move with the last seats, and the
-    new seats between start unread. A read of an input's not-value is
+    places, the ``own`` percepts Attention wrote then move with the last
+    seats, which are silent, and the new seats between start unread. A read
+    of an input's not-value is
     stored past the inputs' count (``SelectedSigma``), and moves with it.
     Returns whether anything was changed."""
     weight = state.get(prefix + 'candidate_weight')
@@ -329,16 +258,13 @@ def adopt_inputs(state, prefix, inputs, own):
 
 class CarriedState(torch.nn.Module):
     """The state the model carries from step to step, which the record
-    exposes: the place last attended, the active sentence's look history,
-    the cognitive state as the last sentence's looks left it, and the
+    exposes: the active sentence's look history, the cognitive state as the
+    last sentence's looks left it, and the
     sentence roots that each tick names. STM holds it beside its clock
     (``stm.proprioception``)."""
 
     def __init__(self):
         super().__init__()
-        #: The span last attended ``[B, 2]`` (registry addresses, ``-1``
-        #: none); the record gives it in the where code (:func:`where_code`).
-        self.last_where = None
         #: The active sentence's looks (:class:`Memory.STMAttendHistory`).
         self.look_history = None
         # The field's activation over symbols as the last sentence's looks
@@ -436,33 +362,19 @@ class CarriedState(torch.nn.Module):
         state.setdefault(prefix + '_extra_state', self._heads.new_empty(0, 1))
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
-    def begin_looks(self, spans, present, occurrences=None, *, like):
-        """Open a sentence's looks: an empty history in the dtype of
-        ``like``, and no place attended in the rows ``present``."""
+    def begin_looks(self, present, occurrences=None, *, like):
+        """Open a sentence's looks in the rows ``present``: an empty history
+        in the dtype of ``like``."""
         from Memory import STMAttendHistory
         self.look_history = STMAttendHistory.empty(like, present, occurrences)
-        empty = spans.new_full((len(spans), 2), -1)
-        if self.last_where is None or self.last_where.shape != empty.shape:
-            self.last_where = empty
-        else:
-            self.last_where = torch.where(present[:, None], empty, self.last_where.to(empty))
 
-    @staticmethod
-    def where_after(spans, index, previous):
-        stream = torch.arange(len(index), device=index.device)
-        selected = spans[stream, index.clamp_min(0)]
-        return torch.where(index[:, None] >= 0, selected, previous)
 
-    def observe(self, spans, index):
-        self.last_where = self.where_after(spans, index, self.last_where)
-
-    def observe_look(self, spans, index, previous):
-        """Advance the look's location, carried explicitly in a tensor loop."""
-        if torch.compiler.is_compiling():
-            return self.where_after(spans, index, previous)
-        self.last_where = previous
-        self.observe(spans, index)
-        return self.last_where
+def where_after(spans, index, previous):
+    """The span ``[B, 2]`` of the occurrence ``index`` each row looked at,
+    and ``previous`` in a row that looked at none (``-1``)."""
+    stream = torch.arange(len(index), device=index.device)
+    selected = spans[stream, index.clamp_min(0)]
+    return torch.where(index[:, None] >= 0, selected, previous)
 
 
 def control_phase(live, accepted, words_left, pending, canvas):

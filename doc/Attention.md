@@ -16,8 +16,8 @@ snapshot, with distinct trained heads for choice, request and stroke.
 | Network | Class | Reads | Gives |
 | --- | --- | --- | --- |
 | Cognition | [CognitiveState](../bin/CognitiveState.py) and [graph operations](../bin/SentenceAttends.py) | concepts, delays, STM and confirmed receipts | updated concepts, tree and memory proposals |
-| Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` and its own percepts `[B, own]` |
-| Sensation (`look`) | [LookNetwork](../bin/LookNetwork.py) | the shared encoding (last look's place via proprioception) and percept rows | two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` → concept request `[V, B, 2]` |
+| Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` |
+| Sensation (`look`) | [LookNetwork](../bin/LookNetwork.py) | the shared encoding and percept rows | two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` → concept request `[V, B, 2]` |
 | Action (`act`) | [MotorNetwork](../bin/MotorCortex.py) | the shared encoding, on whose proprioceptive rows the place of its own last stroke lies, and the symbols of the cognitive state, which it weighs | concept activations `[B, V, 2]` and the stroke's `.where` |
 
 The [proposed alternation of Attention and Cognition](plans/2026-12-15-attention-and-cognition.md)
@@ -57,7 +57,7 @@ kernel overlap requires a device trace.
 | --- | --- | --- | --- |
 | `fields` | `[B, 4*concept_dim + 4]` | The symbols and the primed trace, each lane summarized as a normalized codebook centroid and a `log1p` mass. | Attention, `look`, `act` |
 | `tail` | `[B, 8]` | The reserved tail seats (`bind_slice`, `compile_slice`), mean and max of each, with the seats' gradient. | Attention and `look` detached; `act` with the gradient |
-| `proprio` | `[B, SEATS]` | The proprioceptive rows ([Proprioception](../bin/Proprioception.py)): the record, and in the last `own` rows Attention's own percepts. | Attention, `look`, `act` |
+| `proprio` | `[B, SEATS]` | The proprioceptive rows ([Proprioception](../bin/Proprioception.py)): the record. | Attention, `look`, `act` |
 | `percepts` | `[B, 3*percept_seats]` | The percept rows of the state: each occurrence's own activity and what the last look lit of it on each lane. | `look` only |
 | `stm` | `[B, stm_width]` | Ordered root records, separate left and right operand means, root offsets and depth. | Attention, `look`, `act` |
 
@@ -72,13 +72,11 @@ The subjective state is one modality: a record of the previous mental state, wri
 | `operators` | the menu | The primary operator for the previous round. Stage history retains all three choices. |
 | `did_not_run`, `words_left`, `unit_pending`, `motor_room` | 4 | The chosen operator did not run; words are left unread; a unit was looked at and is not yet enqueued; there is room for a stroke. |
 | `now` | `WHEN_WIRES` | The present of the clock, in the encoder's code. |
-| `where` | `2*WHERE_WIRES` | The place last attended (`CarriedState.last_where`), as the where code of its two occupied endpoints (`Proprioception.where_code`). |
 | `stroke` | `WHERE_WIRES` | The place of the last stroke, as motor cortex holds it with the stroke (`Proprioception.last_stroke`), clamped to 0 to 1. |
-| `look_found`, `looks_found` | 2 | The look history in two values (`Proprioception.looks`): the last look found an occurrence, and the share of the sentence's looks that have found one. |
 
-Every row lies in 0 to 1 and none carries a gradient. The record takes the first rows of `SEATS` (256) and Attention's own percepts the last; `Proprioception.seated` raises when a record does not fit the rows before the percepts. The place of the last look and the present, which `look` reads, are the `where` and `now` rows; no network has an input of its own for a place. With `architecture.useProprioception` false the rows are silent and no network reads a place.
+Every row lies in 0 to 1 and none carries a gradient. The record takes the first rows of `SEATS` (256); `Proprioception.seated` raises when a record does not fit them. What Attention lit, and where, is no part of the record: its activation and its `.where` stand on the graph's nodes, and the place last attended is the span of the newest root (`GraphPump.last_place`), which the articulation and the cost critic read there. The rows on either side of the stroke are silent, so that a saved model's later columns keep their places. With `architecture.useProprioception` false the rows are silent.
 
-[CarriedState](../bin/Proprioception.py) (`stm.proprioception`) owns the state carried from step to step that the record exposes: the place last attended, the active sentence's look history, the cognitive state as the last sentence's looks left it, and the sentence roots each tick names. The clock stays on `Memory.ModelState` (`stm.model_state`), with the looks' costs.
+[CarriedState](../bin/Proprioception.py) (`stm.proprioception`) owns the state carried from step to step that the record exposes: the active sentence's look history, the cognitive state as the last sentence's looks left it, and the sentence roots each tick names. The clock stays on `Memory.ModelState` (`stm.model_state`), with the looks' costs.
 
 [TreeSymbols.nodes](../bin/TemporaryPools.py) exposes the native tree columns. The readout includes intension, occupancy, evidence, order, concept, activity, operator identity, ordered child offsets, `.where`, `.when`, `.state`, recency and remembered status. Each edge contributes once to its side’s mean. Distinct trees can share means, so the pending grammar read also follows the original links.
 
@@ -96,7 +94,7 @@ percepts = sigmoid(write · h + write_bias)
 
 - The scores cover every operator of the one menu. `read_scores` ([TreeRead](../bin/TreeRead.py)) adds each operator's read of the pending structure of STM, the tree's rows in prefix order. [ComposeRounds.choose](../bin/Attention.py) takes the scores and applies legality; under learned legality invalid operations can incur a cost, subject to the schedule’s write reservations, and Attention learns from proprioceptive feedback.
 - `tail_proj`, `proprio_proj`, `stm_proj` and `op_head` start at zero, so every score starts at zero.
-- The percepts are Attention's working memory. The loop seats them in the last proprioceptive rows, `AttentionNetwork.own` of them: the width of the write head, read from `architecture.attentionPercepts` when the network is built. In synchronous execution `look` and `act` read them in the same round. Registered execution uses the previously committed memory. Attention reads its own write on the next round. The write is not detached: a loss on the next round's scores, or on the same round's request, reaches `write`. The head starts silent: weights zero, bias `architecture.requestReadStart`.
+- Attention keeps no memory beside the graph. Each round it reads the state and the tree, and what it did last is on their nodes and, for its own movements, on the proprioceptive record.
 
 ### Residual into Attention
 
@@ -104,7 +102,7 @@ At the choice boundary, `CognitiveState.for_attention()` clears the base rows of
 
 ## `look`
 
-`LookNetwork` owns the `look` query. It projects the shared encoding (`first`, `tail_proj`, `proprio_proj`, `percept_proj`, and optional `stm_proj`) into `requestReadWidth` ReLU units, masking inactive streams to zero (`rows`). Only `look` reads `encoded.percepts`; its last look's `.where` and `.when` arrive on proprioception (`where`, `now`), and all four secondary projections start at zero.
+`LookNetwork` owns the `look` query. It projects the shared encoding (`first`, `tail_proj`, `proprio_proj`, `percept_proj`, and optional `stm_proj`) into `requestReadWidth` ReLU units, masking inactive streams to zero (`rows`). Only `look` reads `encoded.percepts`; the present arrives on proprioception (`now`), the places already read stand on the graph's nodes (`encoded.stm`), and all four secondary projections start at zero.
 
 - **Intension-only query (no spatial/temporal bypass heads):** `ask` and `ask_against` emit one two-lane intension `[B, concept_dim, 2]` in `ConceptualSpace`. No separate `where`, `where_end`, or `when` heads exist.
 - **Cognition inversion:** Normalized codebook inner products plus `ask_bias` / `ask_against_bias` produce the concept request `[V, B, 2]`, while `Salience.event_band_asked` and `Salience.reverse_lanes` invert that two-lane intension downward through cognition to illuminate `.what`, `.where`, `.when`, and `.state` (`(sought, avoided)`).
@@ -135,7 +133,6 @@ The output and the reconstruction have separate targets and separate places. For
 | `architecture.attentionWidth` | Width of Attention's hidden state. |
 | `architecture.requestReadWidth` | Width of `look`'s hidden state. |
 | `architecture.requestReadStart` | Start bias of the request's ask and of Attention's write head. |
-| `architecture.attentionPercepts` | The number of Attention's own percepts, the last rows of proprioception (`AttentionNetwork.own`). |
 | `architecture.useProprioception` | Whether the loop keeps proprioception's record. |
 | `architecture.sharedEncodingGradient` | Allow gradients from `look` and `act` to a differentiable tree input. |
 
