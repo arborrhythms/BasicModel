@@ -116,14 +116,14 @@ def observe(model, chooser, rule, column, grammar, *, rounds_left, closing):
             op_prior=model._chunk_structural_prior(lang[7], len(rule), tree[C.BUFFER]),
             reference_scope=lang[17] if getattr(model, '_sentence_ends', False) else None,
             form_spans=lang[7], previous_unary=lang[22], occupation=lang[24], lesson_slot=column,
-            only_rule=(torch.where(took, torch.where(binary, 1, 2), 0), local), observe=True)
+            only_rule=(torch.where(took, torch.where(binary, 1, 2), 0), local), observe=True), lang[7][:, :, 1]
 
 
 def observed(model, chooser, rule, round_, missed):
     """Record the rule the tree took, not the one the compose layer prefers."""
     if round_ is None:
         return
-    slot, window, arguments, route = round_
+    (slot, window, arguments, route), arrivals = round_
     took = rule >= 0
     binary = took & (rule < chooser.r_reduce)
     local = torch.where(binary, rule, rule - chooser.r_reduce).clamp_min(0)
@@ -137,7 +137,7 @@ def observed(model, chooser, rule, round_, missed):
     position = torch.where((kind == 2) | bind, newest, 0)
     route = dict(route, valid=took, kind=kind, op=local, bind=bind, position=position)
     model.languageSpace._compose_lesson_states.record(slot, window, arguments, route,
-                                                      applied=took & (missed == 0))
+                                                      applied=took & (missed == 0), arrivals=arrivals)
 
 
 def _attach_tree(model, chooser, rule, column, before, lang):
