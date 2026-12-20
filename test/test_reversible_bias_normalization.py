@@ -40,7 +40,7 @@ def test_dividing_neuron_unit_and_variable_bias_round_trip(dtype):
     torch.testing.assert_close(rec_v.float(), x.float(), atol=5e-2 if dtype == torch.bfloat16 else 1e-5, rtol=5e-2 if dtype == torch.bfloat16 else 1e-5)
 
     # Zero input produces y=0, gain=1 with no NaNs.
-    z = torch.zeros(3, 2, 1, 2, dtype=dtype)
+    z = torch.zeros(3, 2, 1, 2, dtype=dtype, device=dev)
     yz, sz = divider(z, enabled=True, bias=True, incoming_bias=b)
     assert torch.isfinite(yz).all() and (yz == 0).all()
     torch.testing.assert_close(sz.gain, torch.ones_like(sz.gain))

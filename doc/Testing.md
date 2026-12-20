@@ -11418,3 +11418,33 @@ python test/bench_published_pi.py --compile
 On ArborStudio compare both `--unexplained-mass` and `--no-unexplained-mass` at B=48 S=4 with `MODEL_COMPILE=mlx-brick` and `mlx-native`, using `--prewarm-native --require-warm`. Compare four distinct admissions, peak allocation and caller CPU, then profile Pi on MPS Inductor. Keep the recorded VM until native BF16 warm reuse and weight parity are verified.
 
 Integrated with the other three slices in a disposable checkout, `python test/check_ring_parity.py --engine resident-cpu --unexplained-mass --batch-size 2 --depth 2 --rounds 32 --out /tmp/variable-ring` matched sequential CPU ticks over 23 words in six sentences, including byte, stroke, MTM, loss, cursor and full named-parameter comparisons. Both distinct outer layouts rebuilt (38,124 and 38,811 live instructions). The CPU executor checks directory wiring without running MLX. The final documentation-only run passed 159 checks.
+
+## ArborStudio MPS bf16 & native MLX verification of integrated Item 1.0 branches (`f06bf5026f`)
+
+Integrated `origin/codex/item10-learning` (`7027eb6133`), `origin/codex/item10-growth` (`683a91c215`), `origin/codex/item10-native-bias` (`e0300f9465`), and `origin/codex/item10-packing` (`2962e4a1ac`) cleanly onto `f4fd9549fc` (`ad0b14de84`). Local CPU verification passed `226/226` targeted tests (`test_stage5_boundary.py`, `test_growth_boundary.py`, `test_memory_cache.py`, `test_resident_mlx.py`, `test_reversible_bias_normalization.py`, `test_frontier_binding.py`, `test_pump_programs.py`, `test_sensory_cortex.py`, `test_assessment_stages.py`, `test_doc_links.py`), `bin/Assessment.py --list-stages`, and `test/check_ring_parity.py --engine resident-cpu --unexplained-mass --batch-size 2 --depth 2 --rounds 32` (`Exact sequential tick parity 2 bricks`).
+
+Initial ArborStudio `B=48` testing caught a real admission-growth bug introduced by `item10-growth`: `reserve_admission(48, 4)` grew `entry_live`/`entry_rows` from `64` to `256` while `stm.pending_ids` remained at `pool.capacity=64`, failing `ReferenceLedger.write_pending_ids` (`bin/ReferenceLedger.py:1188`) with `RuntimeError: The size of tensor a (64) must match the size of tensor b (256)`. Fixed in `f06bf5026f` by making `ShortTermMemory.reserve_pending_ids` monotonic and sizing it to `max(mtm.capacity, len(mtm.reference_ledger.entry_live))` immediately after `reserve_admission`, plus pinning the `torch.float64` case in `test/test_reversible_bias_normalization.py` to CPU (MPS has no `float64`; line 43 `z = torch.zeros(..., device=dev)` follow-up committed alongside these receipts).
+
+All runs below ran sequentially on `ArborStudio.local` at `/private/tmp/arbor-verify` (`f06bf5026f`, `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`).
+
+**`B=48 S=4` (`4` measured bricks, `--no-backprop --sigma-pi-cost-critic --seed 1 --require-warm`, MLX uses `--prewarm-native`):**
+
+| Backend & bias | Aggregate `words/s` | Brick 0 / 1 / 2 / 3 `words/s` | Steady rebuilds / graphs | Reconstruction 0 / 1 / 2 / 3 | Peak memory |
+|---|---:|---|---|---|---:|
+| `mlx-native`, unit | **155.42** (`EXIT=0`) | **184.45** / 172.36 / 167.54 / 147.97 | `false × 4` / `0` | `0.62637 / 0.62233 / 0.69541 / 0.57566` | `1,273.3 MiB` MLX (`8,296.6 MiB` driver) |
+| `mlx-native`, inherited | **141.52** (`EXIT=1`, Brick 3 rebuilt) | **183.75** / 172.56 / 161.57 / 110.69 | `false × 3`, **Brick 3 `true`** / `0` | `0.62660 / 0.62297 / 0.69605 / 0.58602` | `1,285.3 MiB` MLX (`9,321.2 MiB` driver) |
+| `inductor`, unit | 55.55 (incl. Brick 0 compile, `EXIT=0`) | 24.02 / **109.29** / 106.71 / 99.08 | `graphs: 29 / 0 / 0 / 0` | `0.62637 / 0.62233 / 0.69541 / 0.57566` | `8,000.0 MiB` driver |
+| `inductor`, inherited | 82.10 (incl. Brick 0 compile, `EXIT=0`) | 55.80 / **109.94** / 104.58 / 96.62 | `graphs: 27 / 0 / 0 / 0` | `0.62660 / 0.62297 / 0.69533 / 0.57508` | `8,004.0 MiB` driver |
+| `mlx-brick`, unit & inherited | failed (`EXIT=1`) | — | — | — | `NativeScan.py:371` (`split_members`) `KeyError: 'val'` |
+
+**Additional ArborStudio MPS `bf16` receipts:**
+- **Inductor `--profile-graph` (`B=48 S=4`, 3 bricks, unit bias, 160 rounds):** `activation_products` (Pi) **`1.233 ms/round`** on Brick 2 (`1.245 ms/round` Brick 1) — below the `1.28 ms/round` reference. Other Brick 2 exclusive timings: `principal` `0.776 ms/round`, `sparse_window` `3.801 ms/round`, `_field_pi_columns` `3.108 ms/round`, `_read_percept_rows` `3.922 ms/round`, `imagine` `3.691 ms/round`, `enqueue` `3.330 ms/round`, `append` `3.278 ms/round`, `run` `6.470 ms/round`.
+- **Host-boundary / producer audit (`B=48 S=2`, `--activation-placement --unexplained-mass`, `MODEL_COMPILE=none`):** **`EXIT=0`**, reads before/at/after **`0/0/0`**, direct/iterative/native decompositions **`0/0/0`**, post-init Jacobi **`0`** (`9` row inverse calls), steady **`graphs: 0`**, `program_rebuilds: 0`, `mlx_rebuilds: 0`, driver `5,995.7 MiB`.
+- **Fresh `MM_early` `age 1.00` reload certification (MPS `bf16`, `NormalizeConcepts=true`, `normalizationBias=true`, `--no-backprop --sigma-pi-cost-critic`):**
+  - Unit bias: **`passed` (`age 1.00`)** in `59.00 s` (speed `1.66`, chart speed `5.16`), `8/8` one word, `8/8` form, `19/19` echo, `10/11` Felix.
+  - Inherited unexplained mass: **`passed` (`age 1.00`)** in `56.31 s` (speed `1.57`, chart speed `5.18`), `8/8` one word, `8/8` form, `19/19` echo, `10/11` Felix.
+- **Native Metal `bound_tail` (`wff_frontier.metal`):** all `test_frontier_binding.py` tests passed on MPS `bf16` (`11/12` combined with `test_reversible_bias_normalization.py`; line 43 `float64` tensor pinned to CPU next).
+- **Ring parity on Metal (`B=2 depth=2 rounds=32`):**
+  - `mlx-native`: `source`, `counts`, `reconstruction`, `strokes`, `ring`, and `mtm` matched bitwise; **`parameters` diverged** (`9` tensors on Brick 0: `orders.{0..3}.candidate_weight`/`candidate_against`, `critic.cost_sigma`; `16` tensors on Brick 1 adding `field_pi.{0..3}.candidate_weight`, `downward.stages.0.sigma.weight`, `critic.cost_pi`).
+  - `mlx-brick --unexplained-mass`: failed in `NativeScan.py:371` (`split_members`) `KeyError: 'val'`.
+- **Open MPS `bf16` mechanism tests (`stage5_learning.py`):** `33/40` passed on MPS `bf16`; `7` failed (`test_identity_credit.py` × 2, `test_parthood_lesson.py` × 4, `test_parallel_wff.py::test_bind_without_critic_and_saturated_or_wide_mention_banks`).
