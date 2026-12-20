@@ -20,7 +20,7 @@ def lower(graph, inputs, path):
     from BrickEngine import write_delegate
     from MLXWrites import rules
     from PumpExport import decompositions
-    loops = [child for child in graph.children() if hasattr(child, "lowering")]
+    loops = [child for child in graph.modules() if hasattr(child, "lowering")]
     for loop in loops:
         loop.lowering = True
     try:
@@ -40,12 +40,15 @@ class Runtime:
         # Only the model owns checkpoint state. Recompile after restore.
         return dict(key=None, program=None, method=None)
 
-    def prepare(self, graph, inputs):
-        """Bind once, before the first delivery. Subsequent calls take tensors."""
+    @staticmethod
+    def signature(graph, inputs):
         code = '\n'.join(m.code for m in graph.modules() if isinstance(m, torch.fx.GraphModule))
-        key = (hashlib.sha256(code.encode()).digest(),
-               tuple(m.count for m in graph.children() if hasattr(m, 'lowering')),
+        return (hashlib.sha256(code.encode()).digest(),
+               tuple(m.count for m in graph.modules() if hasattr(m, 'count') and hasattr(m, 'lowering')),
                tuple((x.dtype, x.shape, x.stride()) for x in inputs))
+
+    def prepare(self, graph, inputs):
+        key = self.signature(graph, inputs)
         if self.key != key:
             from executorch.runtime import Runtime as ET
             with tempfile.TemporaryDirectory() as directory:
@@ -64,9 +67,13 @@ class Runtime:
         cpu = time.process_time()
         method = self.prepare(graph, inputs)
         bound = time.perf_counter()
+        caller = time.thread_time()
+        execution_cpu = time.process_time()
         trained = method.execute(inputs)
         self.last_call = dict(rebuilt=method is not previous, prepare_s=bound-start,
                               execute_s=time.perf_counter()-bound,
+                              caller_execute_s=time.thread_time()-caller,
+                              process_execute_s=time.process_time()-execution_cpu,
                               process_cpu_s=time.process_time()-cpu)
         return trained
 
@@ -358,6 +365,11 @@ class Page(TorchDispatchMode):
         # applied to private copies until the checks authorize publication.
         outputs = [(x, node) for node, x in self.inputs.items()
                    if x.untyped_storage()._cdata in self.written]
+        # The Python equipment that built the round may still form cycles
+        # around dead FX temporaries. Resolve reachability once at the close,
+        # before freezing the publication ABI, never inside the recurrent scan.
+        import gc
+        gc.collect()
         for ref, node in self.values.values():
             x = ref()
             if x is not None and x.numel() and node not in self.inputs:
@@ -365,6 +377,11 @@ class Page(TorchDispatchMode):
         live = {id(x) for x, _ in outputs}
         if any(value.numel() and id(value) not in live for value in updates.values()):
             raise RuntimeError('MLX lost a local weight proposal')
+        # The weak-reference table is keyed by Python id. Reclamation
+        # reuses insertion positions and used to permute published ports
+        # across identical traces. Use the instruction order on both sides.
+        ordinal = {node: i for i, node in enumerate(self.graph.nodes)}
+        outputs.sort(key=lambda pair: ordinal[pair[1]])
         self.graph.output(tuple(node for _, node in outputs))
         module = torch.fx.GraphModule(self.modules, self.graph)
         self.graph.eliminate_dead_code()
@@ -424,3 +441,220 @@ def run(model, call):
         raise
     finally:
         packet.mlx_page = None
+
+
+class BankLayout:
+    """Fixed dtype slabs. Each program has its own constant address directory."""
+    def __init__(self, layouts):
+        self.dtypes = sorted({dtype for layout in layouts for dtype, _ in layout}, key=str)
+        self.capacities = [0] * len(self.dtypes)
+        self.directories = []
+        for layout in layouts:
+            offsets = [0] * len(self.dtypes)
+            directory = []
+            for dtype, shape in layout:
+                bank = self.dtypes.index(dtype)
+                size = shape.numel()
+                directory.append((bank, offsets[bank], size, tuple(shape)))
+                offsets[bank] += size
+            self.directories.append(directory)
+            self.capacities = list(map(max, self.capacities, offsets))
+
+    def pack(self, case, values):
+        parts = [[] for _ in self.dtypes]
+        for value, (bank, _, _, _) in zip(values, self.directories[case], strict=True):
+            parts[bank].append(value.reshape(-1))
+        banks = []
+        for dtype, size, pieces in zip(self.dtypes, self.capacities, parts, strict=True):
+            used = sum(x.numel() for x in pieces)
+            if used < size:
+                pieces.append(torch.zeros(size-used, dtype=dtype))
+            banks.append(torch.cat(pieces))
+        return banks
+
+    def unpack(self, case, banks):
+        return tuple(banks[i].narrow(0, start, size).reshape(shape)
+                     for i, start, size, shape in self.directories[case])
+
+
+class AdmittedPage(torch.nn.Module):
+    """One delegate entry with two admitted bodies and a fixed tensor ABI."""
+    def __init__(self, cases):
+        super().__init__()
+        self.paths = torch.nn.ModuleList([g for g, _, _ in cases])
+        self.inputs = BankLayout([layout for _, layout, _ in cases])
+        self.outputs = BankLayout([layout for _, _, layout in cases])
+        self.lowering = False
+
+    def path(self, index, banks):
+        # Page input aliases have already been resolved in flush. Give
+        # each mutable port private storage for functionalization.
+        args = self.inputs.unpack(index, banks)
+        result = self.paths[index](*(x.clone() for x in args))
+        return self.outputs.pack(index, result)
+
+    def forward(self, selector, *banks):
+        if not self.lowering:
+            # CPU reference. The index is supplied by the host binder.
+            return self.path(int(selector), banks)
+        from MLXScan import admit_begin, admit_else, admit_end
+        first = self.path(0, admit_begin(selector, list(banks)))
+        second = self.path(1, admit_else(first, list(banks)))
+        return admit_end(selector, first, second)
+
+
+class Admission:
+    """Rehearse two arrivals on a disposable student, then seal the plan.
+
+    No parameters, examples or output tensors cross the rehearsal boundary.
+    Unknown programs fail before execution rather than reusing a stale binding.
+    """
+    def __init__(self):
+        self.cases = {}
+        self.page = None
+        self.runtime = None
+
+    def seal(self, *, reference=False):
+        if len(self.cases) != 2:
+            raise ValueError('expected two distinct admitted page signatures')
+        self.page = AdmittedPage(list(self.cases.values()))
+        self.runtime = None if reference else Runtime()
+        return self
+
+    @staticmethod
+    def pad_indices(graph, inputs):
+        """Idempotent membership lists may vary in length and iteration order.
+
+        Repeating a live address has exactly the same effect for an index
+        fill. A zero sentinel would invent membership. Never pad a list
+        that also participates in an additive update or any other use.
+        """
+        result = list(inputs)
+        ports = (n for n in graph.graph.nodes if n.op == 'placeholder')
+        for i, (node, x) in enumerate(zip(ports, inputs, strict=True)):
+            if (x.ndim != 1 or not x.numel() or x.dtype != torch.long or not node.users
+                    or not all(u.target is torch.ops.aten.index_fill_.int_Scalar
+                               and u.args[2] is node for u in node.users)):
+                continue
+            capacity = max(64, 1 << (len(x) - 1).bit_length())
+            if len(x) < capacity:
+                result[i] = torch.cat((x, x[:1].expand(capacity - len(x))))
+        return tuple(result)
+
+    def __call__(self, graph, inputs):
+        start = time.perf_counter()
+        inputs = self.pad_indices(graph, inputs)
+        key = hashlib.sha256(repr(Runtime.signature(graph, inputs)).encode()).hexdigest()
+        if self.page is None:
+            if key not in self.cases and len(self.cases) == 2:
+                raise ValueError('admission full')
+            result = graph(*inputs)
+            def layout(tensors):
+                return tuple((x.dtype, x.shape) for x in tensors)
+            self.cases[key] = (graph, layout(inputs), layout(result))
+            return result
+        if key not in self.cases:
+            # A changed program cannot safely reuse the old port layout.
+            def mismatch(case):
+                previous, layout, _ = case
+                for i, (a, b) in enumerate(zip(previous.graph.nodes, graph.graph.nodes)):
+                    if a.op == 'output' and b.op == 'output':
+                        old, new = (set(n.name for n in v.all_input_nodes) for v in (a, b))
+                        if old != new:
+                            return ('outputs', sorted(old ^ new)[:8])
+                    if a.format_node() != b.format_node():
+                        return (i, a.format_node()[:160], b.format_node()[:160])
+                return ('ports', len(layout), len(inputs))
+            raise ValueError('training page outside the admitted layout',
+                             [mismatch(case) for case in self.cases.values()])
+        case = list(self.cases).index(key)
+        args = (torch.tensor([case], dtype=torch.int32), *self.page.inputs.pack(case, inputs))
+        bound = time.perf_counter()
+        if self.runtime is None:
+            outputs = self.page(*args)
+            stats = dict(reference=True)
+        else:
+            outputs = self.runtime(self.page, args)
+            stats = self.runtime.last_call
+        loops = [m for m in graph.modules() if hasattr(m, 'lowering') and hasattr(m, 'step')]
+        self.last_call = dict(stats, admission=case, bind_s=bound-start, banks=len(args),
+                              scans=[(m.count, len(m.step.graph.nodes), m.width) for m in loops],
+                              source_ports=len(inputs), bytes=sum(x.nbytes for x in args))
+        return self.page.outputs.unpack(case, outputs)
+
+    def save(self, path):
+        """Write a disposable plan with no pickled functions or model data."""
+        import json
+        def layout(items):
+            return [(str(dtype), list(shape)) for dtype, shape in items]
+        records = [(key, _recipe(graph), layout(inputs), layout(outputs))
+                   for key, (graph, inputs, outputs) in self.cases.items()]
+        Path(path).write_text(json.dumps(records))
+
+    @classmethod
+    def load(cls, path, *, reference=False):
+        import json
+        def layout(items):
+            return tuple((getattr(torch, dtype.split('.')[1]), torch.Size(shape)) for dtype, shape in items)
+        admitted = cls()
+        for key, record, inputs, outputs in json.loads(Path(path).read_text()):
+            admitted.cases[key] = (_restore(record), layout(inputs), layout(outputs))
+        return admitted.seal(reference=reference)
+
+
+def _recipe(module):
+    """Encode only the FX vocabulary emitted by Page, including nested scans."""
+    def arg(value):
+        if isinstance(value, torch.fx.Node):
+            return {'node': value.name}
+        if isinstance(value, tuple):
+            return {'tuple': list(map(arg, value))}
+        if isinstance(value, list):
+            return list(map(arg, value))
+        if isinstance(value, torch.device):
+            return {'device': str(value)}
+        if isinstance(value, (torch.dtype, torch.layout, torch.memory_format)):
+            return {'torch': str(value).split('.')[1]}
+        if value is None or isinstance(value, (int, float, str)):
+            return value
+        raise TypeError(type(value))
+    children = {name: (child.count, child.width, _recipe(child.step))
+                for name, child in module.named_children()}
+    nodes = [(n.op, 'getitem' if n.target is operator.getitem else str(n.target),
+              n.name, arg(n.args), {k: arg(v) for k, v in n.kwargs.items()})
+             for n in module.graph.nodes]
+    return children, nodes
+
+
+def _restore(record):
+    from MLXScan import Rounds
+    children, nodes = record
+    modules = {name: Rounds(_restore(step), count, width)
+               for name, (count, width, step) in children.items()}
+    graph = torch.fx.Graph()
+    known = {}
+    def arg(v):
+        if isinstance(v, list):
+            return list(map(arg, v))
+        if not isinstance(v, dict):
+            return v
+        if 'node' in v:
+            return known[v['node']]
+        if 'tuple' in v:
+            return tuple(map(arg, v['tuple']))
+        if 'device' in v:
+            return torch.device(v['device'])
+        return getattr(torch, v['torch'])
+    for op, target, name, args, kwargs in nodes:
+        if op == 'call_function':
+            if target == 'getitem':
+                target = operator.getitem
+            else:
+                namespace, packet, overload = target.split('.')
+                if namespace != 'aten':
+                    raise ValueError(namespace)
+                target = getattr(getattr(torch.ops.aten, packet), overload)
+        elif op not in ('call_module', 'placeholder', 'output'):
+            raise ValueError(op)
+        known[name] = graph.create_node(op, target, arg(args), {k: arg(v) for k,v in kwargs.items()}, name)
+    return torch.fx.GraphModule(modules, graph)

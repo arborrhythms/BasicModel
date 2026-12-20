@@ -26,7 +26,17 @@ def test_highlight_steers_next_encounter_and_keeps_the_observation():
     inputs = NS(current=current)
     live = torch.tensor([True, False])
     tick = pump.Descent(reader, inputs, inputs, None, None, live, None, (), None)
-    emphasis = torch.tensor([[[0., 0.], [1., 0.]]]).expand(2, -1, -1)
+    from AttentionNetwork import AttentionNetwork
+    from LookNetwork import sigma_pi_stack
+    head = sigma_pi_stack(4, 4, 4)
+    with torch.no_grad():
+        head.stages[0].pi.raw.fill_(.25)
+        head.stages[-1].sigma.weight[1].fill_(1.)
+    net = NS(encoding=NS(concept_dim=2, order_caps=(2,)), downward=head,
+             write_start=torch.tensor(-6.), SIGMA_PI_LOGIT_SCALE=AttentionNetwork.SIGMA_PI_LOGIT_SCALE,
+             _directions=lambda like: (torch.eye(2),))
+    emphasis = AttentionNetwork.emphasis(net, torch.ones(2, 4))
+    assert (emphasis.sum((1, 2)) <= 1.).all()
     command = pump.intent(pump.highlight(tick, emphasis, geometry, live))
     assert not current.any() and not command.source[:, 1].any()
     expected = visualize(owner, command.source, [0, 1]).squeeze(2)
@@ -48,6 +58,24 @@ def test_highlight_steers_next_encounter_and_keeps_the_observation():
     assert contact.values[1, 0, -1, 0] > 0
     assert not contact.values[0].any()
 
+    # A clean peer still contributes an order-zero sample. The transient
+    # request supplies expectation but never becomes its own observation.
+    from SentenceAttends import LookInputs
+    inputs = LookInputs.of(None, current.clone(), None, current, None, None, None, None)
+    reader._walk_state.bank = NS(row_ids=torch.arange(2))
+    reader._walk_state.attention_network = NS(viterbi_credit=True)
+    receipts = []
+    tick = tick._replace(inputs=inputs, before=inputs, active=torch.ones_like(live),
+                         observed=raw, learning=receipts)
+    edited = pump.intent(pump.highlight(tick, emphasis, geometry, live))
+    _, _, expected, _ = pump.manifest(edited._replace(down=edited.source))
+    assert expected[1, 0, 0] > 0
+    assert len(receipts) == 1
+    _, observations, _, decoded, down = receipts[0][2]
+    assert observations[:, 1].any()
+    assert not any(x[:, 0].any() for x in (observations, decoded, down))
+    assert not tick.before.current.any()
+
 
 def test_single_descent_silent_start_and_live_seat_limit(tmp_path, monkeypatch):
     from test_item18_expect import lesson
@@ -68,6 +96,10 @@ def test_single_descent_silent_start_and_live_seat_limit(tmp_path, monkeypatch):
                     command, emphasis, geo, issuing = args
                     assert emphasis.shape == (len(issuing), len(geo.rows), 2)
                     assert not emphasis.any()
+                    highlighted = original(*args, **kwargs)
+                    assert torch.equal(highlighted.highlighted[0].squeeze(2).transpose(0, 1),
+                                       command.inputs.current)
+                    return highlighted
                 return original(*args, **kwargs)
             monkeypatch.setattr(pump, name, call)
         for name in ('cognize', 'highlight', 'imagine'):

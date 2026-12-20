@@ -201,6 +201,17 @@ def _attended_state(sal_map, activity):
     return _lit_state(getattr(sal_map, 'state', None), activity)
 
 
+def _zero_tree(value, mask):
+    # Keep the lane mask out of a recursive closure. Its reference cycle
+    # otherwise makes temporary masks survive as arbitrary FX output ports.
+    if torch.is_tensor(value):
+        lane = mask.reshape(len(mask), *([1] * (value.ndim - 1)))
+        return torch.where(lane, value.new_zeros(()), value)
+    if isinstance(value, tuple):
+        return tuple(_zero_tree(item, mask) for item in value)
+    return value
+
+
 def _lit_state(occ_state, activity):
     """The ``.state`` ``[B, 2]`` of the occurrences' ``[B, occurrences, 2]``, weighted by their activity."""
     if occ_state is None or not activity.shape[1]:
@@ -1450,14 +1461,6 @@ class Attends:
         from Memory import ShortTermMemory
         B = len(mask)
 
-        def _zero_tree(value):
-            if torch.is_tensor(value):
-                lane = mask.reshape(B, *([1] * (value.ndim - 1)))
-                return torch.where(lane, value.new_zeros(()), value)
-            if isinstance(value, tuple):
-                return tuple(_zero_tree(v) for v in value)
-            return value
-
         sub, sym, path, latches, percept, field_state, symbol_state = grammar
         stm, lang, feedback = path
         if stm is not None:
@@ -1478,15 +1481,15 @@ class Attends:
                 unary_history, lang[23], occupation_words, *lang[25:30],
                 id_cursor,
             )
-        feedback = _zero_tree(feedback)
-        latches = _zero_tree(latches)
+        feedback = _zero_tree(feedback, mask)
+        latches = _zero_tree(latches, mask)
         if isinstance(field_state, tuple) and len(field_state) == 3:
             f_cols, f_win, f_parts = field_state
             if torch.is_tensor(f_win):
                 f_win = torch.where(mask.reshape(B, *([1] * (f_win.ndim - 1))), 0., f_win)
-            f_parts = _zero_tree(f_parts)
+            f_parts = _zero_tree(f_parts, mask)
             field_state = (f_cols, f_win, f_parts)
-        symbol_state = _zero_tree(symbol_state)
+        symbol_state = _zero_tree(symbol_state, mask)
         return (sub, sym, (stm, lang, feedback), latches, percept, field_state, symbol_state)
 
     @staticmethod

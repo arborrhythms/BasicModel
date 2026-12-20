@@ -367,10 +367,10 @@ def test_two_real_training_bricks_match_cpu_eager(tmp_path, budget):
     xml = xml.replace('<architecture>', '<architecture><singlePump>true</singlePump><sparseGraph>true</sparseGraph>')
     xml = xml.replace('<training>', '<training><noBackprop>true</noBackprop><sigmaPiCostCritic>true</sigmaPiCostCritic>')
     (tmp_path / 'model.xml').write_text(xml)
-    for backend in ('none', 'mlx'):
+    for backend in ('none', 'mlx', 'indexed'):
         env = dict(os.environ, BASICMODEL_DEVICE='cpu', MODEL_AMP='off', BASIC_AUTOLOAD='0',
                    OMP_NUM_THREADS='1', MKL_NUM_THREADS='1', PYTHONPATH=str(root / 'bin'),
-                   MODEL_COMPILE=backend)
+                   MODEL_COMPILE='none' if backend == 'none' else 'mlx', ADMISSION=backend)
         subprocess.run([sys.executable, __file__, str(tmp_path), str(budget)], cwd=root, env=env, check=True)
     expected, actual = [torch.load(tmp_path / f'{key}.pt', weights_only=True) for key in ('none', 'mlx')]
     assert len(expected) == len(actual) == 2
@@ -378,6 +378,9 @@ def test_two_real_training_bricks_match_cpu_eager(tmp_path, budget):
         for name in ('bytes', 'strokes', 'ring', 'parameters'):
             assert before[name] == after[name], name
     assert actual[0]['parameters'] != actual[1]['parameters']
+    indexed = torch.load(tmp_path / 'indexed.pt', weights_only=True)
+    assert expected == actual == indexed
+    assert expected[0]['bytes'] != expected[1]['bytes']
 
 
 def _training_probe(directory, budget):
@@ -415,14 +418,20 @@ def _training_probe(directory, budget):
         page = kwargs['batch_override'][0]
         result = run(self, *args, **kwargs)
         r = self._packed_replay.committed
-        receipts.append(dict(bytes=digest(page), strokes=list(map(digest, strokes.pop())),
+        loss = self.primary_costs()['input_reconstruction']
+        receipts.append(dict(loss=float(loss), bytes=digest(page), strokes=list(map(digest, strokes.pop())),
                              ring=list(map(digest, (r.read, r.written, r.reset, r.commits))),
                              parameters={k: digest(v) for k, v in self.named_parameters()}))
         return result
 
+    from MLXTraining import Admission
+    mode = os.environ['ADMISSION']
+    catalog = directory / 'plans.json'
+    engine = Admission.load(catalog, reference=True) if mode == 'indexed' else Admission()
+
     def execute(graph, inputs):
         calls.append(1)
-        return graph(*inputs)
+        return engine(graph, inputs)
 
     Attends.run, BasicModel.runBatch = record, checked
     xml = str(directory / 'model.xml')
@@ -440,7 +449,11 @@ def _training_probe(directory, budget):
         with accelerator_rules():
             model.runEpoch(optimizer=model._optimizer, batchSize=1, split='train', max_batches=2)
         assert len(calls) == (2 if backend == 'mlx' else 0)
-        torch.save(receipts, directory / f'{backend}.pt')
+        if mode == 'mlx':
+            engine.save(catalog)
+        if mode == 'indexed':
+            assert engine.last_call['admission'] == 1
+        torch.save(receipts, directory / f'{mode}.pt')
     finally:
         model.End()
 
@@ -576,3 +589,69 @@ def test_empty_matrix_factories_run_in_delegate():
     x = torch.rand(1, 16)
     results = Runtime()(graph, (x,))
     torch.testing.assert_close(tuple(results), graph(x), rtol=0, atol=0)
+
+
+def test_indexed_admission_lowers_two_different_programs_to_one_method():
+    from MLXTraining import Admission
+    from torch.fx.experimental.proxy_tensor import make_fx
+    def first(x, w):
+        return x * w, w + 1
+    def second(x, w, index):
+        return x.index_select(0, index) + w, w - 1
+    a = (torch.rand(5), torch.rand(1))
+    b = (torch.rand(8), a[1] + 1, torch.tensor([6, 1, 0]))
+    examples = ((make_fx(first)(*a), a), (make_fx(second)(*b), b))
+    admission = Admission()
+    for graph, args in examples:
+        admission(graph, args)
+    admission.seal()
+    for i, (graph, args) in enumerate(examples):
+        result = admission(graph, args)
+        assert all(torch.equal(x, y) for x, y in zip(result, graph(*args), strict=True))
+        assert admission.last_call['rebuilt'] == (i == 0)
+
+
+def test_admitted_scans_publish_carried_versions_in_order(tmp_path):
+    from MLXTraining import Admission
+
+    def run(engine, x, version, count):
+        packet = BreakPacket()
+        with packet.training_brick(1, 'cpu', queued=True):
+            with Page(engine) as page:
+                result, = page.repeat(lambda carry: (carry[0] + version,), (x,), count, None)
+                version.add_(result.sum())
+                packet.require(result.isfinite().all(), 'invalid admission')
+                packet.before_step()
+                page.flush(packet, {})
+        return result
+
+    x, y = torch.arange(5).float(), torch.arange(3).float()
+    plan = Admission()
+    for data, n in ((x, 2), (y, 3)):
+        run(plan, data, torch.ones(()), n)
+    path = tmp_path / 'admit.json'
+    plan.save(path)
+    engine = Admission.load(path)
+    version = torch.ones(())
+    first = run(engine, x, version, 2)
+    assert torch.equal(first, x + 2)
+    carried = 1 + first.sum()
+    assert torch.equal(version, carried)
+    second = run(engine, y, version, 3)
+    assert torch.equal(second, y + 3 * carried)
+    assert torch.equal(version, carried + second.sum())
+    assert not engine.last_call['rebuilt']
+
+
+def test_only_idempotent_admission_lists_repeat_a_live_index():
+    from MLXTraining import Admission
+    from torch.fx.experimental.proxy_tensor import make_fx
+    def membership(seats, counts):
+        x = torch.zeros(64).index_fill_(0, seats, 1.)
+        return x, torch.zeros(64).index_add_(0, counts, torch.ones_like(counts).float())
+    ports = torch.tensor([2, 8, 15]), torch.tensor([1, 4])
+    graph = make_fx(membership)(*ports)
+    padded = Admission.pad_indices(graph, ports)
+    assert len(padded[0]) == 64 and padded[1] is ports[1]
+    assert all(torch.equal(a, b) for a, b in zip(graph(*ports), graph(*padded), strict=True))
+    assert not graph(*padded)[0][0]

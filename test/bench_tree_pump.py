@@ -73,7 +73,26 @@ def main():
     parser.add_argument('--attention-downward', action='store_true')
     parser.add_argument('--activation-placement', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
+    parser.add_argument('--mlx-admit', choices=('fx', 'delegate'),
+                        help='rehearse two distinct training pages and bind one indexed method')
     args = parser.parse_args()
+    catalog = os.getenv('BASICMODEL_ADMISSION_REHEARSAL')
+    admission = None
+    if args.mlx_admit:
+        if (args.bricks != 2 or args.logical_streams or args.prewarm
+                or os.getenv('MODEL_COMPILE') != 'mlx'):
+            parser.error('--mlx-admit needs MODEL_COMPILE=mlx and two consecutive bricks')
+        from MLXTraining import Admission
+        if catalog:
+            admission = Admission()
+        else:
+            import subprocess
+            with tempfile.TemporaryDirectory() as directory:
+                plan = str(Path(directory) / 'admission.json')
+                subprocess.run([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]], check=True,
+                               env=dict(os.environ, BASICMODEL_ADMISSION_REHEARSAL=plan))
+                admission = Admission.load(plan, reference=args.mlx_admit == 'fx')
+            print('MEASURE indexed admission', flush=True)
     if args.require_warm and args.bricks < 2:
         parser.error('warm measurement requires at least two bricks per group')
     rehearsal = os.getenv('BASICMODEL_ROUND_REHEARSAL')
@@ -200,6 +219,8 @@ def main():
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
+            if admission is not None:
+                model._mlx_runtime = admission
             assert model.no_backprop == args.no_backprop
             assert model.continuous_refill == args.continuous_refill
             assert model.single_pump and model.sparse_graph == args.sparse_graph
@@ -646,6 +667,10 @@ def main():
                 Teacher.track_reading(model, train, results, every=args.assess_every, size=args.batch_size,
                                        emit=lambda row: print('READING', json.dumps(row), flush=True))
             assert len(results) == groups * args.bricks
+            if catalog and admission is not None:
+                admission.save(catalog)
+            elif args.mlx_admit == 'delegate' and results[1]['mlx']['rebuilt']:
+                raise RuntimeError('MLX method changed between admitted pages')
             steady = [r for i, r in enumerate(results) if i % args.bricks]
             if not rehearsal and args.require_warm and any(r['graphs'] or r.get('round_builds', 0) for r in steady):
                 raise RuntimeError('measurement rejected: compilation after warmup')
