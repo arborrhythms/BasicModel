@@ -33,28 +33,38 @@ def stage_target(stage, x, error, submit):
     """One local stage. Recompute from the frozen version, without a tape."""
     from Layers import membership_log
     from InverseLearning import _paired_change
+    from SigmaPi4 import magnitude_step
     with torch.autocast(x.device.type, enabled=False):
         pi, sigma = stage.pi, stage.sigma
         h = pi(x)
         y = sigma(h)
         if stage.reduce_output:
             error = torch.stack((error, -error), -2) * .5
+        # An input that says nothing teaches no edge. It does teach the offset,
+        # which is the answer to it.
+        stated = error.float()
         live = x.ne(0).any((-1, -2), keepdim=True)
-        error = torch.where(live, error, 0.).float()
+        error = torch.where(live, stated, 0.)
         gain = h.float().square().sum((-1, -2), keepdim=True).clamp_min(1.e-6)
         w = sigma.operator().weight
         change = _paired_change(w, h.float(), error / gain)
         if sigma.nonneg:
             change *= torch.where(sigma.weight >= 0, 1., -1.)
         submit(sigma.weight, change)
-        if sigma.bias is not None and not getattr(sigma, 'normalized', False):
-            submit(sigma.bias, error.transpose(-1, -2).reshape(-1, sigma.bias.numel()).mean(0))
+        if sigma.bias is not None:
+            change = stated.transpose(-1, -2).reshape(-1, sigma.bias.numel()).mean(0)
+            submit(sigma.bias, magnitude_step(sigma.bias, change) if sigma.normalized else change)
         moved = sigma.reverse(y + error) - sigma.reverse(y)
         target = (h + moved).clamp(0., 1.)
         logs = membership_log(x.float())
         diff = membership_log(target) - membership_log(h.float())
-        denom = logs.square().sum((-1, -2), keepdim=True).clamp_min(1.e-6)
+        # The log offset is one more input, of value one on both lanes.
+        held = 0. if pi.biasWeight is None else 2.
+        denom = (logs.square().sum((-1, -2), keepdim=True) + held).clamp_min(1.e-6)
         proposal = _paired_change(pi.operator().weight, logs, diff / denom)
+        if pi.biasWeight is not None:
+            raised = (diff / denom).sum(-2).reshape(-1, pi.nOutput).mean(0)
+            submit(pi.biasWeight, magnitude_step(pi.biasWeight, -raised))
         submit(pi.raw, proposal.T[None])
         return pi.reverse(target) - pi.reverse(h)
 

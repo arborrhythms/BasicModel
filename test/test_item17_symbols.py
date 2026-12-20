@@ -389,7 +389,7 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
         for text in examples:
             model._reading_text = text
             read(model, text)
-        one = float(torch.tanh(torch.tensor(1.)))
+        one = 1.
         table = {}
         for k, text in enumerate(examples):
             y = torch.cat([v.flatten(1) for v in seen[text]], 1)  # [concept, readings]
@@ -950,8 +950,8 @@ def test_cert_d_green_things_collect_from_the_order_below():
         seats = torch.tensor([[[[f, 0.]]], [[[c, 0.]]], [[[0., 0.]]]])
         return float(cs._concept_rung_presence(seats, 2, 3, inventory_rows=inventory)[0, 0, 0, 0])
     assert read(.8, 0.) > .5 and read(0., .8) > .5 and read(0., 0.) == 0.
-    # A list: the two members' values are summed.
-    assert read(.8, .8) == pytest.approx(math.tanh(1.6))
+    # A list: the two members' values are summed, to one at most.
+    assert read(.8, .8) == pytest.approx(1.)
     # A concept of the kind's own order: its symbol one step back.
     weigh(cs, cs.add_concept_edge(green, other), 1.)
     assert (green, store.delayed_column(other)) in store._index
@@ -1034,7 +1034,7 @@ def _member_lanes(cs, rows, member, lanes):
 @pytest.mark.usefixtures('reduced_evidence')
 def test_cert_4_the_next_sigma_reads_one_combined_input_for_each_symbol():
     """Certificate 4: the kind reads one input for its symbol, for less
-    against (.7 - .2), by its weight, through tanh; the bound view has one
+    against (.7 - .2), by its weight; the bound view has one
     column for each symbol and the bias."""
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
@@ -1045,7 +1045,7 @@ def test_cert_4_the_next_sigma_reads_one_combined_input_for_each_symbol():
     value = cs._concept_rung_presence(_member_lanes(cs, inventory, word, (.7, .2)), 1, 2,
                                       inventory_rows=torch.tensor(inventory))[0, 0, 0]
     print(f'\ncertificate 4: member (.7, .2), weight 2: kind {value.tolist()}')
-    torch.testing.assert_close(value, torch.tensor([math.tanh(2 * .5), 0.]))
+    torch.testing.assert_close(value, torch.tensor([2 * .5, 0.]))
     assert all(store.symbol_table.members(t[1]) for t in view._things)
 
 
@@ -1285,12 +1285,12 @@ def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_ano
     only_stated(store, green)
     plain = NotLayer.difference(torch.tensor([.8 * .5, .1 * .2]))
     at_one, _, entry = _covered_read(cs, store, rows, 1.)
-    torch.testing.assert_close(at_one[0], torch.tanh(plain), rtol=0, atol=1e-6)
+    torch.testing.assert_close(at_one[0], plain, rtol=0, atol=1e-6)
     at_zero, _, _ = _covered_read(cs, store, rows, 0.)
-    torch.testing.assert_close(at_zero[0], torch.tanh(NotLayer.difference(torch.tensor([.8, .1]))), rtol=0, atol=1e-6)
+    torch.testing.assert_close(at_zero[0], NotLayer.difference(torch.tensor([.8, .1])), rtol=0, atol=1e-6)
     at_half, field, _ = _covered_read(cs, store, rows, .5)
     half = NotLayer.difference(torch.tensor([.8 * .5 ** .5, .1 * .2 ** .5]))
-    torch.testing.assert_close(at_half[0], torch.tanh(half), rtol=0, atol=1e-6)
+    torch.testing.assert_close(at_half[0], half, rtol=0, atol=1e-6)
     assert float(at_half[0]) != pytest.approx(float(at_one[0]))
     table.pi.value.grad = None
     at_half[0].backward()
@@ -1316,7 +1316,7 @@ def test_a_kind_reads_its_members_own_symbol_to_the_field_it_read_before():
     inventory = [cats, green]
     value = cs._concept_rung_presence(_member_lanes(cs, inventory, cats, (.7, .2)), 1, 2,
                                       inventory_rows=torch.tensor(inventory))[0, 0, 0]
-    torch.testing.assert_close(value, torch.tensor([math.tanh(2 * .5), 0.]))
+    torch.testing.assert_close(value, torch.tensor([2 * .5, 0.]))
 
 
 @pytest.mark.usefixtures('non_ramsified')

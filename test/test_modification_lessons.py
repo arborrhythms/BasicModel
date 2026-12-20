@@ -3,8 +3,7 @@ from types import SimpleNamespace as NS
 
 import torch
 
-from GrammarLessons import (constituent_examples, compose_loss, student_target_actions,
-                            student_target_probability)
+from GrammarLessons import (constituent_examples, compose_loss, student_target_actions)
 
 
 def test_modification_target_accepts_either_operator_and_keeps_reference_choice_free(monkeypatch):
@@ -12,19 +11,20 @@ def test_modification_target_accepts_either_operator_and_keeps_reference_choice_
     rules=tuple(NS(method_name=name) for name in ('lower','intersection','product'))
     layer=NS(r_reduce=3,chooser=NS(WHAT_CONTEXT_DIM=0))
     language=NS(_compose_binary_rules=rules,_compose_unary_rules=(),_tree_layer=lambda _:layer)
-    probabilities=torch.tensor([.1,.1,.2,.3,.1,.2],requires_grad=True)
+    costs=torch.tensor([.1,.4,.2,.3,.5,.2],requires_grad=True)
     state=dict(spans=((0,),(1,)),kwargs=dict(reference_data=dict(binary_ops=(0,1,1,2,2))))
     program=NS(leaves=torch.eye(2),student_states=[state],actions=torch.tensor([2]))
     tree=['modification',0,1]
     example=constituent_examples(language,program,tree)[0]
     assert example['target']==(1,2)
     assert student_target_actions(layer,example)==[1,2,3,4]
-    torch.testing.assert_close(student_target_probability(layer,example,probabilities),torch.tensor(.7))
-    monkeypatch.setattr(GrammarLessons,'score_student_state',lambda *args:probabilities)
+    monkeypatch.setattr(GrammarLessons,'student_costs',lambda *args:costs)
     loss=compose_loss(language,[program],[dict(tree=tree,waits=True)])
     loss.backward()
-    assert probabilities.grad[0]==probabilities.grad[-1]==0
-    assert (probabilities.grad[1:5]<0).all()
+    # The cheapest of the admitted operators and references is to cost
+    # less, the cheapest action outside them more. No other is named.
+    assert costs.grad[2]>0>costs.grad[0]
+    assert not costs.grad[[1,3,4,5]].any()
     assert program.actions.tolist()==[2]  # No lesson-side program replacement.
     # The enclosing lower still targets its own operation; the bracket only
     # admits modification when the student's two operands match that pair.

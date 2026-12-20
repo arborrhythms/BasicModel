@@ -62,7 +62,7 @@ def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync, sig
 
     model = lesson(tmp_path, monkeypatch, 'look enqueue imagine blink act done',
                    dict(sensoryField=True, pipelinedRounds=True, laggedRounds=lagged, synchronousRounds=sync,
-                        sigmaPiPredictors=sigma_pi))
+                        singlePump=False, sparseGraph=False, sigmaPiPredictors=sigma_pi))
     try:
         begin_echo_lesson(model, include_act=True)
         model.eval()

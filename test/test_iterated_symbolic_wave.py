@@ -55,7 +55,7 @@ def test_depth_d_sigma_path_completes_in_one_pass():
     a0[:4, 0] = torch.tensor([.25, .5, .75, 1.])
     what = torch.randn(64, _D)
     a = cs.cs_forward_content(_evidence(a0))
-    # Each order's Sigma sums its members' values and squashes. Stating a
+    # Each order's Sigma sums its members' values, to one at most. Stating a
     # row also gives it reads at their random start, so the expectation is
     # computed from the weights each Sigma holds (``sigma.w()``, signed), in
     # one pass up the orders.
@@ -67,7 +67,7 @@ def test_depth_d_sigma_path_completes_in_one_pass():
             if at == row:
                 sigma, place = layer.entry_place(index)
                 total += float(sigma.w()[place]) * value[source]
-        value[row] = math.tanh(total)
+        value[row] = max(-1., min(1., total))
     torch.testing.assert_close(a[rows, 0, 0, 0], torch.tensor([value[row] for row in rows]))
     # Removing both first-rung alternatives removes the only path upward.
     # A row's diagonal scales its other places, so they are written off

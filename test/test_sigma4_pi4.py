@@ -51,6 +51,11 @@ def test_sigma4_and_pi4_preserve_four_corners_and_disputed_both():
         [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.2, 0.2], [0.7, 0.3]],
     ], dtype=torch.float32)  # [1, 6, 2]
 
+    def within_one(pairs):
+        """One reading's evidence adds up to one at most: only then is the
+        normalized map not capped, and has an inverse."""
+        return pairs / pairs.sum((-1, -2), keepdim=True).clamp_min(1.)
+
     # Orthogonal SVD Sigma4 (Householder, dim <= 512)
     sig_svd = Sigma4(6, 8, nonlinear=False, lane_dim=-1)
     y_svd = sig_svd(corners)
@@ -67,7 +72,7 @@ def test_sigma4_and_pi4_preserve_four_corners_and_disputed_both():
     torch.testing.assert_close(rec_nn, corners, rtol=1e-3, atol=1e-4)
 
     # Contractive Pi4: log-domain product over [0, 1]^2 pairs
-    pi_in = corners.clamp(0.05, 1.0).transpose(-1, -2)  # [1, 2, 6]
+    pi_in = within_one(corners.clamp(0.05, 1.0)).transpose(-1, -2)  # [1, 2, 6]
     pi = Pi4(6, 6, lane_dim=-2, free=False, contractive=True, cgls_steps=16)
     z = pi(pi_in)
     assert (z <= pi_in + 1e-6).all()
@@ -76,8 +81,9 @@ def test_sigma4_and_pi4_preserve_four_corners_and_disputed_both():
     # Fused SigmaPi4Layer roundtrip (no early collapse inside layer):
     # left-invertible when nOutput >= nHidden >= nInput.
     sp = SigmaPi4Layer(6, 8, 10, mode="householder", reduce_output=False)
-    x_sp = corners.clamp(0.05, 0.95).transpose(-1, -2)
-    torch.testing.assert_close(sp.reverse(sp(x_sp)), x_sp, rtol=1e-3, atol=1e-4)
+    # Its Pi starts at exponents of a half, so the products of squares add up to one.
+    x_sp = within_one(corners.clamp(0.05, 0.95)).square().transpose(-1, -2)
+    torch.testing.assert_close(sp.reverse(sp(x_sp)), x_sp, rtol=1e-3, atol=1e-6)
 
 
 def test_sigma4_negate_and_measure():
@@ -117,6 +123,7 @@ def test_sigma4_svd_matches_naive_pinv_and_forbids_solves(monkeypatch, shape, mo
     sig_naive.load_state_dict(sig.state_dict())
 
     x = torch.rand(5, n_in, 2) * 0.6 + 0.1
+    x = x / x.sum((-1, -2), keepdim=True)  # one unit of evidence a reading, so no cap
     # Test forward + reverse against naive=True first
     y = sig(x)
     y_naive = sig_naive(x)
@@ -144,6 +151,7 @@ def test_pi4_matches_naive_and_enforces_contraction_without_solves(monkeypatch):
     pi_naive.load_state_dict(pi.state_dict())
 
     m = torch.rand(4, 2, 6) * 0.8 + 0.1
+    m = m / m.sum((-1, -2), keepdim=True)  # one unit of evidence a reading, so no cap
     z = pi(m)
     torch.testing.assert_close(z, pi_naive(m), rtol=1e-6, atol=1e-6)
     torch.testing.assert_close(pi.reverse(z), pi_naive.reverse(z), rtol=1e-3, atol=1e-4)
@@ -305,8 +313,10 @@ def test_sigma4_pi4_mps_inductor_fullgraph():
     dev = torch.device("mps")
     sig = Sigma4(16, 24, mode="householder", lane_dim=-1).to(dev)
     pi = Pi4(16, 16, lane_dim=-2, free=False, cgls_steps=8).to(dev)
-    x_s = (torch.rand(4, 16, 2, device=dev) * 0.6 + 0.1).requires_grad_(True)
-    x_p = (torch.rand(4, 2, 16, device=dev) * 0.7 + 0.2).requires_grad_(True)
+    x_s = torch.rand(4, 16, 2, device=dev) * 0.6 + 0.1
+    x_p = torch.rand(4, 2, 16, device=dev) * 0.7 + 0.2
+    # One unit of evidence a reading, so that the cap does not act.
+    x_s, x_p = ((x / x.sum((-1, -2), keepdim=True)).requires_grad_(True) for x in (x_s, x_p))
 
     c_sig = torch.compile(lambda t: sig.reverse(sig(t)), backend="inductor", fullgraph=True)
     c_pi = torch.compile(lambda t: pi.reverse(pi(t)), backend="inductor", fullgraph=True)

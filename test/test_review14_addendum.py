@@ -66,13 +66,16 @@ def test_small_inventory_pairs_words_without_allocating_letter_rows(config, capa
         alloc = owner._concept_allocator
         seats = tuple(owner._order_reservations)
         # Each active order also seats ``candidateNodes`` full receptive
-        # fields inside its Sigma and Pi (2f53a19268).
+        # fields inside its Sigma and Pi (2f53a19268), and the sparse graph
+        # the rows they are promoted to.
         from Language import TheGrammar
         from PartsOfSpeech import order_reservations
         from util import TheXMLConfig
         fixed = order_reservations(TheGrammar)
         assert sum(fixed[1:]) == (len(alloc.formal_arguments) + len(alloc.operator_concepts))
         full = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+        if model.sparse_graph:
+            full += min(owner.PROMOTED_ROWS, full)
         assert seats == tuple(f + full for f in fixed)
         assert owner._order_caps()[0] == capacity + seats[0]
         taper = sum(max(1, capacity >> order) for order in range(1, max(owner._order_limit, len(seats) - 1) + 1))
@@ -87,7 +90,8 @@ def test_small_inventory_pairs_words_without_allocating_letter_rows(config, capa
         full = set()
         for layer in (owner.order_zero, *owner._concept_allocator.layer(0).orders):
             if hasattr(layer, 'full_start'):
-                full.update(range(layer.candidate_start, layer.candidate_start + layer.n_candidates))
+                full.update(range(layer.candidate_start,
+                                  layer.candidate_start + layer.n_candidates + getattr(layer, 'rf_capacity', 0)))
         assert full
         for row in set(owner._concept_allocator.layer()._tensor_row_keys) - word_rows:
             cid = owner.concept_id_at_row(row)

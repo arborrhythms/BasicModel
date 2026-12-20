@@ -69,8 +69,15 @@ def test_joint_uncharted_readings_match_separate_forecasts(monkeypatch):
 
 
 @pytest.mark.parametrize('readings', [1, 2])
-def test_batched_forecast_queries_isolate_placement_and_coincidence(readings):
+def test_batched_forecast_queries_isolate_placement_and_coincidence(readings, monkeypatch):
     from PerceptField import PerceptField
+    # Place and coincidence enter the way down through the Pi over the
+    # percepts' codes, the dense graph's. The sparse graph's Pi (the default)
+    # reads concept activations, each reading by itself.
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        False if key == 'architecture.sparseGraph' else get(key, *args, **kwargs)))
 
     model = student()
     try:
@@ -78,11 +85,21 @@ def test_batched_forecast_queries_isolate_placement_and_coincidence(readings):
         store = owner._concept_allocator.layer(0)
         assert hasattr(store, 'field_pi') and hasattr(owner, '_field_pi_columns')
         with torch.no_grad():
-            for sigma in (*store.orders, *store.field_pi):
-                if hasattr(sigma, 'candidate_weight'):
-                    sigma.candidate_weight.uniform_(.2, .6)
-                if hasattr(sigma, 'candidate_against'):
-                    sigma.candidate_against.uniform_(.1, .3)
+            # Each kind reads the products of the order below it and nothing
+            # else: a request spread over every column of the inventory
+            # would move no one of them by an amount to compare.
+            for order, (sigma, pi) in enumerate(zip(store.orders, store.field_pi)):
+                first = owner.order_slice(order)[0] + pi.full_start
+                products = slice(first, first + pi.n_candidates)
+                for name, low, high in (('candidate_weight', .2, .6), ('candidate_against', .1, .3)):
+                    weight = getattr(sigma, name, None)
+                    if weight is not None:
+                        weight.zero_()
+                        weight[:, products].uniform_(low, high)
+                # A product's exponents share one unit. Each at .4 over every
+                # coordinate would leave nothing of the product.
+                pi.candidate_weight.uniform_(.2, .6)
+                pi.candidate_weight.div_(pi.candidate_weight.sum(-1, keepdim=True))
 
         V = owner.nVectors
         B = 1
@@ -127,9 +144,22 @@ def test_batched_forecast_queries_isolate_placement_and_coincidence(readings):
 
         # Preserve coincidence within each multi-reading query (disjoint vs coincident must differ).
         if readings == 2:
+            # One kind for each product of order zero, and no request from
+            # above: the share asked of a product is then within its range,
+            # and its size shows in what reaches its concept.
+            with torch.no_grad():
+                for order, sigma in enumerate(store.orders):
+                    for name in ('candidate_weight', 'candidate_against'):
+                        weight = getattr(sigma, name, None)
+                        if weight is not None:
+                            weight.zero_()
+                first = owner.order_slice(0)[0] + store.field_pi[0].full_start
+                at = torch.arange(min(store.field_pi[0].n_candidates, store.orders[0].n_candidates))
+                store.orders[0].candidate_weight[at, first + at] = .9
+            coincident = Salience.above(owner, q0.detach())
             owner._percept_field = make_pf(torch.tensor([[[0, 1], [2, 3]]], dtype=torch.long))
             disjoint0 = Salience.above(owner, q0.detach())
-            assert (disjoint0 - sep0.detach()).abs().max().item() > 1e-6
+            assert (disjoint0 - coincident).abs().max().item() > 1e-6
     finally:
         model.End()
 

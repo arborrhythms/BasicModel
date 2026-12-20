@@ -36,8 +36,8 @@ def order_zero_expected(owner, row, presence):
     from the concept's entries: each basic percept's presence ``s``, its for
     lane (a basic percept has nothing against), read by the effective W the
     Sigma holds (``sigma.entries``: a weight on a not-value counts below
-    zero, through the Not), ``tanh(sum W s)``, from -1 to 1. A percept it
-    has no entry on is not read. Returns the value and its two lanes, for
+    zero, through the Not), ``sum W s`` held within -1 to 1, as a normalized
+    Sigma is linear. A percept it has no entry on is not read. Returns the value and its two lanes, for
     then against (``Layers.signed_lanes``)."""
     from Layers import signed_lanes
     total = 0.
@@ -47,7 +47,7 @@ def order_zero_expected(owner, row, presence):
         values = presence.get(percept)
         if values is not None:
             total += weight * float(values[0])
-    y = math.tanh(total)
+    y = max(-1., min(1., total))
     return y, signed_lanes(torch.tensor(y))
 
 

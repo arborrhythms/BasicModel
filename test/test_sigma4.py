@@ -224,7 +224,7 @@ def test_higher_order_pivot_free_four_route_sigma4_and_round_trip():
     both_sigma.set_routes(0, [[1.0, 0.0], [0.0, 1.0]])
     both_sigma.set_routes(2, [[1.0, 0.0], [0.0, 1.0]])
     x = torch.tensor([[[0.2, 0.2]], [[0.3, 0.1]]])
-    out = torch.tanh(both_sigma.sums(x, [0, 1], [0, 1], piles=True))
+    out = both_sigma.negation.from_sums(both_sigma.sums(x, [0, 1], [0, 1], piles=True))
     recovered = both_sigma.back_lanes_4(out, torch.tensor([0, 1]), charted=True)
     torch.testing.assert_close(recovered, x, atol=1e-5, rtol=0.)
     recovered.sum().backward()

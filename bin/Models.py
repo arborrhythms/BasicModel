@@ -1837,6 +1837,11 @@ class BaseModel(Mereology, nn.Module):
             if len(widths) != depth:
                 raise ValueError('orderAllocation requires one width per order')
             active = [widths[i] > 0 or (i < len(fixed) and bool(fixed[i])) for i in range(depth)]
+        if self.sparse_graph:
+            # The rows a full receptive field is promoted to are seats too,
+            # and take none of the configured vocabulary.
+            from Spaces import ConceptualSpace
+            count += min(ConceptualSpace.PROMOTED_ROWS, count)
         return tuple((fixed[i] if i < len(fixed) else 0) + (count if active[i] else 0)
                      for i in range(depth))
 
@@ -13469,9 +13474,9 @@ class BasicModel(BaseModel):
         da = min(int(atoms.shape[-1]), D)
         content = atoms[:, :k, :da].to(device=like.device, dtype=like.dtype)
         if torch.is_tensor(activations) and int(activations.numel()) >= B * k:
-            act = activations.reshape(B, -1)[:, :k].to(
+            from ModelAttention import form_presence, reference_evidence
+            act = form_presence(activations).reshape(B, -1)[:, :k].to(
                 device=like.device, dtype=like.dtype).unsqueeze(-1)
-            from ModelAttention import reference_evidence
             evidence = reference_evidence(self, activations, '_pushed_word_slab:poles')[:, :k].to(content)
             content = self._concept_owner().interpret.activate(content, act.squeeze(-1), evidence=evidence)
         present = (rows[:, :k] >= 0).to(device=like.device, dtype=like.dtype).unsqueeze(-1)
@@ -21682,8 +21687,8 @@ class BasicModel(BaseModel):
         if torch.is_tensor(object_rows) and torch.is_tensor(concept_rows):
             rows = torch.where(concept_rows >= 0, concept_rows, object_rows)
             orders = torch.where(concept_rows >= 0, word_view(isp, 'concept_orders'), word_view(isp, 'object_orders'))
-            from ModelAttention import reference_evidence
-            self.symbolSpace.commit_word_reference_slab(rows, lang[0],
+            from ModelAttention import form_presence, reference_evidence
+            self.symbolSpace.commit_word_reference_slab(rows, form_presence(lang[0]),
                 isp._word_active_mask, orders=orders,
                 evidence=reference_evidence(self, lang[0], 'commit_word_reference_slab:per_word'))
 
@@ -24131,7 +24136,8 @@ class BasicModel(BaseModel):
         # [B,W,D_c] concept history here is both semantically wrong and, under
         # while_loop autograd, quadratic in W because every loop step tapes
         # the entire changing slab.
-        zero_symbol_activations = words.new_zeros(B, width, 1)
+        # It keeps the two lanes, for and against, of each word.
+        zero_symbol_activations = words.new_zeros(B, width, 2)
         zero_percept_words = words.new_zeros(B, width, percept_dim)
         root_slots = 1
         zero_sentence_roots = words.new_zeros(
@@ -24452,7 +24458,7 @@ class BasicModel(BaseModel):
             tree, lang, clause = register_leaf(
                 tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None)
             columns = list(lang)
-            columns[0] = STMChunks.write(lang[0], index, peak.evidence.sum(-1, keepdim=True).to(lang[0]), committed)
+            columns[0] = STMChunks.write(lang[0], index, peak.evidence.to(lang[0]), committed)
             columns[7] = ShortTermMemory.functional_wholes_push(
                 lang[7], committed, _gather_unit_column(unit_parent, index), index,
                 _gather_unit_column(unit_clause, index))
@@ -24680,7 +24686,9 @@ class BasicModel(BaseModel):
             # second word-wide copy of the continuous concept dictionary.
             next_symbol_activations = current_cs_lang[0]
             if deposit and not at_close:
-                symbol_activation = torch.where(row_gate, activation.reshape(B, 1), 0.)
+                # A word identified on this path is evidence for, and none against.
+                from Interpret import positive_evidence
+                symbol_activation = torch.where(row_gate.reshape(B, 1), positive_evidence(activation.reshape(B)), 0.)
                 updated = self._tensor_write_word_column(next_symbol_activations, index, symbol_activation)
                 next_symbol_activations = torch.where(
                     row_gate.reshape(B, 1, 1), updated, next_symbol_activations)
@@ -25264,9 +25272,9 @@ class BasicModel(BaseModel):
             concept_rows >= 0, concept_rows, object_rows)
         symbol_orders = torch.where(
             concept_rows >= 0, concept_orders, object_orders)
-        from ModelAttention import reference_evidence
+        from ModelAttention import form_presence, reference_evidence
         ss.commit_word_reference_slab(
-            symbol_rows, final[8], active, orders=symbol_orders,
+            symbol_rows, form_presence(final[8]), active, orders=symbol_orders,
             evidence=reference_evidence(self, final[8], 'commit_word_reference_slab:whole_slab'))
         if canonical:
             self._per_word_contributions = ()

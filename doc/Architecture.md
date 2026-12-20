@@ -1737,7 +1737,19 @@ current contribution by the shared divisor before adding delay and bias.
 This avoids materializing a normalized symbol page. Mereological
 comparisons use the stored concept vectors on their common basis.
 Overlapping responses can compete for activation without changing those
-vectors. See the [order-boundary derivation](plans/2026-12-19-order-boundary-normalization.md)
+vectors. The sum itself has no `tanh`. It is held within one, so a
+reading of weight `w` on a value `v` gives `wv`, and deeper orders do not
+wear it down. The bound view, the code projection and the single-word read
+use the same chart.
+
+A predictor's dense stage (`Pi4`, then `Sigma4`) also has offsets. The Pi's
+`biasWeight` is the aperture of its cone: a log offset of
+`-|biasWeight|`, zero at the start, so no product leaves `[0, 1]`. The
+Sigma's `bias` is a value added to each lane. With normalized columns it is
+one more column of the same simplex: its lanes are nonnegative, their total
+is at most one, and the output's combined mass is capped at one. The local
+learner trains both offsets. With them a predictor can state an expectation
+when its input is empty. See the [order-boundary derivation](plans/2026-12-19-order-boundary-normalization.md)
 and [measurements](Testing.md#order-boundary-normalization).
 
 **Focused placement experiment (opt-in, default `false`).** With `activationPlacement` enabled,

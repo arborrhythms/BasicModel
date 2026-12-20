@@ -15398,6 +15398,9 @@ class ConceptualSpace(Space):
     #: factor at the floor.
     INTUIT_ROW_START = 2
 
+    #: At each order, the most rows kept for promoted receptive fields.
+    PROMOTED_ROWS = 8
+
     def seat_full_rows(self, *, sparse=False):
         """Give dense receptive fields ordinary concept rows and principal symbols.
 
@@ -15430,7 +15433,7 @@ class ConceptualSpace(Space):
             if sparse:
                 from SparseGraph import reserve
                 start = first + count
-                room = min(8, count, hi - start)
+                room = min(self.PROMOTED_ROWS, count, hi - start)
                 for i, cid in enumerate(self._new_concepts(room, context='promoted receptive fields')):
                     self._declare_concept_row(order, cid, seat=start+i)
                 reserve(sigma, start-lo, room)
@@ -16899,8 +16902,8 @@ class ConceptualSpace(Space):
             batched = True
         own = proprio is not None and bool(self.proprioceptive_rows)
         if row_filter is not None and self.open_state_attention:
-            from BasicPercepts import attended_presence
-            filtered = attended_presence(row_filter[:, :, None, :].to(values), values[..., 0:1])
+            from BasicPercepts import written_presence
+            filtered = written_presence(row_filter[:, :, None, :].to(values), values[..., 0:1])
             if self.percept_delay:
                 values, inputs = self.delayed_percepts(
                     values, inputs, publish=publish, keep=keep, present_only=present_only,
@@ -20081,7 +20084,9 @@ class ConceptualSpace(Space):
         band = torch.where(has_part, part_band, whole_band)
         band = torch.where(active.reshape(B, 1, 1), band, torch.zeros_like(band))
         from OrderZero import read_word
-        location_activations = read_word(percept_evidence, admitted, order_zero_reading.unsqueeze(1))
+        location_activations = read_word(
+            percept_evidence, admitted, order_zero_reading.unsqueeze(1),
+            nonlinear=getattr(getattr(self, 'order_zero', None), 'nonlinear', True))
         decoded = self.decode_sparse_concept_rows(
             rows, location_activations.unsqueeze(1), band.unsqueeze(1),
             staged_rows=staged_rows, staged_atoms=staged_atoms)

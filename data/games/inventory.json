@@ -37,9 +37,7 @@
   "rules": {
     "measure": "measure",
     "adverb": "modifier",
-    "ask": "ask",
     "bind": "bind",
-    "compound": "compound",
     "compound_unary": "marker",
     "conjunction": "conjunction",
     "definite": "lower",

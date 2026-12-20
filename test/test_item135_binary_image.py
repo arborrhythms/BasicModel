@@ -42,6 +42,6 @@ def test_composed_of_ones(reduce, tmp_path, monkeypatch):
             if stream < len(scenes) - 1:
                 assert addressed.sum() == 1
             lanes = field.evidence[addressed, stream, bracket].sum(0)
-            torch.testing.assert_close(lanes, lanes.new_tensor(verdict).tanh())
+            torch.testing.assert_close(lanes, lanes.new_tensor(verdict))
     finally:
         model.End()

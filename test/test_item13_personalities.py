@@ -112,7 +112,7 @@ def test_optional_collapse_changes_both_piles_at_the_next_read(tmp_path, monkeyp
         sums = torch.ones(1, 2)
         for enabled in (False, True, False):
             model.set_optional_collapse(enabled)
-            expected = torch.zeros_like(sums) if enabled else sums.tanh()
+            expected = torch.zeros_like(sums) if enabled else sums
             torch.testing.assert_close(chart.from_sums(sums), expected)
     finally:
         model.End()

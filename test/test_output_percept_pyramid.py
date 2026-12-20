@@ -34,7 +34,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     # only from the receipts the field's own way back records, which the
     # answer's cost does not enter: the case reads it with that learning off.
     assert not hasattr(model, '_inverse_session')
-    model.inverse_sigma_pi = False
+    model.inverse_sigma_pi = model.sparse_graph = False
     # The echo returns the words read: the loop forces no enqueue (572b84e38b)
     # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
     # not voluntary chosen, no action happens"), so the test supplies the

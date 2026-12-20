@@ -54,7 +54,8 @@ def index_input(bank, capacity):
         # only in the cortex, after the gather.
         factors = (bank.cortex[2],)
     tick = bank.when_band[:, :1].clone()
-    object.__setattr__(result, 'indexed', Index(codes, address, tick, capacity, factors))
+    # Its own copy: a compiled loop refuses two inputs of one storage.
+    object.__setattr__(result, 'indexed', Index(codes, address, tick.clone(), capacity, factors))
     object.__setattr__(result, 'when_band', tick.expand_as(bank.when_band))
     # Opening geometry and field factors were evaluated once. Keep only
     # the matched factors used in the pump, never a second opening basis.

@@ -1039,6 +1039,9 @@
       <!-- Local activation-prediction objectives at word and sentence boundaries. -->
       <xs:element name="wordExpectation" type="xs:boolean" minOccurs="0"/>
       <xs:element name="inverseSigmaPi" type="xs:boolean" minOccurs="0" default="true"/>
+      <!-- End a local learner's credit at what its network observes. Credit
+           still crosses every Sigma/Pi stage boundary inside the network, by
+           each stage's inverse. -->
       <xs:element name="localBoundaryCut" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="sentenceExpectation" type="xs:boolean" minOccurs="0"/>
       <xs:element name="expectationPrime" type="xs:boolean" minOccurs="0"/>

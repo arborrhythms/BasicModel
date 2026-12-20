@@ -417,6 +417,7 @@ class InverseSigmaPiStackTrainer:
     @torch.no_grad()
     def step(self, x_lanes: torch.Tensor, y_target: torch.Tensor | None, *, output_error=None, diagnostics=True) -> dict[str, float]:
         """Perform one zero-autograd forward + inverse-remainder local update step."""
+        from SigmaPi4 import magnitude_step
         cfg = self.cfg
         L = len(self.stages)
 
@@ -427,9 +428,9 @@ class InverseSigmaPiStackTrainer:
             pi_out = stage.pi(cur)
             flat, lead = stage.sigma._flatten_lanes(pi_out)
             z_lin = stage.sigma.operator().forward(pi_out.movedim(-1, 0)).movedim(0, -2).flatten(-2)
-            z_tot = z_lin + stage.sigma.bias if stage.sigma.bias is not None else z_lin
-            y_act = torch.tanh(z_tot) if stage.sigma.nonlinear else z_tot
-            sig_out = stage.sigma._unflatten_lanes(y_act, lead, stage.sigma.nOutput)
+            sig_out = stage.sigma(pi_out)
+            y_act = (sig_out.transpose(-1, -2) if stage.sigma.lane_dim == -2 else sig_out).reshape(
+                *lead, stage.sigma._out2)
             if stage.reduce_output:
                 out_k = (sig_out[..., 0, :] - sig_out[..., 1, :]).clamp(-1.0, 1.0)
             else:
@@ -520,7 +521,9 @@ class InverseSigmaPiStackTrainer:
                 signal *= torch.where(sigma.weight >= 0, 1., -1.)
             buffered_updates.append((sigma.weight, frame + lr_sig * signal - cfg.weight_decay * sigma.weight))
             if sigma.bias is not None:
-                buffered_updates.append((sigma.bias, lr_sig * delta_z.reshape(-1, sigma._out2).mean(0)))
+                change = lr_sig * delta_z.reshape(-1, sigma._out2).mean(0)
+                buffered_updates.append((sigma.bias, magnitude_step(sigma.bias, change)
+                                         if sigma.normalized else change))
 
             # Transport a local correction through the inverse of this exact map.
             dx = op.reverse(error.movedim(-1, 0)).movedim(0, -1)
@@ -542,6 +545,9 @@ class InverseSigmaPiStackTrainer:
             product = pi.operator()
             update = _paired_change(product.weight, logs, dlog)
             frame = _frame_change(product, logs, membership_log(rec["pi_out"]), cfg.frame_rate * lr_pi)
+            if pi.biasWeight is not None:
+                raised = lr_pi * dlog.sum(-2).reshape(-1, pi.nOutput).mean(0)
+                buffered_updates.append((pi.biasWeight, magnitude_step(pi.biasWeight, -raised)))
             buffered_updates.append((pi.raw, (frame + lr_pi * update).T[None] - lr_pi * cfg.weight_decay * pi.raw))
 
             if k > 0:
@@ -1285,15 +1291,16 @@ __all__ = [
 class _LocalBridge(torch.autograd.Function):
     """Only the boundary activation survives. The receipt is a non-parameter
     leaf so AOT can accumulate repeated calls without mutating Python state.
-    When ``cut_upstream`` is enabled, the boundary severs the upstream
-    autograd chain (returning ``None`` for ``dx``) while still recording the
-    local inverse-remainder receipt for this stack's weights.
+    What goes back to the input is the inverse of this stage's own map
+    (``SigmaPi4Layer.reverse_change``), no gradient through it: the
+    projection, the table or the stack that gave the input learns from it.
+    Where credit ends is the reader's to say: ``training.localBoundaryCut``
+    detaches what it observes (``_cut_observation``).
     """
     @staticmethod
-    def forward(ctx, x, receipt, layer, cut_upstream=False):
+    def forward(ctx, x, receipt, layer):
         ctx.layer = layer
         ctx.receipt_dtype = receipt.dtype
-        ctx.cut_upstream = bool(cut_upstream)
         y = layer._direct(x)
         ctx.save_for_backward(x, y)
         return y
@@ -1304,7 +1311,7 @@ class _LocalBridge(torch.autograd.Function):
         x, y = ctx.saved_tensors
         layer = ctx.layer
         err_y = error.to(y.dtype)
-        dx = None if ctx.cut_upstream else layer.reverse_change(x, y, err_y).to(x)
+        dx = layer.reverse_change(x, y, err_y).to(x)
         r_dtype = ctx.receipt_dtype
         a = x.reshape(-1, 2 * layer.pi.nInput).to(r_dtype)
         # Widths, not a row count: a traced backward keeps its trace-time
@@ -1312,7 +1319,7 @@ class _LocalBridge(torch.autograd.Function):
         b = err_y.reshape(-1, (1 if layer.reduce_output else 2) * layer.sigma.nOutput).to(r_dtype)
         live = b.ne(0).any(-1, keepdim=True)
         receipt = torch.cat((a * live, b, live.to(r_dtype)), -1).sum(0)
-        return dx, receipt, None, None
+        return dx, receipt, None
 
 
 class InverseSession:
@@ -1333,15 +1340,9 @@ class InverseSession:
                     p.grad = None
         depth = {id(stage): i for stack in model.modules() if isinstance(stack, SigmaPi4Stack) or type(stack).__name__ == "MotorNetwork"
                  for i, stage in enumerate(reversed(stack.stages))}
-        entry_stages = {id(stack.stages[0]) for stack in model.modules()
-                        if (isinstance(stack, SigmaPi4Stack) or type(stack).__name__ == "MotorNetwork") and stack.stages}
-        non_entry_stages = {id(stage) for stack in model.modules()
-                            if (isinstance(stack, SigmaPi4Stack) or type(stack).__name__ == "MotorNetwork")
-                            for stage in stack.stages[1:]}
         for layer in model.modules():
             if isinstance(layer, SigmaPi4Layer):
                 layer.requires_grad_(False)
-                layer._cut_upstream = self.cut_upstream and (id(layer) in entry_stages or id(layer) not in non_entry_stages)
                 cfg = InverseSigmaPiConfig(lr=lr * .5 ** depth.get(id(layer), 0),
                                            use_readout_gain=False, settle_steps=1)
                 trainer = InverseSigmaPiStackTrainer(layer, cfg)
@@ -1349,13 +1350,11 @@ class InverseSession:
                 layer.register_buffer('_inverse_receipt', layer.pi.raw.new_zeros(size, requires_grad=True),
                                       persistent=False)
                 self.dense.append(trainer)
-        # The tool embeddings belong to the chooser. Its cut is at the
-        # incoming observation, before concatenating these local coordinates.
-        for chooser in model.modules():
-            if type(chooser).__name__ == 'MLPTransformChooser' and chooser.use_sigma_pi:
-                chooser._cut_observation = self.cut_upstream
-                for stack in (chooser.sp_head, chooser.sp_trunk, chooser.tool_to_hidden):
-                    stack.stages[0]._cut_upstream = False
+        # Every stage passes its inverse credit back. A reader cuts it at what
+        # it observes, below its own projections, scales and tables.
+        for reader in model.modules():
+            if hasattr(type(reader), '_cut_observation'):
+                reader._cut_observation = self.cut_upstream
         for cs in getattr(model, 'conceptualSpaces', ()):
             if getattr(cs, 'order_zero', None) is not None:
                 self.sparse.append(InverseConceptualOrderTrainer(

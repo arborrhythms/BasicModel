@@ -153,6 +153,9 @@ class MotorNetwork(nn.Module):
     the network. The cursor places the stroke on the output grid.
     """
 
+    #: ``training.localBoundaryCut``: credit ends at what this network observes.
+    _cut_observation = False
+
     def __init__(self, rows, width, *, encoding, concept_dim=0, codebook=None, device=None, dtype=None,
                  ergodic=None, certainty=None, sigma_pi=None):
         super().__init__()
@@ -285,6 +288,9 @@ class MotorNetwork(nn.Module):
     def _query(self, encoded):
         if self.sparse is not None:
             return self.sparse(encoded.fields, encoded.proprio).split((self.query_width, WHERE_WIRES), -1)
+        if self._cut_observation:
+            encoded = encoded._replace(fields=encoded.fields.detach(), tail=encoded.tail.detach(),
+                                       proprio=encoded.proprio.detach(), stm=encoded.stm.detach())
         stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
         features = torch.cat((encoded.fields.to(self.select_bias),
                               encoded.tail.to(self.tail_scale) * self.tail_scale,

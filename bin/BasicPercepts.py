@@ -422,6 +422,18 @@ def attended_presence(gain, presence):
     return gain * presence
 
 
+def written_presence(gain, presence):
+    """What stands on each percept's two lanes after attention has written
+    there. ``presence``, what the input presents, stays for the whole
+    sentence: attention adds what it selects (``gain``'s for lane) and takes
+    away only what it says is not there (its against lane). A percept it does
+    not mention is as it was."""
+    wanted, denied = attended_presence(gain, presence).unbind(-1)
+    present = presence.squeeze(-1)
+    kept = present + wanted - present * wanted
+    return torch.stack((kept * (1. - gain[..., 1]), denied), -1)
+
+
 def lesser(a, b):
     """The lesser of ``a`` and ``b``; at a tie the derivative reaches both."""
     return torch.where(a < b, a, b) + torch.where(a == b, a - a.detach(), 0.)

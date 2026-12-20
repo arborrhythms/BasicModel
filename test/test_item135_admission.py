@@ -623,7 +623,7 @@ def test_a_brought_concept_begun_small_and_one_begun_near_one_come_to_the_same_w
     y's own place is written at one plus its start, as a diagonal began.
     Both are taught the same thing, .6 with their own percept present and
     nothing with it absent, whatever the other's presence: both come to
-    read it, and their own weights to atanh(.6), the one weight that
+    read it, and their own weights to .6, the one weight that
     does."""
     cs = _cs(nS=64, order=2)
     x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
@@ -653,7 +653,7 @@ def test_a_brought_concept_begun_small_and_one_begun_near_one_come_to_the_same_w
     ended = sigma.w().detach().view(-1)[own]
     print(dict(begun=begun.tolist(), ended=ended.tolist()))
     torch.testing.assert_close(read().detach(), target, atol=1e-5, rtol=0.)
-    torch.testing.assert_close(ended, torch.atanh(torch.tensor([.6, .6])), atol=1e-5, rtol=0.)
+    torch.testing.assert_close(ended, torch.tensor([.6, .6]), atol=1e-5, rtol=0.)
     assert float((ended[0] - ended[1]).abs()) < 1e-5
 
 
@@ -661,8 +661,8 @@ def test_a_brought_concept_begun_small_and_one_begun_near_one_come_to_the_same_w
 def test_a_pair_read_by_its_value_and_by_its_not_value():
     """Row 1 states column 5 (its diagonal) and column 3 (lanes .8 for, .2
     against, its value .6): read by a weight w on the value it gives
-    tanh(w * .6); on the not-value, tanh(-w * .6), and with ``notScale``
-    one half, tanh(-w * .3). The way back of the diagonal gives its column
+    w * .6; on the not-value, -w * .6, and with ``notScale``
+    one half, -w * .3. The way back of the diagonal gives its column
     its sum over the weight."""
     store = ConceptStore(8, 3, blocks=(1, 2))
     store.state(1, 5)
@@ -678,7 +678,7 @@ def test_a_pair_read_by_its_value_and_by_its_not_value():
         write_place(sigma, 0, 3, w, negated=negated)
         read = sigma(NotLayer.difference(lanes), torch.arange(store.nInput), [0])
         print(negated, scale, read.tolist())
-        torch.testing.assert_close(read[0, 0], torch.tanh(torch.tensor(expected)))
+        torch.testing.assert_close(read[0, 0], torch.tensor(expected))
         assert float(sigma.w(unsigned=True)[sigma.find(0, 3)]) == pytest.approx(w)
     sigma.negation.scale = 1.
     d = float(sigma.entry([0], [5])[0])
@@ -847,9 +847,9 @@ def test_an_order_zero_concept_reads_presences_by_weights_on_their_values(monkey
 
 
 @pytest.mark.usefixtures('reduced_evidence')
-def test_an_order_zero_concept_reads_tanh_w_from_one_percept_alone_and_its_other_weights_learn():
+def test_an_order_zero_concept_reads_its_weight_from_one_percept_alone_and_its_other_weights_learn():
     """With p's weight written by hand at one (the model begins it at the
-    random start), the concept reads exactly tanh(1) with p alone present,
+    random start), the concept reads exactly 1 with p alone present,
     since an absent percept gives nothing whatever its weight; and q's
     weight takes the gradient of the error times its percept's presence."""
     cs = _cs(nS=64, order=2)
@@ -868,14 +868,13 @@ def test_an_order_zero_concept_reads_tanh_w_from_one_percept_alone_and_its_other
         return cs.order_zero_field(lanes, [p, q], torch.tensor([x]))[0, 0, 0]
     centre = read(1., 0.).detach()
     print(dict(centre=centre.tolist(), other=float(W[q_at])))
-    assert float(centre[0]) == float(torch.tanh(torch.tensor(1.))) and float(centre[1]) == 0.
+    assert float(centre[0]) == 1. and float(centre[1]) == 0.
     # The error on the concept with both present reaches q's weight.
     sigma.value.grad = None
-    total = read(1., .5)
+    total = read(.5, .25)
     (total[0] - total[1]).backward()
     grad = sigma.value.grad.view(sigma.nOutput, sigma.K)[x]
-    derivative = 1. - float(torch.tanh(1. + .5 * W[q_at])) ** 2
-    assert float(grad[q_at]) == pytest.approx(derivative * .5) and float(grad[p_at]) == pytest.approx(derivative)
+    assert float(grad[q_at]) == pytest.approx(.25) and float(grad[p_at]) == pytest.approx(.5)
 
 
 @pytest.mark.usefixtures('reduced_evidence')
@@ -910,7 +909,7 @@ def test_the_way_back_to_order_zero_is_one_signed_number_for_each_presence(monke
 def test_a_definitions_entry_on_a_basic_percept_reads_its_presence_by_signed_weight(monkeypatch):
     """A concept above order zero with an entry on a basic percept's row
     (``percept_entries``) reads that row's presence by the entry's signed
-    weight, with no Not: tanh(w p) on its lanes, nothing with the percept
+    weight, with no Not: w p on its lanes, nothing with the percept
     absent."""
     import FieldProjection
     cs = _cs(nS=64, order=2)
@@ -929,7 +928,7 @@ def test_a_definitions_entry_on_a_basic_percept_reads_its_presence_by_signed_wei
         return FieldProjection.close(cs, [x], torch.zeros(1, 1, 1, 2), (lanes, torch.tensor([p])))[0, 0, 0]
     present, absent = read(1.), read(0.)
     print(dict(present=present.tolist(), absent=absent.tolist()))
-    torch.testing.assert_close(present, torch.tensor([0., float(torch.tanh(torch.tensor(.5)))]))
+    torch.testing.assert_close(present, torch.tensor([0., .5]))
     assert float(absent.abs().sum()) == 0.
 
 
@@ -1041,8 +1040,8 @@ def _order_one(store, lanes, row):
 @pytest.mark.usefixtures('reduced_evidence')
 def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
     """(a) With p's weight at one and .5 on q's not-value (written by
-    hand), the concept reads tanh(1) with p alone, less with p and q, and
-    tanh(-.5) with q alone, on its against lane: a present inhibiting
+    hand), the concept reads 1 with p alone, less with p and q, and
+    -.5 with q alone, on its against lane: a present inhibiting
     percept takes it below nothing. Taught toward minus one from random
     presences, positive reads stay non-negative (no ``common`` parameter and
     no ``value`` below zero) while the negated read on ``q`` stays below
@@ -1065,9 +1064,9 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
         return cs.order_zero_field(lanes, [p, q], torch.tensor([x]))[0, 0, 0].detach()
     p_alone, both, q_alone = read(1., 0.), read(1., 1.), read(0., 1.)
     print(dict(p=p_alone.tolist(), both=both.tolist(), q=q_alone.tolist()))
-    torch.testing.assert_close(p_alone[0], torch.tanh(torch.tensor(1.)))
-    torch.testing.assert_close(both[0], torch.tanh(torch.tensor(.5)))
-    torch.testing.assert_close(q_alone, torch.stack((torch.tensor(0.), torch.tanh(torch.tensor(.5)))))
+    torch.testing.assert_close(p_alone[0], torch.tensor(1.))
+    torch.testing.assert_close(both[0], torch.tensor(.5))
+    torch.testing.assert_close(q_alone, torch.tensor([0., .5]))
     assert float(both[1]) == 0.
     optimizer = torch.optim.Adam([sigma.value], lr=2. ** -3)
 

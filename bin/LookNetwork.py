@@ -643,6 +643,9 @@ class LookNetwork(_CodebookBank, nn.Module):
     (``own_encoding``); the model's reads the model's
     (``model.shared_encoding``), which it does not own."""
 
+    #: ``training.localBoundaryCut``: credit ends at what this network observes.
+    _cut_observation = False
+
     def __init__(self, rows, width, device=None, stack=(0, 0), concept_dim=0, codebook=None, encoding=None,
                  sigma_pi=None):
         super().__init__()
@@ -793,6 +796,8 @@ class LookNetwork(_CodebookBank, nn.Module):
             parts = [encoded.fields, encoded.tail.detach(), encoded.proprio, encoded.percepts]
             if self.has_stm:
                 parts.append(encoded.stm if self.shared_gradient else encoded.stm.detach())
+            if self._cut_observation:
+                parts = [part.detach() for part in parts]
             w = self.encoder.stages[0].pi.raw
             cat = torch.cat([part.to(device=w.device, dtype=w.dtype) for part in parts], -1)
             hidden = F.relu(sigma_pi_read(self.encoder, cat))

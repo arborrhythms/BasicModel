@@ -7,7 +7,6 @@ and its own trace remains authoritative, including when its choices are wrong.
 """
 from __future__ import annotations
 
-import math
 import torch
 from torch.nn import functional as F
 
@@ -167,7 +166,7 @@ class ComposeLessonStates:
         facts = torch.stack([value.long().to(valid.device) for value in (
             valid, slots, kwargs['load_depth'], kind, route['position'], route['op'], bind, action)])
         self.pending.append((facts.detach().clone(), detached_state(dict(window=window, kwargs=kwargs, arrivals=arrivals)),
-                             route['probabilities'].detach().clone()))
+                             action_costs(route).detach().clone()))
 
     def settle(self):
         """Read the retained rounds on the host, in the order they ran."""
@@ -179,7 +178,7 @@ class ComposeLessonStates:
         held = [rows for rows in pushed if rows is not None]
         read = iter(torch.stack(held).tolist() if held else ())
         pushed = [None if rows is None else next(read) for rows in pushed]
-        for (_, payload, probabilities), facts, arrivals in zip(pending, table, pushed):
+        for (_, payload, costs), facts, arrivals in zip(pending, table, pushed):
             references = payload['kwargs'].get('reference_data') or {}
             dummies = references.get('binary_bind_dummy', ())
             for row, (valid, slot, depth, kind, position, operation, bind, action) in enumerate(zip(*facts)):
@@ -189,7 +188,7 @@ class ComposeLessonStates:
                     position=position, operation=operation, stack_arity=1 if bind else 2,
                     arrivals=None if arrivals is None else arrivals[row],
                     open_bind=bool(bind and dummies and dummies[action % len(dummies)]),
-                    observed_probabilities=probabilities[row])
+                    observed_costs=costs[row])
 
     def sentence(self, row, positions, *, attempted):
         """The student's rounds of one sentence in the order they were run,
@@ -286,11 +285,58 @@ def constituent_examples(language, program, tree):
     return result
 
 
-def score_student_state(layer, state):
-    # The original call's masks, pressure, references and context are retained.
+#: What an action costs that leaves the supplied bracket. One that the
+#: bracket admits costs nothing.
+LEAVES_BRACKET = 1.
+
+
+def action_costs(route):
+    """The compose layer's cost of each action of its menu ``[B, A]``, by
+    the convention of Attention's critic, whose logit is its cost times
+    ``-SIGMA_PI_LOGIT_SCALE``: the least cost is taken, and an action the
+    menu does not offer costs infinity."""
+    from AttentionNetwork import AttentionNetwork
+    return -route['logits'].float() / AttentionNetwork.SIGMA_PI_LOGIT_SCALE
+
+
+def student_costs(layer, state):
+    """The costs at a round the student visited. The original call's masks,
+    pressure, references and context are retained."""
     kwargs = dict(state['kwargs'], policy_grad=True, sample=False)
     _, _, route = layer(state['window'], **kwargs)
-    return route['probabilities'][state['row']]
+    return action_costs(route)[state['row']]
+
+
+def bracket_witnesses(costs, admitted):
+    """The two actions a bracket is a witness for, and what each costs: the
+    cheapest it admits costs nothing, the cheapest it does not costs
+    :data:`LEAVES_BRACKET`. The lesson's step ends there, so there is no
+    later cost to add. Which of the admitted ones is taken (an operator, a
+    reference) stays the student's own choice. Returns ``(actions,
+    targets)``; an action the menu does not offer is no witness."""
+    inside = torch.zeros_like(costs, dtype=torch.bool)
+    inside[admitted] = True
+    found = [(costs.detach().masked_fill(~mask, torch.inf).argmin(), target)
+             for mask, target in ((inside, 0.), (~inside, LEAVES_BRACKET))
+             if bool((mask & torch.isfinite(costs)).any())]
+    return (torch.stack([action for action, _ in found]) if found else costs.new_zeros(0, dtype=torch.long),
+            costs.new_tensor([target for _, target in found]))
+
+
+def charge_bracket(errors, name, costs, admitted):
+    """Charge the Bellman residual of the bracket's witnesses, half the mean
+    square of what each costs less what it should. A bracket the menu no
+    longer admits is reported, and the cheapest action is still charged.
+    Returns ``(actions, targets - costs)``."""
+    actions, targets = bracket_witnesses(costs, admitted)
+    if not len(actions):
+        return actions, targets
+    if not bool((targets == 0).any()):
+        errors.add('compose.unreachable', costs.new_ones(()), category='grammar', trained=False)
+    change = targets - costs[actions]
+    # Where every action costs nothing the residual is the baseline.
+    errors.error(name, .5 * change.square().mean(), .25 * LEAVES_BRACKET ** 2, category='grammar')
+    return actions, change.detach()
 
 
 def student_target_actions(layer, state):
@@ -320,12 +366,27 @@ def student_target_actions(layer, state):
     return [index for index, operation in enumerate(menu) if operation in targets]
 
 
-def student_target_probability(layer, state, probabilities):
-    return probabilities[student_target_actions(layer, state)].sum()
+def action_rows(layer, state, actions):
+    """The rows of the chooser's own table that ``actions`` of a captured
+    menu stand for, whatever reference each of them carries."""
+    references = state['kwargs'].get('reference_data')
+    binary = tuple(range(layer.r_reduce)) if references is None else references.get(
+        'binary_ops', tuple(range(layer.r_reduce)))
+    unary = tuple(range(layer.r_apply)) if references is None else references.get(
+        'unary_ops', tuple(range(layer.r_apply)))
+    width = state['window'].shape[1]
+    first = layer.chooser.n_copy
+    table = ([first + op for op in binary] * (width - 1)
+             + [first + layer.r_reduce + op for op in unary] * width)
+    return actions.new_tensor(table + [0])[actions]
 
 
 def compose_loss(language, programs, lessons, *, errors=None, streams=None):
-    """Supervise supplied forms in the same joint compose softmax.
+    """Teach the compose layer what the supplied forms cost.
+
+    Each supplied form is a witness of two costs at a state the student
+    visited (:func:`bracket_witnesses`), and the lesson is the Bellman
+    residual of the layer's own costs on them.
 
     Operator-only lessons retain their contract. A complete constituent
     lesson explicitly sets ``waits``: its brackets also teach STOP while
@@ -346,26 +407,20 @@ def compose_loss(language, programs, lessons, *, errors=None, streams=None):
             raise ValueError("grammar supervision requires an actual captured forward program")
         if lesson.get('waits', False):
             for example in constituent_examples(language, program, lesson['tree']):
-                probabilities = score_student_state(layer, example)
-                target = example['target']
-                name = 'compose.wait' if target == -1 else 'compose.choice'
+                costs = student_costs(layer, example)
+                name = 'compose.wait' if example['target'] == -1 else 'compose.choice'
                 # A bad prior fold can make the annotated wait illegal at the
-                # closing deadline. Count its full CE and report it explicitly;
-                # never substitute an unannotated fold or alter a native mask.
-                probability = student_target_probability(layer, example, probabilities)
+                # closing deadline. Report it; never substitute an
+                # unannotated fold or alter a native mask.
+                actions, change = charge_bracket(errors, name, costs, student_target_actions(layer, example))
+                from AttentionNetwork import AttentionNetwork
                 from LocalLearning import local, choice_target
                 session = local(layer.chooser)
-                if session is not None and isinstance(target, int):
-                    window = example['window'][example['row']]
-                    idx = 0 if target == -1 else target + layer.chooser.n_copy
-                    choice_target(layer.chooser, window.mean(0, keepdim=True),
-                                  window.new_full((1,), idx, dtype=torch.long),
-                                  (1. - probability).reshape(1), session.q)
-                if not bool(probability.detach() > 0):
-                    errors.add('compose.unreachable', probabilities.new_ones(()),
-                               category='grammar', trained=False)
-                errors.error(name, -probability.clamp_min(1e-30).log(),
-                    math.log(probabilities.shape[-1]), category='grammar')
+                if session is not None and len(actions):
+                    window = example['window'][example['row']].mean(0, keepdim=True)
+                    choice_target(layer.chooser, window.expand(len(actions), -1),
+                                  action_rows(layer, example, actions),
+                                  -change * AttentionNetwork.SIGMA_PI_LOGIT_SCALE, session.q)
             continue
         binary, unary = compose_examples(language, program, lesson["tree"],
                                          variables=lesson.get("variables", ()))
@@ -383,17 +438,13 @@ def compose_loss(language, programs, lessons, *, errors=None, streams=None):
                 _, _, route = layer(window.detach()[None], slots=1,
                     what_ctx=window.new_zeros(1, context_width), expectation_prime=prime,
                     candidate_orders=orders_for(orders))
-                probabilities = route['probabilities']
-                errors.error('compose.choice', -probabilities[0, target].clamp_min(1e-30).log(),
-                             math.log(probabilities.shape[-1]), category='grammar')
+                charge_bracket(errors, 'compose.choice', action_costs(route)[0], [target])
         for value, target, orders in unary:
             if target >= 0:
                 _, _, route = layer(value.detach()[None, None], slots=1,
                     what_ctx=value.new_zeros(1, context_width), expectation_prime=prime,
                     candidate_orders=orders_for(orders))
-                probabilities = route['probabilities']
-                errors.error('compose.choice', -probabilities[0, target].clamp_min(1e-30).log(),
-                             math.log(probabilities.shape[-1]), category='grammar')
+                charge_bracket(errors, 'compose.choice', action_costs(route)[0], [target])
     return errors.total()
 
 

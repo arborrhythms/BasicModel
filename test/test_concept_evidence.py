@@ -70,7 +70,7 @@ def test_kind_of_a_both_member_and_an_absent_member_is_one_signed_value():
     result = cs.cs_forward_content(a)
     # A kind is one signed value, never both: the both member's value is
     # nothing and the absent member's is -1, summed.
-    torch.testing.assert_close(result[row, 0, 0], torch.tensor([0., math.tanh(1.)]))
+    torch.testing.assert_close(result[row, 0, 0], torch.tensor([0., 1.]))
 
 
 
@@ -113,7 +113,7 @@ def test_discovered_symbol_remains_available_after_nonuse():
     # The Sigma reads the present member by its entry's weight.
     store = Spaces._concept_alloc_of(cs).layer()
     weight = sum(float(store.values[p].detach().abs()) for p in cs.concept_entries(row, a))
-    assert float(result[row, 0, 0, 0].detach()) == pytest.approx(math.tanh(weight))
+    assert float(result[row, 0, 0, 0].detach()) == pytest.approx(min(1., weight))
 
 
 

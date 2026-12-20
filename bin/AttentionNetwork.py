@@ -241,6 +241,9 @@ class AttentionNetwork(nn.Module):
     structure (:func:`TreeRead.read_scores`) it adds.
     """
 
+    #: ``training.localBoundaryCut``: credit ends at what this network observes.
+    _cut_observation = False
+
     def __init__(self, encoding, operation_layer, width=None, sigma_pi=None):
         super().__init__()
         from util import TheXMLConfig
@@ -509,6 +512,8 @@ class AttentionNetwork(nn.Module):
             parts = [encoded.fields, encoded.tail.detach(), encoded.proprio]
             if self.has_stm:
                 parts.append(encoded.stm)
+            if self._cut_observation:
+                parts = [part.detach() for part in parts]
             cat = torch.cat([part.to(device=w.device, dtype=w.dtype) for part in parts], -1)
             return F.relu(sigma_pi_read(self.encoder, cat))
         like = dict(device=self.first.weight.device, dtype=self.first.weight.dtype)
