@@ -10224,3 +10224,145 @@ with `--activation-placement --sparse-graph --column-normalized-sigma-pi
 zero direct and iterative solves, zero native decompositions and zero
 post-initialization Jacobi calls. The B=48 throughput above predates
 this experiment. Its cost at that width remains unmeasured.
+
+### Placement replay and order transfer
+
+CPU FP32, one thread per process, `BASIC_AUTOLOAD=0`, `MODEL_COMPILE=none`,
+`MODEL_AMP=off`, `PYTHONPATH=bin:test`. All switches retain their defaults.
+See [order-boundary normalization](plans/2026-12-19-order-boundary-normalization.md#placement-and-structural-queries)
+for the three budgets and the interpretation of inclusion.
+
+**Motion.** On 7,680 readings (48 lanes × 160 ticks), 64 occupied seats,
+32 active parents, 64 Pi features and 32 position coordinates, the
+median of three one-thread calls after warmup fell from 70.64 ms on
+`b8514f5a62` to 12.68 ms. Inputs were shared random positive activities,
+L1-normalized memberships and L2-normalized Pi profiles. Maximum absolute
+difference was 4.93e-6 and PyTorch's default close check passed. The
+reduction order changed. This is a kernel measurement. The dense
+pairwise path is limited to 512 occupied seats, with a separate bounded
+strip path for wider orders and additional projections. The device cursor
+advances inside recorded rounds. Each walk gets its own zero-filled page
+in the private placement journal. Rejected updates leave positions unchanged.
+
+**Drain isolation.** Start with the following CPU command. Repeat with
+`--drain-elements 16384` in place of zero. Zero explicitly requests full
+scratch and is intended only for small batches.
+
+```sh
+python test/bench_tree_pump.py --seed 1 --batch-size 2 --sentences-per-brick 4 \
+  --bricks 4 --no-backprop --sparse-graph --sigma-pi-cost-critic --timeline \
+  --submit-every 0 --rounds-per-commit 24 --prewarm --drain-elements 0
+```
+
+All four runs (full/tiled × fresh/prewarmed) matched exactly on each
+lane's rounds and completed sentences, words (10, 6, 7, 10) and losses
+(0.7023586631, 0.7630209327, 0.8033101559, 0.8412176967, rounded for
+display). An additional two-brick run with placement and column
+normalization enabled and `--check-drain` compared 16,384 vs 4,096
+elements on the same wires. Both maximum absolute differences were zero.
+
+At B=48 the [earlier measurements](#compile-free-b48-measurement) offered
+513 vs 480 ticks. The fixed cutoff reserves the maximum possible finish
+over prefetched sentences that could start before the cutoff. One long
+potential final sentence extends that bound for **every** lane. The extra
+33 ticks add 1,584 offered slots. The different prefixes used 268 fewer
+active slots, accounting for all 1,852 extra idle slots. In the CPU
+reproduction the three measured intervals had 8 peer-wait slots and
+234 post-completion slots. These counts depend on width and cutoff.
+The B=48 aggregate alone cannot distinguish those two categories.
+
+ArborStudio should repeat the original 120-tick run using `--prewarm
+--check-drain` separately from timing. Inspect `where_max_error` (same
+wire values, smaller tiles), `replay_differences` (fresh versus cached),
+`waiting_for_peers` and `all_done_tail` per interval. The MPS loss split
+0.7390/0.7379 vs 0.7385/0.7510 remains unexplained. Both no-backprop
+schedules already permit tiling. Leave `roundsPerCommit` off pending
+parity and a result above 112 words/s.
+
+**B=48 S=4 profile.** The CPU equivalent of `make bench_graph` uses
+the same speed flags without the Makefile's forced MPS backend.
+
+```sh
+python test/bench_tree_pump.py --seed 1 --no-backprop --sparse-graph \
+  --sigma-pi-cost-critic --sentences-per-brick 4 --batch-size 48 \
+  --submit-every 0 --timeline --bricks 2 --column-normalized-sigma-pi --profile-graph
+```
+
+At `b8514f5a62`, Brick 1 took 155.36 s for 809 words (5.21 words/s).
+Exclusive CPU wall attribution over 160 ticks was 14.59 s enqueue,
+14.15 s ascent self time, 9.99 s percept-row reads, 9.72 s decide,
+9.51 s field Pi columns and 1.97 s grammar resets. Outer sentence-brick
+work also took 45.05 s. The machine was shared. These timings cannot
+predict Metal kernel rankings. The indexed cortex now gathers source
+token addresses once for local offsets, materialization and the receipt.
+A lane reset also clears held STM children, scope and latches before
+the next decision can read them. Fusing into a later conditional write
+would miss inactive fields and leave stale operands visible. Keep that
+boundary and measure narrower producer-side fusion separately.
+
+Remove `--profile-graph` and compare the same two bricks with and
+without `--activation-placement`. Each steady brick processed 155
+sentences and 809 words in 160 ticks. Reconstruction was exactly
+0.7271544337272644 in both and on the original profile.
+
+| CPU steady brick | Wall s | Caller CPU s | Words/s | Process peak RSS MiB |
+|---|---:|---:|---:|---:|
+| Placement off | 151.08 | 131.75 | 5.35 | 3,745 |
+| Placement on | 92.43 | 92.26 | 8.75 | 4,013 |
+
+Load varied substantially between sequential runs. Do not attribute
+the wall-time difference to placement. Direct caller-thread timers
+measured 68.13 ms recording samples and 373.12 ms staging movement,
+441.25 ms total (0.48% of caller CPU time). This excludes interactions
+with the rest of the model. Use the separate `placement.observe` and
+`placement.stage` profile regions for MPS and repeat speed measurements
+without instrumentation.
+
+**Order transfer.** This is an offline operator exercise, separate from
+age certification. Supply an `AttentionNetwork.OperatorCritic` with
+`ParthoodLesson.ACTIONS` and 48 inputs to `Teacher.teach_parthood`.
+`Assessment.assess_parthood` evaluates the frozen critic on disjoint
+addresses. The chooser sees two activation fields only. It can compare
+or visualize either operand by one level. The independent set oracle
+scores all 81 ordered pairs, with 33 same-order controls. The test
+includes two overlapping kinds, a shared member, their union, an
+unrelated foil, a second lift and all reversals. Invalid comparisons
+and timeouts receive no correctness credit. Exact depth measures
+whether each operand stopped on the highest common basis.
+
+Both directions of CodeDomain witnesses and the explicit one-level
+extensions composed to the bottom gave zero lost and zero invented
+inclusions. In `Assessment.audit_parthood_visualization` on the six-row
+overlap fixture, structural decoding lost four inclusions while learned-path
+visualization preserved all 36 comparisons. On a unary lift, both invented
+one reverse inclusion. Equal decoded supports erase a directional
+distinction. These fixtures use assigned weights and do not establish
+preservation for trained inventories.
+
+An unseeded normalized critic initially chose direct comparison on
+every tie (33/81 correct). At learning rate 0.3 it scored 1/81 after
+50 epochs and 0/81 after 500 (81 invalid, 28 lost, 0 invented).
+The exercise exposes a transfer failure. Do not award a skill for
+matching the structural controls.
+
+**Regression checks.** 247 CPU tests passed with one TorchScript
+deprecation warning across `test_activation_placement`, `test_item18_placement`,
+`test_placement_surface`, `test_sparse_graph`, `test_pump_programs`,
+`test_sensory_cortex`, `test_parthood_lesson`, `test_code_mereology`,
+`test_teacher_gate`, `test_doc_links` and `test_document_covers`.
+A test-only field reference reached the highest common basis on 81/81
+pairs, including all eight two-level comparisons. The student never
+receives that policy.
+
+```sh
+python -u test/probe_brick_host_boundary.py --tree-pump \
+  --seed 1 --no-backprop --sparse-graph --sigma-pi-cost-critic --sentences-per-brick 4 \
+  --submit-every 0 --timeline --bricks 2 --batch-size 2 --activation-placement --column-normalized-sigma-pi \
+  --queue-audit --solve-audit --decomposition-audit --rounds-per-commit 24
+```
+
+Exit 0 with 0/0/0 producer reads, one queued packet per brick, zero
+direct solves, iterative solves, native decompositions or post-init
+Jacobi calls, and eight row inverse applications per brick. The CPU
+queue audit checks delivery order. Reserve `--aten-census` for MPS,
+where it can observe an actual device-to-host transfer.
