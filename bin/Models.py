@@ -8669,7 +8669,7 @@ class BasicModel(BaseModel):
             import IdentityCredit
             from ViterbiCredit import pump_transition
             self._compiled_sentence_regions.update(
-                pump_deposit=_compile_region(GraphPump.deposit),
+                pump_deposit=_compile_region(GraphPump.deposit, static=not exact_pump),
                 bind_round=_compile_region(IdentityCredit.bind_round, static=True))
             critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
             if exact_pump:
@@ -17760,7 +17760,8 @@ class BasicModel(BaseModel):
                         rows = workers.submit(brick.joined_texts) if workers else brick.joined_texts
                         admit_stage(self, ds, brick.all_sources)
                     plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
-                                                  attention_budget=self.attention_budget, ring=ring_training)
+                                                  attention_budget=self.attention_budget, ring=ring_training,
+                                                  pack_drain=getattr(self, 'pack_drain', False))
                     if replay is not None:
                         plan = replay.bind(plan)
                     inputTensor = self.inputSpace.prepInput(rows)

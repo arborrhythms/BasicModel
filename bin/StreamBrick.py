@@ -107,7 +107,37 @@ def refill_deadline(depth, attention_budget):
     return max(1, (5 * depth - 1) * attention_budget // 8)
 
 
-def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attention_budget=None, ring=False) -> LaneStreamPlan:
+def packed_horizon(widths, caps, ceiling, cutoff=0):
+    """Choose a whole-sentence drain horizon from the admitted host manifest.
+
+    Score only reachable FIFO endpoints, assuming each sentence uses its
+    entire allowance. Never trade away the first sentence or start after
+    cutoff. Earlier actual closes can still admit more work on that lane.
+    A shorter barrier changes the learning prefix, so this is opt-in.
+    """
+    from collections import Counter
+    finishes = Counter()
+    floor = max((row[0] for row in caps if row), default=1)
+    floor = max(floor, min(cutoff, ceiling))
+    for units, lane in zip(widths, caps, strict=True):
+        tick = 0
+        for words, duration in zip(units, lane, strict=True):
+            if (cutoff and tick >= cutoff) or tick + duration > ceiling:
+                break
+            tick += duration
+            finishes[max(floor, tick)] += words
+    # Maximize useful units per scheduled tick. Break ties in favor of
+    # more work per update. Integer comparison avoids floating point ties.
+    best, served, current = ceiling, 0, 0
+    for tick, units in sorted(finishes.items()):
+        current += units
+        if current and current * best >= served * tick:
+            best, served = tick, current
+    return best
+
+
+def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attention_budget=None,
+                           ring=False, pack_drain=False) -> LaneStreamPlan:
     """Compute word-index ``[starts, ends)`` spans aligned to the live unit tiler."""
     import Meronomy
 
@@ -210,6 +240,10 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
             latest_start = bound - (4 * (ends-starts).clamp_min(1) + 8).clamp_max(attention_budget)
     else:
         bound = drain_bound(widths, brick.stops_brick, attention_budget) if attention_budget else 0
+    if pack_drain and ring and latest_start is not None:
+        bound = packed_horizon(widths, caps, bound, brick.rounds_per_commit)
+        limits = (ends - starts).clamp_min(int(bool(brick.batch_rounds)))
+        latest_start = torch.minimum(latest_start, bound - (4 * limits + 8).clamp_max(attention_budget))
     if ring and latest_start is not None:
         # Tighten execution only. Do not move the admission cut, which
         # would change the consumed prefix or the weight version.

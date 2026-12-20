@@ -1845,8 +1845,19 @@ class Attends:
             def condition(*tensors):
                 return _pending_mask(unpack(tensors)).any()
 
+            sample_ops = ()
+            if pump and not capturing and (programs or parallel or getattr(self.model, 'dynamic_batch_rounds', 0)):
+                store = s.owner._concept_allocator.layer(0)
+                sample_ops = tuple(layer._graph_matrix.op for layer in
+                                   (s.owner.order_zero, *store.orders, *store.field_pi)
+                                   if hasattr(layer, '_graph_matrix') and layer._graph_matrix.op.samples is not None)
+
             def body(*tensors):
                 step = unpack(tensors)
+                if sample_ops:
+                    live_tick = _pending_mask(step).any()
+                    for op in sample_ops:
+                        op.sample_live = live_tick
                 if not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
                     look, stroke, fields = _projection_demand(step[0], self.model.languageSpace.TREE_OPERATORS)
                     return pack(_body_step(step, has_look=look, has_stroke=stroke, fields=fields))
@@ -2616,6 +2627,8 @@ class Attends:
                     active = condition(*result)
                     stepped = body(*result)
                     result = choose_each(active, stepped, result)
+            for op in sample_ops:
+                op.sample_live = None
             loop_out = unpack(result)
         else:
             loop_out = initial

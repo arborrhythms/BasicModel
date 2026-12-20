@@ -68,6 +68,8 @@ def main(native=None, warming=False):
     parser.add_argument('--dynamic-batch-rounds', type=int, default=0,
                         help='GPU lane refill window; commit-every bounds the available pages')
     parser.add_argument('--continuous-refill', action='store_true')
+    parser.add_argument('--pack-drain', action='store_true',
+                        help='pick an admission horizon from complete sentence endpoints')
     parser.add_argument('--drain-first', action='store_true')
     parser.add_argument('--parallel-wff', action='store_true')
     parser.add_argument('--sparse-graph', action='store_true', default=True, help=argparse.SUPPRESS)
@@ -125,6 +127,8 @@ def main(native=None, warming=False):
 
 
 def run(args, parser, native, warming):
+    if args.pack_drain and not (args.rounds_per_commit or args.dynamic_batch_rounds):
+        parser.error('--pack-drain needs a cutoff or dynamic window')
     if args.attention_budget is not None and args.attention_budget < 1:
         parser.error('--attention-budget must be positive')
     if args.prewarm_native and native is None:
@@ -334,6 +338,7 @@ def run(args, parser, native, warming):
             model._batch_size_calibrated = True
             _install_space_cut(patch, model)
             model.sentences_per_brick = args.sentences_per_brick
+            model.pack_drain = args.pack_drain
             model._report_stream_rounds = True
             counters = Counter()
             occupancy = {}
@@ -685,7 +690,7 @@ def run(args, parser, native, warming):
                     if args.continuous_refill:
                         rounds = owner._last_stream_rounds
                         report.update(commit_every=args.commit_every, drain_first=args.drain_first,
-                                      dynamic_rounds=args.dynamic_batch_rounds, active_lane_rounds=sum(rounds),
+                                      dynamic_rounds=args.dynamic_batch_rounds, pack_drain=args.pack_drain, active_lane_rounds=sum(rounds),
                                       rounds_per_commit=args.rounds_per_commit,
                                       retained_unstarted=report['rewound'], rewound=0,
                                       packets=owner.environment.packet.enqueued - packets,

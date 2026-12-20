@@ -112,3 +112,77 @@ def test_compiled_stm_producer_clears_only_turning_lanes():
         expected = C.clear(state, mask[:, None] & C.held(state))
         actual = compiled(state, mask)
         assert all(torch.equal(a,b) for a,b in zip(actual, expected, strict=True))
+
+
+def test_pack_drain_leaves_expensive_successor_unread_and_fits_first():
+    from StreamBrick import StreamBrickBatch, build_lane_stream_plan, packed_horizon
+    lanes = [["a", "aa"]] * 3 + [["a", "aaaaaaa"]]
+    batch = StreamBrickBatch([], lanes, [], [[False, False]]*4, [], [], None,
+                             [False]*4, 2, continuous=True, batch_rounds=48)
+    options = dict(ring=True, attention_budget=52,
+                   unit_span_fn=lambda s: [(i, i+1) for i in range(len(s))])
+    assert build_lane_stream_plan(batch, **options).round_bound == 48
+    plan = build_lane_stream_plan(batch, pack_drain=True, **options)
+    assert plan.round_bound == 28
+    assert (plan.latest_start[:, 0] >= 0).all()
+    assert plan.latest_start[:, 1].tolist() == [12, 12, 12, -8]
+    assert packed_horizon([[1, 1], [9]], [[12, 12], [44]], 44) == 44
+    assert packed_horizon([[1, 1], [1]], [[12, 12], [12]], 24, 18) >= 18
+
+
+def test_tail_pumps_contribute_neither_bias_nor_denominator_to_accepted_samples():
+    from SigmaPiOperator import Operator
+    op = Operator(torch.eye(3), record=True)
+    op.bounded_samples = True
+    op.sample_mass = None
+    x, y = torch.rand(3, 2), torch.rand(3, 2)
+    op.record_sample(x, y)
+    op.sample_live = torch.tensor(False)
+    for _ in range(8):
+        op.record_sample(torch.ones_like(x), torch.ones_like(y))
+    op.sample_live = torch.tensor(True)
+    op.record_sample(y, x)
+    for value in op.sample_matrices():
+        assert torch.equal(value, (x + y) / 2)
+
+
+def test_temporal_read_and_write_are_independent_and_speech_reads_cached_root():
+    from types import SimpleNamespace
+    from Articulation import Temporal
+    from MotorCortex import motor_root
+    from Memory import STMChunks as C
+    chooser = SimpleNamespace(_look_menu_columns=torch.tensor([0, 1]),
+                              _push_menu_column=torch.tensor([2]),
+                              _tree_menu_columns=torch.tensor([3]))
+    scores = torch.tensor([[1., 0.]]).expand(3, -1)
+    temporal = Temporal(torch.zeros_like(scores), scores, scores > 0)
+    menu = temporal.menu(chooser, torch.zeros(3, 4), (None, None, None, torch.zeros(3)),
+                         None, None, pushes=torch.tensor([1, 0, 1]),
+                         available=torch.tensor([True, True, False]), independent=True)
+    assert torch.equal(menu[:, 2:] > 0, torch.tensor([[True, True], [True, False], [False, True]]))
+    assert menu[0, 2] == menu[1, 2] and menu[0, 3] == menu[2, 3]
+    tree = [None] * (max(C.READY, C.IDEA)+1)
+    tree[C.BUFFER] = torch.rand(2, 3, 4)
+    tree[C.IDEA] = torch.rand(2, 3, 4, 2)
+    tree[C.READY] = torch.zeros(2, 3, dtype=torch.bool)
+    tree[C.READY][0, 2] = True
+    result = motor_root(tree, torch.tensor([2, 1]))
+    assert torch.equal(result[0], tree[C.IDEA][0, 2].amax(-1))
+    assert torch.equal(result[1], tree[C.BUFFER][1, 1])
+
+
+def test_recycled_column_stream_is_independent_of_tail_draws():
+    from types import SimpleNamespace
+    from Spaces import PartSpace
+    device = torch.device('cpu')
+    readers = SimpleNamespace(), SimpleNamespace()
+    with torch.random.fork_rng(devices=[]):
+        def column(reader):
+            return torch.empty(8).normal_(generator=PartSpace._recycle_generator(reader, device))
+        first = column(readers[0])
+        torch.rand(300)
+        assert torch.equal(first, column(readers[1]))
+        second = column(readers[1])
+        torch.rand(20)
+        assert torch.equal(second, column(readers[0]))
+        assert not torch.equal(first, second)

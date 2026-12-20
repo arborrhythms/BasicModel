@@ -163,7 +163,9 @@ def execute(args, sequential):
                         x, y = op.samples[0]
                         learning[key + '.x'] = x.detach().clone()
                         learning[key + '.y'] = y.detach().clone()
-                        learning[key + '.count'] = x.new_full((), op.sample_count, dtype=torch.long)
+                        mass = getattr(op, 'sample_mass', None)
+                        learning[key + '.count'] = (mass.long() if mass is not None else
+                                                     x.new_full((), op.sample_count, dtype=torch.long))
             for name, param in session.model.named_parameters():
                 for objective, delta in session.changes.get(param, {}).items():
                     if objective == 'Q':
@@ -245,6 +247,8 @@ def execute(args, sequential):
             str(args.depth),'--dynamic-batch-rounds' if dynamic else '--rounds-per-commit',
             str(args.rounds),'--bricks',str(args.bricks),
             '--seed',str(args.trial),'--no-backprop','--sigma-pi-cost-critic']
+    if args.pack_drain or (args.compare_drain and not sequential):
+        argv.append('--pack-drain')
     if args.unexplained_mass:
         argv.append('--unexplained-mass')
     if args.parallel_wff:
@@ -267,6 +271,10 @@ def main():
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--compare-admission', action='store_true',
                    help='compare the cutoff schedule to dynamic refill, reject unequal prefixes')
+    drain = p.add_mutually_exclusive_group()
+    drain.add_argument('--pack-drain', action='store_true')
+    drain.add_argument('--compare-drain', action='store_true',
+                       help='compare ordinary sequential admission to the packed replay with identical RNG streams')
     p.add_argument('--parallel-wff', action='store_true')
     p.add_argument('--unexplained-mass', action='store_true')
     p.add_argument('--dynamic', action='store_true', help='use dynamic admission for both runs')
@@ -285,6 +293,8 @@ def main():
         args.audit_learning = True
     if args.audit_learning and args.engine not in ('scan-cpu', 'mlx-native'):
         p.error('--audit-learning requires a standalone scan')
+    if args.compare_drain and args.compare_admission:
+        p.error('compare one scheduling change at a time')
     if args.dynamic and args.compare_admission:
         p.error('choose one policy comparison')
     if (args.dynamic or args.compare_admission) and args.engine == 'recorded':

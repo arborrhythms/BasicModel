@@ -933,7 +933,9 @@ def prepared(model):
                         op = layer._graph_matrix.op
                         op.unassigned = unused_outgoing_mass(op.weight)
                 if getattr(model, 'no_backprop', False):
-                    layer._graph_matrix.op.bounded_samples = True
+                    op = layer._graph_matrix.op
+                    op.bounded_samples = True
+                    op.sample_mass = op.sample_live = None
                 installed.append(layer)
         if model.sparse_graph and not store.symbol_table.covered and all(
                 hasattr(s, '_graph_matrix') and not s.nnz and hasattr(s, 'source_range')
@@ -944,5 +946,6 @@ def prepared(model):
         yield
     finally:
         for layer in installed:
-            layer._graph_matrix.op.samples = None
+            op = layer._graph_matrix.op
+            op.sample_mass = op.sample_live = op.samples = None
             del layer._graph_matrix
