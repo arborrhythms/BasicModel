@@ -109,7 +109,7 @@ def test_normalization_preserves_native_witnesses_and_extension_support(percepts
     for lesson in (branch(False), branch(True)):
         domain = lesson.domain
         native, decoded = domain.native.clone(), domain.decoded.clone()
-        indices = torch.arange(len(native))
+        indices = torch.arange(len(native), device=native.device)
         # Each query has its own activation page. A control may activate
         # more than one coordinate in its order, including the shared atom.
         field = lesson.field.permute(2, 0, 1)

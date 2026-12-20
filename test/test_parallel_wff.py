@@ -420,7 +420,7 @@ def test_bind_without_critic_and_saturated_or_wide_mention_banks():
     torch.testing.assert_close(result.idea, value[..., None] * truth[:, None])
     for width, used in ((8, 8), (13, 12)):
         links = BindSymbolLinks(1, bind_slots=width, width=3, where_wires=24)
-        pool = open_links(links.initial_loop_carry(1, width=3, device='cpu', dtype=torch.float32), links)
+        pool = open_links(links.initial_loop_carry(1, width=3, device=codes.device, dtype=torch.float32), links)
         pool[2].zero_()
         pool[4][:, :used] = True
         pool[5][:, :used] = True

@@ -18,6 +18,30 @@ from SentenceAttends import Attends
 from test_item10_sentence_bricks import _install_space_cut
 
 
+def member_streams(states, warming):
+    """Match admission entropy across rehearsal and measurement, fresh per trial."""
+    from MemberCut import MemberCut
+    from unittest.mock import patch
+    original = MemberCut._generator
+    index = 0
+
+    def generator(self, device):
+        nonlocal index
+        fresh = str(torch.device(device)) not in self._generators
+        rng = original(self, device)
+        if fresh:
+            if warming:
+                states.append(rng.get_state())
+            else:
+                if index >= len(states):
+                    raise RuntimeError('extra member generator after rehearsal')
+                rng.set_state(states[index])
+            index += 1
+        return rng
+
+    return patch.object(MemberCut, '_generator', generator)
+
+
 def main(native=None, warming=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-size', type=int, required=True)
@@ -101,12 +125,15 @@ def main(native=None, warming=False):
             native = Engine(compiler)
         else:
             parser.error('--prewarm-native requires a native scan, complete round or brick runtime')
-        main(native, warming=True)
+        streams = []
+        with member_streams(streams, True):
+            main(native, warming=True)
         gc.collect()
         if torch.backends.mps.is_available():
             torch.mps.empty_cache()
         print('MEASURE admitted layouts', len(native.methods), flush=True)
-        return main(native)
+        with member_streams(streams, False):
+            return main(native)
     catalog = os.getenv('BASICMODEL_ADMISSION_REHEARSAL')
     admission = None
     if args.mlx_admit:

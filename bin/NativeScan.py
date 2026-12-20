@@ -340,6 +340,14 @@ def compile_step(step, inputs, *, loop=None, round_methods=None):
     return ResidentStages(body, marker, compile_region, advance, loop.width)
 
 
+def _port(graph, original):
+    # An FX placeholder created by a graph split has no source metadata
+    # unless we copy it explicitly. Keep the original FakeTensor mode.
+    port = graph.placeholder(original.name)
+    port.meta.update(original.meta)
+    return port
+
+
 def split_members(module, marker, compile_region, compile_tile, mx):
     """Keep the member learner's recurrence out of the outer FX/MLX unroll.
 
@@ -360,7 +368,7 @@ def split_members(module, marker, compile_region, compile_tile, mx):
     g.output(tuple(env[n] for n in (*args, *saved)))
     enter = compile_region(torch.fx.GraphModule(module, g))
     g = torch.fx.Graph()
-    env = {n: g.placeholder(n.name) for n in (marker, *saved)}
+    env = {n: _port(g, n) for n in (marker, *saved)}
     for n in after:
         env[n] = g.node_copy(n, env.__getitem__)
     leave = compile_region(torch.fx.GraphModule(module, g))
@@ -368,7 +376,12 @@ def split_members(module, marker, compile_region, compile_tile, mx):
     def tile(*xs):
         return tuple(observe_ordered(xs, rate, keep))
 
-    specs = [n.meta['val'] for n in args]
+    specs = []
+    for n in args:
+        value = n.meta.get('val')
+        if not isinstance(value, torch.Tensor):
+            raise ValueError(f'member scan argument {n.name} lacks tensor metadata')
+        specs.append(value)
     length = specs[5].size(0)
     width = 16
     programs = {}
@@ -414,7 +427,7 @@ class ResidentStages:
 
         def region(inputs, instructions, outputs=None):
             g = torch.fx.Graph()
-            env = {n: g.placeholder(n.name) for n in inputs}
+            env = {n: _port(g, n) for n in inputs}
             for n in instructions:
                 if n.op != 'placeholder':
                     env[n] = g.node_copy(n, env.__getitem__)
@@ -467,6 +480,13 @@ class NativeRuntime:
             raise ValueError("positive native layout capacity required")
         self.capacity = capacity
         self.methods = {}
+        import os
+        from pathlib import Path
+        audit = os.getenv('BASICMODEL_MLX_LAYOUTS')
+        if audit:
+            self.audit_layouts = Path(audit)
+            self.audit_layouts.mkdir(parents=True, exist_ok=True)
+            self._sequence = 0
 
     def __call__(self, graph, inputs):
         from MLXTraining import Runtime
@@ -491,9 +511,24 @@ class NativeRuntime:
     def scan(self, directory, args, live):
         """Lower the recurrent subgraph on first contact with its tensor ABI."""
         start = time.perf_counter()
-        child, order, draws, cursor, count, width = directory.rounds
+        plan, args = directory.scan_ports(args)
+        child, order, draws, cursor, count, width = plan
+        # contiguous() may preserve arbitrary singleton strides. Give
+        # tracing and DLPack the same canonical layout used by the key.
+        args = tuple(x.view(-1).view(x.shape) if x.is_contiguous() else x for x in args)
         key = (child.signature(), order, draws, cursor, width,
                tuple((x.device, x.dtype, x.shape, x.stride()) for x in args))
+        if getattr(self, 'audit_layouts', False):
+            import hashlib
+            import json
+            receipt = dict(code=key[0].hex(), bindings=repr(key[1:5]),
+                           layouts=[str(item) for item in key[-1]],
+                           instructions=[repr(op) for op in child.slots],
+                           outputs=repr(child.results))
+            fingerprint = hashlib.sha256(repr(key).encode()).hexdigest()
+            self.audit_layouts.joinpath(f'{self._sequence:04}-{fingerprint}.json').write_text(
+                json.dumps(receipt, indent=2))
+            self._sequence += 1
         return self._run(key, lambda: child.module(order, draws, cursor),
                          args, live, width, count, start)
 

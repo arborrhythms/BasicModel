@@ -54,7 +54,7 @@ def test_rollback_and_unused_eviction():
     scorer = BindTargetCritic()
     step = LocalTrainingStep(.1)
     packet = BreakPacket()
-    with pytest.raises(ValueError, match='reject'), packet.brick(1, 'cpu'):
+    with pytest.raises(ValueError, match='reject'), packet.brick(1, pool.sigma_weight.device):
         attach(pool, scorer, step, 1, [1., 0.])
         packet.require(torch.tensor(False), 'reject')
     assert not pool.sigma_active.any() and not step.changes
@@ -79,7 +79,7 @@ def test_recalled_birth_rebate_and_unused_cost_are_once_only():
     def settle(row, used):
         settle_birth(store, [row], used=used, cost=.05, rebate=.2)
         step.publish_offline()
-    with pytest.raises(ValueError, match='reject'), BreakPacket().brick(1, 'cpu') as packet:
+    with pytest.raises(ValueError, match='reject'), BreakPacket().brick(1, store.slots.device) as packet:
         settle_birth(store, [0], used=True, cost=.05, rebate=.2)
         packet.require(torch.tensor(False), 'reject')
     assert not store.ltm_settled[0]
@@ -144,7 +144,7 @@ def test_region_end_survives_state_stamp_and_tree_join():
 def test_functional_bind_round_reaches_hubs_and_rolls_back():
     from IdentityCredit import open_links, bind_round, publish_links
     links = BindSymbolLinks(2, bind_slots=3, max_members=3, width=5)
-    carry = open_links(links.initial_loop_carry(2, width=5, device='cpu', dtype=torch.float32), links)
+    carry = open_links(links.initial_loop_carry(2, width=5, device=links.sigma_weight.device, dtype=torch.float32), links)
     scorer = BindTargetCritic()
     step = LocalTrainingStep(.1)
     args = (scorer, torch.tensor([True, False]), torch.rand(2, 5),
@@ -152,7 +152,7 @@ def test_functional_bind_round_reaches_hubs_and_rolls_back():
     carry = bind_round(carry, *args)
     carry = torch.compile(bind_round, fullgraph=True, backend='eager')(carry, *args)
     held = links.snapshot()
-    with pytest.raises(ValueError, match='reject'), BreakPacket().brick(2, 'cpu') as packet:
+    with pytest.raises(ValueError, match='reject'), BreakPacket().brick(2, links.sigma_weight.device) as packet:
         publish_links(links, carry, scorer, step)
         packet.require(torch.tensor(False), 'reject')
     assert all(torch.equal(value, held[key]) for key, value in links.named_buffers())
