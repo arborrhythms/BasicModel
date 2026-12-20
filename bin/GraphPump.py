@@ -29,17 +29,18 @@ class Pump(NamedTuple):
 
 def opening_signals(model, walk, inputs, live):
     current = inputs.current
-    carrier = getattr(model, '_sentence_order_zero_reverse', None)
-    held = getattr(carrier, '_pump_bottom', None)
+    # A fresh sentence has no prior. Replayed segments may supply a
+    # prediction from the previous tick, restricted to their live readings.
     rows = walk.bank.row_ids
-    # Without reconstruction (e.g. standalone reading) start fully open.
-    if held is None:
+    carrier = getattr(model, '_sentence_order_zero_reverse', None)
+    prior = getattr(carrier, '_pump_bottom', None)
+    if prior is None:
         expected = current.new_ones(len(rows), len(current), 2)
     else:
-        signed = held.index_select(0, rows)
-        if live is not None and signed.shape[-1] == live.shape[-1]:
+        signed = prior.index_select(0, rows)
+        if live is not None and live.size(-1) == signed.size(-1):
             signed = torch.where(live[None], signed, 0.)
-        expected = torch.stack((signed.relu().amax(2), (-signed).relu().amax(2)), -1).clamp_max(1)
+        expected = torch.stack((signed.relu().amax(2), (-signed).relu().amax(2)), -1).clamp_max(1.)
     focus = current.transpose(0, 1).detach().contiguous()
     return expected.to(current), focus
 
@@ -302,8 +303,28 @@ def manifest(tick):
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
     rows = s.bank.row_ids
-    known = Salience.past(owner, down[..., 0])
-    bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True, known=known).squeeze(2)
+    readings = getattr(reader, 'readings', None)
+    if readings is None:
+        known = Salience.past(owner, down[..., 0])
+        bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True, known=known).squeeze(2)
+    else:
+        # The opening and focused read share one inverse. Keep the locations
+        # of the observed concepts and broadcast the pump's change at those
+        # locations only. The first slot supplies next tick's sensory gate.
+        from SentenceField import field_concepts
+        n = owner.order_zero.nOutput
+        readings, locations = readings
+        located = field_concepts(owner, readings)[:n]
+        delta = down[:n] - before.current[:, :n].transpose(0, 1).unsqueeze(2)
+        planes = torch.where(located > 0, (located + delta).clamp_min(0), 0.)
+        queries = torch.cat((down[:n], planes), 2)
+        all_rows = torch.arange(len(owner.basic_percepts.index), device=down.device)
+        known = Salience.past(owner, queries[..., 0])
+        prediction = Salience.rows_asked_lanes(owner.order_zero, all_rows, queries,
+                                               charted=True, known=known)
+        bottom = prediction[:, :, 0].index_select(0, rows)
+        reader.prediction = prediction[:, :, 1:, 0] - prediction[:, :, 1:, 1]
+        reader.readings = None
     expected = bottom
     if learning is not None:
         # Match the upward encounter with its own downward target at the
@@ -327,6 +348,17 @@ def manifest(tick):
             learning.coordinates(owner.basic_percepts, s.bank, observed,
                                  raw[..., 0, 0] - decoded[..., 0], active_receipt)
         learning.append((owner, 0, (ids, raw, ids, decoded, receipt)))
+        if readings is not None:
+            # The pooled request and the located readings are distinct
+            # observations in the same projection. Keep both residuals.
+            keep = active_receipt[None, :, None, None]
+            points = locations.row_tensor
+            if points is None:
+                points = torch.tensor([row for _, row in locations.keys], device=down.device)
+            learning.append((owner, 0, (
+                points, torch.where(keep, locations.values.detach(), 0.), all_rows,
+                torch.where(keep[..., 0], reader.prediction.detach(), 0.),
+                torch.where(keep, planes.detach(), 0.))))
     if 'imagine' in enabled and buffer.surface is not None:
         image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'), rows=rows)
         buffer = buffer._replace(surface=buffer.surface.commit_image(image))

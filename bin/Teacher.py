@@ -1391,10 +1391,8 @@ class Teacher:
                        review=True, batch_size=16, gate=False, reinforcement=None, single_pump=False,
                        no_backprop=False, sigma_pi_cost_critic=False, activation_placement=False, attention_downward=False):
         """Train the first unmet lesson, then certify advances on fresh students."""
-        if attention_downward and not single_pump:
-            raise ValueError('attentionDownward requires singlePump')
-        if activation_placement and not (single_pump and no_backprop):
-            raise ValueError('activationPlacement requires singlePump and noBackprop')
+        if activation_placement and not no_backprop:
+            raise ValueError('activationPlacement requires noBackprop')
         if sigma_pi_cost_critic and not no_backprop:
             raise ValueError('sigmaPiCostCritic requires noBackprop')
         config, output = Path(config), Path(output)
@@ -1405,7 +1403,7 @@ class Teacher:
         if target not in {age for age, _, _ in chart()} or epochs < 1:
             raise ValueError('choose a measured target age and a positive epoch limit')
         output.mkdir(parents=True, exist_ok=False)
-        if no_backprop or single_pump or batch_size > 1:
+        if no_backprop or activation_placement or batch_size > 1:
             # The saved recipe is used again for certification. Leave the user's XML untouched.
             from xml.etree import ElementTree
             xml = ElementTree.parse(config)
@@ -1413,18 +1411,8 @@ class Teacher:
             if no_backprop:
                 from LocalLearning import enable_local_learning
                 enable_local_learning(arch, critic=sigma_pi_cost_critic)
-            if single_pump:
-                element = arch.find('singlePump')
-                if element is None:
-                    element = ElementTree.SubElement(arch, 'singlePump')
-                element.text = 'true'
-            if attention_downward:
-                element = arch.find('attentionDownward')
-                if element is None:
-                    element = ElementTree.SubElement(arch, 'attentionDownward')
-                element.text = 'true'
             if activation_placement:
-                for key in ('activationPlacement', 'sparseGraph', 'columnNormalizedSigmaPi'):
+                for key in ('activationPlacement', 'NormalizePercepts'):
                     element = arch.find(key)
                     if element is None:
                         element = ElementTree.SubElement(arch, key)
@@ -1531,7 +1519,7 @@ class Teacher:
                     cls.begin_echo_lesson(model, include_act=True)
                 if prepare and resume is None and not attempts:
                     # The next lesson already covers every delayed question.
-                    delayed_lesson = (gate and single_pump and name == 'one word'
+                    delayed_lesson = (gate and name == 'one word'
                                       and getattr(model, 'no_backprop', False) and guide_recall is True)
                     options = {'recall_follows': True} if delayed_lesson else {}
                     ready = (cls.prepare_early(model, optimizer, output, epochs, **options)
@@ -1545,7 +1533,7 @@ class Teacher:
                 if name == 'one word' and guide_recall:
                     attempt = attempts.get(name, 0) + 1
                     if guide_recall is True:
-                        prepared_gate = gate and single_pump and prepare is True and not attempts
+                        prepared_gate = gate and prepare is True and not attempts
                         guided = cls.practice_recall(model, optimizer, attempt, prepared_gate)
                     else:
                         guided = guide_recall(model, optimizer, attempt)
@@ -1925,7 +1913,7 @@ def main(argv=None):
     parser.add_argument('--sigma-pi-cost-critic', action='store_true',
                         help='Use the local per-operator Attention cost critic (requires --no-backprop)')
     parser.add_argument('--no-backprop', action='store_true', help='Local learning during age training and reload')
-    parser.add_argument('--single-pump', action='store_true', help='Opt in to single-pump execution for age training and reload')
+    parser.add_argument('--single-pump', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--epochs', type=int)
     parser.add_argument('--target', type=float)
     parser.add_argument('--min-age', type=float)
@@ -1941,8 +1929,8 @@ def main(argv=None):
     mode.add_argument('--reading', action='store_true')
     mode.add_argument('--gate', action='store_true')
     args = parser.parse_args(argv)
-    if args.activation_placement and not (args.no_backprop and args.single_pump):
-        parser.error('--activation-placement requires --single-pump and --no-backprop')
+    if args.activation_placement and not args.no_backprop:
+        parser.error('--activation-placement requires --no-backprop')
     if args.sigma_pi_cost_critic and not args.no_backprop:
         parser.error('--sigma-pi-cost-critic requires --no-backprop')
     age_run = args.gate or args.target is not None

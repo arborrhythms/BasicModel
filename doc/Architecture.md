@@ -1704,7 +1704,21 @@ See [Thought-operator contracts](QueryContracts.md).
 
 ### Sparse conceptual orders
 
-By default (`architecture.sparseGraph=true`), the sparse single pump reads activations at stable addresses.
+The sparse single pump reads activations at stable addresses. Each
+ordinary tick performs one ascent, makes its choice and takes one
+downward pass. `Salience.imagine` walks the orders in reverse using
+the held symbol lanes and Sigma sums from that ascent. The target
+can change without recomputing those observations. Downward Attention
+shares the pass with explicit field operations.
+
+The first choice starts with the perceptual gate open. At order zero the
+same projection reads the pooled request and the located readings
+together. A location retains its active concepts and receives their
+change from the pump. Its prediction is decoded into the reconstruction
+target at sentence scoring. The pooled response drives the next tick.
+Each supplies its own local observation. The silent-lane mask and the
+highlight exclusion apply to both. Standalone rendering without a
+walk can still invert a supplied field.
 Above the sensory entry, one step is
 `concept[k] → Pi[k] → symbol[k] → Sigma[k] → concept[k+1]`.
 Pi stays at the same order. A symbol's hypercone lies in the conceptual
@@ -1718,13 +1732,13 @@ contributes the multiplicative identity. An absent mandatory member
 blocks the product. An entirely empty row is silent. Wide candidates
 retain their own weights until admission.
 
-By default (`architecture.columnNormalizedSigmaPi=true`), two distinct limits apply.
+By default (`architecture.NormalizePercepts=true`), two distinct limits apply.
 
 * **Edge mass at publication.** For each input column of either learned
   bank, the sum of absolute weights plus unused mass is one. Established
   edges take precedence, candidates can use the remainder, and any
   unassigned mass stays unknown.
-* **Activation mass between orders.** Overlapping symbols can all respond
+* **Activation mass between orders.** Overlapping percepts at entry and symbols between orders can all respond
   to one reading. Cap their combined activity across both poles at one,
   leaving weaker totals alone. For example, two same-pole responses of
   0.9 and 0.6 contribute approximately 0.6 and 0.4 after scaling.
@@ -1739,6 +1753,17 @@ comparisons use the stored concept vectors on their common basis.
 Overlapping responses can compete for activation without changing those
 vectors. See the [order-boundary derivation](plans/2026-12-19-order-boundary-normalization.md)
 and [measurements](Testing.md#order-boundary-normalization).
+
+**Optional concept competition.** `architecture.NormalizeConcepts`
+defaults to false. When enabled, the ascent applies softmax over the
+positive poles in each order, separately for every stream and reading.
+Equal active poles receive 1/k of the mass. Padding, inactive poles and
+empty readings stay zero. This changes the evidence offered to the next
+order, never the underlying code vectors. Different denominators can
+reverse comparisons between raw amplitudes on separate pages.
+Compare stored vectors within an order. For cross-order membership,
+project to a common extension first. A Boolean test of positive support
+answers a different question from a graded componentwise comparison.
 
 **Focused placement experiment (opt-in, default `false`).** With `activationPlacement` enabled,
 higher-order Sigma bounds each current membership edge independently.
@@ -1857,13 +1882,13 @@ parts before a percept or a symbol holds it.
 
 **Normalized variant.** The optional column and activation budgets
 are described in [Sparse conceptual orders](#sparse-conceptual-orders).
-`columnNormalizedSigmaPi` is `true` by default.
+`NormalizePercepts` is `true` by default.
 
 On the way down, the share of a request that an input receives is
 accordingly a fraction, never more than one: a request of 1 on a concept that
 reads one input gives that input 1, whatever the edge's weight, not 1 divided
 by the weight. This is the rule for requests. It does not change the exact
-inverse that reconstruction uses. `Salience.above` (`updated_lanes`) and `Salience.rows_asked`
+inverse that reconstruction uses. `Salience.descend_orders` (`updated_lanes`) and `Salience.rows_asked`
 both clamp shares of a request (`charted=False`) to at most one, matching
 `rows_asked_lanes`. Reconstruction (`charted=True`) keeps the exact inverse up
 to a ceiling: where a Pi's product reads near zero, the ratio of what is asked
@@ -2609,7 +2634,7 @@ sum over the recreated percepts of what each is, times its weight there
 ([One attention](#one-attention)).
 
 **Order >= 1 vs. Order 0 `w⁻ᵀ` routing and top-down *apoha* (Alec, 2026-12-15).**
-Between concepts (Order >= 1, `Salience.above`), every concept already carries
+Between concepts (Order >= 1, `Salience.descend_orders`), every concept already carries
 two truth lanes `(for, against)`, so `w⁻ᵀ` swaps lanes on the way back
 (negation of opposites). At the sensory cortex boundary (Order 0), `.state`
 gating for `look()` and expected presence/absence for `imagine()` follow

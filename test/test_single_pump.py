@@ -208,7 +208,9 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, spars
             commit()
         monkeypatch.setattr(session, 'commit', checked)
         model.runEpoch(optimizer=opt, batchSize=1, split='train', max_batches=1)
-        assert model.sparse_graph == sparse_graph
+        # Neither spelling of the retired switch can change execution.
+        assert model.sparse_graph is True
+        assert model.single_pump is True
         assert not any(hasattr(m, "_graph_matrix") for m in model.modules())
         assert called == [True] and not session.receipts
         assert credits and all(t.isfinite().all() for group in credits for t in group)

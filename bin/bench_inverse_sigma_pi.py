@@ -205,7 +205,7 @@ def _eval_experiment_b_arm(arm: str, steps: int = 1024) -> dict[str, float]:
             c_all = torch.zeros(V + 1, *field.shape[1:]).index_add(
                 0, torch.where(rows >= 0, rows, V), field
             )[:V]
-            o0_sum = Salience.above(cs, c_all, charted=True)[:cs.order_zero.nOutput]
+            o0_sum = Salience.descend_orders(cs, c_all, charted=True)[:cs.order_zero.nOutput]
             p_hat = cs.order_zero.back_rows_lanes(o0_sum, [0, 1])
             loss = (p_hat - p_lanes).square().mean()
             mses.append(float(loss))

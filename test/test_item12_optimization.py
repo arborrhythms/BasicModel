@@ -1665,7 +1665,7 @@ def test_step5_concept_store_observe_and_column_lanes_at_parity():
 
 @pytest.mark.usefixtures('reduced_evidence')
 def test_step5_compact_back_rows_and_salience_above_parity():
-    """Step 5: compact SelectedSigma.back_rows and Salience.above match dense reference."""
+    """Step 5: compact SelectedSigma.back_rows and Salience.descend_orders match dense reference."""
     import Salience
     from Layers import SelectedSigma, NotLayer, signed_lanes, bounded_atanh, EPS_LOG
     from test_cs_sparse_weights import _cs, _mint_row
@@ -1720,7 +1720,7 @@ def test_step5_compact_back_rows_and_salience_above_parity():
         ):
             torch.testing.assert_close(g1, g2, atol=1e-5, rtol=1e-5)
 
-    # 2. Salience.above parity with dense loop (covered=True and charted=False/True)
+    # 2. Salience.descend_orders parity with dense loop (covered=True and charted=False/True)
     cs = _cs(nS=16, order=3)
     store = cs._concept_allocator.layer(0)
     ids = [cs.new_concept() for _ in range(5)]
@@ -1778,7 +1778,7 @@ def test_step5_compact_back_rows_and_salience_above_parity():
     for charted in (False, True):
         concepts = torch.rand(store.nOutput, 2, 1, 2) * 0.4
         concepts.requires_grad_(True)
-        got_a = Salience.above(cs, concepts, charted=charted)
+        got_a = Salience.descend_orders(cs, concepts, charted=charted)
         ref_a = _dense_above(cs, concepts, charted=charted)
         torch.testing.assert_close(got_a, ref_a, atol=1e-5, rtol=1e-5)
         g_got = torch.autograd.grad(got_a.sum(), concepts)[0]

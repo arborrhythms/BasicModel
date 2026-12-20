@@ -640,7 +640,7 @@ class LocalLearningSession(LocalTrainingStep):
                 gain = scale[None, :, None, None]
                 self.append((space, order, (rows, error * gain, ids, inputs, cols,
                                             logs * gain, saved, pools)))
-        Salience.above(owner, field, charted=True, percept_field=None,
+        Salience.descend_orders(owner, field, charted=True, percept_field=None,
                        previous=torch.zeros_like(field[:, :, 0]),
                        learning=Targets(), compact_learning=True)
 
@@ -860,6 +860,15 @@ class LocalLearningSession(LocalTrainingStep):
                 if hasattr(pi, 'rf_live'):
                     banks.append(pi._graph_matrix)
                 adopt(banks, self.model.candidate_shrink, updates=updates)
+        # The existing packet certifies empty promoted banks for the
+        # next weight version. Never read a device predicate in a round.
+        empty_banks = []
+        if packet is not None and packet.device is not None and self.only is None and getattr(self.model, 'sparse_graph', False):
+            for layer in store.field_pi:
+                weights = getattr(layer, 'rf_weights', None)
+                if weights in updates:
+                    packet.report_bit((updates[weights] == 0).all(),
+                                      lambda empty, layer=layer: empty_banks.append(layer) if empty else None)
         self.stage_frames(updates)
         checks = [value.isfinite().all() for value in updates.values() if value.is_floating_point()]
         if loss is not None:
@@ -886,6 +895,9 @@ class LocalLearningSession(LocalTrainingStep):
         def publish():
             for parameter, value in updates.items():
                 parameter.copy_(value)
+            from SparseGraph import mark_empty
+            for layer in empty_banks:
+                mark_empty(layer)
         if packet is None:
             publish()
         else:

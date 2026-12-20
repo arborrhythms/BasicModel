@@ -553,7 +553,7 @@ def spelling_scores(held, kept, inventory):
                            torch.maximum(isolated, nested))
 
 
-def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_basic=None, concepts=None):
+def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_basic=None, concepts=None, prediction=None):
     """The input's reconstruction leaf by leaf (rule 79; §19.133): each
     reading's own concept goes back through the order-zero Sigma and the
     first Pi to the basic percept it recreates; the percept is taken apart;
@@ -590,7 +590,10 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         spelled = torch.tensor(spelled, device=kept.device, dtype=torch.long)
     else:
         rows, kept, whats, spelled, table, pull = prepared_basic
-    if is_motor:
+    if prediction is not None:
+        held = prediction
+        value = field.evidence
+    elif is_motor:
         # Dequeue already performed the conceptual inverse. Act supplies the
         # basic percepts directly to the shared spelling and placement decoder.
         activity = field.motor_activity
@@ -752,8 +755,6 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         code[..., -ps.subspace.nWhen:] = when[:, :span].to(code)
     recovered = sub.carrier_like()
     recovered._radix_activity = NativeActivity(selected, strength, code, amounts)
-    if getattr(model, "single_pump", False) and not is_motor and not is_held:
-        recovered._pump_bottom = held.detach()
     return recovered
 
 
@@ -797,15 +798,16 @@ def reverse(model, sub, field, *, _core_fn=None):
     if getattr(field, 'said', None) is not None:
         radix = model.perceptualSpace.percept_store
         radix.activity_decoder.sync(radix.inverse_table)
+    prediction = getattr(model, '_opening_prediction', None)
     if _core_fn is None:
-        return _reverse_core(model, sub, field)
+        return _reverse_core(model, sub, field, prediction=prediction)
     cs, registry = model._concept_owner(), model.where_registry
     cs.install_order_zero()
     from SentenceField import field_concepts
     from Understanding import HeldField, MotorCortex
     is_motor = isinstance(field, MotorCortex)
     is_held = isinstance(field, HeldField)
-    concepts = field.evidence if is_motor else field_concepts(cs, field)
+    concepts = field.evidence if is_motor or prediction is not None else field_concepts(cs, field)
     basic = cs.basic_percepts
     B, E = field.where.shape[:2]
     dev = concepts.device
@@ -853,7 +855,7 @@ def reverse(model, sub, field, *, _core_fn=None):
     _md(rand_what, 1, 2)
     _md(rand_where, 1)
     return _core_fn(model, sub, reverse_input, rand_what, rand_where,
-                    (rows_t, kept_what, whats, spelled_t, table, pull), concepts=concepts)
+                    (rows_t, kept_what, whats, spelled_t, table, pull), concepts=concepts, prediction=prediction)
 
 
 def word_texts(surface, where):

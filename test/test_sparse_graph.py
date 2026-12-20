@@ -1,7 +1,7 @@
 """Two receptive fields, one signed map and a paired inverse per order."""
 import torch
 from HostReads import HostReads, accelerator_rules
-from SparseGraph import Operator, Pi, Sigma
+from SparseGraph import Operator, Pi, Sigma, product_support
 
 
 def test_rectangular_svd_handles_dependent_rows():
@@ -563,7 +563,7 @@ def test_activation_pi_reserves_unused_input_mass_and_shares_output_budget(monke
     from util import TheXMLConfig
     get = TheXMLConfig.get
     monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **kw:
-                        True if key == 'architecture.columnNormalizedSigmaPi' else get(key, *a, **kw))
+                        True if key == 'architecture.NormalizePercepts' else get(key, *a, **kw))
     pi = OrderFieldPi(100, 15, 2, activations=True)
     assert pi.coordinates.shape == (15, 8)
     assert pi.candidate_weight.shape == (2, 15)
@@ -598,7 +598,7 @@ def test_sparse_pump_never_pools_conceptual_coordinates(tmp_path, monkeypatch):
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config.write_text(base.read_text().replace('<architecture>',
         '<architecture><singlePump>true</singlePump><sparseGraph>true</sparseGraph>'
-        '<columnNormalizedSigmaPi>true</columnNormalizedSigmaPi>').replace('<training>',
+        '<NormalizePercepts>true</NormalizePercepts>').replace('<training>',
         '<training><noBackprop>true</noBackprop><inverseSigmaPi>true</inverseSigmaPi>'
         '<localBoundaryCut>true</localBoundaryCut>'))
     data = Data()
@@ -677,18 +677,19 @@ def test_order_boundary_scale_matches_explicit_partition_and_reverse():
                 torch.testing.assert_close(result[3], norm[:, :, -1:])
                 torch.testing.assert_close(result[4], full[:, :, -1:])
 
-    # Only lane 0 changes. The second lane retains the exact stored sums.
+    # A later ascent can no longer revise the observation used by the
+    # inverse. Re-evaluate the changed input in its own window.
     held = HeldOrder(result[3].clone(), result[4], None, result[3])
-    bank = SimpleNamespace(principal=torch.arange(3), replace=replace,
-                           current_weight=w, ids=torch.arange(5))
-    new = torch.rand(3, 2, 1, 2)
-    y = torch.rand(2, 2, 1, 2)
-    pi = SimpleNamespace(layer=SimpleNamespace(candidate_gain=gain, normalized=True),
-                         candidates=1, evaluate=lambda *a, **kw: y)
-    fresh = Sigma.refresh(bank, held, new, new.movedim(0, -1), pi, torch.tensor([True, False]))
-    target = partition(write_products(torch.cat((new, torch.zeros_like(y))), y, replace, gain), (0, -1))
-    torch.testing.assert_close(fresh.sums[:, 0], (paired(w, target) + delay)[:, 0])
-    assert torch.equal(fresh.sums[:, 1], held.sums[:, 1])
+    new = base.clone()
+    new[:3, 0, -1] = torch.rand_like(new[:3, 0, -1])
+    y = products.clone()
+    y[:, 0, -1] = torch.rand_like(y[:, 0, -1])
+    target = partition(write_products(new.clone(), y, replace, gain), (0, -1))
+    fresh = _window_core(new, y, replace, gain, w, wd, suffix, slots, valid,
+                         capture=True, normalized=True)
+    torch.testing.assert_close(fresh[4][:, 0], (paired(w, target) + delay)[:, 0, -1:])
+    assert torch.equal(fresh[4][:, 1], held.sums[:, 1])
+    assert torch.equal(held.sums, result[4])
 
 
 @torch.no_grad()
@@ -716,28 +717,24 @@ def test_sigma_projects_the_raw_page_before_applying_the_reading_budget(monkeypa
 
 
 @torch.no_grad()
-def test_cached_reverse_poles_preserve_clean_page_and_dirty_sums():
-    from types import SimpleNamespace as NS
-    from GraphPump import HeldOrder
+def test_held_sums_remain_observations_after_an_attention_edit():
     from SigmaPiOperator import paired
-    from SparseGraph import Sigma
+    from SparseGraph import _window_core
     w = torch.rand(2, 4) - .5
-    principal = torch.arange(3)
-    bank = NS(principal=principal, principal_source=principal, principal_present=torch.ones(3, 1, 1, 1),
-              current_weight=w, current_poles=(w.relu(), (-w).relu()), window_gain=None,
-              replace=torch.tensor([3]), ids=torch.arange(4))
-    source = torch.rand(3, 8, 1, 2)
-    product = torch.rand(1, 8, 1, 2)
-    layer = NS(layer=NS(normalized=False), evaluate=lambda *a, **kw: product)
-    current = torch.rand(4, 8, 1, 2)
-    held = HeldOrder(current, paired(w, current), None, current)
+    current = torch.rand(4, 8, 2, 2)
+    slots = torch.arange(2)[:, None].expand(-1, 8)
+    def read(x):
+        return _window_core(x.clone(), x[-1:], torch.tensor([3]), None, w,
+                            torch.zeros(2, 1), torch.zeros(1, 8, 1, 2), slots,
+                            slots >= 0, capture=True)
+    held = read(current)
     dirty = torch.arange(8) == 3
-    refreshed = Sigma.refresh(bank, held, source, source.movedim(0, -1), layer, dirty)
-    assert torch.equal(refreshed.current[:, ~dirty], held.current[:, ~dirty])
-    assert torch.equal(refreshed.sums[:, ~dirty], held.sums[:, ~dirty])
-    raw = torch.cat((source, product))
-    move = torch.where(dirty[None, :, None, None], raw - current, 0.)
-    assert torch.equal(refreshed.sums, held.sums + paired(w, move))
+    raw = torch.where(dirty[None, :, None, None], torch.rand_like(current), current)
+    fresh = read(raw)
+    assert torch.equal(fresh[3][:, ~dirty], held[3][:, ~dirty])
+    assert torch.equal(fresh[4][:, ~dirty], held[4][:, ~dirty])
+    assert torch.equal(held[4], paired(w, current)[:, :, -1:])
+    assert torch.equal(fresh[4], paired(w, raw)[:, :, -1:])
 
 
 @torch.no_grad()
@@ -754,7 +751,7 @@ def test_direct_established_products_masks_stats_and_packed_addresses():
     w, idx = weights[:3].topk(4)
     idx[:, -1] = -1
     connected = (w > 0) & (idx >= 0)
-    rf = (idx, w, connected, connected.any(1))
+    rf = (*product_support(weights, 3), False)
     run = torch.compile(activation_products, fullgraph=True, backend='eager')
     expected = activation_products(x, ids, weights, 3, True)
     actual = run(x, ids, weights, 3, True, rf)
@@ -768,7 +765,7 @@ def test_direct_established_products_masks_stats_and_packed_addresses():
     pool = weights[3:]
     args = (field[:-1].movedim(0, -1), pool, idx, w, pool.sign(), pool.ge(1).float(), None, True, True)
     ref = _pi_eval_core(*args)
-    out = _pi_eval_core(*args, rf[2:])
+    out = _pi_eval_core(*args, (connected, connected.any(1)))
     torch.testing.assert_close(out[:3], ref[:3], rtol=0, atol=0)
     for candidate, full in zip(out[3:], ref[3:], strict=True):
         assert torch.equal(candidate, full[3:])
@@ -785,7 +782,6 @@ def test_direct_pi_readjusts_missing_edges_and_keeps_gradients_finite():
         layer.exponents[1, :2] = torch.tensor([.25, 2.])
         layer.candidate_weight[0] = torch.tensor([0., .3, 0., 1., 0.])
     pi = Pi(layer)
-    pi.direct = True
     x = torch.rand(2, 4, 2, 5)
     x[0, -1, :, 1] = 0.
     with torch.no_grad():
@@ -850,7 +846,7 @@ def test_direct_pi_normalized_sigma_in_one_graph():
     weights = torch.tensor([[.5, 1., 0., 0.], [0., 0., .25, 2.], [.1, .2, .3, .4]])
     w, indices = weights[:2].topk(2)
     connected = w > 0
-    rf = indices, w, connected, connected.any(1)
+    rf = (*product_support(weights, 2), False)
     current, delayed = torch.rand(2, 7), torch.rand(2, 1)
     reference = combined(source, ids, weights, None, current, delayed)
     run = torch.compile(combined, backend='eager', fullgraph=True)
@@ -865,9 +861,27 @@ def test_direct_routes_never_enter_absorbing_log_with_live_gradients():
     x = torch.tensor([[[[0., 1.]]], [[[.5, .5]]]], requires_grad=True)
     idx = torch.arange(2).expand(2, 2)
     connected = weights > 0
-    rf = idx, weights, connected, connected.any(1)
+    rf = (*product_support(weights, 2), False)
     out, xm, ym = activation_products(x, ids, weights, 2, False, rf)
     assert out[0, 0, 0].tolist() == [0., .25]
     assert not out[1].any()
     (out.sum() + xm.sum() + ym.sum()).backward()
     assert weights.grad.isfinite().all() and x.grad.isfinite().all()
+
+
+@torch.no_grad()
+def test_empty_bank_fast_path_preserves_candidate_support_and_receipts():
+    from SparseGraph import activation_products
+    # Soft-only candidates need any present factor. A mandatory candidate
+    # also requires the absent third seat, even if its soft factor is lit.
+    weights = torch.tensor([[0., 0., 0.], [0., 0., 0.],
+                            [.25, 0., 0.], [.25, 0., 1.]])
+    ids = torch.tensor([[0, 1], [-1, -1]])
+    x = torch.ones(2, 2, 3, 2)
+    args = x, ids, weights, 2, True
+    ref = activation_products(*args)
+    fast = activation_products(*args, (*product_support(weights, 2), True))
+    torch.testing.assert_close(fast, ref, rtol=0, atol=0)
+    assert fast[0][2, 0].eq(1).all()
+    assert not fast[0][2, 1].any() and not fast[0][3].any()
+    assert not fast[0][:2].any() and not fast[2][:2].any()

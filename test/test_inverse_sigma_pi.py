@@ -308,7 +308,7 @@ def test_opening_descent_drives_active_routes_once_without_replay(monkeypatch):
     assert torch.equal(before, sigma.four_routes.view_as(before))
     def replay(*args, **kwargs):
         raise AssertionError("optimizer must not replay the opening")
-    monkeypatch.setattr(Salience, 'above', replay)
+    monkeypatch.setattr(Salience, 'descend_orders', replay)
     monkeypatch.setattr(trainer, 'step', replay)
     session.commit()
     after = sigma.four_routes.detach().view_as(before).clone()
@@ -350,8 +350,8 @@ def test_upper_sigma_and_symbol_pi_share_the_same_descent():
     target = values.detach().clone()
     target[a, ..., 0] = .125
     receipts = []
-    expected = Salience.above(cs, target, charted=True)
-    result = Salience.above(cs, target, charted=True, learning=receipts)
+    expected = Salience.descend_orders(cs, target, charted=True)
+    result = Salience.descend_orders(cs, target, charted=True, learning=receipts)
     assert torch.equal(result, expected)
     for owner, order, receipt in receipts:
         assert owner is cs
@@ -373,7 +373,7 @@ def test_brick_repeated_descent_does_not_multiply_sigma_or_pi_step():
     target = values.detach().clone()
     target[a, ..., 0] = .125
     receipts = []
-    Salience.above(cs, target, charted=True, learning=receipts)
+    Salience.descend_orders(cs, target, charted=True, learning=receipts)
     batch = [(order, data) for _, order, data in receipts]
     initial = sigma.detach().clone(), pi.detach().clone()
     trainer.apply_brick(batch)

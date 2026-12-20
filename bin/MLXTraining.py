@@ -1,12 +1,13 @@
 """Bind the recurrent pump to current tensors at each admission.
 
-The full model runs the opening tick and checked publication eagerly.
-Only the stabilized round crosses the delegate boundary. Page also serves
-standalone export fixtures which exercise the publication protocol.
+The scan backends leave opening and checked publication eager. The
+whole-brick backends record both around a single recurrent submodule.
+The host still owns address admission, validation and durable writes.
 """
 from contextlib import nullcontext
 import hashlib
 import operator
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -159,12 +160,13 @@ class Page(TorchDispatchMode):
         self.written = set()
         self.draws = []
         self.done = False
+        self.materialized = False
 
     def node(self, x):
         entry = self.values.get(id(x))
         if entry is not None and entry[0]() is x:
             return entry[1]
-        if x.device.type != 'cpu':
+        if x.device.type != 'cpu' and os.getenv('MODEL_COMPILE', '').lower() == 'mlx':
             raise ValueError('ExecuTorch expects CPU staging tensors')
         if not x.numel() and self.execute is not None:
             # PyTorch and the MLX runtime disagree about contiguous strides
@@ -230,7 +232,7 @@ class Page(TorchDispatchMode):
             ma, mk = _map(lambda x: _shape(x, 'meta'), (args, kwargs))
             if 'device' in mk:
                 mk['device'] = torch.device('meta')
-            result = _map(lambda x: _shape(x, 'cpu'), op(*ma, **mk))
+            result = _map(lambda x: _shape(x, next(iter(self.inputs.values())).device if self.inputs else 'cpu'), op(*ma, **mk))
         def record(value, node):
             if torch.is_tensor(value):
                 self.values[id(value)] = weakref.ref(value), node
@@ -328,7 +330,7 @@ class Page(TorchDispatchMode):
                 remap[node] = g.node_copy(node, remap.__getitem__)
         name = 'rounds_' + str(len(self.modules))
         if samples:
-            cursor = torch.zeros(1, dtype=torch.long)
+            cursor = torch.zeros(1, dtype=torch.long, device=current[0].device)
             first_fixed = list(g.nodes)[len(ports)]
             first_fixed.prepend(counter)
             output = next(n for n in g.nodes if n.op == 'output')
@@ -373,7 +375,7 @@ class Page(TorchDispatchMode):
         inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format)
                        if id(x) in writable else x.detach().contiguous()
                        for x in originals)
-        with torch.autocast('cpu', enabled=False):
+        with torch.autocast(inputs[0].device.type, enabled=False):
             result = self.execute(module, inputs)
         values = list(ports)
         for i, y in zip(live, result, strict=True):
@@ -425,8 +427,12 @@ class Page(TorchDispatchMode):
         module.recompile()
         originals = tuple(self.inputs[n] for n in self.graph.nodes if n.op == 'placeholder')
         inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format) for x in originals)
-        with torch.utils._python_dispatch._pop_mode_temporarily(), torch.autocast("cpu", enabled=False):
+        with torch.utils._python_dispatch._pop_mode_temporarily(), torch.autocast(delivery.payload.device.type, enabled=False):
             results = self.execute(module, inputs)
+        native_valid = None
+        if getattr(self.execute, 'backend', None) == 'mlx-brick':
+            results, native_valid = results[:-1], results[-1].to(delivery.payload.device)
+            results = tuple(x.to(target.device) for x, (target, _) in zip(results, outputs, strict=True))
         pairs = list(zip(outputs, results, strict=True))
         for (target, _), value in pairs:
             if target.shape != value.shape or target.dtype != value.dtype:
@@ -437,13 +443,32 @@ class Page(TorchDispatchMode):
                 break
         else:
             raise RuntimeError('MLX packet was not a computed output')
-        if delivery.payload[:delivery.width + len(delivery.flags)].any():
+        payload = delivery.payload
+        if native_valid is not None:
+            def invalid():
+                raise RuntimeError('MLX brick assertion or index overflow')
+            i = delivery.width + len(delivery.flags)
+            delivery.flags.append(invalid)
+            delivery.payload = torch.cat((payload[:i], (~native_valid).long().reshape(1), payload[i:]))
+        failed = delivery.payload[:delivery.width + len(delivery.flags)].any()
+        queued = getattr(packet, 'mlx_page', None) is self
+        if queued:
+            self.materialized = True
+            delivery.prefetch()
+        elif failed:
             packet.drain()
-        for (target, _), value in pairs:
-            if target is delivery.payload:
+        for (target, node), value in pairs:
+            if target is payload:
                 continue
             # A broadcast aliases one physical cell along every expanded axis.
             slices = tuple(slice(0, 1) if stride == 0 else slice(None) for stride in target.stride())
+            if queued and node in self.inputs:
+                if target.device != failed.device:
+                    # Host-owned bookkeeping is visible only after successful
+                    # packet delivery. Do not pull the predicate back early.
+                    packet.after_checks(lambda dst=target[slices], src=value[slices]: dst.copy_(src))
+                    continue
+                value = torch.where(failed, target, value)
             target[slices].copy_(value[slices])
 
 
@@ -452,19 +477,53 @@ def run(model, call):
     if not (model.no_backprop and model.single_pump and model.sparse_graph
             and model.attention_network.sigma_pi_critic and getattr(model, '_packed_replay', None)
             and not packet.eager):
-        raise ValueError('MLX requires singlePump, sparseGraph, noBackprop, sigmaPiCostCritic and a sentence ring')
+        raise ValueError('compiled training requires singlePump, sparseGraph, noBackprop, sigmaPiCostCritic and a sentence ring')
     if getattr(model, '_mlx_runtime', None) is None:
-        model._mlx_runtime = Runtime()
+        backend = os.getenv('MODEL_COMPILE', '').lower()
+        if backend in ('inductor-round', 'inductor-brick', 'mlx-brick'):
+            from CompiledBrick import Engine
+            model._mlx_runtime = Engine(backend)
+        elif backend == 'mlx-native':
+            from NativeScan import NativeRuntime
+            model._mlx_runtime = NativeRuntime()
+        else:
+            model._mlx_runtime = Runtime()
     policy = model.omission
     if policy._next_draw[:2] != (id(policy.rates), policy.rates._version):
         policy._next_draw = (id(policy.rates), policy.rates._version, bool(policy.rates.any()))
     from HostReads import accelerator_rules
-    packet.mlx_scan = Page(model._mlx_runtime)
+    whole = getattr(model._mlx_runtime, 'backend', None) in ('mlx-brick', 'inductor-brick')
+    if getattr(model, 'rounds_per_commit', 0):
+        raise ValueError('a compiled training page owns its recurrent loop')
+    page = Page(model._mlx_runtime)
+    if whole:
+        # The symbol address directory is a topology/admission input.
+        # Its CPU lookup cannot run against deferred FX placeholders.
+        from ModelAttention import prepare_symbol_bank
+        prepare_symbol_bank(model._concept_owner(), call['batch_override'][0].device)
+        model.languageSpace.parts_of_speech.prepare_values()
+        model.present()
+        packet.mlx_page = page
+    packet.mlx_scan = page
     try:
-        with accelerator_rules():
-            return model._run_batch_once(**call)
+        with accelerator_rules(), page if whole else nullcontext():
+            result = model._run_batch_once(**call)
+            if not page.modules and getattr(page.execute, 'backend', None) == 'inductor-round':
+                raise RuntimeError('training did not reach the compiled round')
+            if whole and not page.materialized:
+                raise RuntimeError('compiled brick missed the publication boundary')
+            return result
+    except BaseException:
+        if whole and not page.materialized:
+            # No compiled output exists. Never decode placeholder storage
+            # as if it contained a real model fault or a valid delivery.
+            packet._was_read = True
+            packet._delivery = None
+        raise
     finally:
         packet.mlx_scan = None
+        if whole:
+            packet.mlx_page = None
 
 
 class ReferenceScan:

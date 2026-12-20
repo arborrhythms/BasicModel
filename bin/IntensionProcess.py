@@ -166,7 +166,7 @@ def unprocess(owner, event, *, charted=True, previous=None, present_only=False):
         prev = field.new_zeros(field.shape[0], field.shape[1], 2) if has_delayed else None
     else:
         prev = _as_previous(previous, field)
-    return Salience.above(owner, field, charted=charted, previous=prev, return_delayed=True)
+    return Salience.descend_orders(owner, field, charted=charted, previous=prev, return_delayed=True)
 
 
 def unapply(owner, concepts, percept_rows=None, *, charted=True, present_only=True):

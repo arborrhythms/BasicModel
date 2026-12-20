@@ -13277,6 +13277,8 @@ class ConceptualSpace(Space):
         per-stage cascade (used by callers that need stage-aware wiring;
         the construction below is identical across stages).
         """
+        self.normalize_percepts = TheXMLConfig.get('architecture.NormalizePercepts', default=True)
+        self.normalize_concepts = TheXMLConfig.get('architecture.NormalizeConcepts', default=False)
         section = self.config_section
         ergodic = TheXMLConfig.get("architecture.ergodic")
         hasAttention = TheXMLConfig.space(section, "hasAttention")
@@ -16534,6 +16536,10 @@ class ConceptualSpace(Space):
         reached = reached & live[:, None]
         # Orders above the configured reading depth have no field seat.
         reached[sum(blocks):] = False
+        if live_caps is None and not torch.compiler.is_compiling():
+            from BreakPacket import current
+            if getattr(current(), 'mlx_page', None) is not None:
+                live_caps = self._look_field_caps(())
         rows, caps = field_seats(
             reached, blocks, min(blocks[0], int(self.outputShape[0])),
             live_caps=(blocks if live_caps is None else live_caps) if torch.compiler.is_compiling() else live_caps)
@@ -16917,6 +16923,9 @@ class ConceptualSpace(Space):
         # parameter gradient. All streams can read this layout together.
         if getattr(model, 'single_pump', False) and getattr(getattr(self, 'order_zero', None), '_inverse_local', False):
             batched = True
+        if getattr(self, 'normalize_percepts', False):
+            from SigmaPiOperator import partition
+            values = partition(values, (0, -1))
         own = proprio is not None and bool(self.proprioceptive_rows)
         if row_filter is not None and self.open_state_attention:
             from BasicPercepts import attended_presence
@@ -17806,6 +17815,10 @@ class ConceptualSpace(Space):
                 support = coincidence(reading.when)
         ly = store
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
+        from SigmaPiOperator import concept_softmax
+        normalize = getattr(self, 'normalize_concepts', False)
+        if normalize:
+            a_0 = concept_softmax(a_0)
         n0 = int(a_0.shape[0])
         field = torch.cat((a_0, a_0.new_zeros(S - n0, B, L, 2)))
         if attachment is not None:
@@ -17854,6 +17867,8 @@ class ConceptualSpace(Space):
                 candidate = candidate * support.any(-1)[None, ..., None]
             if attachment is not None:
                 candidate = torch.maximum(candidate, field[start:end])
+            if normalize:
+                candidate = concept_softmax(candidate)
             rank = symbols(candidate).amax(-1)
             score = None
             if p_rel is not None:
