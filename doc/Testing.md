@@ -9127,6 +9127,8 @@ Fast-forwarded `main` cleanly from `db6746f3e7` to `2328a6432f` (zero conflicts;
 
 ## Frontier and turnover checks
 
+The page recorder now stages the parallel gate's uniform draws in the same order as the chooser's exponential draws. `python -m pytest -q test/test_pump_programs.py` passed 13 cases including the subsequent random draw. On `python test/check_ring_parity.py --batch-size 2 --depth 2 --rounds 32 --engine reference --dynamic --parallel-wff --out /tmp/parallel-ring`, the original sequential half and corrected replay of that trial produced byte-identical JSON including WFF counters, weights and state. Of four sentences, two reached WFF close and both published. Peer waits were 12 and 6 lane-rounds, with 0 and 8 all-done tail lane-rounds. This verifies replay, without claiming idle work or the developmental publication gap is eliminated.
+
 Rebased on `f4fd9549fc`. Assessment retains all stage, band, modality, split, MNIST and mirror switches together with the independent WFF diagnostic. The active sentence now reads a pair of original and local occurrence addresses with the attention selection, even when indexing starts after window construction.
 
 ```sh

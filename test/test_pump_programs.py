@@ -269,3 +269,23 @@ def test_native_end_reads_wrapped_lane_without_portable_gather():
     assert torch.equal(cursor, read + n)
     assert reset.tolist() == [True, False, False]
     assert torch.equal(sent, torch.tensor([3, 2, 0]))
+
+
+def test_parallel_gate_uniform_draws_preserve_interleaved_scan_order():
+    from MLXTraining import Page, ReferenceScan
+
+    def advance(carry):
+        x, = carry
+        gate = torch.empty_like(x).uniform_(0.1, 0.9)
+        jitter = torch.empty_like(x).exponential_(2.0)
+        return (x + jitter * gate,)
+
+    state = (torch.rand(4),)
+    with torch.random.fork_rng(devices=[]):
+        expected = state
+        for _ in range(6):
+            expected = advance(expected)
+        expected_next = torch.rand(4)
+    result = Page(ReferenceScan()).repeat(advance, state, 6, None, standalone=True)
+    assert torch.equal(result[0], expected[0])
+    assert torch.equal(torch.rand(4), expected_next)
