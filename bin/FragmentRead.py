@@ -191,6 +191,11 @@ def leaf_positions(model, looks, batch):
     orders = getattr(model, '_sentence_read_order', None)
     if torch.compiler.is_compiling() or orders is None:
         return None
+    state = getattr(looks, '_walk_state', None)
+    if state is not None and not getattr(state, 'fragments', True):
+        # No fragment columns were allocated. Avoid rebuilding the complete
+        # decision history for every lane just to discover their absence.
+        return (frozenset(),) * batch
     rows = []
     for b in range(batch):
         slots = taken(looks, b)

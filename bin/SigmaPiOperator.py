@@ -14,12 +14,24 @@ def normalized_enabled():
     return bool(TheXMLConfig.get('architecture.NormalizePercepts', default=True))
 
 
-def concept_softmax(values):
+def concept_softmax(values, *, scales=None):
     """Within one order, equal active poles receive 1/k. Padding has no mass."""
     live = values > 0
     scores = values.float().masked_fill(~live, -torch.finfo(torch.float32).max)
+    if scales is not None:
+        # One offset per independent reading. Never include this channel
+        # in the competition, the inventory or a learned connection.
+        offset = torch.logsumexp(scores, (0, -1), keepdim=True)
+        scales.append(torch.where(live.any((0, -1), keepdim=True), offset, 0.))
     return scores.transpose(0, -2).flatten(-2).softmax(-1).reshape_as(
         scores.transpose(0, -2)).transpose(0, -2).masked_fill(~live, 0.).to(values)
+
+
+def restore_concepts(probabilities, offset):
+    """Undo the active-pole softmax before merging independent readings."""
+    live = probabilities > 0
+    log_p = torch.where(live, probabilities.float(), 1.).log()
+    return torch.where(live, (log_p + offset).clamp_min(0.), 0.).to(probabilities)
 
 
 def column_simplex(weights, candidates=0):
