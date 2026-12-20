@@ -19,6 +19,10 @@ def _lower(mx, op, args, kw, dtype, shape):
         denominator = x + a[0]
         inv = mx.ones_like(denominator) / denominator
         return inv, x * inv
+    if op == "view" and isinstance(a[0], torch.dtype):
+        # aten.view.dtype reinterprets storage. Numeric casting here destroys
+        # the fractional place keys carried in the integer break packet.
+        return x.view(dtype)
     # Vector @ matrix can leave squeeze_.dim on the fresh mm result
     # after functionalization. FX supplies its post-view shape.
     if op in ("view", "_unsafe_view", "unsqueeze", "squeeze", "squeeze_", "unsqueeze_"):
@@ -139,7 +143,8 @@ def _lower(mx, op, args, kw, dtype, shape):
         lo = mx.zeros_like(a[0], dtype=mx.int32)
         for power in reversed(range(x.shape[-1].bit_length())):
             j = lo + (1 << power)
-            v = mx.take(x, mx.minimum(j, x.shape[-1]) - 1)
+            idx = mx.minimum(j, x.shape[-1]) - 1
+            v = mx.take(x, idx) if x.ndim == 1 else mx.take_along_axis(x, idx, -1)
             lo = mx.where((j <= x.shape[-1]) & (v <= a[0] if kw.get("right") else v < a[0]), j, lo)
         return lo
     if op in ("sort", "topk"):
@@ -183,8 +188,8 @@ def _lower(mx, op, args, kw, dtype, shape):
         return x @ a[0]
     if op in ("linalg_vector_norm", "norm"):
         keep = a[2] if len(a) > 2 else False
-        axes = a[1] or None
-        if a[0] == 2:
+        axes = (a[1] or None) if len(a) > 1 else None
+        if not a or a[0] == 2:
             return mx.sqrt(mx.sum(x * x, axis=axes, keepdims=keep))
         return mx.linalg.norm(x, ord=a[0], axis=axes, keepdims=keep)
     if op == "_softmax":
@@ -362,7 +367,11 @@ def split_members(module, marker, compile_region, compile_tile, mx):
     before, after = nodes[:cut], nodes[cut+1:]
     args, rate, keep = marker.args
     needed = {n for inst in after for n in inst.all_input_nodes}
-    saved = tuple(n for n in before if n in needed)
+    # Pass unchanged opening inputs straight to the continuation. Returning
+    # them from every member prefix materializes repeated identity outputs.
+    ports = tuple(n for n in before if n.op == 'placeholder')
+    direct = tuple(i for i, n in enumerate(ports) if n in needed)
+    saved = tuple(n for n in before if n.op != 'placeholder' and n in needed)
     g = torch.fx.Graph()
     env = {}
     for n in before:
@@ -370,7 +379,7 @@ def split_members(module, marker, compile_region, compile_tile, mx):
     g.output(tuple(env[n] for n in (*args, *saved)))
     enter = compile_region(torch.fx.GraphModule(module, g))
     g = torch.fx.Graph()
-    env = {n: _port(g, n) for n in (marker, *saved)}
+    env = {n: _port(g, n) for n in (marker, *(ports[i] for i in direct), *saved)}
     for n in after:
         env[n] = g.node_copy(n, env.__getitem__)
     leave = compile_region(torch.fx.GraphModule(module, g))
@@ -405,7 +414,7 @@ def split_members(module, marker, compile_region, compile_tile, mx):
             if len(traces) % 4 == 0:
                 mx.async_eval(carry, traces[-4:], valid)
         flags = mx.concatenate(traces, 0)
-        closed = leave((*carry, flags), *outputs[len(args):-1])
+        closed = leave((*carry, flags), *(values[i] for i in direct), *outputs[len(args):-1])
         return (*closed[:-1], valid & closed[-1])
     return apply
 
@@ -437,12 +446,32 @@ class ResidentStages:
                 g.output(tuple(env[n] for n in outputs))
             return compile_region(torch.fx.GraphModule(module, g))
 
-        self.open = region(arguments, before, (*ports, *saved))
+        # Bind direct inputs from the original array directory. Emit each
+        # computed value once, even when both the scan and commit read it.
+        destinations = (*ports, *saved)
+        computed = tuple(dict.fromkeys(n for n in destinations if n not in arguments))
+        offsets = {n: i for i, n in enumerate((*arguments, *computed))}
+        wiring = tuple(offsets[n] for n in destinations)
+        used = {x for n in before for x in n.all_input_nodes}
+        opening_inputs = tuple(n for n in arguments if n in used)
+        indices = tuple(arguments[n] for n in opening_inputs)
+        enter = region(opening_inputs, before, computed)
+
+        def open_stage(*arrays):
+            out = enter(*(arrays[i] for i in indices))
+            directory = arrays + out
+            return (*(directory[i] for i in wiring), out[-1])
+
+        self.open = open_stage
+        self.bypassed = len(destinations) - len(computed)
         self.round = advance
         self.commit = region((marker, *(n for n in across if n in arguments), *saved), after)
 
     def __call__(self, arrays, ticks, profile):
         import mlx.core as mx
+        return self.execute(mx, arrays, ticks, profile)
+
+    def execute(self, mx, arrays, ticks, profile):
         start = time.perf_counter()
         opening = self.open(*arrays)
         state, fixed = opening[:self.width], opening[self.width:self.cut]
@@ -450,6 +479,11 @@ class ResidentStages:
         saved = opening[self.cut:-1]
         if profile:
             mx.eval(opening)
+            def mib(xs):
+                return sum(x.nbytes for x in torch.utils._pytree.tree_leaves(xs)) / 2**20
+            layout = dict(open_bypassed=self.bypassed, carry_mib=mib(state),
+                          fixed_mib=mib(fixed), saved_mib=mib(saved),
+                          open_active_mib=mx.get_active_memory()/2**20)
         del opening
         opened = time.perf_counter()
         for i in range(ticks):
@@ -460,6 +494,7 @@ class ResidentStages:
                 mx.async_eval(state, valid)
         if profile:
             mx.eval(state, valid)
+            layout['scan_active_mib'] = mx.get_active_memory()/2**20
         scanned = time.perf_counter()
         del fixed
         result = self.commit(state, *(arrays[i] for i in self.pass_through), *saved)
@@ -469,6 +504,8 @@ class ResidentStages:
         self.timings = dict(open_ms=1000*(opened-start), scan_ms=1000*(scanned-opened),
                             commit_ms=1000*(end-scanned), synchronized=profile,
                             peak_mib=mx.get_peak_memory()/2**20)
+        if profile:
+            self.timings.update(layout)
         return (*result[:-1], valid)
 
 

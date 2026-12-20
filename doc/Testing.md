@@ -11544,3 +11544,27 @@ Merged `origin/codex/item10-mlx-members` (`d265c30d89`) onto `096d4e4837` (`508e
 - **Metal ring parity `mlx-brick --unexplained-mass` (`mps-ring-brick2`, `B=2 depth=2 rounds=32`):** diverged on **`reconstruction`, `strokes`, and `parameters`** on both bricks:
   - Brick 0: **`perceptualSpace._percept_store.identity.basic.pi.raw_values`** `max_abs=1.0` (`changed=52`).
   - Brick 1: **`perceptualSpace._percept_store.identity.basic.pi.raw_values`** `max_abs=1.0` (`changed=66`), **`perceptualSpace._owned_bases.what.W`** `max_abs=0.2624` (`changed=85`). This directly explains the `mlx-brick` `13.0%` `word units` corruption and higher reconstruction loss.
+
+## Resident MLX correctness from 2caf8dea5c
+
+The two-brick inherited-bias reproduction used B=2, depth 2 and 32 rounds per commit. The new `stages-cpu` engine functionalizes the actual outer page and runs the same `ResidentStages` split, tiled `member_scan`, recurrent carry and commit with PyTorch CPU operators. This isolates stage wiring from MLX instruction lowering. It complements `resident-cpu`, which runs the unsplit directory.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_AMP=bf16 BASIC_AUTOLOAD=0 MODEL_COMPILE=none
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_resident_mlx.py test/test_reversible_bias_normalization.py test/test_identity_credit.py test/test_doc_links.py test/test_document_covers.py --tb=short
+receipts=$(mktemp -d)
+python test/check_ring_parity.py --engine stages-cpu --batch-size 2 --depth 2 --rounds 32 --unexplained-mass --out "$receipts/stages"
+```
+
+**Isolation.** The split CPU program matched sequential training bitwise on both bricks, including strokes and all named parameters. A separate MLX 0.33.0 CPU instruction replay reproduced the Metal first-Pi errors exactly (52 and 66 changed entries, maximum 1.0). This was a local diagnostic with `mx.set_default_device(mx.cpu)`, `MLX_DISABLE_COMPILE=1` and the same captured trial and member draws. DLPack exposed an MPS-tagged result in the initial CPU diagnostic, so the subsequent comparisons copied MLX results through NumPy on CPU. No ArborStudio runs were made. The reported Metal discrepancy in `what.W` did not reproduce on CPU.
+
+- `Places.meet` packs binary32 prefixes as integer bits for the break packet. Lowering `aten.view.dtype` as a reshape followed by a numeric cast collapsed fractional coordinates. The packet therefore published different place keys through `reserve_place`, changing the rows appended to `identity.basic.pi.raw_values`. Bit reinterpretation fixes the first-Pi writes. The member argument order and port aliasing passed the CPU checks.
+- Batched `searchsorted` gathered every lane from a flattened array. The same primitive locates unit spans and scores word matching. With bit views fixed and the old search restored, Brick 0 had exact first-Pi weights but only 57.6% word units. Gathering along the last axis per lane restored 100% across both bricks (65/65, including 47/47 letters-only). A separate CPU trace also exposed a vector norm with omitted default arguments.
+- In the matched MLX CPU replay (trial 2653382327), Brick 1 reconstruction recovered from 0.86230505 to 0.29379940 (sequential 0.29379934). Both affected tensors, strokes, source, counts, MTM and ring cursors matched bitwise. The complete MLX digest still differed on reconstruction (one FP32 step per brick) and other learned parameters. The largest remaining parameter differences were 1.10e-6 and 1.19e-5. No parity criterion was changed.
+
+**Stage costs.** The CPU suite above passed 196 tests. For B=2 the final directory pruned nine outer instructions on each page. Direct wiring avoided 239 repeated or unchanged opening outputs. On Brick 0 the scan received 11.62 MiB of carry and 54.71 MiB of fixed inputs, while 216.37 MiB of logical results crossed from opening to commit. Logical sizes can include aliases. MLX CPU active memory measured 381.66 MiB after opening and 387.48 MiB after the scan. Peak fell only from 544.56 to 544.20 MiB. An experiment moving all independent work to commit increased saved results to 311.05 MiB and peak to 710.83 MiB because larger inputs survived the scan. That experiment was reverted.
+
+**ArborStudio handoff.** Recheck the two-brick inherited replay with `--engine mlx-brick` on MPS BF16, then B=48 S=4 with both biases, `--prewarm-native --require-warm` and `BASICMODEL_PROFILE_STAGES=1`. Compare rehearsal and measured Brick 0 using `page_id`, `round_id` and `binding_id` for the outer program, recurrent program and bindings respectively. A cold opening rebuild affects preparation separately from synchronized scan time. Check `carry_mib`, `fixed_mib`, `saved_mib`, `open_active_mib`, `scan_active_mib` and peak before attributing the GPU gap to retained ports. The CPU data does not establish the cause of the 4.35 s Metal scan or the 8,465 MiB MLX peak. No Metal speedup is claimed.
+
+A separate CPU `mx.compile` smoke on MLX 0.33.0 also returned exact binary32 bit patterns and independent batched search positions for the fixtures in `test_native_place_key_bits_and_batched_member_lookup`. Full model CPU timing with fusion disabled is not a GPU benchmark.

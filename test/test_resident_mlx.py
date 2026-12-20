@@ -445,3 +445,64 @@ def test_sigma_audit_attributes_a_delay_support_change_before_accumulation():
     assert (error['source'], error['row'], error['pole']) == ('delay', 2, 1)
     assert error['peak_sample'] == 2 and error['support_flips'] == 1
     assert error['summed_delta'] == .0625 and error['accumulation_delta'] == 0
+
+
+@torch.no_grad()
+def test_staged_identity_pi_and_what_weights_survive_member_tiles(monkeypatch):
+    from MemberCut import member_scan, observe_ordered
+    from OrderZero import SparsePositivePi
+    from reference_scan import staged_page
+
+    monkeypatch.setattr('NativeScan.compile_page', staged_page)
+    engine = Engine('mlx-brick')
+    packet = BreakPacket()
+    pi = SparsePositivePi(8, 32)
+    what = torch.rand(7, 4)
+    counts = torch.randint(4, (19, 7)).float()
+    args = [torch.rand(3, 4), torch.rand(3, 4), torch.rand(3),
+            torch.zeros(3, dtype=torch.long), counts, counts.sum(1, keepdim=True),
+            counts > 0, torch.rand(19, 3) > .5, torch.randint(7, counts.shape)]
+    for rows in (([0, 1], [1, 2, 3]), ([1, 3], [0], [1, 2])):
+        expected = SparsePositivePi(8, 32)
+        expected.refresh_members(rows)
+        codes = observe_ordered([what, *args], .03, .997)[0]
+        with packet.training_brick(1, 'cpu', queued=True):
+            with Page(engine) as page:
+                packet.mlx_page = page
+                try:
+                    pi.refresh_members(rows)
+                    state = member_scan([what, *args], .03, .997)
+                    what.copy_(state[0])
+                    read, = page.repeat(lambda xs: (xs[0] + pi.raw_values.sum(),),
+                                        (what.clone(),), 2, None)
+                    packet.require(read.isfinite().all(), 'nonfinite')
+                    packet.before_step()
+                    page.flush(packet, {})
+                finally:
+                    packet.mlx_page = None
+        assert torch.equal(pi.raw_values, expected.raw_values)
+        assert torch.equal(what, codes)
+        total = expected.raw_values.sum()
+        assert torch.equal(read, (codes + total) + total)
+
+
+def test_native_place_key_bits_and_batched_member_lookup():
+    import numpy as np
+    from NativeScan import _lower
+
+    # Places.meet sends IEEE bits through the integer break packet.
+    values = torch.tensor([[.125, .75], [1., .25]], device='cpu')
+    bits = _lower(torch, 'view', (values, torch.int32), {}, torch.int32, values.shape)
+    assert torch.equal(bits, values.view(torch.int32))
+    assert torch.equal(_lower(torch, 'view', (bits, torch.float32), {},
+                              torch.float32, bits.shape), values)
+
+    boundaries = np.array([[0, 1, 2], [5, 6, 7]])
+    queries = np.array([[0, 1, 7], [0, 5, 7]])
+    for right in (False, True):
+        result = _lower(np, 'searchsorted', (boundaries, queries), {'right': right},
+                        np.int64, queries.shape)
+        expected = torch.searchsorted(torch.from_numpy(boundaries),
+                                      torch.from_numpy(queries), right=right)
+        assert np.array_equal(result, expected.numpy())
+    assert _lower(np, 'linalg_vector_norm', (np.array([3., 4.]),), {}, np.float32, ()) == 5.
