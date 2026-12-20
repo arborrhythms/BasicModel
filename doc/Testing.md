@@ -11483,3 +11483,26 @@ The sample count advances by the per-tick increment times the trip count. In-pla
 **Stage 5.** The targeted 20 mechanism cases passed on CPU with AMP off and BF16, before and after device alignment. Parthood indices now follow the native lesson table. Bind carries and rollback packets follow their owners. These fixtures previously mixed explicit CPU allocations with default-device tensors. No MPS traceback was available to confirm that this explains all seven failures. Rerun the same cases on ArborStudio without changing tolerances.
 
 **CPU receipts.** Both BF16 standalone scans matched sequential execution exactly over both bricks, including source, completion counts, reconstruction, strokes, cursors, MTM and all 351 named parameters. The unit-bias comparison included 34 additional pre-commit tensors, and inherited bias included 38 with the four Pi unused-mass vectors. CPU evidence rules out a reproducible carry error in these cases. It cannot distinguish an MLX lowering error from backend rounding on ArborStudio. The resident, training and two documentation suites passed 206 tests with one ExecuTorch experimental API warning. After adding the BF16 diagnostic test, the final `python -m pytest -q test/test_resident_mlx.py test/test_doc_links.py test/test_document_covers.py --tb=short` rerun passed 178 tests.
+
+## ArborStudio MPS bf16 & native MLX re-verification (`d5786a3f49`)
+
+Merged `origin/codex/item10-mlx-hardware` (`9f962a459a`) onto `db0b15c06a` (`d5786a3f49`). Local CPU verification passed `193/193` tests (`test_resident_mlx.py`, `test_identity_credit.py`, `test_parthood_lesson.py`, `test_parallel_wff.py::test_bind_without_critic_and_saturated_or_wide_mention_banks`, `test_reversible_bias_normalization.py`, `test_doc_links.py`).
+
+All ArborStudio runs ran sequentially at `/private/tmp/arbor-verify` (`d5786a3f49`, `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`).
+
+**1. MPS `bf16` Stage-5 mechanisms + reversible bias (`47` tests):** `46/47 passed` (all `7` `test_reversible_bias_normalization.py`, all `4` `test_parthood_lesson.py`, and `test_parallel_wff.py` passed). Sole remaining failure: `test_identity_credit.py:192` (`test_bind_and_birth_config_in_training_brick`) — `torch.equal(value, saved['identity_graph'][name])` mixes `mps:0` and `cpu`.
+
+**2. Native MLX `B=48 S=4` (`4` warm measured bricks, `--prewarm-native --require-warm --seed 1 --no-backprop --sigma-pi-cost-critic`):**
+
+| Backend & bias | Aggregate `words/s` | Brick 0 / 1 / 2 / 3 `words/s` | Steady rebuilds / graphs | Recon 0 / 1 / 2 / 3 | Peak MLX / driver |
+|---|---:|---|---|---|---:|
+| **`mlx-native`, unit** | **156.18** (`EXIT=0`) | **184.57** / 171.49 / 166.71 / 152.26 | **`false × 4`** / `0` | `0.62637 / 0.62233 / 0.69541 / 0.58882` | `1,273.8 / 9,352.8 MiB` |
+| **`mlx-native`, inherited** | **153.78** (`EXIT=0`) | **181.67** / 170.92 / 159.29 / 151.87 | **`false × 4`** / `0` | `0.62660 / 0.62297 / 0.69533 / 0.57508` | `1,282.2 / 8,288.8 MiB` |
+| `mlx-brick`, unit & inherited | failed (`EXIT=1`) | — | — | — | `NativeScan.py:243` (`_lower`): `NotImplementedError: squeeze_` (`aten.squeeze_.dim`) |
+
+Brick-3 rebuild under `--unexplained-mass` is **resolved** (`rebuilt=False × 4`, `prepare_s: 0.109–0.147 s`, `scan_ms: 13.77–16.11 ms`, `EXIT=0`). `mlx-brick` cleared `KeyError: 'val'` and compiled `open`/`round`/`commit` before hitting `NotImplementedError: squeeze_` (`aten.squeeze_.dim`) inside `split_members`.
+
+**3. Metal ring parity `--audit-learning` (`mlx-native`, `B=2 depth=2 rounds=32`):**
+Both unit and inherited matched **`source`, `counts`, `reconstruction`, `strokes`, `ring`, `mtm`, and all `.count` sample accumulators bitwise**. Only `parameters` diverged (`Ring divergence [(0, 'parameters'), (1, 'parameters')]`), all `float32`:
+- **Unit (`mps-ring-audit-unit`):** Brick 0: `12` published (max `orders.0.candidate_against` = `2.841e-06`), `19` precommit (max `precommit.pi.3.x` = `2.136e-04`). Brick 1: `16` published (max `orders.0.candidate_against` = `1.189e-04`, `changed=44,900`), `20` precommit (max `precommit.sigma.1.x` = **`4.817e-02`**, `changed=38`; `precommit.sigma.1.y` = `4.152e-04`).
+- **Inherited (`mps-ring-audit-inherited`):** Brick 0: `13` published (max `orders.0.candidate_weight` = `7.847e-06`), `19` precommit (max `precommit.pi.2.x` = `1.038e-03`). Brick 1: `16` published (max `orders.0.candidate_against` = `8.478e-05`), `24` precommit (max `precommit.sigma.1.y` = `5.941e-04`, `precommit.pi.*.unused` max `5.960e-08`).
