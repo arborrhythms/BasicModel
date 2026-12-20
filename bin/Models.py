@@ -17622,8 +17622,13 @@ class BasicModel(BaseModel):
             from InputWorkers import SentenceProducer, RefillProducer
             replay = SentenceReplay()
             producer_type = RefillProducer if getattr(self, 'continuous_refill', False) else SentenceProducer
+            # Admission policy is independent of the tick executor. In a
+            # matched run use a last-start cutoff on the dynamic producer
+            # too, while keeping its ordinary (non-VM) turnover path.
+            cutoff = getattr(self, 'dynamic_cutoff', False)
             options = (dict(commit_every=self.refill_commit_every, drain_on_first=self.refill_drain_first,
-                            batch_rounds=self.dynamic_batch_rounds, rounds_per_commit=self.rounds_per_commit)
+                            batch_rounds=0 if cutoff else self.dynamic_batch_rounds,
+                            rounds_per_commit=self.dynamic_batch_rounds if cutoff else self.rounds_per_commit)
                        if producer_type is RefillProducer else {})
             producer = producer_type(ds, brick_sentences, workers, self.inputSpace.data.stringTensor, **options,
                 attention_budget=self.attention_budget,

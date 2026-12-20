@@ -247,6 +247,8 @@ def execute(args, sequential):
             str(args.depth),'--dynamic-batch-rounds' if dynamic else '--rounds-per-commit',
             str(args.rounds),'--bricks',str(args.bricks),
             '--seed',str(args.trial),'--no-backprop','--sigma-pi-cost-critic']
+    if args.dynamic_cutoff and dynamic:
+        argv.append('--dynamic-cutoff')
     if args.pack_drain or (args.compare_drain and not sequential):
         argv.append('--pack-drain')
     if args.unexplained_mass:
@@ -269,6 +271,8 @@ def main():
     p.add_argument('--rounds',type=int,default=120)
     p.add_argument('--bricks',type=int,default=2)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--dynamic-cutoff', action='store_true',
+                   help='use the same last-start deadline for the dynamic dispatcher')
     p.add_argument('--compare-admission', action='store_true',
                    help='compare the cutoff schedule to dynamic refill, reject unequal prefixes')
     drain = p.add_mutually_exclusive_group()
@@ -293,6 +297,8 @@ def main():
         args.audit_learning = True
     if args.audit_learning and args.engine not in ('scan-cpu', 'mlx-native'):
         p.error('--audit-learning requires a standalone scan')
+    if args.dynamic_cutoff and not (args.dynamic or args.compare_admission):
+        p.error('a dynamic execution is required for --dynamic-cutoff')
     if args.compare_drain and args.compare_admission:
         p.error('compare one scheduling change at a time')
     if args.dynamic and args.compare_admission:
