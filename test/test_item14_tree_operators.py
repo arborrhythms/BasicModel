@@ -356,10 +356,19 @@ def test_visualize_is_the_way_back_from_the_root_to_the_percepts_it_holds(tmp_pa
 
 
 def test_dequeue_advances_which_entry_is_visualized(tmp_path, monkeypatch):
-    read(tmp_path, monkeypatch, ['visualize'])
-    first = attended(buffers[-1])[0]
-    read(tmp_path, monkeypatch, ['dequeue', 'visualize'])
-    assert attended(buffers[-1])[0] != first
+    # Both entries belong to one sentence. An untrained model chooses its own
+    # reading order, so another model's first entry may be this one's second.
+    trees = read(tmp_path, monkeypatch, ['visualize', 'dequeue', 'visualize'])
+    # ``trees[i]`` and ``buffers[i]`` are what round i's choice read; the
+    # last four rounds chose visualize, dequeue, visualize and done.
+    before, held, advanced, after = trees[-4:]
+    order = leaves(before)
+    assert leaves(held) == order and leaves(advanced) == leaves(after) == order[1:]
+    assert [int(C.root(tree)[0]) for tree in (before, advanced)] == order[:2]
+    for tree, buffer in ((before, buffers[-3]), (advanced, buffers[-1])):
+        rows, _ = attended(buffer)
+        entry = {row for row in of(tree, int(C.root(tree)[0])) if row >= 0}
+        assert entry and {row for row in rows if row >= 0} == entry
 
 
 def test_the_loop_holds_no_retain_drop_push_think_or_next(tmp_path, monkeypatch):
@@ -378,6 +387,7 @@ def test_the_loop_holds_no_retain_drop_push_think_or_next(tmp_path, monkeypatch)
 
 
 def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, monkeypatch, eager_reading):
+    import FieldReverse
     from Output import single_output
     from What import What
     from test_item17_places import nominate
@@ -394,7 +404,17 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
             question = What.inference(0)
             answer = model.resolveAnswer(heard, question)
             assert filled(painted[-1])
-            expected = single_output(model, answer, heard.motor_cortex)
+            # Percepts of equal strength are spelled by a draw. The act is
+            # what is kept, so the second realization is given the first's.
+            draws, held = [], heard.motor_cortex.motor_activity.clone()
+            drawn = FieldReverse.drawn
+
+            def first_draw(score, *, noise=None):
+                draws.append(torch.rand_like(score) if noise is None else noise)
+                return drawn(score, noise=draws[-1])
+            with monkeypatch.context() as patch:
+                patch.setattr(FieldReverse, 'drawn', first_draw)
+                expected = single_output(model, answer, heard.motor_cortex)
             assert expected.texts[0]
             model.End()
             # The supplied actions are exhausted. This row never acts.
@@ -405,7 +425,12 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
             def second_inverse(*args, **kwargs):
                 pytest.fail("act already supplied basic percepts")
             monkeypatch.setattr(Salience, 'reverse', second_inverse)
+            assert torch.equal(heard.motor_cortex.motor_activity, held)
+            same_draw = iter(draws)
+            monkeypatch.setattr(FieldReverse, 'drawn',
+                                lambda score, *, noise=None: drawn(score, noise=next(same_draw)))
             actual = model.reverseOutput(heard, answer)
+            assert next(same_draw, None) is None
             assert actual.texts == expected.texts
             torch.testing.assert_close(actual.actual, expected.actual)
     finally:

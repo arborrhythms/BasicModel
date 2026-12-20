@@ -233,7 +233,6 @@ def test_opening_mux_and_temporal_product_have_no_cross_time_gradient():
         owner = model._concept_owner()
         width = owner.basic_percepts.width
         registry = owner.where_registry
-        clock = width + registry.grid.shape[-1]
         where = registry.intervals('text', torch.tensor([[0, 1, 0]]))
         when = torch.tensor([[[1, 2], [1, 2], [100, 101]]])
         what = torch.zeros(1, 3, width)
@@ -243,8 +242,13 @@ def test_opening_mux_and_temporal_product_have_no_cross_time_gradient():
         pooled = torch.zeros(1, 3, 2, owner.outputShape[1])
         y = mux(pooled, x, placement(owner, field, x), width, sensory=True)
         torch.testing.assert_close(y[0, :, 0, 0], torch.full((3,), .2))
-        torch.testing.assert_close(y[0, :, 0, width + 2], registry.band(where[0, :, 0])[:, 2] * .5)
-        torch.testing.assert_close(y[0, :, 0, clock + 2], model.when_encoding.encode(when[0, :, 0])[:, 2] * .5)
+        # ``.where`` carries both corners of the region, then ``.when`` follows.
+        place = registry.span_band(where[0])
+        clock = width + place.shape[-1]
+        assert place.shape[-1] == 2 * registry.grid.shape[-1]
+        torch.testing.assert_close(y[0, :, 0, width:clock], (place * .5).to(y))
+        time = model.when_encoding.encode(when[0, :, 0], when[0, :, 1])
+        torch.testing.assert_close(y[0, :, 0, clock:clock + time.shape[-1]], (time * .5).to(y))
         pi = owner._concept_allocator.layer(0).field_pi[0]
         with torch.no_grad():
             pi.candidate_weight[0].zero_()
