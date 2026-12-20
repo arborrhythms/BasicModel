@@ -3552,6 +3552,8 @@ Each sentence has one path, with no local keep for compose, generation or though
 
 ![The sentence loop of one path](diagrams/sentence_loop.svg)
 
+*For the default single-pump round sequence and timing, see [single_pump_round.svg](diagrams/single_pump_round.svg) and [ModelLoop](ModelLoop.md).*
+
 *At each look the request reads the opening field, the preceding trace and the STM stack. The next word is shifted and reduced. Text output unfolds the thought's answer. Numeric output reads the composed state. The path is costed R + A.*
 
 **Silence is supervised.** On data that supervises output, every row contributes an answer cost: the supplied answer where a question was asked, and silence otherwise (`WhatAnswer.silence`), so an answer to a statement is penalized and the model learns both to answer questions and not to speak unasked. Silence is an empty operand, not a walk taught to stop: reconstruction trains the same generate walk to unfold the state that a stopping penalty would teach it to leave folded. A numeric head's silence is a zero vector. On data with no supervised output, the path thinks in its sentence's streams (`SentencePath.think`), and nothing is scored against an answer.
