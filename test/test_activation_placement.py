@@ -32,6 +32,7 @@ def test_midpoint_bounds_preserve_native_inclusions_even_with_a_frozen_endpoint(
     edges = torch.eye(5, dtype=torch.bool).roll(1, 0)
     edges[0] = False
     proposed = preserve_inclusions(x, x.flip(0), edges)
+    assert ((proposed[1:] > proposed[:-1]) | (x[1:] == x[:-1])).all()
     proposed[2] = x[2]
     assert (proposed[1:] >= proposed[:-1]).all()
 

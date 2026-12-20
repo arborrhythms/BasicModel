@@ -569,14 +569,19 @@ def preserve_inclusions(before, proposed, parts):
     violated edge each endpoint aims halfway toward that midpoint. Where
     demands conflict, average the two repair targets inside the safe box.
     """
-    low = torch.zeros_like(before)
-    high = torch.ones_like(before)
+    # Keep a representable gap at the midpoint wherever the original
+    # endpoints differ. Sentinels leave unconstrained coordinates free.
+    low = torch.full_like(before, -1.)
+    high = torch.full_like(before, 2.)
     for start in range(0, len(before), 32):
         sl = slice(start, start + 32)
         mid = (before[sl, None] + before[None]) * .5
         valid = before[sl, None] >= before[None]
-        low[sl] = torch.where(parts[sl, :, None] & valid, mid, 0.).amax(1)
-        high[sl] = torch.where(parts.T[sl, :, None] & (before[sl, None] <= before[None]), mid, 1.).amin(1)
+        low[sl] = torch.where(parts[sl, :, None] & valid, mid, -1.).amax(1)
+        high[sl] = torch.where(parts.T[sl, :, None] & (before[sl, None] <= before[None]), mid, 2.).amin(1)
+    eps = torch.finfo(before.dtype).eps
+    low = (low + eps).minimum(before).clamp_min(0.)
+    high = (high - eps).maximum(before).clamp_max(1.)
     lower = _edge_bounds(before, parts, None, lower=True)
     upper = _edge_bounds(before, parts, None, lower=False)
     repair = before + .25 * ((lower - before).relu() - (before - upper).relu())
