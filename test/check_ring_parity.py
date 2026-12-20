@@ -99,6 +99,11 @@ def execute(args, sequential):
         import NativeScan
         NativeScan.NativeRuntime = CPUScan
 
+    if compiled and args.engine == 'stages-cpu':
+        import NativeScan
+        from reference_scan import staged_page
+        NativeScan.compile_page = staged_page
+
     if compiled and args.engine == 'resident-cpu':
         # Exercise the real directory on an integrated checkout. The CPU
         # executor uses private copies for in-place ATen and returns the
@@ -266,7 +271,7 @@ def main():
     p.add_argument('--unexplained-mass', action='store_true')
     p.add_argument('--dynamic', action='store_true', help='use dynamic admission for both runs')
     p.add_argument('--engine', default='recorded', choices=(
-        'recorded', 'reference', 'reference-brick', 'resident-cpu', 'scan-cpu', 'mlx-native', 'mlx-brick', 'inductor-round', 'inductor-brick'))
+        'recorded', 'reference', 'reference-brick', 'resident-cpu', 'stages-cpu', 'scan-cpu', 'mlx-native', 'mlx-brick', 'inductor-round', 'inductor-brick'))
     p.add_argument('--audit-learning', action='store_true',
                    help='also compare pre-adoption sample sums, counts, unused mass and Q proposals')
     p.add_argument('--audit-sigma-steps', type=int, default=0, metavar='CAPACITY',
@@ -295,7 +300,7 @@ def main():
             'mlx' if args.engine.startswith('reference') else args.engine)
         if backend == 'scan-cpu':
             backend = 'mlx-native'
-        if backend == 'resident-cpu':
+        if backend in ('resident-cpu', 'stages-cpu'):
             backend = 'mlx-brick'
         with (args.out/(mode+'.log')).open('w') as log:
             subprocess.run([sys.executable, __file__, *sys.argv[1:], '--trial', str(trial), '--mode',mode],

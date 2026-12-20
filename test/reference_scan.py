@@ -19,6 +19,49 @@ class CPUScan(NativeScan.NativeRuntime):
         return [carry[j] for j in live]
 
 
+def staged_page(graph, inputs, **kwargs):
+    """Exercise the native stage boundaries on CPU, including tiled member learning."""
+    from types import SimpleNamespace
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import ResidentStages, _Marker, split_members
+
+    def trace(fn, xs):
+        body = make_fx(torch.func.functionalize(fn), tracing_mode='fake',
+                       _allow_non_fake_inputs=True)(*xs)
+        # Like MLX, return new arrays rather than mutating the input ports.
+        for n in body.graph.nodes:
+            if n.target == torch.ops.aten.copy_.default:
+                n.target = torch.ops.aten.copy.default
+        body.recompile()
+        return body
+
+    mx = SimpleNamespace(concatenate=torch.cat, async_eval=lambda *_: None,
+                         eval=lambda *_: None, get_peak_memory=lambda: 0)
+
+    def region(module):
+        for n in module.graph.nodes:
+            if n.target == torch.ops.basicmodel.member_scan.default:
+                return split_members(module, n, region, lambda fn, xs: region(trace(fn, xs)), mx)
+        return lambda *xs: (*module(*xs), torch.tensor(True))
+
+    loop = graph.rounds_0
+    graph.rounds_0 = _Marker(loop.width)
+    try:
+        body = trace(graph, inputs)
+    finally:
+        graph.rounds_0 = loop
+    marker, = [n for n in body.graph.nodes if n.target == torch.ops.basicmodel.native_rounds.default]
+    examples = [torch.empty_strided(n.meta['val'].shape, n.meta['val'].stride(),
+                                    dtype=n.meta['val'].dtype, device='cpu') for n in marker.args[0]]
+    step = region(trace(loop.step, examples))
+    stages = ResidentStages(body, marker, region, step, loop.width)
+
+    def execute(*xs, ticks):
+        return stages.execute(mx, xs, ticks, False)
+    execute.timings = {}
+    return execute
+
+
 if __name__ == '__main__':
     from unittest.mock import patch
     import bench_tree_pump

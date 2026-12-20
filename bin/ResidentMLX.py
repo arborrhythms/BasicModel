@@ -56,6 +56,9 @@ class Directory:
         return slot
 
     def call_module(self, name, args):
+        # Remove unused fixed ports before the outer page is pruned. A dead
+        # round input must not keep its opening computation alive for commit.
+        self.rounds, args = self.scan_ports(args)
         return self.call_function(name, args)
 
     def output(self, slots):
@@ -186,4 +189,9 @@ class Directory:
         engine.last_call = dict(unit=engine.backend, rebuilt=rebuilt, ticks=count,
                                 nodes=len(page.slots), admitted=len(self.slots), prepare_s=prepared-start,
                                 execute_s=time.perf_counter()-prepared, **execute.timings)
+        if execute.timings.get('synchronized'):
+            # Identify which part of the resident key missed across rehearsal
+            # and measurement without logging values or retaining examples.
+            engine.last_call.update(page_id=key[0].hex()[:16], round_id=key[1].hex()[:16],
+                                    binding_id=hashlib.sha256(repr(key[2:]).encode()).hexdigest()[:16])
         return out
