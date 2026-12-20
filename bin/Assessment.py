@@ -1006,6 +1006,10 @@ def main(argv=None):
     parser.add_argument('--sigma-pi-cost-critic', action='store_true',
                         help='Use the local per-operator Attention cost critic (requires --no-backprop)')
     parser.add_argument('--no-backprop', action='store_true', help='Assess the local-learning configuration.')
+    parser.add_argument('--wff', action='store_true',
+                        help='Assess held-out reading and WFF formation separately from speech and age.')
+    parser.add_argument('--wff-text', action='append',
+                        help='Explicit diagnostic input for --wff. Repeat for multiple examples.')
     parser.add_argument('--age', action='store_true', help='Also run full age-chart assessment.')
     parser.add_argument('--synthetic-seed', type=int, help='Generate and assess every age-chart row with this seed.')
     parser.add_argument('--math', action='store_true', help='Assess arithmetic, hypothesis questions and number modalities.')
@@ -1044,6 +1048,10 @@ def main(argv=None):
     parser.add_argument('--progress-every', type=float, default=60.0,
                         help='Progress interval in seconds during --sustained-speed (0 disables).')
     args = parser.parse_args(argv)
+    if args.wff_text and not args.wff:
+        parser.error('--wff-text requires --wff')
+    if args.wff and args.speed_only:
+        parser.error('--wff conflicts with --speed-only')
     if args.sigma_pi_cost_critic and not args.no_backprop:
         parser.error('--sigma-pi-cost-critic requires --no-backprop')
     if args.examples < 1:
@@ -1062,13 +1070,20 @@ def main(argv=None):
     if args.speed_only and (args.abilities or args.math or args.teacher_exam or args.synthetic_seed is not None
                             or args.stages or args.band or args.stage or args.mnist or args.mirror):
         parser.error('--speed-only conflicts with synthetic, math, stage, mnist, or mirror assessment')
-    if args.no_backprop:
+    if args.no_backprop or args.wff:
         from tempfile import TemporaryDirectory
         from xml.etree import ElementTree as ET
         from LocalLearning import enable_local_learning
         with TemporaryDirectory() as directory, torch.no_grad():
             recipe = ET.parse(args.model)
-            enable_local_learning(recipe.find('architecture'), critic=args.sigma_pi_cost_critic)
+            arch = recipe.find('architecture')
+            if args.no_backprop:
+                enable_local_learning(arch, critic=args.sigma_pi_cost_critic)
+            if args.wff:
+                node = arch.find('parallelWff')
+                if node is None:
+                    node = ET.SubElement(arch, 'parallelWff')
+                node.text = 'true'
             path = Path(directory) / args.model.name
             recipe.write(path)
             return _assess(args, str(path), root)
@@ -1084,6 +1099,15 @@ def _assess(args, cfg_path, root):
     try:
         if args.checkpoint is not None and not model.load_weights(str(args.checkpoint), require_match=True):
             raise ValueError(f'could not load assessment checkpoint {args.checkpoint}')
+        if args.wff:
+            texts = args.wff_text or wff_validation()
+            scores = assess_ordered_wff(model, texts, min(len(texts), model._concept_owner().nStreams))
+            print(json.dumps(dict(wff=scores, stored_age=float(model.age.detach().cpu().item()),
+                                  corpus='explicit' if args.wff_text else 'two-forms-in-order')))
+            if not (args.age or args.synthetic_seed is not None or args.abilities or
+                    args.teacher_exam or args.math or args.sustained_speed or
+                    args.stages or args.band or args.stage or args.mnist or args.mirror):
+                return
         probes = SPEED_PROBE_SENTENCES if args.sentences is None else [
             SPEED_PROBE_SENTENCES[i % len(SPEED_PROBE_SENTENCES)] for i in range(max(0, int(args.sentences)))
         ]
@@ -1251,6 +1275,12 @@ def reading_window(reports):
     tail = sum((row['scheduled'] - max(row['lane_rounds'])) * len(row['lane_rounds'])
                for row in reports)
     scheduled = sum(row['scheduled'] * len(row['lane_rounds']) for row in reports)
+    # Attempts are syntax-qualified closes. Untrained utterances may
+    # never reach one, so an empty denominator is not an engine failure.
+    published = sum(row['wff_published'] for row in reports)
+    completed = sum(row['completed'] for row in reports)
+    attempted = (sum(row['wff_attempts'] for row in reports)
+                 if all('wff_attempts' in row for row in reports) else None)
     return dict(bricks=len(reports), words=words, seconds=seconds,
                 words_s=words / seconds if seconds else None,
                 process_cpu_s=cpu, seconds_per_pump=seconds / sum(
@@ -1259,8 +1289,9 @@ def reading_window(reports):
                 all_stopped_lane_rounds=tail, waiting_lane_rounds=scheduled-active-tail,
                 words_per_active_pump=words / active if active else None,
                 idle_fraction=1 - active / scheduled if scheduled else None,
-                published=sum(row['wff_published'] for row in reports),
-                completed=sum(row['completed'] for row in reports))
+                attempted=attempted, published=published, completed=completed,
+                publication_per_attempt=published/attempted if attempted else None,
+                publication_per_sentence=published/completed if completed else None)
 
 
 def ordered_regions(tree, row):
@@ -1298,6 +1329,13 @@ def reading_regions(text, regions):
                 ordered_content=bool(expected) and observed == expected)
 
 
+def wff_validation():
+    """Only the assessor selects the validation subset. No command or answer is supplied."""
+    path = Path(__file__).resolve().parents[1]/'data/math/reading-subgoals.jsonl'
+    return tuple(row['text'] for row in map(json.loads, path.read_text().splitlines())
+                 if row['stage'] == 'two-forms-in-order' and row['split'] == 'validation')
+
+
 def assess_ordered_wff(model, texts, size):
     """Fixed two-form validation. Check reading and ordered composition independently."""
     from TeachingMaterials import presentation, batches
@@ -1311,20 +1349,21 @@ def assess_ordered_wff(model, texts, size):
             with preserved(model, snapshot), frozen_online_learning(model):
                 model.train(mode == 'sampled')
                 model.dispatch_per_row_reset([True] * size)
-                captured = []
+                captured, segmentation = [], []
                 with patch.object(model, '_assess_wff_tree', captured.append, create=True):
-                    correct = presentation(model, group, size)
+                    correct = presentation(model, group, size, segmentation=segmentation)
                 if len(captured) != 1:
                     raise RuntimeError(f'expected one WFF evaluation, saw {len(captured)}')
                 state, = captured
                 tree = tuple(x[:, 0] for x in state.pinned)
                 for row, text in enumerate(group):
+                    attempted = bool(state.statistics[row, 0])
                     published = bool(state.statistics[row, 1])
                     actual = ordered_regions(tree, row) if published else []
-                    records.append(dict(text=text, read=correct[row], published=published,
+                    records.append(dict(text=text, segmented=segmentation[row], read=correct[row], attempted=attempted, published=published,
                                         regions=actual, **reading_regions(text, actual)))
         results[mode] = dict(total=len(records), records=records,
-                             **{key: sum(r[key] for r in records) for key in ('read','published','ordered','ordered_content')})
+                             **{key: sum(r[key] for r in records) for key in ('segmented','read','attempted','published','ordered','ordered_content')})
     return results
 
 

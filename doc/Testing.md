@@ -9158,6 +9158,51 @@ Fast-forwarded `main` cleanly from `db6746f3e7` to `2328a6432f` (zero conflicts;
 **`MPS bf16` queue/solve/decomp audit (`MODEL_COMPILE=none`, `BASICMODEL_MPS_SUBMIT_EVERY=2`, `B=16 S=4`):**
 - Producer reads **`0/0/0`**, direct/iterative/native decomps **`0/0/0`** (both bricks), post-init Jacobi **`0`** (`8` resident row inverse calls), `graphs: 0`, `54 + 53` completed (`rewound: 0`, `drain_rounds: 8/4`, `input_reconstruction: 0.713`), driver **`4,891.7 MiB`**.
 
+## Frontier and turnover checks
+
+The page recorder now stages the parallel gate's uniform draws in the same order as the chooser's exponential draws. `python -m pytest -q test/test_pump_programs.py` passed 13 cases including the subsequent random draw. On `python test/check_ring_parity.py --batch-size 2 --depth 2 --rounds 32 --engine reference --dynamic --parallel-wff --out /tmp/parallel-ring`, the original sequential half and corrected replay of that trial produced byte-identical JSON including WFF counters, weights and state. Of four sentences, two reached WFF close and both published. Peer waits were 12 and 6 lane-rounds, with 0 and 8 all-done tail lane-rounds. This verifies replay, without claiming idle work or the developmental publication gap is eliminated.
+
+Rebased on `f4fd9549fc`. Assessment retains all stage, band, modality, split, MNIST and mirror switches together with the independent WFF diagnostic. The active sentence now reads a pair of original and local occurrence addresses with the attention selection, even when indexing starts after window construction.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python bin/Assessment.py --list-stages
+python -m pytest -q test/test_parallel_wff.py test/test_pump_programs.py test/test_continuous_refill.py test/test_sentence_ring.py test/test_doc_links.py test/test_document_covers.py --tb=short
+python test/check_ring_parity.py --batch-size 1 --depth 2 --rounds 1 --engine reference --compare-admission --out /tmp/admission-pair
+python -m pytest -q test/test_sensory_cortex.py test/test_item10_sentence_bricks.py::test_stream_brick_window_parity_and_host_reads test/test_parallel_wff.py test/test_doc_links.py test/test_document_covers.py --tb=short
+python -m pytest -q test/test_sensory_cortex.py --tb=short
+```
+
+Stage listing succeeded and the first suite passed 209 checks. Two B=1 S=2 bricks agreed exactly across cutoff and dynamic admission with one round open for admissions, followed by the full drain. The harness rejects mismatched prefixes and can include WFF counters with `--parallel-wff`. This small trial does not address the historical WFF rates. The window suite passed 191 checks with one empty observer at line 1045, reproduced on unmodified `f4fd9549fc`. All 12 sensory tests passed after adding capped and uncapped late-index tests. Verify peer wait, tail, publication and words/s on matched longer prefixes on ArborStudio.
+
+On `2f2f929661`, the independent intake and motor biases read a common pre-edit snapshot. A ready cached idea can inform the learned pressure head. The idea does not choose a word, replace a lexical address, or certify comprehension. An intermediate attempt to match a word to an idea within the tree was removed. The native bound frontier executes assignment routing and marginalization at the declared scope for up to 16 alternatives. Temporal pool writes still use the ordered tensor implementation.
+
+With `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`, `python -m pytest -q test/test_frontier_binding.py test/test_parallel_wff.py test/test_continuous_refill.py test/test_sentence_ring.py test/test_temporal_articulation.py test/test_pump_programs.py test/test_doc_links.py test/test_document_covers.py` passed 217 cases. After adding separate publication denominators and native lexical routing, the frontier binding, WFF reading curve and parallel WFF suites passed 30 cases.
+
+Before removing that shortcut, `python test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 2 --batch-size 2 --bricks 2 --submit-every 0 --parallel-wff` measured 17 steady words in 5.398 s (3.15 words/s, zero steady graphs). Four of eight completed sentences reached syntax-qualified close. All four published. A diagnostic replay found two unfinished forests, one incomplete single root and one single root with unaccounted input. No certified age was established. Interpret spontaneous WFF formation developmentally, around age five, without making five a hard gate. Keep the structural test independent of the age chart.
+
+The admission planner trims only ticks proven unreachable by the existing lane deadlines. Per-stream FIFO tests cover rejection and restart. Run `python test/check_ring_parity.py --batch-size 1 --depth 2 --rounds 32 --out /tmp/new-ring-check` in a fresh output directory. At both B=1 and B=2, two CPU bricks agreed exactly between the same ring stepped one tick at a time and its recorded program on input bytes, close counts, reconstruction, motor canvases, live MTM table contents, ring pointers and every named parameter. This checks one schedule, not different batching policies. Dynamic refill parity across different schedules, compaction of runtime idle lanes and the >115 words/s hardware gate remain outstanding.
+
+The ring now keeps the same start and end checks with a compiled page. The page owns recurrent execution. The parity runner rejects fallback to the recorded VM and compares complete named parameters along with cumulative receipts. CPU verification with `BASICMODEL_DEVICE=cpu MODEL_AMP=off MODEL_COMPILE=none BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test` passed 187 checks.
+
+```sh
+python -m pytest -q test/test_compiled_brick.py test/test_pump_programs.py test/test_sentence_ring.py test/test_continuous_refill.py test/test_doc_links.py test/test_document_covers.py
+python test/check_ring_parity.py --batch-size 1 --depth 2 --rounds 24 --engine reference --out /tmp/ring-scan
+python test/check_ring_parity.py --batch-size 2 --depth 2 --rounds 32 --engine reference-brick --out /tmp/ring-whole
+python test/check_ring_parity.py --batch-size 2 --depth 2 --rounds 32 --engine reference --dynamic --out /tmp/ring-dynamic
+```
+
+Each pair matched exactly for two consecutive bricks. The whole-page FX reference had 659 then 863 inputs with 74 then 82 recurrent ticks. The dynamic scan had 382 inputs and 43 then 31 recurrent ticks. Both changed signature. These compare equal schedules between engines. Cross-policy training quality, VM retirement and warm device performance still require separate evidence. Use fresh paths and substitute `--engine mlx-brick` or `--engine inductor-round` on ArborStudio.
+
+With all four Item 1.0 branches combined in an isolated checkout, the resident directory also matched two CPU bricks exactly on 23 words across six sentences (`python test/check_ring_parity.py --engine resident-cpu --batch-size 2 --depth 2 --rounds 32 --out /tmp/ring-resident`). This test substitutes eager FX on private copies for native compilation. ATen checks raise directly and it does not test Metal narrowing faults. Both layouts rebuilt (37,875 and 38,562 live instructions in the final replay). The integrated fresh teacher and producer audits before the ring dispatch change passed age 1.00 in 50.51 seconds (8/8, 8/8, 19/19, 10/11) and 0/0/0 reads, zero direct/iterative/decomposition calls, zero post-init Jacobi and zero steady graphs.
+
+```sh
+python bin/Teacher.py --gate --model data/MM_early.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic
+python test/probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit --no-backprop --sigma-pi-cost-critic --activation-placement --batch-size 2 --sentences-per-brick 2 --bricks 2 --require-warm --seed 1
+```
+
+Use `python bin/Assessment.py --model data/BasicModel_dev4096.xml --wff --no-backprop --sigma-pi-cost-critic` for frozen two-form validation. Add `--checkpoint` for a compatible trained mind. Repeat `--wff-text` for explicit inputs. WFF assessment enables the parallel parser in its temporary model configuration. On a fresh age-zero model, “hello world”, “hello there”, “loving world” and “loving there” scored 0/4 on segmentation, reading, publication and ordered content in both sampled and evaluation modes. Missing word cuts count as misses. Speech quality does not enter any WFF score. Teacher requests assessment separately from learning and reports cumulative exposure. No age criterion changed. After removing the motor word-selection shortcut, the frontier, WFF reading curve, parallel WFF, refill, sentence ring, articulation, pump programs and documentation suites passed 221 CPU tests.
+
 ## Parallel WFF frontier
 
 December 19, 2026. Opt-in implementation on `ac7024daa3`. See the

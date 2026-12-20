@@ -325,7 +325,21 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
     # completed lanes a second time. One-step and deep work overlap in depth.
     remaining = active & ~take(ready, slot)
     step = slot.new_zeros(())
-    if native and direct:
+    if plan is not None and not native and not torch.compiler.is_compiling() and not torch.is_grad_enabled():
+        from WffKernel import cpu_compiler
+        native = (n <= 256 and values.dtype in (torch.float32, torch.bfloat16)
+                  and (f.weight is None or f.weight.dtype == torch.float32)
+                  and (values.device.type == 'mps' or
+                       (values.device.type == 'cpu' and cpu_compiler() is not None)))
+    if native and plan is not None:
+        from WffKernel import bound_tail
+        w = initial(values.size(-2), values.device) if f.weight is None else f.weight
+        values, ready, depths = bound_tail(
+            values, ready, f.children, valid, take(plan.reach, slot).bool(), f.negate,
+            torch.zeros_like(valid), f.operator, w, torch.where(remaining, slot, -1),
+            [plan.left, plan.right, plan.mass, plan.quantifier])
+        step = depths.amax().long()
+    elif native and direct:
         from WffKernel import tail
         values, ready, depths = tail(values, ready, f.children, valid, reachable, f.negate,
                                     f.identity, f.operator, f.weight, torch.where(remaining, slot, -1))

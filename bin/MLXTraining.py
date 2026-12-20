@@ -212,12 +212,13 @@ class Page(TorchDispatchMode):
         # Exploration draws and tensor literals are external input slots.
         if torch.Tag.nondeterministic_seeded in op.tags:
             if schema.is_mutable:
-                if op is not torch.ops.aten.exponential_.default:
+                if op not in (torch.ops.aten.exponential_.default, torch.ops.aten.uniform_.default):
                     raise ValueError(f'unsupported random mutation {op}')
-                sample = torch.empty_like(args[0]).exponential_(*args[1:], **kwargs)
+                def draw():
+                    return op(torch.empty_like(args[0]), *args[1:], **kwargs)
+                sample = draw()
                 if self.execute is None:
-                    self.draws.append((self.node(sample), sample,
-                                       lambda: torch.empty_like(sample).exponential_(*args[1:], **kwargs)))
+                    self.draws.append((self.node(sample), sample, draw))
                 return self.__torch_dispatch__(torch.ops.aten.copy_.default, types, (args[0], sample))
             sample = op(*args, **kwargs)
             if self.execute is None:
@@ -543,8 +544,6 @@ def run(model, call):
         policy._next_draw = (id(policy.rates), policy.rates._version, bool(policy.rates.any()))
     from HostReads import accelerator_rules
     whole = getattr(model._mlx_runtime, 'backend', None) in ('mlx-brick', 'inductor-brick')
-    if getattr(model, 'rounds_per_commit', 0):
-        raise ValueError('a compiled training page owns its recurrent loop')
     page = Page(model._mlx_runtime)
     if whole:
         # The symbol address directory is a topology/admission input.

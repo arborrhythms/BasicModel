@@ -30,12 +30,14 @@ void wff_tail(
     GLOBAL const int *links, GLOBAL const bool *valid, GLOBAL const bool *wanted,
     GLOBAL const bool *negate, GLOBAL const bool *identity, GLOBAL const float *code,
     GLOBAL const float *weights, GLOBAL const int *target,
+    GLOBAL const int *left_route, GLOBAL const int *right_route,
+    GLOBAL const float *mass, GLOBAL const int *quant,
 #ifdef __METAL_VERSION__
-    constant int &nodes, constant int &width, constant int &bf16,
+    constant int &nodes, constant int &width, constant int &bf16, constant int &assignments,
     uint lane [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]]) {
     const int stride = 128;
 #else
-    int nodes, int width, int bf16, int batch) {
+    int nodes, int width, int bf16, int assignments, int batch) {
     const int tid = 0, stride = 1;
     for (int lane = 0; lane < batch; ++lane) {
 #endif
@@ -76,6 +78,44 @@ void wff_tail(
             for (int t = 0; t < 4; ++t) {
                 float lo = weights[t * width + j], hi = weights[(4+t) * width + j];
                 w[t] = key < .5f ? lo + key * (hi-lo) : hi - (1-key) * (hi-lo);
+            }
+            if (assignments) {
+                // Route both children under the same assignment. Only
+                // marginalize at the declared scope's elimination point.
+                for (int p = 0; p < 2; ++p) {
+                    float lanes[16];
+                    for (int h = 0; h < assignments; ++h) {
+                        int slot = i * assignments + h;
+                        int l = left_route[slot], r = right_route[slot];
+                        l = l >= 0 && l < assignments ? l : 0;
+                        r = r >= 0 && r < assignments ? r : 0;
+                        int ix = 2 * (((base+a)*assignments+l)*width+j);
+                        float x = values[ix+p], v;
+                        if (b < 0) v = negate[i] ? values[ix+1-p] : x*w[3];
+                        else {
+                            float y = values[2 * (((base+b)*assignments+r)*width+j)+p];
+                            float product = bf16 ? narrow_bf(x*y) : x*y;
+                            v = w[0]*x + w[1]*y + w[2]*product;
+                        }
+                        lanes[h] = bf16 ? narrow_bf(v) : v;
+                    }
+                    for (int h = 0; h < assignments; ++h) {
+                        int slot = i*assignments+h;
+                        float sum = 0, low = 1, high = 0;
+                        for (int z = 0; z < assignments; ++z) {
+                            float m = mass[slot*assignments+z];
+                            if (m > 0) {
+                                sum += m*lanes[z];
+                                if (lanes[z] < low) low = lanes[z];
+                                if (lanes[z] > high) high = lanes[z];
+                            }
+                        }
+                        float v = quant[i] == 1 ? (p ? low : high) :
+                                  quant[i] == 2 ? (p ? high : low) : sum;
+                        values[2*(slot*width+j)+p] = bf16 ? narrow_bf(v) : v;
+                    }
+                }
+                continue;
             }
             for (int p = 0; p < 2; ++p) {
                 float x = values[left+p];

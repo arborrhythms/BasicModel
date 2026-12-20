@@ -95,13 +95,13 @@ def inspection(bank):
     return result
 
 
-def select(bank, own, expected, location, attachment, index, valid, capacity):
+def select(bank, own, expected, location, attachment, index, valid, capacity, *, return_positions=False):
     """Select live occurrences by downward illumination. Reserve an operand
     needed for this pump's graph response, even if previously consumed.
     Return source order within the selected set for stable ties.
     """
     if index.size(1) <= capacity:
-        return index, valid
+        return (index, valid, None) if return_positions else (index, valid)
     read = bank.indexed.factors[-1]
     with torch.no_grad(), torch.autocast(device_type=own.device.type, enabled=False):
         # A basic row supplies positive evidence. A request on the
@@ -122,7 +122,8 @@ def select(bank, own, expected, location, attachment, index, valid, capacity):
         if attachment is not None:
             score = score.masked_fill(valid & (index == attachment[:, None]), torch.inf)
         keep = score.argsort(dim=1, descending=True, stable=True)[:, :capacity].sort(1).values
-    return index.gather(1, keep), valid.gather(1, keep)
+    result = index.gather(1, keep), valid.gather(1, keep)
+    return (*result, keep) if return_positions else result
 
 
 def source_position(field, occurrence):
