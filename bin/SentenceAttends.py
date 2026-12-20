@@ -2463,6 +2463,10 @@ class Attends:
                         viterbi_carry = WffRound.credit(self.model.languageSpace, state.chooser,
                             viterbi_carry, cursor, features, chosen, cost, episode, active,
                             scheduled[11][4], immediate, pushing, edits, grammar, node, rule)
+                if getattr(s.attention_network, 'downward', None) is not None:
+                    net = s.attention_network
+                    command = GraphPump.highlight(command, net.emphasis(scheduled[-1]),
+                                                  net.encoding._geometry, issuing)
                 inputs, buffer, expected, focus = self.model.reverse(command, field=None)
                 if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                     # Explicit replay inspects the committed entry with its
@@ -3664,6 +3668,7 @@ class Attends:
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)
         critic = getattr(s.attention_network, 'sigma_pi_critic', False)
+        highlight = ()
         if view is None:
             cognitive, held_stack, record = self._round_view(
                 state, rounds, inputs, held_stack, buffer, pool_carry, words_left, direct=leaf is not None)
@@ -3671,14 +3676,19 @@ class Attends:
                 # The pump has already read its active percept window. Only the
                 # separate look network consumes the padded percept projection.
                 encoded = s.attention_network.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf)
+                kwargs = {}
+                if getattr(s.attention_network, 'downward', None) is not None:
+                    hidden = s.attention_network.units(encoded)
+                    kwargs['hidden'] = hidden
+                    highlight = (hidden,)
                 if critic:
                     from Proprioception import control_phase
                     phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
                     from Proprioception import attended_where
                     region = attended_where(encoded.proprio, rounds.history.logits.size(-1), self._blink_column)
-                    attention = s.attention_network.decide(encoded, None, phase, region)
+                    attention = s.attention_network.decide(encoded, None, phase, region, **kwargs)
                 else:
-                    attention = s.attention_network.decide(encoded, None)
+                    attention = s.attention_network.decide(encoded, None, **kwargs)
             elif committed is None:
                 attention = s.attention_network(cognitive)
             else:
@@ -3773,6 +3783,7 @@ class Attends:
                 import WffRound
                 extra = (WffRound.plan(self.model, chooser, held_stack, grammar[2][1], scores,
                                        idle, push, rule, availability, open_rows & ~rounds.closed),)
+            extra += highlight
             if (critic or hasattr(s.attention_network, 'local_cost')) and self.model.training:
                 # Read the actual masked draw, including the idle action. Map
                 # compact executable columns back to the permanent menu rows.

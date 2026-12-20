@@ -70,6 +70,7 @@ def main():
     parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
     parser.add_argument('--bind-target-critic', action='store_true')
     parser.add_argument('--column-normalized-sigma-pi', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--attention-downward', action='store_true')
     parser.add_argument('--activation-placement', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     args = parser.parse_args()
@@ -148,6 +149,8 @@ def main():
                                 f'<occurrenceCapacity>{args.occurrence_capacity}</occurrenceCapacity>')
     if args.bind_target_critic:
         config = config.replace('<architecture>', '<architecture><bindTargetCritic>true</bindTargetCritic>')
+    if args.attention_downward:
+        config = config.replace('<architecture>', '<architecture><attentionDownward>true</attentionDownward>')
     if args.activation_placement:
         config = config.replace('<architecture>', '<architecture><activationPlacement>true</activationPlacement>')
     if not args.column_normalized_sigma_pi:

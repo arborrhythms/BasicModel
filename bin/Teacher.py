@@ -1389,8 +1389,10 @@ class Teacher:
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
                        review=True, batch_size=16, gate=False, reinforcement=None, single_pump=False,
-                       no_backprop=False, sigma_pi_cost_critic=False, activation_placement=False):
+                       no_backprop=False, sigma_pi_cost_critic=False, activation_placement=False, attention_downward=False):
         """Train the first unmet lesson, then certify advances on fresh students."""
+        if attention_downward and not single_pump:
+            raise ValueError('attentionDownward requires singlePump')
         if activation_placement and not (single_pump and no_backprop):
             raise ValueError('activationPlacement requires singlePump and noBackprop')
         if sigma_pi_cost_critic and not no_backprop:
@@ -1415,6 +1417,11 @@ class Teacher:
                 element = arch.find('singlePump')
                 if element is None:
                     element = ElementTree.SubElement(arch, 'singlePump')
+                element.text = 'true'
+            if attention_downward:
+                element = arch.find('attentionDownward')
+                if element is None:
+                    element = ElementTree.SubElement(arch, 'attentionDownward')
                 element.text = 'true'
             if activation_placement:
                 for key in ('activationPlacement', 'sparseGraph', 'columnNormalizedSigmaPi'):
@@ -1912,6 +1919,7 @@ def main(argv=None):
     parser.add_argument('--model', '--config', type=Path)
     parser.add_argument('--output',type=Path)
     parser.add_argument('--local-root', type=Path, help='Include the frozen speech and counting reinforcement course')
+    parser.add_argument('--attention-downward', action='store_true')
     parser.add_argument('--activation-placement', action='store_true',
                         help='Use focused placement and normalized sparse orders during training and reload')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true',
@@ -1977,7 +1985,7 @@ def main(argv=None):
                 no_backprop=args.no_backprop, sigma_pi_cost_critic=args.sigma_pi_cost_critic,
                 batch_size=args.batch_size, gate=args.gate, resume=args.resume_early,
                 single_pump=args.single_pump, reinforcement=reinforcement,
-                activation_placement=args.activation_placement)
+                activation_placement=args.activation_placement, attention_downward=args.attention_downward)
         if not args.gate:
             print(report['status'], report.get('first_unmet', ''))
             return int(report['status'] != 'passed')
