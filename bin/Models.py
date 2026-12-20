@@ -15750,6 +15750,9 @@ class BasicModel(BaseModel):
         mtm = owner.mtm
         if streams is not None:
             mtm.reference_ledger.reserve_admission(streams, self.sentences_per_brick)
+            stm = getattr(self.conceptualSpace, 'stm', None)
+            if stm is not None and hasattr(stm, 'reserve_pending_ids'):
+                stm.reserve_pending_ids(max(mtm.capacity, len(mtm.reference_ledger.entry_live)), device=TheDevice.get())
         proprio = getattr(self.conceptualSpace.stm, 'proprioception', None)
         if proprio is not None and streams is not None:
             proprio.reserve_heads(streams, streams)

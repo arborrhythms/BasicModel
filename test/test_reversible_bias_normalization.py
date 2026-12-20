@@ -16,7 +16,8 @@ from SigmaPiOperator import (
 
 @pytest.mark.parametrize('dtype', (torch.float32, torch.float64, torch.bfloat16))
 def test_dividing_neuron_unit_and_variable_bias_round_trip(dtype):
-    x = torch.tensor([[[[2.0, 1.0]], [[0.5, 3.0]]], [[[0.0, 0.0]], [[4.0, 0.5]]]], dtype=dtype)
+    dev = 'cpu' if dtype == torch.float64 else None
+    x = torch.tensor([[[[2.0, 1.0]], [[0.5, 3.0]]], [[[0.0, 0.0]], [[4.0, 0.5]]]], dtype=dtype, device=dev)
     # Unit bias (default memoryless bijection).
     y_u, g_u = divider(x, enabled=True, bias=True)
     assert isinstance(g_u, torch.Tensor)
@@ -26,7 +27,7 @@ def test_dividing_neuron_unit_and_variable_bias_round_trip(dtype):
     torch.testing.assert_close(rec_u.float(), x.float(), atol=5e-2 if dtype == torch.bfloat16 else 1e-5, rtol=5e-2 if dtype == torch.bfloat16 else 1e-5)
 
     # Variable bias carries DivisiveState(gain=b/d, bias=b).
-    b = torch.tensor([[[[0.25]], [[2.5]]]], dtype=torch.float32)
+    b = torch.tensor([[[[0.25]], [[2.5]]]], dtype=torch.float32, device=dev)
     y_v, state = divider(x, enabled=True, bias=True, incoming_bias=b)
     assert isinstance(state, DivisiveState)
     total_v = y_v.float().sum((0, -1), keepdim=True) + state.gain

@@ -95,3 +95,36 @@ def test_phrase_catalog_is_frozen_until_the_next_admission():
     state._chunk_rows[(1,2)] = 3
     with pytest.raises(OverflowError):
         table(state, 'cpu')
+
+
+def test_write_pending_ids_after_wide_admission_reserve():
+    from types import SimpleNamespace
+    from Memory import ShortTermMemory
+    from ReferenceLedger import E_PENDING, E_SYMBOL, E_TRANSIENT
+
+    memory = _mtm()
+    ledger = memory.reference_ledger
+    ledger.reserve_admission(48, 4)
+    needed = max(memory.capacity, len(ledger.entry_live))
+    assert needed >= 192
+
+    # Stub only the buffer host attributes needed by reserve_pending_ids.
+    stm = SimpleNamespace(
+        _live_buffer=torch.empty(0),
+        pending_ids=torch.full((64,), -1, dtype=torch.long),
+    )
+    stm.register_buffer = lambda name, value, persistent=False: setattr(stm, name, value)
+    pending = ShortTermMemory.reserve_pending_ids(stm, needed, device='cpu')
+    assert pending.shape == (needed,)
+    assert ShortTermMemory.reserve_pending_ids(stm, 64, device='cpu') is pending
+
+    ledger.entry_live[70] = True
+    ledger.entry_rows[70, E_SYMBOL] = 42
+    ledger.entry_rows[70, E_TRANSIENT] = -1
+    ledger.entry_rows[70, E_PENDING] = 1
+
+    with accelerator_rules(), HostReads() as census:
+        ledger.write_pending_ids(pending)
+    census.assert_boundary()
+    assert int(pending[70]) == 42
+    assert (pending[pending != 42] == -1).all()

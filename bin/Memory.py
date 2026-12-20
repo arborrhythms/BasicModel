@@ -3834,7 +3834,7 @@ class ShortTermMemory(Memory, Layer):
     def reserve_pending_ids(self, pool_capacity, device=None):
         cap = int(pool_capacity)
         dev = self._live_buffer.device if device is None else torch.device(device)
-        if self.pending_ids.shape != (cap,) or self.pending_ids.device != dev:
+        if self.pending_ids.ndim != 1 or self.pending_ids.shape[0] < cap or self.pending_ids.device != dev:
             self.register_buffer('pending_ids', torch.full((cap,), -1, dtype=torch.long, device=dev), persistent=False)
         return self.pending_ids
 
