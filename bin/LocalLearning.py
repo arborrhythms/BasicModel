@@ -216,13 +216,37 @@ def local(module):
     return session if session is not None and session.active and session.only is None and module.training else None
 
 
-def cost_proposals(critic, tape, targets, destinations):
+def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
     """Reduce only after local inversion, preserving contradictory witnesses.
 
-    Eager bricks scatter directly into private Q buffers. During graph
-    export MLX lacks indexed writes, so use the equivalent routing matrix.
+    Eager bricks scatter directly into private Q buffers (chunked along T so
+    wide field slices stay bounded). During graph export MLX lacks indexed
+    writes, so use the equivalent unchunked routing matrix.
     """
     rows, active, goals = tape.witnesses(targets)
+    if not torch.compiler.is_compiling() and rows.numel() > chunk_rows:
+        T, B, K = rows.shape
+        chunk_t = max(1, chunk_rows // max(1, B * K))
+        choices_all = rows.flatten()
+        take_all = active.flatten()
+        at_all = choices_all.clamp_min(0)
+        with torch.autocast(tape.state.device.type, enabled=False):
+            coverage = torch.zeros_like(critic.coverage).index_add_(0, at_all, take_all.float())
+            inv_count = coverage.clamp_min(1.).reciprocal()
+            op_inverse = critic.seen_inverses(choices_all, take_all)
+            dx_out = torch.empty((T, B, critic.inputs), device=tape.state.device, dtype=torch.float32)
+            for t0 in range(0, T, chunk_t):
+                t1 = min(T, t0 + chunk_t)
+                ch_c = rows[t0:t1].flatten()
+                tk_c = active[t0:t1].flatten()
+                at_c = ch_c.clamp_min(0)
+                feat_c = tape.state[t0:t1].unsqueeze(2).expand(-1, -1, K, -1).reshape(-1, critic.inputs)
+                dw, ds, db, dx_c = critic.corrections(feat_c, ch_c, goals[t0:t1].flatten(), tk_c, op_inverse=op_inverse)
+                scale_c = inv_count.index_select(0, at_c)
+                for buffer, change in zip(destinations, (dw, ds, db)):
+                    buffer.index_add_(0, at_c, change * scale_c.reshape(-1, *([1] * (change.ndim - 1))))
+                dx_out[t0:t1] = dx_c.reshape(t1 - t0, B, K, -1).sum(2)
+        return coverage, dx_out
     choices = rows.flatten()
     take = active.flatten()
     at = choices.clamp_min(0)

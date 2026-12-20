@@ -152,27 +152,42 @@ class OperatorCritic(nn.Module):
             z = (net * self.cost_sigma[:, 0]).sum(-1) + self.bias[:, 0] - self.bias[:, 1]
             return z.tanh()
 
-    def corrections(self, state, action, target, active):
+    def seen_inverses(self, action, active):
+        """Compute per-operator log-chart inverses once across all active rows."""
+        from SigmaPiOperator import cost_pi_inverse
+        with torch.autocast(self.cost_pi.device.type, enabled=False):
+            n_ops = len(self.names)
+            rows = torch.arange(n_ops, device=action.device)
+            seen = ((rows[:, None] == action) & active[None]).any(1)
+            basis = torch.where(seen[:, None, None], self.cost_pi.float(), 0.)
+            return torch.where(seen[:, None, None], cost_pi_inverse(basis), 0.)
+
+    def corrections(self, state, action, target, active, *, op_inverse=None):
         """Local targets on realized rows. Return event deltas and input credit."""
         from SigmaPi4 import smooth_lanes
         from SigmaPiOperator import cost_pi_inverse, cost_pi_product
         with torch.autocast(state.device.type, enabled=False):
             x = torch.where(active[:, None], state.float(), 0.)
             logs = smooth_lanes(x).clamp_min(1.e-12).log()
-            # Fixed-size inverse cache. Padding aliases an executed row
-            # rather than factoring unused operators. One entry per name.
-            rows = torch.arange(len(self.names), device=x.device)
-            route = (rows[:, None] == action) & active[None]
-            seen = route.any(1)
-            first = seen.long().argmax()
-            at = torch.where(active, action, first)
-            rank = seen.long().cumsum(0) - 1
-            slots = rows[:min(len(rows), len(action))]
-            assigned = (slots[:, None] == rank) & seen
-            ids = torch.where(assigned.any(1), assigned.long().argmax(1), first)
-            basis = self.cost_pi.index_select(0, ids)
-            inverse = cost_pi_inverse(torch.where(assigned.any(1)[:, None, None], basis, 0.))
-            slot = rank.index_select(0, at).clamp_min(0)
+            if op_inverse is None:
+                # Fixed-size inverse cache. Padding aliases an executed row
+                # rather than factoring unused operators. One entry per name.
+                rows = torch.arange(len(self.names), device=x.device)
+                route = (rows[:, None] == action) & active[None]
+                seen = route.any(1)
+                first = seen.long().argmax()
+                at = torch.where(active, action, first)
+                rank = seen.long().cumsum(0) - 1
+                slots = rows[:min(len(rows), len(action))]
+                assigned = (slots[:, None] == rank) & seen
+                ids = torch.where(assigned.any(1), assigned.long().argmax(1), first)
+                basis = self.cost_pi.index_select(0, ids)
+                inverse = cost_pi_inverse(torch.where(assigned.any(1)[:, None, None], basis, 0.))
+                slot = rank.index_select(0, at).clamp_min(0)
+            else:
+                at = torch.where(active, action, 0).clamp_min(0)
+                inverse = op_inverse
+                slot = at
             powers = self.cost_pi.index_select(0, at)
             sigma = self.cost_sigma[:, 0].index_select(0, at)
             bias = self.bias.index_select(0, at)

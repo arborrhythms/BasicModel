@@ -216,11 +216,11 @@ HEAD = '''#set document(title: "{title}")
 '''
 
 HEAD_COMPACT = '''#set document(title: "{title}")
-#set page(paper: "us-letter", margin: 0.7in, numbering: "1")
-#set text(size: 9.5pt)
+#set page(paper: "us-letter", margin: 0.75in, numbering: "1")
+#set text(size: 12.5pt)
 #set par(justify: true)
-#show raw.where(block: true): set text(size: 8.5pt)
-#show table: set text(size: 8.5pt)
+#show raw.where(block: true): set text(size: 10.5pt)
+#show table: set text(size: 11pt)
 #show link: set text(fill: rgb("#1a4f8b"))
 '''
 

@@ -137,3 +137,29 @@ def test_field_credit_stops_at_rollover(monkeypatch):
     assert corrections[0][:, 0].tolist() == [.5, 0., 0., .5]
     update.publish_offline()
     assert network.downward.stages[-1].sigma.weight.abs().sum() > 0
+
+
+def test_chunked_cost_proposals_matches_full():
+    import LocalLearning as learning
+    from AttentionNetwork import OperatorCritic
+    from ViterbiCredit import CostTape
+    gen = torch.Generator().manual_seed(7)
+    critic = OperatorCritic(('a', 'b', 'c'), 12, hidden=8, normalized=True)
+    T, B = 6, 3
+    state = torch.randn(T, B, 12, generator=gen)
+    action = torch.randint(0, 3, (T, B), generator=gen)
+    active = torch.rand(T, B, generator=gen) > 0.25
+    cost = torch.randn(T, B, generator=gen) * 0.2
+    episode = torch.zeros(T, B, dtype=torch.long)
+    episode[3:, 1] = 1
+    tape = CostTape.empty(state, T, B, 12)._replace(
+        state=state, action=action, active=active, episode=episode, cost=cost)
+    targets = cost * 0.5
+    full_bufs = [torch.zeros_like(p) for p in (critic.cost_pi, critic.cost_sigma, critic.bias)]
+    chunk_bufs = [torch.zeros_like(p) for p in (critic.cost_pi, critic.cost_sigma, critic.bias)]
+    cov_full, dx_full = learning.cost_proposals(critic, tape, targets, full_bufs, chunk_rows=10**9)
+    cov_chunk, dx_chunk = learning.cost_proposals(critic, tape, targets, chunk_bufs, chunk_rows=4)
+    torch.testing.assert_close(cov_chunk, cov_full, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(dx_chunk, dx_full, atol=1e-5, rtol=1e-5)
+    for got, ref in zip(chunk_bufs, full_bufs, strict=True):
+        torch.testing.assert_close(got, ref, atol=1e-5, rtol=1e-5)
