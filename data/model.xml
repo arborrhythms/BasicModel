@@ -21,6 +21,7 @@
     <wffAssignments>8</wffAssignments>
     <!-- At each local commit, the soft threshold (a share of each row's peak)
          on a SparseGraph bank's weights outside its kept support. -->
+    <promotionPages>1</promotionPages>
     <candidateShrink>0.01</candidateShrink>
     <!-- Separate observed and imagined sensory evidence. Blend only on read. -->
     <sensoryField>false</sensoryField>

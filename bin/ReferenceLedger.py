@@ -924,8 +924,19 @@ class ReferenceLedger(nn.Module):
         self._births += 1
         return self._births
 
+    def reserve_admission(self, streams, depth):
+        """Size typed record tables before acquiring a brick's tensor views."""
+        additions = max(1, int(streams)) * max(1, int(depth))
+        for kind in ('entry', 'name'):
+            required = len(getattr(self, '_' + kind + '_table')) + additions
+            while len(getattr(self, kind + '_live')) < required:
+                self._grow(kind)
+
     def _grow(self, kind):
         """Cold import of a table larger than its initial capacity."""
+        from BreakPacket import current
+        if current() is not None:
+            raise RuntimeError('reserve MTM tables before the brick')
         rows = getattr(self, kind + '_rows')
         live = getattr(self, kind + '_live')
         setattr(self, kind + '_rows', torch.cat((rows, torch.full_like(rows, _NONE))))

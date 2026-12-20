@@ -133,11 +133,11 @@ class IdeaCache:
         self.open = True
         try:
             yield
+            store.flush_pending_writes()
         except BaseException:
             self._refuse(durable)
             raise
         else:
-            store.flush_pending_writes()
             self._publish(durable)
         finally:
             self.open = False

@@ -15455,7 +15455,10 @@ class ConceptualSpace(Space):
             if sparse:
                 from SparseGraph import reserve
                 start = first + count
-                room = min(8, count, hi - start)
+                # Reserve the address interval once, then open pages
+                # in the device admission mask at successful breaks.
+                pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
+                room = min(min(8, count) * pages, hi - start)
                 for i, cid in enumerate(self._new_concepts(room, context='promoted receptive fields')):
                     self._declare_concept_row(order, cid, seat=start+i)
                 reserve(sigma, start-lo, room)

@@ -80,6 +80,20 @@ def mark_empty(layer):
         layer._empty_rf = (id(w), w._version)
 
 
+def promotion_room(live, candidates):
+    """Expose the next fixed page only when all earlier pages are full.
+
+    Both banks use this one mask, and neither a Python page counter nor a
+    checkpoint migration is needed. Holes are filled before new pages.
+    """
+    page = min(8, candidates)
+    if len(live) <= page:
+        return ~live
+    slots = torch.arange(len(live), device=live.device)
+    first_free = torch.where(live, len(live), slots).amin()
+    return ~live & (slots // page <= first_free // page)
+
+
 def reserve(layer, start, count):
     """Predeclare destinations so admission never reallocates during a brick."""
     device = layer.candidate_weight.device
@@ -813,7 +827,7 @@ def adopt(banks, shrink, *, updates=None):
                 w = w * _source_mask(layer, w)
         plans.append(narrow_pool(layer, w, active, shrink))
     eligible = torch.stack([p[-1] for p in plans]).all(0)
-    free = ~first.rf_live
+    free = promotion_room(first.rf_live, first.n_candidates)
     take = eligible & (eligible.long().cumsum(0) <= free.sum())
     dest = free[:, None] & take[None, :] & (free.long().cumsum(0)[:, None] == take.long().cumsum(0)[None])
     write = dest.any(1)
