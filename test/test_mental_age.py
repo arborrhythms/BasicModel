@@ -23,8 +23,14 @@ def test_a_higher_pass_cannot_bridge_one_missing_measure_at_the_same_age():
 
 def test_chart_uses_the_committed_echo_and_all_measured_rows():
     rows = chart()
-    assert len(rows) == 27
+    assert len(rows) == 44
     assert [row[0] for row in rows] == sorted(row[0] for row in rows)
+    assert rows[0][0] == 0.7 and rows[-1][0] == 22.0
+    for age, name, cases in rows:
+        if age >= 6.5:
+            assert cases, f'row {name!r} missing cases'
+            for case in cases:
+                assert len(case.text.encode('utf-8')) <= 64
     _, name, cases = next(row for row in rows if row[0] == 1.)
     assert name == 'test_echo_a_word_with_its_own_look'
     assert len(cases) == len({case.text for case in cases}) == 19
@@ -116,7 +122,7 @@ def test_xor_assessment_uses_the_same_models_four_returned_answers():
     model, _, _ = _fresh_model()
     try:
         report = assess_age(model)
-        xor = report['rows'][-1]
+        xor = next(row for row in report['rows'] if row['measure'] == 'exclusive or')
         assert xor['measure'] == 'exclusive or'
         actual = torch.tensor(xor['returned']).reshape(-1)
         assert actual.numel() == 4

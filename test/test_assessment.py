@@ -326,7 +326,8 @@ def test_synthetic_presentations_cover_the_age_chart_and_graded_arithmetic():
     assert rows != list(synthetic_chart(23))
     assert [(a, name) for a, name, _ in rows] == [(a, name) for a, name, _ in chart()]
     assert all(cases for _, _, cases in rows)
-    assert set(rows[-1][2]) == {(0, 0), (0, 1), (1, 0), (1, 1)}
+    xor_cases = next(cases for _, name, cases in rows if name == 'exclusive or')
+    assert set(xor_cases) == {(0, 0), (0, 1), (1, 0), (1, 1)}
     for _, name, cases in rows:
         if name == 'test_echo_a_word_with_its_own_look':
             assert all(q.text.encode()[q.answer.place:].split()[0].decode() == q.answer for q in cases)

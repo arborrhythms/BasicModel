@@ -336,6 +336,28 @@ def practice():
         for other in (False,True):
             for op,result in [('and',value and other),('or',value or other)]:
                 add('and and or',f'{word} {op} {str(other).lower()}.',str(result).lower())
+    # Disjoint practice presentations for Piaget (6.5-12.0), SSAT, SAT, and GRE chart rows.
+    add('piaget class inclusion', '6 blue dots and 2 gold dots.', 'dots', 'more blue dots or more dots ?')
+    add('piaget conservation', '5 beads tight. 5 beads spread.', 'yes', 'same number ?')
+    add('piaget conservation', '2 beads tight. 5 beads spread.', 'no', 'same number ?')
+    add('piaget seriation', 'X > Y. Y > Z.', 'X', 'which is greatest ?')
+    add('piaget seriation', 'X > Y. Y > Z.', 'no', 'is Z > X ?')
+    add('piaget reversibility', 'start 7. add 2. subtract 2.', '7', 'result ?')
+    add('piaget perspective', 'lamp is left of book.', 'book', 'from behind, what is left ?')
+    add('piaget fractions', '1 of 4 tiles are green.', '1/4', 'fraction green ?')
+    add('analogical reasoning', 'leaf is to tree as page is to ?', 'book')
+    add('analogical reasoning', '3 is to 9 as 5 is to ?', '15')
+    add('piaget proportions', '3 maps to 9. 4 maps to ?', '12')
+    add('ssat quantitative', '50 percent of 60 ?', '30')
+    add('ssat algebra', 'solve 4x + 1 = 9', '2')
+    add('kindness and reciprocity', 'Someone dropped their lunch. Help or mock ?', 'help')
+    add('kindness and reciprocity', 'A child lost a toy. Return or hide ?', 'return')
+    add('sat algebra', 'x+y=9, x-y=1. find x', '5')
+    add('sat data and probability', '2 red, 2 blue. P(red) ?', '1/2')
+    add('sat advanced math', 'x^2 - 7x + 12 = 0. larger root ?', '4')
+    add('gre quantitative comparison', 'A: 4^2. B: 3^2. Compare ?', 'A')
+    add('gre combinatorics and probability', 'C(4, 2) ?', '6')
+    add('gre college math', "f(t)=3t^2. find f'(2)", '12')
     return rows
 
 

@@ -1014,6 +1014,25 @@ def main(argv=None):
                         help='Score bare echo, both directions of grounding and spoken instructions independently.')
     parser.add_argument('--teacher-exam', action='store_true',
                         help='Give the held-out generated math course exam without training.')
+    parser.add_argument('--list-stages', action='store_true',
+                        help='Print the developmental, visual PoC, and SSAT/SAT/GRE stage catalog as JSON and exit.')
+    parser.add_argument('--stages', action='store_true',
+                        help='Assess Piaget, visual PoC (MNIST/digits/letters/blocksworld), and SSAT/SAT/GRE stages.')
+    parser.add_argument('--band', nargs='+',
+                        choices=('all', 'piaget', 'visual', 'self', 'ethics', 'kindness', 'exams',
+                                 'piaget_sensorimotor', 'piaget_preoperational', 'piaget_concrete',
+                                 'perception_and_world', 'self_and_ethics', 'ssat', 'sat', 'gre'),
+                        help='Filter --stages by developmental, visual, self/ethics, or exam band (implies --stages).')
+    parser.add_argument('--stage', nargs='+',
+                        help='Filter --stages by specific stage name(s) (implies --stages).')
+    parser.add_argument('--modality', choices=('both', 'text', 'multimodal'), default='both',
+                        help='Filter --stages examples by modality (default: both).')
+    parser.add_argument('--split', choices=('train', 'validation', 'test'), default='test',
+                        help='Dataset split for --stages and --mnist (default: test).')
+    parser.add_argument('--mnist', action='store_true',
+                        help='Assess local MNIST digits from data/MNIST/raw (scene or numeric mode).')
+    parser.add_argument('--mirror', action='store_true',
+                        help='Run the multi-round interactive mirror self-recognition test.')
     parser.add_argument('--sustained-speed', action='store_true',
                         help='Run the 10-minute age-appropriate non-repeating curriculum speed test.')
     parser.add_argument('--duration', type=float, default=SUSTAINED_SPEED_SECONDS,
@@ -1031,8 +1050,18 @@ def main(argv=None):
         parser.error('--examples must be positive')
     if args.duration <= 0:
         parser.error('--duration must be positive')
-    if args.speed_only and (args.abilities or args.math or args.teacher_exam or args.synthetic_seed is not None):
-        parser.error('--speed-only conflicts with synthetic or math assessment')
+    if args.list_stages:
+        from AssessmentStages import stage_catalog
+        print(json.dumps(stage_catalog(), indent=2))
+        return
+    if args.stage:
+        from AssessmentStages import SPEC_BY_NAME
+        unknown = [name for name in args.stage if name not in SPEC_BY_NAME]
+        if unknown:
+            parser.error(f"unknown stage(s): {', '.join(unknown)}")
+    if args.speed_only and (args.abilities or args.math or args.teacher_exam or args.synthetic_seed is not None
+                            or args.stages or args.band or args.stage or args.mnist or args.mirror):
+        parser.error('--speed-only conflicts with synthetic, math, stage, mnist, or mirror assessment')
     if args.no_backprop:
         from tempfile import TemporaryDirectory
         from xml.etree import ElementTree as ET
@@ -1078,6 +1107,29 @@ def _assess(args, cfg_path, root):
         if args.math:
             from AssessmentMath import assess_math
             print(json.dumps(assess_math(model, args.synthetic_seed or 0, args.examples)))
+        if args.stages or args.band or args.stage:
+            print(json.dumps(assess_stages(
+                model,
+                bands=args.band,
+                stages=args.stage,
+                split=args.split,
+                seed=args.synthetic_seed or 0,
+                count=args.examples,
+                modality=args.modality,
+            )))
+        if args.mnist:
+            print(json.dumps(assess_mnist(
+                model,
+                split=args.split,
+                seed=args.synthetic_seed or 0,
+                count=args.examples,
+            )))
+        if args.mirror:
+            print(json.dumps(assess_mirror_interaction(
+                model,
+                rounds=max(2, args.examples),
+                seed=args.synthetic_seed or 0,
+            )))
         report = None
         if args.age and args.synthetic_seed is None and not args.speed_only:
             report = assess_age(model, all_rows=False)
@@ -1274,6 +1326,30 @@ def assess_ordered_wff(model, texts, size):
         results[mode] = dict(total=len(records), records=records,
                              **{key: sum(r[key] for r in records) for key in ('read','published','ordered','ordered_content')})
     return results
+
+
+def assess_stage(model, stage, **kwargs):
+    """Run one stage from ``AssessmentStages`` without mutating ``model``."""
+    from AssessmentStages import assess_stage as _assess_stage
+    return _assess_stage(model, stage, **kwargs)
+
+
+def assess_stages(model, **kwargs):
+    """Run selected developmental, visual, and exam stages without mutating ``model``."""
+    from AssessmentStages import assess_stages as _assess_stages
+    return _assess_stages(model, **kwargs)
+
+
+def assess_mnist(model, **kwargs):
+    """Run local MNIST digit assessment without mutating ``model``."""
+    from AssessmentStages import assess_mnist as _assess_mnist
+    return _assess_mnist(model, **kwargs)
+
+
+def assess_mirror_interaction(model, **kwargs):
+    """Run the multi-round interactive mirror self-recognition test without mutating ``model``."""
+    from AssessmentStages import assess_mirror_interaction as _assess_mirror_interaction
+    return _assess_mirror_interaction(model, **kwargs)
 
 
 if __name__ == '__main__':
