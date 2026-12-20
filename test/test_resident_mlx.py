@@ -330,3 +330,39 @@ def test_native_scan_rebinds_ports_without_warm_fx_construction():
             expected += x
         assert torch.equal(actual, x) and torch.equal(total, expected)
     assert len(engine.methods) == 1
+
+
+def test_member_split_preserves_open_and_commit_fake_ports():
+    from types import SimpleNamespace
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import ResidentStages, split_members, _rounds
+    from MemberCut import member_scan, observe_ordered
+
+    def program(*xs):
+        before = member_scan(list(xs), .03, .997)
+        carry = _rounds([before[0]], 1)
+        return tuple(member_scan([carry[0], *xs[1:]], .03, .997))
+
+    counts = torch.rand(19, 7)
+    args = (torch.rand(7, 4), torch.rand(3, 4), torch.rand(3, 4),
+            torch.rand(3), torch.zeros(3, dtype=torch.long), counts,
+            counts.sum(1, keepdim=True), counts > 0, torch.rand(19, 3) > .5,
+            torch.randint(7, counts.shape))
+    plan = make_fx(torch.func.functionalize(program), tracing_mode='fake')(*args)
+    marker, = [n for n in plan.graph.nodes if n.target == torch.ops.basicmodel.native_rounds.default]
+    arrays = SimpleNamespace(concatenate=torch.cat, async_eval=lambda *_: None)
+
+    def compile_region(module):
+        for n in module.graph.nodes:
+            if n.target == torch.ops.basicmodel.member_scan.default:
+                return split_members(module, n, compile_region,
+                                     lambda fn, specs: lambda *x: (*fn(*x), torch.tensor(True)), arrays)
+        return lambda *x: (*module(*x), torch.tensor(True))
+
+    stages = ResidentStages(plan, marker, compile_region, None, 1)
+    opened = stages.open(*args)
+    expected = observe_ordered(args, .03, .997)
+    assert torch.equal(opened[0], expected[0])
+    closed = stages.commit((opened[0],), *(args[i] for i in stages.pass_through), *opened[1:-1])
+    for got, want in zip(closed[:-1], observe_ordered((expected[0], *args[1:]), .03, .997), strict=True):
+        assert torch.equal(got, want)

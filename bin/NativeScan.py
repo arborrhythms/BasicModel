@@ -340,6 +340,14 @@ def compile_step(step, inputs, *, loop=None, round_methods=None):
     return ResidentStages(body, marker, compile_region, advance, loop.width)
 
 
+def _port(graph, original):
+    # An FX placeholder created by a graph split has no source metadata
+    # unless we copy it explicitly. Keep the original FakeTensor mode.
+    port = graph.placeholder(original.name)
+    port.meta.update(original.meta)
+    return port
+
+
 def split_members(module, marker, compile_region, compile_tile, mx):
     """Keep the member learner's recurrence out of the outer FX/MLX unroll.
 
@@ -360,7 +368,7 @@ def split_members(module, marker, compile_region, compile_tile, mx):
     g.output(tuple(env[n] for n in (*args, *saved)))
     enter = compile_region(torch.fx.GraphModule(module, g))
     g = torch.fx.Graph()
-    env = {n: g.placeholder(n.name) for n in (marker, *saved)}
+    env = {n: _port(g, n) for n in (marker, *saved)}
     for n in after:
         env[n] = g.node_copy(n, env.__getitem__)
     leave = compile_region(torch.fx.GraphModule(module, g))
@@ -368,7 +376,12 @@ def split_members(module, marker, compile_region, compile_tile, mx):
     def tile(*xs):
         return tuple(observe_ordered(xs, rate, keep))
 
-    specs = [n.meta['val'] for n in args]
+    specs = []
+    for n in args:
+        value = n.meta.get('val')
+        if not isinstance(value, torch.Tensor):
+            raise ValueError(f'member scan argument {n.name} lacks tensor metadata')
+        specs.append(value)
     length = specs[5].size(0)
     width = 16
     programs = {}
@@ -414,7 +427,7 @@ class ResidentStages:
 
         def region(inputs, instructions, outputs=None):
             g = torch.fx.Graph()
-            env = {n: g.placeholder(n.name) for n in inputs}
+            env = {n: _port(g, n) for n in inputs}
             for n in instructions:
                 if n.op != 'placeholder':
                     env[n] = g.node_copy(n, env.__getitem__)
