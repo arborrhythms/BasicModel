@@ -10788,3 +10788,53 @@ Merged `origin/codex/compact-attention-scan-reading` (`396c309a43`) into `main` 
 - **Gate 2 — Inductor `B=48 S=4` (`0.35` cap, `--rounds-per-commit 120 --prewarm --check-drain`):** Tripped `--require-warm` (`graphs: 2` on Brick 1 from `pump_start`/`pump_end` regions; `round_builds: 1` on Bricks 1–3). Exact `ROUND_MISS` diagnostic captured: `prim::Constant` `aten::clamp` ceiling differed across bricks (`913 → 915`, `991 → 999`, `1181 → 1201`; `5537–5562` instructions). Steady-like rates were `113.22 / 110.96 / 103.89 words/s` (`where_max_error: 0.0`, `all_done_tail: 0`, `waiting_for_peers: 664–828`, `driver 9,464 MiB`). Keep `roundsPerCommit=0`.
 - **Gate 3 — MPS `bf16` fresh `MM_early.xml` `age 1.00` (`--attention-downward`):** **PASS** — reload **`age 1.00`**, wall **`56.97s`**, `speed 1.616`, `chart_speed 5.136`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `Felix 10/11`.
 - **Gate 4 — MLX scan-only `--mlx-admit delegate` (`B=16 S=4`, `bf16`):** Rehearsal bricks 0–1 completed cleanly (`33.40s` / `35.04s`, `0.655473 / 0.701443`, `7.59 words/s` steady CPU reference). `ScanCatalog` lowered past `torch.export` and `to_edge_transform_and_lower` in **`~90s`** (down from **`>20m32s / 16.3 GiB RSS`**!) and stopped cleanly at the MLX partitioner on one unsupported op: `prims.copy_strided.default`.
+
+## Lesson rounds, echo and the flag sweep (`claude/defect-closure-round`, 2026-12-19)
+
+CPU on a Mac with 8 cores: `BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1`, unseeded, on `main` at `dd49747d2f` unless stated. Nothing was run on MPS.
+
+**Intermittent tests.** All were faults of the tests. Ten runs of each passed after the change.
+
+| Test | Cause | Before |
+|---|---|---|
+| `test_item14_tree_operators.py::test_dequeue_advances_which_entry_is_visualized` | Each read built a new untrained model, whose attention drew its own order. One read now visualizes, dequeues and visualizes. | about 1 in 12 failed |
+| `test_item14_tree_operators.py::test_full_grammar_returns_the_motor_emission_after_another_read` (the `p` read as `l`) | Percepts tied at exactly 1.0 are spelled by a deliberate draw (`FieldReverse.drawn`), so two realizations may differ. | 1 in 12 failed |
+| `test_attention_look_act.py`, the identical stroke | With no text grid the stroke's place is a raw offset, which can clamp to no stroke. | 72 of 400 repeats failed |
+
+**Cross-time gradient.** `test_opening_mux_and_temporal_product_have_no_cross_time_gradient` placed the clock one place's width after the codes, but `.where` holds two places. The mask was right. With `sparseGraph` a Pi reads concept activations and not the muxed wires, so the test now covers both inputs. Tolerances are unchanged; 10 of 10 runs pass in both.
+
+**Lesson rounds under the single pump.** `ComposeLessonStates.record` keeps detached device tensors, and `settle` reads them to the host once, when the lesson begins. The pump also never carried occupation through a rule (`PartsOfSpeech.update_flow`); `GraphTree` now does. `parallelWff` does not record rounds yet.
+
+**Echo.** The collapse in round 2 was a change of the text cut, not unstable learning. The boundary weight of `.` starts at -4.0 and rises by 0.259 every four readings, so at reading 61 the mark becomes a delimiter. A word and its mark are then two units; the chooser was taught on one, reaches the round limit and never acts. The weight crosses at the 61st reading whether the readings train or only evaluate. The test evaluated 19 words between rounds, which put the crossing in round 2. Evaluation now runs under `frozen_online_learning`, as the nanochat evaluation does. `test_echo_a_word_and_its_mark_with_its_own_looks` then passed 2 of 2 runs alone and once in each sweep below. Its three rounds stop at 57 training readings, so a fourth round would still cross.
+
+**Sigma/Pi coverage** on `BasicModel_dev4096.xml`: 21,267,080 of 23,427,026 = 90.78%. Outside Sigma/Pi:
+
+| Part | Parameters |
+|---|---:|
+| `LaneKernel` (six, each with a 448 x 448 `context`) | 1,209,600 |
+| `MeaningAction.readout` (448 x 896) | 401,408 |
+| `Codebook` | 262,144 |
+| `PlaceEntries` | 122,880 |
+| `MLPTransformChooser` | 63,673 |
+| `BytesFallbackEncoder` | 32,768 |
+| `MotorNetwork`: selection 16,200, `stm_scale` 11,239, other 330 | 27,769 |
+| `SparseMotor`: `pi` 8,608, `sigma` 8,608, tonic 1,076 | 18,292 |
+| `FieldReadout` | 16,217 |
+
+**Zero exponents.** No magnitude draw is proposed for `Pi4`: the sign of an exponent selects the pole (`routes = op.M.sign()`), while `Sigma4(nonneg=True)` already folds its draw with `abs`. The descent test passes with `columnNormalizedSigmaPi` off. With it on, the loss takes the mean of a Sigma whose columns are normalized, which is constant, so that half has no descent.
+
+**What the new defaults break.** `test_model_defaults`, `test_single_pump`, `test_sparse_*`, `test_item14_*`, `test_item17_*` and `test_item18_placement`: 18 failed, 649 passed with both flags on; 12 failed, 655 passed with both off. Another 11 errors in `test_item17_layers.py` in each run come from running outside a git checkout, and the file passes in one.
+
+| Fails with | Tests |
+|---|---|
+| `sparseGraph` | `test_item14_full_matrices.py` test_5, `test_item17_order_zero.py::test_the_order_zero_sigma_is_wired_and_not_penalized` |
+| `columnNormalizedSigmaPi` | `test_item14_unit_delay.py::test_opening_uses_present_concepts_and_close_can_read_one_step_back`, `test_item17_looks.py` test_38a, and in `test_item17_symbols.py` test_54bd, `test_a_kind_reads_its_members_own_symbol_to_the_field_it_read_before`, `test_batched_sigma_preserves_the_bound_field_and_its_gradients`, test_cert_4, test_cert_d, `test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_another` |
+| `columnNormalizedSigmaPi`, outside the named files | `test_constituent_lesson.py::test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer[sigma_pi]`, `test_item11_joint_candidates.py::test_paired_lesson_updates_shared_placement_and_survives_reload`, `test_item11_ergodic.py::test_wide_zero_exponents_have_consistent_descent_at_motor_rate` |
+
+The flag responsible was found by a third run with only `sparseGraph` on. Other failures appear with the flags on or off:
+
+- **From `9bb5e13eae`** (its parent `01bd478344` passes): `test_item14_tree_read.py::test_the_loops_round_gives_the_chooser_the_tree`, `test_item14_unit_delay.py::test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back`, `test_item17_word_said_back.py::test_the_answer_depends_on_the_spoken_request`.
+- **Already on `8b18c7f803`:** `test_item14_tree_read.py::test_clause_reads_modified_verb_then_object_then_subject`, `test_item17_echo.py::test_one_look_says_only_the_word_it_read`, `test_item17_look_network.py::test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read[sigma_pi]`, `test_item17_places.py::test_place_cones_expose_sensory_rows_without_allocating_concepts`.
+- **Already on `8b18c7f803`, varying between models:** `test_item17_code.py` test_48 (2 of 3 failed there), and the two echoes of `test_item17_echo.py` read whole. With its mark, a word is read back with a second word in place of the mark (`What.` as `WhatThat.`): 0 of 19 in 3 of 3 runs there. Without the mark, 7 to 19 of 19.
+- **Only with both flags off:** `test_item14_tree_evaluation.py::test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it`, 3 of 3; it passes with both on.
+- **Once in the sweep, then passing alone:** `test_item17_one_reconstruction.py::test_text_model_with_no_grammar_one_reconstruction_is_the_open_fields_inverse` and `test_item17_stacks.py::test_and_or_and_not_are_learned_and_read_back[conjunction]` with the flags off; `test_item14_single_output.py::test_c_the_answer_cost_gives_the_request_a_gradient[sigma_pi]` with them on, on a non-finite gradient of `ask_against_bias`.
