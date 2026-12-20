@@ -6439,7 +6439,10 @@ class BasicModel(BaseModel):
 
         meter = QueryWorkBudget(work_budget) if work is None else work
         reading_options = {'operands': operands} if operands else {}
-        if getattr(self, '_path_thinking', None) is not None:
+        # Closed interactive fields can use the same per-seat eligibility
+        # masks as focused training. Open questions still require the typed
+        # adapter to decide whether there is an advancing operation.
+        if getattr(self, '_path_thinking', None) is not None or not has_open_slots(meaning):
             reading_options['focused'] = True
             reading_options['chooser'] = self._selected_thought_chooser(meaning)
         opening_choice = None
@@ -15749,7 +15752,9 @@ class BasicModel(BaseModel):
         owner.chunk_row_table(TheDevice.get())
         mtm = owner.mtm
         if streams is not None:
-            mtm.reference_ledger.reserve_admission(streams, self.sentences_per_brick)
+            plan = getattr(self, '_active_stream_plan', None)
+            depth = plan.max_packed if plan is not None else self.sentences_per_brick
+            mtm.reference_ledger.reserve_admission(streams, depth)
             stm = getattr(self.conceptualSpace, 'stm', None)
             if stm is not None and hasattr(stm, 'reserve_pending_ids'):
                 stm.reserve_pending_ids(max(mtm.capacity, len(mtm.reference_ledger.entry_live)), device=TheDevice.get())

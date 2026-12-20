@@ -63,7 +63,7 @@ class _KeyCodes:
         self._free = []
         self._next = 0
 
-    def _structural(self, key):
+    def _structural(self, key, *, create=False):
         if type(key) is not tuple or not key or not isinstance(key[0], str):
             return None
         tag = self._TAGS.get(key[0])
@@ -72,7 +72,7 @@ class _KeyCodes:
                     and 0 <= key[2] < self._LOW):
                 space = self._spaces.get(key[1])
                 if space is None:
-                    if len(self._spaces) >= 1 << 18:
+                    if not create or len(self._spaces) >= 1 << 18:
                         return None
                     space = self._spaces[key[1]] = len(self._spaces)
                 return (tag << self._SHIFT) | (space << 40) | int(key[2])
@@ -93,7 +93,7 @@ class _KeyCodes:
         return None if record is None else record[0]
 
     def acquire(self, key):
-        code = self._structural(key)
+        code = self._structural(key, create=True)
         if code is not None:
             return code
         record = self._generic.get(key)
@@ -948,6 +948,10 @@ class ReferenceLedger(nn.Module):
             required = len(getattr(self, '_' + kind + '_table')) + additions
             while len(getattr(self, kind + '_live')) < required:
                 self._grow(kind)
+        # Match construction's event room for every reserved entry, without
+        # reading the device timeline occupancy to size an admission.
+        while len(self.event_live) < len(self.entry_live) * max(4, int(self.horizon)):
+            self._grow('event')
 
     def _grow(self, kind):
         """Cold import of a table larger than its initial capacity."""
@@ -1313,7 +1317,9 @@ class ReferenceLedger(nn.Module):
         occurrence = (second[..., 0] == C.OCCURRENCE) | (first[..., 0] == C.OCCURRENCE)
         address = torch.where(candidate | (second[..., 0] == C.OCCURRENCE), second[..., 1], first[..., 1])
         base = self._codes.lookup(('ltm', domain, 0))
-        code = torch.where(candidate, self._codes.lookup(('candidate', 0)), base) + address
+        # A read of an unknown domain cannot allocate a catalog entry.
+        occurrence_code = address + base if base is not None else torch.full_like(address, _NONE)
+        code = torch.where(candidate, address + self._codes.lookup(('candidate', 0)), occurrence_code)
         return self.resolve_seats(code, identities, candidate, occurrence)
 
     def resolve_seats(self, code, identities, candidate, occurrence):
@@ -1326,7 +1332,7 @@ class ReferenceLedger(nn.Module):
         named = match(E_KEY, token) & names.any(-1, keepdim=True)
         events = self.event_rows
         hit = self.event_live & (events[:, V_CODE] == code[..., None]) & (events[:, V_ROLE] == 0)
-        seats = events[:, V_SEAT].clamp(0, self.capacity - 1).expand_as(hit)
+        seats = events[:, V_SEAT].clamp(0, len(rows) - 1).expand_as(hit)
         actors = self.entry_live & (torch.zeros_like(direct, dtype=torch.long).scatter_add(-1, seats, hit.long()) > 0)
         oldest = torch.where(actors, rows[:, E_BIRTH], _BIG).argmin(-1)
         found = torch.where(actors.any(-1), oldest, -1)

@@ -250,3 +250,19 @@ def test_cache_rebinds_after_durable_capacity_changes(model):
             assert all(owner is durable for owner in owners(model))
     finally:
         durable.capacity = before
+
+
+def test_commit_maps_new_source_events_but_rejection_cannot_replace_them(model):
+    durable, mtm = model.ltm, resident(model, 16)
+    with mtm.resident_ideas(model):
+        store = model.symbolSpace.ltm_store
+        _, new = ideas(store, 1)
+        store._source_event_of_row = {0: 'committed'}
+    at = durable.index_of_row(new[0])
+    assert durable._source_event_map['committed'] == [at]
+    with pytest.raises(ValueError, match='reject'):
+        with mtm.resident_ideas(model):
+            model.symbolSpace.ltm_store._source_event_of_row = {0: 'refused'}
+            raise ValueError('reject')
+    assert durable._source_event_of_row[at] == 'committed'
+    assert 'refused' not in durable._source_event_map
