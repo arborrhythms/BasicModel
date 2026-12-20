@@ -149,12 +149,13 @@ class CodeDomain:
 
     @classmethod
     @torch.no_grad()
-    def snapshot(cls, owner, rows):
+    def snapshot(cls, owner, rows, *, percept_rows=None):
         from ConceptPlacement import positions
         native = positions(owner)[list(rows)]
         ids = torch.tensor([owner.concept_id_at_row(r) for r in rows], device=native.device)
         orders = ids.new_tensor([owner._row_order(r) for r in rows])
-        decoded = cross_order_codes(owner, rows) if len(orders.unique()) > 1 else native
+        decoded = (cross_order_codes(owner, rows, percept_rows=percept_rows)
+                   if len(orders.unique()) > 1 else native)
         # A positive common change of units preserves every comparison.
         decoded = decoded / decoded.amax(0).clamp_min(1)
         return cls(ids, orders, native, decoded)

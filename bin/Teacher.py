@@ -273,6 +273,25 @@ class Teacher:
         return self.teach_math_course(model, **options)
 
     @staticmethod
+    @torch.no_grad()
+    def teach_parthood(critic, *, epochs, rate=.1):
+        """Offline order transfer. Update only the supplied three-action critic."""
+        from types import SimpleNamespace
+        from LocalLearning import LocalTrainingStep
+        from ParthoodLesson import ACTIONS, branch, episode
+        if critic.names[:-1] != ACTIONS or epochs < 1:
+            raise ValueError('expected the parthood action menu and positive epochs')
+        lesson = branch(False, critic.cost_pi.device)
+        network = SimpleNamespace(critic=critic, write=None)
+        for _ in range(epochs):
+            tape, targets, _ = episode(lambda x: critic(x)[:, :-1], lesson, training=True)
+            update = LocalTrainingStep(rate)
+            update.cost_credit(network, tape, targets)
+            update.publish_offline()
+        from Assessment import assess_parthood
+        return assess_parthood(critic)
+
+    @staticmethod
     def teach_stage(model, cases, optimizer, *, previous_input: bool = False):
         """Train one lesson stage while cleanly scoping Data inputs/targets and contexts."""
         from What import What

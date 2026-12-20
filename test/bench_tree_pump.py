@@ -318,6 +318,20 @@ def main():
                     (Attends, ('run',))]:
                     for name in names:
                         patch.setattr(cls, name, timed(getattr(cls, name)))
+            # On CPU separate actual placement cost from whole-brick
+            # timing variance without instrumenting the rest of the pump.
+            if args.activation_placement and device.type == 'cpu' and not (
+                    args.profile or args.rounds_per_commit or os.getenv('MODEL_COMPILE') != 'none'):
+                from ConceptPlacement import PumpPlacement
+                def placement_clock(fn):
+                    def measured(*a, **kw):
+                        start = time.thread_time()
+                        result = fn(*a, **kw)
+                        counters['placement.' + fn.__name__] += time.thread_time() - start
+                        return result
+                    return measured
+                for name in ('observe', 'stage'):
+                    patch.setattr(PumpPlacement, name, placement_clock(getattr(PumpPlacement, name)))
             if args.profile_graph:
                 import ConceptEvidence, GraphPump, GraphTree, Salience
                 from ConceptPlacement import PumpPlacement
