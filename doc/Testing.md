@@ -11448,3 +11448,38 @@ All runs below ran sequentially on `ArborStudio.local` at `/private/tmp/arbor-ve
   - `mlx-native`: `source`, `counts`, `reconstruction`, `strokes`, `ring`, and `mtm` matched bitwise; **`parameters` diverged** (`9` tensors on Brick 0: `orders.{0..3}.candidate_weight`/`candidate_against`, `critic.cost_sigma`; `16` tensors on Brick 1 adding `field_pi.{0..3}.candidate_weight`, `downward.stages.0.sigma.weight`, `critic.cost_pi`).
   - `mlx-brick --unexplained-mass`: failed in `NativeScan.py:371` (`split_members`) `KeyError: 'val'`.
 - **Open MPS `bf16` mechanism tests (`stage5_learning.py`):** `33/40` passed on MPS `bf16`; `7` failed (`test_identity_credit.py` × 2, `test_parthood_lesson.py` × 4, `test_parallel_wff.py::test_bind_without_critic_and_saturated_or_wide_mention_banks`).
+
+## CPU investigation of the ArborStudio native blockers on db0b15c06a
+
+Run from BasicModel with the project virtual environment active. The CPU scan executes the functionalized ATen body that precedes MLX lowering. Its timing does not measure Metal.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_AMP=off MODEL_COMPILE=none BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_resident_mlx.py test/test_mlx_training.py test/test_doc_links.py test/test_document_covers.py --tb=short
+for amp in off bf16; do
+  MODEL_AMP=$amp python -m pytest -q test/test_identity_credit.py test/test_parthood_lesson.py test/test_parallel_wff.py::test_bind_without_critic_and_saturated_or_wide_mention_banks --tb=short
+done
+receipts=$(mktemp -d)
+BASICMODEL_MLX_LAYOUTS="$receipts/keys" MODEL_COMPILE=mlx-native python test/reference_scan.py --batch-size 2 --sentences-per-brick 4 --bricks 4 --seed 1 --no-backprop --sigma-pi-cost-critic --unexplained-mass --prewarm-native --require-warm
+for engine in reference-brick resident-cpu; do
+  python test/check_ring_parity.py --engine "$engine" --batch-size 2 --depth 2 --rounds 32 --out "$receipts/$engine"
+done
+MODEL_AMP=bf16 python test/check_ring_parity.py --engine resident-cpu --batch-size 2 --depth 2 --rounds 32 --out "$receipts/resident-bf16"
+MODEL_AMP=bf16 python test/check_ring_parity.py --engine scan-cpu --batch-size 2 --depth 2 --rounds 32 --audit-learning --out "$receipts/unit"
+MODEL_AMP=bf16 python test/check_ring_parity.py --engine scan-cpu --batch-size 2 --depth 2 --rounds 32 --audit-learning --unexplained-mass --out "$receipts/inherited"
+```
+
+**Member scan.** Rebuilding FX placeholders at resident stage boundaries and recursive member splits discarded the source FakeTensor. Both boundaries now copy metadata. Unknown tensor metadata fails closed. The CPU reproduction places a 19-member scan on either side of the recurrent marker and checks the 16+3 tiled results against ordered updates.
+
+**Warm reuse.** The fixed-layout inherited-bias regression shares one compiled body across four admissions with different values and tick counts, including a redundant temporary and a singleton stride change. The real B=2 S=4 run had four different layouts. For example, the field slice ended at 8209, 8221, 8224 and 8228. Each measured key matched its corresponding rehearsal JSON byte for byte. All four hit the cache, with zero steady graphs and zero rebuilds. Pruning reduced the first CPU directory from 8,712 slots and 418 ports to 8,431 slots and 398 ports. Writes, draw order and all carried slots remain live. Rehearsal now replays the member learner’s independent entropy stream for measurement within the same trial.
+
+The original B=48 Brick 3 miss did not reproduce on CPU even before pruning. Neither bias values nor buffer versions enter this key. For Antigravity, set `BASICMODEL_MLX_LAYOUTS` to a fresh directory for each diagnostic `mlx-native` run and compare 0003 with 0007 for changed instructions, port bindings or layouts. Disable the dumps for timing. Repeat `mlx-brick` with both bias options and the inherited ring check on Metal.
+
+**Ring carry.** Both FP32 reference paths and the BF16 resident CPU brick matched sequential execution bitwise for two bricks. The standalone CPU probe uses the actual live ports and functionalizes the recurrent body with autocast disabled, as in native lowering. It compares sequential and replay in separate processes with matching fresh training draws. It does not run the MLX compiler or DLPack transport.
+
+The sample count advances by the per-tick increment times the trip count. In-place sample sums travel as writable carries. Native transport synchronizes MPS before import, evaluates MLX outputs before export, then copies private accumulator results before publication. No missing transfer fence was evident in review. Metal reduction order, lowering and interop remain unverified. For the B=2 Metal retest, substitute `mlx-native` for `scan-cpu` in both audit commands. Look for `precommit.sigma.*`, `precommit.pi.*` and `precommit.Q.*` differences before attributing a published weight mismatch to BF16 rounding. The strict digest verdict remains in force. A mismatch prints names, dtypes, changed counts and maximum absolute errors and writes per-brick JSON.
+
+**Stage 5.** The targeted 20 mechanism cases passed on CPU with AMP off and BF16, before and after device alignment. Parthood indices now follow the native lesson table. Bind carries and rollback packets follow their owners. These fixtures previously mixed explicit CPU allocations with default-device tensors. No MPS traceback was available to confirm that this explains all seven failures. Rerun the same cases on ArborStudio without changing tolerances.
+
+**CPU receipts.** Both BF16 standalone scans matched sequential execution exactly over both bricks, including source, completion counts, reconstruction, strokes, cursors, MTM and all 351 named parameters. The unit-bias comparison included 34 additional pre-commit tensors, and inherited bias included 38 with the four Pi unused-mass vectors. CPU evidence rules out a reproducible carry error in these cases. It cannot distinguish an MLX lowering error from backend rounding on ArborStudio. The resident, training and two documentation suites passed 206 tests with one ExecuTorch experimental API warning. After adding the BF16 diagnostic test, the final `python -m pytest -q test/test_resident_mlx.py test/test_doc_links.py test/test_document_covers.py --tb=short` rerun passed 178 tests.
