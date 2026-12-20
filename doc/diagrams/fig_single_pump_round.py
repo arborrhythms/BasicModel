@@ -1,175 +1,112 @@
 #!/usr/bin/env python3
-"""Draw the default single-pump cognitive round sequence and timing diagram.
-
-Run standalone with ``python3 doc/diagrams/fig_single_pump_round.py`` or via
-``python3 doc/diagrams/gen_diagrams.py single_pump_round.svg``.
-"""
+"""Draw the single-pump cognitive round sequence diagram (Appendix C of FormalSpec)."""
 from html import escape
 
 from gen_diagrams import (
     BLUE, BLUE_DK, BLUE_L, GRN_DK, GRN_L, GRY, GRY_L, GRY_MID, MARKERS,
-    ORG, ORG_L, PURP, PURP_L, RED, RED_DK, RED_L, TEAL, TEAL_L,
+    ORG, ORG_L, PURP, PURP_L, RED_DK, RED_L, TEAL, TEAL_L,
     figure, line, ortho, rect, txt, write,
 )
 
 FILENAME = "single_pump_round.svg"
-MONO = "ui-monospace, SFMono-Regular, Menlo, monospace"
 
 
-def _badge(x, y, w, h, top, sub, fill, stroke):
-    return "\n".join((
-        rect(x, y, w, h, fill, stroke=stroke, sw=1.4, rx=6),
-        txt(x + w / 2, y + 19, escape(top), fs=12.5, fill=stroke, bold=True, ff=MONO),
-        txt(x + w / 2, y + 35, escape(sub), fs=10.5, fill=GRY),
-    ))
-
-
-def _label(x, y, text, color=BLUE_DK, anchor="middle", fs=11, bold=False, mono=False):
-    return txt(x, y, escape(text), anchor=anchor, fs=fs, fill=color,
-               bold=bold, ff=MONO if mono else None)
+def _label(x, y, text, color=BLUE_DK, anchor="middle", fs=19, bold=False):
+    return txt(x, y, escape(text), anchor=anchor, fs=fs, fill=color, bold=bold)
 
 
 def _msg(x1, x2, y, label, color=BLUE_DK, mid="arrd", dash="", sub=None):
-    parts = [ortho([(x1, y), (x2, y)], color=color, mid=mid, sw=1.8, dash=dash)]
+    parts = [ortho([(x1, y), (x2, y)], color=color, mid=mid, sw=2.2, dash=dash)]
     cx = (x1 + x2) / 2
-    parts.append(_label(cx, y - 7, label, color=color, fs=11, bold=True, mono=True))
+    parts.append(_label(cx, y - 9, label, color=color, fs=18.5, bold=True))
     if sub:
-        parts.append(_label(cx, y + 15, sub, color=GRY, fs=10.2))
+        parts.append(_label(cx, y + 21, sub, color=GRY, fs=16))
     return "\n".join(parts)
 
 
 def make():
-    W, H = 1440, 1004
-    lane_w = 152
+    W, H = 1440, 1010
+    lane_w = 196
     lanes = [
-        ("Host / Workers", "CPU", 102, GRY_L, GRY),
-        ("SensoryCortex (PS)", "GPU · cap 64", 278, BLUE_L, BLUE),
-        ("SparseGraph (CS)", "GPU · Π/Σ K=8", 460, TEAL_L, TEAL),
-        ("Attention & Critic", "GPU · σ/π", 646, PURP_L, PURP),
-        ("STM / Grammar", "GPU · roots", 830, ORG_L, ORG),
-        ("MotorCortex", "GPU · canvas", 1006, RED_L, RED_DK),
-        ("LocalLearning", "GPU → Packet", 1178, GRN_L, GRN_DK),
+        ("Input", 122, GRY_L, GRY),
+        ("Percepts (PS)", 344, BLUE_L, BLUE),
+        ("Graph (CS)", 566, TEAL_L, TEAL),
+        ("Attention / Q", 788, PURP_L, PURP),
+        ("STM / Grammar", 1010, ORG_L, ORG),
+        ("Motor / Memory", 1232, RED_L, RED_DK),
     ]
-    xs = [c[2] for c in lanes]
-    bx, bw = 1276, 140
+    xs = [c[1] for c in lanes]
     body = []
 
-    # Swimlane headers + vertical dashed lifelines
-    for title, tag, cx, fill, stroke in lanes:
-        body.append(rect(cx - lane_w / 2, 86, lane_w, 48, fill, stroke=stroke, sw=1.6, rx=7))
-        body.append(txt(cx, 107, escape(title), fs=12.5, fill=stroke, bold=True))
-        body.append(txt(cx, 124, escape(tag), fs=10.5, fill=GRY))
-        body.append(line(cx, 134, cx, 934, stroke=GRY_MID, sw=1.2, dash="5 5"))
+    # Swimlane headers + lifelines
+    for title, cx, fill, stroke in lanes:
+        body.append(rect(cx - lane_w / 2, 104, lane_w, 48, fill, stroke=stroke, sw=2.0, rx=8))
+        body.append(txt(cx, 136, escape(title), fs=21, fill=stroke, bold=True))
+        body.append(line(cx, 152, cx, 948, stroke=GRY_MID, sw=1.4, dash="6 6"))
 
-    # Brick open band (CPU -> GPU)
-    body.append(rect(22, 148, 1236, 56, "#f7f9fb", stroke=GRY_MID, sw=1.2, rx=7))
-    body.append(_label(34, 166, "BRICK OPEN (once / sentence)", color=GRY, anchor="start", fs=10.5, bold=True))
-    body.append(_msg(xs[0], xs[1], 184, "async H2D", color=BLUE, mid="arrb",
-                     sub="2 InputRows workers"))
-    body.append(rect(xs[1] + 18, 161, 412, 34, BLUE_L, stroke=BLUE, sw=1.2, rx=6))
-    body.append(_label(xs[1] + 224, 182, "open_look() · index_input · slice_stream_bank (cap 64 occ/lane)",
-                       color=BLUE_DK, fs=10.8, mono=True))
-    body.append(_badge(bx, 155, bw, 44, "once / sent", "no mask / no forget", "#f7f9fb", GRY))
+    # Opening Look
+    body.append(rect(24, 170, 1392, 74, "#f7f9fb", stroke=GRY_MID, sw=1.6, rx=8))
+    body.append(_label(40, 196, "OPENING LOOK (once per sentence)", color=GRY, anchor="start", fs=18, bold=True))
+    body.append(_msg(xs[0], xs[1], 218, "unmasked input", color=BLUE, mid="arrb"))
+    body.append(rect(xs[1] + 24, 188, 560, 42, BLUE_L, stroke=BLUE, sw=1.5, rx=7))
+    body.append(_label(xs[1] + 304, 216, "Index occurrences & opening field (no forgetting)", color=BLUE_DK, fs=18))
 
-    # Main GPU round enclosure
-    body.append(rect(184, 218, 1074, 622, "#ffffff", stroke=TEAL, sw=1.8, rx=10, op=0.88, dash="8 5"))
-    body.append(rect(198, 207, 468, 22, TEAL, rx=4))
-    body.append(_label(432, 222, "ONE PUMP ROUND (tick t · MPS bf16 Inductor · 0/0/0 host reads)",
-                       color="white", fs=11, bold=True))
+    # Main Round Box
+    body.append(rect(236, 264, 1180, 564, "#ffffff", stroke=TEAL, sw=2.2, rx=12, dash="10 6"))
+    body.append(rect(256, 248, 430, 30, TEAL, rx=6))
+    body.append(_label(471, 270, "ONE COGNITIVE ROUND (tick t)", color="white", fs=19, bold=True))
 
     # Stage 1: Ascent
-    body.append(rect(196, 240, 1050, 148, "#f0fbf8", stroke=TEAL, sw=1.1, rx=7, op=0.75))
-    body.append(_label(208, 259, "1. ASCENT  _pump_up()", color=TEAL, anchor="start", fs=12, bold=True))
-    body.append(_msg(xs[1], xs[2], 292, "select + gather", color=TEAL, mid="arrt",
-                     sub="2.19 ms · gate(expected)"))
-    body.append(rect(xs[2] - 66, 308, 412, 46, TEAL_L, stroke=TEAL, sw=1.5, rx=6))
-    body.append(_label(xs[2] + 140, 327, "concept[k] → Π[k] → sym[k] → Σ[k] → concept[k+1]",
-                       color=BLUE_DK, fs=11, bold=True, mono=True))
-    body.append(_label(xs[2] + 140, 345, "narrow K=8 + norm: 13.39 ms  ·  restore: 2.37 ms  ·  symbols: 0.41 ms",
-                       color=GRY, fs=10.2, mono=True))
-    body.append(_msg(xs[2], xs[6], 373, "opt: PumpPlacement.observe(symbols, active)",
-                     color=GRN_DK, mid="arrg", dash="6 4"))
-    body.append(_badge(bx, 290, bw, 46, "17.89 ms/rd*", "36.7% of diag", TEAL_L, TEAL))
+    body.append(rect(252, 290, 1148, 102, "#f0fbf8", stroke=TEAL, sw=1.4, rx=8))
+    body.append(_label(268, 316, "1. ASCENT", color=TEAL, anchor="start", fs=19, bold=True))
+    body.append(_msg(xs[1], xs[2], 350, "≤ 64 gated", color=TEAL, mid="arrt", sub="by expected"))
+    body.append(rect(xs[2] + 22, 316, 610, 52, TEAL_L, stroke=TEAL, sw=1.8, rx=7))
+    body.append(_label(xs[2] + 327, 349, "concept[k] → Π[k] → symbol[k] → Σ[k] → concept[k+1]",
+                       color=BLUE_DK, fs=19, bold=True))
 
-    # Stage 2: Attention & Proposal
-    body.append(rect(196, 398, 1050, 110, "#faf5fc", stroke=PURP, sw=1.1, rx=7, op=0.75))
-    body.append(_label(208, 417, "2. ATTENTION & PROPOSAL", color=PURP, anchor="start", fs=12, bold=True))
-    body.append(_msg(xs[2], xs[3], 446, "select_concept", color=PURP, mid="arrp",
-                     sub="1.43 ms · roots + proprio"))
-    body.append(rect(xs[3] - 68, 460, 410, 38, PURP_L, stroke=PURP, sw=1.5, rx=6))
-    body.append(_label(xs[3] + 137, 476, "propose leaf (0.40 ms) · _choose_round (4.64 ms)",
-                       color=BLUE_DK, fs=10.8, bold=True, mono=True))
-    body.append(_label(xs[3] + 137, 491, "OperatorCritic (0.30 ms) · policy sample · CostTape record",
-                       color=GRY, fs=10.1))
-    body.append(_badge(bx, 430, bw, 46, "6.46 ms/rd", "13.3% of diag", PURP_L, PURP))
+    # Stage 2: Attention & Q-Learning
+    body.append(rect(252, 404, 1148, 86, "#faf5fc", stroke=PURP, sw=1.4, rx=8))
+    body.append(_label(268, 430, "2. ATTENTION & PROPOSAL", color=PURP, anchor="start", fs=19, bold=True))
+    body.append(_msg(xs[2], xs[3], 456, "peak concept", color=PURP, mid="arrp"))
+    body.append(rect(xs[3] + 22, 424, 520, 48, PURP_L, stroke=PURP, sw=1.8, rx=7))
+    body.append(_label(xs[3] + 282, 455, "propose leaf · Q-critic · sample operator", color=BLUE_DK, fs=19))
 
     # Stage 3: Action & Edits
-    body.append(rect(196, 518, 1050, 106, "#fff8f1", stroke=ORG, sw=1.1, rx=7, op=0.75))
-    body.append(_label(208, 537, "3. ACTION & EDITS  (pre-edit snapshot committed_inputs)",
-                       color=ORG, anchor="start", fs=12, bold=True))
-    body.append(_msg(xs[3], xs[5], 564, "acting_now → GraphPump.act", color=RED_DK, mid="arrr",
-                     sub="0.15 ms off / 1.76 ms on · direct stroke to canvas"))
-    body.append(_msg(xs[3], xs[4], 600, "rule / swap / leaf", color=ORG, mid="arro",
-                     sub="attach (3.60 ms) · enqueue (3.72 ms)"))
-    body.append(rect(xs[4] + 18, 582, 344, 30, ORG_L, stroke=ORG, sw=1.2, rx=5))
-    body.append(_label(xs[4] + 190, 601, "opt: parallelWff → GraphPump.apply(request)",
-                       color=BLUE_DK, fs=10.3, mono=True))
-    body.append(_badge(bx, 548, bw, 46, "~7.47 ms/rd", "act + STM + push", ORG_L, ORG))
+    body.append(rect(252, 502, 1148, 104, "#fff8f1", stroke=ORG, sw=1.4, rx=8))
+    body.append(_label(268, 528, "3. ACTION & EDITS", color=ORG, anchor="start", fs=19, bold=True))
+    body.append(_msg(xs[3], xs[4], 556, "rule / swap / leaf", color=ORG, mid="arro", sub="update STM roots"))
+    body.append(_msg(xs[3], xs[5], 586, "act stroke", color=RED_DK, mid="arrr"))
 
-    # Stage 4: Opt-in Spec Hook (attentionDownward)
-    body.append(rect(196, 634, 1050, 56, "#f5eef8", stroke=PURP, sw=1.4, rx=7, dash="6 4"))
-    body.append(_label(208, 653, "4. OPT-IN SPEC HOOK  architecture.attentionDownward=false",
-                       color=PURP, anchor="start", fs=11.5, bold=True))
-    body.append(_msg(xs[3], xs[2], 672, "GraphPump.attend(current, emphasis, issuing)",
-                     color=PURP, mid="arrp", dash="6 4",
-                     sub="rides single descent below · currently GraphTree.attach-only"))
-    body.append(_badge(bx, 639, bw, 46, "opt-in spec", "0 extra pumps", PURP_L, PURP))
+    # Stage 4: Opt-in emphasis
+    body.append(rect(252, 618, 1148, 66, "#f5eef8", stroke=PURP, sw=1.6, rx=8, dash="7 5"))
+    body.append(_label(268, 646, "4. TOP-DOWN EMPHASIS (opt-in)", color=PURP, anchor="start", fs=18, bold=True))
+    body.append(_msg(xs[3], xs[2], 662, "add emphasis before descent", color=PURP, mid="arrp", dash="7 5"))
 
     # Stage 5: Single Descent
-    body.append(rect(196, 700, 1050, 94, "#f0fbf8", stroke=TEAL, sw=1.1, rx=7, op=0.75))
-    body.append(_label(208, 719, "5. SINGLE DESCENT  model.reverse(command)  [SS → CS → PS]",
-                       color=TEAL, anchor="start", fs=12, bold=True))
-    body.append(_msg(xs[4], xs[2], 742, "GraphPump.intent", color=TEAL, mid="arrt",
-                     sub="yields to visualize / extend root"))
-    body.append(_msg(xs[2], xs[1], 774, "Salience.above + manifest", color=BLUE, mid="arrb",
-                     sub="expected, focus → tick t+1"))
-    body.append(_msg(xs[2], xs[6], 768, "order_zero receipt (pre-attend input)",
-                     color=GRN_DK, mid="arrg", dash="6 4"))
-    body.append(_badge(bx, 724, bw, 46, "9.07 ms/rd", "18.6% of diag", TEAL_L, TEAL))
+    body.append(rect(252, 696, 1148, 116, "#f0fbf8", stroke=TEAL, sw=1.4, rx=8))
+    body.append(_label(268, 722, "5. SINGLE DESCENT  (SS → CS → PS)", color=TEAL, anchor="start", fs=19, bold=True))
+    body.append(_msg(xs[4], xs[2], 752, "intent / root", color=TEAL, mid="arrt"))
+    body.append(_msg(xs[2], xs[1], 784, "expected & focus → t+1", color=BLUE, mid="arrb"))
+    body.append(_msg(xs[2], xs[5], 768, "order-0 receipt", color=GRN_DK, mid="arrg", dash="7 5"))
 
-    # Stage 6: Rollover & Register
-    body.append(rect(xs[2] - 74, 804, 622, 28, GRY_L, stroke=GRY, sw=1.3, rx=5))
-    body.append(_label(xs[2] + 237, 822,
-                       "6. ROLLOVER & REGISTER · reset closed lanes · seal canvas · GraphPump.register",
-                       color=BLUE_DK, fs=10.6, bold=True, mono=True))
-    body.append(_badge(bx, 800, bw, 36, "~1–3 ms/rd", "carry → t+1", GRY_L, GRY))
+    # Brick end
+    body.append(rect(24, 846, 1392, 84, GRN_L, stroke=GRN_DK, sw=2.0, rx=8))
+    body.append(_label(40, 874, "6. ROLLOVER & BRICK-END COMMIT", color=GRN_DK, anchor="start", fs=19, bold=True))
+    body.append(_msg(xs[5], xs[0], 904, "local frame update · atomic commit check (forgetting runs only in Sleep)",
+                     color=GRN_DK, mid="arrg"))
 
-    # Brick End (Single Async Host Barrier)
-    body.append(rect(22, 856, 1236, 62, GRN_L, stroke=GRN_DK, sw=1.6, rx=7))
-    body.append(_label(34, 875, "BRICK END — SINGLE ASYNC HOST BARRIER (0/0/0 producer reads before / at / after)",
-                       color=GRN_DK, anchor="start", fs=11, bold=True))
-    body.append(_msg(xs[6], xs[0], 898,
-                     "LocalLearning.commit() + PumpPlacement.stage() + SparseGraph.adopt()  ·  1 BreakPacket",
-                     color=GRN_DK, mid="arrg",
-                     sub="atomic check: reject entire brick on non-finite / invalid proposal"))
-    body.append(_badge(bx, 864, bw, 46, "0.03 ms", "~33–37 KB packet", GRN_L, GRN_DK))
-
-    # Footer notes
-    body.append(txt(W / 2, 956,
-                    "* Synchronized diagnostic on ArborStudio B=48 S=4 (48.70 ms/rd total, pre-SensoryCortex index). "
-                    "Uninstrumented steady with 64-seat cortex: 110–115 words/s (0 steady graphs, ~97% GPU).",
-                    fs=12, fill=BLUE_DK))
-    body.append(txt(W / 2, 980,
-                    "Spec: doc/ModelLoop.md · doc/plans/2026-12-19-attention-downward-pass.md  |  "
-                    "Regenerate: python3 doc/diagrams/gen_diagrams.py single_pump_round.svg",
-                    fs=11.5, fill=GRY, italic=True))
+    body.append(txt(W / 2, H - 16, "One matched ascent and descent per cognitive tick; no separate thinking loop.",
+                    fs=18.5, fill=GRY, italic=True))
 
     drawing = figure(
         W, H,
         "Single-Pump Cognitive Round",
-        "Defaults: singlePump=true · sparseGraph=true · columnNormalizedSigmaPi=true · sensoryCortex=64 · MPS bf16 Inductor",
+        "Matched bottom-up perception and top-down expectation on one sparse graph",
         body, MARKERS,
     )
+    drawing = drawing.replace("height='44'", "height='54'", 1)
+    drawing = drawing.replace("y='29' text-anchor='middle' font-size='18'", "y='37' text-anchor='middle' font-size='26'", 1)
+    drawing = drawing.replace("y='66' text-anchor='middle' font-size='13'", "y='80' text-anchor='middle' font-size='19'", 1)
     return drawing.replace("<svg ", f'<svg viewBox="0 0 {W} {H}" ', 1)
 
 

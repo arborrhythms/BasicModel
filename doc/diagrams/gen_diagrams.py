@@ -363,128 +363,112 @@ def make_luminosity():
 # ownership"; the space sections) and the Spaces table in doc/Architecture.md.
 
 def make_vector_spaces():
-    W, H = 1440, 876
+    W, H = 1440, 960
     SANS = "Helvetica, Arial, sans-serif"
     defs = ("<defs>" + arrow_marker("arrd", BLUE_DK) + arrow_marker("arrb", BLUE)
             + arrow_marker("arrg", GRN) + arrow_marker("arro", ORG)
             + arrow_marker("arrp", PURP) + "</defs>")
     parts = [defs]
-    parts.append(txt(W//2, 40, "BasicModel Space Hierarchy", fs=30, fill="#222222", bold=True, ff=SANS))
-    parts.append(txt(W//2, 66, "Forward (ownership): IS → {PS, WS, SS, LS} → CS → OS  ·  "
-                     "Reverse: OS → SS → CS → {PS, WS} → IS  ·  "
-                     "CS is the sole reducer and owner of every commit", fs=14, fill=GRY))
+    parts.append(txt(W // 2, 46, "BasicModel Space Hierarchy", fs=36, fill="#222222", bold=True, ff=SANS))
+    parts.append(txt(W // 2, 80, "Forward: Input → {Part, Whole, Symbol} → Concept → Output  ·  Reverse: top-down descent",
+                     fs=20, fill=GRY))
 
-    def bullets(x, y, rows, fs=14.2, step=24, fill=BLUE_DK):
-        return [txt(x, y + i*step, "• " + r, anchor="start", fs=fs, fill=fill) for i, r in enumerate(rows)]
+    def bullets(x, y, rows, fs=20, step=31, fill=BLUE_DK):
+        return [txt(x, y + i * step, "• " + r, anchor="start", fs=fs, fill=fill) for i, r in enumerate(rows)]
 
-    def ortho(points, color=BLUE_DK, mid="arrd", sw=1.8, dash=""):
+    def ortho(points, color=BLUE_DK, mid="arrd", sw=2.4, dash=""):
         d = "M " + " L ".join(f"{px} {py}" for px, py in points)
         da = f" stroke-dasharray='{dash}'" if dash else ""
         return (f"<path d='{d}' fill='none' stroke='{color}' stroke-width='{sw}'{da}"
                 f" marker-end='url(#{mid})'/>")
 
-    def space(x, y, w, h, code, label, rows, fill, stroke_col, step=24):
-        out = [rect(x, y, w, h, fill, stroke=stroke_col, sw=1.8, rx=10),
-               txt(x + 20, y + 36, code, anchor="start", fs=28, fill=stroke_col, bold=True),
-               txt(x + 22 + 26 * len(code), y + 36, label, anchor="start", fs=20, fill=BLUE_DK, bold=True)]
-        return out + bullets(x + 18, y + 70, rows, step=step)
+    def space(x, y, w, h, code, label, rows, fill, stroke_col, step=31):
+        out = [rect(x, y, w, h, fill, stroke=stroke_col, sw=2.2, rx=12),
+               txt(x + 20, y + 42, code, anchor="start", fs=30, fill=stroke_col, bold=True),
+               txt(x + 24 + 26 * len(code), y + 41, label, anchor="start", fs=24, fill=BLUE_DK, bold=True)]
+        return out + bullets(x + 20, y + 84, rows, fs=19.5, step=step)
 
     # InputSpace above the perceptual towers.
-    ix, iy, iw, ih = 380, 88, 200, 48
-    parts.append(rect(ix, iy, iw, ih, BLUE_L, stroke=BLUE, sw=2, rx=10))
-    parts.append(txt(ix + iw//2, iy + 31, "InputSpace (IS)", fs=18, fill=BLUE_DK, bold=True))
+    ix, iy, iw, ih = 320, 108, 320, 56
+    parts.append(rect(ix, iy, iw, ih, BLUE_L, stroke=BLUE, sw=2.4, rx=12))
+    parts.append(txt(ix + iw // 2, iy + 36, "InputSpace (IS)", fs=24, fill=BLUE_DK, bold=True))
 
     # Perceptual container: two peer towers, no PS -> WS edge.
-    px0, py0, pw, ph = 40, 176, 880, 318
-    parts.append(rect(px0, py0, pw, ph, "#eef6fb", stroke=BLUE, sw=2, rx=14))
-    parts.append(txt(px0 + pw//2, py0 + 32, "Perceptual Spaces", fs=18, fill=BLUE_DK, bold=True))
-    parts.append(txt(px0 + pw//2, py0 + ph - 10, "peers: the input fans to both towers; no PS → WS edge",
-                     fs=12.5, fill=BLUE_DK, italic=True))
-    ps = (70, 228, 400, 230)
-    ws = (490, 228, 400, 230)
+    px0, py0, pw, ph = 30, 204, 900, 344
+    parts.append(rect(px0, py0, pw, ph, "#eef6fb", stroke=BLUE, sw=2.2, rx=14))
+    parts.append(txt(px0 + pw // 2, py0 + 38, "Perceptual Spaces", fs=26, fill=BLUE_DK, bold=True))
+    parts.append(txt(px0 + pw // 2, py0 + ph - 14, "peers: input fans to both towers; no PS → WS edge",
+                     fs=18, fill=BLUE_DK, italic=True))
+    ps = (54, 258, 412, 246)
+    ws = (494, 258, 412, 246)
     parts += space(*ps, "PS", "Part Space", [
-        "bottom-up synthesis of ordered parts",
-        "native radix ids and ordered witnesses",
-        "code = max of constituent codes",
-        "one percept store; ids decide presence",
-        "no learned fold inside the tower",
-        "the ordered witness gives the exact reverse",
+        "bottom-up ordered atoms",
+        "starts from zero (synthesis)",
+        "code = max of parts",
+        "witness gives exact reverse",
+        "no learned fold inside tower",
     ], BLUE_L, BLUE)
     parts += space(*ws, "WS", "Whole Space", [
-        "top-down division by primitive properties",
-        "one property codebook (ASCII classes)",
-        "max over allowed primitives per position",
-        "min pervasion over a run",
-        "no perceptual pi layer",
-        "reads conceptual context as its input",
+        "top-down primitive properties",
+        "starts from one (analysis)",
+        "maximal constant-type runs",
+        "coarser low-frequency basis",
+        "reads conceptual context",
     ], GRN_L, GRN)
 
-    # Symbol and language: references, grammar and its scheduling.
-    sx0, sy0, sw0, sh0 = 950, 176, 450, 318
-    parts.append(rect(sx0, sy0, sw0, sh0, "#fdf5ec", stroke=ORG, sw=2, rx=14))
-    parts.append(txt(sx0 + sw0//2, sy0 + 32, "Symbol and Language", fs=18, fill=BLUE_DK, bold=True))
-    ls = (970, 216, 410, 96)
-    ss = (970, 326, 410, 136)
-    parts.append(rect(*ls, "#fff", stroke=ORG, sw=1.5, rx=10))
-    parts.append(txt(ls[0] + 18, ls[1] + 30, "LS", anchor="start", fs=22, fill=ORG, bold=True))
-    parts.append(txt(ls[0] + 58, ls[1] + 30, "LanguageSpace", anchor="start", fs=18, fill=BLUE_DK, bold=True))
-    parts += bullets(ls[0] + 18, ls[1] + 58, [
-        "scheduling: chooses grammar operations",
-        "returns choice tensors; CS applies them",
-    ], fs=13.5, step=22)
-    parts.append(rect(*ss, ORG_L, stroke=ORG, sw=1.5, rx=10))
-    parts.append(txt(ss[0] + 18, ss[1] + 30, "SS", anchor="start", fs=22, fill=ORG, bold=True))
-    parts.append(txt(ss[0] + 58, ss[1] + 30, "SymbolSpace", anchor="start", fs=18, fill=BLUE_DK, bold=True))
-    parts += bullets(ss[0] + 18, ss[1] + 58, [
-        "zero-dimensional references to CS concepts",
-        "LanguageLayer: compose, thought, generate",
-        "TruthLayer; LTM0, the occurrence store",
-        "no percept codebook, no atomic forward",
-    ], fs=13.5, step=21)
+    # SymbolSpace only (no LanguageSpace).
+    ss = (964, 204, 446, 344)
+    parts.append(rect(*ss, ORG_L, stroke=ORG, sw=2.2, rx=14))
+    parts.append(txt(ss[0] + 24, ss[1] + 46, "SS", anchor="start", fs=32, fill=ORG, bold=True))
+    parts.append(txt(ss[0] + 82, ss[1] + 44, "SymbolSpace", anchor="start", fs=26, fill=BLUE_DK, bold=True))
+    parts += bullets(ss[0] + 24, ss[1] + 98, [
+        "zero-dim references to CS",
+        "grammar: compose, thought,",
+        "  and generate operations",
+        "selects rule choices → CS",
+        "TruthLayer and LTM0 store",
+        "no percept codebook",
+    ], fs=20.5, step=35)
 
-    # ConceptualSpace: the sole reducer.
-    cx0, cy0, cw0, ch0 = 190, 556, 1060, 200
-    parts.append(rect(cx0, cy0, cw0, ch0, "#f5eef8", stroke=PURP, sw=2, rx=14))
-    parts.append(txt(cx0 + 24, cy0 + 36, "Conceptual Space (CS)", anchor="start", fs=22, fill=PURP, bold=True))
-    parts += bullets(cx0 + 24, cy0 + 70, [
-        "sole reducer: commits concepts, STM and grammar transactions (CSsub, CSsym, CSLang)",
-        "concept dictionary: code = signed activation × softplus(atom); two symbols per concept",
-        "definitions: pi (conjunctive) only at order 0, sigma (disjunctive) at every order",
-        "ConceptAllocator: ids and ordered records; ConceptualAttentionLayer relation store; LTM1",
-        "STM (8 chunks) · MTM (tokens, familiar tier) · ActivationPredictor (expectation)",
-    ], step=26)
+    # ConceptualSpace: sole reducer / truth space.
+    cx0, cy0, cw0, ch0 = 120, 622, 1200, 212
+    parts.append(rect(cx0, cy0, cw0, ch0, "#f5eef8", stroke=PURP, sw=2.4, rx=14))
+    parts.append(txt(cx0 + 28, cy0 + 42, "Conceptual Space (CS) — Truth Space [-1, 1]",
+                     anchor="start", fs=26, fill=PURP, bold=True))
+    parts += bullets(cx0 + 28, cy0 + 84, [
+        "sole reducer: commits concepts, STM trees, and grammar operations",
+        "stacked orders: Π makes things, Σ makes kinds, Not gives opposition",
+        "STM (pending roots) · MTM (bound links) · LTM1 (relations)",
+        "expectation and luminosity: signed evidence (for, against) in [-1, 1]",
+    ], fs=20.5, step=33)
 
     # OutputSpace below.
-    ox, oy, ow, oh = 620, 790, 200, 48
-    parts.append(rect(ox, oy, ow, oh, ORG_L, stroke=ORG, sw=2, rx=10))
-    parts.append(txt(ox + ow//2, oy + 31, "OutputSpace (OS)", fs=18, fill=ORG, bold=True))
+    ox, oy, ow, oh = 560, 868, 320, 56
+    parts.append(rect(ox, oy, ow, oh, ORG_L, stroke=ORG, sw=2.4, rx=12))
+    parts.append(txt(ox + ow // 2, oy + 36, "OutputSpace (OS)", fs=24, fill=ORG, bold=True))
 
     # Forward arrows.
-    ps_c, ws_c = ps[0] + ps[2]//2, ws[0] + ws[2]//2
-    parts.append(ortho([(ix + 50, iy + ih), (ix + 50, 156), (ps_c, 156), (ps_c, ps[1])], BLUE, "arrb"))
-    parts.append(ortho([(ix + 150, iy + ih), (ix + 150, 156), (ws_c, 156), (ws_c, ws[1])], GRN, "arrg"))
+    ps_c, ws_c = ps[0] + ps[2] // 2, ws[0] + ws[2] // 2
+    parts.append(ortho([(ix + 90, iy + ih), (ix + 90, 184), (ps_c, 184), (ps_c, ps[1])], BLUE, "arrb"))
+    parts.append(ortho([(ix + 230, iy + ih), (ix + 230, 184), (ws_c, 184), (ws_c, ws[1])], GRN, "arrg"))
     parts.append(ortho([(ps_c, ps[1] + ps[3]), (ps_c, cy0)], BLUE, "arrb"))
     parts.append(ortho([(ws_c, ws[1] + ws[3]), (ws_c, cy0)], GRN, "arrg"))
-    parts.append(ortho([(cx0 + cw0//2, cy0 + ch0), (cx0 + cw0//2, oy)], ORG, "arro"))
-    # CS <-> SS: symbolicOrder reads CS -> SS -> CS; SS hands its result to LS.
-    up_x, down_x = 1080, 1160
+    parts.append(ortho([(cx0 + cw0 // 2, cy0 + ch0), (cx0 + cw0 // 2, oy)], ORG, "arro"))
+
+    # CS <-> SS bidirectional arrows.
+    up_x, down_x = 1110, 1200
     parts.append(ortho([(up_x, cy0), (up_x, ss[1] + ss[3])], PURP, "arrp"))
     parts.append(ortho([(down_x, ss[1] + ss[3]), (down_x, cy0)], ORG, "arro"))
-    parts.append(txt(down_x + 10, 524, "symbolicOrder × (CS → SS → CS)", anchor="start", fs=12.5, fill=BLUE_DK, italic=True))
-    parts.append(ortho([(1300, ss[1]), (1300, ls[1] + ls[3])], ORG, "arro"))
-    # LS returns choices; CS applies them (the CSLang transaction).
-    parts.append(ortho([(ls[0] + ls[2], ls[1] + ls[3]//2), (1418, ls[1] + ls[3]//2),
-                        (1418, cy0 + 120), (cx0 + cw0, cy0 + 120)], ORG, "arro"))
-    parts.append(txt(1334, cy0 + 112, "choices (CSLang)", fs=12.5, fill=BLUE_DK, italic=True))
-    # Conceptual pass-back: attention to PS (positive floor), context to WS.
-    parts.append(ortho([(ps_c - 60, cy0), (ps_c - 60, ps[1] + ps[3])], PURP, "arrp", sw=2.2, dash="8,5"))
-    parts.append(ortho([(ws_c + 90, cy0), (ws_c + 90, ws[1] + ws[3])], PURP, "arrp", sw=2.2, dash="8,5"))
-    parts.append(txt(ps_c - 70, 524, "attention (positive floor)", anchor="end", fs=12.5, fill=PURP, italic=True))
-    parts.append(txt(ws_c + 100, 524, "conceptual context", anchor="start", fs=12.5, fill=PURP, italic=True))
+    parts.append(txt(down_x + 14, 594, "choices and symbols", anchor="start", fs=19, fill=BLUE_DK, italic=True))
 
-    parts.append(txt(40, H - 12, "solid: forward · dashed: conceptual pass-back · "
-                     "sources: Spaces.md (Overview, ownership), Architecture.md (Spaces)",
-                     anchor="start", fs=12, fill=GRY, italic=True))
+    # Conceptual pass-back dashed arrows.
+    parts.append(ortho([(ps_c - 64, cy0), (ps_c - 64, ps[1] + ps[3])], PURP, "arrp", sw=2.4, dash="9,6"))
+    parts.append(ortho([(ws_c + 64, cy0), (ws_c + 64, ws[1] + ws[3])], PURP, "arrp", sw=2.4, dash="9,6"))
+    parts.append(txt(ps_c - 78, 594, "attention", anchor="end", fs=19, fill=PURP, italic=True))
+    parts.append(txt(ws_c + 78, 594, "context", anchor="start", fs=19, fill=PURP, italic=True))
+
+    parts.append(txt(W // 2, H - 12, "solid: forward / commit  ·  dashed: top-down attention and context",
+                     fs=18, fill=GRY, italic=True))
     return svg(W, H, "\n".join(parts))
 
 
@@ -564,7 +548,7 @@ def make_reference_architecture():
 
     sb = (800, 236, 340, 164)
     lang = get("SymbolSpace", "language/grammar")
-    parts += box(*sb, "SymbolSpace + LanguageSpace", [
+    parts += box(*sb, "SymbolSpace", [
         f"grammar: {lang}",
         f"LTM0 occurrence store: {num(get('SymbolSpace', 'ltmCapacity'))} rows",
         "references to CS concepts",

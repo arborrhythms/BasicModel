@@ -219,6 +219,9 @@ HEAD_COMPACT = '''#set document(title: "{title}")
 #set page(paper: "us-letter", margin: 0.75in, numbering: "1")
 #set text(size: 12.5pt)
 #set par(justify: true)
+#show heading.where(level: 1): set text(size: 22pt, weight: "bold")
+#show heading.where(level: 2): set text(size: 15pt, weight: "bold")
+#show heading.where(level: 3): set text(size: 13pt, weight: "bold")
 #show raw.where(block: true): set text(size: 10.5pt)
 #show table: set text(size: 11pt)
 #show link: set text(fill: rgb("#1a4f8b"))
@@ -260,6 +263,15 @@ def main():
     args.work.mkdir(parents=True, exist_ok=True)
     source = args.work / (args.output.stem + '.typ')
     header = HEAD_COMPACT if args.compact else HEAD
+    if args.compact:
+        app_idx = body.find('\n== Appendix ')
+        if app_idx != -1:
+            head_part, app_part = body[:app_idx], body[app_idx:]
+            app_part = re.sub(r'\n(== Appendix [^\n]+)', r'\n#pagebreak(weak: true)\n\1', app_part)
+            body = (head_part
+                    + '\n#set page(flipped: true, margin: 0.5in)\n'
+                    + '#set image(width: 100%, height: 6.2in, fit: "contain")\n'
+                    + app_part)
     source.write_text(''.join(imports) + header.format(title=args.title) + body, encoding='utf-8')
     try:
         typst.compile(str(source), output=str(args.output), root=str(root))

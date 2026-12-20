@@ -1,121 +1,71 @@
-<svg viewBox="0 0 1440 1004" width='1440' height='1004' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' >
-  <rect width='1440' height='1004' fill='#fafafa'/>
+<svg viewBox="0 0 1440 1010" width='1440' height='1010' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' >
+  <rect width='1440' height='1010' fill='#fafafa'/>
 <defs><marker id='arrd' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2c3e50'/></marker><marker id='arrb' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2980b9'/></marker><marker id='arrg' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#27ae60'/></marker><marker id='arro' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#ca6f1e'/></marker><marker id='arrp' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#8e44ad'/></marker><marker id='arrr' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#c0392b'/></marker><marker id='arrt' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#16a085'/></marker></defs>
-<rect x='0' y='0' width='1440' height='44' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
-<text x='720' y='29' text-anchor='middle' font-size='18' fill='white' font-weight='bold'>Single-Pump Cognitive Round</text>
-<text x='720' y='66' text-anchor='middle' font-size='13' fill='#626567' font-style='italic'>Defaults: singlePump=true · sparseGraph=true · columnNormalizedSigmaPi=true · sensoryCortex=64 · MPS bf16 Inductor</text>
-<rect x='26.0' y='86' width='152' height='48' fill='#f2f3f4' fill-opacity='1.0' rx='7' stroke='#626567' stroke-width='1.6'/>
-<text x='102' y='107' text-anchor='middle' font-size='12.5' fill='#626567' font-weight='bold'>Host / Workers</text>
-<text x='102' y='124' text-anchor='middle' font-size='10.5' fill='#626567'>CPU</text>
-<line x1='102' y1='134' x2='102' y2='934' stroke='#aab7b8' stroke-width='1.2' stroke-dasharray='5 5'/>
-<rect x='202.0' y='86' width='152' height='48' fill='#d6eaf8' fill-opacity='1.0' rx='7' stroke='#2980b9' stroke-width='1.6'/>
-<text x='278' y='107' text-anchor='middle' font-size='12.5' fill='#2980b9' font-weight='bold'>SensoryCortex (PS)</text>
-<text x='278' y='124' text-anchor='middle' font-size='10.5' fill='#626567'>GPU · cap 64</text>
-<line x1='278' y1='134' x2='278' y2='934' stroke='#aab7b8' stroke-width='1.2' stroke-dasharray='5 5'/>
-<rect x='384.0' y='86' width='152' height='48' fill='#d1f2eb' fill-opacity='1.0' rx='7' stroke='#16a085' stroke-width='1.6'/>
-<text x='460' y='107' text-anchor='middle' font-size='12.5' fill='#16a085' font-weight='bold'>SparseGraph (CS)</text>
-<text x='460' y='124' text-anchor='middle' font-size='10.5' fill='#626567'>GPU · Π/Σ K=8</text>
-<line x1='460' y1='134' x2='460' y2='934' stroke='#aab7b8' stroke-width='1.2' stroke-dasharray='5 5'/>
-<rect x='570.0' y='86' width='152' height='48' fill='#e8daef' fill-opacity='1.0' rx='7' stroke='#8e44ad' stroke-width='1.6'/>
-<text x='646' y='107' text-anchor='middle' font-size='12.5' fill='#8e44ad' font-weight='bold'>Attention &amp; Critic</text>
-<text x='646' y='124' text-anchor='middle' font-size='10.5' fill='#626567'>GPU · σ/π</text>
-<line x1='646' y1='134' x2='646' y2='934' stroke='#aab7b8' stroke-width='1.2' stroke-dasharray='5 5'/>
-<rect x='754.0' y='86' width='152' height='48' fill='#fdebd0' fill-opacity='1.0' rx='7' stroke='#ca6f1e' stroke-width='1.6'/>
-<text x='830' y='107' text-anchor='middle' font-size='12.5' fill='#ca6f1e' font-weight='bold'>STM / Grammar</text>
-<text x='830' y='124' text-anchor='middle' font-size='10.5' fill='#626567'>GPU · roots</text>
-<line x1='830' y1='134' x2='830' y2='934' stroke='#aab7b8' stroke-width='1.2' stroke-dasharray='5 5'/>
-<rect x='930.0' y='86' width='152' height='48' fill='#fadbd8' fill-opacity='1.0' rx='7' stroke='#922b21' stroke-width='1.6'/>
-<text x='1006' y='107' text-anchor='middle' font-size='12.5' fill='#922b21' font-weight='bold'>MotorCortex</text>
-<text x='1006' y='124' text-anchor='middle' font-size='10.5' fill='#626567'>GPU · canvas</text>
-<line x1='1006' y1='134' x2='1006' y2='934' stroke='#aab7b8' stroke-width='1.2' stroke-dasharray='5 5'/>
-<rect x='1102.0' y='86' width='152' height='48' fill='#d5f5e3' fill-opacity='1.0' rx='7' stroke='#1a7a38' stroke-width='1.6'/>
-<text x='1178' y='107' text-anchor='middle' font-size='12.5' fill='#1a7a38' font-weight='bold'>LocalLearning</text>
-<text x='1178' y='124' text-anchor='middle' font-size='10.5' fill='#626567'>GPU → Packet</text>
-<line x1='1178' y1='134' x2='1178' y2='934' stroke='#aab7b8' stroke-width='1.2' stroke-dasharray='5 5'/>
-<rect x='22' y='148' width='1236' height='56' fill='#f7f9fb' fill-opacity='1.0' rx='7' stroke='#aab7b8' stroke-width='1.2'/>
-<text x='34' y='166' text-anchor='start' font-size='10.5' fill='#626567' font-weight='bold'>BRICK OPEN (once / sentence)</text>
-<path d='M 102 184 L 278 184' fill='none' stroke='#2980b9' stroke-width='1.8' marker-end='url(#arrb)'/>
-<text x='190.0' y='177' text-anchor='middle' font-size='11' fill='#2980b9' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>async H2D</text>
-<text x='190.0' y='199' text-anchor='middle' font-size='10.2' fill='#626567'>2 InputRows workers</text>
-<rect x='296' y='161' width='412' height='34' fill='#d6eaf8' fill-opacity='1.0' rx='6' stroke='#2980b9' stroke-width='1.2'/>
-<text x='502' y='182' text-anchor='middle' font-size='10.8' fill='#2c3e50' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>open_look() · index_input · slice_stream_bank (cap 64 occ/lane)</text>
-<rect x='1276' y='155' width='140' height='44' fill='#f7f9fb' fill-opacity='1.0' rx='6' stroke='#626567' stroke-width='1.4'/>
-<text x='1346.0' y='174' text-anchor='middle' font-size='12.5' fill='#626567' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>once / sent</text>
-<text x='1346.0' y='190' text-anchor='middle' font-size='10.5' fill='#626567'>no mask / no forget</text>
-<rect x='184' y='218' width='1074' height='622' fill='#ffffff' fill-opacity='0.88' rx='10' stroke='#16a085' stroke-width='1.8' stroke-dasharray='8 5'/>
-<rect x='198' y='207' width='468' height='22' fill='#16a085' fill-opacity='1.0' rx='4'/>
-<text x='432' y='222' text-anchor='middle' font-size='11' fill='white' font-weight='bold'>ONE PUMP ROUND (tick t · MPS bf16 Inductor · 0/0/0 host reads)</text>
-<rect x='196' y='240' width='1050' height='148' fill='#f0fbf8' fill-opacity='0.75' rx='7' stroke='#16a085' stroke-width='1.1'/>
-<text x='208' y='259' text-anchor='start' font-size='12' fill='#16a085' font-weight='bold'>1. ASCENT  _pump_up()</text>
-<path d='M 278 292 L 460 292' fill='none' stroke='#16a085' stroke-width='1.8' marker-end='url(#arrt)'/>
-<text x='369.0' y='285' text-anchor='middle' font-size='11' fill='#16a085' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>select + gather</text>
-<text x='369.0' y='307' text-anchor='middle' font-size='10.2' fill='#626567'>2.19 ms · gate(expected)</text>
-<rect x='394' y='308' width='412' height='46' fill='#d1f2eb' fill-opacity='1.0' rx='6' stroke='#16a085' stroke-width='1.5'/>
-<text x='600' y='327' text-anchor='middle' font-size='11' fill='#2c3e50' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>concept[k] → Π[k] → sym[k] → Σ[k] → concept[k+1]</text>
-<text x='600' y='345' text-anchor='middle' font-size='10.2' fill='#626567' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>narrow K=8 + norm: 13.39 ms  ·  restore: 2.37 ms  ·  symbols: 0.41 ms</text>
-<path d='M 460 373 L 1178 373' fill='none' stroke='#1a7a38' stroke-width='1.8' stroke-dasharray='6 4' marker-end='url(#arrg)'/>
-<text x='819.0' y='366' text-anchor='middle' font-size='11' fill='#1a7a38' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>opt: PumpPlacement.observe(symbols, active)</text>
-<rect x='1276' y='290' width='140' height='46' fill='#d1f2eb' fill-opacity='1.0' rx='6' stroke='#16a085' stroke-width='1.4'/>
-<text x='1346.0' y='309' text-anchor='middle' font-size='12.5' fill='#16a085' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>17.89 ms/rd*</text>
-<text x='1346.0' y='325' text-anchor='middle' font-size='10.5' fill='#626567'>36.7% of diag</text>
-<rect x='196' y='398' width='1050' height='110' fill='#faf5fc' fill-opacity='0.75' rx='7' stroke='#8e44ad' stroke-width='1.1'/>
-<text x='208' y='417' text-anchor='start' font-size='12' fill='#8e44ad' font-weight='bold'>2. ATTENTION &amp; PROPOSAL</text>
-<path d='M 460 446 L 646 446' fill='none' stroke='#8e44ad' stroke-width='1.8' marker-end='url(#arrp)'/>
-<text x='553.0' y='439' text-anchor='middle' font-size='11' fill='#8e44ad' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>select_concept</text>
-<text x='553.0' y='461' text-anchor='middle' font-size='10.2' fill='#626567'>1.43 ms · roots + proprio</text>
-<rect x='578' y='460' width='410' height='38' fill='#e8daef' fill-opacity='1.0' rx='6' stroke='#8e44ad' stroke-width='1.5'/>
-<text x='783' y='476' text-anchor='middle' font-size='10.8' fill='#2c3e50' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>propose leaf (0.40 ms) · _choose_round (4.64 ms)</text>
-<text x='783' y='491' text-anchor='middle' font-size='10.1' fill='#626567'>OperatorCritic (0.30 ms) · policy sample · CostTape record</text>
-<rect x='1276' y='430' width='140' height='46' fill='#e8daef' fill-opacity='1.0' rx='6' stroke='#8e44ad' stroke-width='1.4'/>
-<text x='1346.0' y='449' text-anchor='middle' font-size='12.5' fill='#8e44ad' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>6.46 ms/rd</text>
-<text x='1346.0' y='465' text-anchor='middle' font-size='10.5' fill='#626567'>13.3% of diag</text>
-<rect x='196' y='518' width='1050' height='106' fill='#fff8f1' fill-opacity='0.75' rx='7' stroke='#ca6f1e' stroke-width='1.1'/>
-<text x='208' y='537' text-anchor='start' font-size='12' fill='#ca6f1e' font-weight='bold'>3. ACTION &amp; EDITS  (pre-edit snapshot committed_inputs)</text>
-<path d='M 646 564 L 1006 564' fill='none' stroke='#922b21' stroke-width='1.8' marker-end='url(#arrr)'/>
-<text x='826.0' y='557' text-anchor='middle' font-size='11' fill='#922b21' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>acting_now → GraphPump.act</text>
-<text x='826.0' y='579' text-anchor='middle' font-size='10.2' fill='#626567'>0.15 ms off / 1.76 ms on · direct stroke to canvas</text>
-<path d='M 646 600 L 830 600' fill='none' stroke='#ca6f1e' stroke-width='1.8' marker-end='url(#arro)'/>
-<text x='738.0' y='593' text-anchor='middle' font-size='11' fill='#ca6f1e' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>rule / swap / leaf</text>
-<text x='738.0' y='615' text-anchor='middle' font-size='10.2' fill='#626567'>attach (3.60 ms) · enqueue (3.72 ms)</text>
-<rect x='848' y='582' width='344' height='30' fill='#fdebd0' fill-opacity='1.0' rx='5' stroke='#ca6f1e' stroke-width='1.2'/>
-<text x='1020' y='601' text-anchor='middle' font-size='10.3' fill='#2c3e50' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>opt: parallelWff → GraphPump.apply(request)</text>
-<rect x='1276' y='548' width='140' height='46' fill='#fdebd0' fill-opacity='1.0' rx='6' stroke='#ca6f1e' stroke-width='1.4'/>
-<text x='1346.0' y='567' text-anchor='middle' font-size='12.5' fill='#ca6f1e' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>~7.47 ms/rd</text>
-<text x='1346.0' y='583' text-anchor='middle' font-size='10.5' fill='#626567'>act + STM + push</text>
-<rect x='196' y='634' width='1050' height='56' fill='#f5eef8' fill-opacity='1.0' rx='7' stroke='#8e44ad' stroke-width='1.4' stroke-dasharray='6 4'/>
-<text x='208' y='653' text-anchor='start' font-size='11.5' fill='#8e44ad' font-weight='bold'>4. OPT-IN SPEC HOOK  architecture.attentionDownward=false</text>
-<path d='M 646 672 L 460 672' fill='none' stroke='#8e44ad' stroke-width='1.8' stroke-dasharray='6 4' marker-end='url(#arrp)'/>
-<text x='553.0' y='665' text-anchor='middle' font-size='11' fill='#8e44ad' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>GraphPump.attend(current, emphasis, issuing)</text>
-<text x='553.0' y='687' text-anchor='middle' font-size='10.2' fill='#626567'>rides single descent below · currently GraphTree.attach-only</text>
-<rect x='1276' y='639' width='140' height='46' fill='#e8daef' fill-opacity='1.0' rx='6' stroke='#8e44ad' stroke-width='1.4'/>
-<text x='1346.0' y='658' text-anchor='middle' font-size='12.5' fill='#8e44ad' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>opt-in spec</text>
-<text x='1346.0' y='674' text-anchor='middle' font-size='10.5' fill='#626567'>0 extra pumps</text>
-<rect x='196' y='700' width='1050' height='94' fill='#f0fbf8' fill-opacity='0.75' rx='7' stroke='#16a085' stroke-width='1.1'/>
-<text x='208' y='719' text-anchor='start' font-size='12' fill='#16a085' font-weight='bold'>5. SINGLE DESCENT  model.reverse(command)  [SS → CS → PS]</text>
-<path d='M 830 742 L 460 742' fill='none' stroke='#16a085' stroke-width='1.8' marker-end='url(#arrt)'/>
-<text x='645.0' y='735' text-anchor='middle' font-size='11' fill='#16a085' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>GraphPump.intent</text>
-<text x='645.0' y='757' text-anchor='middle' font-size='10.2' fill='#626567'>yields to visualize / extend root</text>
-<path d='M 460 774 L 278 774' fill='none' stroke='#2980b9' stroke-width='1.8' marker-end='url(#arrb)'/>
-<text x='369.0' y='767' text-anchor='middle' font-size='11' fill='#2980b9' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>Salience.above + manifest</text>
-<text x='369.0' y='789' text-anchor='middle' font-size='10.2' fill='#626567'>expected, focus → tick t+1</text>
-<path d='M 460 768 L 1178 768' fill='none' stroke='#1a7a38' stroke-width='1.8' stroke-dasharray='6 4' marker-end='url(#arrg)'/>
-<text x='819.0' y='761' text-anchor='middle' font-size='11' fill='#1a7a38' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>order_zero receipt (pre-attend input)</text>
-<rect x='1276' y='724' width='140' height='46' fill='#d1f2eb' fill-opacity='1.0' rx='6' stroke='#16a085' stroke-width='1.4'/>
-<text x='1346.0' y='743' text-anchor='middle' font-size='12.5' fill='#16a085' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>9.07 ms/rd</text>
-<text x='1346.0' y='759' text-anchor='middle' font-size='10.5' fill='#626567'>18.6% of diag</text>
-<rect x='386' y='804' width='622' height='28' fill='#f2f3f4' fill-opacity='1.0' rx='5' stroke='#626567' stroke-width='1.3'/>
-<text x='697' y='822' text-anchor='middle' font-size='10.6' fill='#2c3e50' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>6. ROLLOVER &amp; REGISTER · reset closed lanes · seal canvas · GraphPump.register</text>
-<rect x='1276' y='800' width='140' height='36' fill='#f2f3f4' fill-opacity='1.0' rx='6' stroke='#626567' stroke-width='1.4'/>
-<text x='1346.0' y='819' text-anchor='middle' font-size='12.5' fill='#626567' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>~1–3 ms/rd</text>
-<text x='1346.0' y='835' text-anchor='middle' font-size='10.5' fill='#626567'>carry → t+1</text>
-<rect x='22' y='856' width='1236' height='62' fill='#d5f5e3' fill-opacity='1.0' rx='7' stroke='#1a7a38' stroke-width='1.6'/>
-<text x='34' y='875' text-anchor='start' font-size='11' fill='#1a7a38' font-weight='bold'>BRICK END — SINGLE ASYNC HOST BARRIER (0/0/0 producer reads before / at / after)</text>
-<path d='M 1178 898 L 102 898' fill='none' stroke='#1a7a38' stroke-width='1.8' marker-end='url(#arrg)'/>
-<text x='640.0' y='891' text-anchor='middle' font-size='11' fill='#1a7a38' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>LocalLearning.commit() + PumpPlacement.stage() + SparseGraph.adopt()  ·  1 BreakPacket</text>
-<text x='640.0' y='913' text-anchor='middle' font-size='10.2' fill='#626567'>atomic check: reject entire brick on non-finite / invalid proposal</text>
-<rect x='1276' y='864' width='140' height='46' fill='#d5f5e3' fill-opacity='1.0' rx='6' stroke='#1a7a38' stroke-width='1.4'/>
-<text x='1346.0' y='883' text-anchor='middle' font-size='12.5' fill='#1a7a38' font-weight='bold' font-family='ui-monospace, SFMono-Regular, Menlo, monospace'>0.03 ms</text>
-<text x='1346.0' y='899' text-anchor='middle' font-size='10.5' fill='#626567'>~33–37 KB packet</text>
-<text x='720.0' y='956' text-anchor='middle' font-size='12' fill='#2c3e50'>* Synchronized diagnostic on ArborStudio B=48 S=4 (48.70 ms/rd total, pre-SensoryCortex index). Uninstrumented steady with 64-seat cortex: 110–115 words/s (0 steady graphs, ~97% GPU).</text>
-<text x='720.0' y='980' text-anchor='middle' font-size='11.5' fill='#626567' font-style='italic'>Spec: doc/ModelLoop.md · doc/plans/2026-12-19-attention-downward-pass.md  |  Regenerate: python3 doc/diagrams/gen_diagrams.py single_pump_round.svg</text>
+<rect x='0' y='0' width='1440' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
+<text x='720' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Single-Pump Cognitive Round</text>
+<text x='720' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>Matched bottom-up perception and top-down expectation on one sparse graph</text>
+<rect x='24.0' y='104' width='196' height='48' fill='#f2f3f4' fill-opacity='1.0' rx='8' stroke='#626567' stroke-width='2.0'/>
+<text x='122' y='136' text-anchor='middle' font-size='21' fill='#626567' font-weight='bold'>Input</text>
+<line x1='122' y1='152' x2='122' y2='948' stroke='#aab7b8' stroke-width='1.4' stroke-dasharray='6 6'/>
+<rect x='246.0' y='104' width='196' height='48' fill='#d6eaf8' fill-opacity='1.0' rx='8' stroke='#2980b9' stroke-width='2.0'/>
+<text x='344' y='136' text-anchor='middle' font-size='21' fill='#2980b9' font-weight='bold'>Percepts (PS)</text>
+<line x1='344' y1='152' x2='344' y2='948' stroke='#aab7b8' stroke-width='1.4' stroke-dasharray='6 6'/>
+<rect x='468.0' y='104' width='196' height='48' fill='#d1f2eb' fill-opacity='1.0' rx='8' stroke='#16a085' stroke-width='2.0'/>
+<text x='566' y='136' text-anchor='middle' font-size='21' fill='#16a085' font-weight='bold'>Graph (CS)</text>
+<line x1='566' y1='152' x2='566' y2='948' stroke='#aab7b8' stroke-width='1.4' stroke-dasharray='6 6'/>
+<rect x='690.0' y='104' width='196' height='48' fill='#e8daef' fill-opacity='1.0' rx='8' stroke='#8e44ad' stroke-width='2.0'/>
+<text x='788' y='136' text-anchor='middle' font-size='21' fill='#8e44ad' font-weight='bold'>Attention / Q</text>
+<line x1='788' y1='152' x2='788' y2='948' stroke='#aab7b8' stroke-width='1.4' stroke-dasharray='6 6'/>
+<rect x='912.0' y='104' width='196' height='48' fill='#fdebd0' fill-opacity='1.0' rx='8' stroke='#ca6f1e' stroke-width='2.0'/>
+<text x='1010' y='136' text-anchor='middle' font-size='21' fill='#ca6f1e' font-weight='bold'>STM / Grammar</text>
+<line x1='1010' y1='152' x2='1010' y2='948' stroke='#aab7b8' stroke-width='1.4' stroke-dasharray='6 6'/>
+<rect x='1134.0' y='104' width='196' height='48' fill='#fadbd8' fill-opacity='1.0' rx='8' stroke='#922b21' stroke-width='2.0'/>
+<text x='1232' y='136' text-anchor='middle' font-size='21' fill='#922b21' font-weight='bold'>Motor / Memory</text>
+<line x1='1232' y1='152' x2='1232' y2='948' stroke='#aab7b8' stroke-width='1.4' stroke-dasharray='6 6'/>
+<rect x='24' y='170' width='1392' height='74' fill='#f7f9fb' fill-opacity='1.0' rx='8' stroke='#aab7b8' stroke-width='1.6'/>
+<text x='40' y='196' text-anchor='start' font-size='18' fill='#626567' font-weight='bold'>OPENING LOOK (once per sentence)</text>
+<path d='M 122 218 L 344 218' fill='none' stroke='#2980b9' stroke-width='2.2' marker-end='url(#arrb)'/>
+<text x='233.0' y='209' text-anchor='middle' font-size='18.5' fill='#2980b9' font-weight='bold'>unmasked input</text>
+<rect x='368' y='188' width='560' height='42' fill='#d6eaf8' fill-opacity='1.0' rx='7' stroke='#2980b9' stroke-width='1.5'/>
+<text x='648' y='216' text-anchor='middle' font-size='18' fill='#2c3e50'>Index occurrences &amp; opening field (no forgetting)</text>
+<rect x='236' y='264' width='1180' height='564' fill='#ffffff' fill-opacity='1.0' rx='12' stroke='#16a085' stroke-width='2.2' stroke-dasharray='10 6'/>
+<rect x='256' y='248' width='430' height='30' fill='#16a085' fill-opacity='1.0' rx='6'/>
+<text x='471' y='270' text-anchor='middle' font-size='19' fill='white' font-weight='bold'>ONE COGNITIVE ROUND (tick t)</text>
+<rect x='252' y='290' width='1148' height='102' fill='#f0fbf8' fill-opacity='1.0' rx='8' stroke='#16a085' stroke-width='1.4'/>
+<text x='268' y='316' text-anchor='start' font-size='19' fill='#16a085' font-weight='bold'>1. ASCENT</text>
+<path d='M 344 350 L 566 350' fill='none' stroke='#16a085' stroke-width='2.2' marker-end='url(#arrt)'/>
+<text x='455.0' y='341' text-anchor='middle' font-size='18.5' fill='#16a085' font-weight='bold'>≤ 64 gated</text>
+<text x='455.0' y='371' text-anchor='middle' font-size='16' fill='#626567'>by expected</text>
+<rect x='588' y='316' width='610' height='52' fill='#d1f2eb' fill-opacity='1.0' rx='7' stroke='#16a085' stroke-width='1.8'/>
+<text x='893' y='349' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>concept[k] → Π[k] → symbol[k] → Σ[k] → concept[k+1]</text>
+<rect x='252' y='404' width='1148' height='86' fill='#faf5fc' fill-opacity='1.0' rx='8' stroke='#8e44ad' stroke-width='1.4'/>
+<text x='268' y='430' text-anchor='start' font-size='19' fill='#8e44ad' font-weight='bold'>2. ATTENTION &amp; PROPOSAL</text>
+<path d='M 566 456 L 788 456' fill='none' stroke='#8e44ad' stroke-width='2.2' marker-end='url(#arrp)'/>
+<text x='677.0' y='447' text-anchor='middle' font-size='18.5' fill='#8e44ad' font-weight='bold'>peak concept</text>
+<rect x='810' y='424' width='520' height='48' fill='#e8daef' fill-opacity='1.0' rx='7' stroke='#8e44ad' stroke-width='1.8'/>
+<text x='1070' y='455' text-anchor='middle' font-size='19' fill='#2c3e50'>propose leaf · Q-critic · sample operator</text>
+<rect x='252' y='502' width='1148' height='104' fill='#fff8f1' fill-opacity='1.0' rx='8' stroke='#ca6f1e' stroke-width='1.4'/>
+<text x='268' y='528' text-anchor='start' font-size='19' fill='#ca6f1e' font-weight='bold'>3. ACTION &amp; EDITS</text>
+<path d='M 788 556 L 1010 556' fill='none' stroke='#ca6f1e' stroke-width='2.2' marker-end='url(#arro)'/>
+<text x='899.0' y='547' text-anchor='middle' font-size='18.5' fill='#ca6f1e' font-weight='bold'>rule / swap / leaf</text>
+<text x='899.0' y='577' text-anchor='middle' font-size='16' fill='#626567'>update STM roots</text>
+<path d='M 788 586 L 1232 586' fill='none' stroke='#922b21' stroke-width='2.2' marker-end='url(#arrr)'/>
+<text x='1010.0' y='577' text-anchor='middle' font-size='18.5' fill='#922b21' font-weight='bold'>act stroke</text>
+<rect x='252' y='618' width='1148' height='66' fill='#f5eef8' fill-opacity='1.0' rx='8' stroke='#8e44ad' stroke-width='1.6' stroke-dasharray='7 5'/>
+<text x='268' y='646' text-anchor='start' font-size='18' fill='#8e44ad' font-weight='bold'>4. TOP-DOWN EMPHASIS (opt-in)</text>
+<path d='M 788 662 L 566 662' fill='none' stroke='#8e44ad' stroke-width='2.2' stroke-dasharray='7 5' marker-end='url(#arrp)'/>
+<text x='677.0' y='653' text-anchor='middle' font-size='18.5' fill='#8e44ad' font-weight='bold'>add emphasis before descent</text>
+<rect x='252' y='696' width='1148' height='116' fill='#f0fbf8' fill-opacity='1.0' rx='8' stroke='#16a085' stroke-width='1.4'/>
+<text x='268' y='722' text-anchor='start' font-size='19' fill='#16a085' font-weight='bold'>5. SINGLE DESCENT  (SS → CS → PS)</text>
+<path d='M 1010 752 L 566 752' fill='none' stroke='#16a085' stroke-width='2.2' marker-end='url(#arrt)'/>
+<text x='788.0' y='743' text-anchor='middle' font-size='18.5' fill='#16a085' font-weight='bold'>intent / root</text>
+<path d='M 566 784 L 344 784' fill='none' stroke='#2980b9' stroke-width='2.2' marker-end='url(#arrb)'/>
+<text x='455.0' y='775' text-anchor='middle' font-size='18.5' fill='#2980b9' font-weight='bold'>expected &amp; focus → t+1</text>
+<path d='M 566 768 L 1232 768' fill='none' stroke='#1a7a38' stroke-width='2.2' stroke-dasharray='7 5' marker-end='url(#arrg)'/>
+<text x='899.0' y='759' text-anchor='middle' font-size='18.5' fill='#1a7a38' font-weight='bold'>order-0 receipt</text>
+<rect x='24' y='846' width='1392' height='84' fill='#d5f5e3' fill-opacity='1.0' rx='8' stroke='#1a7a38' stroke-width='2.0'/>
+<text x='40' y='874' text-anchor='start' font-size='19' fill='#1a7a38' font-weight='bold'>6. ROLLOVER &amp; BRICK-END COMMIT</text>
+<path d='M 1232 904 L 122 904' fill='none' stroke='#1a7a38' stroke-width='2.2' marker-end='url(#arrg)'/>
+<text x='677.0' y='895' text-anchor='middle' font-size='18.5' fill='#1a7a38' font-weight='bold'>local frame update · atomic commit check (forgetting runs only in Sleep)</text>
+<text x='720.0' y='994' text-anchor='middle' font-size='18.5' fill='#626567' font-style='italic'>One matched ascent and descent per cognitive tick; no separate thinking loop.</text>
 </svg>
