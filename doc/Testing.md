@@ -11282,3 +11282,27 @@ A CPU FP32 dispatch audit with `python test/probe_activation_clamps.py --seed 1 
 CPU regression run under `BASICMODEL_DEVICE=cpu MODEL_AMP=off MODEL_COMPILE=none BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test` covered sensory cortex, parthood, single pump, open and downward attention, sparse graph, local learning, defaults, docs, compiled brick, pump programs and placement. It passed 341 tests and caught one unnormalized five-result unpack regression. Restoring that return contract gave **62 passed** in `python -m pytest -q test/test_resident_mlx.py test/test_sparse_graph.py test/test_placement_surface.py test/test_activation_placement.py`. Separate doc links and document covers run passed 157 tests.
 
 After the scalar join adjustment, `python -m pytest -q test/test_resident_mlx.py test/test_item18_perceptual_scalar.py test/test_doc_links.py test/test_document_covers.py` passed 175 tests.
+
+## Resident dispatch and divisive normalization
+
+CPU follow-up on `2f2f929661`. This branch includes the earlier three-stage MLX changes. Local verification used `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test TORCHINDUCTOR_COMPILE_THREADS=1` and an isolated Inductor cache. No ArborStudio jobs were run for this follow-up.
+
+The unit neuron and both evidence poles share a divisor. With `normalizationBias=true`, one unit joins the percept or symbol competition, and the gain is `1/(1+sum(x))`. The normalized evidence plus gain sums to one. On conceptual softmax the unit has logit zero and competes with the live poles. Inverse division by the neuron's activation recovers relative magnitudes before the inverse chart. When disabled the divisive stage returns unit gain. The gain belongs to the observation, independently of how much weight a candidate can still claim. It has no concept ID. A unit reference protects against empty sums, not singular projections. Coupling the reference to incoming unused edge mass is a separate experiment.
+
+With a fresh MM_early model and both normalizations enabled, the reference participating in the competition passed a reload at age 1.00 in 45.07 s (one word 8/8, recognition 8/8, echo 19/19, Felix 10/11). The earlier version retaining a reference outside the competition also passed, in 57.90 s. The following matched CPU sweeps used two measured bricks (29 words) after one warm-up. CPU load varied. These are diagnostics, not hardware acceptance.
+
+```sh
+python bin/Teacher.py --gate --model data/MM_early.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic
+pump() { python test/bench_tree_pump.py --seed 1 --no-backprop --sigma-pi-cost-critic --sentences-per-brick 2 --batch-size 2 --bricks 3 --submit-every 0 "$@"; }
+pump --normalization-bias --normalize-concepts
+pump --no-normalization-bias --no-normalize-concepts
+pump --no-normalize-percepts --no-normalize-concepts
+```
+
+| Competition | words/s | Reconstruction 0 / 1 / 2 |
+|---|---:|---|
+| Unit bias, both stages | 3.80 | 0.63252 / 0.69286 / 0.47121 |
+| Prior percept partition only | 4.05 | 0.63293 / 0.69545 / 0.74771 |
+| Both off | 4.47 | 0.63462 / 0.70565 / 0.76995 |
+
+The resident directory discards dead temporary views before constructing its key and retains side effects. A separately compiled 16-unit member-learning tile plus a short remainder replaces the other long FX unroll. CPU tests compare all five carries and the side history bitwise at 1, 16, 81 and 160 units. The no-promoted-edge Pi case batches the support and exponent contractions. Prefix reads combine the child indices and seat projections. The CPU suite for resident, sparse, parthood, pump, compiled brick, defaults and docs passed 253 tests. The earlier MLX training, resident and sparse run passed 74 tests. The two tree-read failures reproduced unchanged on the base. Antigravity still needs full-model weight parity, signature stability across Brick 3, admission CPU time, Pi below 1.28 ms/round and warm B=48 S=4 speed. No retirement of the tiled VM until those gates pass.

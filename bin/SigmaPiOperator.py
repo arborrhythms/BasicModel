@@ -14,24 +14,68 @@ def normalized_enabled():
     return bool(TheXMLConfig.get('architecture.NormalizePercepts', default=True))
 
 
-def concept_softmax(values, *, scales=None):
-    """Within one order, equal active poles receive 1/k. Padding has no mass."""
+class DividingNeuron(nn.Module):
+    """Fixed divisive circuit, one unit reference for each competition.
+
+    The reference shares the denominator but casts no vote. Its response
+    is an activation, never a concept address or a learned coefficient.
+    """
+    @staticmethod
+    def reference(denominator):
+        return torch.ones_like(denominator, dtype=torch.float32) / denominator.float()
+
+    @staticmethod
+    def unity(evidence, dims=(0, -1)):
+        shape = list(evidence.shape)
+        for dim in dims:
+            shape[dim] = 1
+        return evidence.new_ones((), dtype=torch.float32).expand(shape)
+
+    def forward(self, evidence, dims=(0, -1), *, enabled=True, bias=False):
+        if not enabled:
+            return evidence, self.unity(evidence, dims)
+        denominator = partition_divisor(evidence, dims, bias=bias)
+        gain = self.reference(denominator)
+        # One division per competition, shared by every connected seat.
+        normalized = evidence * gain if bias else evidence / denominator
+        return normalized.to(evidence), gain
+
+    @staticmethod
+    def reverse(signal, reference):
+        work = torch.float64 if signal.dtype == torch.float64 else torch.float32
+        return (signal.to(work) / reference.to(work)).to(signal)
+
+
+divider = DividingNeuron()
+
+
+def concept_softmax(values, *, gains=None, bias=False):
+    """A softmax divides active exponentials. Silence has unit reference."""
     live = values > 0
     scores = values.float().masked_fill(~live, -torch.finfo(torch.float32).max)
-    if scales is not None:
-        # One offset per independent reading. Never include this channel
-        # in the competition, the inventory or a learned connection.
-        offset = torch.logsumexp(scores, (0, -1), keepdim=True)
-        scales.append(torch.where(live.any((0, -1), keepdim=True), offset, 0.))
+    if bias:
+        # One unit-mass reference shared by both poles. It is one scalar
+        # competitor, not another for/against pair.
+        logits = scores.transpose(0, -2).flatten(-2)
+        unit = logits.new_zeros((*logits.shape[:-1], 1))
+        probabilities = torch.cat((logits, unit), -1).softmax(-1)
+        if gains is not None:
+            gains.append(probabilities[..., -1:].unsqueeze(-2).transpose(0, -2))
+        return probabilities[..., :-1].reshape_as(scores.transpose(0, -2)).transpose(0, -2).to(values)
+    if gains is not None:
+        # exp(0) is the unit input to the extra neuron. Keep the
+        # denominator in the log chart to avoid exponentiating large sums.
+        log_z = torch.logsumexp(scores, (0, -1), keepdim=True)
+        gains.append(torch.where(live.any((0, -1), keepdim=True), -log_z, 0.).exp())
     return scores.transpose(0, -2).flatten(-2).softmax(-1).reshape_as(
         scores.transpose(0, -2)).transpose(0, -2).masked_fill(~live, 0.).to(values)
 
 
-def restore_concepts(probabilities, offset):
-    """Undo the active-pole softmax before merging independent readings."""
+def restore_concepts(probabilities, gain):
+    """Undo competition before leaving the exponential chart."""
     live = probabilities > 0
-    log_p = torch.where(live, probabilities.float(), 1.).log()
-    return torch.where(live, (log_p + offset).clamp_min(0.), 0.).to(probabilities)
+    positive = torch.where(live, probabilities.float(), gain)
+    return divider.reverse(positive, gain).log().clamp_min(0.).to(probabilities)
 
 
 def column_simplex(weights, candidates=0):
@@ -51,8 +95,10 @@ def column_simplex(weights, candidates=0):
     return fixed, room.squeeze(-2)
 
 
-def partition_divisor(products, dims):
+def partition_divisor(products, dims, *, bias=False):
     """One common divisor per observation, including both evidence poles."""
+    if bias:
+        return 1. + products.float().sum(dims, keepdim=True)
     mass = products.sum(dims, keepdim=True)
     # Leave enough headroom for a reduction in the caller's lane order.
     return torch.where(mass > 1., mass * (1. + 4 * torch.finfo(products.dtype).eps), 1.)

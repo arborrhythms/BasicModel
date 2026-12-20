@@ -169,9 +169,9 @@ def node_rows(language, tree, tables=None):
     operator = tree[STMChunks.OPERATOR].gather(1, index)
     symbols, takes, gives = tables if tables is not None else seat_tables(language, device=value.device, dtype=value.dtype)
     match = ((operator[..., None] == symbols) & valid[..., None]).to(value)
-    takes, gives = match @ takes, match @ gives
+    takes, gives = (match @ torch.cat((takes, gives), 1)).chunk(2, -1)
     is_operator = (operator >= 0) & valid
-    left, right = (children[..., side].gather(1, index) for side in (0, 1))
+    left, right = children.gather(1, index[..., None].expand(-1, -1, 2)).unbind(-1)
     had = ((left >= 0).to(value) + (right >= 0).to(value))
     taken = takes.sum(-1)
     parent = parent_all.gather(1, index)

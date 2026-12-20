@@ -295,10 +295,10 @@ def join(model, sid, field):
     if getattr(owner, 'normalize_concepts', False):
         from SigmaPiOperator import restore_concepts
         reading_page = getattr(owner, '_percept_field', None)
-        if getattr(reading_page, 'concept_offsets', ()):
+        if getattr(reading_page, 'concept_gains', ()):
             # Recompose from unnormalized text rather than taking a second
             # softmax of the previously normalized order-zero readings.
-            text = torch.cat((restore_concepts(text[:caps[0]], reading_page.concept_offsets[0]),
+            text = torch.cat((restore_concepts(text[:caps[0]], reading_page.concept_gains[0]),
                               text[caps[0]:]))
             scales = []
     evidence = torch.cat((text, native.to(text)), 2)
@@ -316,5 +316,5 @@ def join(model, sid, field):
                                           reading=joined, previous=evidence.new_zeros(owner.nVectors, B, 2),
                                           scales=scales)
     if scales:
-        object.__setattr__(owner, '_percept_field', replace(reading_page, concept_offsets=tuple(scales)))
+        object.__setattr__(owner, '_percept_field', replace(reading_page, concept_gains=tuple(scales)))
     return replace(joined, evidence=updated, what=None)

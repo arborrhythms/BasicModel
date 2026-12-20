@@ -106,7 +106,8 @@
     <bindingDepth>1</bindingDepth>
     <bindTargetCritic>false</bindTargetCritic>
     <NormalizePercepts>true</NormalizePercepts>
-    <NormalizeConcepts>false</NormalizeConcepts>
+    <normalizationBias>true</normalizationBias>
+    <NormalizeConcepts>true</NormalizeConcepts>
     <activationPlacement>false</activationPlacement>
     <inverseChainWeight>0.0</inverseChainWeight>
     <!-- Power-of-two upper bound on occurrences (words plus image pixels) per sentence row. -->

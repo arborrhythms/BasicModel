@@ -302,6 +302,9 @@ def compile_step(step, inputs, *, loop=None):
             return out.astype(dtype) if single else out
 
     def compile_region(module):
+        for node in module.graph.nodes:
+            if str(node.target) == 'basicmodel.member_scan.default':
+                return split_members(module, node, compile_region, compile_step, mx)
         def run(*args):
             trace = Trace(module)
             trace.valid = mx.array(True)
@@ -311,6 +314,61 @@ def compile_step(step, inputs, *, loop=None):
     if loop is None:
         return compile_region(body)
     return ResidentStages(body, marker, compile_region, advance, loop.width)
+
+
+def split_members(module, marker, compile_region, compile_tile, mx):
+    """Keep the member learner's recurrence out of the outer FX/MLX unroll.
+
+    Each block reads exactly the state its predecessor wrote. All random
+    draws are external and the original order is part of the contract.
+    """
+    from MemberCut import observe_ordered
+    nodes = tuple(module.graph.nodes)
+    cut = nodes.index(marker)
+    before, after = nodes[:cut], nodes[cut+1:]
+    args, rate, keep = marker.args
+    needed = {n for inst in after for n in inst.all_input_nodes}
+    saved = tuple(n for n in before if n in needed)
+    g = torch.fx.Graph()
+    env = {}
+    for n in before:
+        env[n] = g.node_copy(n, env.__getitem__)
+    g.output(tuple(env[n] for n in (*args, *saved)))
+    enter = compile_region(torch.fx.GraphModule(module, g))
+    g = torch.fx.Graph()
+    env = {n: g.placeholder(n.name) for n in (marker, *saved)}
+    for n in after:
+        env[n] = g.node_copy(n, env.__getitem__)
+    leave = compile_region(torch.fx.GraphModule(module, g))
+
+    def tile(*xs):
+        return tuple(observe_ordered(xs, rate, keep))
+
+    specs = [n.meta['val'] for n in args]
+    length = specs[5].size(0)
+    width = 16
+    programs = {}
+    for size in {min(length, width), length % width} - {0}:
+        example = tuple(torch.empty(x.shape if i < 5 else (size, *x.shape[1:]),
+                                    dtype=x.dtype, device='cpu') for i, x in enumerate(specs))
+        programs[size] = compile_tile(tile, example)
+
+    def apply(*values):
+        outputs = enter(*values)
+        carry, traces, valid = outputs[:5], [], outputs[-1]
+        for start in range(0, length, width):
+            size = min(width, length-start)
+            page = tuple(x[start:start+size] for x in outputs[5:len(args)])
+            result = programs[size](*carry, *page)
+            carry = result[:5]
+            traces.append(result[5])
+            valid = valid & result[-1]
+            if len(traces) % 4 == 0:
+                mx.async_eval(carry, traces[-4:], valid)
+        flags = mx.concatenate(traces, 0)
+        closed = leave((*carry, flags), *outputs[len(args):-1])
+        return (*closed[:-1], valid & closed[-1])
+    return apply
 
 
 class ResidentStages:

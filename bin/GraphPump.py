@@ -132,7 +132,7 @@ class HeldOrder(NamedTuple):
     sums: torch.Tensor
     operands: torch.Tensor | None
     current: torch.Tensor
-    divisor: torch.Tensor | None = None
+    gain: torch.Tensor | None = None
 
 
 class Descent(NamedTuple):
@@ -316,9 +316,9 @@ def manifest(tick):
         readings, locations = readings
         planes = field_concepts(owner, readings)[:owner.order_zero.nOutput]
         all_rows = torch.arange(len(owner.basic_percepts.index), device=down.device)
-        if locations.concept_offsets:
+        if locations.concept_gains:
             from SigmaPiOperator import restore_concepts
-            planes = restore_concepts(planes, locations.concept_offsets[0])
+            planes = restore_concepts(planes, locations.concept_gains[0])
         projected = Salience.rows_asked(
             owner.order_zero, all_rows, planes, charted=True,
             known=Salience.past(owner, planes[..., 0], present_only=True))

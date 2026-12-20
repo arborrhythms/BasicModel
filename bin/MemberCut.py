@@ -66,6 +66,50 @@ def byte_counts(surface, spans):
 _TINY = 2. ** -10
 
 
+def observe_ordered(tensors, rate, keep):
+    """Ordered member updates. The first five tensors carry between tiles."""
+    codes, mean, centroid, n, samples, counts, total, present, held, others = tensors
+    sides = []
+    with torch.autocast(codes.device.type, enabled=False):
+        for u in range(len(held)):
+            weight, here, mask = counts[u], present[u][:, None], held[u]
+            centre = (weight @ codes) / total[u].clamp_min(1.)
+            drawn = codes + rate * (centre - codes)
+            away = drawn - drawn[others[u]]
+            drawn = drawn + rate / 4 * away / (away.norm(dim=-1, keepdim=True) + _TINY)
+            drawn = drawn / drawn.norm(dim=-1, keepdim=True).clamp_min(1.)
+            codes = torch.where(here, drawn, codes)
+            x = (weight @ codes) / total[u].clamp_min(1.)
+            grown = n * keep + 1
+            a = grown.reciprocal()
+            on = mask[:, None]
+            mean = torch.where(on, mean + a[:, None] * (x - mean), mean)
+            offset = x - mean
+            negative = (offset * centroid).sum(-1) < 0
+            # The winner, the stored centroid or its reflection: the stored
+            # one is the running mean of the points it won and of the
+            # negated points its reflection won.
+            sign = 1. - 2. * negative.to(torch.float32)
+            samples = samples + mask
+            step = samples.clamp_min(1).to(torch.float32).reciprocal()
+            drawn = centroid + step[:, None] * (sign[:, None] * offset - centroid)
+            centroid = torch.where(on, drawn, centroid)
+            n = torch.where(mask, grown, n)
+            sides.append(negative)
+    return [codes, mean, centroid, n, samples, torch.stack(sides)]
+
+
+@torch.library.custom_op('basicmodel::member_scan', mutates_args=())
+def member_scan(tensors: list[torch.Tensor], rate: float, keep: float) -> list[torch.Tensor]:
+    return observe_ordered(tensors, rate, keep)
+
+
+@member_scan.register_fake
+def _scan_result(tensors, rate, keep):
+    return [torch.empty_like(x) for x in (*tensors[:5], tensors[8])]
+
+
+
 class MemberCut(nn.Module):
     """Codes of member percepts, per property row a centroid that divides
     them, and the binary tree of the divided rows.
@@ -213,38 +257,19 @@ class MemberCut(nn.Module):
         others = order.gather(-1, pick.clamp_max(met.shape[-1] - 1))
         codes, mean, centroid, n = self.codes, self.mean, self.centroid, self.tally
         samples = self.samples
-        sides = []
         unit = torch.arange(units, device=device)
         first = torch.where(held, unit[:, None], units).amin(0)
         self.first.copy_(torch.where((n == 0) & held.any(0), self.clock + first, self.first))
         self.clock.add_(units)
         # One unit at a time, in order: each moves the codes and the rows'
         # state that the next one reads.
-        for u in range(units):
-            weight, here, mask = counts[u], present[u][:, None], held[u]
-            centre = (weight @ codes) / total[u].clamp_min(1.)
-            drawn = codes + self.code_rate * (centre - codes)
-            away = drawn - drawn[others[u]]
-            drawn = drawn + self.code_rate / 4 * away / (away.norm(dim=-1, keepdim=True) + _TINY)
-            drawn = drawn / drawn.norm(dim=-1, keepdim=True).clamp_min(1.)
-            codes = torch.where(here, drawn, codes)
-            x = (weight @ codes) / total[u].clamp_min(1.)
-            grown = n * self.keep + 1
-            a = grown.reciprocal()
-            on = mask[:, None]
-            mean = torch.where(on, mean + a[:, None] * (x - mean), mean)
-            offset = x - mean
-            negative = (offset * centroid).sum(-1) < 0
-            # The winner, the stored centroid or its reflection: the stored
-            # one is the running mean of the points it won and of the
-            # negated points its reflection won.
-            sign = 1. - 2. * negative.to(torch.float32)
-            samples = samples + mask
-            step = samples.clamp_min(1).to(torch.float32).reciprocal()
-            drawn = centroid + step[:, None] * (sign[:, None] * offset - centroid)
-            centroid = torch.where(on, drawn, centroid)
-            n = torch.where(mask, grown, n)
-            sides.append(negative)
+        from BreakPacket import current
+        packet = current()
+        native = getattr(getattr(packet, 'mlx_page', None), 'resident', False)
+        scan = member_scan if native else observe_ordered
+        codes, mean, centroid, n, samples, negative = scan(
+            [codes, mean, centroid, n, samples, counts, total, present, held, others],
+            self.code_rate, self.keep)
         self.codes.copy_(codes)
         self.mean.copy_(mean)
         self.centroid.copy_(centroid)
@@ -255,7 +280,6 @@ class MemberCut(nn.Module):
         # and its j-th unit enters times keep**(k - 1 - j). One matrix product
         # of those factors with the unit codes, less the factors' sum times
         # the row's weight, adds them.
-        negative = torch.stack(sides)
         width = min(unit_codes.shape[-1], weights.shape[-1], self.side_sums.shape[-1])
         unit_codes = unit_codes[:, :width].to(device=device, dtype=torch.float32)
         weights = weights[:, :width].to(device=device, dtype=torch.float32)
@@ -266,7 +290,8 @@ class MemberCut(nn.Module):
             scale = torch.pow(self.keep, amount)
             sums = self.side_sums[s]
             sums.mul_(scale[:, None])
-            sums[:, :width].add_(factor.T @ unit_codes - factor.sum(0)[:, None] * weights)
+            with torch.autocast(device.type, enabled=False):
+                sums[:, :width].add_(factor.T @ unit_codes - factor.sum(0)[:, None] * weights)
             self.side_tally[s].mul_(scale).add_(factor.sum(0))
 
     def separation(self):

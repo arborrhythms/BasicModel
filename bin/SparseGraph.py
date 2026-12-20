@@ -264,7 +264,7 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
             w = weights[skip:, safe].movedim(0, 1) * valid[:, None]
         logs = membership_log(x)
         floor = weights.new_tensor(EPS_LOG).log()
-        wide = w[:, n:] @ (logs-floor).flatten(2) + weights[narrow:].sum(1)[None, :, None]*floor
+        differences = (logs-floor).flatten(2)
         positive = (x > 0).float().flatten(2)
         if rf is None:
             support, minimum = product_support(weights, narrow)
@@ -274,7 +274,15 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
         # one positive connected factor suffices. Both use one contraction.
         if rf is None or len(rf) != 4:
             checks = support[skip:, safe].movedim(0, 1) * valid[:, None]
-        mask = (checks @ positive) >= minimum[None, skip:, None]
+        if not n and rf is not None and len(rf) == 4:
+            # All occupied rows are candidates. Fold the two independent
+            # contractions into one batch without mixing their operands.
+            pages = torch.stack((differences, positive), 1)
+            product, hits = (torch.stack((w, checks), 1) @ pages).unbind(1)
+        else:
+            product, hits = w[:, n:] @ differences, checks @ positive
+        wide = product + weights[narrow:].sum(1)[None, :, None]*floor
+        mask = hits >= minimum[None, skip:, None]
         if n:
             strict = w[:, :n] @ torch.where(x > 0, x, 1.).log().flatten(2)
             y = torch.cat((strict, wide), 1)
@@ -344,7 +352,7 @@ def principal_window(source, addresses, principal, aggregate, output_slot=None, 
 
 
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask,
-                 capture=False, normalized=False):
+                 capture=False, normalized=False, normalization_bias=False):
     if len(stated) != current_weight.size(1):
         # Unbound callers supply the principal rows alone.
         stated = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(y)))
@@ -352,15 +360,16 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
     with torch.autocast(current.device.type, enabled=False):
         projected = paired(current_weight, current.float())
         if normalized:
-            from SigmaPiOperator import partition_divisor
+            from SigmaPiOperator import partition_divisor, divider
             # The scale belongs to this reading only. Delay and bias do
             # not compete with this order's symbols for activation mass.
-            divisor = partition_divisor(current, (0, -1))
-            projected = projected / divisor
+            divisor = partition_divisor(current, (0, -1), bias=normalization_bias)
+            reference = divider.reference(divisor)
+            projected = projected * reference if normalization_bias else projected / divisor
             # Reduce the normalized inputs without writing a normalized
             # page. Each column of the small reduction matrix selects one
             # pole. The held reading is excluded from the learning sample.
-            inv = divisor.flatten().float().reciprocal()
+            inv = reference.flatten()
             if capture:
                 inv = F.pad(inv.view(current.size(1), -1)[:, :-1], (0, 1)).flatten()
             zero = torch.zeros_like(inv)
@@ -375,12 +384,12 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
         # another occurrence for the Oja sample or for attention.
         held = current[:, :, -1:]
         if normalized:
-            held = held / divisor[:, :, -1:]
+            held = (held * reference[:, :, -1:]).to(held) if normalization_bias else held / divisor[:, :, -1:]
         else:
             mean = current[:, :, :-1].mean((1, 2))
         result = (selected[:, :, :-1].to(stated), mean, total[:, :, :-1].mean((1, 2)),
                   held.contiguous(), total[:, :, -1:].contiguous())
-        return (*result, divisor.detach()) if normalized else result
+        return (*result, reference.detach()) if normalized else result
     if not normalized:
         mean = current.flatten(1, 2).mean(1)
     return selected.to(stated), mean, total.flatten(1, 2).mean(1)
@@ -500,19 +509,21 @@ class Sigma:
             result = fn(
                 stated, y, self.replace, gain, self.current_weight, self.suffix_weight,
                 suffix, slots.clamp_min(0), valid, capture=held is not None,
-                normalized=products.layer.normalized)
+                normalized=products.layer.normalized,
+                normalization_bias=getattr(products.layer, 'normalization_bias', False))
             selected, mean, y_mean = result[:3]
             if held is not None:
                 from GraphPump import HeldOrder
                 current, sums = result[3:5]
-                divisor = result[5] if products.layer.normalized else None
+                from SigmaPiOperator import divider
+                reference = result[5] if products.layer.normalized else divider.unity(current)
                 # Principal rows replaced by products have already been
                 # zeroed. Scatter the occupied columns once, never cache
                 # a whole occurrence-by-inventory table.
                 lanes = current.new_zeros(self.layer.nInput, *current.shape[1:])
                 lanes.index_add_(0, self.ids, current)
                 lanes[self.layer._bias_column:] = suffix
-                held.append(HeldOrder(lanes.detach(), sums.detach(), None, current.detach(), divisor))
+                held.append(HeldOrder(lanes.detach(), sums.detach(), None, current.detach(), reference))
             if self.op.samples is not None and not torch.compiler.is_compiling():
                 sample = mean.new_zeros(self.layer.nInput, 2)
                 sample.index_add_(0, self.ids, mean)

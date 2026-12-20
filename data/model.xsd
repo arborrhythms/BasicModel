@@ -117,7 +117,8 @@
         <xs:simpleType><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="16"/></xs:restriction></xs:simpleType>
       </xs:element>
       <xs:element name="bindTargetCritic" type="xs:boolean" minOccurs="0" default="false"/>
-      <xs:element name="NormalizeConcepts" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="normalizationBias" type="xs:boolean" minOccurs="0" default="true"/>
+      <xs:element name="NormalizeConcepts" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="NormalizePercepts" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="activationPlacement" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="inverseChainWeight" type="nonNegativeFloat" minOccurs="0" default="0.0"/>

@@ -47,6 +47,51 @@ class Directory:
     def output(self, slots):
         self.results = slots
 
+    def prune(self):
+        """Drop dead temporary expressions before hashing, keeping write order.
+
+        Two admissions can create different numbers of temporary Python
+        views. Reuse only if every live dependency and mutation agrees.
+        """
+        live = set()
+        def visit(x):
+            if type(x) is Slot:
+                live.add(x)
+            elif isinstance(x, (tuple, list)):
+                for y in x:
+                    visit(y)
+            elif isinstance(x, dict):
+                for y in x.values():
+                    visit(y)
+        visit(self.results)
+        for i in reversed(range(len(self.slots))):
+            item = self.slots[i]
+            if item is None:
+                continue
+            op, args, kw = item
+            schema = getattr(op, '_schema', None)
+            if (i in live or isinstance(op, str) or (schema is not None and schema.is_mutable)
+                    or op in (torch.ops.aten._assert_async.default, torch.ops.aten._assert_async.msg)):
+                live.add(i)
+                visit(args)
+                visit(kw)
+        if len(live) == len(self.slots):
+            return self, None
+        compact = Directory()
+        compact.rounds = self.rounds
+        indices, env = [], {}
+        for i, item in enumerate(self.slots):
+            if i not in live:
+                continue
+            if item is None:
+                indices.append(Slot(i))
+                env[i] = compact.source()
+            else:
+                op, args, kw = item
+                env[i] = compact.call_function(op, resolve(args, env), resolve(kw, env))
+        compact.output(resolve(self.results, env))
+        return compact, indices
+
     def signature(self):
         # Slotted arguments contain only ATen literals and numbered
         # references. A changed alias layout must force a new program.
@@ -96,19 +141,23 @@ class Directory:
     def run(self, engine, inputs):
         import time
         from NativeScan import compile_page
+        page, ports = self.prune()
+        if ports is not None:
+            by_slot = dict(zip(self.sources, inputs, strict=True))
+            inputs = tuple(by_slot[i] for i in ports)
         child, order, draws, cursor, count, width = self.rounds
-        key = (self.signature(), child.signature(), order, draws, cursor, width,
+        key = (page.signature(), child.signature(), order, draws, cursor, width,
                tuple((x.device, x.dtype, x.shape) for x in inputs))
         rebuilt = key not in engine.methods
         start = time.perf_counter()
         if rebuilt:
             if len(engine.methods) >= 8:
                 del engine.methods[next(iter(engine.methods))]
-            engine.methods[key] = compile_page(self.module(), inputs)
+            engine.methods[key] = compile_page(page.module(), inputs)
         execute = engine.methods[key]
         prepared = time.perf_counter()
         out = execute(*inputs, ticks=count)
         engine.last_call = dict(unit=engine.backend, rebuilt=rebuilt, ticks=count,
-                                nodes=len(self.slots), prepare_s=prepared-start,
+                                nodes=len(page.slots), admitted=len(self.slots), prepare_s=prepared-start,
                                 execute_s=time.perf_counter()-prepared, **execute.timings)
         return out
