@@ -67,3 +67,45 @@ On ArborStudio use B=48 S=4 BF16 Inductor, the same corpus and revision
 of the benchmark, one warmup and three measured bricks. Reject new
 steady graphs. Compare independent timing runs, report words/s and
 sampled driver memory, and run the packet and solve audits separately.
+
+## Placement and structural queries
+
+With activation placement enabled, Pi distinguishes conjunctions in one
+order using weighted log membership, including explicit absence masks.
+For each reading the divisor is at least one and covers the combined
+positive and negative symbol mass. Weak responses stay weak. Each
+established signed Sigma edge has magnitude at most one. If an ant
+supports both insect and animal, the two edges can each be one. A
+candidate instead shares one unit of incoming absolute weight over its
+current symbol inputs. Bias and delayed columns retain their own budgets.
+
+Three quantities serve different purposes.
+
+* The paired partition bounds current evidence at **each** parent.
+  Adding an active alternative can reduce a symbol's share. There is no
+  global monotonicity guarantee for observed activations.
+* For attraction, divide each parent's positive edges by its total
+  absolute incoming weight on the occupied source seats. Two co-active
+  children attract in proportion to their observed strengths, the
+  product of their membership shares and the parent's current positive
+  response. Dissimilarity of normalized Pi profiles supplies the
+  opposing force, scaled by the number of occupied seats.
+* Bound each aggregate displacement to unit norm before multiplying by
+  the placement rate. For an existing coordinate inclusion the two
+  endpoints stay on their respective sides of their old midpoint.
+  For an inversion, move toward the midpoint within the other feasible
+  bounds. Conflicting constraints can still require multiple updates.
+
+A taxonomy edge supplies membership evidence. It does not establish
+that an insect physically constitutes an animal. Structural `part(a,b)`
+checks coordinatewise inclusion in one chart at one revision. For a
+cross-order query, expose the higher operand's extension on the lower
+basis before comparing. For example, an ant can belong to two overlapping
+extensions without either extension including the other. Projection can
+also erase distinctions. A child and a unary parent that decode to the
+same support pass both comparisons even when only one was intended.
+
+The [order transfer exercise](../Testing.md#placement-replay-and-order-transfer)
+scores both directions against independently specified sets. Use its
+published-inventory audit before relying on learned visualization as a
+structural projection.

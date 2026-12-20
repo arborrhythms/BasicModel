@@ -34,7 +34,7 @@ Current countdown milestone: **Item 1.0** (the Item 1.1 curriculum work is now p
      - [ ] [Temporal identity and remember credit](doc/plans/2026-12-18-bind-and-remember-credit.md) has [CPU checks](doc/Testing.md#identity-credit-and-located-reading). Keep `bindTargetCritic` off pending held-out anaphora, determiner, recall and Stage 5 MPS assessment. Check sustained document traffic at the bounded hub capacity.
      - [x] [Native graph activations](doc/Testing.md#native-concept-and-symbol-activations) and [eight-input sparse conjunctions](doc/Testing.md#eight-input-sparse-graph-and-direct-conjunctions). **`architecture.sparseGraph=true` by default.** Pi reads same-order concept activations, Sigma raises order. The separate wide candidate banks remain. No conceptual coordinate pooling in the sparse pump.
      - [x] [Order-boundary normalization](doc/plans/2026-12-19-order-boundary-normalization.md) moves the current symbol divisor through Sigma while preserving the delayed contribution and local learning. **`architecture.columnNormalizedSigmaPi=true` by default.** See the [timings](doc/Testing.md#order-boundary-normalization).
-     - [ ] **Harden `activationPlacement` (`PumpPlacement`, opt-in `false`):** (1) tile/vectorize `_motion(..., parent_activity=live)` for `B=48` (`7,680` samples/brick currently loops `split(8)` 960× per order); (2) replace Python `int` `PumpPlacement.turn` with device-safe indexing for `PumpPrograms` (`roundsPerCommit > 0`) and grouped commits (`refillCommitEvery > 1`); (3) handle initially inverted edges (`before[part] > before[whole]`) in `preserve_inclusions`; (4) define and enforce the candidate edge-mass budget under `Sigma(..., independent=True)`.
+     - [x] **Harden `activationPlacement` (`PumpPlacement`, opt-in `false`):** tiled `_motion`, device-safe `PumpPlacement.turn` / grouped pages, inverted-edge repair in `preserve_inclusions`, and per-candidate incoming L1 budget under `independent=True` ([receipts](doc/Testing.md#placement-replay-and-order-transfer)).
      - [ ] Profile the remaining round dispatch, STM prefix read and operator selection at B=48 S=4. Compare uninstrumented words/s via `make bench_graph`, tracking normalization separately and checking reconstruction and learning.
      - [ ] [Start, round and end](doc/Testing.md#start-round-and-end-for-the-single-pump) are opt-in via training.roundsPerCommit. Close the gap to the previous scheduler, reduce unused drain ticks, remove the per-region Python adapter and migrate the deprecated TorchScript backend.
      - [ ] [Dynamic device refill](doc/Testing.md#device-admission-for-independent-sentence-streams) batches independently advancing logical streams. Verify semantic parity on identical prefixes and reduce masked tail work before enabling it by default.
@@ -170,7 +170,8 @@ The [full-curriculum recheck](doc/Testing.md#developmental-chooser-and-metal-rec
 
 ## Open issues
 
-- **Compiled pump reconstruction.** Verify the [tiled drain](doc/Testing.md#four-sentences-offered-per-lane-on-arborstudio) on MPS against identical input and weights. The CPU distance test is bit-exact, but later B=48 losses differed between runs. Keep the tiling and schedule opt-in.
+- **Compiled pump reconstruction.** [Fresh and cached CPU programs](doc/Testing.md#placement-replay-and-order-transfer) agree exactly with both drain layouts. [MPS `--prewarm --check-drain`](doc/Testing.md#integrated-codexplacement-drain-parthood-3d9592a954-and-mps-bf16-gates-2026-12-19) measured `where_max_error: 0.0` on all 4 bricks; divergence appeared only on bricks 2–3 alongside `round_builds: 1` (`105.43 words/s`, `all_done_tail: 528`, `waiting_for_peers: 664–828`). Keep `roundsPerCommit` off until parity and throughput above 112 words/s.
+- **Order transfer.** The [offline critic](doc/Testing.md#placement-replay-and-order-transfer) collapsed to invalid comparisons or timeouts on held-out branches. Investigate exploration and the activation representation. A unary lift also invented the reverse inclusion and structural decoding lost four overlap inclusions. Check both directions before trusting cross-order projection. Under default linear `columnNormalizedSigmaPi=true`, raw `Salience.above` splits unit mass `1/k` across a `k`-child whole (`[0.5, 0.5]` vs `[1.0, 0.0]`), losing all 4 overlap inclusions under raw coordinatewise `part()` pending a ruling on row-peak scaling.
 
 - **Dynamic refill quality.** On the [short width sweep](doc/Testing.md#arborstudio-width-sweep), WFF publication was 54/90 versus 99/128 with fixed quotas. Match prefixes and updates, check whether unstarted lookahead affects lexical admission or reconstruction, and measure longer trained runs.
 
@@ -332,29 +333,10 @@ Standing rules:
 ### Active Items
 
 - **1.0. Compiler, Speed & Concurrent Roots (target `≥ 10 sent/s` MPS `B=8` `bf16`):**
-  - [ ] After Gemini review on the next main, profile the longest round
-    regions again in words/s at B=48 S=4. Check repeated occurrence-token
-    gathers and whether the masked rollover resets can be fused into the
-    ordinary state writes. Measure activation placement separately.
-  - [ ] **Document and teach order-aware parthood.** Follow up on the
-    [activation placement experiment](doc/Testing.md#activation-gated-placement).
-    Document how Pi distinguishes same-order symbols in the log chart, how
-    their paired activation budget bounds the current Sigma input, and why
-    several parent kinds can each retain a full membership edge. Explain
-    why a common active parent pulls co-observed concepts together and
-    dissimilar Pi profiles push them apart. Include the separate budgets
-    for activation, movement and a parent's relative attraction.
-    Direct `part()` compares structural vectors on one common order and
-    revision. For unequal orders, first expand the higher idea's extension
-    onto the lower basis. Check `CodeDomain.witnesses` and verify that the
-    learned `visualize()` path preserves inclusion before trusting it as
-    that expansion. Keep constitution separate from class inclusion.
-    Add a Teacher/Assessment exercise with `visualize()` and `part()` available,
-    same-order controls, a lower-order member shared by two kinds, reversed
-    pairs, unrelated foils and held-out branches. Give no order labels or
-    forced actions to the chooser. Use known active orders only to score
-    whether it learned when and how far to descend. Report both lost and
-    invented inclusions and compare with an explicit common-basis oracle.
+  - [x] Hardened [activation placement and replay](doc/Testing.md#placement-replay-and-order-transfer) (`62c8fb29f`, `190ec3276`) and reused source token addresses (`6515d945d`).
+  - [ ] **[Attention downward-pass integration](doc/plans/2026-12-19-attention-downward-pass.md)** (opt-in `architecture.attentionDownward`, default `false`). Wire Attention top-down emphasis into `GraphPump.attend` before `self.model.reverse(command)` so it rides the single downward traversal to meet bottom-up percepts at `PS`, with silent init, reconstruction hygiene, and linked `t+1` local credit.
+  - [ ] Repeat [B=48 S=4 attribution](doc/Testing.md#placement-replay-and-order-transfer) on ArborStudio with and without activation placement. Check whether the producer can fold in clearing held STM rows without exposing stale state to the next read.
+  - [x] [Document and teach order-aware parthood](doc/plans/2026-12-19-order-boundary-normalization.md#placement-and-structural-queries) (`82dd29cd7`). The exercise and projection audits landed. Transfer remains open.
   - [x] **[Verify zero solves on the unified paths](doc/Testing.md#unified-sigmapi-solve-audit-2026-12-17).** ArborStudio MPS bf16, S=1 B=8 default and sparse tree. Warmup and steady through consolidation passed. Both steady host counts were 0 / 1 / 0.
   - [ ] **Tentative — [Local Sigma/Pi learning and one-step Bellman credit](doc/plans/2026-12-17-local-learning.md).** Retire backpropagation and the Optimizer only after verifying learning quality and reproducible end-to-end speedups.
   - [ ] **Device-side control.** Retire the separate close-time thought loop first. [Focused Attention](doc/ModelLoop.md#thought-within-focused-attention) chooses grammar and thought operations from one masked menu over resident STM nodes, sharing one round budget. Keep the old executor for parity checks until decisions, witnesses, credit and work agree. Never execute a completed field again at close.

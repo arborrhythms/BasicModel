@@ -61,6 +61,7 @@ def test_only_selected_extents_materialize_and_stamp_the_present_attention():
         cortex, own, _, _, idx, valid = slice_stream_bank(None, bank, None, bank.activity, expected=target)
     reads.assert_boundary()
     assert valid.all() and idx.tolist() == [[0, 3]]
+    assert torch.equal(cortex.source_token, raw.token.gather(1, idx))
     assert torch.equal(cortex.table, raw.table[:, [0, 3]])
     assert torch.equal(own, torch.ones(1, 2))
     assert not torch.equal(*where_of(cortex.table, 2)[0].unbind())

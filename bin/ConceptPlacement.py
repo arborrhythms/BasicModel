@@ -130,8 +130,8 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None,
     """Apply shared membership minus mean symbolic contrast in factored form."""
     n = len(direction)
     # Append mass so each pair contributes a difference of directions.
-    # The diagonal cancels. Work in strips of readings, never a square
-    # array of seats. A weak response keeps its absolute strength.
+    # The diagonal cancels. A weak response keeps its absolute strength.
+    # Large inventories use reading strips instead of a seat square.
     basis = torch.cat((direction, direction.new_ones(n, 1)), 1)
     delta = torch.zeros_like(direction)
     weights = weights * (weights.gt(0).sum(1, keepdim=True) > 1)
@@ -151,8 +151,23 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None,
         return delta + (force[:, :-1] - force[:, -1:] * direction)
 
     if parent_activity is not None:
-        for a, live in zip(weights.split(8), parent_activity.split(8), strict=True):
-            delta = advance(delta, a, live)
+        # Collapse the observation axis before touching the code width.
+        # Only occupied seats participate. Bound the live parent scratch
+        # independently of the number of lanes and pumps in this commit.
+        with torch.autocast(direction.device.type, enabled=False):
+            if n <= 512 and not projections and overlap is None:
+                contrast = (products @ products.T - 1.) / n
+                force = (weights.T @ weights) * contrast
+                if len(parents):
+                    tile = max(1, (1 << 22) // parents.numel())
+                    for a, live in zip(weights.split(tile), parent_activity.split(tile), strict=True):
+                        x = a[:, None] * parents[None]
+                        force.addmm_(x.flatten(0, 1).T, (x * live[..., None]).flatten(0, 1))
+                delta = force @ direction - force.sum(1, keepdim=True) * direction
+            else:
+                tile = max(1, (1 << 22) // (max(n, len(parents), products.size(1)) * basis.size(1)))
+                for a, live in zip(weights.split(tile), parent_activity.split(tile), strict=True):
+                    delta = advance(delta, a, live)
     elif torch.compiler.is_compiling():
         # split() specializes the graph on ceil(batch * extents / 8).
         # Keep bounded scratch space and the original accumulation order.
@@ -477,14 +492,26 @@ class PumpPlacement:
         self.rows = sorted(self.store._tensor_row_keys)
         table = positions(owner)
         self.at = torch.tensor(self.rows, device=table.device, dtype=torch.long)
-        self.samples = table.new_zeros(rounds, batch, len(self.rows), dtype=torch.float32)
-        self.turn = 0
+        self.pages = []
+        self.begin_page(batch, rounds)
+
+    def begin_page(self, batch, rounds):
+        # Each walk knows its exact upper bound before recording begins.
+        # Grouped updates own all pages, including a short final batch.
+        self.samples = torch.zeros(rounds, batch, len(self.rows), device=self.at.device, dtype=torch.float32)
+        self.pages.append(self.samples)
+        self.turn = self.at.new_zeros(1)
+
+    def observations(self):
+        if len(self.pages) == 1:
+            return self.samples.flatten(0, 1)
+        return torch.cat([page.flatten(0, 1) for page in self.pages])
 
     @torch.no_grad()
     def observe(self, field, active):
         current = field[..., 0].index_select(1, self.at)
-        self.samples[self.turn].copy_(torch.where(active[:, None], current, 0.))
-        self.turn += 1
+        self.samples.index_copy_(0, self.turn, torch.where(active[:, None], current, 0.).float()[None])
+        self.turn.add_(1)
 
     @torch.no_grad()
     def stage(self, updates):
@@ -493,12 +520,12 @@ class PumpPlacement:
         owner, store = self.owner, self.store
         table = positions(owner)
         rate = float(TheXMLConfig.space('ConceptualSpace', 'placementRate'))
-        if not self.turn or not table.size(1) or not rate:
+        if not table.size(1) or not rate:
             return
         derived = getattr(owner.similarity_codebook, 'mereology', None)
         frozen = owner._frozen_rows()
         writable = torch.tensor([i not in frozen for i in self.rows], device=table.device, dtype=torch.bool)
-        seen = self.samples[:self.turn].flatten(0, 1)
+        seen = self.observations()
         moved = table.clone()
         dirty = torch.zeros(len(table), device=table.device, dtype=torch.bool)
         with torch.autocast(device_type=table.device.type, enabled=False):
@@ -512,8 +539,10 @@ class PumpPlacement:
                 weights = seen[:, block]
                 parent = getattr(store.order_sigma(order + 1), '_graph_matrix', None)
                 if parent is None:
+                    # The terminal order still owns the complete journal.
+                    # An empty parent axis leaves just the Pi contrast.
                     parents = q.new_empty(0, len(at))
-                    live = None
+                    live = weights[:, :0]
                 else:
                     # Direction is a parent's relative positive support across
                     # its members. Neither delay nor bias counts as a member.
@@ -524,11 +553,11 @@ class PumpPlacement:
                     live = torch.nn.functional.pad(seen, (0, 1)).index_select(1, lookup[parent.op.rows + end])
                 _, products, _, overlap = _profiles(store, order, at, start, width, q, symbols_only=True)
                 delta = _motion(q, weights, parents, products, overlap=overlap, parent_activity=live)
-                change = writable[block] & delta.ne(0).any(1)
                 proposed = (q + rate * delta).clamp(0., 1.)
                 parts, _ = _same_order_mereology(owner, store, order, at, start, width, device_only=True)
                 if parts is not None:
                     proposed = preserve_inclusions(q, proposed, parts)
+                change = writable[block] & (weights > 0).any(0) & (proposed != q).any(1)
                 moved.index_copy_(0, at, torch.where(change[:, None], proposed, q).to(table))
                 dirty[at] = change
         updates[table] = moved
@@ -539,8 +568,27 @@ class PumpPlacement:
 
 
 def preserve_inclusions(before, proposed, parts):
-    """Keep both endpoints on their own side of each old part/whole midpoint."""
+    """Protect feasible edges and correct inverted coordinates simultaneously.
+
+    A valid incident edge limits movement to its old midpoint. For a
+    violated edge each endpoint aims halfway toward that midpoint. Where
+    demands conflict, average the two repair targets inside the safe box.
+    """
+    # Keep a representable gap at the midpoint wherever the original
+    # endpoints differ. Sentinels leave unconstrained coordinates free.
+    low = torch.full_like(before, -1.)
+    high = torch.full_like(before, 2.)
+    for start in range(0, len(before), 32):
+        sl = slice(start, start + 32)
+        mid = (before[sl, None] + before[None]) * .5
+        valid = before[sl, None] >= before[None]
+        low[sl] = torch.where(parts[sl, :, None] & valid, mid, -1.).amax(1)
+        high[sl] = torch.where(parts.T[sl, :, None] & (before[sl, None] <= before[None]), mid, 2.).amin(1)
+    eps = torch.finfo(before.dtype).eps
+    low = (low + eps).minimum(before).clamp_min(0.)
+    high = (high - eps).maximum(before).clamp_max(1.)
     lower = _edge_bounds(before, parts, None, lower=True)
     upper = _edge_bounds(before, parts, None, lower=False)
-    return proposed.clamp(torch.where(parts.any(1, keepdim=True), (before + lower) * .5, 0.),
-                          torch.where(parts.any(0)[:, None], (before + upper) * .5, 1.))
+    repair = before + .25 * ((lower - before).relu() - (before - upper).relu())
+    target = torch.where((lower > before) | (upper < before), repair, proposed)
+    return target.clamp(low, high)

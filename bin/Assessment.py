@@ -1102,6 +1102,33 @@ def _assess(args, cfg_path, root):
 
 
 
+@torch.no_grad()
+def assess_parthood(critic):
+    """Freeze the chooser on the other branch. Include both structural controls."""
+    from ParthoodLesson import ACTIONS, audit, branch, episode
+    if critic.names[:-1] != ACTIONS:
+        raise ValueError('wrong parthood action menu')
+    lesson = branch(True, critic.cost_pi.device)
+    _, _, result = episode(lambda x: critic(x)[:, :-1], lesson)
+    common = lesson.visualize(lesson.visualize(lesson.field)).sum(1)
+    return dict(chooser=result, controls=audit(lesson.domain, common, lesson.included))
+
+
+@torch.no_grad()
+def audit_parthood_visualization(owner, rows, percept_rows, included):
+    """Audit an actual published inventory against separately authored answers."""
+    from CodeMereology import CodeDomain
+    from ParthoodLesson import audit
+    from Salience import above, visualize
+    domain = CodeDomain.snapshot(owner, rows, percept_rows=percept_rows)
+    activity = domain.native.new_zeros(owner.nVectors, len(rows), 1, 2)
+    lane = torch.arange(len(rows), device=activity.device)
+    activity[rows, lane, 0, 0] = 1
+    down = above(owner, activity, charted=True)
+    shown = visualize(owner, down, percept_rows)[:, :, 0, 0].T
+    return audit(domain, shown, included.to(activity.device))
+
+
 def assess_word_echo(model):
     """Measure the established age-one row without awarding age or opening operators."""
     from AgeChart import chart

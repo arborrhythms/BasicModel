@@ -5940,6 +5940,18 @@ class BaseModel(Mereology, nn.Module):
                 allOut[i].detach().cpu() for i in range(min(n, allOut.shape[0]))]
 
 
+def validate_activation_placement(enabled, *, singlePump, sparseGraph, inverseSigmaPi,
+                                  columnNormalizedSigmaPi, noBackprop):
+    if not enabled:
+        return
+    requirements = (("singlePump", singlePump), ("sparseGraph", sparseGraph),
+                    ("inverseSigmaPi", inverseSigmaPi), ("noBackprop", noBackprop),
+                    ("columnNormalizedSigmaPi", columnNormalizedSigmaPi))
+    missing = [name for name, active in requirements if not active]
+    if missing:
+        raise ValueError("activationPlacement requires " + ", ".join(missing))
+
+
 class BasicModel(BaseModel):
     """Core model: assembles Spaces into a forward and (optionally) reverse pipeline.
 
@@ -18158,11 +18170,10 @@ class BasicModel(BaseModel):
             raise ValueError("wffAssignments must be in [1, 16]")
         self.sparse_graph = TheXMLConfig.get("architecture.sparseGraph", default=True)
         self.activation_placement = TheXMLConfig.get("architecture.activationPlacement", default=False)
-        if self.activation_placement and not (
-                self.no_backprop and self.single_pump and self.sparse_graph and self.inverse_sigma_pi
-                and TheXMLConfig.get("architecture.columnNormalizedSigmaPi", default=True)):
-            raise ValueError("activationPlacement requires singlePump, sparseGraph, inverseSigmaPi, "
-                             "columnNormalizedSigmaPi and noBackprop")
+        validate_activation_placement(
+            self.activation_placement, singlePump=self.single_pump, sparseGraph=self.sparse_graph,
+            inverseSigmaPi=self.inverse_sigma_pi, noBackprop=self.no_backprop,
+            columnNormalizedSigmaPi=TheXMLConfig.get("architecture.columnNormalizedSigmaPi", default=True))
         self.inverse_chain_weight = float(TheXMLConfig.get("architecture.inverseChainWeight", default=0.))
         if not 0 <= self.inverse_chain_weight < float("inf"):
             raise ValueError("inverseChainWeight must be finite and nonnegative")
