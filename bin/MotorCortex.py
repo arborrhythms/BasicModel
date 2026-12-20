@@ -119,6 +119,17 @@ def _combine_evidence(current, previous, repeat):
     return torch.lerp(union, (current + previous) * .5, repeat.to(union))
 
 
+def motor_root(tree, at):
+    """Present the cached code to the learned pressure head without changing addresses."""
+    from Memory import STMChunks as C
+    code = C.gather(tree[C.BUFFER], at)
+    if len(tree) <= C.READY:
+        return code
+    ready = C.gather(tree[C.READY], at)
+    idea = C.gather(tree[C.IDEA], at)
+    return torch.where(ready[:, None], idea.amax(-1).to(code), code)
+
+
 class SparseMotor(nn.Module):
     """Fixed fan-in Sigma over products of field and proprioceptive rows.
 
@@ -324,7 +335,7 @@ class MotorNetwork(nn.Module):
                               at=articulation.end(canvas) if temporal and articulation.widths is not None else None)
         slot = C.at(tree)
         at = slot.clamp_min(0)
-        code = C.gather(tree[C.BUFFER], at)
+        code = motor_root(tree, at)
         width = min(query.size(1), code.size(1))
         alignment = F.cosine_similarity(query[:, :width].float(), code[:, :width].float(), dim=1)
         pressure = acting * torch.sigmoid(self.select_bias + alignment)

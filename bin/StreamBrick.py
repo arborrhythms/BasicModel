@@ -210,6 +210,10 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
             latest_start = bound - (4 * (ends-starts).clamp_min(1) + 8).clamp_max(attention_budget)
     else:
         bound = drain_bound(widths, brick.stops_brick, attention_budget) if attention_budget else 0
+    if ring and latest_start is not None:
+        # Tighten execution only. Do not move the admission cut, which
+        # would change the consumed prefix or the weight version.
+        bound = last_possible_finish(caps, bound, refill_until if brick.rounds_per_commit else 0)
     return LaneStreamPlan(
         starts=starts,
         ends=ends,
@@ -220,6 +224,23 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
         refill_until=refill_until, document_end=documents,
         round_bound=bound, latest_start=latest_start,
     )
+
+
+def last_possible_finish(caps, bound, cutoff=0):
+    """Latest reachable finish, given an already fixed admission policy."""
+    last = 0
+    for lane in caps:
+        prior = 0
+        for i, duration in enumerate(lane):
+            latest = bound - duration
+            if cutoff:
+                latest = min(latest, cutoff - 1)
+            # At least one ordinary tick per previously admitted sentence.
+            if i and i > latest:
+                break
+            prior = min(prior, latest) + duration
+            last = max(last, prior)
+    return max(1, last)
 
 
 def drain_bound_for_cutoff(caps, cutoff):

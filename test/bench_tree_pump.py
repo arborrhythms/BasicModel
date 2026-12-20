@@ -603,7 +603,7 @@ def main(native=None, warming=False):
                 if args.parallel_wff and getattr(owner, '_wff_statistics', None) is not None:
                     attempts, published, reads, cached = owner._wff_statistics.sum(0).tolist()
                     report.update(wff_attempts=attempts, wff_published=published,
-                                  wff_rate=published/max(1, sum(counts)), wff_reads=reads,
+                                  wff_reads=reads,
                                   wff_ready_reads=cached)
                 runtime = getattr(owner, '_mlx_runtime', None)
                 if runtime is not None and hasattr(runtime, 'last_call'):

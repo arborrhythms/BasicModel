@@ -2033,7 +2033,6 @@ class Attends:
                 pushed = {}
                 column = (rounds.turn - 1).expand_as(rule)
                 if parallel:
-                    words_left_before = (cur_live & ~state.accepted).any(-1)
                     edits = scheduled[12]
                     swap = state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                     rule, pushing, refused = WffRound.reserve(previous_stm, rule, pushing, swap)
@@ -2455,8 +2454,15 @@ class Attends:
                     generation = carry.compilation.cache.generation
                     syntax = WffRound.snapshot(grammar[2][0], grammar[2][1][17], generation,
                                                s.owner.interpret.mandatory, open_cues(self.model.languageSpace))
+                    # Turnover also closes an exhausted lane, even when
+                    # its final legal edit wasn't a separate done command.
+                    terminal = rounds.closed
+                    if stream_carry is not None:
+                        limit = stream_sentence_limit(self.model.attention_budget, stream_plan, stream_carry[0])
+                        terminal = terminal | (stream_carry[-1] + 1 >= limit)
+                    accounted = ~(cur_live & ~state.accepted).any(-1)
                     request = WffCompiler.Request(syntax, WffCompiler.Address(edits.understand, generation),
-                                                  active & rounds.closed & ~words_left_before,
+                                                  active & terminal & accounted,
                                                   torch.where(swapped, node, -1))
                     command, effects = GraphPump.apply(command, request, carry.compilation,
                         pool_carry if bind_scorer is not None else None, bind_scorer)
@@ -3756,7 +3762,7 @@ class Attends:
                 scores = self.articulation.menu(
                     chooser, scores, buffer.painted, left, pending_unit,
                     pushes=inputs.history.decisions['pushed'].long().sum(0), available=concept_ready,
-                    tree=held_stack)
+                    tree=held_stack, independent=getattr(self.model, 'parallel_wff', False))
             else:
                 scores = self.articulation.menu(chooser, scores, buffer.painted, left, pending_unit)
         options = {}
@@ -3782,8 +3788,12 @@ class Attends:
                 if getattr(self.model, 'single_pump', False):
                     options['pipeline'] += (True, critic)
                     if getattr(self.model, 'parallel_wff', False):
-                        ready_close = ((held_stack[STMChunks.DEPTH] == 1)
-                                       & (held_stack[STMChunks.RESERVED] < 0).all(1))
+                        # A structurally open root can still take unary
+                        # edits. Do not offer done before it is publishable.
+                        import WffRound
+                        ready_close = WffRound.snapshot(
+                            held_stack, grammar[2][1][17], rounds.turn,
+                            s.owner.interpret.mandatory, open_cues(language)).well_formed
                         options['pipeline'] += (True, ready_close)
                         push_open = push_open & words_left
                         availability = rules

@@ -395,7 +395,7 @@ def words(text):
 
 
 @torch.no_grad()
-def presentation(model, texts, batch_size):
+def presentation(model, texts, batch_size, *, segmentation=None):
     """Measure the completed walk; source order is visible only to the assessor."""
     try:
         model.understand(staged_input(model, texts, batch_size))
@@ -422,7 +422,15 @@ def presentation(model, texts, batch_size):
             else:
                 observed = forms[b]
             slots = [i for i, form in enumerate(observed) if form and form.strip()]
-            if [observed[i] for i in slots] != words(text):
+            matches = [observed[i] for i in slots] == words(text)
+            if segmentation is not None:
+                # Assessment also grades the native tree, even when the
+                # mind has not yet learned the word cuts. Count a miss.
+                segmentation.append(matches)
+                if not matches:
+                    correct.append(False)
+                    continue
+            if not matches:
                 raise ValueError(f'input does not fit the model or lesson tokenizer: {text!r}')
             taken = [index for index in actions[b] if index >= 0
                      and not (delimiters is not None and index < len(delimiters[b]) and delimiters[b][index])]

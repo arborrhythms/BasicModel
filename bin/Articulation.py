@@ -264,7 +264,7 @@ class Temporal(NamedTuple):
             broad = self.lexical.activity(broad)
         return Articulation.activity(self, broad)
 
-    def menu(self, chooser, menu, painted, left, pending, *, pushes, available, tree=None):
+    def menu(self, chooser, menu, painted, left, pending, *, pushes, available, tree=None, independent=False):
         mute = torch.zeros_like(available)
         if self.lexical is not None:
             menu = self.lexical.menu(chooser, menu, painted, left, pending)
@@ -286,7 +286,14 @@ class Temporal(NamedTuple):
         stop = torch.where(seek | speak, (-drive).relu(), drive.abs())
         acquire = strength * seek
         emit = strength * speak
-        delta = torch.stack((stop - acquire - emit,
+        if independent:
+            # Read and write have distinct idle thresholds. A busy motor
+            # must neither issue nor suppress a sensory acquisition.
+            delta = torch.stack((stop - torch.maximum(acquire, emit),
+                                 torch.where(seek, drive, -strength),
+                                 torch.where(speak, drive, -strength)), -1)
+        else:
+            delta = torch.stack((stop - acquire - emit,
                              acquire + torch.where(seek, emit, -emit) - stop,
                              emit - torch.maximum(acquire * ~speak, strength * mute) - stop), -1)
         columns = torch.cat((chooser._look_menu_columns[1:2], chooser._push_menu_column,
