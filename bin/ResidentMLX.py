@@ -9,6 +9,20 @@ import hashlib
 import torch
 
 
+@torch.library.custom_op("basicmodel::bias_pair", mutates_args=())
+def bias_pair(bias: torch.Tensor, mass: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Two live fp32 outputs. The original bias remains a separate reverse port."""
+    denominator = bias + mass
+    inv = torch.ones_like(denominator) / denominator
+    return inv, bias * inv
+
+
+@bias_pair.register_fake
+def _bias_meta(bias, mass):
+    common = torch.empty_like(bias + mass)
+    return common, torch.empty_like(common)
+
+
 class Slot(int):
     def __repr__(self):
         return f'@{int(self)}'

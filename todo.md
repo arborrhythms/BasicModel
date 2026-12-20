@@ -28,6 +28,7 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 1. **Whole-brick native MLX & Inductor speed (`words/s` at `B=48 S=4`, `bf16`):**
    - [ ] **Resident 3-stage native MLX brick (`open` / `round` / `commit`)** — compile the full brick without unrolling 72–160 rounds, eliminate per-admission FX re-recording, fix Brick-3 layout rebuild and weight-carry parity, and reproduce/beat `134.28 words/s` (target `>200 words/s`). See [Native MLX and single-pump reconstruction](doc/Testing.md#native-mlx-and-single-pump-reconstruction).
    - [ ] **Inductor Pi & round dispatch** — beat `1.28 ms/round` (currently `1.449 ms`) on the measured Pi region; profile remaining round dispatch, STM prefix read, and operator selection at `B=48 S=4` via `make bench_graph`.
+   - [x] [Native bias and direct scan admission](doc/Testing.md#native-bias-and-direct-scan-admission). Bind recurrent ports without warm FX wrapper construction and preserve the two bias channels. Hardware reuse remains open.
    - [ ] **Retire TorchScript `PumpPrograms.py`** once native brick / Inductor paths pass parity.
 2. **Ragged-sentence packing & Parallel WFF graduation:**
    - [ ] **[Option 1 per-lane ring (`roundsPerCommit`)](doc/plans/2026-12-18-per-lane-sentence-ring.md)** — verify reconstruction, emitted strokes, MTM, and learned weights vs. sequential reading; push tiled schedule past `115 words/s` (currently `110.15` with `664–828` peer-wait lane-rounds).

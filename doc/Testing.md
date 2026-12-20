@@ -11351,3 +11351,25 @@ pump --no-normalize-percepts --no-normalize-concepts
 | Both off | 4.47 | 0.63462 / 0.70565 / 0.76995 |
 
 The resident directory discards dead temporary views before constructing its key and retains side effects. A separately compiled 16-unit member-learning tile plus a short remainder replaces the other long FX unroll. CPU tests compare all five carries and the side history bitwise at 1, 16, 81 and 160 units. The no-promoted-edge Pi case batches the support and exponent contractions. Prefix reads combine the child indices and seat projections. The CPU suite for resident, sparse, parthood, pump, compiled brick, defaults and docs passed 253 tests. The earlier MLX training, resident and sparse run passed 74 tests. The two tree-read failures reproduced unchanged on the base. Antigravity still needs full-model weight parity, signature stability across Brick 3, admission CPU time, Pi below 1.28 ms/round and warm B=48 S=4 speed. No retirement of the tiled VM until those gates pass.
+
+
+## Native bias and direct scan admission
+
+CPU on `f4fd9549fc`. The opt-in divider returns the same fp32 reciprocal and gain with the incoming bias kept as a live reverse input. The unit path emits no bias-pair operator. Standalone native scan now binds explicit carry and fixed ports in directory order. A matching tensor program reuses the compiled step without constructing an outer FX wrapper. Changed instructions or port layouts still rebuild. Python still discovers the port directory on admission.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+export TMPDIR=/private/tmp/wff-ind-whole TORCHINDUCTOR_COMPILE_THREADS=1
+mkdir -p "$TMPDIR"
+export TORCHINDUCTOR_CACHE_DIR="$TMPDIR/cache"
+python -m pytest -q test/test_resident_mlx.py test/test_reversible_bias_normalization.py test/test_sparse_graph.py test/test_compiled_brick.py test/test_doc_links.py test/test_document_covers.py --tb=short
+python -m pytest -q test/test_mlx_training.py --tb=short
+python test/probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit --no-backprop --sigma-pi-cost-critic --unexplained-mass --batch-size 2 --sentences-per-brick 2 --bricks 2 --require-warm --seed 1
+python test/bench_published_pi.py --compile
+```
+
+221 passed in the first suite, 29 in the second. The producer audit returned 0/0/0 reads, zero direct, iterative and decomposition calls, zero post-init Jacobi, zero steady graphs and 17 steady words in 11.559 s. The synthetic B=48 CPU Inductor contraction compares per-call floor reduction with an offset cached on publication. Candidate-only median was 0.374 vs 0.371 ms and eight established rows measured 0.469 vs 0.473 ms. No clear CPU improvement. The synthetic shapes do not establish the full-round Metal target.
+
+On ArborStudio compare both `--unexplained-mass` and `--no-unexplained-mass` at B=48 S=4 with `MODEL_COMPILE=mlx-brick` and `mlx-native`, using `--prewarm-native --require-warm`. Compare four distinct admissions, peak allocation and caller CPU, then profile Pi on MPS Inductor. Keep the recorded VM until native BF16 warm reuse and weight parity are verified.
+
+Integrated with the other three slices in a disposable checkout, `python test/check_ring_parity.py --engine resident-cpu --unexplained-mass --batch-size 2 --depth 2 --rounds 32 --out /tmp/variable-ring` matched sequential CPU ticks over 23 words in six sentences, including byte, stroke, MTM, loss, cursor and full named-parameter comparisons. Both distinct outer layouts rebuilt (38,124 and 38,811 live instructions). The CPU executor checks directory wiring without running MLX. The final documentation-only run passed 159 checks.
