@@ -34,25 +34,29 @@ $$
 
 Power-of-two periods are derived from allocation capacity $C$ via `_ladder_periods(C)`: $P_{\text{lf}} = 2^{\lceil \log_2 \max(256,\; \lfloor 64(C+1)/63 \rfloor + 1) \rceil}$ and $P_{\text{hf}} = \max(256,\; P_{\text{lf}} / 2^{20})$ (default rung ratio $r = 32$ when unconfigured). Decoding centers each band ($\tilde{b} = 2b - 1$), takes $\mathrm{atan2}(\sin, \cos)$ on both rungs, and resolves the fine branch using the coarse phase; an all-zero band is the absent-coordinate sentinel.
 
-- **`.where` (2-place region):** a spatial extent is an ordered pair of corners $[p_{\text{start}}, p_{\text{end}}]$ with $p_c = (x_c, y_c, z_c) \in \mathbb{R}^{N_{\text{axes}}}$:
-  $$
-  \mathbf{r}_{\text{where}}(p_{\text{start}}, p_{\text{end}})
-  = \Big\Vert_{c \in \{\text{start},\,\text{end}\}}\;
-    \Big\Vert_{a=1}^{N_{\text{axes}}}\;
-    \phi_{\text{ladder}}(p_{c,a}; P_{\text{lf}}^w, P_{\text{hf}}^w)
-  \in [0, 1]^{N_{\text{where}}}.
-  $$
-- **`.when` (event onset):** encodes a single onset clock $s$ with periods from LTM capacity:
-  $$
-  \mathbf{t}_{\text{when}}(s) = \phi_{\text{ladder}}(s; P_{\text{lf}}^t, P_{\text{hf}}^t) \in [0, 1]^{N_{\text{when}}}.
-  $$
-  End/duration and tense magnitude are excluded from the muxed band.
-- **`.state` (modal wordline quadrature):** `StateEncoding` maps a discrete ordinate $\theta_i = i / (W - 1) \in [0, 1]$ onto the upper half-circle:
-  $$
-  \phi_{\text{state}}(\theta) = \frac{1}{2}\!\left(
-  \begin{bmatrix}\sin(\pi \theta) \\ \cos(\pi \theta)\end{bmatrix} + \mathbf{1}
-  \right) \in [0, 1]^{N_{\text{state}}}.
-  $$
+**`.where` (2-place region):** an ordered pair of corners $[p_{\text{start}}, p_{\text{end}}]$ with $p_c = (x_c, y_c, z_c) \in \mathbb{R}^{N_{\text{axes}}}$:
+
+$$
+\mathbf{r}_{\text{where}}(p_{\text{start}}, p_{\text{end}})
+= \Big\Vert_{c \in \{\text{start},\,\text{end}\}}\;
+  \Big\Vert_{a=1}^{N_{\text{axes}}}\;
+  \phi_{\text{ladder}}(p_{c,a}; P_{\text{lf}}^w, P_{\text{hf}}^w)
+\in [0, 1]^{N_{\text{where}}}.
+$$
+
+**`.when` (event onset):** single onset clock $s$ with periods from LTM capacity (end/duration and tense magnitude excluded from the muxed band):
+
+$$
+\mathbf{t}_{\text{when}}(s) = \phi_{\text{ladder}}(s; P_{\text{lf}}^t, P_{\text{hf}}^t) \in [0, 1]^{N_{\text{when}}}.
+$$
+
+**`.state` (modal wordline quadrature):** `StateEncoding` maps discrete ordinate $\theta_i = i / (W - 1) \in [0, 1]$ onto the upper half-circle:
+
+$$
+\phi_{\text{state}}(\theta) = \frac{1}{2}\!\left(
+\begin{bmatrix}\sin(\pi \theta) \\ \cos(\pi \theta)\end{bmatrix} + \mathbf{1}
+\right) \in [0, 1]^{N_{\text{state}}}.
+$$
 
 ### Muxed row layout
 
@@ -100,23 +104,28 @@ with both lane derivatives kept active at $v = 0$ so zero-initialized nodes can 
 
 ### Logical connectives and luminosity
 
-- **Affirming negation (`Not`)**: swaps poles on paired lanes and negates signed values:
-  $$
-  \neg(e^+, e^-) = (e^-, e^+), \qquad \neg v = -v.
-  $$
-- **Non-affirming negation (`Non`)**: measures the undecided residual (bitonic chart), completing a partition of unity with truth and falsity:
-  $$
-  \mathrm{non}(v) = 1 - \big|\mathrm{clip}(v, -1, 1)\big|, \qquad
-  t + f + \mathrm{non} = 1.
-  $$
-- **Pairwise luminosity (`luminosity_op`)**: measures region area penalized by Gaussian kernel overlap $K_\sigma$ times signed disagreement:
-  $$
-  \mathcal{L}(x_a, x_b) = \mathrm{clip}\!\Big(
-    \min(\sigma^2, 1) - K_\sigma(x_a, x_b)\,|v_a - v_b|,\; -1,\; 1
-  \Big),
-  \qquad
-  v_a = \overline{x_{a,0} - x_{a,1}}.
-  $$
+**Affirming negation (`Not`):** swaps poles on paired lanes and negates signed values:
+
+$$
+\neg(e^+, e^-) = (e^-, e^+), \qquad \neg v = -v.
+$$
+
+**Non-affirming negation (`Non`):** measures the undecided residual (bitonic chart), completing a partition of unity with truth and falsity:
+
+$$
+\mathrm{non}(v) = 1 - \big|\mathrm{clip}(v, -1, 1)\big|, \qquad
+t + f + \mathrm{non} = 1.
+$$
+
+**Pairwise luminosity (`luminosity_op`):** region area penalized by Gaussian kernel overlap $K_\sigma$ times signed disagreement:
+
+$$
+\mathcal{L}(x_a, x_b) = \mathrm{clip}\!\Big(
+  \min(\sigma^2, 1) - K_\sigma(x_a, x_b)\,|v_a - v_b|,\; -1,\; 1
+\Big),
+\qquad
+v_a = \overline{x_{a,0} - x_{a,1}}.
+$$
 
 ### Mereology on aligned codes
 
@@ -263,7 +272,7 @@ $$
 
 Relational and verb arity read prior-tick activations via `DelayedColumns` (`Salience.past`), keeping temporal binding inside the sparse graph. *Rule:* $\Pi$ makes **things** (conjunctions of features); $\Sigma$ makes **kinds** (disjunctions of instances); only `Not` introduces opposition into a higher-order $\Sigma$.
 
-See diagram: [orders_ladder.svg](diagrams/orders_ladder.svg).
+See Appendix A ([orders_ladder.svg](diagrams/orders_ladder.svg)).
 
 ## 5. Spaces and Memory Architecture
 
@@ -286,7 +295,7 @@ Persistent and transient cognitive stores surrounding the graph:
 - **`LTM` (`LongTermMemory`):** durable ideas (`LTM0`) and relation pairs (`LTM1`); `TruthLayer` provides a flat read view of nonzero-trust claims for luminosity and contradiction checks. Forgetting runs **only** during Sleep.
 - **`MotorCortex` & `Proprioception`:** `MotorCortex` accumulates output strokes and emits next-tick feedback `(where, strength)`; `Proprioception` records the previous round's operator, remaining words, clock, and `.where[2]` look/stroke history.
 
-See diagram: [vector_spaces.svg](diagrams/vector_spaces.svg).
+See Appendix B ([vector_spaces.svg](diagrams/vector_spaces.svg)).
 
 ## 6. Single-Pump Cognitive Round (Summary)
 
@@ -303,4 +312,16 @@ $$
 
 All inner ticks stay device-resident (`0/0/0` host reads). At each brick boundary, a single atomic `BreakPacket` executes `LocalLearning.commit()`, optional `PumpPlacement.stage()` ([ConceptPlacement.py](../bin/ConceptPlacement.py)), and `SparseGraph.adopt()`, rejecting the brick if any check is non-finite. `OperatorCritic` ([AttentionNetwork.py](../bin/AttentionNetwork.py)) trains operator choice via local Bellman cost updates logged on `CostTape`. Full operational rules, timing breakdown, and opt-in modes (`activationPlacement`, `parallelWff`, `attentionDownward`, `roundsPerCommit`) are specified in [ModelLoop.md](ModelLoop.md).
 
-See diagram: [single_pump_round.svg](diagrams/single_pump_round.svg).
+See Appendix C ([single_pump_round.svg](diagrams/single_pump_round.svg)).
+
+## Appendix A: Ramified Orders Ladder
+
+![Ramified orders ladder](diagrams/orders_ladder.svg)
+
+## Appendix B: Vector Spaces Pipeline
+
+![Vector spaces pipeline](diagrams/vector_spaces.svg)
+
+## Appendix C: Single-Pump Cognitive Round
+
+![Single-pump cognitive round sequence and timing](diagrams/single_pump_round.svg)
