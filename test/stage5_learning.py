@@ -35,7 +35,7 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--batch-size', type=int, default=4)
     parser.add_argument('--epochs', type=int, default=1)
-    parser.add_argument('--two-way-pump', action='store_true')
+    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--bias', choices=('unit','inherited','both'), default='unit')
     parser.add_argument('--age-gate', action='store_true', help='fresh MM_early reload per bias')
@@ -81,18 +81,18 @@ def main():
             dest = out/(bias+'-age')
             try:
                 launch(bias+'-age', 'bin/Teacher.py', '--model', str(model), '--output', str(dest),
-                       '--gate', '--min-age', '1.00', '--epochs', '2', '--no-backprop', '--sigma-pi-cost-critic')
+                       '--gate', '--min-age', '1.00', '--epochs', '2', '--sigma-pi-cost-critic')
             except subprocess.CalledProcessError as error:
                 failures.append((bias+'-age', error.returncode))
             if (dest/'gate.json').is_file():
                 run.setdefault('age', {})[bias] = json.loads((dest/'gate.json').read_text())
-        for arm in ('control', 'local', 'cost', 'bind'):
+        for arm in ('local', 'cost', 'bind'):
             label = prefix + arm
             directory = out/label
             launch(label, 'test/identity_measurement.py','--out',str(directory),'--stage5',arm,
                    '--seed',str(seed),'--epochs',str(args.epochs),'--batch-size',str(args.batch_size),
                    *(['--normalize-concepts'] if args.normalize_concepts or args.bias != 'unit' or args.age_gate else []),
-                   *(['--two-way-pump'] if args.two_way_pump else []),
+                   '--two-way-pump' if args.two_way_pump else '--no-two-way-pump',
                    *(['--unexplained-mass'] if inherited else []),
                    *(['--limit',str(args.batch_size),'--train-limit',str(args.batch_size)] if args.smoke else []))
             report = json.loads((directory/'results.json').read_text())
@@ -105,7 +105,7 @@ def main():
         if not args.smoke:
             for family in ('pronoun','determiner','determiner_conflict','same_kind'):
                 actual = run['arms'][prefix+'bind'][family]['correct']
-                if not actual or actual < run['arms'][prefix+'control'][family]['correct']:
+                if not actual or actual < run['arms'][prefix+'local'][family]['correct']:
                     failures.append((bias, family))
     run['failures'] = failures
     (out/'ablation.json').write_text(json.dumps(run, indent=2)+'\n')

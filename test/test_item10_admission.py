@@ -5,8 +5,8 @@ import torch
 def test_learning_contrasts_are_conditional_and_stop_at_prefix_change():
     from learning_factorial import cells, contrasts
     arms = dict(cells())
-    assert len(arms) == 12
-    assert all(not (k[1] == '1' and k[0] == '0') for k in arms)
+    assert len(arms) == 8
+    assert all(k.startswith('1') and '--no-backprop' not in v for k, v in arms.items())
     def row(count, loss):
         return dict(lane_counts=[count], words=3, input_reconstruction=loss)
     effects = contrasts({'1000': [row(1,.25)] * 3,
@@ -178,11 +178,11 @@ def test_recycled_column_stream_is_independent_of_tail_draws():
     readers = SimpleNamespace(), SimpleNamespace()
     with torch.random.fork_rng(devices=[]):
         def column(reader):
-            return torch.empty(8).normal_(generator=PartSpace._recycle_generator(reader, device))
+            return torch.empty(8, device=device).normal_(generator=PartSpace._recycle_generator(reader, device))
         first = column(readers[0])
-        torch.rand(300)
+        torch.rand(300, device=device)
         assert torch.equal(first, column(readers[1]))
         second = column(readers[1])
-        torch.rand(20)
+        torch.rand(20, device=device)
         assert torch.equal(second, column(readers[0]))
         assert not torch.equal(first, second)

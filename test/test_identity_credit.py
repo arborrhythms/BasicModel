@@ -111,17 +111,14 @@ def test_head_restriction_and_phase():
 def test_region_end_survives_state_stamp_and_tree_join():
     from architecture import POINT_WIRES
     from BasicPercepts import muxed, region_of, when_of, has_state
-    from Proprioception import where_code
+    from WhereRegistry import WhereRegistry
     from Memory import STMChunks as C
     from GraphTree import Attachment
-    def _span_band(spans):
-        lo, hi = spans.unbind(-1)
-        valid = (lo >= 0) & (hi > lo)
-        pts = torch.stack((torch.where(valid, lo, -1), torch.where(valid, torch.maximum(lo, hi - 1), -1)), -1)
-        return torch.where(valid[..., None, None], pts[..., None].expand(*pts.shape, POINT_WIRES).float(), 0.).flatten(-2)
-    registry = SimpleNamespace(span_band=_span_band)
+    registry = WhereRegistry([("text", 16)])
+    with torch.no_grad():
+        registry.grid.copy_(torch.arange(16, device=registry.grid.device)[:, None])
     span = torch.tensor([[[6, 9], [2, 5]]])
-    code = where_code(registry, span)
+    code = registry.span_band(span)
     assert code[0, :, POINT_WIRES].tolist() == [8., 4.]
     clock = torch.ones(1, 2, 4)
     all_wires = torch.cat((code, clock), -1)

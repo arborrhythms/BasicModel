@@ -14,22 +14,25 @@ def test_normalized_delta_contracts_and_ignores_absence():
     assert not delta(torch.zeros_like(x), e).any()
 
 
-def test_paired_log_inverse_caches_both_maps_and_retracts_nulls():
+def test_independent_log_inverse_caches_map_and_retracts_nulls():
     from SigmaPi4 import Pi4
     pi = Pi4(3, 2, free=True)
     pi.normalized = False
     with torch.no_grad():
-        pi.raw.copy_(torch.tensor([[[.6, -.1], [-.2, .5], [0., 0.]]]))
+        # Expand the original signed fixture into independent literal columns.
+        pi.raw.zero_()
+        pi.raw[0, :4].copy_(torch.tensor([[.6, 0., 0., .1], [0., .6, .1, 0.],
+                                          [0., .2, .5, 0.], [.2, 0., 0., .5]]))
         x = torch.tensor([[[.6, .3, .2], [.6, .8, .4]]])
         z = pi.reverse(pi(x))
         torch.testing.assert_close(z[..., :2], x[..., :2])
         assert not z[..., 2].any()
-        cached = pi.operator()._absolute_inverse
+        cached = pi.operator().M
         pi.reverse(pi(x))
-        assert pi.operator()._absolute_inverse is cached
+        assert pi.operator().M is cached
         pi.raw.zero_()
         assert not pi.reverse(pi(x)).any()
-        assert pi.operator()._absolute_inverse is not cached
+        assert pi.operator().M is not cached
 
 
 def test_stage_target_is_local_and_silent_on_absence():
@@ -105,6 +108,7 @@ def forbid(monkeypatch):
         raise AssertionError("autograd/optimizer forbidden in noBackprop mode")
     monkeypatch.setattr(torch.Tensor, 'backward', forbidden)
     monkeypatch.setattr(torch.autograd, 'grad', forbidden)
+    monkeypatch.setattr(torch.autograd, 'backward', forbidden)
     monkeypatch.setattr(torch.optim.Optimizer, '__init__', forbidden)
 
 
@@ -383,6 +387,13 @@ def test_teacher_practice_reload(monkeypatch, tmp_path):
         Teacher.save_checkpoint(model, path)
     finally:
         model.End()
+    # An omitted selector and the legacy explicit true recipe must
+    # construct the same writers and agree across checkpoint reload.
+    from xml.etree import ElementTree as ET
+    xml = ET.parse(recipe)
+    assert xml.find('.//noBackprop') is None
+    ET.SubElement(xml.find('architecture/training'), 'noBackprop').text = 'true'
+    xml.write(recipe)
     loaded, _ = BaseModel.from_config(recipe, data=Data())
     try:
         assert loaded.load_weights(str(path), require_match=True)
@@ -912,7 +923,11 @@ def test_persistent_predictor_frames_train_reload_and_replay_without_decompositi
         u, s, v = maps.frame_of(child)
         torch.testing.assert_close(u.T @ u, torch.eye(len(s)))
         torch.testing.assert_close(v.T @ v, torch.eye(len(s)))
-        torch.testing.assert_close(child.coefficients(), (u * s) @ v.T)
+        # The signed frame is the raw parameter. Both dense layers now
+        # publish its independent nonnegative literal magnitudes.
+        raw = child.raw[0].T if child is layer.pi else child.weight
+        torch.testing.assert_close(raw, (u * s) @ v.T)
+        torch.testing.assert_close(child.coefficients(), raw.abs())
     # A restored frame survives another binding. Replay updates the
     # actual frame as well as its dense checkpoint compatibility view.
     restored = SigmaPi4Layer(4, 4, 3, ergodic=False)
@@ -1003,3 +1018,29 @@ def test_local_admission_rotates_reserved_rows_and_is_transactional(monkeypatch)
     bank = Sigma(layer)
     assert bank.op.weight[0, 3] > 0
     torch.testing.assert_close(bank.op.M, torch.linalg.pinv(bank.op.weight))
+
+
+def test_retired_training_selector_rejected_before_learning(tmp_path):
+    from pathlib import Path
+    from Models import BaseModel
+    from data import Data
+    from LocalLearning import enable_local_learning
+    from xml.etree import ElementTree as ET
+    xml = ET.parse(Path(__file__).resolve().parents[1] / 'data/XOR_exact.xml')
+    ET.SubElement(xml.find('architecture/training'), 'noBackprop').text = 'false'
+    recipe = tmp_path / 'legacy.xml'
+    xml.write(recipe)
+    with pytest.raises(ValueError, match='noBackprop=false is retired'):
+        enable_local_learning(xml.find('architecture'))
+    with pytest.raises(ValueError, match='noBackprop=false is retired'):
+        BaseModel.from_config(str(recipe), data=Data())
+
+
+def test_empty_routed_group_teaches_neither_edges_nor_bias():
+    from SigmaPi4 import SigmaPi4Layer
+    stage = SigmaPi4Layer(3, 3, 3, ergodic=False)
+    submitted = []
+    x = torch.empty(0, 2, 3)
+    correction = teach(stage, x, torch.empty_like(x), lambda *args: submitted.append(args))
+    assert correction.shape == x.shape
+    assert not submitted

@@ -91,7 +91,6 @@ try:
 except ImportError:
     make_dot = None
 from sklearn.decomposition import PCA
-import torch.optim as optim
 from torch.profiler import profile as torch_profile, ProfilerActivity, schedule as profiler_schedule
 from functools import partial, wraps
 from datetime import datetime
@@ -105,15 +104,9 @@ from util import ProjectPaths, XMLConfig, compile, TheXMLConfig, init_config, in
 from architecture import canonical_shape
 import util as _util
 from embed import WordVectors, PretrainModel, _random_unit_ball
-from Optimizer import (Adam, SparseAdam, RowLocalAdam, SGD, RowLocalSGD, MultiOptimizer,
-                       preflight_finite_gradients, configure_l1_proximal)
 from checkpoint_migrations import (
     LEGACY_WHOLE_STRUCTURE_KEY,
-    OPTIMIZER_PARAM_NAMES_KEY,
-    build_optimizer_param_manifest,
-    infer_legacy_optimizer_param_manifest,
     migrate_wholespace_checkpoint,
-    remap_optimizer_state_by_name,
     stamp_checkpoint_schema,
 )
 from data import Data, TheData
@@ -2817,19 +2810,12 @@ class BaseModel(Mereology, nn.Module):
             apply_moves(owner, moves)
 
     def _adopt_fresh_parameters(self, optimizer):
-        """Join lazily enabled readers/predictors before their first backward."""
+        """Refresh the local writers when an answer reader is built on demand."""
         fresh = getattr(self, '_fresh_synthesis_params', None)
-        if optimizer is None or not fresh:
-            return
-        present = {id(p) for group in optimizer.param_groups for p in group['params']}
-        new = []
-        for parameter in fresh:
-            if parameter.requires_grad and id(parameter) not in present:
-                new.append(parameter)
-                present.add(id(parameter))
-        if new:
-            optimizer.add_param_group({'params': new})
-        fresh.clear()
+        if fresh and optimizer is not None:
+            self.requires_grad_(False)
+            optimizer.bind(self)
+            fresh.clear()
 
     def held_graphs(self, depth=8):
         """Every tensor reachable from the model that carries an autograd
@@ -2923,328 +2909,18 @@ class BaseModel(Mereology, nn.Module):
         self._last_ownership_audit = report
         TheMessage('  [objective-ownership] ' + json.dumps(report, sort_keys=True))
 
-    def _backward_training_loss(self, total_loss, amp_scaler=None, *, optimizer=None):
-        """Project the answer's gradient against reconstruction's in one backward."""
-        sentence = bool(getattr(self, '_sentence_backward', False))
-        optimizer = self._sentence_optimizer if sentence else optimizer
-        if optimizer is None:
-            raise RuntimeError('the projected backward requires the live optimizer')
-        registry = self._sentence_cost_registry if sentence else self.errors
-        from SentenceTraining import current_costs, measure, strength
-        costs = (self._single_sentence_objectives if sentence and self._single_sentence_objectives is not None
-                 else current_costs(self, registry, sentence=sentence))
-        drawn = getattr(self, '_sentence_reconstruction_strength', None) if sentence else None
-        drawn = strength(self, total_loss) if drawn is None else drawn
-        measure(self, costs, optimizer, reconstruction_strength=drawn)
-        from GradientProjection import backward
-        brick_scale = float(getattr(self, '_brick_grad_scale', 1.0)) if sentence else 1.0
-        scale = (1. if amp_scaler is None else amp_scaler.get_scale()) * brick_scale
-        backward(self, costs, optimizer, drawn, scale=scale)
-        # An inverse through order_zero scales gradients reciprocally with input
-        # weights on both supervised motor steps and unsupervised reconstruction.
-        # Keep early observations from blowing up seen columns and blinding
-        # cross_weight_gate on unseen percepts.
-        owner = self._concept_owner()
-        if owner is not None:
-            from Optimizer import normalized_step_parameters
-            normalized = normalized_step_parameters(optimizer)
-            alloc = getattr(owner, '_concept_allocator', None)
-            layer0 = None if alloc is None else alloc.layer(0)
-            sigmas = (getattr(owner, 'order_zero', None),
-                      *(getattr(layer0, 'orders', ()) if layer0 is not None else ()))
-            for sigma in sigmas:
-                if hasattr(sigma, 'bound_motor_gradients'):
-                    sigma.bound_motor_gradients(scale, normalized)
-        self._single_backward_calls = getattr(self, '_single_backward_calls', 0) + 1
-
     def getOptimizer(self, lr=None):
-        """Reconstruction uses momentum descent; predictors and readers use Adam.
-
-        ``lr``: the rate; with none given, the model's configured
-        ``architecture.training.learningRate``.
-
-        Walks ``self.spaces`` collecting params via each space's
-        ``getParameters()`` (which excludes alpha-managed params).
-        Dedup by tensor ``data_ptr`` so a parameter owned by multiple
-        modules is only optimized once.
-        """
+        """Bind the local writers and restore only local session state."""
+        from LocalLearning import LocalLearningSession
         if lr is None:
             lr = float(self.cfg["architecture"]["training"]["learningRate"])
-        if getattr(self, 'no_backprop', False):
-            from LocalLearning import LocalLearningSession
-            session = LocalLearningSession(self, lr)
-            self._inverse_session = session
-            pending = getattr(self, '_pending_optimizer_state', None)
-            if pending is not None:
-                session.load_state_dict(pending)
-                self._pending_optimizer_state = self._pending_optimizer_manifest = None
-            return session
-        if getattr(self, "inverse_sigma_pi", False):
-            from InverseLearning import InverseSession
-            self._inverse_session = InverseSession(
-                self, lr, cut_upstream=getattr(self, "local_boundary_cut", False)
-            )
-        params = []
-        seen = set()
-        for s in self.spaces:
-            for p in s.getParameters():
-                if not bool(getattr(p, "requires_grad", False)):
-                    continue
-                if p.data_ptr() not in seen:
-                    seen.add(p.data_ptr())
-                    params.append(p)
-        # Reading / global attention (doc/specs/reading-attention.md): the
-        # learned attention readouts are model-level nn.Modules (NOT Spaces), so
-        # the ``self.spaces`` walk above misses their params -- collect them
-        # explicitly (deduped). Absent / gate-off => the attr is None => no
-        # extra params => byte-identical optimizer state.
-        look, motor = look_and_act_networks(self)
-        for _att in (getattr(self, "shared_encoding", None),
-                     look, getattr(self, "attention_network", None),
-                     motor, getattr(self, "percept_expectation", None)):
-            if _att is not None:
-                for p in _att.parameters():
-                    if p.requires_grad and p.data_ptr() not in seen:
-                        seen.add(p.data_ptr())
-                        params.append(p)
-        _owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
-        if _owner is not None:
-            store = getattr(_owner, 'concept_parts_layer', None)
-            # The last Sigma still owns coordinates even without an outgoing Pi.
-            terminal = (pi for pi in getattr(store, 'field_pi', ()) if not pi.n_candidates)
-            for _cand_layer in (*self._active_candidate_layers(_owner), *terminal):
-                for name in ('candidate_weight', 'candidate_against', 'candidate_gain'):
-                    parameter = getattr(_cand_layer, name, None)
-                    if parameter is None:
-                        continue
-                    if parameter.requires_grad and parameter.data_ptr() not in seen:
-                        seen.add(parameter.data_ptr())
-                        params.append(parameter)
-        # Include answer modules already built or restored before this
-        # optimizer is created. Later lazy modules still join in runBatch;
-        # its identity check keeps the queued parameters from joining twice.
-        synthesis_parameters = getattr(self, "synthesis_parameters", None)
-        if synthesis_parameters is not None:
-            for p in synthesis_parameters():
-                if p.requires_grad and p.data_ptr() not in seen:
-                    seen.add(p.data_ptr())
-                    params.append(p)
-        # A4 (2026-06-06 parallel-conceptual-recurrence): the per-stage
-        # ConceptualCombine is HELD BY its ConceptualSpace (registered in
-        # ``cs.layers`` + ``cs.params`` at build time), so the ``self.spaces``
-        # walk above already collects its LDU / butterfly weights -- no
-        # separate model-level collection is needed.
-        # Identify the perceptual-embedding params and the codebook's
-        # sparse-grad preference for the objective owner's sparse optimizer.
-        sparse_ptrs = set()
-        embedding_ptrs = set()
-        if hasattr(self, 'perceptualSpace') and isinstance(
-                self.perceptualSpace.vocabulary, Embedding):
-            voc = self.perceptualSpace.vocabulary
-            # Mark large embedding codebooks for sparse-grad lookup;
-            # _lookup_modality reads voc.sparse_grad.
-            try:
-                voc.use_sparse_grad()
-            except Exception:
-                pass
-            sparse_grad = bool(getattr(voc, 'sparse_grad', False))
-            for p in voc.embedding_parameters():
-                embedding_ptrs.add(p.data_ptr())
-                if sparse_grad:
-                    sparse_ptrs.add(p.data_ptr())
-        # Embeddings are not trained in a standalone pass (item 1.35).
-        if embedding_ptrs:
-            params = [p for p in params if p.data_ptr() not in embedding_ptrs]
-            sparse_ptrs -= embedding_ptrs
-
-        # The shared aligned ConceptualSpace dictionary has a stronger memory
-        # contract than an ordinary sparse embedding. Stock SparseAdam still
-        # allocates TWO full-size dense moments, which would add ~8 GiB for the
-        # 1M x 1032 fp32 table. Its lookup surface emits sparse row gradients,
-        # so route it to compact-prefix RowLocalSGD. Answer-owned evidence
-        # coefficients use the corresponding compact RowLocalAdam.
-        row_local_ptrs = set()
-        seen_codebooks = set()
-        for cs in list(getattr(self, "conceptualSpaces", None) or ()):
-            intuition = getattr(cs, "intuition", None)
-            if intuition is not None:
-                sparse_ptrs.update(p.data_ptr() for p in intuition.parameters())
-            cb = getattr(cs, "similarity_codebook", None)
-            if cb is None or id(cb) in seen_codebooks:
-                continue
-            seen_codebooks.add(id(cb))
-            W = getattr(cb, "W", None)
-            if (bool(getattr(cb, "sparse_lookup_grad", False))
-                    and isinstance(W, nn.Parameter) and W.requires_grad):
-                row_local_ptrs.add(W.data_ptr())
-        if row_local_ptrs & sparse_ptrs:
-            raise RuntimeError(
-                "a parameter cannot use both ordinary sparse and row-local optimization")
-
-        # Split by objective first, then storage. Reconstruction uses SGD
-        # (compact row-local momentum for concepts); readers and predictors
-        # use Adam. Compact state follows the admitted concept-row prefix.
-        # CUDA-graph capture (the brick body; test_brick_no_sync)
-        # requires the optimizer keep its step counter on-device:
-        # stock Adam's _multi_tensor_adam does _get_value(step).item()
-        # per param otherwise -- one cudaMemcpyDtoH per param per step.
-        # capturable=True keeps step on-device. Gated to actual CUDA
-        # params (no-op/overhead on CPU/MPS; SparseAdam has no such flag).
-        _cap = any(getattr(p, "is_cuda", False) for p in params)
-        # Output-head LR scale: the regression readout is ill-conditioned (the
-        # class-flipping feature direction is low-variance) and co-adapts with
-        # the upstream features during joint training, so a single shared LR
-        # leaves it under-converged at the configured epoch budget (XOR sticks
-        # near the feature mean ~0.5 despite the features being separable).
-        # <OutputSpace><lrScale> puts the OutputSpace params in their own Adam
-        # group at lr*scale; default 1.0 => one group, byte-identical.
-        out_lr_scale = float(TheXMLConfig.space("OutputSpace", "lrScale"))
-        output_ptrs = set()
-        if out_lr_scale != 1.0 and hasattr(self, "outputSpace"):
-            output_ptrs = {p.data_ptr()
-                           for p in self.outputSpace.getParameters()}
-
-        def _dense_arg(dense_params):
-            """Plain param list (scale==1.0) or two LR-scaled groups (the
-            OutputSpace head at lr*scale, the rest at lr)."""
-            if not output_ptrs:
-                return dense_params
-            head = [p for p in dense_params if p.data_ptr() in output_ptrs]
-            rest = [p for p in dense_params if p.data_ptr() not in output_ptrs]
-            groups = []
-            if rest:
-                groups.append({"params": rest, "lr": lr})
-            if head:
-                groups.append({"params": head, "lr": lr * out_lr_scale})
-            return groups
-
-        from types import SimpleNamespace
-        owners = self.objective_parameter_groups(SimpleNamespace(param_groups=[{'params': params}]))
-        compose_ids = {id(p) for p in owners['compose_lesson']}
-        compose_lesson = [p for p in params if id(p) in compose_ids]
-        reconstruct_ids = {id(p) for p in owners['reconstruction']} - compose_ids
-        reconstruction = [p for p in params if id(p) in reconstruct_ids]
-        attention_ids = {id(p) for p in owners['attention']}
-        attention = [p for p in params if id(p) in attention_ids]
-        adaptive = [p for p in params if id(p) not in reconstruct_ids | attention_ids | compose_ids]
-        optimizers = []
-        # Keep Adam first so lazy answer/predictor modules join their owner.
-        dense_adaptive = [p for p in adaptive if p.data_ptr() not in sparse_ptrs | row_local_ptrs]
-        def _adam_kwargs(param_arg):
-            if _cap:
-                return {'capturable': True}
-            if isinstance(param_arg, list) and param_arg and isinstance(param_arg[0], dict):
-                flat = [p for g in param_arg for p in g.get('params', ())]
-            else:
-                flat = list(param_arg)
-            if flat and all(p.device.type == 'mps' and p.dtype in (torch.float32, torch.float16, torch.bfloat16)
-                            for p in flat):
-                return {'fused': True}
-            return {}
-        adaptive_arg = _dense_arg(dense_adaptive) if dense_adaptive else [{'params': []}]
-        optimizers.append(Adam(adaptive_arg, lr=lr, **_adam_kwargs(adaptive_arg)))
-        optimizers[-1].objective_owner = 'adaptive'
-        row_adaptive = [p for p in adaptive if p.data_ptr() in row_local_ptrs]
-        if row_adaptive:
-            optimizers.append(RowLocalAdam(row_adaptive, lr=lr, moment_dtype=torch.bfloat16))
-        sparse_adaptive = [p for p in adaptive if p.data_ptr() in sparse_ptrs]
-        if sparse_adaptive:
-            # SparseAdam rejects a zero rate. Keep these parameters visible
-            # to zero_grad and the finite preflight in a zero-rate SGD group.
-            optimizers.append(SGD(sparse_adaptive, lr=lr, momentum=0.) if lr == 0 else SparseAdam(sparse_adaptive, lr=lr))
-        # Momentum .9 retains the existing first-moment time constant. The
-        # learning rate stays configured; there is no variance normalization.
-        dense_reconstruction = [p for p in reconstruction if p.data_ptr() not in row_local_ptrs]
-        from ActionLearning import rate_groups
-        action_groups = rate_groups(dense_reconstruction, getattr(self, 'languageSpace', None),
-                                    getattr(self, 'action_rate_ratio', 1.), lr)
-        optimizers.append(SGD(action_groups or [{'params': []}], lr=lr, momentum=.9))
-        optimizers[-1].objective_owner = 'reconstruction'
-        row_reconstruction = [p for p in reconstruction if p.data_ptr() in row_local_ptrs]
-        if row_reconstruction:
-            optimizers.append(RowLocalSGD(row_reconstruction, lr=lr, momentum=.9))
-        # Candidate CE and paired-cost credit share their attention owner.
-        # Adam uses the configured LR, as the adaptive chooser group does.
-        if attention:
-            optimizers.append(Adam(attention, lr=lr, **_adam_kwargs(attention)))
-            optimizers[-1].objective_owner = 'attention'
-        # Compose lesson weights (including load gain) use the order lesson's
-        # Adam settings. Their objective ownership remains reconstruction.
-        if compose_lesson:
-            optimizers.append(Adam(compose_lesson, lr=lr, **_adam_kwargs(compose_lesson)))
-            optimizers[-1].objective_owner = 'compose_lesson'
-        if not optimizers:
-            raise RuntimeError("model exposes no trainable optimizer parameters")
-        optimizer = MultiOptimizer(optimizers)
-        if _owner is not None and getattr(self, "normalize_candidates", False):
-            import CandidateBudget
-            optimizer.after_step = lambda: CandidateBudget.project(_owner, updated_only=True)
-        def route_new(parameters):
-            grouped = self.objective_parameter_groups(SimpleNamespace(param_groups=[{'params': list(parameters)}]))
-            compose_ids = {id(p) for p in grouped['compose_lesson']}
-            return {'reconstruction': tuple(p for p in grouped['reconstruction']
-                                            if id(p) not in compose_ids),
-                    'adaptive': grouped['expectation'] + grouped['output'],
-                    'attention': grouped['attention'],
-                    'compose_lesson': grouped['compose_lesson']}
-        optimizer.route_parameters = route_new
-        pending = getattr(self, "_pending_optimizer_state", None)
+        session = LocalLearningSession(self, lr)
+        self._inverse_session = session
+        pending = getattr(self, '_pending_optimizer_state', None)
         if pending is not None:
-            saved_manifest = getattr(
-                self, "_pending_optimizer_manifest", None)
-            legacy_shapes = getattr(
-                self, "_pending_legacy_state_shapes", None) or {}
-            require_match = bool(getattr(
-                self, "_pending_optimizer_require_match", False))
-            reset_wholespace = bool(getattr(
-                self, "_pending_optimizer_reset_wholespace", False))
-            try:
-                live_manifest = build_optimizer_param_manifest(
-                    optimizer, self.named_parameters())
-                if saved_manifest is None:
-                    saved_manifest = infer_legacy_optimizer_param_manifest(
-                        live_manifest, legacy_shapes, pending)
-                remapped = remap_optimizer_state_by_name(
-                    pending, saved_manifest, optimizer.state_dict(),
-                    live_manifest,
-                    reset_wholespace=reset_wholespace,
-                    reset_parameters=getattr(self, "_pending_thought_policy_reset", ()),
-                    parameter_row_maps=getattr(
-                        self, "_pending_generate_policy_rows", None))
-                optimizer.load_state_dict(remapped.state)
-                self._normalize_optimizer_state_shapes(optimizer)
-                TheMessage(
-                    f"[{self.name}] {remapped.diagnostics.message()}")
-            except ValueError as exc:
-                message = (
-                    f"[{self.name}] Optimizer checkpoint was not restored: "
-                    f"{exc}")
-                if require_match:
-                    raise ValueError(message) from exc
-                TheMessage(message)
-            finally:
-                self._pending_optimizer_state = None
-                self._pending_optimizer_manifest = None
-                self._pending_legacy_state_shapes = None
-                self._pending_optimizer_reset_wholespace = False
-                self._pending_optimizer_require_match = False
-                self._pending_generate_policy_rows = None
-        # PartSpace may have to install a previously unseen byte before the
-        # first codebook gather of a batch. Keep the current optimizer as a
-        # non-module boundary context so that eager growth can migrate Adam
-        # state and ownership instead of orphaning the old Parameter.
-        part_space = getattr(self, "perceptualSpace", None)
-        if part_space is not None:
-            object.__setattr__(part_space, "_radix_optimizer", optimizer)
-        for cs in list(getattr(self, 'conceptualSpaces', ()) or ()):
-            allocator = getattr(cs, '_concept_allocator', None)
-            if allocator is not None:
-                for layer in allocator._layers.values():
-                    # Definition growth is a boundary mutation. Attach its
-                    # current leaves now, before any candidate is appended.
-                    for matrix in layer.definition_matrices():
-                        matrix._optimizer = optimizer
-        return optimizer
+            session.load_state_dict(pending)
+            self._pending_optimizer_state = None
+        return session
 
     def rebuild_optimizer(self):
         """Rebuild the main optimizer after codebook expansion.
@@ -3533,9 +3209,7 @@ class BaseModel(Mereology, nn.Module):
         This runs during autoload: the model has its final configured shapes,
         but no optimizer or compiled callable exists yet.  Existing rows keep
         their exact ids and values.  New rows retain their freshly constructed
-        initialization (including VQ EMA/norm buffers); Adam's corresponding
-        moments are padded separately by
-        :meth:`_normalize_optimizer_state_shapes`.
+        initialization, including VQ EMA and norm buffers.
 
         Only row-aligned state belonging to the ConceptualSpace dictionaries
         or their indexed Sigma readouts is eligible. Readout rows use the
@@ -3708,70 +3382,6 @@ class BaseModel(Mereology, nn.Module):
                 "state key(s); learned prefix copied in place and initialized "
                 "tail preserved")
         return expanded
-
-    @staticmethod
-    def _optimizer_leaves(optimizer):
-        """Yield concrete optimizer wrappers from a MultiOptimizer tree."""
-        children = getattr(optimizer, "optimizers", None)
-        if children is None:
-            yield optimizer
-            return
-        for child in children:
-            yield from BaseModel._optimizer_leaves(child)
-
-    def _normalize_optimizer_state_shapes(self, optimizer):
-        """Validate or pad loaded row-wise optimizer moments.
-
-        ``Optimizer.load_state_dict`` intentionally maps state by parameter
-        order and accepts shape-drifted moment tensors.  The failure otherwise
-        appears only on the first Adam step.  Normalize immediately after load:
-        preserve the learned prefix, zero every new row, and reject any shape
-        change that is not a pure first-axis capacity extension. RowLocalAdam
-        is the deliberate exception: its prefix-shaped moments stay compact
-        and grow geometrically only when a later sparse gradient touches a new
-        row. Expanding them here would recreate the multi-gigabyte state this
-        optimizer exists to avoid.
-        """
-        padded = 0
-        for leaf in self._optimizer_leaves(optimizer):
-            state_by_param = getattr(leaf, "state", None)
-            if state_by_param is None:
-                continue
-            row_local = bool(getattr(leaf, "row_local_state", False))
-            for param, param_state in list(state_by_param.items()):
-                if not isinstance(param, nn.Parameter):
-                    continue
-                target_shape = tuple(param.shape)
-                for name, value in list(param_state.items()):
-                    if not torch.is_tensor(value) or value.ndim == 0:
-                        continue
-                    if tuple(value.shape) == target_shape:
-                        continue
-                    # Adam's step can be a one-element tensor on some torch
-                    # versions/backends; it is scalar state, not row state.
-                    if str(name) == "step" and value.numel() == 1:
-                        continue
-                    if (value.ndim != param.ndim
-                            or tuple(value.shape[1:]) != target_shape[1:]
-                            or int(value.shape[0]) > int(target_shape[0])):
-                        raise ValueError(
-                            f"optimizer state {name!r} shape "
-                            f"{tuple(value.shape)} cannot migrate to parameter "
-                            f"shape {target_shape}; only first-axis growth is "
-                            f"supported")
-                    if row_local:
-                        # Valid compact checkpoint state. The optimizer owns
-                        # its next-power-of-two growth boundary.
-                        continue
-                    grown = value.new_zeros(target_shape)
-                    grown[:value.shape[0]].copy_(value)
-                    param_state[name] = grown
-                    padded += 1
-        if padded:
-            TheMessage(
-                f"[{self.name}] Zero-padded {padded} optimizer moment "
-                f"tensor(s) for larger configured inventories")
-        return padded
 
     def _assert_finite_train_state(self, what):
         """Fail at the update site when a parameter or gradient goes non-finite.
@@ -4125,10 +3735,6 @@ class BaseModel(Mereology, nn.Module):
             # The save's maintenance: pull steps over every form.
             forms.sweep()
         optimizer = getattr(self, "_optimizer", None)
-        optimizer_manifest = (
-            build_optimizer_param_manifest(
-                optimizer, self.named_parameters())
-            if optimizer is not None else None)
         bundle = {
             "coordinate_encoding": 1,
             "independent_state_gate": not getattr(self, "_legacy_state_gate", False),
@@ -4163,8 +3769,7 @@ class BaseModel(Mereology, nn.Module):
             bundle['training_state']['corpus_runtime'] = collect(self)
         from GrammarCheckpoint import catalog
         bundle['grammar_catalog'] = catalog(self)
-        bundle = stamp_checkpoint_schema(
-            bundle, optimizer_param_names=optimizer_manifest)
+        bundle = stamp_checkpoint_schema(bundle)
         self.environment.write_checkpoint(bundle, path)
         TheMessage(f"[{self.name}] Weights saved to {path}")
 
@@ -4740,8 +4345,6 @@ class BaseModel(Mereology, nn.Module):
         saved = migration.checkpoint
         for message in migration.diagnostics.messages():
             TheMessage(f"[{self.name}] {message}")
-        legacy_state_shapes = migration.legacy_state_shapes
-        reset_wholespace_optimizer = bool(migration.migrated)
 
         self._legacy_state_gate = not saved.get("independent_state_gate", False)
         budgeted = isinstance(saved, dict) and saved.get("candidate_budget") == 1
@@ -4752,7 +4355,6 @@ class BaseModel(Mereology, nn.Module):
             vocab_extras = saved.get("vocab_extras")
             structural_extras = saved.get("structural_extras")
             optimizer_state = saved.get("optimizer_state")
-            optimizer_manifest = saved.get(OPTIMIZER_PARAM_NAMES_KEY)
             legacy_whole_structure = saved.get(LEGACY_WHOLE_STRUCTURE_KEY)
             training_state = saved.get("training_state") or {}
         else:
@@ -4760,7 +4362,6 @@ class BaseModel(Mereology, nn.Module):
             vocab_extras = None
             structural_extras = None
             optimizer_state = None
-            optimizer_manifest = None
             legacy_whole_structure = None
             training_state = {}
 
@@ -4772,14 +4373,6 @@ class BaseModel(Mereology, nn.Module):
             state[name] = state.pop(key)
         if moved:
             TheMessage(f"[{self.name}] Moved {len(moved)} checkpoint keys to the spaces that own them")
-        if optimizer_manifest is not None:
-            optimizer_manifest = copy.deepcopy(optimizer_manifest)
-            for leaf in optimizer_manifest.get('leaves', ()):
-                for group in leaf.get('param_groups', ()):
-                    for entry in group:
-                        if isinstance(entry, dict):
-                            entry['name'] = moved_key(str(entry.get('name', '')))
-
         # Declare the learned frames before reader migration compares
         # module state keys. Legacy checkpoints import dense weights once.
         from SigmaPiOperator import prepare_frame_load
@@ -4824,7 +4417,6 @@ class BaseModel(Mereology, nn.Module):
             ('candidate_attention.', 'attention_context.', 'request_start.',
              'inputSpace.look_network.say.', 'inputSpace.look_network.second.', 'inputSpace.look_network.place.',
              'inputSpace.look_network.where.', 'inputSpace.look_network.where_end.', 'inputSpace.look_network.when.'))]
-        attention_transforms = {}
         # Earlier checkpoints appended the previously predicted word to this input.
         first_key = 'inputSpace.look_network.first.weight'
         reader = look
@@ -4832,7 +4424,6 @@ class BaseModel(Mereology, nn.Module):
             width = reader.first.in_features
             if state[first_key].shape[1] == width + reader.rows:
                 state[first_key] = state[first_key][:, :width].clone()
-                attention_transforms[first_key] = (first_key, 1, tuple(range(width)))
         if reader is not None:
             reader_state = reader.state_dict()
             for key in [k for k in list(state) if k.startswith('inputSpace.look_network.')]:
@@ -4840,20 +4431,16 @@ class BaseModel(Mereology, nn.Module):
                 target = reader_state.get(sub)
                 if target is None:
                     state.pop(key)
-                    attention_transforms[key] = None
                     warnings.warn(f'Dropped legacy LookNetwork checkpoint key {key}')
                 elif state[key].shape != target.shape or state[key].dtype != target.dtype:
                     state[key] = target.detach().clone()
-                    attention_transforms[key] = None
                     warnings.warn(f'Reset shape-migrated LookNetwork checkpoint key {key}')
         for key in [k for k in list(state) if k.startswith('answer_attention.') or '.reference_choice.' in k]:
             warnings.warn(f'Dropping retired grammar parameter {key}')
             state.pop(key)
-            attention_transforms[key] = None
         for key in retired_attention:
             if key in state:
                 state.pop(key)
-                attention_transforms[key] = None
                 warnings.warn(f'Dropped retired candidate chooser checkpoint key {key}')
         # The linear chooser's anchors and the brackets' space prior are
         # retired: the chooser of acts is the network alone, which reads
@@ -4861,7 +4448,6 @@ class BaseModel(Mereology, nn.Module):
         for key in [key for key in state if key.endswith(
                 ('.stop_anchor', '.reduce_anchor', '.apply_anchor', '.bracket_anchor', '.space_prior'))]:
             state.pop(key)
-            attention_transforms[key] = None
             warnings.warn(f'Dropped retired chooser anchor checkpoint key {key}')
 
         retired_pair_weights = [key for key in state
@@ -4901,12 +4487,11 @@ class BaseModel(Mereology, nn.Module):
                 _nk = 'perceptualSpace.' + _k
                 if _nk in _live_keys and _k not in _live_keys:
                     state[_nk] = state.pop(_k)
-                    attention_transforms[_k] = (_nk, None, None)
 
         from MemoryCheckpoint import prepare
         prepare(self, state)
         from GrammarConceptCheckpoint import prepare as prepare_grammar_concepts
-        concept_drift, concept_transforms = prepare_grammar_concepts(
+        concept_drift, _ = prepare_grammar_concepts(
             self, state, structural_extras, vocab_extras, training_state)
 
         percept_state = training_state.get('percept_expectation')
@@ -4944,14 +4529,13 @@ class BaseModel(Mereology, nn.Module):
                 vocab_extras or {},
                 legacy_whole_structure=legacy_whole_structure)
 
-        from GrammarCheckpoint import align, align_optimizer
-        state, self._checkpoint_grammar_drift, grammar_transforms = align(
+        from GrammarCheckpoint import align
+        state, self._checkpoint_grammar_drift, _ = align(
             self, state, saved.get('grammar_catalog', grammar_catalog))
         self._checkpoint_grammar_drift.update(concept_drift)
-        grammar_transforms.update(concept_transforms)
-        grammar_transforms.update(attention_transforms)
-        optimizer_state, optimizer_manifest = align_optimizer(
-            optimizer_state, optimizer_manifest, grammar_transforms, state)
+        if optimizer_state is not None and optimizer_state.get('local_learning') != 1:
+            TheMessage('Local learning: discarding legacy optimizer state and retaining model weights')
+            optimizer_state = None
         if self._checkpoint_grammar_drift:
             TheMessage(f'Grammar checkpoint: {len(self._checkpoint_grammar_drift)} declared migrations')
 
@@ -5515,15 +5099,8 @@ class BaseModel(Mereology, nn.Module):
         # cursor already occupies rows beyond a stale saved mask.
         self._resync_aligned_active_codebooks()
 
-        # Model autoload runs before the optimizer exists, so defer optimizer
-        # restoration until getOptimizer(). Name manifests prevent retired WS
-        # parameters from shifting Adam moments onto unrelated live tensors.
+        # Autoload precedes creation of the local learning session.
         self._pending_optimizer_state = optimizer_state
-        self._pending_optimizer_manifest = optimizer_manifest
-        self._pending_legacy_state_shapes = legacy_state_shapes
-        self._pending_optimizer_reset_wholespace = (
-            reset_wholespace_optimizer)
-        self._pending_optimizer_require_match = bool(require_match)
         self.environment.restore_training(training_state)
         saved_manifest = training_state.get("data_manifest")
         live_manifest = getattr(
@@ -8777,8 +8354,6 @@ class BasicModel(BaseModel):
         if hasattr(self, "languageSpace") and hasattr(self.languageSpace, "sync_enabled_tree_ops"):
             self.languageSpace.sync_enabled_tree_ops()
         self.to(str(TheDevice.get()))
-        if not getattr(self, 'no_backprop', False):
-            _ensure_grad_anchors(TheDevice.get())      # before any compiled loop
         # The strict gate holds where the forward traces end to end. A
         # FULL-ROUTER grammar (anything beyond the default-only
         # pi/sigma rules) routes through the host-side chart fires
@@ -9552,11 +9127,6 @@ class BasicModel(BaseModel):
                                                   '_concept_inventory_rows', '_concept_code_owner'):
                                         _carrier.__dict__[_name] = None
                             out = self._execute_input_sentence(input_data, executor)
-                            deferred_losses = self.__dict__.pop('_deferred_sentence_losses', ())
-                            for sentence_loss in deferred_losses:
-                                self._sentence_train_step(sentence_loss)
-                                self._single_sentence_steps += 1
-                                self._place_observations()
                             self.__dict__.pop('_deferred_growth_commits', None)
                             deferred_meters = self.__dict__.pop('_deferred_meter_requires', ())
                             for meters, looks_t in deferred_meters:
@@ -10862,13 +10432,7 @@ class BasicModel(BaseModel):
         return list(table.values()) if table is not None else []
 
     def _collect_fresh_synthesis_modules(self):
-        """Queue lazily built answer-path modules for the live optimizer.
-
-        The dedicated synthesis operators and the percept adapter are built
-        on first use, after ``getOptimizer`` ran; ``runBatch`` hands their
-        parameters to the optimizer through ``add_param_group`` exactly once
-        (the leaf-distill head idiom), otherwise they would never be stepped.
-        """
+        """Mark new readers for local registration at the next training boundary."""
         registered = self.__dict__.setdefault("_registered_synthesis_modules", set())
         fresh = self.__dict__.setdefault("_fresh_synthesis_params", [])
         modules = (self._question_conditioner_modules()
@@ -12144,8 +11708,7 @@ class BasicModel(BaseModel):
         to 0.0 (full exploitation) over the first 5% of training.  This is
         propagated to all Spaces and their layers/bases via set_sigma().
 
-        A single persistent optimizer is used across all epochs so Adam's
-        momentum and variance estimates accumulate properly.
+        One local learning session owns the proposals across epochs.
 
         ``BASIC_RUN_TEST`` env (set by ``train.py --test [N]``) controls
         the baseline + post-train test/validation passes:
@@ -15609,28 +15172,26 @@ class BasicModel(BaseModel):
 
     def runBatch(self, *args, **kwargs):
         with util.suspend_default_device():
-            if getattr(self, 'no_backprop', False):
-                with torch.no_grad():
-                    coordinates = []
-                    try:
-                        # Admission can extend coordinates during the read, before
-                        # the packet validates the learning proposals.
-                        coordinates = [(p, p.clone()) for name, p in self.named_parameters()
-                                       if name.endswith(('_owned_bases.what.W', 'byte_codebook',
-                                                         'primitive_properties.members', 'atom_level',
-                                                         'where_entries', 'when_entries', 'state_entries',
-                                                         'basic.pi.raw_values', 'basic.value_pi.raw_values'))]
-                        return self._run_sentence_batch(*args, **kwargs)
-                    except Exception:
-                        for p, old in coordinates:
-                            p.copy_(old)
-                        raise
-                    finally:
-                        self.requires_grad_(False)
-                        session = getattr(self, '_inverse_session', None)
-                        if session is not None:
-                            session.active = False
-            return self._run_sentence_batch(*args, **kwargs)
+            with torch.no_grad():
+                coordinates = []
+                try:
+                    # Admission can extend coordinates during the read, before
+                    # the packet validates the learning proposals.
+                    coordinates = [(p, p.clone()) for name, p in self.named_parameters()
+                                   if name.endswith(('_owned_bases.what.W', 'byte_codebook',
+                                                     'primitive_properties.members', 'atom_level',
+                                                     'where_entries', 'when_entries', 'state_entries',
+                                                     'basic.pi.raw_values', 'basic.value_pi.raw_values'))]
+                    return self._run_sentence_batch(*args, **kwargs)
+                except Exception:
+                    for p, old in coordinates:
+                        p.copy_(old)
+                    raise
+                finally:
+                    self.requires_grad_(False)
+                    session = getattr(self, '_inverse_session', None)
+                    if session is not None:
+                        session.active = False
 
     def _compose_completed_rows(self):
         """Completion mask for the serial or parallel derivation, if present."""
@@ -15746,7 +15307,6 @@ class BasicModel(BaseModel):
             self._sentence_reconstruction = False
             self._recon_keep_ideas = keep_ideas
             self._sentence_optimizer = None
-            self._sentence_amp_scaler = None
             self._sentence_field = None
             self._sentence_read_order = None
             reducer = self._stm_reducer()
@@ -15894,8 +15454,6 @@ class BasicModel(BaseModel):
         if language is not None:
             language._last_derivation = None
         self.train(bool(train))
-        if not self.no_backprop:
-            _ensure_grad_anchors(TheDevice.get())
         _disc = getattr(getattr(self, "symbolSpace", None), "expectation", None)
         if _disc is not None:
             _disc.detach_context()
@@ -15993,9 +15551,7 @@ class BasicModel(BaseModel):
             if B_pre is not None:
                 ss.ensure_microbatch(B_pre, 1)
 
-        if train and (not getattr(self, '_brick_grad_accum', False) or getattr(self, '_brick_grad_first', True)):
-            optimizer.zero_grad()
-        with torch.set_grad_enabled(bool(train) and not self.no_backprop):
+        with torch.no_grad():
             self._stage_attention_meters(training=bool(train))
             if getattr(self, '_active_stream_plan', None) is not None and source_rows is not None:
                 # The cursor already owns the exact packed source list.
@@ -16024,13 +15580,8 @@ class BasicModel(BaseModel):
 
         self._snapshot_sentence_codes()
 
-        # AMP: torch.autocast wrapper from util.amp_context() honors
-        # MODEL_AMP env var (hydrated from XML <architecture><amp> in
-        # ModelFactory.run). bf16 returns scaler=None; fp16+CUDA returns
-        # the process-wide GradScaler used in the backward path below.
-        amp_cm, amp_scaler = amp_context(scaler=False) if self.no_backprop else amp_context()
-        self._sentence_amp_scaler = amp_scaler
-        with torch.set_grad_enabled(bool(train) and not self.no_backprop), amp_cm:
+        amp_cm, _ = amp_context(scaler=False)
+        with torch.no_grad(), amp_cm:
             # Forward pass returns a 4-tuple.  IR-only contract:
             # ``predictions`` is ``[B, N, predDim]`` (one head emission
             # per P-slot) and ``forwardInput`` is the inputSpace event
@@ -16499,16 +16050,6 @@ class BasicModel(BaseModel):
                 lossRev = None
 
             # The registry owns the trained sum; raw gate metrics stay separate.
-            # Keep the actual weighted objectives distinct for diagnostics.
-            # A missing answer is not substituted with reconstruction credit.
-            gradient_objectives = None
-            _rr = float(self.loss.reconstruction_scale)
-            if train:
-                gradient_objectives = {
-                    "reconstruction": _rr * lossIn,
-                    "output": (1.0 - _rr) * lossOut,
-                    "expectation": lossIn.new_zeros(()),
-                }
             lesson_reports = getattr(self, '_reading_lesson_reports', ())
             if train and trial_mode != 'predict' and lesson_reports:
                 grammar_lesson = torch.stack(lesson_reports).mean()
@@ -16531,10 +16072,6 @@ class BasicModel(BaseModel):
                 self._first_pi_l1(self.errors)
             if train and not self._single_sentence_steps:
                 self._transition_loss(self.errors)
-            if lossRev is not None:
-                if gradient_objectives is not None:
-                    gradient_objectives["reconstruction"] = (
-                        gradient_objectives["reconstruction"] + _rr * lossRev)
             if hasattr(self, 'outputSpace'):
                 pipeline_errors = self.outputSpace.subspace.errors
                 self.errors.merge(pipeline_errors)
@@ -16553,20 +16090,11 @@ class BasicModel(BaseModel):
                 except Exception:
                     ld_loss = None     # distillation must not abort training
                 if ld_loss is not None:
-                    if gradient_objectives is not None:
-                        gradient_objectives["reconstruction"] = (
-                            gradient_objectives["reconstruction"]
-                            + self.leaf_distill_weight * ld_loss)
                     self.errors.merge(leaf_errors, weight=self.leaf_distill_weight)
-                    # The head is built lazily on first use — hand its
-                    # params to the LIVE optimizer once (getOptimizer ran
-                    # before the head existed).
-                    if (optimizer is not None
-                            and getattr(self, "_leaf_distill_head_fresh",
-                                        False)):
+                    if getattr(self, "_leaf_distill_head_fresh", False):
                         self._leaf_distill_head_fresh = False
-                        optimizer.add_param_group({"params": list(
-                            self._leaf_distill_head_module.parameters())})
+                        self._leaf_distill_head_module.requires_grad_(False)
+                        optimizer.bind(self)
 
             # Truth-modulated loss: delegated to SymbolSpace since the
             # TruthLayer lives there.  SymbolSpace handles the empty-store
@@ -16593,7 +16121,6 @@ class BasicModel(BaseModel):
                     allow_excluded_middle=getattr(self, 'allow_excluded_middle', 1),
                     allow_contradiction=getattr(self, 'allow_contradiction', 1),
                     model=self,
-                    gradient_objectives=gradient_objectives,
                 )
                 # Gate-L1 sparsity penalty on ChangeLayer / LowerLayer
                 # raw_gate parameters. Pulls unused singular-component
@@ -16618,10 +16145,7 @@ class BasicModel(BaseModel):
                     if term['category'] in ('reconstruction', 'prediction', 'embedding', 'grammar'):
                         term['trained'] = False
             totalLoss = self._batch_objective(lossOut, lossIn)
-            gradient_objectives = {name: self.errors.total(objective=name)
-                for name in ('reconstruction', 'output', 'expectation')} if train else None
-
-            # Snapshot the breakdown before the backward pass so later
+            # Snapshot the breakdown before publication so later
             # calls to TheError.covariance() can see it in the history
             # even if the step is aborted by a non-finite detector below.
             # snapshot()'s per-term .item() is a cudaMemcpyDtoH (breaks
@@ -16710,76 +16234,18 @@ class BasicModel(BaseModel):
             pass
 
         if train:
-            _every = int(getattr(self, "branch_diagnostics_every", 0) or 0)
-            if (_every > 0 and self.environment.training_step_count % _every == 0):
-                self._sample_gradient_diagnostics(gradient_objectives, optimizer)
-            step_before = {}
-            if self.no_backprop:
-                _fineweb_step_performed = not getattr(self, '_preflight_active', False)
-            elif not totalLoss.requires_grad:
-                # An input-only batch already trained at its sentence endings.
-                # With no batch-end teacher term there is no third backward.
-                _fineweb_step_performed = bool(self._sentence_path_costs)
-            elif getattr(self, '_single_sentence_steps', 0):
-                late = [name for name,term in self.errors._terms.items()
-                        if term.get('trained',True) and self.errors._value(term).requires_grad]
-                raise RuntimeError(f'a trained sentence left late objectives outside its single backward: {late}')
-            elif amp_scaler is not None:
-                # fp16 on CUDA: scale grads to avoid underflow, then unscale
-                # inside scaler.step() before the actual optimizer update.
-                self._backward_training_loss(
-                    totalLoss, amp_scaler, optimizer=optimizer)
-                self._assert_finite_train_state("after backward")
-                from ActionLearning import snapshot as snapshot_steps
-                step_before = snapshot_steps(self)
-                # CUDA fp16 GradScaler owns its fused unscale/non-finite
-                # check. In auto mode the optimizer wrapper's guard is also
-                # disabled, preserving the brick's zero-D2H contract.
-                from LearningEvaluation import scaler_step_performed
-                _fineweb_step_performed = scaler_step_performed(amp_scaler, optimizer)
-                if self.ergodic and _fineweb_step_performed:
-                    self.paramUpdate()
-            else:
-                self._backward_training_loss(
-                    totalLoss, optimizer=optimizer)
-                self._assert_finite_train_state("after backward")
-                from ActionLearning import snapshot as snapshot_steps
-                step_before = snapshot_steps(self)
-                preflight_finite_gradients(
-                    optimizer, self.named_parameters(),
-                    epoch_gradients=getattr(self, '_epoch_objective_gradients', None),
-                    cache_for_step=hasattr(
-                        optimizer, "_step_without_finite_preflight"), packet=self.environment.open_packet())
-                if self.ergodic:
-                    self.paramUpdate()
-                self.environment.packet.before_step()
-                optimizer.step()
-                _fineweb_step_performed = True
+            _fineweb_step_performed = not getattr(self, '_preflight_active', False)
             brick_step_ready = (not getattr(self, '_brick_grad_accum', False)
                                 or getattr(self, '_brick_grad_last', True))
             if brick_step_ready:
-                # The local learners step with the optimizer. A preflight
-                # (the batch-size calibration) runs the optimizer at rate
-                # zero and must not move them either.
-                if (_fineweb_step_performed and hasattr(self, '_inverse_session')
-                        and not getattr(self, '_preflight_active', False)):
-                    if self.no_backprop:
-                        if self._inverse_session.active:
-                            self._inverse_session.commit(self.environment.packet, totalLoss)
-                    else:
-                        self._inverse_session.commit()
-                if self.no_backprop:
-                    # Sentence cleanup overlaps the packet transfer. Projection
-                    # is the first consumer of the newly published parameters.
-                    self.environment.packet.drain()
+                if _fineweb_step_performed and self._inverse_session.active:
+                    self._inverse_session.commit(self.environment.packet, totalLoss)
+                self.environment.packet.drain()
                 self._project_sentence_parameters(optimizer)
                 if _fineweb_step_performed and getattr(self, '_placement_openings', None):
                     self._place_observations()
                 # The next batch opens its own; none is held between them.
                 self._placement_openings = self._paired_openings = ()
-                from ActionLearning import record as record_steps
-                if not self.no_backprop:
-                    record_steps(self, step_before)
                 self._assert_finite_train_state("after optimizer.step")
             # The episode credit boundary (spec 8.2): durable LTM detaches
             # here, after the one optimizer step of the episode.
@@ -17412,7 +16878,7 @@ class BasicModel(BaseModel):
         CBOW, two-pass) is gated on ``training`` and skipped.
 
         Args:
-            optimizer: pre-built Adam optimizer (persistent across epochs).
+            optimizer: local learning session (persistent across epochs).
                        Pass None for evaluation mode.
             batchSize: requested batch size (capped by split length).
             split: "train", "test", or "validation"
@@ -18208,7 +17674,9 @@ class BasicModel(BaseModel):
         # (lexing is analytic cutting); IS-side <lexer> rejected loudly.
         from Spaces import resolve_lexer as _resolve_lexer
         self.lexer = _resolve_lexer()
-        self.no_backprop = TheXMLConfig.training("noBackprop", True)
+        if not TheXMLConfig.training("noBackprop", True):
+            raise ValueError("noBackprop=false is retired. Remove the setting to use local learning.")
+        self.no_backprop = True
         self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", True)
         self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", True)
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
@@ -21636,73 +21104,20 @@ class BasicModel(BaseModel):
         return (event,orders,row,presence,obj,obj_order,atom,gate,
                 commit & current.accepted.gather(1,w.reshape(-1,1).expand(B,1)).reshape_as(commit),routing,valid,pair)
 
-    def _sentence_train_step(self, loss):
-        """Train one derivation; public time/episode accounting stays at batch end."""
+    def _sentence_train_step(self):
+        """Publish the local proposals when no later supervision is due."""
         optimizer = self._sentence_optimizer
-        if self.no_backprop:
-            # Match the training transaction used by the gradient trainer.
-            # Typed answer inspection follows publication. Teacher batches
-            # with late labels instead publish after those targets arrive.
-            if (getattr(self, '_brick_grad_last', True) and not self._has_answer_supervision()
-                    and not getattr(self, '_late_grammar_targets', False)
-                    and not getattr(self, '_preflight_active', False) and optimizer.active):
-                losses = [v.float().sum() for v in self._single_sentence_objectives.values()
-                          if torch.is_tensor(v)]
-                packet = self.environment.packet
-                optimizer.commit(packet, sum(losses) if losses else None)
-                packet.after_checks(self._advance_codebook_parameter_versions)
-            self._sentence_backward_done = True
-            return
-        if optimizer is None:
-            raise RuntimeError('sentence training requires the live optimizer')
-        accum = getattr(self, '_brick_grad_accum', False)
-        first = getattr(self, '_brick_grad_first', True)
-        last = getattr(self, '_brick_grad_last', True)
-        if not accum or first:
-            self._adopt_fresh_parameters(optimizer)
-            optimizer.zero_grad()
-        from GradientProjection import _without_autocast
-        sample_param = next((p for g in optimizer.param_groups for p in g['params']), None)
-        self._sentence_backward = True
-        try:
-            with _without_autocast(loss, sample_param):
-                self._backward_training_loss(loss, self._sentence_amp_scaler)
-        finally:
-            self._sentence_backward = False
-        self._assert_finite_train_state('after sentence backward')
-        if accum and not last:
-            self._sentence_backward_done = True
-            registry = self.__dict__.get('_sentence_cost_registry')
-            if hasattr(registry, 'release'):
-                registry.release()
-            return
-        # The same proximal regularizer belongs to each actual smooth update.
-        # Input-only batches may have no additional batch-end backward at all.
-        from ActionLearning import snapshot as snapshot_steps
-        step_before = snapshot_steps(self)
-        if self._sentence_amp_scaler is not None:
-            from LearningEvaluation import scaler_step_performed
-            if scaler_step_performed(self._sentence_amp_scaler, optimizer) and self.ergodic:
-                self.paramUpdate()
-        else:
-            preflight_finite_gradients(optimizer, self.named_parameters(),
-                epoch_gradients=getattr(self, '_epoch_objective_gradients', None),
-                cache_for_step=hasattr(optimizer, '_step_without_finite_preflight'),
-                packet=self.environment.open_packet())
-            if self.ergodic:
-                self.paramUpdate()
-            self.environment.packet.before_step()
-            optimizer.step()
-        self._project_sentence_parameters(optimizer)
-        from ActionLearning import record as record_steps
-        record_steps(self, step_before)
-        self._advance_codebook_parameter_versions()
-        self._assert_finite_train_state('after sentence optimizer.step')
-        optimizer.zero_grad()
+        # Typed answer inspection follows publication. Teacher batches
+        # with late labels instead publish after those targets arrive.
+        if (getattr(self, '_brick_grad_last', True) and not self._has_answer_supervision()
+                and not getattr(self, '_late_grammar_targets', False)
+                and not getattr(self, '_preflight_active', False) and optimizer.active):
+            losses = [v.float().sum() for v in self._single_sentence_objectives.values()
+                      if torch.is_tensor(v)]
+            packet = self.environment.packet
+            optimizer.commit(packet, sum(losses) if losses else None)
+            packet.after_checks(self._advance_codebook_parameter_versions)
         self._sentence_backward_done = True
-        registry = self.__dict__.get('_sentence_cost_registry')
-        if hasattr(registry, 'release'):
-            registry.release()
 
     @staticmethod
     def _snapshot_sentence_state(state):
@@ -23086,10 +22501,6 @@ class BasicModel(BaseModel):
         from SentenceCompose import cached_word_sources
         from SentencePath import finish as finish_path, objectives as path_objectives
         trust = incoming_trust
-        # Raw forward enters here without runBatch's eager setup. Compiled
-        # reconstruction must find its autograd anchors already allocated.
-        if not self.no_backprop:
-            _ensure_grad_anchors(words.device)
         B, W = active.shape
         self._last_sentence_field = None
         self._last_field_cost = None
@@ -23907,19 +23318,10 @@ class BasicModel(BaseModel):
                     combine(single_costs, registry_costs(close_errors))
                     self._single_sentence_objectives = single_costs
                     self._sentence_cost_registry = close_errors
-                    from SentenceTraining import surrogate
-                    sentence_loss = (None if self.no_backprop else
-                                     surrogate(single_costs, self._sentence_reconstruction_strength))
-                    if torch.compiler.is_compiling() and not self.no_backprop:
-                        self.__dict__.setdefault('_deferred_sentence_losses', []).append(sentence_loss)
-                    else:
-                        self._sentence_train_step(sentence_loss)
-                        self._single_sentence_steps += 1
-                        if not getattr(self, '_brick_grad_accum', False) or getattr(self, '_brick_grad_last', True):
-                            if not self.no_backprop:
-                                self._place_observations()
-                        if looks is not None:
-                            looks.release_training_path()
+                    self._sentence_train_step()
+                    self._single_sentence_steps += 1
+                    if looks is not None:
+                        looks.release_training_path()
                     self._single_sentence_objectives = None
                     # The next sentence sees state, never a previous step's graph.
                     self._percept_arrival_loss = self._percept_arrival_loss.detach()

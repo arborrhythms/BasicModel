@@ -15,10 +15,10 @@ FLAGS = ('no-backprop', 'sigma-pi-cost-critic', 'bind-target-critic', 'normalize
 
 def cells():
     for bits in product((0, 1), repeat=len(FLAGS)):
-        if bits[1] and not bits[0]:
-            continue  # unsupported by AttentionNetwork
+        if not bits[0]:
+            continue  # historical autograd cells are retired
         yield ''.join(map(str, bits)), [
-            '--' + flag for flag, on in zip(FLAGS, bits) if on
+            '--' + flag for flag, on in zip(FLAGS[1:], bits[1:]) if on
         ] + ([] if bits[-1] else ['--no-normalize-concepts'])
 
 

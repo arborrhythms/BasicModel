@@ -57,7 +57,7 @@ def main():
             parser.error('explicit BASICMODEL_DEVICE=mps MODEL_AMP=bf16 required')
         args.out.mkdir(parents=True, exist_ok=False)
     command = [sys.executable, 'test/bench_tree_pump.py', '--batch-size', '48',
-               '--sentences-per-brick', '4', '--bricks', '10', '--no-backprop',
+               '--sentences-per-brick', '4', '--bricks', '10',
                '--sigma-pi-cost-critic', '--prewarm-native', '--require-warm', '--seed', '1']
     results = []
     for index in range(args.start, end):
