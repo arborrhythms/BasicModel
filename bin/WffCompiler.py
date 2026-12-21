@@ -70,16 +70,25 @@ def view(tree, cache):
     return (*tree[:C.IDEA], cache.idea, cache.ready)
 
 
-def _pin(bank, value, generation, publish, write_if=None):
-    """Private journals update one address per stream, including on frozen ticks."""
-    if write_if is None:
-        seat = C.seat(bank.size(1), generation, publish)
-        return torch.where(seat.view(*seat.shape, *([1] * (bank.ndim - 2))), value[:, None], bank)
-    if torch.is_grad_enabled() or not bank.is_contiguous():
-        raise RuntimeError("private WFF publication requires contiguous no-grad storage")
+def _publication_address(bank, generation, publish, write_if):
+    """One destination per stream, shared by the whole tree and its idea."""
     n = bank.size(1)
+    if write_if is None:
+        return C.seat(n, generation, publish), None
     live = publish & write_if & (generation >= 0) & (generation < n)
     address = torch.arange(bank.size(0), device=bank.device) * n + generation.clamp(0, n - 1)
+    return live, address
+
+
+def _pin(bank, value, generation, publish, write_if=None):
+    return _write_column(bank, value, *_publication_address(bank, generation, publish, write_if))
+
+
+def _write_column(bank, value, live, address):
+    if address is None:
+        return torch.where(live.view(*live.shape, *([1] * (bank.ndim - 2))), value[:, None], bank)
+    if torch.is_grad_enabled() or not bank.is_contiguous():
+        raise RuntimeError("private WFF publication requires contiguous no-grad storage")
     flat = bank.flatten(0, 1)
     old = flat.index_select(0, address)
     update = torch.where(live.view(-1, *([1] * (value.ndim - 1))), value, old)
@@ -122,9 +131,9 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
     reachable = C.gather(reach, target.clamp(0, links.size(1)-1)).bool()
     closing = closing & (reachable == held).all(1)
     target = torch.where(request.close & ~closing, -1, target)
-    code = codes[tree[C.ROWS].clamp(0, codes.size(0)-1)]
-    d = min(code.size(-1), tree[C.BUFFER].size(-1))
     width = tree[C.BUFFER].size(-1)
+    d = min(codes.size(-1), width)
+    code = codes[:, :d][tree[C.ROWS].clamp(0, codes.size(0)-1)]
     op = code[..., :d] if d == width else torch.nn.functional.pad(code, (0, width-d))
     values = tree[C.BUFFER].clamp(0, 1)[..., None] * tree[C.TRUTH][:, :, None, :]
     overflow = state.overflow
@@ -150,10 +159,9 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
     publish = closing & result.complete & ~overflow
     # Keep the successful WFF with its episode, including the lexical nodes.
     # One physical sentence address for every column of this immutable snapshot.
-    def pin(bank, value):
-        return _pin(bank, value, generation, publish, write_if)
-    pinned = tuple(pin(bank, x) for bank, x in zip(state.pinned, tree))
-    published = pin(state.published, result.idea)
+    destination = _publication_address(state.published, generation, publish, write_if)
+    pinned = tuple(_write_column(bank, x, *destination) for bank, x in zip(state.pinned, tree))
+    published = _write_column(state.published, result.idea, *destination)
     stats = torch.stack((closing, publish, target >= 0,
                          result.complete & (result.steps == 0)), 1).long()
     # Inactive addresses have no writes. The evaluator keeps the old
@@ -191,4 +199,8 @@ def projection(model, current, codes, idea, publish):
     d = min(codes.size(-1), idea.size(1))
     with torch.autocast(current.device.type, enabled=False):
         evidence = (idea[:, :d].float().transpose(1,2) @ codes[:, :d].T).transpose(1,2)
+    # The matrix product owns fresh storage. Mask before narrowing to
+    # avoid a second inventory-sized result in local-learning rounds.
+    if not torch.is_grad_enabled():
+        return evidence.masked_fill_(~publish[:, None, None], 0.).to(current)
     return torch.where(publish[:, None, None], evidence.to(current), 0.)

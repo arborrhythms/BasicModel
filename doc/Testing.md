@@ -12399,3 +12399,74 @@ Added `'number properties'`, `'multi-step reasoning'`, and `'simple proofs'` to 
 | `3_age150_local_probe` (`Teacher.py --model data/MM_early.xml --gate --min-age 1.00 --target 1.50 --epochs 3 --no-backprop --sigma-pi-cost-critic --batch-size 16`) | **`EXIT=0`** | **`passed: true`, `achieved_age: 1.0` in `155.33 s`** (`status: exhausted` on Felix's final case) — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 19/19`**, **`Felix: 10/11`**, `speed: 1.59`, `chart_speed: 4.93`. |
 
 
+## Grid ownership, scan dispatch and WFF publication
+
+CPU development run from `0ac1371bb0`, one thread per process, two bounded workers at most, CPU fp32, AMP and autoload off. The parity harness selects its CPU reference implementation internally. No native Metal measurements here.
+
+**Entry grid.** `WhereRegistry.point_band` used to rebind a persistent leaf via `.data` on a foreign-device read. The transfer can be a deferred operation in a recorded page. Rebinding loses the dependency on that operation and leaves the distance maps on the original device. A functional transfer keeps the grid and maps together. The regression exercises a metadata-only foreign reader, then checks every original row and its gradient. The old “entry” snapshot was itself a recorded op. Compare `places.entry_grid` before recording, `place_trace.00001.text_grid` inside the page and `places.exit_grid` after it. A difference confined to the middle port implicates recording, transport or publication. The old CPU run already passed, so the specific Metal cause remains unconfirmed.
+
+**CPU scan profile.** Two bricks, 10 then 13 words, scheduled 75 then 83 rounds. The first profile preceded the dispatch and spelling changes and included the functional grid read. This uses the ATen reference scan with cProfile, including tracing. It cannot estimate native steady speed. Independent runs draw fresh member streams.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Brick 1 seconds / words per second | 17.502 / 0.743 | 15.228 / 0.854 |
+| Worker peak MiB | 2218.0 | 2647.1 |
+| Brick 1 torch.tensor / new_tensor calls | 282 / 96 | 151 / 96 |
+| Brick 1 torch.where calls | 1762 | 3490 |
+| Page dispatch calls / self ms | 8328 / 108.22 | 8320 / 55.06 |
+| Ordered member observation ms | 10.50 | 5.35 |
+| Lexical stem ms | 35.41 | 31.39 |
+| Rung presence calls / ms | 12 / 165.99 | 16 / 190.93 |
+| Reverse calls / ms | 2 / 102.87 | 2 / 101.44 |
+| Pending mask calls / ms | 2 / 0.04 | 2 / 0.17 |
+| Closure calls / ms | 1 / 0.42 | 2 / 3.05 |
+
+Both reported one scan rebuild in the steady summary. The profile saw one versus two `choose_each` calls. Capture and allocator variation confound a throughput attribution. Both runs reconstructed at 0.6412538290023804 then 0.7097306251525879 with [1,1] then [2,2] completions. Counts of all `where` calls do not measure time inside the pending predicate. The patch shares that predicate with sample masking, caches immutable ATen result classification, packs spelling and collision tables, and batches member visit counts while retaining ordered code and centroid updates. The higher peak and unchanged new_tensor count warrant a native retest before any speed claim.
+
+**WFF.** One generation address serves all 25 pinned tree columns and the published idea. The no-grad projection masks the fresh product in place and operator gathering reads only the width used. Metal dynamic parallel WFF leaves once-per-brick FIFO start and end native. Check the change against 44 cold graphs, peak driver memory and zero subsequent graphs. The 256 and 512 byte failures identify the allocation that exhausted the pool, not its principal owner. Keep both experimental defaults off.
+
+**Paired CPU gates.** B=2, S=2, 32 rounds, trial 1958787893. Staged sequential versus replay was exact on both bricks before (482 digests per brick, peak 2158.8 MiB) and after (484, peak 2483.1 MiB). All three grid digests matched on both bricks. Across independent runs, only the member codes, means and centroids differed among the original digests. The harness shares the member generator within each pair only. Staged replay steady speed was 0.331 then 0.242 words/s under shared machine load.
+
+Dynamic parallel WFF sequential versus packed CPU scan passed both bricks including the learning audit at 2501.8 MiB peak. Both closed 2/2 then 2/2, with 10 then 6 words and reconstruction 0.6412538290023804 then 0.709846556186676. Steady speed was 1.154 versus 0.553 words/s with one scan rebuild. This small workload does not close the B=48 publication gap.
+
+The separate fixed versus dynamic-cutoff CPU admission comparison also passed both bricks exactly, including 2/2 then 1/1 WFF publications and reconstruction 0.6412538290023804 then 0.7097814083099365, peak 2552.4 MiB. Steady rate was 1.179 versus 0.783 words/s. The two policies exercised different prefixes from the drain comparison.
+
+A synthetic private pin check used B=48, four segments, 256 nodes, width 64 and eight percepts. Per-column versus shared destinations cost 3.50 versus 3.82 ms initially. Six alternating repetitions of 32 writes per variant gave medians of 3.51 versus 3.20 ms. This measures the snapshot only. The base foreign-reader test raised incompatible tensor type at set_data, while the functional version preserved the CPU leaf.
+
+**Targeted checks.** 158 passed, one pre-existing failure in 374.22 s, peak 2660.7 MiB, no skips. Files under `test/` were `test_resident_mlx.py`, `test_mlx_training.py`, `test_reference_ledger_tables.py`, `test_where_two_place.py`, `test_document_covers.py`, `test_parallel_wff.py`, `test_continuous_refill.py`, `test_break_packet.py`, `test_item135_symbol_access.py` and the drain tiling case in `test_pump_programs.py`. The only failure imports the retired `Proprioception.where_code` in `test_proprioception_where_code_uses_single_where_wires`, already assigned to Claude. No expectations changed.
+
+### Reproduction and ArborStudio handoff
+
+Run from BasicModel with its virtual environment active. CPU reproduction uses the diagnostic trial only.
+
+```sh
+export PYTHONPATH=bin BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off
+r=$(mktemp -d)
+python test/check_ring_parity.py --engine stages-cpu --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$r/places"
+MODEL_COMPILE=mlx-native python test/reference_scan.py --batch-size 2 --sentences-per-brick 2 --rounds-per-commit 32 --bricks 2 --seed 1958787893 --no-backprop --sigma-pi-cost-critic --unexplained-mass --host-profile "$r/profile"
+python test/check_ring_parity.py --engine scan-cpu --dynamic --parallel-wff --compare-drain --audit-learning --trial 1958787893 --batch-size 2 --depth 2 --rounds 32 --out "$r/drain"
+python test/check_ring_parity.py --engine scan-cpu --compare-admission --dynamic-cutoff --parallel-wff --trial 1958787893 --batch-size 2 --depth 2 --rounds 32 --out "$r/cut"
+```
+
+Antigravity on ArborStudio only. Run sequentially, retaining at most one allocator cache. Explicit singular switches take precedence over the legacy plural switch. Require matching grid digests and all downstream receipts, over 200 steady words/s without profiling or rebuilds, and four completed dynamic bricks within the existing watermark. Check WFF attempts versus publications separately.
+
+```sh
+export PYTHONPATH=bin BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export BASICMODEL_DEVICE=mps MODEL_COMPILE=none MODEL_AMP=bf16 PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+unset BASICMODEL_MLX_KEEP_CACHES BASICMODEL_MLX_KEEP_CACHE BASICMODEL_MPS_KEEP_CACHE
+r=$(mktemp -d)
+bench() {
+  python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic "$@"
+}
+python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$r/places"
+MODEL_COMPILE=mlx-native bench --bricks 10 --prewarm-native --require-warm
+MODEL_COMPILE=mlx-native BASICMODEL_MPS_KEEP_CACHE=1 BASICMODEL_MLX_KEEP_CACHE=0 bench --bricks 10 --prewarm-native --require-warm
+MODEL_COMPILE=mlx-native BASICMODEL_MPS_KEEP_CACHE=0 BASICMODEL_MLX_KEEP_CACHE=1 bench --bricks 10 --prewarm-native --require-warm
+MODEL_COMPILE=mlx-native BASICMODEL_MLX_AUDIT=1 bench --bricks 10 --prewarm-native --require-warm --host-profile "$r/host"
+MODEL_COMPILE=inductor bench --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+python test/check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --trial 1958787893 --batch-size 2 --depth 2 --rounds 32 --out "$r/drain"
+```
+
+The isolated worktree initially lacked WikiOracle's parent doc directory (146 link checks passed, four unresolved references to Ethics and Freedom). After linking the checkout's real parent documentation outside BasicModel, all 150 link checks passed in 32.25 s at 498.5 MiB. Combined targeted result 308 passed, one known failure. This is a review branch awaiting hardware checks and the landing sweep.

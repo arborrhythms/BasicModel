@@ -164,6 +164,18 @@ def _pointwise_spec(op, default_dtype, *layout):
     return y.shape, y.stride(), y.dtype
 
 
+@lru_cache(maxsize=1024)
+def _result_kind(op):
+    # Inspect immutable ATen metadata once, without retaining any page ports.
+    returns = op._schema.returns
+    if any(ret.alias_info for ret in returns):
+        return 'view'
+    if (torch.Tag.pointwise in op.tags and len(returns) == 1
+            and returns[0].type.kind() == 'TensorType'):
+        return 'pointwise'
+    return 'other'
+
+
 def _argument_layout(x):
     if torch.is_tensor(x):
         return ('tensor', x.shape, x.stride(), x.dtype)
@@ -275,11 +287,11 @@ class Page(TorchDispatchMode):
             if storage in self.input_storage:
                 self.written.add(storage)
             return destination
-        if any(ret.alias_info for ret in schema.returns):
+        kind = _result_kind(op)
+        if kind == 'view':
             # View construction changes only size, offset and stride.
             result = op(*args, **kwargs)
-        elif (self.resident and not kwargs and torch.Tag.pointwise in op.tags
-              and len(schema.returns) == 1 and schema.returns[0].type.kind() == 'TensorType'
+        elif (self.resident and not kwargs and kind == 'pointwise'
               and all(torch.is_tensor(x) or type(x) in (bool, int, float) for x in args)):
             size, stride, dtype = _pointwise_spec(op, torch.get_default_dtype(),
                                                   *map(_argument_layout, args))

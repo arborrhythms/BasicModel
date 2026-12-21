@@ -241,6 +241,11 @@ def execute(args, sequential):
             self._mlx_runtime = ReferenceScan()
             if args.engine == 'reference-brick':
                 self._mlx_runtime.backend = 'inductor-brick'
+        if args.audit_places:
+            registry = self.where_registry
+            lo, hi = registry.slices['text']
+            # Independent of deferred page operations and their publication.
+            entry_grid = registry.grid[lo:hi].detach().clone()
         result = run(self, *a, **kw)
         if compiled:
             print('Scan receipt', self._mlx_runtime.last_call, flush=True)
@@ -276,6 +281,8 @@ def execute(args, sequential):
                 if isinstance(module, MemberCut):
                     for field in ('codes', 'mean', 'centroid', 'samples', 'uses'):
                         ports[f'members.{name}.{field}'] = getattr(module, field)
+            ports['places.entry_grid'] = entry_grid
+            ports['places.exit_grid'] = registry.grid[lo:hi]
             ports.update(trace)
             trace.clear()
             values.update(ports)

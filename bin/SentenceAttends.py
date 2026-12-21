@@ -1845,9 +1845,10 @@ class Attends:
             def _pending_mask(unpacked):
                 rounds = unpacked[0]
                 sc = unpacked[-1]
-                stream_pending = (self.present & ~sc[2]) if sc is not None else torch.zeros_like(self.present)
                 if pump:
-                    return (self.present & ~rounds[0].closed) | stream_pending
+                    closed = rounds[0].closed
+                    return self.present & ~(closed if sc is None else closed & sc[2])
+                stream_pending = (self.present & ~sc[2]) if sc is not None else torch.zeros_like(self.present)
                 # A round is run while a row remains open (including no-op turns
                 # under learned legality) or takes a look, rule, push, or tree op.
                 return ((self.present & ~rounds[0].closed) | stream_pending
@@ -1863,10 +1864,10 @@ class Attends:
                                    (s.owner.order_zero, *store.orders, *store.field_pi)
                                    if hasattr(layer, '_graph_matrix') and layer._graph_matrix.op.samples is not None)
 
-            def body(*tensors, write_if=None):
+            def body(*tensors, write_if=None, pending=None):
                 step = unpack(tensors)
                 if sample_ops:
-                    live_tick = _pending_mask(step).any()
+                    live_tick = _pending_mask(step).any() if pending is None else pending
                     for op in sample_ops:
                         op.sample_live = live_tick
                 if not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
@@ -2632,15 +2633,15 @@ class Attends:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             page = getattr(self.model.environment.packet, 'mlx_scan', None) if pump and not capturing else None
             # The ring owns turnover and drain. Only one engine repeats the tick.
+            def advance(carry):
+                active = condition(*carry)
+                return choose_each(active, body(*carry, pending=active), carry)
+
             if programs and page is None:
                 import PumpPrograms
                 from BreakPacket import current
-                def advance(current_state):
-                    return choose_each(condition(*current_state), body(*current_state), current_state)
                 result = PumpPrograms.run(advance, result, budget, self.model._inverse_session, current())
             elif page is not None and budget > 1:
-                def advance(current):
-                    return choose_each(condition(*current), body(*current), current)
                 # First contact reserves local destinations and lazy table reads.
                 result = page.repeat(advance, advance(result), budget - 1,
                                      self.model._inverse_session, standalone=page is not getattr(
@@ -2662,7 +2663,7 @@ class Attends:
                         torch.mps.event.Event().record()
                     active = condition(*result)
                     private = parallel and not capturing and page is None and self.model.no_backprop
-                    stepped = body(*result, write_if=active if private else None)
+                    stepped = body(*result, write_if=active if private else None, pending=active)
                     result = choose_each(active, stepped, result)
                     del stepped
             for op in sample_ops:
