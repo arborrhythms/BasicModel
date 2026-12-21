@@ -219,14 +219,24 @@ def local(module):
 def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
     """Fit private critic weights to G and return only cost-reducing control dx.
 
-    Eager bricks scatter directly into private Q buffers (chunked along T so
+    Eager bricks scatter directly into private Q buffers (chunked over complete decision groups so
     wide field slices stay bounded). During graph export MLX lacks indexed
     writes, so use the equivalent unchunked routing matrix.
     """
     rows, active, goals = tape.witnesses(targets)
+    # Concurrent witnesses fan out to two log coordinates, signed updates
+    # and inverse buffers. Bound the number of expanded hidden-by-input
+    # matrices even if one time slab already exceeds the requested limit.
+    if tape.concurrent is not None and not torch.compiler.is_compiling():
+        chunk_rows = min(chunk_rows, 1024)
     if not torch.compiler.is_compiling() and rows.numel() > chunk_rows:
         T, B, K = rows.shape
-        chunk_t = max(1, chunk_rows // max(1, B * K))
+        # Keep a complete set of K choices together for the dx reduction.
+        chunk = max(1, chunk_rows // K)
+        if B * K <= chunk_rows:
+            chunk = chunk // B * B
+        states = tape.state.flatten(0, 1)
+        goals = goals.flatten()
         choices_all = rows.flatten()
         take_all = active.flatten()
         at_all = choices_all.clamp_min(0)
@@ -237,17 +247,19 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
             # comparison for concurrent WFF choices.
             op_inverse = critic.seen_inverses(torch.arange(len(coverage), device=coverage.device), coverage > 0)
             dx_out = torch.empty((T, B, critic.inputs), device=tape.state.device, dtype=torch.float32)
-            for t0 in range(0, T, chunk_t):
-                t1 = min(T, t0 + chunk_t)
-                ch_c = rows[t0:t1].flatten()
-                tk_c = active[t0:t1].flatten()
-                at_c = ch_c.clamp_min(0)
-                feat_c = tape.state[t0:t1].unsqueeze(2).expand(-1, -1, K, -1).reshape(-1, critic.inputs)
-                dw, ds, db, dx_c = critic.corrections(feat_c, ch_c, goals[t0:t1].flatten(), tk_c, op_inverse=op_inverse, input_role='control')
+            for start in range(0, T * B, chunk):
+                stop = min(T * B, start + chunk)
+                take = slice(start*K, stop*K)
+                ch_c = choices_all[take]
+                tk_c = take_all[take]
+                at_c = at_all[take]
+                feat_c = states[start:stop, None].expand(-1, K, -1).reshape(-1, critic.inputs)
+                dw, ds, db, dx_c = critic.corrections(feat_c, ch_c, goals[take], tk_c,
+                                                      op_inverse=op_inverse, input_role='control')
                 scale_c = inv_count.index_select(0, at_c)
                 for buffer, change in zip(destinations, (dw, ds, db)):
                     buffer.index_add_(0, at_c, change * scale_c.reshape(-1, *([1] * (change.ndim - 1))))
-                dx_out[t0:t1] = dx_c.reshape(t1 - t0, B, K, -1).sum(2)
+                dx_out.view(-1, critic.inputs)[start:stop] = dx_c.reshape(stop-start, K, -1).sum(1)
                 # Release the [T*B*K,H,D] update before the next gather.
                 del dw, ds, db, change, dx_c, feat_c
         return coverage, dx_out

@@ -578,3 +578,18 @@ def test_publication_only_expansion_stays_out_of_saved_ports():
     assert valid and stages.deferred_views == 2
     y, valid = stages.commit((carry,), x)
     assert valid and torch.equal(y, (x+1)[:,None] + x[:,None].expand(-1, 1024))
+
+
+def test_member_rank_has_no_sort_ties(monkeypatch):
+    from MemberCut import admission_order
+    met = torch.rand(13, 256) > .5
+    met[0].fill_(False)
+    met[1].fill_(True)
+    expected = torch.argsort((~met).int(), stable=True)
+    sort = torch.argsort
+    def unique(keys, **kw):
+        ordered = keys.sort().values
+        assert (ordered[:, 1:] > ordered[:, :-1]).all()
+        return sort(keys, **kw)
+    monkeypatch.setattr(torch, 'argsort', unique)
+    assert torch.equal(admission_order(met), expected)

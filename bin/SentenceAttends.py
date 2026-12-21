@@ -1464,6 +1464,9 @@ class Attends:
                 stm, percept = WffRound.reset(stm, percept, mask)
             else:
                 kernels = getattr(self.model, '_compiled_sentence_regions', None) or {}
+                if 'reset_stm' in kernels and not torch.compiler.is_compiling():
+                    for slot in (STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY):
+                        torch._dynamo.maybe_mark_dynamic(stm[slot], 2)
                 stm = kernels.get('reset_stm', STMChunks.soft_reset_rows)(stm, mask)
         if lang is not None and len(lang) >= 31:
             scope = self.model.languageSpace.clause_scope

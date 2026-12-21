@@ -465,6 +465,7 @@ class ResidentStages:
         ports = tuple(marker.args[0])
         self.cut = len(ports)
         self.pass_through = tuple(arguments[n] for n in across if n in arguments)
+        self.saved_names = tuple(n.name for n in saved)
 
         def region(inputs, instructions, outputs=None):
             g = torch.fx.Graph()
@@ -514,7 +515,14 @@ class ResidentStages:
             mx.eval(opening)
             def mib(xs):
                 return sum(x.nbytes for x in torch.utils._pytree.tree_leaves(xs)) / 2**20
-            layout = dict(open_bypassed=self.bypassed, deferred_fills=self.deferred,
+            # Report duplicate references separately from the logical ABI.
+            # No value reads or additional synchronization are needed.
+            largest = sorted(((mib(x), key) for key, x in zip(self.saved_names, saved, strict=True)),
+                             reverse=True)[:8]
+            distinct = {id(x): x for x in (*state, *fixed)}
+            retained = {id(x): x for x in saved if id(x) not in distinct}
+            layout = dict(saved_largest=largest, saved_exclusive_mib=mib(tuple(retained.values())),
+                          open_bypassed=self.bypassed, deferred_fills=self.deferred,
                           deferred_views=self.deferred_views, carry_mib=mib(state),
                           fixed_mib=mib(fixed), saved_mib=mib(saved),
                           open_active_mib=mx.get_active_memory()/2**20)
