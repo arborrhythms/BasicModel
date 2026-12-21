@@ -381,6 +381,44 @@ def test_15_what_the_request_learns_of_the_what_and_a_word_present_by_degree(tmp
         model.End()
 
 
+def test_38a_the_pump_takes_every_unit_once(tmp_path, monkeypatch):
+    """With each push supplied the pump takes each unit of a sentence once:
+    none twice, none left, one round a unit and one more to stop. The order
+    is the draw's."""
+    from test_item18_expect import read
+    from taught_cut import taught_cut
+    import DebugTrace
+    debug = tmp_path / 'debug.jsonl'
+    # The model's own debug file records each round and each reading:
+    # nothing of the path is patched to see them.
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='look enqueue symbolize interpret',
+                             architecture_overrides={'debugTrace': str(debug)})
+    # Each word's concept reads its own row: its weight there written at one
+    # by hand (the model begins it at random), so that every word is found.
+    from symbol_fixtures import brought_at_one
+    brought_at_one(model._concept_owner())
+    from reading_fixtures import push_where_offered
+    push_where_offered(model, monkeypatch)
+    try:
+        for text in ('alpha gamma', 'beta delta', 'alpha delta beta', 'delta gamma beta alpha'):
+            before = len(DebugTrace.read(debug))
+            read(model, text)
+            events = DebugTrace.read(debug)[before:]
+            reading, = [event for event in events if event['event'] == 'reading']
+            rounds = [event for event in events if event['event'] == 'choice']
+            # A delimiter is a unit as a word is: it is taken, and not interpreted.
+            units = model.perceptualSpace._forward_input['unit_spans'][0]
+            count = int((units[:, 1] > units[:, 0]).sum())
+            taken = [a for a in reading['actions'][0] if a >= 0]
+            assert sorted(taken) == list(range(count)), (text, taken)
+            assert all(reading['accepted'][0][:count])
+            pushes = [int(event['push'][0]) for event in rounds]
+            assert pushes == [1] * count + [0], (text, pushes)
+    finally:
+        model.End()
+        DebugTrace.close()
+
+
 def test_38b_the_reading_lesson_by_grades(tmp_path, monkeypatch):
     """Measure free reading order before and after ordinary training, minimal sentences first."""
     from SentenceAttends import Attends
