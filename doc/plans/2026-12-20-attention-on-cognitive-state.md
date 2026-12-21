@@ -59,7 +59,7 @@ $$e_{\text{mental}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha}, \qquad
 
 Future variants register in `combine_top_down` behind an XML/config switch without changing `SensoryField`, `BasicPercepts`, `Salience`, or `GraphPump`.
 
-> **Implementation status (2026-12-20):** Codex (`b6e0a38fef`) and held `claude/attention-stage-a` (`1e08358000`) currently use legacy `'multiplicative'` with `alpha = 1 - beta`. Switching the code default to `'rational'` (`b = 1.0`, `alpha = 0.0`, `O = (1, 1)` open awareness) is assigned in the next Codex + Claude round.
+> **Implementation status** — The opt-in two-way pump now defaults to the rational blend at sensory and conceptual reads. The three comparison modes remain available through the helper. The single-pump baseline and the held Stage A trial are unchanged.
 
 ## 3. Budgeted Focus Idea & Oculomotor Proprioception
 

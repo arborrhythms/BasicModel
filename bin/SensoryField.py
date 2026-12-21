@@ -13,11 +13,33 @@ def permeability(value):
     return value
 
 
-def combine_top_down(bottom_up, top_down, alpha):
-    """Four-valued attention. Opposing evidence attenuates only an unbacked pole."""
-    a = top_down.to(bottom_up).clamp(0, 1)
-    gain = alpha + (1 - alpha) * a - alpha * a.flip(-1) * (1 - a)
-    return bottom_up * gain.clamp(0, 1)
+def combine_top_down(bottom_up, top_down, b=1.0, alpha=0.0, mode="rational"):
+    """Blend bounded evidence independently at each pole. b and alpha are static."""
+    if not (0 <= b < float("inf") and 0 <= alpha < float("inf")):
+        raise ValueError("blend weights must be finite and nonnegative")
+    i, o = bottom_up, top_down.to(bottom_up)
+    if mode == "rational":
+        # Factor the waking gain first so an open pole is exactly neutral.
+        if alpha == 0:
+            return i * ((b + o) / (b + 1))
+        return ((b + o) * i + alpha * o) / (b + 1 + alpha)
+    if alpha > 1:
+        raise ValueError("comparison modes require alpha in [0, 1]")
+    world = 1 - alpha
+    if mode == "multiplicative":
+        gain = world + alpha * o - world * o.flip(-1) * (1 - o)
+        return i * gain.clamp(0, 1)
+    if mode == "quadratic":
+        return world**2 * i + 2 * alpha * world * o * i + alpha**2 * o
+    if mode == "linear":
+        return world * i + alpha * o
+    raise ValueError(f"unknown attention blend {mode!r}")
+
+
+def blend_errors(bottom_up, top_down, **options):
+    """Experience, signed mind error, signed world error (in that order)."""
+    z = combine_top_down(bottom_up, top_down, **options)
+    return z, z - top_down, z - bottom_up
 
 
 def encounter(observed, expected, beta):

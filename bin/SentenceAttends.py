@@ -1993,7 +1993,10 @@ class Attends:
                     # Only the control objective sees the unmet request.
                     geo = s.attention_network.encoding._geometry
                     observed = geo.take(inputs.current.transpose(0, 1)).transpose(0, 1)
-                    gap = (scheduled[-1].detach() - observed.detach()).relu()
+                    from SensoryField import combine_top_down
+                    request = scheduled[-1].detach()
+                    experience = combine_top_down(observed.detach(), request)
+                    gap = (request - experience).relu()
                     cost = cost + immediate * (gap * geo.live[None, :, None]).amax((1, 2)).clamp_max(1.)
                 if critic:
                     cursor = stream_carry[-1] if stream_carry is not None else turn

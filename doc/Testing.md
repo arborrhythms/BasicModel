@@ -11954,3 +11954,30 @@ Integrated `origin/codex/two-way-pump-stage` (`b3f1d6ecab`) onto `b9a60f6b62` at
 | `6_ind_dyn_wff_pack` (`B=48 S=4`) | `EXIT=1` | Still OOM at `0.35` watermark (`8.46 + 1.54 > 9.83 GiB` in `BreakPacket._fold`). |
 | `7_opt_in_stages` (`B=4`, 2 bricks) | `EXIT=1` | **`7/9` passed** (`expectation`, `isolation`, `base-b4`, `project-b4`, `sensory-b4`, `combined-b4`, `producer-b4`). `four-b4` **cleared `bf16` matmul mismatch** (`graphs=1` on B1 legacy). `three-b4` hit Claude Stage A bug: `AttributeError: 'AttentionRound' object has no attribute 'percepts'` (`bin/SentenceAttends.py:2621`). |
 | `8_age100` (fresh MPS `bf16`, `--epochs 2`) | `EXIT=1` | **`achieved_age: 0.75` (`137.57 s`)** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 17/19`** (plateaued at `17/19` across both echo epochs). Bisected cleanly to Claude Stage A (`b6e0a38fef` passed `19/19`). |
+
+## Rational pump CPU verification from 204433af55
+
+The two-way path applies the rational blend separately at each pole. At zero attachment its factored gain is exactly one on an open pole. Sensory and conceptual opening pages start at (1,1) without a prior. The controller penalizes the unmet part of the signed mind error. That discrepancy is detached from reconstruction learning. Legacy comparisons are selected explicitly through combine_top_down. The default model keeps twoWayPump off.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_two_way_pump.py test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py --tb=short
+sed 's|<architecture>|<architecture><twoWayPump>true</twoWayPump>|' data/MM_early.xml >/tmp/rational64.xml
+python bin/Teacher.py --gate --model /tmp/rational64.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic --output /tmp/age64final
+export PYTHONHASHSEED=1; for mode in regular stagger; do flag=''; if [ "$mode" = stagger ]; then flag=--two-way-pump; fi; python test/probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit --no-backprop --sigma-pi-cost-critic --unexplained-mass --batch-size 2 --sentences-per-brick 2 --bricks 2 --require-warm --seed 1 --member-streams /tmp/entropy64.pt $flag >/tmp/$mode-final64.log 2>&1 || break; done; tail -c300 /tmp/$mode-final64.log
+```
+
+The initial rational blend suite passed 174 tests. The one-ULP discrepancy survived the change of blend. In a diagnostic replay, substituting only the control order_zero parameters after Brick 0 restored the control score. Substituting just raw_values or just concept_parts_layer did not. The two pumps actually produce different reconstructions (max entry difference 2.68e−7) against identical targets. Recomputing the pyramid match in CPU double precision gave 0.6929067050820585 and 0.69290669505847. Independently applying each small term to the fine-level sum amplified the difference. The new reduction starts at the coarsest level, then averages with each finer intersection. Every level keeps its original dyadic weight. Neither scores nor parameters are rounded for comparison.
+
+```sh
+python -m pytest -q test/test_pyramid_match.py test/test_item17_pyramid_content.py test/test_output_percept_pyramid.py test/test_two_way_pump.py test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py --tb=short
+sed 's|<architecture>|<architecture><twoWayPump>true</twoWayPump>|' data/MM_early.xml >/tmp/rational64.xml
+python bin/Teacher.py --gate --model /tmp/rational64.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic --output /tmp/age64pyramid
+export PYTHONHASHSEED=1; for mode in regular stagger; do flag=''; if [ "$mode" = stagger ]; then flag=--two-way-pump; fi; python test/probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit --no-backprop --sigma-pi-cost-critic --unexplained-mass --batch-size 2 --sentences-per-brick 2 --bricks 2 --require-warm --seed 1 --member-streams /tmp/entropy64.pt $flag >/tmp/$mode-accurate64.log 2>&1 || break; done; tail -c300 /tmp/$mode-accurate64.log
+```
+
+After the reduction change, both pumps produced 0.6327252388000488 and 0.6929067373275757 in the paired run, 33 words in eight completed sentences each. Both reports showed 0/0/0 producer reads, 0/0/0 direct solves, iterative solves and native decompositions, zero post-init Jacobi calls and nine row inverse applications per brick. These are exact episode score matches on the measured prefix. The learned parameters need not be identical across blend policies. No GPU speed or compilation conclusion follows from MODEL_COMPILE=none.
+
+The final focused command above (two-way pump, defaults and both documentation suites) passed 175 tests including the small coarse-intersection regression. The wider run before adding that last case passed 184 and failed one. Running `python -m pytest -q test/test_output_percept_pyramid.py --tb=short` separately on both 204433af55 and this branch produced one pass and the same failure in `test_emitted_percepts_charge_content_place_and_silence` at line 105 during nomination, with `ValueError: sparseGraph needs singlePump and inverseSigmaPi`. The existing fixture was left intact.
+
+The fresh two-way reload gate after the final reduction passed at age 1.00 in 46.59 s, with 8/8 one word, 8/8 form recognition, 19/19 echo and 10/11 Felix. Reported speed was 4.171 and chart speed 5.030. Antigravity should repeat the paired probe on MPS bf16 to check the reduction order on Metal.
