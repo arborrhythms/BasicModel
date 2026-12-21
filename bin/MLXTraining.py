@@ -199,6 +199,8 @@ class Page(TorchDispatchMode):
     Pending tensors have storage so the original view/alias relationships
     survive. No user of the page may read them before the packet barrier.
     """
+    records_page = True
+
     def __init__(self, execute, *, resident=False):
         super().__init__()
         self.execute = execute
@@ -301,14 +303,17 @@ class Page(TorchDispatchMode):
             if 'device' in mk:
                 mk['device'] = torch.device('meta')
             result = _map(lambda x: _shape(x, next(iter(self.inputs.values())).device if self.inputs else 'cpu'), op(*ma, **mk))
-        def record(value, node):
-            if torch.is_tensor(value):
-                self.values[id(value)] = weakref.ref(value), node
-            elif isinstance(value, (tuple, list)):
-                for i, part in enumerate(value):
-                    record(part, self.graph.call_function(operator.getitem, (node, i)))
-        record(result, n)
+        self._record_result(result, n)
         return result
+
+    def _record_result(self, value, node):
+        # A recursive local function here created one self-referencing
+        # closure per dispatch, retaining the page and all of its ports.
+        if torch.is_tensor(value):
+            self.values[id(value)] = weakref.ref(value), node
+        elif isinstance(value, (tuple, list)):
+            for i, part in enumerate(value):
+                self._record_result(part, self.graph.call_function(operator.getitem, (node, i)))
 
     def repeat(self, step, initial, count, session, *, standalone=False):
         """Record one stabilized round. State and learning buffers travel together."""

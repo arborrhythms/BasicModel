@@ -2030,7 +2030,7 @@ class BasicPercepts(nn.Module):
         # reference reads the table of values. Native codes stay live.
         if min(references) < -self.identity_width:
             return self._boundary_codes(references, whole=whole)
-        ids = torch.tensor(references, dtype=torch.long, device=self.value_codes.device)
+        ids = torch.tensor(references, dtype=torch.long, device='cpu').to(self.value_codes.device, non_blocking=True)
         return self._native_boundary_codes(ids, whole=whole)
 
     def subspace_bounds(self, row):
@@ -2043,7 +2043,7 @@ class BasicPercepts(nn.Module):
         if run is None:
             identity = self._stored_boundary_codes(parts, whole=False, row=row).amax(0)
         else:
-            identity = self._identity().form(run).to(self.value_codes)
+            identity = self._identity().form(run).to(self.value_codes, non_blocking=True)
         if not self.property_width:
             return identity, identity.new_empty(0)
         if int(row) in self.things and wholes:
@@ -2059,7 +2059,7 @@ class BasicPercepts(nn.Module):
             properties = identity.new_ones(self.property_width)
         tightest = self._tightest(parts) if run is None else self._run_tightest(run)
         if tightest is not None:
-            properties = torch.minimum(properties, tightest.to(properties))
+            properties = torch.minimum(properties, tightest.to(properties, non_blocking=True))
         return identity, properties
 
     def _bank_bounds(self, groups, *, whole):
@@ -2078,7 +2078,8 @@ class BasicPercepts(nn.Module):
         lengths = list(map(len, groups))
         # The stored links already supply all four index columns. Stage them
         # together, with one device transfer per bank and no persistent copy.
-        columns = torch.tensor(references + addresses + rows + lengths, dtype=torch.long, device=device)
+        columns = torch.tensor(references + addresses + rows + lengths, dtype=torch.long,
+                               device='cpu').to(device, non_blocking=True)
         refs, addresses, rows, lengths = columns.split((len(references), len(addresses), len(rows), len(lengths)))
         native = bank.lookup_rows(refs)
         table = native[:, self.identity_width:self.width] if whole else native[:, :width]
@@ -2087,6 +2088,7 @@ class BasicPercepts(nn.Module):
     def _codes_for(self, rows):
         """Read ordinary stored rows together; keep the place-specific value charts."""
         ordinary, parts, wholes = [], [], []
+        run_rows, runs, run_wholes = [], [], []
         codes = [None] * len(rows)
         for n, row in enumerate(rows):
             if not 0 <= row < len(self.index):
@@ -2096,23 +2098,39 @@ class BasicPercepts(nn.Module):
                 codes[n] = self.code(row)
                 continue
             p, w = members
-            if (row in self.place_rows or row in self.runs or row in self.conjunctions
+            if (row in self.place_rows or row in self.conjunctions or row in self.things
                     or row in self._retired_ephemeral_rows
                     or min((*p, *w), default=0) < -self.identity_width):
                 codes[n] = (self.value_codes.new_zeros(self.width)
                             if row in self._retired_ephemeral_rows else self.code(row))
+            elif row in self.runs:
+                run_rows.append(n)
+                runs.append(self.runs[row])
+                run_wholes.append(w)
             else:
                 ordinary.append(n)
                 parts.append(p)
                 wholes.append(w)
         if ordinary:
             lower = self._bank_bounds(parts, whole=False)
-            upper = self._bank_bounds(wholes, whole=True)
-            for i, n in enumerate(ordinary):
-                tightest = self._tightest(parts[i]) if self.property_width else None
-                bound = upper[i] if tightest is None else torch.minimum(upper[i], tightest.to(upper))
-                codes[n] = torch.cat((lower[i], bound))
+            self._publish_bounds(codes, ordinary, lower, wholes, parts, self._tightest)
+        if runs:
+            identity = self._identity()
+            lower = torch.stack([identity.form(run) for run in runs]).to(self.value_codes, non_blocking=True)
+            self._publish_bounds(codes, run_rows, lower, run_wholes, runs, self._run_tightest)
         return codes
+
+    def _publish_bounds(self, codes, positions, lower, wholes, groups, tightest):
+        upper = self._bank_bounds(wholes, whole=True)
+        if self.property_width:
+            # Catalog bounds are host metadata. Transfer one bank at a time.
+            bounds = [tightest(group) for group in groups]
+            if any(bound is not None for bound in bounds):
+                top = torch.full((self.property_width,), torch.inf, device='cpu')
+                limits = torch.stack([top if b is None else b for b in bounds])
+                upper = torch.minimum(upper, limits.to(upper, non_blocking=True))
+        for n, code in zip(positions, torch.cat((lower, upper), 1).unbind(), strict=True):
+            codes[n] = code
 
     def form_root(self, row):
         """Resolve a percept's native form once, retaining its address as the inventory grows."""
@@ -2762,9 +2780,11 @@ class BasicPercepts(nn.Module):
         ranks = {form: i for i, form in enumerate(candidates)}
         surface = text.to(torch.uint8).long()
         _, spellings, groups = index_spellings(list(enumerate(forms)), text.device)
-        rank = surface.new_tensor([ranks.get(form, -1) for form in forms])
         known_forms = set(learned).union(words)
-        known = torch.tensor([form in known_forms for form in forms], device=text.device, dtype=torch.bool)
+        metadata = torch.tensor([[ranks.get(form, -1) for form in forms],
+                                 [form in known_forms for form in forms]], device='cpu', dtype=torch.long)
+        rank, membership = metadata.to(text.device, non_blocking=True).unbind()
+        known = membership.bool()
         spelled, learned, keys = spelling_occurrences(surface, spellings, groups, rank, known, len(nominated))
         return spelled, learned, keys, text.shape[1], candidates
 

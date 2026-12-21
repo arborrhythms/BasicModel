@@ -292,13 +292,10 @@ class Teacher:
         return assess_parthood(critic)
 
     @staticmethod
+    @torch.no_grad()
     def teach_stage(model, cases, optimizer, *, previous_input: bool = False):
         """Train one lesson stage while cleanly scoping Data inputs/targets and contexts."""
         from What import What
-
-        if getattr(model, 'no_backprop', False) and torch.is_grad_enabled():
-            with torch.no_grad():
-                return Teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
 
         # Temporal lessons are questions about the preceding observation.
         # The model's explicit past request supplies answer supervision
@@ -1178,7 +1175,7 @@ class Teacher:
         # Rotate the review by its own width, even with a larger training
         # batch, so repeated reviews don't revisit just the first names.
         width = 4
-        if getattr(model, 'no_backprop', False) and model.single_pump:
+        if getattr(model, 'single_pump', False):
             width = max(width, getattr(model, '_lesson_batch_size', 1))
         for group, start in enumerate(range(0, len(lessons[name]), width)):
             cls.teach(model, lessons[name][start:start+width], optimizer)
@@ -1298,11 +1295,9 @@ class Teacher:
         if admission:
             cls.teach(model, forms, optimizer)
             record['form recognition'] = dict(practiced=len(forms))
-            if getattr(model, 'no_backprop', False):
-                # The full delayed-question lesson immediately follows.
-                # Both phrasings use the same delayed source.
-                return record
-        for skill, cases in (() if admission else prerequisites):
+            # The full delayed-question lesson immediately follows.
+            return record
+        for skill, cases in prerequisites:
             before = cls.score(model, cases)
             record[skill] = dict(before=before)
             if before['status'] != 'passed':
@@ -1518,7 +1513,7 @@ class Teacher:
                 if prepare and resume is None and not attempts:
                     # The next lesson already covers every delayed question.
                     delayed_lesson = (gate and name == 'one word'
-                                      and getattr(model, 'no_backprop', False) and guide_recall is True)
+                                      and guide_recall is True)
                     options = {'recall_follows': True} if delayed_lesson else {}
                     ready = (cls.prepare_early(model, optimizer, output, epochs, **options)
                              if prepare is True else prepare(model, optimizer))

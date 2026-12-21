@@ -37,6 +37,8 @@ class Engine:
         self.backend = backend
         self.methods = {}
         self.round_methods = {}
+        from NativeScan import _layout_limit
+        self.capacity = _layout_limit() if backend == 'mlx-brick' else 4
 
     def __call__(self, graph, inputs):
         loops = [node for node in graph.graph.nodes if node.op == 'call_module']
@@ -64,10 +66,10 @@ class Engine:
                 metal_predicates(rounds.step)
                 from util import configure_metal_fusion
                 configure_metal_fusion(torch._inductor.config, lambda msg: None)
-            if len(self.methods) >= 4:
+            if len(self.methods) >= self.capacity:
                 del self.methods[next(iter(self.methods))]
             if whole:
-                fn = compile_brick(graph, inputs, self.backend)
+                fn = compile_brick(graph, inputs, self.backend, round_methods=self.round_methods)
             else:
                 fn = torch._inductor.compile(module, list(inputs))
             self.methods[key] = fn
@@ -125,7 +127,7 @@ def _cpu_inner_fusion(nodes):
             (n.get_outer_nodes() if isinstance(n, OuterLoopFusedSchedulerNode) else (n,))]
 
 
-def compile_brick(graph, inputs, backend):
+def compile_brick(graph, inputs, backend, *, round_methods=None):
     if backend == 'inductor-brick':
         graph.rounds_0 = Loop(graph.rounds_0)
         from torch._subclasses.fake_tensor import FakeTensorMode
@@ -136,4 +138,4 @@ def compile_brick(graph, inputs, backend):
                    if all(x.device.type == "cpu" for x in inputs) else {})
         return torch._inductor.compile(graph, [mode.from_tensor(x) for x in inputs], options=options)
     from NativeScan import compile_page
-    return compile_page(graph, inputs)
+    return compile_page(graph, inputs, round_methods=round_methods)

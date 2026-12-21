@@ -261,8 +261,8 @@ def run(args, parser, native, warming):
     groups = streams // args.batch_size
     if groups > 1 and (not (args.dynamic_batch_rounds or args.rounds_per_commit) or args.assess_every):
         parser.error('multiple groups require dynamic batching without held-out assessments')
-    if args.profile_occupancy and not (args.no_backprop and args.sparse_graph):
-        parser.error('--profile-occupancy requires --sparse-graph --no-backprop for the aggregate reading')
+    if args.profile_occupancy and not args.sparse_graph:
+        parser.error('--profile-occupancy requires --sparse-graph for the aggregate reading')
     args.profile_graph |= args.profile_occupancy
     args.profile |= args.profile_rounds or args.profile_submit or args.profile_graph
     args.profile_rounds |= args.profile_submit

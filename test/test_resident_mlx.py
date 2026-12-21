@@ -1104,3 +1104,80 @@ def test_silence_append_caches_empty_referent():
     assert store.referent[0].tolist() == [0, -1]
     SilenceLayer._append(store, torch.tensor([[True, False]]), torch.zeros(1, 2, 2))
     assert store.__dict__['_empty_referent'] is cached
+
+
+def test_cold_range_is_a_real_port_in_both_rehearsal_and_replay():
+    from RoundTensors import index_range, _range
+    _range.cache_clear()
+    signatures = []
+    for _ in range(2):
+        with Page(None, resident=True) as page:
+            ids = index_range(17, torch.device('cpu'), 3)
+            result = ids + 1
+            page.graph.output((page.node(result),))
+        assert torch.equal(ids, torch.arange(3, 17))
+        assert tuple(page.inputs.values()) == (ids,)
+        signatures.append(page.graph.signature())
+    assert signatures[0] == signatures[1]
+
+
+def test_dispatch_metadata_cannot_keep_tensor_ports_alive():
+    import weakref
+    def capture():
+        with Page(None, resident=True) as page:
+            x = torch.arange(8.).reshape(2, 4)
+            torch.max(x, 1)
+        return weakref.ref(page)
+    assert capture()() is None
+
+
+def test_equal_support_consumes_first_live_occurrence_and_no_disjoint_repeat():
+    from types import SimpleNamespace
+    from BasicPercepts import consume
+    from Spaces import ConceptualSpace
+    evidence = torch.ones(1, 2, 3, 2)
+    support = torch.tensor([[1., 1., 0.], [1., 1., 1.]])
+    live = torch.tensor([[True, True, True], [False, True, True]])
+    seats = torch.tensor([0])
+    def select(x, votes):
+        return ConceptualSpace.strongest_concept(x, seats, seats, live, 1, support=votes).place
+    bank = SimpleNamespace(span=torch.tensor([[[0, 1], [1, 2], [2, 3]]]).expand(2, -1, -1),
+                           token=torch.ones(2, 3, dtype=torch.long))
+    for run in (select, torch.compile(select, backend='aot_eager', fullgraph=True)):
+        choice = run(evidence, support)
+        assert choice.tolist() == [0, 1]
+        remaining, covered = consume(bank, torch.ones_like(support), choice, live[:, 1])
+        assert remaining.tolist() == [[0, 1, 1], [1, 0, 1]]
+        assert not covered.any()
+        stronger = evidence.clone()
+        stronger[:, :, 2] += .125
+        assert run(stronger, support).tolist() == [2, 2]
+
+
+def test_metal_compiler_cleanup_only_once_after_cold_brick(monkeypatch):
+    import gc
+    import CompilerEffects as effects
+    calls = []
+    monkeypatch.setattr(gc, 'collect', lambda: calls.append(True))
+    monkeypatch.setattr(effects._compiled, 'metal', True, raising=False)
+    effects.release_compiler_cycles()
+    effects.release_compiler_cycles()
+    assert calls == [True]
+
+
+def test_batched_catalog_bounds_preserve_runs_missing_caps_and_repeated_rows():
+    from types import SimpleNamespace
+    from test_item20_round5_percepts import percepts
+    basic, _, _ = percepts()
+    first = basic.reserve((0,), (0,))
+    second = basic.reserve((1,), (1,))
+    run = basic.reserve((0, 1), (0, 1))
+    basic.runs[run] = b'ab'
+    cap = torch.rand(basic.property_width, device='cpu')
+    basic.native.identity = SimpleNamespace(
+        form=lambda raw: torch.tensor([1., 1., 0.], device='cpu'),
+        words={b'ab': ('a', 'b')}, property_width=basic.property_width,
+        catalog_code=lambda atom: cap, tightest=lambda parts: cap if parts[0] == 0 else None)
+    rows = (run, second, first, run, second)
+    for code, row in zip(basic._codes_for(rows), rows, strict=True):
+        torch.testing.assert_close(code, basic.code(row), rtol=0, atol=0)

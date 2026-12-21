@@ -2689,8 +2689,7 @@ class BaseModel(Mereology, nn.Module):
         # stays callable explicitly (tests / serve) after data is loaded.
         self._ltm_provisioned = False
 
-        if getattr(self, "no_backprop", False):
-            self.requires_grad_(False)
+        self.requires_grad_(False)
         return cfg
 
     def create(self, **kwargs):
@@ -4379,8 +4378,7 @@ class BaseModel(Mereology, nn.Module):
         for name, layer in self.named_modules(remove_duplicate=False):
             if name + '._local_s' in state or hasattr(layer, '_local_s'):
                 prepare_frame_load(layer, state, name + '.')
-                if getattr(self, 'no_backprop', False):
-                    layer._factor_learning = True
+                layer._factor_learning = True
 
         retired_readers = [key for key in state if key.startswith('comparison_reader.')]
         for key in retired_readers:
@@ -8178,7 +8176,6 @@ class BasicModel(BaseModel):
     def _enable_sentence_regions(self, compile_backend, device_type):
         """Compile the verified fullgraph tensor regions for this model."""
         _is_inductor = compile_backend in ("auto", "inductor")
-        local = getattr(self, 'no_backprop', False)
         from CompilerEffects import region_backend
         _region_backend = region_backend(self, compile_backend, device_type) if _is_inductor else compile_backend
         mode = _util._effective_compile_mode(_util.TheCompileMode, device_type)
@@ -8190,18 +8187,11 @@ class BasicModel(BaseModel):
         import SentenceField
         import SentenceAttends
         import SymbolField
-        # Metal Inductor lowers each full-order Salience conditional to
-        # int(selector.item()) in both the forward and backward wrappers.
-        # The native MPS implementation already masks inactive targets.
-        # Compiling the multi-output journal update also connects unused
-        # outputs to the two backwards. Keep its native autograd edges so
-        # unused writers stay inactive and the narrow tape can be released.
         # Sparse single-pump traversal owns an exact seat list per brick.
         # Keep the orchestration native and compile its tensor kernels.
-        exact_pump = local and getattr(self, 'single_pump', False) and getattr(self, 'sparse_graph', False)
+        exact_pump = getattr(self, 'single_pump', False) and getattr(self, 'sparse_graph', False)
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
-                  ChunkJournal.ChunkJournal._apply_core) if (
-            exact_pump or (_is_inductor and device_type == "mps" and not local)) else ()
+                  ChunkJournal.ChunkJournal._apply_core) if exact_pump else ()
         packed_wff = (exact_pump and _is_inductor and device_type == 'mps'
                       and getattr(self, 'parallel_wff', False) and getattr(self, 'dynamic_batch_rounds', 0))
         if packed_wff:
@@ -8214,6 +8204,10 @@ class BasicModel(BaseModel):
             nonlocal first_region
             if fn in native:
                 return fn
+            if packed_wff and not static and dynamic is None:
+                # Varying inventory lengths must be symbolic on the first
+                # admission, not after a failed size guard in brick one.
+                dynamic = True
             compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend,
                                      dynamic=False if static else dynamic)
             first_region = False
@@ -8234,14 +8228,13 @@ class BasicModel(BaseModel):
                 SparseGraph.activation_products, dynamic=True if packed_wff else None)
             _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_window = _compile_region(SparseGraph.window_tensors)
-            if local:
-                import Salience
-                if exact_pump:
-                    _cs._compiled_principal = _compile_region(
-                        SparseGraph.principal_window, dynamic=True if packed_wff else None)
-                    _cs._compiled_inverse_logs = _compile_region(Salience.inverse_logs)
-                    _cs._compiled_updated_lanes = _compile_region(Salience.updated_lanes)
-        # Native widths are independent of profiling wrappers around narrow.
+            import Salience
+            if exact_pump:
+                _cs._compiled_principal = _compile_region(
+                    SparseGraph.principal_window, dynamic=True if packed_wff else None)
+                _cs._compiled_inverse_logs = _compile_region(Salience.inverse_logs)
+                _cs._compiled_updated_lanes = _compile_region(Salience.updated_lanes)
+    # Native widths are independent of profiling wrappers around narrow.
         self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {
             'narrow': _compile_region(SentenceAttends.narrow),
@@ -8259,41 +8252,40 @@ class BasicModel(BaseModel):
             'chunk_journal_push': _compile_region(ChunkJournal._push_core),
             'stm_parse_apply': _compile_region(STMParse._apply_core),
         }
-        if getattr(self, 'no_backprop', False):
-            import GraphPump
-            import IdentityCredit
-            from ViterbiCredit import pump_transition
+        import GraphPump
+        import IdentityCredit
+        from ViterbiCredit import pump_transition
+        self._compiled_sentence_regions.update(
+            pump_deposit=_compile_region(GraphPump.deposit, static=not exact_pump),
+            bind_round=_compile_region(IdentityCredit.bind_round, static=True))
+        critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
+        if exact_pump:
+            import GraphTree, LocalLearning, TreeRead, ContinuousBrick
             self._compiled_sentence_regions.update(
-                pump_deposit=_compile_region(GraphPump.deposit, static=not exact_pump),
-                bind_round=_compile_region(IdentityCredit.bind_round, static=True))
-            critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
-            if exact_pump:
-                import GraphTree, LocalLearning, TreeRead, ContinuousBrick
-                self._compiled_sentence_regions.update(
-                    pump_start=_compile_region(ContinuousBrick.start, dynamic=True),
-                    pump_end=_compile_region(ContinuousBrick.end, dynamic=True),
-                    reset_stm=_compile_region(STMChunks.soft_reset_rows),
-                    attach_tree=_compile_region(GraphTree._attach_tree),
-                    # Across orders the same local reduction sees several
-                    # candidate counts. Avoid first specializing each shape.
-                    pi_updates=_compile_region(LocalLearning.pi_updates, dynamic=True if packed_wff else None),
-                    pump_symbols=_compile_region(SentenceAttends.pump_symbols),
-                    sigma_updates=_compile_region(LocalLearning.sigma_updates, dynamic=True if packed_wff else None),
-                    round_masks=_compile_region(SentenceAttends.round_masks),
-                    enqueue_read=_compile_region(GraphPump.responses))
-                network = getattr(self, 'attention_network', None)
-                if network is not None:
-                    network._compiled_nodes = _compile_region(TreeRead.node_rows, static=True)
-                    network._compiled_units = _compile_region(type(network).units, static=True)
-                    if network.downward is not None:
-                        network._compiled_downward = _compile_region(type(network).downward_read, static=True)
-                        network._compiled_highlight = _compile_region(GraphPump.focus_field, static=False)
-                    encoding = network.encoding
-                    encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
-                    encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
-            if critic is not None:
-                critic._compiled_cost = _compile_region(type(critic).forward, static=True)
-            self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition, static=True)
+                pump_start=_compile_region(ContinuousBrick.start, dynamic=True),
+                pump_end=_compile_region(ContinuousBrick.end, dynamic=True),
+                reset_stm=_compile_region(STMChunks.soft_reset_rows),
+                attach_tree=_compile_region(GraphTree._attach_tree),
+                # Across orders the same local reduction sees several
+                # candidate counts. Avoid first specializing each shape.
+                pi_updates=_compile_region(LocalLearning.pi_updates, dynamic=True if packed_wff else None),
+                pump_symbols=_compile_region(SentenceAttends.pump_symbols),
+                sigma_updates=_compile_region(LocalLearning.sigma_updates, dynamic=True if packed_wff else None),
+                round_masks=_compile_region(SentenceAttends.round_masks),
+                enqueue_read=_compile_region(GraphPump.responses))
+            network = getattr(self, 'attention_network', None)
+            if network is not None:
+                network._compiled_nodes = _compile_region(TreeRead.node_rows, static=True)
+                network._compiled_units = _compile_region(type(network).units, static=True)
+                if network.downward is not None:
+                    network._compiled_downward = _compile_region(type(network).downward_read, static=True)
+                    network._compiled_highlight = _compile_region(GraphPump.focus_field, static=False)
+                encoding = network.encoding
+                encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
+                encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
+        if critic is not None:
+            critic._compiled_cost = _compile_region(type(critic).forward, static=True)
+        self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition, static=True)
         _lang = getattr(self, "languageSpace", None)
         if _lang is not None and hasattr(_lang, "sync_enabled_tree_ops"):
             _lang.sync_enabled_tree_ops()
@@ -8866,7 +8858,7 @@ class BasicModel(BaseModel):
         seat = getattr(getattr(self, 'perceptualSpace', None), 'seat_bytes', None)
         if delivery is not None and seat is not None:
             byte_rows = seat(delivery[1])
-            if getattr(self, 'single_pump', False) and getattr(self, 'no_backprop', False):
+            if getattr(self, 'single_pump', False):
                 from BasicPercepts import delivery_capacity
                 capacity = delivery_capacity(delivery[1], byte_rows)
                 slots = getattr(self.inputSpace, '_sentence_slots', None)
@@ -14438,7 +14430,7 @@ class BasicModel(BaseModel):
         import util as _util
         backend = _util.model_backend(self)
         fn = self._output_generate_walk
-        if not backend or backend == "none" or (getattr(self, "_compiled_sentence_regions_only", False) and not getattr(self, "no_backprop", False)):
+        if not backend or backend == "none":
             self.__dict__["_output_walk_compiled"] = fn
             return fn
         if backend and backend != "none":
@@ -15188,6 +15180,8 @@ class BasicModel(BaseModel):
                         p.copy_(old)
                     raise
                 finally:
+                    from CompilerEffects import release_compiler_cycles
+                    release_compiler_cycles()
                     self.requires_grad_(False)
                     session = getattr(self, '_inverse_session', None)
                     if session is not None:
@@ -15371,11 +15365,11 @@ class BasicModel(BaseModel):
             prepare_host(self._concept_owner(), TheDevice.get())
         import SparseGraph
         with SparseGraph.prepared(self), mtm.resident_ideas(self), \
-                mtm.training_closes(call['train'] and getattr(self, 'no_backprop', False)), \
+                mtm.training_closes(call['train']), \
                 self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']), \
                 self.environment.packet.training_brick(streams, TheDevice.get(),
-                    queued=bool(call['train'] and getattr(self, 'no_backprop', False))):
+                    queued=bool(call['train'])):
             capture = getattr(self, '_pump_capture', None)
             if capture is not None:
                 capture.trace(self, call)
@@ -15870,7 +15864,7 @@ class BasicModel(BaseModel):
                 supervised_only=bool(train and getattr(self, "answer_synthesis", False)))
             self._last_answer_target = _answer_target
             self._last_answer_mask = _answer_mask
-            if (train and self.no_backprop and not self.answer_synthesis
+            if (train and not self.answer_synthesis
                     and _answer_target is not None and optimizer.active):
                 optimizer.numeric_target(_answer_target, _answer_mask)
             _answer_authority = _answer_target is not None
@@ -16853,6 +16847,7 @@ class BasicModel(BaseModel):
         if getattr(self, '_sentence_run_active', False) or getattr(self, '_open_sentence_slot', None) is not None:
             raise RuntimeError('a presentation cannot begin inside a live sentence')
 
+    @torch.no_grad()
     def runEpoch(self, optimizer=None, batchSize=10, split="train",
                  max_batches=None):
         """Run one epoch over the dataset (training if optimizer given, eval if None).
@@ -16885,9 +16880,6 @@ class BasicModel(BaseModel):
 
         Returns (output_loss, reconstruction_loss, all_predictions, last_reconstruction).
         """
-        if getattr(self, 'no_backprop', False) and torch.is_grad_enabled():
-            with torch.no_grad():
-                return self.runEpoch(optimizer, batchSize, split, max_batches)
         training = optimizer is not None
 
         if (training and not getattr(self, "_preflight_active", False)
@@ -17094,7 +17086,7 @@ class BasicModel(BaseModel):
         multi = use_sentence_cursor and training and split == "train" and (
             programmed or brick_sentences > 1 or getattr(self, "_pump_capture", None) is not None
             or os.getenv("MODEL_COMPILE", "").lower() in ("mlx","mlx-native","inductor-round","inductor-brick","mlx-brick"))
-        ring_training = (multi and getattr(self, 'no_backprop', False)
+        ring_training = (multi
                          and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
                          and not self.environment.packet.eager)
         if (training and split == 'train' and getattr(self, 'continuous_refill', False)
@@ -22628,7 +22620,7 @@ class BasicModel(BaseModel):
             lang = (*lang[:30], zero_cursor)
             before = self._snapshot_sentence_state((stm, lang, feedback))
             from SentenceTraining import strength, combine
-            single = self._sentence_training and (torch.is_grad_enabled() or self.no_backprop)
+            single = self._sentence_training
             self._sentence_reconstruction_strength = (strength(self, words)
                 if self._sentence_training and torch.is_grad_enabled() else words.new_ones(()))
             single_costs = {}
@@ -23073,77 +23065,12 @@ class BasicModel(BaseModel):
                     looks.keep()
                 if forecast is not None:
                     forecast.keep(self, B)
-                if (self._sentence_training and self.training and looks is not None
-                        and getattr(self, 'no_backprop', False)):
+                if self._sentence_training and self.training and looks is not None:
                     if (path.construction is not None and getattr(self, '_sentence_answer_questions', None)
                             and getattr(looks, 'articulation', None) is not None):
                         looks.articulation.loss(self)
                     if looks._local_decisions is not None and self._inverse_session.active:
                         self._inverse_session.attention(self.attention_network, looks._local_decisions, parts)
-                elif self._sentence_training and self.training and looks is not None:
-                    # The reading's choices are each credited by the clause
-                    # its rounds led to.
-                    from Language import configured_chooser_entropy_weight, round_cost
-                    # Already realized, detached answer cost from SentenceCredit.
-                    # A path without an answer has no motor feedback.
-                    looks._answer_charge = (parts[:, 2] if path.construction is not None
-                                            and getattr(self, '_sentence_answer_questions', None) else None)
-                    looks._answer_construction = path.construction
-                    if looks._answer_charge is not None and getattr(looks, 'articulation', None) is not None:
-                        path.registry.add('output.articulation', looks.articulation.loss(self),
-                                          category='output', objective='output', side='A')
-                    if looks._answer_charge is not None and self.languageSpace.learned_legality:
-                        emission = looks.silent_emission_loss()
-                        if emission is not None:
-                            path.registry.add('output.emission', emission, category='output',
-                                              objective='chooser', side='A')
-                    credited = looks.clause_credit(round_cost(), normalize_answer=True)
-                    if credited is not None:
-                        from SentenceCredit import segment_score_function
-                        # A round's correction is one over the chance its
-                        # draw gave what it took, kept with the round. A round
-                        # that drew nothing (temperature zero, or a supplied
-                        # choice) is no sample and is not credited.
-                        chance = looks.round_column('probability')
-                        drawn = looks.round_column('proposal').to(chance)
-                        stages = getattr(looks._compose_rounds, 'stages', None)
-                        if stages is not None:
-                            chance = stages.probability[:looks._round_count].transpose(0, 1).flatten(1)
-                            drawn = stages.proposal[:looks._round_count].transpose(0, 1).flatten(1)
-                        correction = torch.where(drawn > 0, drawn, torch.zeros_like(drawn))
-                        policy, details = segment_score_function(
-                            chance, correction, credited[1], credited[0])
-                        self._last_clause_score_function = details
-                        if policy.requires_grad:
-                            path.registry.add(
-                                'output.clause_score_function', policy, category='output',
-                                objective='chooser', side='A')
-                    critic_loss = getattr(looks, '_viterbi_critic_loss', None)
-                    if critic_loss is not None and critic_loss.requires_grad:
-                        path.registry.add(
-                            'output.viterbi_critic', critic_loss, category='output',
-                            objective='chooser', side='A')
-                    entropy_weight = configured_chooser_entropy_weight()
-                    if entropy_weight > 0 and looks._compose_rounds is not None and looks._round_count > 0:
-                        from SentenceCredit import chooser_entropy
-                        action = looks.round_column('action')
-                        done = action.eq(1)
-                        if getattr(looks, '_stream_active_hist', None) is not None:
-                            taken_rounds = (looks.present[:, None] & action.ge(0)
-                                            & looks._stream_active_hist[:looks._round_count].transpose(0, 1))
-                        else:
-                            taken_rounds = looks.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
-                        eligible_rounds = taken_rounds & looks.round_column('eligible')
-                        stages = getattr(looks._compose_rounds, 'stages', None)
-                        if stages is None:
-                            entropy = chooser_entropy(looks.round_column('logits'), eligible_rounds)
-                        else:
-                            heads = stages.logits[:looks._round_count].permute(1, 2, 0, 3)
-                            entropy = chooser_entropy(heads, taken_rounds[:, None]).sum(-1)
-                        if entropy.requires_grad:
-                            path.registry.add(
-                                'output.chooser_entropy', -entropy_weight * entropy, category='output',
-                                objective='chooser', side='A')
                 if single:
                     single_costs = path_objectives(path, present,
                         count=None if sources is None else sum(sources))

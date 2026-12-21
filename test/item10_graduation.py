@@ -19,10 +19,19 @@ def cases(root, trial):
     ):
         yield engine, {}, parity + ['--engine', engine, *flags.split(), '--out', str(root/engine)]
 
+    # Also replay the original single-direction failure without changing
+    # the new default for any other gate.
+    yield 'historical-drain', {}, parity + [
+        '--engine', 'mlx-native', '--no-two-way-pump', '--dynamic', '--parallel-wff',
+        '--compare-drain', '--audit-learning', '--sigma-order', '0',
+        '--audit-sigma-steps', '256', '--audit-coverage', '--out', str(root/'historical-drain')]
+
     bench = ['test/bench_tree_pump.py', '--batch-size', '48', '--sentences-per-brick', '4',
-             '--seed', '1', '--no-backprop', '--sigma-pi-cost-critic']
+             '--seed', '1', '--sigma-pi-cost-critic']
     warm = ['--prewarm-native', '--require-warm']
-    native = dict(MODEL_COMPILE='mlx-native', MLX_MAX_FUSE_DISTANCE='8')
+    native = dict(MODEL_COMPILE='mlx-native', MLX_MAX_FUSE_DISTANCE='8',
+                  BASICMODEL_MLX_SUPERSTEP='4', BASICMODEL_MLX_EVAL_EVERY='16',
+                  BASICMODEL_MLX_LAYOUT_CAPACITY='64')
     yield 'speed', native, bench + ['--bricks', '10', *warm]
     yield 'profile', dict(native, BASICMODEL_MLX_AUDIT='1'), bench + [
         '--bricks', '10', *warm, '--host-profile', str(root/'host')]
@@ -42,7 +51,7 @@ def cases(root, trial):
                         'test/test_item10_direct_recall.py', 'test/test_parallel_wff.py']
     yield 'factorial', {}, ['test/learning_factorial.py', '--out', str(root/'factorial'),
                             '--trial', trial, '--batch-size', '4', '--depth', '2', '--bricks', '2']
-    for label, flags in [('baseline', []), ('candidate', ['--two-way-pump'])]:
+    for label, flags in [('baseline', ['--no-two-way-pump']), ('candidate', ['--two-way-pump'])]:
         yield label, {}, ['test/stage5_learning.py', '--out', str(root/label), '--trial', trial,
                           '--bias', 'both', '--age-gate', '--normalize-concepts', *flags]
 
@@ -63,8 +72,8 @@ def main():
         print(name, settings, *command, flush=True)
         if args.dry_run:
             continue
-        env = dict(os.environ, MODEL_COMPILE='none')
-        env.update(settings)
+        from sweep_mlx_flags import environment
+        env = environment({'MODEL_COMPILE': 'none', **settings})
         path = root/(name + '.log')
         with path.open('w') as log:
             status = subprocess.call([sys.executable, *command], env=env, stdout=log,

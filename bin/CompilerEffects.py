@@ -5,6 +5,7 @@ unused placeholder and empty output when no top-level effects survive.
 Only that stale interface is removed; live effects and their checks stay.
 """
 from functools import lru_cache
+from threading import local as thread_local
 
 import torch
 
@@ -41,6 +42,17 @@ def unlift_dead_tokens(graph, inputs):
     graph.recompile()
 
 
+_compiled = thread_local()
+
+
+def release_compiler_cycles():
+    """Collect temporary FX cycles once after a brick that compiled Metal graphs."""
+    if getattr(_compiled, 'metal', False):
+        import gc
+        _compiled.metal = False
+        gc.collect()
+
+
 def compile_inductor(graph, inputs, *, mode=None, metal=None, local=False):
     from torch._inductor.compile_fx import compile_fx, compile_fx_inner
     import torch.utils._sympy.functions as _tsf
@@ -69,7 +81,10 @@ def compile_inductor(graph, inputs, *, mode=None, metal=None, local=False):
                 options['aggressive_fusion'] = bool(int(os.environ['BASICMODEL_MPS_AGGRESSIVE']))
         else:
             options['realize_acc_reads_size_threshold'] = 0
-    return compile_fx(graph, inputs, inner_compile=inner, config_patches=options)
+    result = compile_fx(graph, inputs, inner_compile=inner, config_patches=options)
+    if metal and local:
+        _compiled.metal = True
+    return result
 
 
 def retained_backward_compiler(compiler):
