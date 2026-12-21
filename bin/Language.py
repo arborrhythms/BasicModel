@@ -14579,8 +14579,11 @@ class LanguageSpace(nn.Module):
                           else op.forward_with_context(older, newer, w)
                           if hasattr(op, "forward_with_context")
                           else op(older, newer))
+                # Both branches of a traced cond return the same layout: an
+                # operator may hand its parent back in a transposed one.
                 return torch.where(
-                    row_mask.reshape(B, 1), parent.reshape(B, D), previous).clone()
+                    row_mask.reshape(B, 1), parent.reshape(B, D), previous).clone(
+                        memory_format=torch.contiguous_format)
 
             if compiling:
                 result = torch.cond(
