@@ -146,8 +146,12 @@ class SparseMotor(nn.Module):
         nn.init.uniform_(self.sigma, .125, .25)
         self.tonic = nn.Parameter(torch.zeros(outputs))
 
+    def field_input(self, fields):
+        """Minimal prefix covering the fixed modulo routes, including wraparound."""
+        return fields[:, :self.field.numel()] if fields.size(1) > self.field.numel() else fields
+
     def forward(self, fields, proprio):
-        x = fields.detach().to(self.pi).sigmoid()[:, self.field]
+        x = self.field_input(fields).detach().to(self.pi).sigmoid()[:, self.field]
         p = proprio.to(self.pi).clamp(0, 1)[:, self.seat]
         a, b = self.pi.sigmoid().unbind(-1)
         product = (1 - a * (1 - x)) * (1 - b * (1 - p))

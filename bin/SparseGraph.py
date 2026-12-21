@@ -402,6 +402,14 @@ def window_tensors(*args, **kwargs):
     return out
 
 
+@torch.compiler.assume_constant_result
+def _window_floor():
+    # Like _log_epsilon, this is a chart constant. Dynamic Dynamo can
+    # otherwise pass the module-level Python float as a double input.
+    from SigmaPiOperator import MIN_BIAS
+    return MIN_BIAS
+
+
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask,
                  capture=False, normalized=False, normalization_bias=False, incoming_bias=None):
     if len(stated) != current_weight.size(1):
@@ -411,11 +419,11 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
     with torch.autocast(current.device.type, enabled=False):
         projected = paired(current_weight, current.float())
         if normalized:
-            from SigmaPiOperator import variable_reference, MIN_BIAS, partition_divisor, divider
+            from SigmaPiOperator import variable_reference, partition_divisor, divider
             # The scale belongs to this reading only. Delay and bias do
             # not compete with this order's symbols for activation mass.
             if normalization_bias and incoming_bias is not None:
-                b = incoming_bias.float().clamp_min(MIN_BIAS)
+                b = incoming_bias.float().clamp_min(_window_floor())
                 if b.size(2) < current.size(2):
                     # Match the aggregate reading appended by window() with no host read.
                     b = torch.cat((b, b.amax(2, keepdim=True).expand(-1, -1, current.size(2) - b.size(2), -1)), 2)

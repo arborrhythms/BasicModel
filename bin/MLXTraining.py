@@ -498,7 +498,10 @@ class Page(TorchDispatchMode):
             self.graph.output(tuple(self.graph.call_function(operator.getitem, (loop, i)) for i in live))
             module = torch.fx.GraphModule(self.modules, self.graph)
             originals = (self.inputs[n] for n in self.graph.nodes if n.op == 'placeholder')
-        writable = {id(x) for x in ports}
+        # repeat() already cloned the first width carry tensors into
+        # private contiguous storage. Only the external accumulators still
+        # need isolation before the native runtime can donate its inputs.
+        writable = {id(x) for x in (ports[width:] if direct else ports)}
         inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format)
                        if id(x) in writable else x.detach().contiguous()
                        for x in originals)

@@ -13790,3 +13790,140 @@ merged `d7f62ae68e` (`3ce2ea52e1`, local CPU `188 passed in 71.73 s`).
 |---|---:|---:|---|
 | `3_mlx_brick_128` | 1 | 152 | **`FakeTensorMode` `copy_` bug FIXED — reached Brick 3 before MPS OOM** at `bin/MLXTraining.py:473` (`empty_like(initial[i])` `124.00 MiB` at `8.34 + 1.44 > 9.83 GiB`). B0 `24.86 w/s` (`nodes=61,622`, `open=1,243 ms`, `scan=4,613 ms`, `commit=1,475 ms`, `peak=6,133.2 MiB`), B1 `16.45 w/s` (`nodes=95,716`, `commit=7,365 ms`, `peak=8,560.1 MiB`), B2 `14.99 w/s` (`nodes=101,260`, `commit=9,008 ms`, `peak=8,568.3 MiB`). **`saved_scatters` identified the `687.60 MiB` survivor:** `slice_scatter_206/422/447` shape **`[160, 48, 23470]` float32** (`is_scan_input=True`, producers `['new_zeros_371', 'copy_519']`, consumers `['slice_2039', 'native_rounds', 'copy_538']`). |
 | `7_metal_unit_tests` | 1 | 17 | `35 passed, 3 failed` (only the same 3 `test_attention_stage_a.py` `pytest.approx` MPS `.cpu()` errors). |
+
+## Dynamic window, scan storage and paired Stage 5 (d5b16ab356)
+
+CPU only, single thread per worker, 7,700 MiB process-tree limit. The two
+Stage 5 jobs used an isolated checkout of the requested baseline. A fresh
+trial (2145996759) was shared across pump settings, inherited bias, normalized
+concepts, one epoch and B=4. All six reports have one corpus hash and the
+same ordered 52 evaluation IDs. Each trained on 494 examples. Both mechanism
+runs passed 40/40. Peak RSS was 4,653.58 MiB off and 4,330.98 MiB on.
+
+Each cell gives resolved / correct counts. The column header gives the
+number of held-out cases.
+
+| Pump | Arm | Pronouns (32) | Determiners (8) | Conflict (4) | Same kind (8) | Total (52) |
+|---|---|---|---|---|---|---|
+| Off | local | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| On | local | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Off | cost | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| On | cost | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Off | bind | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| On | bind | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Both commands exited 1 on all four families. The failure occurs with either
+pump setting. This floor result cannot establish learning parity. Leave
+`twoWayPump` off by default.
+
+```sh
+trial=$(python -c 'import secrets; print(secrets.randbits(32))')
+for pump in no-two-way-pump two-way-pump; do
+  BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 MODEL_COMPILE=none MODEL_AMP=off OMP_NUM_THREADS=1 \
+    PYTHONPATH=bin:test python test/stage5_learning.py --trial "$trial" --batch-size 4 \
+    --epochs 1 --bias inherited --normalize-concepts --"$pump" --out "/tmp/stage5-$trial-$pump"
+done
+```
+
+### Compiled sparse window
+
+CPU dynamic fullgraph capture of activation products and the public window
+tensor interface used widths 7 and 11, with fp32 and bf16 autocast. With
+inherited bias Dynamo lifted `SigmaPiOperator.MIN_BIAS` to a double tensor
+placeholder and called `item` on it. Inductor IR exposed `arg12_1` and the
+generated CPU kernel read a `const double*`. The plain symbolic make_fx test
+misses this earlier lift. Treating the architectural floor as a compile-time
+constant removes both nodes (113 to 111) and the double input. The product
+graph had 82 nodes and the bias-free window 105. No change to the reduction
+order, floor value, sample divisor or learning objective.
+
+### Where the memory goes
+
+`CostTape` stores realized action choices and critic features for assigning
+late costs to earlier decisions. The local inverse supplies a correction
+after this assignment. `inverseChainWeight` defaults to zero and optionally
+adds a chain loss to the terminal cost. The separate motor journal in
+`MLXTraining.Page.repeat` prepends the first stroke to the remaining ticks.
+The sparse motor selects four fixed field entries per output by modulo
+address. Recording only the prefix reached by those addresses and the code
+prefix used by the query preserves wraparound and the 16-round update groups.
+An equal-layout functional overwrite now clones its source without keeping
+the old destination live through commit. Native execution can reuse the
+private carry cloned by repeat. External accumulators still get private copies.
+
+The CPU B=4 S=2 resident directory had 36,520 / 37,199 / 37,718 retained
+outer instructions and 8,475 / 8,483 / 8,483 recurrent instructions. The
+same three signatures and counts recurred after rehearsal. Opening changed
+by -456 then +421 instructions. Publication grew by 1,135 then 98, including
+309 additional slices, 180 selects and 81 copies at the first transition.
+The trace shows changing outer work and input bindings (618 / 747 / 792).
+It does not reproduce the full 61.6k to 101.3k Metal increase.
+
+### B=48 S=4 CPU capture
+
+Ran the functionalized recurrent body through `NativeScan.lowering_counts`
+with the CPU reference runtime and fake-tensor resident stages. The stock
+CPU menu had `has_act=False`. To reproduce the Metal allocation I additionally
+called `model.languageSpace.make_available('act')` after model construction on
+both revisions, leaving the production configuration untouched. Logical output
+bytes per tick follow. They measure tensor shapes, not device traffic.
+
+| Menu and revision | Nodes | mm | bmm | cat | stack | index_copy |
+|---|---:|---:|---:|---:|---:|---:|
+| Stock baseline | 8,823 | 6,067,552 | 67,621,632 | 94,287,093 | 26,868,288 | 22,118,352 |
+| Stock revised | 8,823 | 6,067,552 | 67,621,632 | 94,287,093 | 26,868,288 | 22,118,352 |
+| Act baseline | 9,102 | 6,067,552 | 67,626,816 | 98,819,061 | 26,868,288 | 743,116,752 |
+| Act revised | 9,104 | 6,067,552 | 67,626,816 | 95,601,909 | 26,868,288 | 228,372,432 |
+
+Counts (mm, bmm, cat, stack) remained (69, 35, 107, 60) for stock and
+(69, 36, 111, 60) with act. Two prefix views account for the additional
+nodes. The 160-tick motor journal has 48 lanes, each recording field,
+proprioception, code, feedback, query and displacement. Recorded column
+widths changed from (21060, 256, 1052, 26, 1052, 24) to
+(4304, 256, 1052, 26, 1052, 24). This reproduced the exact baseline
+`slice_scatter_206` at 687.60 MiB. The revised recurrent scan still needs a
+196.70 MiB journal for grouped credit at the break.
+
+The revised scatter is a scan input with `saved=False`. Total saved tensors
+fell from 627 (1,557.09 MiB) to 589 (863.80 MiB). Without act, 626
+(869.49 MiB) fell to 589 (863.80 MiB). Peak CPU process-tree RSS during
+motor-enabled page capture increased from 4,510.45 to 5,654.23 MiB in this
+sample. Stock capture fell from 5,539.22 to 4,540.06 MiB. Metal allocator
+peak, node growth at scale and words/s remain unverified.
+
+### CPU checks and outstanding gates
+
+- 173 passed in the combined doc links, document covers and Metal gates run,
+  including 9/9 `test_metal_gates.py`. The initial direct-vs-journal comparison
+  differed by 1.46e-11 on an update. The final test uses the original
+  packed layout and saved prediction as its reference. Zero-tolerance
+  parity held in 64 additional fresh trials, including modulo wraparound.
+- 155 passed across two-way pump, no-backprop, resident MLX, admission,
+  paired host, independent lanes and symbol access. The broader motor,
+  MLX training and local compile group had 40 passes and 5 failures.
+  Running motor cortex alone on the base reproduced all five failures
+  (6 passed). These concern cut/uncut gradients, accumulated brush strokes
+  and the old one/two-stage dense motor. No existing checks changed.
+- Two bricks each of `scan-cpu` (dynamic parallel WFF, drain comparison),
+  `reference-brick`, `stages-cpu` and `resident-cpu` (unexplained mass and
+  place audit) matched sequential execution exactly on the paired trial.
+- The auxiliary CPU Inductor comparison passed inherited bias at width 7
+  in both dtypes. With bias disabled, bf16 failed the ordinary close check
+  on the fp32 mean on both revisions (max absolute 0.00016105 baseline,
+  0.00023055 revised, separate random inputs). A further diagnostic across
+  both widths found no double FX or lowered IR tensors, maximum inherited
+  bf16 mean difference 1.19e-7 and bias-free bf16 selected-output difference
+  up to 0.015625. Keep this numerical issue open separately.
+- Claude follow-up per the Metal report covers the three MPS
+  `pytest.approx` calls in `test_attention_stage_a.py` needing CPU scalars,
+  `test_native_observer_uses_owned_individual_not_enclosing_sentence` and
+  `test_item14_not_trying.py::test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done`.
+
+Antigravity should repeat the previous ArborStudio commands on this branch.
+Verify packed WFF with 120 dynamic rounds, pack-drain, four bricks and
+watermark 0.35 under both fp32 and bf16. Check the 128 MiB resident run
+through B3 for saved scatters, node counts, memory, rebuilds and brick
+parity. Compare native B=48 S=4, superstep 4, evaluation every 16, layout
+capacity 64, default fusion and fuse 8 over ten warm bricks. Record the
+active motor menu alongside throughput. Require >200 steady words/s and
+zero warm rebuilds before sign-off.
