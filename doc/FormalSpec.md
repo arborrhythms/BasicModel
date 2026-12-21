@@ -179,7 +179,14 @@ $$
 
 A zero step budget contributes zero. Costs are bounded before accumulation and returns lie in $[0,0.8]$. With $H=64$ and both bounds equal to one, a unit terminal error contributes $0.4$. Concurrent operations share a transition. Returns stop at sentence boundaries. A continuing episode cut by a page boundary can bootstrap from its least costly legal successor.
 
-Fitting the critic moves its prediction toward the realized return. Control credit instead asks how to move toward lower cost. Attention may change its requests on that signal. Learning the sensory model requires reconstruction evidence independent of what the controller wanted.
+### Dual chooser credit: cost-to-go and cost inversion
+
+The model deliberately pairs **cost-to-go estimation** with **cost-minimizing inversion** because its two control surfaces have different geometry:
+
+1. **Discrete operator choice (cost-to-go fitting).** Menu actions (`enqueue`, `symbolize`, `interpret`, `done`, etc.) have no continuous derivative between operators. Fitting `OperatorCritic` to the realized episodic cost-to-go $G_t$ from `CostTape` updates each operator’s $\Sigma/\Pi$ weights locally from the residual `desired - z` (no backprop), building a non-myopic value map over the menu. Once $Q(s_t, a)$ approximates $G_t$, discrete selection $\arg\min_a Q(s_t, a)$ is sufficient.
+2. **Continuous downward control (cost-minimizing inversion).** Steering a high-dimensional continuous emphasis field (`network.downward`) from a bare scalar return $G_t$ would force blind exploration. Once `OperatorCritic` represents cost-to-go, inverting it toward lower cost (`input_role='control'`, target shift $-Q(s_t, a_t)_+$ through `cost_pi_inverse`) produces a dense directional field correction $\Delta x_t$ for `network.downward`, linked across the pump delay (`lag = 1` standard, `lag = 2` under `twoWayPump`).
+3. **Why both halves work together.** Inverting an immediate one-step cost $c_t$ alone would be myopic (for example, preferring `done` early to save step cost at the expense of a larger terminal reconstruction or silence error). Fitting cost-to-go underneath the one-step cost inverse makes the continuous control error farsighted across the full sentence horizon.
+4. **Boundary with perceptual learning and tape scope.** Within-tick perceptual, conceptual, and composition layers (`Sigma4`, `Pi4`, and `LocalLearning.composition`) propagate error directly through their inverses with **no tape**. `CostTape` exists solely for temporal credit across multi-tick discrete operator sequences (and could later be replaced by online one-step $\text{TD}(0)$ or parameter-shaped eligibility traces without changing the inverse-control interface). Learning the sensory world model still requires reconstruction evidence independent of what the controller wanted, and the shared attention encoder (`network.encoder`) does not receive control $\Delta x_t$.
 
 ## 9. Cognition and Imagination
 

@@ -149,6 +149,18 @@ With `architecture.attentionDownward`, Attention's downward head gives what it a
 
 The read is not yet budgeted: the encoder still reads every admitted row.
 
+### Dual chooser credit: cost-to-go and cost inversion
+
+Under `noBackprop=true` + `sigmaPiCostCritic`, credit assignment separates spatial/within-tick inversion from temporal control while keeping both halves local and backprop-free (see [FormalSpec.md](FormalSpec.md#dual-chooser-credit-cost-to-go-and-cost-inversion)):
+
+| Surface | Domain | How credit is computed | Tape? |
+| --- | --- | --- | --- |
+| Perception & composition (`Sigma4`, `Pi4`, `LocalLearning.composition`) | Continuous, within a tick | Direct inverse (`sigma.reverse`, `pi.operator().inverse`, row pseudoinverse) from the immediate target | None |
+| Discrete menu chooser (`OperatorCritic`) | Discrete menu (`argmin Q`) | [CostTape](../bin/ViterbiCredit.py) records no-grad `(state, action, step_cost)` until sentence close; `CostTape.returns` computes exact suffix returns $G_t$; `OperatorCritic.corrections` ([AttentionNetwork.py](../bin/AttentionNetwork.py)) fits `(dw, ds, db)` locally to `desired - z` | Yes (`CostTape`, episodic per sentence) |
+| Continuous downward focus (`network.downward`) | Continuous emphasis field | `cost_proposals` ([LocalLearning.py](../bin/LocalLearning.py)) calls `OperatorCritic.corrections(..., input_role='control')`, inverting `-z.clamp_min(0.)` through `cost_pi_inverse` to emit dense field corrections `dx[lag:]` into `real_target(network.downward, ...)` (`lag = 1` standard, `lag = 2` under `twoWayPump`) | Reuses `CostTape` state/actions |
+
+Fitting cost-to-go underneath the one-step cost inverse keeps continuous control non-myopic (avoiding greedy early `done` moves that save step cost while increasing terminal error). Today `network.encoder` is kept frozen (`requires_grad=False`) and does not receive `dx`; unfreezing or feeding `dx` into the encoder is a clean future lever if chooser representation becomes a bottleneck.
+
 ### The age for reading in order
 
 One rule of order remains. While the present source is being read, the ascent lights only the extents that begin at its next unread start (`Temporal.illuminate`, from the span of the tree's newest root, `GraphPump.last_place`). Echoing one word letter by letter at age 1.00 depends on it: without it the gate's echo fell from 19 of 19 to 17 of 19. Beyond that rule the order in which the words of a sentence are looked at is what the focus idea and the model's own rows learn. Reading several words in order is therefore asked only from the age of five (`Assessment.SERIAL_READING_AGE`, `Assessment.serial_reading`). The reading certificate (`Teacher.pretrain_reading`) measures a younger reader the same way and records `qualification` beside its score; a check of serial reading on such a reader reports "not qualified at that age" (the `age_outcome` fixture) in place of a pass or a failure.
