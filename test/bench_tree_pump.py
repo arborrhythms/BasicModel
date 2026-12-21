@@ -326,12 +326,13 @@ def run(args, parser, native, warming):
             if args.drain_elements is not None and args.drain_elements < 0:
                 parser.error('negative tile size')
 
-            def controlled_match(*inputs, tiled=False):
+            def controlled_match(*inputs, tiled=False, distance_maps=None):
                 size = args.drain_elements
                 result = original_match(*inputs, tiled=tiled if size is None else bool(size),
-                                        tile_elements=size)
+                                        tile_elements=size, distance_maps=distance_maps)
                 if args.check_drain:
                     with torch.no_grad():
+                        # Independent full-address oracle, including repeated coordinates.
                         other = original_match(*inputs, tiled=True,
                                                tile_elements=max(1, (size or (1 << 23)) // 4))
                         drain_errors.append((result.detach() - other).abs().amax())
