@@ -12559,3 +12559,101 @@ Sequential `ArborStudio.local` receipts (`/tmp/int-arbor-c68/`, `BASICMODEL_DEVI
 | `3_ind_dyn_wff_pack` (`MODEL_COMPILE=inductor`, `B=48 S=4`, `bricks=4`, `--dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm`) | `EXIT=1` | Failed fast in `20 s` with `torch._inductor.exc.InductorError: RuntimeError: float64 is not supported by MPS` at `mps.py:1110`, triggered from `LocalLearning.py:734` (`append`) ← `Salience.py:439` (`descend_orders`) ← `Models.py:26387` (`reverse`) under the new `dynamic=True` `packed_wff` region. |
 | `4_mlx_native_drain` (`check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --sigma-order 0 --audit-sigma-steps 256`) | `EXIT=1` | Order-0 sigma audit proved **`0.05555557` (`1/18`) is 6 discrete support flips, NOT accumulation error**: `row 2070, pole 0, peak_sample 7, peak_pair: [0.0, 0.009259259], support_flips: 6, changed_samples: 6, summed_delta: 0.055555556, accumulation_delta: 1.12e-8` (Brick 0 `row 4179`: `support_flips: 0, max_abs: 3.81e-6`). |
 
+
+## Dynamic Pi and delayed percept audit
+
+Base `8bd722f86b`. Dynamic packed WFF capture on CPU showed a lifted scalar
+`g_delta_defaults_0_` (float64) followed by `item` (SymFloat) in the local
+Pi update. Passing the same epsilon explicitly eliminates both. The dynamic
+region test checks lifted input and node dtypes as well as exact values and
+graph reuse. This tests Dynamo capture, leaving Metal lowering to ArborStudio.
+
+### Drain support
+
+For trial 1958787893 the order-zero layout is 2048 percepts, their delays,
+then 256 proprioceptive rows. Row 2070 is delayed percept 22. Row 4179 is
+proprioceptive. The former carries the prior extent maximum on active lanes,
+holds on inactive lanes and clears on rollover (`SentenceAttends`, `GraphPump.Pump.reset`).
+`ConceptualSpace.delayed_percepts` broadcasts it without a threshold.
+On CPU, brick 1 current row 22 fell from 0.0002153316 to zero at sample 5,
+then row 2070 fell from 0.009259259 to zero at sample 6. Both stayed zero at 7.
+A current mean need not equal the carried maximum.
+
+The prior Metal six positive contributions of 1/108 cannot be dismissed as
+roundoff. Inspect `parameter-errors-1.json` for `flip_samples` and
+`prior_current_pairs` at `precommit.sigma.0.x`. These are journal indices,
+excluding masked drain ticks. If current support already differs, inspect
+`Temporal.illuminate` (positive present drive strictly beats prior, earliest
+unread start) and `BasicPercepts.consume` (pushed valid interval masks
+overlaps). If support agrees, inspect active lane holds, reset and lane
+mapping. Aggregated support alone cannot identify the first divergent lane.
+No gate change is justified by the existing Metal trace.
+
+For the 19 small brick-zero differences, `small_fp32_same_support` flags
+same-sign float32 pairs within four float32 epsilons absolute (4.7683716e-7)
+for review only. Preserve exact digests, all discrete decisions and zero
+`places.*` and `place_trace.*` differences. The label cannot turn a failure
+into a pass or justify accepting a support flip.
+
+### CPU scan and ArborStudio handoff
+
+One CPU thread, AMP and autoload off. `reference_scan.py` substitutes CPU
+ATen for native execution. For each checkout run
+`MODEL_COMPILE=mlx-native python test/reference_scan.py --batch-size 2 --sentences-per-brick 2 --rounds-per-commit 32 --bricks 2 --seed 1958787893 --no-backprop --sigma-pi-cost-critic --unexplained-mass --host-profile "$(mktemp -d)"`.
+One measured brick (13 words), one native program rebuild in each.
+RSS sampled across the worker tree. Times are inclusive CPU milliseconds.
+
+| Metric | Base | Final |
+| --- | ---: | ---: |
+| words/s | 1.25822 | 1.26282 |
+| seconds | 10.332 | 10.294 |
+| peak MiB | 3406.31 | 2650.17 |
+| new_tensor calls | 53 | 32 |
+| concept rung presence (16) | 121.67 | 122.98 |
+| activation products (16) | 14.39 | 14.19 |
+| where_match inside reverse (2) | 23.32 | 23.25 |
+| lexical stem | 17.01 | 17.13 |
+| ordered member observation | 3.96 | 4.01 |
+
+Reconstruction remained 0.6412538290023804 then 0.7097306251525879.
+Intermediate runs reached 1.28166 (43 calls) and 1.26140 (38 calls).
+A concurrent-test run fell to 1.10293 (32 calls). No material CPU speed
+win established. Pi gathers a published empty record instead of multiplying
+a full page by a padding mask. Compact distance summation drops an initial
+add. The stem batches metadata uploads and reuses the known form seat,
+removing per-word radix readbacks. Member observation stays ordered.
+Metal cost, page growth and the 200 steady words/s goal remain open.
+
+Antigravity, run sequentially. Require four packed bricks with fewer than
+44 cold graphs, no warm rebuild, and check bricks 1 and 9 in the separate
+profile run. Compare native steady without the profiler.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_COMPILE=none MODEL_AMP=bf16 BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+unset BASICMODEL_MLX_KEEP_CACHES BASICMODEL_MLX_KEEP_CACHE BASICMODEL_MPS_KEEP_CACHE
+r=$(mktemp -d)
+python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$r/places"
+MODEL_COMPILE=mlx-native python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm
+MODEL_COMPILE=mlx-native BASICMODEL_MLX_AUDIT=1 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm --host-profile "$r/host"
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+python test/check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --sigma-order 0 --audit-sigma-steps 256 --trial 1958787893 --batch-size 2 --depth 2 --rounds 32 --out "$r/drain"
+```
+
+### Verification receipts
+
+With `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`,
+one thread and slow tests enabled, the final run of resident MLX, local
+compile, two-place where, document covers, symbol access, exact drain tiling,
+word identity links and doc links returned **232 passed, 1 failed** in
+35.53 s (1345.5 MiB sampled peak, no skips or xfails). The outstanding
+failure is the known import of `Proprioception.where_code` in
+`test_where_two_place.py:58`. Earlier audit harness failures (missing torch
+import and missing synthetic bias metadata) were fixed. An additional
+`test_form_links.py` sweep explicitly selected Metal despite the CPU
+environment and was interrupted. It is excluded from these receipts.
+
+Repeating the drain command above with `--engine scan-cpu` on CPU gave
+exact sequential tick parity on both bricks (45 and 15 Sigma samples,
+3670.52 MiB worker-tree peak). This does not reproduce the native flips.

@@ -102,3 +102,8 @@ def test_dynamic_wff_order_reductions_share_first_specialization(monkeypatch):
             args = field, field.log(), torch.rand(n, 7), y, seats
             torch.testing.assert_close(kernels['pi_updates'](*args), pi_updates(*args), atol=0, rtol=0)
     assert len(builds) == 2
+    # Also inspect lifted defaults, invisible in the public kernel arguments.
+    for graph in builds:
+        doubles = [node.name for node in graph.graph.nodes
+                   if getattr(node.meta.get('example_value'), 'dtype', None) == torch.float64]
+        assert not doubles

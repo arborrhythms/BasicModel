@@ -486,10 +486,11 @@ def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None
 
     def distances(rows, points):
         if compact is not None:
-            total = 0
+            total = None
             for lo, hi, axis, inverse in compact:
                 d = (rows[..., None, lo:hi] - axis).norm(dim=-1)
-                total = total + (d if inverse is None else d.index_select(-1, inverse))
+                term = d if inverse is None else d.index_select(-1, inverse)
+                total = term if total is None else total + term
             return total
         return sum((rows[..., None, lo:hi] - points[:, lo:hi]).norm(dim=-1) for lo, hi in axes)
 

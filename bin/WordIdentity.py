@@ -711,10 +711,14 @@ class WordIdentity(nn.Module):
                 for atom in members:
                     self._atom(atom)
                 continue
-            addresses = torch.tensor(rows, device=basis.W.device, dtype=torch.long)
-            forms = None
+            # Stage both index vectors in one transfer, after table admission.
+            indices = [rows]
             if getattr(self, 'forms_table', None) is not None:
-                forms = addresses.new_tensor([self._table_row(bytes_of(atom[1])) for atom in members])
+                indices.append([self._table_row(bytes_of(atom[1])) for atom in members])
+            packed = torch.tensor(indices, device='cpu', dtype=torch.long).to(
+                basis.W.device, non_blocking=True)
+            addresses = packed[0]
+            forms = packed[1] if len(indices) == 2 else None
             if self._reads_table():
                 codes = self._table_codes(forms).to(basis.W)
             else:
