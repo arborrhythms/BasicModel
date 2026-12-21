@@ -180,7 +180,7 @@ certification. To choose a result directory or change the training
 budget, run the [Teacher](../bin/Teacher.py) directly.
 
 ```sh
-.venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --epochs 2 --single-pump --output /tmp/age-run
+.venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --epochs 2 --output /tmp/age-run
 ```
 
 Use a new directory for each run. The gate writes a lesson history to
@@ -193,7 +193,7 @@ preceding observations. `wall_seconds` includes education and reload.
 For training without admission, replace `--gate --min-age 1.00` with
 `--target 1.00`. Review is on by default. `--batch-size 1` selects serial
 presentations. Wider batches share optimizer steps, so they can learn
-differently. Parallel lessons and `--single-pump` write `student.xml` in the
+differently. Lessons write `student.xml` in the
 result directory for both training and certification. Use that XML with
 `Assessment.py --model` when loading the checkpoint, since the expectation
 and delay buffers include the stream width. Supply
