@@ -12204,7 +12204,7 @@ Merged `origin/codex/native-scan-bounds` (`158241d753` → `7c4fbd211e`) cleanly
 
 ## Deferred test hygiene from 8921dd2b42 (`claude/deferred-test-hygiene`, 2026-12-21)
 
-CPU only, every command with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test` and `.venv/bin/python -m pytest -q -p no:cacheprovider`. No seed was fixed, no test skipped and no tolerance changed. Two test files changed and no library code. Four items end in a question for Alec, not a fix.
+CPU only, every command with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test` and `.venv/bin/python -m pytest -q -p no:cacheprovider`. No seed was fixed, no test skipped and no tolerance changed. Two test files and one fixture changed and no library code. Four items end in a question for Alec, not a fix.
 
 | Item | Before | After | Outcome |
 | --- | --- | --- | --- |
@@ -12213,7 +12213,7 @@ CPU only, every command with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP
 | `test_item55_mechanisms.py` | 4 pass, 3 fail | unchanged | cause found, ruling asked |
 | `test_inverse_sigma_pi.py` and `test_explicit_dimensions.py::TestXorExactCliReconstruction` | 15 pass, 2 fail | unchanged | causes found, ruling asked |
 | `test_reading_pretraining.py -k fixation_error_reaches` | 0 of 3 | 3 of 3 | fixed in the test |
-| `test_item10_stage3.py::test_committed_schedule_gradients_and_registered_restart` | fails | unchanged | cause found, ruling asked |
+| `test_item10_stage3.py::test_committed_schedule_gradients_and_registered_restart` | fails | passes | fixed in the `serial_loop` fixture |
 
 ### The intermittent lexical close
 
@@ -12285,7 +12285,16 @@ The readout is learning in the right direction about twenty times too slowly: th
 `architecture.singlePump` and `architecture.sparseGraph` no longer select anything: `XMLConfig` removes them from a recipe, and `BasicModel` reads `single_pump = not architecture.pipelinedRounds`.
 
 - The three fixation cases asked for the loop of separate rounds with `'singlePump': False, 'sparseGraph': False`, got the pump, and so measured an occurrence draw the pump does not make. With `'pipelinedRounds': True` in their place the three pass (3 of 3, 21 s). That is the change on the branch.
-- `test_committed_schedule_gradients_and_registered_restart` uses the `serial_loop` fixture of `test/conftest.py`, which answers `False` for those same retired keys and so also changes nothing. The test runs under the pump, records one decision and no push. With the fixture answering `True` for `architecture.pipelinedRounds` the test passes (1 passed, 18 s). The fixture has 77 uses in 45 files, so that change is measured below and not made.
+- `test_committed_schedule_gradients_and_registered_restart` uses the `serial_loop` fixture of `test/conftest.py`, which answers `False` for those same retired keys and so also changes nothing. The test runs under the pump, records one decision and no push. With the fixture answering `True` for `architecture.pipelinedRounds` the test passes (1 passed, 18 s). The fixture has 77 uses in 45 files, so the change was measured on all of them before it was made.
+
+| The 45 files that use `serial_loop`, `-n 4` | Passed | Failed |
+| --- | --- | --- |
+| fixture as it was | 327 | 110 |
+| fixture answering `pipelinedRounds` true and `synchronousRounds` false | 375 | 62 |
+
+51 cases that failed now pass, among them the stage-3 schedule test. Three that passed now fail. `test_item55_mechanisms.py::test_absences` needs a git checkout and the corrected run was in an exported copy, so it is not a change. The other two are real and open: `test_item135_sentence_loop.py::test_native_sentence_carries_grammar_through_done[linear]` and `test_item17_echo.py::test_echo_a_word_read_whole_by_a_model_that_reads`. The fixture change is on the branch.
+
+**For Alec's ruling.** Whether the loop of separate rounds is kept. If it is retired, these 45 files' serial cases go with it and this fixture change is moot.
 
 ### Audit of the two open Stage A questions
 
