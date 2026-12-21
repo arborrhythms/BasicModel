@@ -41,6 +41,22 @@ def contrasts(rows):
     return result
 
 
+def binding_interaction(effects):
+    """Extra cost of concept normalization with binding, on common prefixes only."""
+    result = {}
+    normalized = effects['normalize-concepts']
+    bound = effects['bind-target-critic']
+    for key, without in normalized.items():
+        if not key.endswith('00') or key[:2] + '10' not in normalized:
+            continue
+        with_binding = normalized[key[:2] + '10']
+        # The third edge connects the two pairs. If it changes admission
+        # prefixes, even two internally matched pairs are incomparable.
+        result[key[:2]] = [b-a if None not in (a, b, link) else None
+                           for a, b, link in zip(without, with_binding, bound[key], strict=True)]
+    return result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out', required=True, type=Path)
@@ -70,6 +86,7 @@ def main():
             report['rows'][key] = rows
         print(key, status, [r['input_reconstruction'] for r in rows], flush=True)
         report['delta'] = contrasts(report['rows'])
+        report['bind_x_normalize'] = binding_interaction(report['delta'])
         (out/'results.json').write_text(json.dumps(report, indent=2)+'\n')
     return int(bool(report['failed']))
 

@@ -443,9 +443,17 @@ class ResidentStages:
                  torch.ops.aten.permute.default, torch.ops.aten.transpose.int,
                  torch.ops.aten.unsqueeze.default, torch.ops.aten.squeeze.dim,
                  torch.ops.aten.detach.default, torch.ops.aten.alias.default}
+        # Recreate publication-only scratch updates only when their base
+        # is a literal fill or an existing input. Otherwise retaining two
+        # computed operands can cost more than retaining the result.
+        scatter = {torch.ops.aten.slice_scatter.default, torch.ops.aten.select_scatter.default}
+        clone = torch.ops.aten.clone.default
         move = []
         for n in reversed(before):
-            if (n.target in views or (n.target in fills and not n.all_input_nodes)) and (
+            rebuild = n.target in scatter and (
+                n.args[0].op == 'placeholder' or n.args[0].target in fills)
+            if (rebuild or n.target == clone or n.target in views or
+                    (n.target in fills and not n.all_input_nodes)) and (
                     n.users and later.issuperset(n.users)):
                 move.append(n)
                 later.add(n)
@@ -455,7 +463,8 @@ class ResidentStages:
             before = tuple(n for n in before if n not in moved)
             after = deferred + after
         self.deferred = sum(n.target in fills for n in deferred)
-        self.deferred_views = len(deferred) - self.deferred
+        self.deferred_views = sum(n.target in views for n in deferred)
+        self.deferred_scratch = len(deferred) - self.deferred - self.deferred_views
         # The functionalized graph has explicit dependencies even for
         # mutations through views. Only carry tensors used after the loop.
         reads = {x for n in after for x in n.all_input_nodes}
@@ -523,7 +532,8 @@ class ResidentStages:
             retained = {id(x): x for x in saved if id(x) not in distinct}
             layout = dict(saved_largest=largest, saved_exclusive_mib=mib(tuple(retained.values())),
                           open_bypassed=self.bypassed, deferred_fills=self.deferred,
-                          deferred_views=self.deferred_views, carry_mib=mib(state),
+                          deferred_views=self.deferred_views, deferred_scratch=self.deferred_scratch,
+                          carry_mib=mib(state),
                           fixed_mib=mib(fixed), saved_mib=mib(saved),
                           open_active_mib=mx.get_active_memory()/2**20)
         del opening

@@ -593,3 +593,21 @@ def test_member_rank_has_no_sort_ties(monkeypatch):
         return sort(keys, **kw)
     monkeypatch.setattr(torch, 'argsort', unique)
     assert torch.equal(admission_order(met), expected)
+
+
+def test_publish_only_clone_and_scatter_do_not_extend_scratch_lifetime():
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import ResidentStages, _rounds
+    def page(x):
+        copy = x.clone()
+        journal = torch.slice_scatter(torch.zeros(128), x, 0, 0, len(x))
+        return _rounds([x + 1], 1)[0], copy, journal
+    x = torch.rand(9)
+    graph = make_fx(page, tracing_mode='fake')(x)
+    marker, = (n for n in graph.graph.nodes if n.target == torch.ops.basicmodel.native_rounds.default)
+    stages = ResidentStages(graph, marker, lambda m: lambda *a: (*m(*a), True), None, 1)
+    carry, valid = stages.open(x)
+    assert valid and stages.deferred_scratch == 2 and not stages.saved_names
+    value, copy, journal, valid = stages.commit((carry,), x)
+    assert valid and torch.equal(value, x + 1) and torch.equal(copy, x)
+    assert torch.equal(journal, torch.cat((x, torch.zeros(119))))
