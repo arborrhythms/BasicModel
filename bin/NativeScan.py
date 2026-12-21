@@ -668,6 +668,13 @@ class ResidentStages:
         self.cut = len(ports)
         self.pass_through = tuple(arguments[n] for n in across if n in arguments)
         self.saved_names = tuple(n.name for n in saved)
+        # Keep only names, never FX nodes or their example storage. This
+        # distinguishes a scan operand from commit-only journal scratch.
+        scan_inputs = set(ports)
+        self.saved_sources = {
+            n.name: (n in scan_inputs, tuple(x.name for x in n.all_input_nodes),
+                     tuple(x.name for x in n.users)[:4])
+            for n in saved if n.target in scatter}
 
         def region(inputs, instructions, outputs=None):
             g = torch.fx.Graph()
@@ -723,7 +730,12 @@ class ResidentStages:
                              reverse=True)[:8]
             distinct = {id(x): x for x in (*state, *fixed)}
             retained = {id(x): x for x in saved if id(x) not in distinct}
-            layout = dict(saved_largest=largest, saved_exclusive_mib=mib(tuple(retained.values())),
+            shapes = {key: tuple(x.shape) for key, x in zip(self.saved_names, saved, strict=True)
+                      if key in self.saved_sources}
+            scatters = {key: (shapes[key], *self.saved_sources[key])
+                        for _, key in largest if key in shapes}
+            layout = dict(saved_largest=largest, saved_scatters=scatters,
+                          saved_exclusive_mib=mib(tuple(retained.values())),
                           open_bypassed=self.bypassed, deferred_fills=self.deferred,
                           deferred_views=self.deferred_views, deferred_scratch=self.deferred_scratch,
                           carry_mib=mib(state),

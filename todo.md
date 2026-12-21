@@ -28,7 +28,7 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 
 Please trace and fix the common Stage 5 failure on `70ab0a8281`. The
 [paired CPU comparison](doc/Testing.md#paired-stage-5-and-metal-gates)
-scored 0/52 for both local and cost with either pump. Check eligibility,
+resolved 0/52 for local, cost and bind with either pump. Check eligibility,
 actual reading and candidate availability, binding, publication and scoring
 for the first unresolved held-out example. Distinguish no candidate from
 an incorrect choice. Check that training proposals survive publication and

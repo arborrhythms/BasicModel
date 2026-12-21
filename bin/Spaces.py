@@ -17853,7 +17853,7 @@ class ConceptualSpace(Space):
         parent = sensory.reading
         observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
-        support = self.occurrence_support(sensory.values)
+        support = ConceptualSpace.occurrence_support(sensory.values)
         # Spatial attention already illuminated the occurrence during ascent.
         # Support can break exact ties but cannot overturn a stronger concept.
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,

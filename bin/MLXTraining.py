@@ -259,14 +259,23 @@ class Page(TorchDispatchMode):
             return op(*args, **kwargs)
         if op is torch.ops.aten._local_scalar_dense.default:
             raise RuntimeError('host read during MLX page construction')
+        # ATen decompositions (notably scalar_tensor for where) can
+        # infer the backing meta device. Record the execution device.
+        if self._fake is not None and kwargs.get('device') == torch.device('meta'):
+            kwargs = dict(kwargs, device=next(iter(self.inputs.values())).device)
         schema = op._schema
         # Exploration draws and tensor literals are external input slots.
         if torch.Tag.nondeterministic_seeded in op.tags:
             if schema.is_mutable:
                 if op not in (torch.ops.aten.exponential_.default, torch.ops.aten.uniform_.default):
                     raise ValueError(f'unsupported random mutation {op}')
+                # Exploration is a real input port, even if its destination
+                # is a metadata-only temporary in the recorded body.
                 def draw():
-                    return op(torch.empty_like(args[0]), *args[1:], **kwargs)
+                    dst = args[0]
+                    device = getattr(dst, 'fake_device', dst.device)
+                    sample = torch.empty_strided(dst.shape, dst.stride(), device=device, dtype=dst.dtype)
+                    return op(sample, *args[1:], **kwargs)
                 sample = draw()
                 if self.execute is None:
                     self.draws.append((self.node(sample), sample, draw))
@@ -450,6 +459,12 @@ class Page(TorchDispatchMode):
                 self.execute.last_call['admit_cpu_s'] = admission_cpu
         else:
             loop = self.graph.call_module(name, tuple(self.node(x) for x in (*args, *fixed)))
+            if virtual:
+                # These private clones feed the marker only. A trace or
+                # retained frame can keep them alive through flush, but
+                # no fake carry is a writable publication destination.
+                for x in current:
+                    self.values.pop(id(x), None)
             result = []
             for i, x in enumerate(ports):
                 item = self.graph.call_function(operator.getitem, (loop, i))

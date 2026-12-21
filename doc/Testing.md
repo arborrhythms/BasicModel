@@ -13679,6 +13679,87 @@ Review branch from `70ab0a8281`. Initial handoff for Gemini. The frozen
 baseline used one fresh draw (1919953696) shared between both CPU jobs,
 one thread per worker and 7700 MiB process-tree cutoff. Both ran
 `test/stage5_learning.py` with inherited bias and concept normalization.
-Both local and cost arms scored 0/52 under both schedules. Binding results
-and verification of the working changes are pending. No Metal results are
-claimed. Keep two-way pumping opt-in.
+The corpus hashes and ordered
+held-out IDs matched across all six reports. Each arm trained 494 examples.
+The mechanism suite passed 40/40 in each checkout.
+
+| Baseline schedule | Local | Cost | Bind | Peak MiB |
+|---|---:|---:|---:|---:|
+| One-way | 0/52 | 0/52 | 0/52 | 4145.66 |
+| Two-way | 0/52 | 0/52 | 0/52 | 3910.42 |
+
+Every arm also **resolved** 0/32 pronouns, 0/8 determiners, 0/4 conflicts
+and 0/8 same-kind cases. Both gates exited 1. The failure is shared.
+The floor scores cannot demonstrate equivalence of learned weights.
+These are pre-change runs. Keep two-way pumping opt-in.
+
+### CPU replay and layout controls
+
+Trial 1958787893, B=2, depth 2, 32 rounds, two bricks each. Dynamic
+`scan-cpu` with parallel WFF, drain comparison and the order-zero
+coverage journal matched sequential ticks exactly (3947.11 MiB).
+With unexplained mass and place audit, `reference-brick` (4036.25 MiB),
+`resident-cpu` (4490.80 MiB) and `stages-cpu` (4635.22 MiB) each matched
+exactly. Thus the CPU recorder alone did not reproduce the Metal what.W
+divergence. No tolerance was added. The support vote now uses the same
+pairing of physical rows and poles in both executions. Distinct reduction
+trees can round the same sum differently. This change cannot repair a
+difference already present in individual contributors.
+
+The resident recording initially exposed fake random ports, meta scalar
+factories and an attempt to publish a private carry. Draws now use real
+storage, factory instructions record the execution device, and private
+clones leave the output registry after binding. The recurrent body uses
+metadata only. Outer publication destinations still need actual storage.
+
+B=4 S=2, three rehearsal and three measured bricks using the CPU directory
+executor, trial 1. On main the page sizes were 36490, 37210, 37681 nodes,
+with 8388 round nodes each. On the branch they were 36512, 37239, 37710,
+with 8475, 8483, 8483 round nodes. Each measured signature matched its
+corresponding rehearsal on both revisions. Different adjacent layout IDs
+alone do not imply a warm miss. Peak CPU RSS was 3077.47 and 3174.23 MiB
+respectively. Do not merge keys across different shapes or bindings.
+
+B=48 S=4 first recurrent tick, CPU functionalized FX with the benchmark
+trial 1 and cost critic. Logical panel sizes are bytes before fusion.
+
+| Revision | Nodes | mm | bmm | cat | stack | cat bytes | stack bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 70ab0a8281 | 8801 | 69 | 35 | 107 | 60 | 94287093 | 26868288 |
+| Branch | 8823 | 69 | 35 | 107 | 60 | 94287093 | 26868288 |
+
+The fixed support tree adds work. Matrix and panel counts stayed flat.
+
+A CPU-only first-page FX probe replaced the B=48 S=4 round with
+`NativeScan._Marker`, functionalized the resident outer module and inspected
+`ResidentStages.saved_names` before execution. Both versions exposed 626
+logical saved ports. They summed to 866.58 MiB on main (4144.45 MiB process
+peak) and 869.49 MiB here (4038.95 MiB peak). The largest saved tensor on
+both was a 123.37 MiB zero page [48,160,4211]. The 117.03 MiB
+`slice_scatter_345` was not saved. Neither trace reproduced Metal's
+687.6 MiB output, so no savings on that output are established. The
+partition now moves publication-only chains of journal writes rooted in
+fills or inputs. Stage profiling reports `saved_scatters` for large
+survivors with shape, scan membership, producer names and first consumers.
+
+The requested CPU group plus Metal algebra and symbol access passed
+324/324 in 205.49 s (4177.52 MiB peak). The packed window now uses an
+explicit fp32 sample-count divisor. The symbolic CPU test checks the
+division and the traced tensor dtypes in fp32 and bf16. It cannot certify
+MPS code generation.
+
+Antigravity should repeat the [nine-gate Metal run](#arborstudio-9-gate-metal-check-e24a2d4204-tmpint-arbor-close10)
+with the original 0.35 watermark. Compare rehearsal and measured page,
+round and binding IDs **at the same brick index**, collect saved scatter
+provenance and verify four packed bricks without float64 or warm graphs.
+Require zero drain flips, strict place and parameter parity and report
+steady throughput separately for default fusion and fuse 8. The 200 w/s
+target and Metal memory headroom remain unverified.
+
+After adding scatter provenance, the resident, algebra, documentation and
+symbol group passed 229/229 in 75.42 s (1279.61 MiB). An additional
+attention, query, vocabulary, location and MLX group passed 75/76 in
+295.41 s. Its lightweight location caller supplies only the selection
+interface. Calling the stateless reduction directly on ConceptualSpace
+removed the extra interface requirement. The location, algebra, docs
+and symbol rerun passed 174/174 in 51.83 s (1341.59 MiB).
