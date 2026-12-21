@@ -165,7 +165,6 @@ def main(native=None, warming=False):
     parser.add_argument('--activation-placement', action='store_true')
     parser.add_argument('--project-on-demand', action='store_true')
     parser.add_argument('--sensory-field', action='store_true')
-    parser.add_argument('--issue-mode', choices=('pump','three','four'), default='pump')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     parser.add_argument('--mlx-admit', choices=('fx', 'delegate'),
                         help='lower the recurrent round only, with eager admission and commit')
@@ -273,8 +272,7 @@ def run(args, parser, native, warming):
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text()
     flags = {'projectOnDemand':args.project_on_demand, 'sensoryField':args.sensory_field,
-             'twoWayPump':args.two_way_pump, 'pipelinedRounds':args.issue_mode != 'pump', 'laggedRounds':args.issue_mode == 'four',
-             'synchronousRounds':args.issue_mode == 'three'}
+             'twoWayPump':args.two_way_pump}
     for key, enabled in flags.items():
         if enabled:
             if f'<{key}>false</{key}>' in config:
@@ -386,7 +384,6 @@ def run(args, parser, native, warming):
                 model._mlx_runtime = admission
             assert model.no_backprop == args.no_backprop
             assert model.continuous_refill == args.continuous_refill
-            assert model.single_pump == (args.issue_mode == 'pump')
             assert model.sparse_graph == (args.sparse_graph and model.single_pump)
             assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
@@ -394,9 +391,6 @@ def run(args, parser, native, warming):
             attention = next(m for m in model.modules() if isinstance(m, AttentionNetwork))
             assert model.project_on_demand == args.project_on_demand
             assert model.sensory_field_enabled == args.sensory_field
-            if args.issue_mode != 'pump' and (attention.synchronous_rounds != (args.issue_mode == 'three') or
-                    attention.lagged_rounds != (args.issue_mode == 'four')):
-                raise RuntimeError('issue schedule differs from the requested pipeline')
             assert attention.sigma_pi_critic == args.sigma_pi_cost_critic
             assert attention.viterbi_credit == args.viterbi
             assert attention.use_sigma_pi == args.predictors
@@ -697,7 +691,7 @@ def run(args, parser, native, warming):
                 for name, counts_on_device in occupancy.items():
                     calls[name] = int(torch.stack(counts_on_device).sum())
                 report = dict(brick=len(results), words_s=words/wall, words=words,
-                    issue_mode=args.issue_mode, single_pump=owner.single_pump,
+                    single_pump=owner.single_pump,
                     sparse_graph=owner.sparse_graph, synchronous=owner.synchronous_rounds,
                     submit_every=int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0')),
                     device=str(device), B=args.batch_size, S=args.sentences_per_brick,

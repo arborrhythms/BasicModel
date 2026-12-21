@@ -734,54 +734,6 @@ def test_one_lit_concept_for_each_task_reading_and_counting_a_toy():
 # ---------------------------------------------------------------------------
 # Step 1: the record of each look, and what the tree holds at each look.
 
-@pytest.mark.usefixtures('serial_loop')
-def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_path, monkeypatch):
-    """Step 1: each look's decision (``Attends.decisions``) keeps the request
-    it was given and the ``.where`` and the code of the word it took, read
-    from the sentence's bank at that word's reading (``Places.readings``).
-    Printed, at each look: the word taken and the request. Ported (eleventh
-    pass): the STM and the field the context read at each look are no
-    longer read by ``look`` (rule 80), so they are not printed here."""
-    from Places import readings
-    from test_item17_places import model_for, nominate, observe_runs
-    from test_item18_expect import read
-    model = model_for(tmp_path, monkeypatch)
-    try:
-        text = 'This is Felix.'
-        nominate(model, (text,))
-        seen = observe_runs(monkeypatch)
-        banks = []
-        from SentenceAttends import Attends
-        run = Attends.run
-        def kept(self, **kwargs):
-            try:
-                return run(self, **kwargs)
-            finally:
-                banks.append(model.perceptualSpace.sentence_bank())
-        monkeypatch.setattr(Attends, 'run', kept)
-        with torch.no_grad():
-            read(model, text)
-        model.End()
-        path, bank = seen[0], banks[0]
-        wires, _, code = readings(bank)
-        V = int(model._concept_owner().nVectors)
-        for t, decision in enumerate(path.decisions):
-            index = int(decision['index'][0])
-            print(dict(look=t, index=index, pushed=int(decision['word'][0]),
-                       where=[round(v, 4) for v in decision['where'][0].tolist()],
-                       code_columns=decision['code'][0].nonzero().flatten().tolist(),
-                       request_rows_asked=decision['request'][:, 0, 0].nonzero().flatten().tolist()))
-            # A request is over the concepts alone: place and time are asked
-            # through their codes, with no lanes of their own (7a23c593db).
-            assert decision['request'].shape == (V, 1, 2)
-            if index >= 0:
-                assert torch.equal(decision['where'][0], wires[0, index])
-                assert torch.equal(decision['code'][0], code[0, index])
-        print(dict(accepted=path.walk.accepted.int().tolist(), looks=len(path.decisions)))
-        assert path.decisions
-    finally:
-        model.End()
-
 
 # ---------------------------------------------------------------------------
 # Step 2: does a request for a place tell its word from the neighbours?

@@ -107,48 +107,6 @@ def test_per_row_closing_matches_split_execution_and_gradients(monkeypatch):
         torch.testing.assert_close(torch.autograd.grad(actual[0], x, dy)[0], grad, rtol=0, atol=0)
 
 
-@pytest.mark.usefixtures('serial_loop')
-def test_packed_close_dispatches_multiple_roots_concurrently(tmp_path, monkeypatch):
-    from test_item14_single_output import forced_looks
-    from RootExecution import RootExecutor
-    from test_item18_expect import lesson, read
-
-    model = lesson(tmp_path, monkeypatch)
-    # Supply only a whitespace boundary. Leave executor installation and
-    # dispatch entirely to the packed sentence close.
-    ws = model.wholeSpace
-    with torch.no_grad():
-        ws.atom_level[ord(' ')] = 8.
-    ws._prime_predicate_masks()
-    model._install_unit_span_fn()
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', True)
-    forced_looks(monkeypatch).update(looks=2, order=(0, 2))
-    calls = []
-    automatic = RootExecutor.automatic
-
-    # 800d81dfcd: with no installed executor the packed close settles every
-    # selected root at once in the bottom-up evaluator (RootExecutor.automatic).
-    def checked(self, language, field, tree, present):
-        from Memory import STMChunks as C
-        selected = (C.vine(tree) >= 0) & present[:, None]
-        assert selected.sum() >= 2
-        calls.append(True)
-        result = automatic(self, language, field, tree, present)
-        reference = self(field, tree, selected, ticks=tree[C.ROWS].shape[1],
-                         concurrent=False, settle=True)
-        torch.testing.assert_close(result[1], reference.tree, rtol=0, atol=0)
-        return result
-
-    monkeypatch.setattr(RootExecutor, 'automatic', checked)
-    try:
-        model.eval()
-        with torch.no_grad():
-            read(model, 'cat dog')
-        assert calls
-    finally:
-        model.End()
-
-
 def test_measure_preserves_both_lanes_without_scalar_reads():
     from ThoughtFaces import measure
     from bench_sentence_speed import _run_host_read_census

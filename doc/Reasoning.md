@@ -695,7 +695,7 @@ coordinates of its own; one linear map does not.
 ### The stacked sigma-pi
 
 The learned maps of System 1 beside the structure are one class, a stacked
-sigma-pi (`SigmaPiStack`), built for intuition's map, for the read to a
+sigma-pi (`SigmaPi4Stack`), built for intuition's map, for the read to a
 point and for each kernel of `marker`.
 
 - *A pair.* A stack is a row of fused pairs (`SigmaPiLayer`), each a Pi and

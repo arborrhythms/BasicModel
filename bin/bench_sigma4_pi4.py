@@ -9,7 +9,7 @@ peak MPS memory, and compile time across:
   - SelectedSigma (unit_solve) vs SparseSigma4 (CGLS)
   - SparsePiLDU (unit_solve) vs SparsePi4 (CGLS)
   - MeaningAction (naive=True solve_ex) vs MeaningAction (Householder PCG)
-  - SigmaPiStack vs SigmaPi4Stack
+  - SigmaPi4Stack
 
 Run on ArborStudio.local (MPS):
   BASICMODEL_DEVICE=mps .venv/bin/python bin/bench_sigma4_pi4.py \

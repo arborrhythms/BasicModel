@@ -6624,10 +6624,7 @@ class SparseLDULayer(Layer):
 
 
 class SparsePiLDU(SparseLDULayer):
-    r"""DEPRECATED(remove) 2026-12-21: building this class itself, as ``architecture.sigmaPiVersion``
-    below 4 does. It stays as the base of :class:`SigmaPi4.SparsePi4`.
-
-    A sparse Pi on the sparse LDU, in the log domain under
+    r"""A sparse Pi on the sparse LDU, in the log domain under
     :class:`PiLayer2`'s law: an output's value is the product of its
     inputs' memberships, each to the power of W's entry,
 
@@ -6836,10 +6833,7 @@ class SparsePiLDU(SparseLDULayer):
 
 
 class SelectedSigma(Layer):
-    r"""DEPRECATED(remove) 2026-12-21: building this class itself, as ``architecture.sigmaPiVersion``
-    below 4 does. It stays as the base of :class:`SigmaPi4.SparseSigma4`.
-
-    A Sigma as an LDU: ``W = L D U`` in :class:`InvertibleLinearLayer`'s
+    r"""A Sigma as an LDU: ``W = L D U`` in :class:`InvertibleLinearLayer`'s
     row-vector form, ``s @ L @ D @ U``, full on the symbols each concept (an
     output) reads,
 
@@ -9835,22 +9829,16 @@ class ConceptStore(Layer):
         # Each column's value from its two lanes (:meth:`NotLayer.difference`);
         # each order's Sigma reads it and its not-value.
         self.negation = NotLayer(self.nInput)
-        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
-        _sp_ver = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4))
-        if _sp_ver >= 4:
-            # The bound views and the code projection read as the orders do.
-            from SigmaPiOperator import normalized_enabled
-            self.negation.column_normalized = self.column_normalized = normalized_enabled()
+        # The bound views and the code projection read as the orders do.
+        from SigmaPiOperator import normalized_enabled
+        self.negation.column_normalized = self.column_normalized = normalized_enabled()
         _naive = bool(TheXMLConfig.get('architecture.naive', default=False))
         _n_cand = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
         for order, width in enumerate(blocks):
             if order and width:
-                if _sp_ver >= 4:
-                    from SigmaPi4 import SparseSigma4
-                    sigma = SparseSigma4(self.nInput, width, self.K, symbols=self.nSymbols, naive=_naive,
-                                         n_candidates=_n_cand)
-                else:
-                    sigma = SelectedSigma(self.nInput, width, self.K, symbols=self.nSymbols)
+                from SigmaPi4 import SparseSigma4
+                sigma = SparseSigma4(self.nInput, width, self.K, symbols=self.nSymbols, naive=_naive,
+                                     n_candidates=_n_cand)
                 # Saved and restored with the records (:meth:`orders_state`).
                 sigma.candidate_order = order
                 sigma._sidecar_owned = True

@@ -236,36 +236,6 @@ def test_57d_a_stage_cost_reaches_its_own_entries_alone_and_is_written_anew():
     print(dict(cost=float(cost.sum()), reached=len(reached)))
 
 
-def test_68_intuits_map_starts_each_row_on_a_few_concepts_and_learns_exact_concepts():
-    """intuit's own map (rule 68): rows started on two concepts learn an
-    exact-concept field that rows started on every concept do not."""
-    from SigmaPiStack import SigmaPiStack
-    from Layers import signed_lanes
-    torch.manual_seed(0)
-    width = 16
-    inputs = torch.zeros(8, width)
-    for b in range(8):
-        inputs[b, b] = 1.
-    target = torch.zeros(8, width)
-    for b in range(8):
-        target[b, b + 8] = 1.
-    lanes = torch.stack((inputs, torch.zeros_like(inputs)), -2)
-    learned = {}
-    for label, few in (('every', None), ('few', 2)):
-        stack = SigmaPiStack(width, width, hidden=64, pairs=1, seed=3, few=few)
-        optimizer = torch.optim.Adam(stack.parameters(), lr=.05)
-        for _ in range(300):
-            optimizer.zero_grad()
-            error = (signed_lanes(stack(lanes))[..., 0] - target).square().mean()
-            error.backward()
-            optimizer.step()
-        out = signed_lanes(stack(lanes))[..., 0].detach()
-        learned[label] = int(sum(int(out[b].argmax()) == b + 8 and float(out[b, b + 8]) > .5
-                                 for b in range(8)))
-    print(dict(of_8=learned))
-    assert learned['few'] == 8
-
-
 def test_16_an_object_primed_by_another_word_is_preferred():
     """Rule 3 of 1.8 §55.1: finding a word raises the raised rows of its
     objects' columns, which read it, and their objects; of the word's two

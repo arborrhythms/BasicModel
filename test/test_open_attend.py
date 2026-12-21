@@ -195,7 +195,6 @@ def test_a_request_on_a_concept_above_order_zero_returns_the_rows_it_reads():
     torch.testing.assert_close(rows[1, 0, 0], torch.tensor(0.))
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable(tmp_path, monkeypatch):
     """On a sentence, each path's look zero is the open look:
     ``CognitiveState.everything`` on the percepts, with no request; then

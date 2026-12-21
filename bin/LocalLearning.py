@@ -220,7 +220,7 @@ def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
         signed = sparse.sigma[..., 0] - sparse.sigma[..., 1]
         submit(sparse.pi, -(error[..., None, None] * signed[..., None] * lack).mean(0))
         submit(sparse.tonic, error.mean(0))
-    elif motor.four_lane:
+    else:
         scales = (motor.tail_scale, motor.proprio_scale, motor.stm_scale)
         readings = (encoded.tail, encoded.proprio, encoded.stm)
         z = torch.cat([encoded.fields, *(x*w for x, w in zip(readings, scales))], -1)

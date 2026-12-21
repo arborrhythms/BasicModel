@@ -104,49 +104,6 @@ def build_model(config=None):
     return BaseModel.from_config(str(config), data=TheData)[0]
 
 
-@pytest.mark.usefixtures('taught_models', 'serial_loop')
-def test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged(tmp_path, monkeypatch, eager_reading):
-    """With the looks supplied in reading order the math-chain model loads
-    and trains: the words arrive by looks and are composed, and the looks
-    are charged to the meters. (Every operation counts against the budget,
-    Alec 2026-12-05; ``attentionBudget`` 0, which once composed with nothing
-    spent, now chooses no operation.)"""
-    from MathChainTraining import present
-    from reading_fixtures import read_in_source_order
-    from test_ltm_consolidation import _with_language
-    # The untaught math reader repeated marker and lift. Give this VP lesson
-    # the application that replaced the retired verb rule (a pending cue
-    # composed with its operand, reading_fixtures.application) and supply
-    # the reading it charges to the meters.
-    config = tmp_path / 'math.xml'
-    config.write_text(_with_language((ROOT / 'data/MM_math_chain.xml').read_text(),
-                                     'look enqueue symbolize interpret pending modifier'))
-    model = build_model(config)
-    data = model.inputSpace.data
-    texts, labels, addresses = flatten(MathChainCorpus().counting()[:2], supplied=False)
-    data.train_input, data.train_output = texts, [torch.zeros(1) for _ in texts]
-    data.text_answers['train'] = labels
-    data.source_addresses['train'] = [dict(value, split='train') for value in addresses]
-    observations = []
-    def observe(model, *_args):
-        observations.append((int(model.inputSpace._word_active_mask.sum()),
-                             bool(model._tensor_pushed_ideas.abs().any())))
-        assert model._attention_words is not None
-        assert sum(meter.spent for meter in model._attention_meters) > 0
-    try:
-        read_in_source_order(model, monkeypatch)
-        # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
-        from nomination_fixtures import nominated_forms
-        nominated_forms(model, texts)
-        report = present(model, split='train', optimizer=model.getOptimizer(lr=.001),
-                         after_batch=observe)
-        assert report['sentences'] == 3
-        assert all(words > 0 and composed for words, composed in observations)
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
-
-
 def test_math_chain_model_has_no_numeric_answer_head_and_uses_existing_operations(monkeypatch):
     monkeypatch.setattr(torch, 'manual_seed', lambda *_: pytest.fail('fixed learner seed'))
     model = build_model()

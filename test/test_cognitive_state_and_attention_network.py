@@ -213,38 +213,6 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         model.End()
 
 
-@pytest.mark.usefixtures('serial_loop')
-def test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_state(tmp_path, monkeypatch):
-    model = _small_model(tmp_path, monkeypatch)
-    try:
-        rr = model.inputSpace.look_network
-        op_layer = model._stm_reducer()
-        counts = {"rr_units": 0, "chooser_score_menu": 0}
-        orig_units = rr.units
-        orig_score_menu = op_layer.chooser.score_menu
-
-        def _spy_units(*args, **kwargs):
-            counts["rr_units"] += 1
-            return orig_units(*args, **kwargs)
-
-        def _spy_score_menu(*args, **kwargs):
-            counts["chooser_score_menu"] += 1
-            return orig_score_menu(*args, **kwargs)
-
-        monkeypatch.setattr(rr, "units", _spy_units)
-        monkeypatch.setattr(op_layer.chooser, "score_menu", _spy_score_menu)
-
-        model.eval()
-        model.understand(model.inputSpace.prepInput(["alpha beta"]))
-        assert counts["rr_units"] >= 1
-        assert counts["chooser_score_menu"] == 0
-        cog = model.conceptualSpace.stm.proprioception.cognitive_state
-        assert isinstance(cog, CognitiveState)
-        assert torch.equal(model.conceptualSpace.stm.proprioception.field_activation, cog.symbols)
-    finally:
-        model.End()
-
-
 def test_basic_model_xml_ownership_of_the_three_networks(tmp_path):
     from Models import BaseModel
     from data import Data

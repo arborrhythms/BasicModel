@@ -28,26 +28,19 @@ The following schedules describe the current implementation.
 
 ```text
 Single pump Ascent → Attention and direct operation → descent → commit
-Default     Attention → one selected operation → commit
-Three-way   Attention → [Cognition | Sensation | Action] → commit
-Four-way    [Attention issues next | Cognition | Sensation | Action] → commit
 ```
 
-Use `pipelinedRounds=true` for three-way execution. Adding
-`laggedRounds=true` registers the commands for the next tick. Both
-default off. The three choices have independent idle scores. A pending
-unit can depart while a look refills its slot. A done choice cancels
-siblings in its own command. Reservations keep incompatible writes apart.
-The [registered trace](ModelLoop.md#registered-rounds) explains timing.
+The single pump is the only schedule. The three-way and four-way pipelined
+schedules (`pipelinedRounds`, `laggedRounds`, `synchronousRounds`) were
+removed on 2026-12-21: they could not join a loop in which Attention writes
+the graph and the sensory and motor buffers
+([what was removed](ModelLoop.md#registered-rounds)). `twoWayPump` staggers
+the pump's return by one clock.
 
 For example, seeing a cup can activate its handle in Cognition. Attention
 can choose to examine that part from the committed concepts and priming
-alone. Sensation decides which percepts to request. With `projectOnDemand`
-enabled, eager dispatch skips unused projections on thought-only ticks.
-Whole-loop capture retains masked work. [Selection tests](../test/test_item10_conceptual_selection.py)
+alone. [Selection tests](../test/test_item10_conceptual_selection.py)
 check independent head gradients, withheld evidence and reconstruction.
-[Stage 3 tests](../test/test_item10_stage3.py) check read order. Physical
-kernel overlap requires a device trace.
 
 ## The shared encoding
 
@@ -189,9 +182,7 @@ The output and the reconstruction have separate targets and separate places. For
 
 | Parameter | Meaning |
 | --- | --- |
-| `architecture.pipelinedRounds` | Enable compatible same-tick choices. Default false. Deprecated 2026-12-21, to be removed. |
-| `architecture.laggedRounds` | Issue next-tick commands. Requires pipelined rounds. Default false. Deprecated 2026-12-21, to be removed. |
-| `architecture.projectOnDemand` | Skip unused projections outside whole-loop capture. Default false. Runs only under the deprecated pipelined rounds; open question whether the single pump should do the same. |
+| `architecture.projectOnDemand` | Selects nothing since the pipelined schedule was removed. Open question: should the single pump skip the projections a pump does not use? |
 | `architecture.sensoryField` | Keep observed and imagined records and enable blink. Default false. |
 | `architecture.sensoryPermeability` | Read-time weight of the mean image, above zero and at most one. Default 0.1. |
 | `architecture.attentionWidth` | Width of Attention's hidden state. |

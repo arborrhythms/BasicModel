@@ -549,53 +549,6 @@ def _same(a, b):
     return a is not None and b is not None and a.shape == b.shape and torch.allclose(a, b, atol=1e-6)
 
 
-@pytest.mark.usefixtures('taught_models')
-@pytest.mark.usefixtures('serial_loop')
-def test_at_each_look_one_step_back_is_the_look_before_and_the_look_networks_the_trace(tmp_path, monkeypatch):
-    """(a) Over the looks of a sentence of four words: what the unit delay
-    has one step back as look k reads is the field observed at look k-1,
-    and at the first look the field kept at the opening (look zero). What
-    the request is given in place of ``memory`` is the trace one look back:
-    at the first look what the opening's cycle left from present evidence, and at look k what the cycle of look k-1 left:
-    the trace before it decayed, the field observed at look k-1 risen
-    through the structure and met by expectation, and descended masked by
-    what ``look`` asked at look k-1 (:func:`LookNetwork.prime`); so it
-    holds what look k-1 observed. (The request reads once more after the
-    last look, to stop.)"""
-    from test_item18_expect import read
-    model = _lesson(tmp_path, monkeypatch)
-    owner = model._concept_owner()
-    try:
-        assert owner.percept_delay
-        paths = _looks_recorded(monkeypatch, model)
-        read(model, 'delta gamma beta alpha')
-        path = paths[0]
-        # The looks are the rounds that took look. A round that pushes the
-        # word a look took, or a rule's round at the close, makes no look.
-        at = [i for i, looked in enumerate(path['looked']) if looked]
-        looks = len(at)
-        print('rounds', len(path['looked']), 'looks at', at,
-              {name: len(path[name]) for name in ('previous', 'given', 'observed', 'made', 'asked')})
-        measured = dict(looks=looks, strength=model.word_expectation_gain,
-                        opening=None if path['opening'] is None else float(path['opening'].sum()),
-                        observed=[float(path['observed'][i].sum()) for i in at],
-                        previous=[None if path['previous'][i] is None else float(path['previous'][i].sum()) for i in at],
-                        given=[float(path['given'][i].sum()) for i in at])
-        print(measured)
-        assert looks >= 2 and path['opening'] is not None and float(path['opening'].sum()) > 0
-        opening = path['opening'].clamp(0., 1.)
-        assert _same(path['previous'][at[0]], opening)
-        for before, k in zip(at, at[1:]):
-            assert _same(path['previous'][k], path['observed'][before]), k
-        # Later looks carry the trace forward from this opening.
-        for k in at:
-            assert _same(path['given'][k], path['made'][k]), k
-        for before, k in zip(at, at[1:]):
-            assert bool((path['given'][k] >= path['observed'][before] * (1 - model.word_expectation_gain) - 1e-6).all())
-    finally:
-        model.End()
-
-
 def test_a_concept_two_steps_away_is_in_the_trace_after_two_looks():
     """(a) A chain of definitions two steps long: ``A`` holds ``x`` and
     ``y``, ``B`` holds ``y`` and ``z``. ``x`` is observed at every look,

@@ -6,7 +6,6 @@ import pytest
 from chooser_steering import stand_in
 
 
-
 def test_7_incremental_word_forecast_follows_arrival_order(monkeypatch):
     from WordExpectation import WordArrivals, word_distribution
     from Layers import SymbolExpectation
@@ -50,119 +49,6 @@ def test_7_incremental_word_forecast_follows_arrival_order(monkeypatch):
     assert not torch.equal(second.activation, readings[1].activation)
 
 
-@pytest.mark.usefixtures('eager_reading', 'taught_models')
-@pytest.mark.parametrize('leave_first', [False, True])
-@pytest.mark.usefixtures('serial_loop')
-def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
-    import Attention
-    import ModelAttention
-    import SentenceAttends
-    from SentenceAttention import SentenceField
-    from Models import BaseModel
-    from data import TheData
-    from Corpus import admit_training_forms
-    text = 'red cat sleeps'
-    TheData.processLM({split: dict(text=[text] if split=='train' else [], label=[])
-                      for split in ('train','validation','test')})
-    model = BaseModel.from_config(
-        str(Path(__file__).resolve().parents[1] / 'data/MM_corpus_explore_fixture.xml'),data=TheData)[0]
-    admit_training_forms(model,[text])
-    # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
-    from nomination_fixtures import nominated_sentences; nominated_sentences(model, [text])
-    model.eval()
-    chooser = model._stm_reducer()
-    choose_look = chooser.choose_look
-    from reading_fixtures import WordsThenSpaces, push_action, pushing
-    model._attention_supplied_reading = WordsThenSpaces()
-    # The subject is the looks and their words: each round is supplied, a
-    # look while a word is left and the push of the unit it took at the
-    # round after it, and takes no rule. ``leave_first``: the first push
-    # offered is not taken, and the row looks again.
-    events, extents = [], []
-    declined = False
-
-    def optional(key, can_look, **options):
-        nonlocal declined
-        push = pushing(chooser, options, can_look)
-        if leave_first and not declined and bool(push.any()):
-            push = torch.zeros_like(push)
-            declined = True
-        options['replay_action'] = torch.where(push, push_action(chooser, options),
-                                               torch.where(can_look, 0, 1))
-        return choose_look(key, can_look, **options)
-
-    # Each round of the loop hands its word to the grammar
-    # (``Attends.compose_state``), which perceives it (``packed_percept``).
-    observe = ModelAttention.packed_percept
-    def brick(expectation,state,forecast,payload,native,index,rows):
-        if bool(rows.any()):
-            events.append(('brick',int(index[rows][0])))
-        return observe(expectation,state,forecast,payload,native,index,rows)
-
-    run = SentenceAttends.Attends.run
-    def watched_run(path, stack=None):
-        if path.compose_state is not None:
-            opened, packed, closed, record, *rounds = path.compose_state
-            def word_step(word,rows,*rest):
-                if bool(rows.any()):
-                    events.append(('word',int(word[rows][0])))
-                return packed(word,rows,*rest)
-            path.compose_state = opened, word_step, closed, record, *rounds
-        result = run(path, stack)
-        walked.append(path)
-        return result
-
-    walked = []
-    look = SentenceAttends.mapped_look
-    def counted(*args, **kwargs):
-        result = look(*args, **kwargs)
-        if kwargs.get('lit') is None:
-            events.append(('look',len(events)))
-            extents.append(result[1].detach().clone())
-        return result
-
-    monkeypatch.setattr(chooser,'choose_look',optional)
-    monkeypatch.setattr(ModelAttention,'packed_percept',brick)
-    monkeypatch.setattr(SentenceAttends.Attends,'run',watched_run)
-    monkeypatch.setattr(SentenceAttends,'mapped_look',counted)
-    try:
-        with torch.no_grad():
-            model.understand(model.inputSpace.prepInput([text]))
-        calls = [i for i,event in enumerate(events) if event[0]=='look']
-        words = [event[1] for event in events if event[0]=='word']
-        bricks = [event[1] for event in events if event[0]=='brick']
-        assert bricks == words and len(set(words)) == len(words)
-        # A word looked at and not pushed is asked for again at the next look.
-        # The two delimiters are read as any unit is, each at its own look,
-        # after the words the lesson supplies.
-        assert words[:3] == [0,2,4] and sorted(words[3:]) == [1,3]
-        # The looks are the rounds that took look; a word's push is the
-        # round after its look, and makes no look.
-        path, = walked
-        history = path._compose_rounds.history
-        taken = history.action[:path._round_count, 0].tolist()
-        pushes = history.push[:path._round_count, 0].tolist()
-        looks = taken.count(0)
-        # On the host the look runs only at a round that attends: the push
-        # and the rule rounds between them do not evaluate it. A fixed
-        # schedule (an accelerator, a capture) reads no host value to decide
-        # that: it evaluates the look, masked, at every step of its loop.
-        from HostReads import free
-        assert len(calls) == (looks if free(path.present) else path.walk.taken)
-        assert looks == len(words) + (1 if leave_first else 0)
-        assert sum(pushes) == len(words)
-        assert all(taken[turn - 1] == 0 for turn, push in enumerate(pushes) if push)
-        assert path.source_orders() == (words,)
-        assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[-1]
-        readings = model._sentence_look_fields[0]
-        # One entry for the open look and one for each round of the turn.
-        assert len(readings) == len(taken)
-        placed = model._last_sentence_field['admission'].bool()
-        assert int(placed.sum()) == len(words)
-    finally:
-        model.End()
-
-
 def test_4_verbal_xor_declares_interpret_as_a_compose_rule_alone():
     from test_mm_xor import _fresh_model
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
@@ -193,16 +79,17 @@ def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_r
     from reading_fixtures import read_in_source_order
     model = build_model(tmp_path, word_capacity=8)
     read_in_source_order(model, monkeypatch)
-    calls = []
-    chooser = model._stm_reducer()
-    choose_look = chooser.choose_look
-    def observed(*args, **kwargs):
-        calls.append(None)
-        return choose_look(*args, **kwargs)
-    monkeypatch.setattr(chooser, 'choose_look', observed)
+    # The model's debug file records each round's choice: the chooser is not patched to count them.
+    import DebugTrace
+    debug = tmp_path / 'debug.jsonl'
+    DebugTrace.configure(debug)
     raw = model.inputSpace.prepInput(['first second last'])
-    with torch.no_grad():
-        model._lex_embed_stem(raw)
+    try:
+        with torch.no_grad():
+            model._lex_embed_stem(raw)
+        calls = DebugTrace.read(debug, 'choose')
+    finally:
+        DebugTrace.close()
     reading = model._attention_words
     spans = model._attention_spans  # a delimiter is read, with its extent
     live = spans[..., 1] > spans[..., 0]

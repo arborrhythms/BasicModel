@@ -70,7 +70,6 @@ def supplied(model, monkeypatch, after):
 # The serial loop: one operator a round, with ``act`` a choice of the menu and
 # each stroke the dense ``MotorNetwork``'s. The single pump has neither: there
 # ``act`` is a continuous drive and the strokes are ``SparseMotor``'s.
-SERIAL = {'singlePump': False, 'synchronousRounds': False, 'sparseGraph': False}
 
 
 def read(tmp_path, monkeypatch, after, architecture=None):
@@ -172,7 +171,7 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
         return orig_act(self, inputs, acting, painted_buf, pool_tail=pool_tail, encoded=encoded, cur_live=cur_live)
 
     monkeypatch.setattr(Attends, '_act', wrapped_act)
-    trees = read(tmp_path, monkeypatch, ['act'], SERIAL)
+    trees = read(tmp_path, monkeypatch, ['act'])
     before, after = trees[-2], trees[-1]
     assert seen_cog and bool((seen_cog[0] > 0).any())
     assert filled(painted[-1])
@@ -233,7 +232,7 @@ def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path
     # (Salience.imagine) and the finish at the rows (Salience.visualize),
     # since 5b1d7dce73.
     _way_back_halves(monkeypatch, calls, when=lambda: bool(last_concepts))
-    read(tmp_path, monkeypatch, ['act'], SERIAL)
+    read(tmp_path, monkeypatch, ['act'])
     assert last_concepts and calls
     _owner, concepts, count, values, kwargs, way_back = calls[-1]
     assert kwargs == {'present_only': True}
@@ -245,7 +244,7 @@ def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path
 
 
 def test_two_acts_accumulate_two_brush_strokes_leaving_stm(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['act', 'act'], SERIAL)
+    trees = read(tmp_path, monkeypatch, ['act', 'act'])
     before, after = trees[-3], trees[-1]
     assert leaves(after) == leaves(before)
     assert len(filled(painted[-1])) == 2
@@ -254,7 +253,7 @@ def test_two_acts_accumulate_two_brush_strokes_leaving_stm(tmp_path, monkeypatch
 
 
 def test_multiple_acts_accumulate_across_rounds_even_after_stm_emptied(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act', 'act'], SERIAL)
+    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act', 'act'])
     assert leaves(trees[-1]) == []
     assert len(filled(painted[-1])) == 2
     length, _ = answers[-1]
@@ -262,7 +261,7 @@ def test_multiple_acts_accumulate_across_rounds_even_after_stm_emptied(tmp_path,
 
 
 def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act'], SERIAL)
+    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act'])
     assert leaves(trees[-1]) == []
     assert len(filled(painted[-1])) == 1
 
@@ -270,7 +269,7 @@ def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monke
 def test_act_is_not_offered_when_motor_cortex_canvas_is_full(tmp_path, monkeypatch):
     # Canvas width matches STMChunks.nodes(entries) = 16; the 17th act has no room.
     with pytest.raises(AssertionError, match='act'):
-        read(tmp_path, monkeypatch, ['act'] * 17, SERIAL)
+        read(tmp_path, monkeypatch, ['act'] * 17)
 
 
 def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
@@ -394,7 +393,7 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
     from test_item18_expect import lesson
     from taught_cut import install, taught_cut
 
-    model = install(lesson(tmp_path, monkeypatch, '* done enqueue act', SERIAL), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, '* done enqueue act'), taught_cut())
     try:
         assert not model.languageSpace.answers_once()
         nominate(model, ('alpha',))
@@ -635,7 +634,7 @@ def acting(tmp_path, monkeypatch):
     from taught_cut import install, taught_cut
     from test_item17_places import nominate
     from test_item18_expect import lesson, read
-    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply visualize', SERIAL),
+    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply visualize'),
                     taught_cut())
     nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
     trees, seen = supplied(model, monkeypatch, []), []

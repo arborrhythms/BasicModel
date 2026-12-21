@@ -42,7 +42,6 @@ B, V, D, CAPACITY, MENU = 2, 6, 5, 4, 7
 # the motor is the dense ``MotorNetwork`` with a weight on each part of the
 # shared encoding. The single pump replaces all three, so a test of their
 # own parts names the loop it is about.
-SERIAL = {'singlePump': False, 'synchronousRounds': False, 'sparseGraph': False}
 
 
 def _settings(monkeypatch, **held):
@@ -208,7 +207,7 @@ def test_6_attention_is_called_with_its_state_alone_and_look_for_the_rows_that_l
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False, **SERIAL},
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
                                   training_overrides={'inverseSigmaPi': False})
     try:
         attention, reader = model.attention_network, model.inputSpace.look_network
@@ -284,7 +283,7 @@ def test_8_the_request_is_formed_only_for_the_rows_that_look():
 
 
 def test_9_acts_stroke_reads_stm_once_its_projection_is_not_zero(monkeypatch):
-    _settings(monkeypatch, **SERIAL)
+    _settings(monkeypatch)
     net = _networks()
     state, canvas = _state(), _canvas()
     held = net.act.stm_scale.detach().clone()
@@ -310,7 +309,7 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
     ``act``'s projection of the rows is not zero, and cannot at its zero
     start. The place the path attended is no row of the record."""
     from SentenceAttends import Attends, LookInputs
-    _settings(monkeypatch, **SERIAL)
+    _settings(monkeypatch)
     net = _networks()
     for method in (MotorNetwork.stroke, MotorNetwork.project_concepts):
         assert not {'where', 'last'} & set(inspect.signature(method).parameters)
@@ -452,7 +451,7 @@ def test_the_three_networks_read_one_encoding_and_look_alone_reads_the_percepts(
     the fields, the binding seats, proprioception and STM; the percepts'
     rows move ``look`` alone; and a state with more occurrences than the
     encoding seats is refused, not cut short."""
-    _settings(monkeypatch, **SERIAL)
+    _settings(monkeypatch)
     net = _networks()
     assert net.act.fields_width == net.shared.fields_width == net.look.first.in_features
     with torch.no_grad():
@@ -504,9 +503,9 @@ def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(m
     """``architecture.sharedEncodingGradient``: true, Attention's loss,
     ``look``'s and ``act``'s all reach the tree readout; false,
     ``look`` and ``act`` read it detached and Attention's alone does."""
-    _settings(monkeypatch, **SERIAL)
+    _settings(monkeypatch)
     assert _stm_gradients(_networks()) == dict(attention=True, look=True, act=True)
-    _settings(monkeypatch, **SERIAL, sharedEncodingGradient=False)
+    _settings(monkeypatch, sharedEncodingGradient=False)
     net = _networks()
     assert _stm_gradients(net) == dict(attention=True, look=False, act=False)
     # Each network's own layers are still moved by its own loss alone.
@@ -523,7 +522,7 @@ def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(m
 def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
     tmp_path.mkdir(parents=True, exist_ok=True)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False, **SERIAL},
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
                                   training_overrides={'inverseSigmaPi': False})
     try:
         optimizer = model.getOptimizer()
@@ -581,7 +580,7 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monke
     projection saved at 128 seats keeps its record columns and drops those
     of the percepts Attention wrote then. The motor network retires incompatible dense projections."""
     from architecture import WHEN_WIRES
-    _settings(monkeypatch, **SERIAL)
+    _settings(monkeypatch)
     net = _networks()
     own, width, place = 16, net.look.width, record_rows(MENU)
     old_seats = 128
@@ -733,7 +732,7 @@ def test_16_a_look_that_lands_on_a_delimiter_returns_its_percepts_and_changes_th
     from taught_cut import install, taught_cut
     from test_mm_xor import _fresh_model
     use_eager_reading(monkeypatch)
-    _settings(monkeypatch, **SERIAL)
+    _settings(monkeypatch)
     model, _, _ = _fresh_model(str(Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'))
     try:
         install(model, taught_cut())

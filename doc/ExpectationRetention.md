@@ -185,9 +185,9 @@ the arch, please let intuit have the pi-not-sigma that exists outside of the
 architecture. We should not call it "the expected field", since it is called
 from an operator, whereas expect is built in to a model parameter").
 `intuit` is an operator of thought, and it has a Pi and Sigma of its own
-that stands outside the architecture: a stacked sigma-pi map (`SigmaPiStack`)
+that stands outside the architecture: a stacked sigma-pi map (`SigmaPi4Stack`)
 from the observed concepts of order zero, both lanes, to the same concepts. A
-stacked sigma-pi map is a row of fused pairs (`SigmaPiLayer`), each a Pi
+stacked sigma-pi map is a row of fused pairs (`SigmaPi4Layer`), each a Pi
 and a Sigma with no Not between them: a Pi of unsigned rows, each row the product of its
 inputs' memberships on one lane raised to weights at zero or above, then a
 Sigma, $\tanh(x\,U)$ with no bias and signed weights, over each row pair's

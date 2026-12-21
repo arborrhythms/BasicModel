@@ -26,11 +26,8 @@
     <!-- Separate observed and imagined sensory evidence. Blend only on read. -->
     <sensoryField>false</sensoryField>
     <sensoryPermeability>0.1</sensoryPermeability>
-    <synchronousRounds>false</synchronousRounds>
     <expectationBeta>0.1</expectationBeta>
     <twoWayPump>false</twoWayPump>
-    <pipelinedRounds>false</pipelinedRounds>
-    <laggedRounds>false</laggedRounds>
     <viterbiCredit>true</viterbiCredit>
     <sigmaPiPredictors>true</sigmaPiPredictors>
     <!-- Mental age in years before the first assessment. -->
@@ -319,7 +316,6 @@
     <serialObjectMeta>false</serialObjectMeta>
     <serialResidualPartCapacity>16</serialResidualPartCapacity>
     <sigmaPi>butterfly</sigmaPi>
-    <sigmaPiVersion>4</sigmaPiVersion>
     <stateless>true</stateless>
     <!-- Parse-tree depth cap of the serial reduction; 0 = unbounded. -->
     <syntacticOrder>0</syntacticOrder>

@@ -401,8 +401,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
     monkeypatch.setattr(motor_cortex, '_tiny_canonical_model', without_viterbi)
     # The dense motor stages read live cognition; singlePump's SparseMotor
     # reads a detached field.
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act",
-                         architecture={'singlePump': False, 'synchronousRounds': False, 'sparseGraph': False})
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
     assert not hasattr(model, '_inverse_session')
     model.inverse_sigma_pi = local
     model.local_boundary_cut = cut
@@ -511,55 +510,3 @@ def test_thought_preview_keeps_scored_reference_arrivals_unchanged():
         assert 'prepared_root' not in plan and 'written_node' not in plan['items'][0]
     committed = resolver.prepare(clause, plan)
     assert plan['prepared_root'] is committed and view.reference == -1
-
-
-@pytest.mark.usefixtures('taught_models')
-@pytest.mark.usefixtures('serial_loop')
-def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
-    """The two operands reach grammar right to left through native decisions."""
-    from pathlib import Path
-    import Models
-    import util
-    from test_mm_xor import _fresh_model
-
-    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    config = Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'
-    model, _, data = _fresh_model(str(config))
-    from reading_fixtures import UnitOrder, take_binary_rules
-    class RightFirst(UnitOrder):
-        def positions(self, forms, spans):
-            units = super().positions(forms, spans)
-            # Each validation pair has two outside operands. The middle
-            # unit is their separator even before MTM names its surface.
-            return [[row[-1], row[0], *row[1:-1]] if len(row) > 1 else row for row in units]
-    # The words are read right first (a supplied reading): each is enqueued
-    # at the round after its look and a binary rule taken where one is
-    # offered. The loop's rounds choose the rules (572b84e38b), unmasked by
-    # legality, so the rule scores of the operation layer no longer force it.
-    monkeypatch.setattr(model, '_attention_supplied_reading', RightFirst(), raising=False)
-    take_binary_rules(model, monkeypatch)
-
-    captured = []
-    program = model._parse_program
-    def capture(*args, **kwargs):
-        result = program(*args, **kwargs)
-        if result is not None:
-            captured.append((result[0].tolist(), result[1].tolist()))
-        return result
-
-    monkeypatch.setattr(model, '_parse_program', capture)
-    try:
-        inputs, targets, *_ = next(iter(data.data_loader(split='validation', num_streams=4)))
-        model.runBatch(train=False, batchSize=4, split='validation',
-            batch_override=(model.inputSpace.prepInput(inputs), model.outputSpace.prepOutput(targets)))
-        assert captured
-        for positions, actions in captured:
-            for words, row in zip(positions, actions, strict=True):
-                # The device event table retains its constructed word width.
-                # The supplied delimiter arrives third as a leaf like
-                # either word, and a second rule takes it.
-                assert words[:3] == [2, 0, 1] and all(word == -1 for word in words[3:])
-                assert [kind for kind, _, _ in row if kind >= 0] == [0, 0, 1, 0, 1]
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
