@@ -322,7 +322,7 @@ def lowering_counts(body):
     # Logical outputs per tick. Views, fusion and allocator reuse make
     # this a comparison of graph shapes, not a peak memory measurement.
     counts.update(nodes=len(body.graph.nodes), mm=0, bmm=0, cat=0, stack=0,
-                  cat_bytes=0, stack_bytes=0)
+                  mm_bytes=0, bmm_bytes=0, cat_bytes=0, stack_bytes=0)
     for node in body.graph.nodes:
         if node.op != 'call_function' or not hasattr(node.target, '_schema'):
             continue
@@ -330,7 +330,7 @@ def lowering_counts(body):
         value = node.meta.get('val')
         if op in ('mm', 'bmm', 'cat', 'stack'):
             counts[op] += 1
-            if op in ('cat', 'stack') and torch.is_tensor(value):
+            if torch.is_tensor(value):
                 counts[op + '_bytes'] += value.numel() * value.element_size()
         if torch.is_tensor(value) and value.dtype == torch.int64:
             if op in _INTEGER_WRITES:
@@ -594,6 +594,20 @@ def split_members(module, marker, compile_region, compile_tile, mx):
 class ResidentStages:
     """Keep the recurrence out of the opening and publication compilers."""
     def __init__(self, module, marker, compile_region, advance, width):
+        # After functionalization a complete, same-layout overwrite reads
+        # no destination data. Preserve independent storage, but do not
+        # retain the scan's opening journal just to describe that storage.
+        # Leave casts, broadcasting and real copy_ publications intact.
+        for node in module.graph.nodes:
+            if node.target != torch.ops.aten.copy.default:
+                continue
+            dst, src = node.args[:2]
+            a, b = dst.meta.get('val'), src.meta.get('val')
+            if (torch.is_tensor(a) and torch.is_tensor(b) and a.shape == b.shape
+                    and a.dtype == b.dtype and a.device == b.device
+                    and a.is_contiguous() and a.stride() == b.stride()):
+                node.target = torch.ops.aten.clone.default
+                node.args, node.kwargs = (src,), {}
         # Functionalization repeatedly slices the whole concept directory.
         # Such a read aliases an existing input and needs no separate port
         # or recurrent instruction. Retain proper subsets and strided reads.

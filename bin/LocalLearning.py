@@ -783,7 +783,13 @@ class LocalLearningSession(LocalTrainingStep):
         """Bound temporary space to 16 rounds and use the actual forward read."""
         if self.only is not None:
             return
-        columns = (encoded.fields, encoded.proprio, code, feedback, query, displacement)
+        # The scan journal belongs to the motor learner, not to cognition.
+        # Only record field addresses that its fixed fan-in can ever read.
+        # Preserve the grouped reduction and the exact query from this tick.
+        sparse = getattr(motor, 'sparse', None)
+        fields = encoded.fields if sparse is None else sparse.field_input(encoded.fields)
+        code = code[:, :query.size(1)] if code.size(1) > query.size(1) else code
+        columns = (fields, encoded.proprio, code, feedback, query, displacement)
         widths = tuple(t.size(1) for t in columns)
         layout = (motor, len(query), widths)
         if self.strokes is None or self.stroke_layout != layout:

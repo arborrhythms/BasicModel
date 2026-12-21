@@ -92,3 +92,109 @@ def test_static_catalog_inputs_are_real_and_reusable_during_page_recording():
     assert index is other and index.tolist() == [3, 2, 1]
     assert tuple(page.inputs.values()) == (index,)
     assert static_indices([3, 1, 2], device).tolist() == [3, 1, 2]
+
+
+@torch.no_grad()
+def test_motor_journal_packs_only_addressable_fields_and_matches_full_receipt():
+    from types import SimpleNamespace
+    from LocalLearning import LocalLearningSession, LocalTrainingStep, stroke_target
+    from MotorCortex import MotorNetwork, WHERE_WIRES
+
+    for width in (6, 23470):
+        encoding = SimpleNamespace(fields_width=width, proprio_width=8, stm_width=2)
+        motor = MotorNetwork(4, 8, encoding=encoding)
+        session = LocalLearningSession(motor, .01)
+        session.clear()
+        reference = LocalTrainingStep(.01)
+        encoded = SimpleNamespace(fields=torch.rand(4, width), proprio=torch.rand(4, 8))
+        code = torch.rand(4, 8)
+        feedback = torch.rand(4, WHERE_WIRES + 2)
+        feedback[0] = 0
+        prediction = motor._query(encoded)
+        # Compare with the original journal layout, including its strided
+        # reads and the saved forward prediction.
+        columns = (encoded.fields, encoded.proprio, code, feedback, *prediction)
+        wide = torch.cat(columns, 1).split([t.size(1) for t in columns], 1)
+        original = SimpleNamespace(fields=wide[0], proprio=wide[1])
+        stroke_target(motor, original, wide[2], wide[3], reference.answer, prediction=wide[4:])
+        session.record_stroke(motor, encoded, code, feedback, *prediction)
+        assert session.stroke_layout[2][0] == min(width, motor.sparse.field.numel())
+        assert session.strokes.size(-1) < 1024
+        expected = reference.resolve()
+        session.commit()
+        for param, value in expected.items():
+            torch.testing.assert_close(param, value, atol=0, rtol=0)
+
+
+def test_native_scan_donates_private_carry_only():
+    from MLXTraining import Page
+    from types import SimpleNamespace
+
+    initial = torch.rand(4, 8)
+    before = initial.clone()
+    carry = []
+    def step(state):
+        carry.append(state[0])
+        return (state[0] + 1,)
+    def scan(graph, inputs, live):
+        assert inputs[0].data_ptr() == carry[0].data_ptr()
+        assert inputs[0].data_ptr() != initial.data_ptr()
+        return (inputs[0].add_(2),)
+    page = Page(SimpleNamespace(backend='mlx-native', scan=scan))
+    result, = page.repeat(step, (initial,), 2, None, standalone=True)
+    assert torch.equal(initial, before)
+    assert torch.equal(result, before + 2)
+
+
+def test_full_overwrite_does_not_save_the_opening_scan_journal():
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import ResidentStages, _rounds
+
+    def page(x):
+        journal = torch.slice_scatter(x.new_zeros(16, 4), x, 0, 0, len(x))
+        returned = _rounds([journal], 1)[0]
+        return (torch.ops.aten.copy.default(journal, returned),)
+
+    x = torch.rand(2, 4)
+    graph = make_fx(page, tracing_mode='fake')(x)
+    marker, = (n for n in graph.graph.nodes if n.target == torch.ops.basicmodel.native_rounds.default)
+    stages = ResidentStages(graph, marker, lambda m: lambda *a: (*m(*a), True), None, 1)
+    assert not stages.saved_names
+    journal, valid = stages.open(x)
+    assert valid and torch.equal(journal[:2], x)
+    updated = torch.rand_like(journal)
+    result, passed = stages.commit((updated,))
+    assert passed and torch.equal(result, updated) and result.data_ptr() != updated.data_ptr()
+
+
+@torch.no_grad()
+def test_dynamic_window_inherited_bias_has_no_lifted_double():
+    """Dynamo lifts module floats before make_fx. Check that boundary too."""
+    from SparseGraph import activation_products, window_tensors
+
+    captures = []
+    def inspect_graph(graph, args):
+        captures.append(graph)
+        for node in graph.graph.nodes:
+            for v in torch.utils._pytree.tree_leaves(node.meta.get('example_value')):
+                assert not isinstance(v, torch.SymFloat), node
+                assert getattr(v, 'dtype', None) != torch.float64, node
+        return graph.forward
+
+    products = torch.compile(activation_products, backend=inspect_graph, fullgraph=True, dynamic=True)
+    window = torch.compile(window_tensors, backend=inspect_graph, fullgraph=True, dynamic=True)
+    for dtype in (torch.float32, torch.bfloat16):
+        with torch.autocast('cpu', dtype=torch.bfloat16, enabled=dtype == torch.bfloat16):
+            for width in (7, 11):
+                source = torch.rand(6, 3, width, 2, dtype=dtype)
+                addresses = torch.arange(6)[:, None].expand(6, 3)
+                y, _, _ = products(source, addresses, torch.rand(4, 6), 0, True)
+                args = (torch.rand(10, 3, width, 2, dtype=dtype), y, torch.tensor([0, 1, 6, 6]),
+                        torch.rand(2, dtype=dtype), torch.rand(5, 10), torch.rand(5, 4),
+                        torch.rand(4, 3, 1, 2), torch.tensor([[1, 2, 3], [3, 4, 1]]),
+                        torch.ones(2, 3, dtype=torch.bool))
+                kw = dict(capture=True, normalized=True, normalization_bias=True,
+                          incoming_bias=torch.rand(1, 3, width - 1, 1))
+                actual = window(args[0].clone(), *args[1:], **kw)
+                torch.testing.assert_close(actual, window_tensors(*args, **kw), atol=0, rtol=0)
+    assert captures
