@@ -11650,6 +11650,20 @@ class PartSpace(Space):
         beyond = units.new_zeros(B, W + 1).scatter_add(1, slot, (delimiters & ~kept).long())
         return held, beyond
 
+    def _stem_bytes(self, batch):
+        import Meronomy
+        slab = self._staged_unit_bytes.reshape(batch, -1)
+        return slab.long() & 255 if getattr(self, "_physical_slots", False) else Meronomy.delivered_bytes(slab)
+
+    def _native_target(self, compact, surface):
+        """Byte witnesses shared by full admission and read-only answer scoring."""
+        seen = compact != 0
+        places = torch.arange(compact.shape[1], device=compact.device)
+        return {
+            "native_indices": torch.where(seen & (surface != 0), self.byte_store_rows[surface], -1),
+            "native_part_spans": torch.where(seen[..., None], torch.stack((places, places + 1), -1), 0),
+        }
+
     def _embed_ladder_word_major(self, upstream_vspace):
         """Read each staged unit by the table of forms, on the device, at fixed shape.
 
@@ -11685,11 +11699,10 @@ class PartSpace(Space):
         P = table.longest
         # The host's static bound on the units' lengths, staged before the sentence.
         top = int(getattr(self, '_staged_unit_longest', None) or P)
-        if getattr(self, '_physical_slots', False):
-            compact = byte_slab.view(batch, -1).long() & 255
+        compact = self._stem_bytes(batch)
+        if getattr(self, "_physical_slots", False):
             layout = unit_spans_rows
         else:
-            compact = Meronomy.delivered_bytes(byte_slab.reshape(batch, -1))
             layout = Meronomy.sentence_unit_spans(
                 compact, unit_spans_rows,
                 include_gaps=not self._serial_object_meta)
@@ -11765,8 +11778,6 @@ class PartSpace(Space):
         self._serial_word_active_mask = word_active
         self._serial_word_truncated_mask = word_truncated
         self._serial_sentence_word_truncated_mask = sentence_truncated
-        seen = compact != 0
-        places = torch.arange(L, device=compact.device)
         self._forward_input = {
             "indices": pid_grid.reshape(batch, -1),
             "seed_event": part_events.reshape(batch, W * P, part_events.shape[-1]),
@@ -11786,8 +11797,7 @@ class PartSpace(Space):
             "unit_spans": slots,
             "unit_delimiters": unit_delimiters,
             "unit_runs": unit_runs, "unit_runs_beyond": unit_runs_beyond,
-            "native_indices": torch.where(seen & (surface != 0), self.byte_store_rows[surface], -1),
-            "native_part_spans": torch.where(seen[..., None], torch.stack((places, places + 1), -1), 0),
+            **self._native_target(compact, surface),
         }
         if hiding:
             # Keep the original spans for reconstruction, but a completely
@@ -16272,7 +16282,8 @@ class ConceptualSpace(Space):
     def _field_inventory_rows(self, device=None):
         rows = getattr(self, '_cs_field_rows', None)
         if rows is None:
-            rows = torch.arange(sum(self._order_caps()), dtype=torch.long)
+            from RoundTensors import index_range
+            return index_range(sum(self._order_caps()), device)
         return rows.to(device=device)
 
     @staticmethod
@@ -17572,7 +17583,7 @@ class ConceptualSpace(Space):
         :class:`Layers.NotLayer`), and the Sigma (each kind's entries,
         each by its signed weight)."""
         from Layers import thing_values, sigma_read, signed_lanes
-        addresses = self._field_inventory_rows() if inventory_rows is None else inventory_rows
+        addresses = self._field_inventory_rows(field.device) if inventory_rows is None else inventory_rows
         store = _concept_alloc_of(self).layer(0)
         if getattr(store, '_thing_columns', False):
             width = end - start
@@ -17586,9 +17597,9 @@ class ConceptualSpace(Space):
             per_order = []
             compiling = torch.compiler.is_compiling()
             for order, sigma in zip(store._order_of_sigma, store.orders):
-                if not compiling and not sigma.nnz and not hasattr(sigma, 'full_start'):
-                    continue
                 if target_order is not None and order != target_order:
+                    continue
+                if not compiling and not hasattr(sigma, 'full_start') and not sigma.nnz:
                     continue
                 lo = store.order_start(order)
                 local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
@@ -18028,7 +18039,7 @@ class ConceptualSpace(Space):
             raise ValueError('reverse requires [concept, batch, extent, 2]')
         if observed is not None and observed.shape != field.shape:
             raise ValueError('the observed field must match the requested field')
-        addresses = self._field_inventory_rows() if inventory_rows is None else inventory_rows
+        addresses = self._field_inventory_rows(field.device) if inventory_rows is None else inventory_rows
         if addresses.ndim == 2:
             return torch.cat([self._reverse_presence(field[:, b:b+1],
                 observed=None if observed is None else observed[:, b:b+1],
