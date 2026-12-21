@@ -11999,3 +11999,35 @@ After the reduction change, both pumps produced 0.6327252388000488 and 0.6929067
 The final focused command above (two-way pump, defaults and both documentation suites) passed 175 tests including the small coarse-intersection regression. The wider run before adding that last case passed 184 and failed one. Running `python -m pytest -q test/test_output_percept_pyramid.py --tb=short` separately on both 204433af55 and this branch produced one pass and the same failure in `test_emitted_percepts_charge_content_place_and_silence` at line 105 during nomination, with `ValueError: sparseGraph needs singlePump and inverseSigmaPi`. The existing fixture was left intact.
 
 The fresh two-way reload gate after the final reduction passed at age 1.00 in 46.59 s, with 8/8 one word, 8/8 form recognition, 19/19 echo and 10/11 Felix. Reported speed was 4.171 and chart speed 5.030. Antigravity should repeat the paired probe on MPS bf16 to check the reduction order on Metal.
+
+## Four-branch Codex integration & ArborStudio MPS/MLX gate (9ab4fc4407)
+
+Merged four Codex branches cleanly onto `b3339d58c0` with zero conflicts, plus a `SensoryField.blend_errors` docstring alignment (`mind error` → `mental error`) at `9ab4fc4407`:
+
+- `codex/brick-commit-profile` (`e1a7662f6a` → `99677f3bc2`): no-grad `BasicPercepts.lesser` (`torch.minimum`), `--host-profile`, `active_inventory`, and `outside_execute_s` in `test/bench_tree_pump.py`.
+- `codex/pump-packet-limits` (`c09d79fc3c` → `12fac30216`): `PumpPrograms.py` dynamic history slice rebinding (`368:459 → 372:464`), in-place `write_if` parallel WFF journal, and bounded `<= 64`-block reductions in `BreakPacket.py`.
+- `codex/rational-pump` (`b71269405e` → `defb6e2c61`): `SensoryField.combine_top_down(..., b=1.0, alpha=0.0, mode="rational")` + `blend_errors`, `GraphPump.opening_signals` `focus=ones` for `twoWayPump`, and coarse-to-fine dyadic reduction in `PyramidMatch.py`.
+- `codex/resident-replay64` (`e2b32fe70c` → `41d81d60b7`): `NativeScan.py` full-directory slice dedup + stable `sort` tie-breaking in MLX, and `check_ring_parity.py --audit-places` / `--sigma-order` / `--cpu-bf16`.
+
+**Local CPU verification (`9ab4fc4407`):** **`309 passed in 167.03 s` (`0` failed)** across `test_two_way_pump.py`, `test_resident_mlx.py`, `test_pump_programs.py`, `test_break_packet.py`, `test_where_two_place.py`, `test_parallel_wff.py`, `test_no_backprop_everywhere.py`, `test_item135_symbol_access.py`, `test_doc_links.py`, and `test_document_covers.py`.
+
+### ArborStudio MPS `bf16` / native MLX 6-gate results (`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `9ab4fc4407`)
+
+| Gate | Status | Key numbers & root-cause findings |
+| --- | --- | --- |
+| `1_mlx_native_10bricks` (`B=48 S=4`, 10 bricks, `--require-warm`) | `EXIT=1` | `115.39 words/s` agg (B0–B9: `136.03 / 129.99 / 120.60 / 117.05 / 120.99 / 125.01 / 117.85 / 116.73 / 124.03 / 114.97`), **`rebuilt=True × 10`**, `prepare_s: 1.52–1.88 s`, `execute_s: 2.26–2.89 s`, `active_inventory: 8092` flat, `mlx_peak_mib: 1,428.2 MiB`, `100.0%` word units. **Root cause isolated via `BASICMODEL_MLX_LAYOUTS` on `B=4` (2 bricks):** every brick has distinct unbucketed shapes/slices (`[73, 4] → [81, 4]` scheduled/history axis, `aten.slice(..., 1, 8100, 8156 → 8163)` ephemeral tail width, `aten.view(..., [4, 41, ...] → [4, 48, ...])` occurrence width). `NativeRuntime(capacity=8)` hits 4/4 warm entries on 4-brick runs (`bricks <= 8`) but thrashes 10/10 LRU evictions on 10-brick runs (`bricks > 8`). |
+| `2_mlx_native_hostprof` (`B=48 S=4`, 4 bricks, `--host-profile`) | `EXIT=0` | **`STEADY: 145.81 words/s`** (`160.30` B0 / `152.41` B1 / `149.83` B2 / `136.28` B3, **`rebuilt=False × 4`**, `prepare_s: 0.133–0.167 s`, `execute_s: 2.20–2.62 s`, `outside_execute_s: 2.76–3.27 s`, `active_inventory: 8092`, `mlx_peak_mib: 1,286.1 MiB`). `pstats` attribution (`brick-2.prof` `5.237 s` vs. `brick-3.prof` `5.867 s`, `+0.630 s`) below. |
+| `3_mlx_brick_parity` (`mlx-brick --audit-places`, `B=2`, `rounds=32`, `trial 1958787893`) | `EXIT=1` | `saved_mib: 151.27 / 122.62 MiB` (`saved_exclusive_mib: 86.34 / 64.09 MiB`, `peak_mib: 378.89 / 617.75 MiB`, `open_ms: 2753 / 1813 ms`, `scan_ms: 991.5 / 932.3 ms`, `commit_ms: 1417 / 466.5 ms`). **Metal root-cause isolation:** `places.keys` (`1,224` changed, `max_abs=1,014,309`) and `places.wires` (`2,448` changed, `max_abs=1.0143`) **already diverge on Brick 0** (`member_cut` diffs `<= 1.49e-8`), whereas `identity.basic.pi.raw_values` (`1.0`, `32` changed) and `what.W` (`0.2586`, `101` changed) only diverge on Brick 1. |
+| `4_ind_ring_pack` (`B=48 S=4`, `--pack-drain --require-warm`) | **`EXIT=0`** | **`STEADY: 115.50 words/s`** (`107.58` B1 / `125.68` B2 / `114.84` B3, **`graphs=0, round_builds=0, replay_differences={}`**, `100.0%` word units, `driver: 9,264.0 MiB`). Dynamic history slice rebinding (`PumpPrograms.py`) eliminated TorchScript `ROUND_MISS` and beat the `>115 words/s` target. |
+| `5_ind_dyn_wff_pack` (`B=48 S=4`, `0.35` watermark `9.83 GiB`) | `EXIT=1` | MPS OOM shifted out of `BreakPacket._fold` to `bin/WffCompiler.py:138` (`pin`: `torch.where(seat.view(...), value[:, None], bank)`, `Tried to allocate 400.00 MiB` at `7.88 + 1.59 > 9.83 GiB`). |
+| `6_age100_two_way` (`twoWayPump=true` + rational co-origination blend, fresh MPS `bf16` `--epochs 2 --min-age 1.00`) | **`EXIT=0`** | **PASSED in `56.40 s`** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 19/19`**, `Felix: 10/11`, `speed: 1.58`, `chart_speed: 5.15`. |
+
+**`2_mlx_native_hostprof` `pstats` breakdown (`brick-2.prof` `5.237 s` vs. `brick-3.prof` `5.867 s`, `+0.630 s`):**
+
+- `Spaces.py:11392(seat_bytes)` `.tolist()` MPS sync: `0.000 s` (B2) → **`0.260 s`** (B3, `2` calls, `130 ms`/call)
+- `MLXTraining.py:265(repeat)` `Page` (`TorchDispatchMode`) re-tracing round 1 on every warm brick: `8,218–8,234` ATen dispatches (`14,081–14,102` `_dynamo` calls) = **`~0.73 s`/brick**
+- `Models.py:14884(_lex_embed_stem)` (via `Models.py:11322(_embed_answer_texts)`): **`0.612 s`** (`2` calls on B3)
+- `FieldReverse.py:556(_reverse_core)` (`0.411–0.437 s`, `2` calls) + `Models.py:23102(charge_reading)` (`0.398–0.424 s`) + `Spaces.py:17562(_concept_rung_presence)` (`0.423–0.471 s`, `16` calls)
+- `torch.tensor` / `new_tensor` host allocations (`0.64–0.66 s`/brick): `Models.py:21965(_trial_understanding)` `0.132 s`, `SentenceAttends.py:4598(returned)` `0.103 s`, `Models.py:11707(_what_grammar_context)` `0.060 s` (`288` calls)
+- `MemberCut.py:80(observe_ordered)`: `0.139 s` (B2/B3), `0.309 s` (B0)
+- `NativeScan._run` GPU scan itself: `2.50–2.62 s` (`~310 words/s` GPU-only).
