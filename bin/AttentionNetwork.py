@@ -346,6 +346,7 @@ class AttentionNetwork(nn.Module):
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
+        self.field_delay = 2 if TheXMLConfig.get('architecture.twoWayPump', default=False) else 1
         self.downward = None
         self.field_width = 0
         if encoding.concept_dim:

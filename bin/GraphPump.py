@@ -5,6 +5,22 @@ from typing import NamedTuple
 import torch
 
 
+class ReturnPath(NamedTuple):
+    expected: torch.Tensor
+    focus: torch.Tensor
+    region: torch.Tensor
+    feedback: torch.Tensor
+
+    @classmethod
+    def capture(cls, pump):
+        return cls(pump.expected, pump.focus, pump.region, pump.feedback)
+
+    def reset(self, mask, opening):
+        fresh = ReturnPath.capture(opening)
+        return ReturnPath(*(torch.where(mask[None, :, None] if i < 2 else mask[:, None], a, b)
+                            for i, (a, b) in enumerate(zip(fresh, self))))
+
+
 class Pump(NamedTuple):
     # Physical rows, streams, evidence lanes. These describe the *next* encounter.
     expected: torch.Tensor
@@ -15,6 +31,11 @@ class Pump(NamedTuple):
     seed: torch.Tensor | None = None
     region: torch.Tensor | None = None
     compilation: object = None
+    pending: ReturnPath | None = None
+
+    def stagger(self, issued):
+        """Retire D(t) and stage D(t+1). The final stroke is already in its canvas."""
+        return issued._replace(**self.pending._asdict(), pending=ReturnPath.capture(issued))
 
     def reset(self, mask, opening):
         return Pump(self.expected if opening is None else torch.where(mask[None, :, None], opening.expected, self.expected),
@@ -24,7 +45,8 @@ class Pump(NamedTuple):
                     None if self.node is None else torch.where(mask, -1, self.node),
                     None if self.seed is None else torch.where(mask[:, None, None], 0., self.seed),
                     None if self.region is None else torch.where(mask[:, None], 0, self.region),
-                    None if self.compilation is None else self.compilation.reset(mask))
+                    None if self.compilation is None else self.compilation.reset(mask),
+                    self.pending if self.pending is None or opening is None else self.pending.reset(mask, opening))
 
 
 def opening_signals(model, walk, inputs, live):
@@ -55,10 +77,12 @@ def opening(model, walk, inputs, live):
                 region=current.new_zeros((len(current), 2), dtype=torch.long))
 
 
-def gate(percepts, expected, beta):
+def gate(percepts, expected, beta, *, two_way=False):
     """Keep the raw bank for targets. Apply modality once before Order 0."""
-    from SensoryField import encounter
-    values = encounter(percepts.values, expected[:, :, None].to(percepts.values), beta).experience
+    from SensoryField import encounter, combine_top_down
+    request = expected[:, :, None].to(percepts.values)
+    values = (combine_top_down(percepts.values, request, 1-beta) if two_way else
+              encounter(percepts.values, request, beta).experience)
     return replace(percepts, values=values)
 
 
@@ -117,6 +141,7 @@ class Ascent(NamedTuple):
     wires: torch.Tensor | None = None
     held: tuple = ()
     region: torch.Tensor | None = None
+    prediction: torch.Tensor | None = None
 
 
 def cognize(model, tick):
@@ -292,6 +317,19 @@ def bottom_rows(bank, articulation, capacity):
         projected = projected._replace(lexical=lexical._replace(
             percepts=project(lexical.percepts, len(bank) + extra.numel())))
     return addresses.masked_fill(~unique, 0), unique, projected
+
+
+class WorldReceipts:
+    """Mask both Sigma and log-Pi residuals before local accumulation."""
+    def __init__(self, sink, valid):
+        self.sink = sink
+        self.valid = valid
+
+    def append(self, receipt):
+        space, order, (rows, error, ids, inputs, cols, logs, saved, pools) = receipt
+        keep = self.valid[None, :, None, None]
+        self.sink.append((space, order, (rows, torch.where(keep, error, 0.), ids, inputs,
+                                         cols, torch.where(keep, logs, 0.), saved, pools)))
 
 
 def manifest(tick):

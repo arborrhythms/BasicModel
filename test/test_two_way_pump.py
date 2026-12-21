@@ -99,3 +99,167 @@ def test_stm_is_not_an_ascent_input_or_an_implicit_descent_seed(monkeypatch, tmp
         assert torch.equal(pump.intent(command).source, current.transpose(0, 1).unsqueeze(2))
     finally:
         model.End()
+
+
+def test_stagger_preserves_issued_pages_with_one_drain_and_resets_by_lane():
+    from GraphPump import Pump, ReturnPath
+    def page():
+        return Pump(torch.rand(3, 2, 2), torch.rand(8, 2, 2), torch.rand(2, 4),
+                    region=torch.randint(10, (2, 2)))
+    idle = page()
+    state = idle._replace(pending=ReturnPath.capture(idle))
+    commands = [page() for _ in range(3)]
+    for prior, issued in zip([idle, *commands], [*commands, idle], strict=True):
+        state = state.stagger(issued)
+        for got, expected in zip(ReturnPath.capture(state), ReturnPath.capture(prior), strict=True):
+            assert torch.equal(got, expected)
+        reset = state.reset(torch.tensor([True, False]), idle)
+        assert torch.equal(reset.pending.expected[:, 0], idle.expected[:, 0])
+        assert torch.equal(reset.pending.expected[:, 1], issued.expected[:, 1])
+
+
+def test_will_cannot_create_observations_or_update_world_weights():
+    from SensoryField import combine_top_down
+    from GraphPump import WorldReceipts
+    from LocalLearning import sigma_updates
+    absent = torch.zeros(2)
+    goal = torch.tensor([1., 0.])
+    assert torch.equal(combine_top_down(absent, goal, .5), absent)
+    assert torch.equal(goal - absent, goal)
+    assert torch.equal(combine_top_down(torch.ones(2), goal, .5), goal)
+    assert torch.equal(combine_top_down(torch.ones(2), torch.ones(2), .5), torch.ones(2))
+    sink = []
+    error = goal.view(1, 1, 1, 2)
+    # Even a nonzero delay/bias input must receive no weight change.
+    WorldReceipts(sink, torch.tensor([False])).append(
+        (None, 1, (None, error, None, torch.ones_like(error), None, error, None, ())))
+    _, masked, _, inputs, _, logs, _, _ = sink[0][2]
+    assert not logs.any()
+    valid = torch.ones(1, dtype=torch.bool)
+    for update in sigma_updates(inputs, valid, masked, valid, torch.tensor([0]), 1, True):
+        assert not update.any()
+
+
+def test_two_way_real_ascent_uses_the_matching_held_orders(monkeypatch, tmp_path):
+    import GraphPump
+    from pathlib import Path
+    from Models import BaseModel
+    from data import Data, SentenceStreamDataset
+    from Assessment import begin_echo_lesson
+    from test_item10_sentence_bricks import _install_space_cut
+    config = tmp_path / 'stagger.xml'
+    base = Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml'
+    config.write_text(base.read_text().replace('<architecture>',
+        '<architecture><twoWayPump>true</twoWayPump>').replace('<training>',
+        '<training><noBackprop>true</noBackprop><sigmaPiCostCritic>true</sigmaPiCostCritic>'))
+    model, _ = BaseModel.from_config(str(config), data=Data())
+    try:
+        assert model.two_way_pump
+        begin_echo_lesson(model, include_act=True)
+        model.environment.teacher = None
+        model.train()
+        model.ergodic = False
+        model._install_unit_span_fn()
+        _install_space_cut(monkeypatch, model)
+        data = model.inputSpace.data
+        data.train_input = ['alpha beta', 'gamma']
+        ds = SentenceStreamDataset(data.train_input, 1)
+        monkeypatch.setattr(data, 'has_supervised_outputs', False)
+        monkeypatch.setattr(data, 'data_loader', lambda *a, **kw: NS(dataset=ds))
+        ascent, descent = model.forward, model.reverse
+        issued, received, gates, resets = [], [], [], {}
+        from SentenceAttends import Attends
+        clocks = []
+        pump_up = Attends._pump_up
+        def observe(reader, state, rounds, inputs, carry, live, sent_idx, active, *args):
+            clocks.append(active.clone())
+            return pump_up(reader, state, rounds, inputs, carry, live, sent_idx, active, *args)
+        monkeypatch.setattr(Attends, '_pump_up', observe)
+        reset = GraphPump.Pump.reset
+        def rollover(pump, mask, opening):
+            resets[len(received)] = (mask.detach().clone(), opening.expected.clone())
+            return reset(pump, mask, opening)
+        monkeypatch.setattr(GraphPump.Pump, 'reset', rollover)
+        def up(cmd, *a, **kw):
+            result = ascent(cmd, *a, **kw)
+            if isinstance(cmd, GraphPump.Ascent):
+                gates.append(cmd.expectation.clone())
+                issued.append(result[-1])
+            return result
+        def down(cmd, *a, **kw):
+            result = descent(cmd, *a, **kw)
+            if isinstance(cmd, GraphPump.Descent):
+                received.append((cmd.held, result[2].clone()))
+            return result
+        monkeypatch.setattr(model, 'forward', up)
+        monkeypatch.setattr(model, 'reverse', down)
+        # The eager CPU shortcut can retire a two-action sentence before
+        # its first delayed gate is read. Exercise the device schedule.
+        from HostReads import accelerator_rules
+        with accelerator_rules():
+            model.runEpoch(optimizer=model.getOptimizer(), batchSize=1, split='train', max_batches=1)
+        assert len(issued) == len(received) >= 3
+        for sent, (held, _) in zip(issued, received, strict=True):
+            assert held and all(x is y for x, y in zip(held, sent, strict=True))
+        for index, gate in enumerate(gates[2:], 2):
+            expected = received[index - 2][1]
+            # A rollover invalidates both pages of the outgoing episode.
+            for turn in (index - 1, index):
+                if turn in resets:
+                    mask, opening = resets[turn]
+                    expected = torch.where(mask[None, :, None], opening, expected)
+            # The fixed schedule still evaluates padding after the lane
+            # closes, but choose_each must freeze both carry pages there.
+            expected = torch.where(clocks[index - 1][None, :, None], expected, gates[index - 1])
+            assert torch.equal(gate, expected.clamp(0, 1)), index
+    finally:
+        model.End()
+
+
+def test_concurrent_cost_chunks_split_a_wide_time_slab_without_splitting_actions():
+    from ViterbiCredit import CostTape
+    from AttentionNetwork import OperatorCritic
+    from LocalLearning import cost_proposals
+    net = OperatorCritic(('a', 'b', 'c'), 12, hidden=8, normalized=True)
+    tape = CostTape.empty(torch.empty(0), 2, 9, 12).parallel(8)
+    tape.state.normal_()
+    tape.action.random_(0, 3)
+    tape.concurrent.random_(-1, 3)
+    tape.active.fill_(True)
+    targets = torch.rand_like(tape.cost)
+    def evaluate(limit):
+        buffers = [torch.zeros_like(p) for p in (net.cost_pi, net.cost_sigma, net.bias)]
+        return (*cost_proposals(net, tape, targets, buffers, chunk_rows=limit), *buffers)
+    torch.testing.assert_close(evaluate(24), evaluate(1024))
+
+
+def test_binding_interaction_needs_four_matched_prefixes():
+    from learning_factorial import binding_interaction, contrasts
+    def pair(count, loss):
+        return [dict(lane_counts=[n], words=4, input_reconstruction=loss) for n in (1, count)]
+    cells = {'1000': pair(1, .5), '1001': pair(1, .625),
+             '1010': pair(2, .25), '1011': pair(2, .5)}
+    assert binding_interaction(contrasts(cells)) == {'10': [.125, None]}
+    del cells['1001']
+    assert binding_interaction(contrasts(cells)) == {}
+
+
+def test_two_clock_field_credit_requires_a_live_unbroken_episode(monkeypatch):
+    import LocalLearning as learning
+    from AttentionNetwork import OperatorCritic
+    from ViterbiCredit import CostTape
+    critic = OperatorCritic(('read',), 12, normalized=True)
+    network = NS(critic=critic, downward=object(), write=None, width=4, field_width=4, field_delay=2)
+    state = torch.rand(3, 3, 12)
+    tape = CostTape.empty(state, 3, 3, 12)._replace(
+        state=state, active=torch.tensor([[True]*3, [True, True, False], [True]*3]),
+        episode=torch.tensor([[0, 0, 0], [0, 1, 0], [0, 1, 0]]))
+    dx = torch.zeros_like(state)
+    dx[2, :, -7:-3] = .5
+    monkeypatch.setattr(learning, 'cost_proposals', lambda *a: (torch.zeros_like(critic.coverage), dx))
+    signals = []
+    monkeypatch.setattr(learning, 'real_target', lambda _, x, change, submit: signals.append((x, change)))
+    learning.LocalTrainingStep(.01).cost_credit(network, tape, tape.cost)
+    (issued, correction), = signals
+    assert torch.equal(issued, state[0, :, :4])
+    assert torch.equal(correction, torch.tensor([[.5]*4, [0.]*4, [0.]*4]))

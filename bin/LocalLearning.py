@@ -339,11 +339,14 @@ class LocalTrainingStep:
         # write. Never send credit to the encoder or through a rollover.
         if getattr(network, 'downward', None) is not None:
             # The critic's paired field coordinates immediately precede phase.
-            linked = tape.active[1:] & tape.active[:-1] & (tape.episode[1:] == tape.episode[:-1])
+            lag = getattr(network, 'field_delay', 1)
+            linked = tape.active[lag:] & tape.active[:-lag] & (tape.episode[lag:] == tape.episode[:-lag])
+            if lag == 2:
+                linked = linked & tape.active[1:-1] & (tape.episode[1:-1] == tape.episode[:-2])
             width = network.field_width
-            change = dx[1:, :, -width-3:-3]
+            change = dx[lag:, :, -width-3:-3]
             correction = torch.where(linked[..., None], change, 0.).clamp(-1., 1.)
-            real_target(network.downward, tape.state[:-1, :, :network.width].flatten(0, 1),
+            real_target(network.downward, tape.state[:-lag, :, :network.width].flatten(0, 1),
                         correction.flatten(0, 1), self.q)
         if network.write is not None:
             hidden, own = network.width, network.own
