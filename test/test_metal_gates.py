@@ -49,11 +49,15 @@ def test_repeat_describes_round_temporaries_without_allocating_their_storage():
         x, = state
         z = x.repeat(4, 1)
         observed.extend((x, z))
-        return (z[:len(x)] + 1,)
+        noise = torch.empty_like(x).uniform_()
+        return (torch.where(noise > .5, z[:len(x)] + 1, -1.),)
     x = torch.rand(8, 8)
     with Page(SimpleNamespace(backend='mlx-brick')) as page:
         result, = page.repeat(step, (x,), 2, None)
     assert result.device == x.device and result.shape == x.shape
+    assert id(observed[0]) not in page.values
+    assert all(not isinstance(inp, FakeTensor) for inp in page.inputs.values())
+    assert "device(type='meta')" not in repr(page.graph.rounds[0].slots)
     assert all(isinstance(t, FakeTensor) and t.device == x.device for t in observed)
     assert all(t.untyped_storage().device.type == 'meta' for t in observed)
 
