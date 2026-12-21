@@ -292,3 +292,38 @@ def test_typed_transient_key_is_numeric_inside_training_scope():
         assert by_id[int(grant.clone())] == key
         assert mtm.entries[key].transient is grant
     assert by_id[mtm.entries[key].transient] == key
+
+
+def test_seat_resolution_bounds_scratch_and_keeps_duplicate_actors():
+    from ReferenceLedger import E_BIRTH, E_NATIVE, V_CODE, V_ROLE, V_SEAT, N_MENTION
+    from torch.utils._python_dispatch import TorchDispatchMode
+    ledger = _mtm(512).reference_ledger
+    ledger.entry_live[:3] = True
+    ledger.entry_rows[:3, E_KEY] = torch.tensor([10, 11, 12])
+    ledger.entry_rows[:3, E_BIRTH] = torch.tensor([9, 4, 6])
+    ledger.entry_rows[:3, E_NATIVE] = torch.tensor([70, 70, 71])
+    ledger.name_live[0] = True
+    ledger.name_rows[0, N_MENTION] = 30
+    ledger.name_rows[0, N_TOKEN] = 12
+    ledger.event_live[:259] = True
+    ledger.event_rows[:259, V_CODE] = 20
+    ledger.event_rows[:259, V_SEAT] = 1
+    ledger.event_rows[:259, V_ROLE] = 0
+    ledger.event_rows[256:259, V_SEAT] = 0
+    ledger.event_rows[257:259, V_CODE] = torch.tensor([30, 11])
+    codes = torch.tensor([20, 30, 11, 20, 20, 20]).expand(2048, -1)
+    identities = torch.tensor([-1, -1, -1, -1, 70, 71]).expand_as(codes)
+    flags = torch.arange(6)
+    scratch = []
+
+    class Storage(TorchDispatchMode):
+        def __torch_dispatch__(self, op, types, args=(), kwargs=None):
+            out = op(*args, **(kwargs or {}))
+            if torch.is_tensor(out) and not op._schema.returns[0].alias_info:
+                scratch.append(out.numel() * out.element_size())
+            return out
+
+    with Storage():
+        result = ledger.resolve_seats(codes, identities, flags == 3, flags < 3)
+    assert torch.equal(result, torch.tensor([1, 2, 1, -1, -1, 2]).expand_as(codes))
+    assert max(scratch) <= 4 << 20
