@@ -11880,3 +11880,24 @@ Final combined CPU run after the frontier launch changes passed **304 tests** wi
 ```sh
 python -m pytest -q test/test_two_way_pump.py test/test_resident_mlx.py test/test_attention_downward.py test/test_no_backprop_everywhere.py test/test_parallel_wff.py test/test_single_pump.py test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py --tb=short
 ```
+
+## Codex two-way pump landing & ArborStudio MPS/MLX gate (`b6e0a38fef` + held Claude Stage A trial)
+
+Integrated `origin/codex/two-way-pump-stage` (`b3f1d6ecab`) onto `b9a60f6b62` at `b6e0a38fef`. Tested a local trial merge with `origin/claude/attention-stage-a` (`1e08358000`) at `81929214d9` (`199/201` targeted CPU passed, only untracked `Spaces 2.py` in `test_model_defaults` and a 1-arg `_pump_up` monkeypatch in `test_two_way_pump.py`, fixed and rerun **`12/12` passed** including `test_assessment.py` `reading_forest`/`restores`).
+
+**Option 1 decision (2026-12-20):** Keep **Codex (`b6e0a38fef`)** on `main` (fresh MPS `bf16` `age 1.00` **PASSED**) and hold `claude/attention-stage-a` off `main` until its two ArborStudio regressions below are fixed.
+
+### ArborStudio MPS `bf16` / native MLX results (`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`)
+
+- **Codex-only `b6e0a38fef` fresh `age 1.00` (`Teacher.py --gate --model data/MM_early.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic`):** **PASSED (`EXIT=0`) in `59.75 s`** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 19/19`**, `Felix: 10/11`, `speed: 1.56`, `chart_speed: 4.91`.
+
+| Gate (trial `81929214d9`, Codex + Claude Stage A) | Status | Key numbers & findings |
+| --- | --- | --- |
+| `1_mlx_native` (`B=48 S=4`, 4 bricks) | `EXIT=0` | `152.93` agg / `158.99` "steady" (`181.92` B0 → `170.62` B1 → `164.25` B2 → **`144.53` B3**), `rebuilt=False × 4`, `100.0%` word units, `1,262.0 MiB` MLX peak. **Not yet steady:** `mlx.execute_s` grew `2.23 → 2.65 s` as active rows filled `2048 → 8124` (cap `8140`), and host/commit time jumped **`2.25 → 2.91 s` (+0.66 s)** at B3 — run 8–10 bricks and profile commit. |
+| `2_dyn_metal` (`mlx-native --dynamic --parallel-wff`) | `EXIT=1` | **Cleared `logit` and new Metal `wff_tail` kernel end-to-end.** Remaining diff is numeric `parameters` only (`wff_composer.weight` `6.96e-6`, `sigma.0.x` `0.0556`). |
+| `3_mlx_brick` (`B=2`, 32 rounds) | `EXIT=1` | Still diverges on `reconstruction`/`strokes`/`parameters`: `identity.basic.pi.raw_values` (`max_abs=1.0`, `32` changed), `what.W` (`max_abs=0.2586`, `101` changed). |
+| `4_ind_ring_pack` (`B=48 S=4`, `--pack-drain`) | `EXIT=1` | **Cleared Brick-1 Inductor recompile (`graphs=0` on B1–B3).** `104.61` B1 / `99.30` B2 / `111.03` B3 `words/s`, `100.0%` word units; `--require-warm` tripped only on TorchScript `PumpPrograms.py` `ROUND_MISS` (`round_builds=1`, slice `368→372` / `459→464`). |
+| `5_ind_round` (`inductor-round`, `depth=2`) | `EXIT=1` | **Cleared `bitwise_and` Metal crash.** Runs end-to-end with numeric rounding on `parameters` only (`2.5e-4` order 0 down to `2.8e-10` order 3). |
+| `6_ind_dyn_wff_pack` (`B=48 S=4`) | `EXIT=1` | Still OOM at `0.35` watermark (`8.46 + 1.54 > 9.83 GiB` in `BreakPacket._fold`). |
+| `7_opt_in_stages` (`B=4`, 2 bricks) | `EXIT=1` | **`7/9` passed** (`expectation`, `isolation`, `base-b4`, `project-b4`, `sensory-b4`, `combined-b4`, `producer-b4`). `four-b4` **cleared `bf16` matmul mismatch** (`graphs=1` on B1 legacy). `three-b4` hit Claude Stage A bug: `AttributeError: 'AttentionRound' object has no attribute 'percepts'` (`bin/SentenceAttends.py:2621`). |
+| `8_age100` (fresh MPS `bf16`, `--epochs 2`) | `EXIT=1` | **`achieved_age: 0.75` (`137.57 s`)** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 17/19`** (plateaued at `17/19` across both echo epochs). Bisected cleanly to Claude Stage A (`b6e0a38fef` passed `19/19`). |
