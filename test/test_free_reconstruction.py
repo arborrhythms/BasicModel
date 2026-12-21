@@ -31,21 +31,24 @@ def test_free_trial_uses_no_reference_or_offsets_and_keeps_identity_audit(monkey
     from test_mm_xor import _fresh_model
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model, _, data = _fresh_model(str(Path(Models.__file__).resolve().parents[1]/'data/XOR_grammar.xml'))
-    original = model.reverse
+    # The pump's descent is the sentence's reconstruction (23087a81f7): the
+    # opening look renders the pump's prediction at the sentence's readings
+    # through SentenceField.reconstruction, on a blank carrier of its own.
+    import SentenceField
+    original = SentenceField.reconstruction
     calls=[]
-    def observe(carrier, *, field):
-        if field is None:  # a pump's own command, not the reconstruction
-            return original(carrier, field=None)
-        assert field.percepts is None
+    def observe(reader, field):
+        assert reader is model and field.percepts is None
         # No saved leaves, journal or input spans enter the decoder. The
-        # two faces are a pure function of this explicitly supplied field.
-        returned = original(carrier, field=field)
-        altered = original(carrier.carrier_like(), field=field)
+        # two faces are a pure function of this explicitly supplied field
+        # and the prediction the pump returned with it.
+        returned = original(reader, field)
+        altered = original(reader, field)
         torch.testing.assert_close(returned.materialize(), altered.materialize())
         torch.testing.assert_close(returned._reconstruction_percepts, altered._reconstruction_percepts)
         calls.append(field)
         return returned
-    monkeypatch.setattr(model, 'reverse', observe)
+    monkeypatch.setattr(SentenceField, 'reconstruction', observe)
     registries = []
     path_cost = model._sentence_path_cost
     def observe_registry(*args, **kwargs):

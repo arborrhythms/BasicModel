@@ -575,6 +575,15 @@ def _packed_packet(monkeypatch, sentences, batch, config=None):
     model, _ = BaseModel.from_config(str(config), data=data)
     try:
         model.train()
+        # The batch is supplied here, by a loader that gives ``batch`` streams
+        # whatever is asked of it. The configuration sizes its streams to
+        # memory (``batchSize`` 0): 29 on this host alone, 8 or 4 under the
+        # bounded runner's 8 GiB worker cap, where ``batch`` either exceeds
+        # the streams or equals the estimate and the first epoch calibrates
+        # at one stream against this loader's ``batch``. Size the model to
+        # the batch it is given, as a driver does once it has calibrated.
+        model.resize_streams(batch)
+        model.set_run_marks(batch_size_calibrated=True)
         model._install_unit_span_fn()
         _install_space_cut(monkeypatch, model)
         model.sentences_per_brick = sentences
