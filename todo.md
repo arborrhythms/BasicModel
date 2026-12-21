@@ -109,7 +109,7 @@ Standing rules:
     - [ ] **`mlx-brick` Metal divergence.** Now isolated upstream of `Places.meet` at `56e070eeeb` (`Brick 0 place_trace.00004.where_columns`: `0.54905629` vs `0.00981431`, `max_abs=1.0143`, `3,696` changed).
     - [ ] **Per-round lowering costs in `NativeScan._lower` / `compile_step`.** `int64` scatter narrowing with `mx.all` check, 3-slice `concatenate` on 64-bit slice updates, `searchsorted` gather chain, and `topk` full `argsort` (vs. `argpartition`). Count how often each fires per round before changing any.
     - [ ] **Host work outside MLX.** Symbol address lookup, POS value prep, `present()`, pre-drawn per-tick RNG, stroke journal flush, and packet checks — measure each share inside `outside_execute_s`.
-    - [ ] **ExecuTorch 1.6.0 `mlx` delegate check.** Confirm whether the installed `executorch` `mlx` delegate invokes `mx.compile` (native `mlx.core` already bypasses it; assigned to Claude).
+    - [x] **ExecuTorch 1.6.0 `mlx` delegate check (Claude, 2026-12-21).** It does not call `mx.compile`: the delegate interprets its own instruction list over lazy `mlx::core` arrays and evaluates once at the end of `execute` ([evidence](doc/Testing.md#executorch-160-mlx-delegate-interpretation-not-mxcompile)).
     - *Fixed by MLX, not ours to change:* `mx.compile` has no optimization levels; fusion covers elementwise work only (depth `<= 11`, `<= 24` arrays); `shapeless` cannot be used because lowering bakes recorded shapes into `reshape`, `zeros`, and `broadcast_to`; the tick loop stays in Python because one unrolled 72-round program spent over 3 minutes compiling.
   - [ ] Bug fixes & test hygiene moved to [FutureWork (Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
 

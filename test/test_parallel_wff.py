@@ -187,7 +187,11 @@ def test_live_lexical_close_runs_inside_one_pump(tmp_path, monkeypatch):
     try:
         begin_echo_lesson(model)
         model.eval()
-        nominate(model, ('alpha',))
+        # A one-letter word: its letter and its word are the same extent, so one
+        # enqueue covers it whichever occurrence the untrained field prefers.
+        # A longer word read letter by letter leaves a forest that this
+        # grammar, which has no binary operator, cannot close.
+        nominate(model, ('a',))
         events = []
         published = []
         def trace(name):
@@ -215,7 +219,7 @@ def test_live_lexical_close_runs_inside_one_pump(tmp_path, monkeypatch):
             return result._replace(scores=scores, idle=torch.zeros_like(result.idle))
         monkeypatch.setattr(AttentionNetwork, 'decide', forced)
         with torch.no_grad(), accelerator_rules():
-            model.understand(model.inputSpace.prepInput(['alpha']))
+            model.understand(model.inputSpace.prepInput(['a']))
         assert events == ['cognize','apply','imagine'] * len(published)
         assert len(published) >= 2
         assert published[-1][0,1] == 1
