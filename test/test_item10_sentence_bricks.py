@@ -90,7 +90,6 @@ def test_stage_boundary_pads_then_resumes():
     assert len(ticks2) == 1 and ticks2[0][0] == ['c', 'd']
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_snapshot_consumes_previous_unit_and_keeps_replacement(monkeypatch):
     from test_item11_joint_candidates import student
     from SentenceAttends import Attends
@@ -233,40 +232,6 @@ def test_one_slot_preserves_forward_and_gradients():
     torch.testing.assert_close(actual, grads, atol=0, rtol=0)
 
 
-@pytest.mark.usefixtures('serial_loop')
-def test_serial_checkpoint_loads_with_zero_idle_heads(monkeypatch):
-    from AttentionNetwork import AttentionNetwork
-    from util import TheXMLConfig
-
-    class Encoding:
-        fields_width = 8
-        proprio_width = 8
-        stm_width = 8
-        concept_dim = 0  # no codebook to look down on
-
-    class Menu:
-        _menu_rows = torch.arange(8)
-
-    encoding, menu = Encoding(), Menu()
-    original = TheXMLConfig.get
-    enabled = False
-
-    def setting(name, *args, **kwargs):
-        return enabled if name == 'architecture.pipelinedRounds' else original(name, *args, **kwargs)
-
-    monkeypatch.setattr(TheXMLConfig, 'get', setting)
-    serial = AttentionNetwork(encoding, menu, width=8)
-    for name in ('idle_head', 'idle_bias', 'progress_idle'):
-        assert name not in serial.state_dict()
-    enabled = True
-    staged = AttentionNetwork(encoding, menu, width=8)
-    staged.load_state_dict(serial.state_dict(), strict=True)
-    assert not staged.idle_head.count_nonzero()
-    assert not staged.idle_bias.count_nonzero()
-    assert not staged.progress_idle.count_nonzero()
-    serial.load_state_dict(staged.state_dict(), strict=True)
-
-
 def test_dependent_documents_keep_full_occupancy_across_ticks():
     ds = SentenceStreamDataset(list('abcdefgh'), 2, document_ids=[0, 0, 1, 2, 3, 4, 5, 6])
     ticks = ds.sentence_brick(4, max_bytes=1)
@@ -381,7 +346,6 @@ def test_pipelined_stage_selection_and_progress_idle_aot_fullgraph():
                                torch.autograd.grad(ref[1], params, allow_unused=True), rtol=0, atol=0)
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_eager_compose_skips_inactive_field_operators_with_fixed_parity(monkeypatch):
     from Assessment import begin_echo_lesson
     from Attention import ComposeRounds
@@ -557,9 +521,7 @@ def test_sentence_stream_brick_packing_capacity_and_rewind():
     assert b1_again.lane_texts == [['b0'], ['b1']]
 
 
-@pytest.mark.parametrize('policy', ['serial', 'three', 'four'])
-@pytest.mark.usefixtures('serial_loop')
-def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp_path, policy):
+def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp_path):
     from pathlib import Path
     from Assessment import begin_echo_lesson
     import Attention
@@ -575,11 +537,6 @@ def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp
     ]
     cfg_path = tmp_path / 'mm_early_b2.xml'
     base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
-    if policy != 'serial':
-        stages = '<pipelinedRounds>true</pipelinedRounds>'
-        if policy == 'four':
-            stages += '<laggedRounds>true</laggedRounds>'
-        base_xml = base_xml.replace('<architecture>', '<architecture>' + stages)
     cfg_path.write_text(
         base_xml
         .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
@@ -650,7 +607,6 @@ def test_stream_brick_lane_recycling_first_done_stop_and_rewind(monkeypatch, tmp
             return orig_choose_look(forced, left, push_open=push_open, open_rows=open_rows, **kw)
 
         monkeypatch.setattr(reducer, 'choose_look', deterministic_choose_look)
-        # Also force deterministic selection on serial mode if pipelinedRounds=False
         def passthrough_stage(*a, **kw):
             return original_stage(*a, **kw)
         monkeypatch.setattr(Attention, 'stage_choices', passthrough_stage)
@@ -896,50 +852,6 @@ def test_stream_brick_rollover_emits_zero_sentence_attends_host_reads(monkeypatc
         model.End()
 
 
-def test_stream_brick_synchronous_rounds_rollover(monkeypatch, tmp_path):
-    """Synchronous rounds cleanly reset carry state across multi-sentence lane rollovers."""
-    from pathlib import Path
-    from Assessment import begin_echo_lesson
-    from Models import BaseModel
-    from data import Data
-
-    texts = ['a', 'b', 'c', 'd']
-    cfg_path = tmp_path / 'mm_sync_rollover.xml'
-    base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
-    base_xml = base_xml.replace(
-        '<architecture>',
-        '<architecture><sensoryField>true</sensoryField><synchronousRounds>true</synchronousRounds><pipelinedRounds>true</pipelinedRounds>',
-    )
-    cfg_path.write_text(
-        base_xml
-        .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
-        .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>16</attentionBudget>')
-    )
-    model, _ = BaseModel.from_config(str(cfg_path), data=Data())
-    model._tensor_peer_while_eager = True
-    try:
-        begin_echo_lesson(model, include_act=True)
-        model.environment.teacher = None
-        model.train()
-        model.ergodic = False
-        model._install_unit_span_fn()
-        _install_space_cut(monkeypatch, model)
-        model.inputSpace.data.train_input = list(texts)
-        ds = SentenceStreamDataset(texts, 2)
-        model.sentences_per_brick = 2
-        opt = model.getOptimizer()
-        monkeypatch.setattr(model, '_place_observations', lambda *a, **kw: None)
-        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
-        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda *a, **kw: type('L', (), {'dataset': ds})())
-
-        model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
-        assert model._last_stream_completed is not None
-        assert sum(model._last_stream_completed) >= 2
-    finally:
-        model.End()
-
-
-@pytest.mark.usefixtures('serial_loop')
 def test_stream_brick_window_parity_and_host_reads(monkeypatch, tmp_path, eager_reading):
     """Active-sentence bank windowing matches unwindowed narrow() and adds zero in-loop host reads."""
     from pathlib import Path
@@ -1046,5 +958,3 @@ def test_stream_brick_window_parity_and_host_reads(monkeypatch, tmp_path, eager_
         assert _loop_reads(hr) == {}
     finally:
         model.End()
-
-

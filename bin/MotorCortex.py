@@ -189,8 +189,6 @@ class MotorNetwork(nn.Module):
         self.query_width = self.concept_dim or max(1, self.rows)
         self.stages = nn.ModuleList()
         inputs = self.fields_width + 8 + encoding.proprio_width + encoding.stm_width
-        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
-        self.four_lane = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4
         self.sparse = SparseMotor(self.fields_width, encoding.proprio_width, self.query_width + WHERE_WIRES)
 
         # Keep the extra input channels silent until the first update,
@@ -299,8 +297,7 @@ class MotorNetwork(nn.Module):
         for i, stage in enumerate(self.stages):
             value = stage(lanes)
             if i + 1 < len(self.stages):
-                lanes = value.clamp(0., 1.) if self.four_lane else torch.stack(
-                    (value, -value), dim=-2).clamp_min(0.)
+                lanes = value.clamp(0., 1.)
         return value.split((self.query_width, WHERE_WIRES), dim=-1)
 
     def _cursor(self, displacement, grid, count, capacity, at=None):

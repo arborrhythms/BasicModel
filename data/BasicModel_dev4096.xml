@@ -5,7 +5,6 @@
        Preserve BasicModel feature widths with smaller storage limits. Start with
        2048 active concept rows and grow to 4096 within this checkpoint. -->
   <architecture>
-    <pipelinedRounds>false</pipelinedRounds>
     <!-- Keep traversal separate from the symbolic iteration budget. -->
 
     <bindingDepth>4</bindingDepth>

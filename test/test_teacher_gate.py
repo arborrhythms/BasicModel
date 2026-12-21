@@ -80,7 +80,8 @@ def test_gate_requires_clean_reload_and_keeps_training_disjoint(tmp_path, monkey
         assert Path(args[0]) == output/'student.xml'
         recipe = ElementTree.parse(args[0])
         assert recipe.findtext('architecture/training/batchSize') == '16'
-        assert recipe.findtext('architecture/singlePump') == 'true'
+        # The single pump is the only loop: the recipe names no switch for it.
+        assert recipe.find('architecture/singlePump') is None
         students.append(Student())
         return students[-1], {}
 

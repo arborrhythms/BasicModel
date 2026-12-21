@@ -213,7 +213,6 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         model.End()
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_state(tmp_path, monkeypatch):
     model = _small_model(tmp_path, monkeypatch)
     try:

@@ -256,7 +256,6 @@ def test_native_history_reserves_only_reachable_seats_at_production_capacity():
         assert columns['evidence'].nbytes == 5505024
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypatch, taught_models):
     from LookForecast import LookForecast
     from SentenceAttends import Attends

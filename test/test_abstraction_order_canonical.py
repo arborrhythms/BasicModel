@@ -155,7 +155,6 @@ def test_radix_multibyte_percept_stamps_sigma():
     assert int(cb.fold_sequence(chunk)[0]) == Codebook.FOLD_SIGMA
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_forward_keeps_the_property_basis_without_a_word_analysis_dictionary(monkeypatch):
     m = _model()
     # The words reach WholeSpace's analysis when a push puts them on the tree;

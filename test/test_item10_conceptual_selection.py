@@ -78,7 +78,6 @@ def test_equal_mass_implications_and_unexpected_evidence_can_change_choice(monke
     assert not implications[:, 2].any() and not contrary[:, 2].any()
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_live_menu_enqueue_and_thought_do_not_project(tmp_path, monkeypatch):
     from RoundProfile import measure
     from test_item14_tree_operators import supplied, leaves
@@ -131,7 +130,6 @@ def test_mixed_projection_demand_uses_one_dispatch_packet():
 
 
 @pytest.mark.parametrize('speak', [False, True])
-@pytest.mark.usefixtures('serial_loop')
 def test_fixed_schedule_looks_once_and_preserves_reconstruction(monkeypatch, speak):
     from Assessment import begin_echo_lesson
     from Attention import ComposeRounds

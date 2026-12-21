@@ -52,7 +52,6 @@ def test_7_incremental_word_forecast_follows_arrival_order(monkeypatch):
 
 @pytest.mark.usefixtures('eager_reading', 'taught_models')
 @pytest.mark.parametrize('leave_first', [False, True])
-@pytest.mark.usefixtures('serial_loop')
 def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     import Attention
     import ModelAttention
@@ -193,16 +192,17 @@ def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_r
     from reading_fixtures import read_in_source_order
     model = build_model(tmp_path, word_capacity=8)
     read_in_source_order(model, monkeypatch)
-    calls = []
-    chooser = model._stm_reducer()
-    choose_look = chooser.choose_look
-    def observed(*args, **kwargs):
-        calls.append(None)
-        return choose_look(*args, **kwargs)
-    monkeypatch.setattr(chooser, 'choose_look', observed)
+    # The model's debug file records each round's choice: the chooser is not patched to count them.
+    import DebugTrace
+    debug = tmp_path / 'debug.jsonl'
+    DebugTrace.configure(debug)
     raw = model.inputSpace.prepInput(['first second last'])
-    with torch.no_grad():
-        model._lex_embed_stem(raw)
+    try:
+        with torch.no_grad():
+            model._lex_embed_stem(raw)
+        calls = DebugTrace.read(debug, 'choose')
+    finally:
+        DebugTrace.close()
     reading = model._attention_words
     spans = model._attention_spans  # a delimiter is read, with its extent
     live = spans[..., 1] > spans[..., 0]

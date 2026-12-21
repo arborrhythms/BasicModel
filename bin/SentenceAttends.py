@@ -75,6 +75,7 @@ def staged_clauses(record):
             for b in range(valid.shape[0])]
 import torch
 from util import witness_dtype
+import DebugTrace
 import GraphPump
 from HostReads import free
 from RoundTensors import choose_each
@@ -844,50 +845,6 @@ class AttendBuffer(NamedTuple):
         return self if self.surface is None else self._replace(surface=self.surface.blink(lanes))
 
 
-class RoundCheckpoint:
-    """CPU eager restart at a registered tick, given the same pre-sentence state.
-
-    Attach to model.round_checkpoint for one sentence. Save state_dict() alongside
-    the pre-sentence model, optimizer, input and RNG. Replay reconstructs autograd
-    links before continuing, without applying a second loss or optimizer update.
-    """
-    def __init__(self, tick, saved=None):
-        if tick < 1:
-            raise ValueError("checkpoint requires a completed tick")
-        self.tick = tick
-        self.saved = saved
-        self.verified = False
-
-    def start(self):
-        self.verified = False
-        if self.saved is not None:
-            if self.saved['tick'] != self.tick:
-                raise ValueError("wrong registered tick")
-            torch.set_rng_state(self.saved['opening'])
-        self.opening = torch.get_rng_state()
-
-    def commit(self, carry):
-        from torch.utils._pytree import tree_leaves
-        if int(carry[0][0].turn) != self.tick + 1:
-            return
-        tensors = [t.detach() for t in tree_leaves(carry) if torch.is_tensor(t)]
-        if self.saved is None:
-            self.saved = dict(tick=self.tick, opening=self.opening, rng=torch.get_rng_state(),
-                              carry=[t.clone() for t in tensors])
-        else:
-            torch.testing.assert_close(tensors, self.saved['carry'], rtol=0, atol=0, equal_nan=True)
-            torch.set_rng_state(self.saved['rng'])
-        self.verified = True
-
-    def finish(self):
-        if not self.verified:
-            raise RuntimeError("sentence ended before registered checkpoint")
-
-    def state_dict(self):
-        self.finish()
-        return self.saved
-
-
 class Attends:
     """One path's looks and grammar decisions; words arrive on demand."""
 
@@ -1057,7 +1014,12 @@ class Attends:
                 if not torch.compiler.is_compiling():
                     owner._mark_owner_sparse_dynamic(self.present.device)
                 self._run_compose_loop()
-            return self.end()
+            reading = self.end()
+            if DebugTrace.on():
+                DebugTrace.write('reading', actions=getattr(reading, 'actions', None),
+                                 accepted=getattr(reading, 'accepted', None), looks=getattr(reading, 'looks', None),
+                                 descended=getattr(reading, 'descended', None))
+            return reading
         finally:
             stm.look_history = previous
             self.compose_state = None
@@ -1729,13 +1691,7 @@ class Attends:
         else:
             stream_carry = None
             init_cur_live = None
-        from Attention import RegisteredRound
         sync = getattr(s.attention_network, 'synchronous_rounds', False)
-        lagged = getattr(s.attention_network, 'lagged_rounds', False)
-        checkpoint = (getattr(self.model, 'round_checkpoint', None)
-                      if lagged and not fixed_schedule and inputs.current.device.type == 'cpu' else None)
-        if checkpoint is not None:
-            checkpoint.start()
         pump = getattr(self.model, 'single_pump', False)
         stagger = pump and getattr(self.model, 'two_way_pump', False)
         parallel = pump and getattr(self.model, 'parallel_wff', False)
@@ -1765,9 +1721,6 @@ class Attends:
         else:
             rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer,
                                         pool_carry=pool_carry, rem_carry=rem_carry, cur_live=init_cur_live)
-        if lagged:
-            episode = stream_carry[0] if stream_carry is not None else self.present.long() * 0
-            rounds = (*rounds, RegisteredRound.issue(rounds, episode))
         viterbi_enabled = bool(getattr(s.attention_network, 'viterbi_credit', False))
         critic = pump and getattr(s.attention_network, 'sigma_pi_critic', False)
         viterbi_carry = (
@@ -1984,11 +1937,6 @@ class Attends:
                     concept_ready=peak.row >= 0, leaf=leaf)
                 has_look = False
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled[:11]
-            if lagged and stream_carry is not None:
-                # Done owns no execution slots. Reset its lane before the
-                # concurrent issue so it can target the next episode directly.
-                rounds, inputs, grammar, slots, buffer, stream_carry, cur_live = rollover(
-                    rounds, inputs, grammar, slots, buffer, stream_carry)
             turn = state.taken.reshape(1)
             if local_costs:
                 q, legal, chosen, features = scheduled[11][:4]
@@ -2025,20 +1973,6 @@ class Attends:
             active_trees = None if fixed_schedule or not has_tree else set(tree[tree >= 0].tolist())
             field_ops = active_trees if fields is None else fields
             addressed = acting_now is not None and buffer.surface is not None
-            if lagged:
-                # Before any execution writes, issue for the next tick. The
-                # shared encoding belongs to this snapshot. Only the command
-                # and its policy history cross the register boundary.
-                due = scheduled[11]
-                episode = stream_carry[0] if stream_carry is not None else torch.zeros_like(due.episode)
-                (rounds, left, kind, rows, rule, pushing, tree, step_failed,
-                 reverse, acting_now) = due.retire(scheduled, episode, buffer.unit)
-                snapshot = rounds._replace(seats=rounds.seats.detach())
-                cog, stack, record = self._round_view(
-                    state, snapshot, inputs, previous_stm, buffer, pool_carry,
-                    (cur_live & ~state.accepted).any(-1))
-                encoded = s.attention_network.encoding(cog)
-                view = (encoded, stack, record)
             def apply_rule(grammar, word_at):
                 took = rule >= 0
                 closing = took & ~(cur_live & ~state.accepted).any(-1)
@@ -2215,10 +2149,6 @@ class Attends:
                         proposal = s.attention_network.decide(encoded, previous_stm)
                         focus, _ = s.read.look_intension(encoded)
                         return proposal, focus
-                    if lagged:
-                        return self._choose_round(cursor(), snapshot, inputs, previous_stm, slots, grammar,
-                            buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
-                            reserved=due, view=view)
 
                 def cognition_stage():
                     image = arrival = None
@@ -2260,8 +2190,6 @@ class Attends:
                 issued, painted, operation, sensed = self._stage_reads(
                     attention_stage, action_stage, cognition_stage, sensation_stage)
                 arrival, image = operation[:2]
-                if lagged:
-                    tag = RegisteredRound.issue(issued, episode)
                 state = sensation
                 buffer = released._replace(painted=painted)
                 inputs = before_look
@@ -2607,8 +2535,6 @@ class Attends:
                                   None if stream_carry is None else stream_carry[-1],
                                   idea=command.idea, latch=latch)
                 scheduled = (rounds, outgoing)
-            elif lagged:
-                scheduled = (*issued, tag)
             else:
                 rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live = rollover(
                     rounds, inputs, grammar, slots, buffer, stream_carry)
@@ -2701,10 +2627,6 @@ class Attends:
                 loop_out = _body_step(
                     loop_out, has_look=has_look, has_push=has_push, has_rule=has_rule,
                     has_tree=has_tree, has_reverse=has_reverse, has_stroke=bool(s.has_act and has_stroke))
-                if checkpoint is not None:
-                    checkpoint.commit(loop_out)
-            if checkpoint is not None:
-                checkpoint.finish()
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
         if pump:
             # Each pump took one tick of the clock.
@@ -3663,7 +3585,7 @@ class Attends:
         return (cog if direct else cog.for_attention()), held_stack, record
 
     def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                      pool_carry=None, rem_carry=None, cur_live=None, reserved=None, view=None, committed=None,
+                      pool_carry=None, rem_carry=None, cur_live=None, reserved=None, committed=None,
                       concept_ready=None, leaf=None):
         """One round's choice: a look, ``done``, one of the compose rules
         offered at ``slots`` (each row's current word and closing rounds
@@ -3756,36 +3678,32 @@ class Attends:
                                                    rounds.turn, state.limit)
         critic = getattr(s.attention_network, 'sigma_pi_critic', False)
         highlight = ()
-        if view is None:
-            cognitive, held_stack, record = self._round_view(
-                state, rounds, inputs, held_stack, buffer, pool_carry, words_left, direct=leaf is not None)
-            if concept_ready is not None:
-                # The pump has already read its active percept window. Only the
-                # separate look network consumes the padded percept projection.
-                encoded = s.attention_network.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf)
-                prepared = ()
-                if getattr(s.attention_network, 'downward', None) is not None:
-                    net = s.attention_network
-                    units = None if torch.compiler.is_compiling() else getattr(net, '_compiled_units', None)
-                    hidden = net.units(encoded) if units is None else units(net, encoded)
-                    read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
-                    contact, emphasis = (read or type(net).downward_read)(
-                        net, hidden, encoded.fields, self._downward_basis)
-                    prepared = (hidden, contact) if critic else (None, hidden, contact)
-                    highlight = (emphasis,)
-                if critic:
-                    from Proprioception import control_phase
-                    phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
-                    attention = s.attention_network.decide(encoded, None, phase, *prepared)
-                else:
-                    attention = s.attention_network.decide(encoded, None, *prepared)
-            elif committed is None:
-                attention = s.attention_network(cognitive)
+        cognitive, held_stack, record = self._round_view(
+            state, rounds, inputs, held_stack, buffer, pool_carry, words_left, direct=leaf is not None)
+        if concept_ready is not None:
+            # The pump has already read its active percept window. Only the
+            # separate look network consumes the padded percept projection.
+            encoded = s.attention_network.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf)
+            prepared = ()
+            if getattr(s.attention_network, 'downward', None) is not None:
+                net = s.attention_network
+                units = None if torch.compiler.is_compiling() else getattr(net, '_compiled_units', None)
+                hidden = net.units(encoded) if units is None else units(net, encoded)
+                read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
+                contact, emphasis = (read or type(net).downward_read)(
+                    net, hidden, encoded.fields, self._downward_basis)
+                prepared = (hidden, contact) if critic else (None, hidden, contact)
+                highlight = (emphasis,)
+            if critic:
+                from Proprioception import control_phase
+                phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
+                attention = s.attention_network.decide(encoded, None, phase, *prepared)
             else:
-                attention = committed[0]._replace(encoded=s.attention_network.encoding(cognitive))
+                attention = s.attention_network.decide(encoded, None, *prepared)
+        elif committed is None:
+            attention = s.attention_network(cognitive)
         else:
-            encoded, held_stack, record = view
-            attention = s.attention_network.decide(encoded, held_stack)
+            attention = committed[0]._replace(encoded=s.attention_network.encoding(cognitive))
         encoded = attention.encoded
         if record is not None:
             from Proprioception import seated

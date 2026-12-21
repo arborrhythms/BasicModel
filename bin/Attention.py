@@ -11,6 +11,7 @@ from typing import NamedTuple
 import torch
 from torch import nn
 import torch.nn.functional as F
+import DebugTrace
 
 
 class Reading(NamedTuple):
@@ -97,47 +98,6 @@ class StageHistory(NamedTuple):
     def record(self, turn, values):
         return StageHistory(*(col.to(v).index_copy(0, turn.reshape(1), v[None])
                               for col, v in zip(self, values)))
-
-
-class RegisteredRound(NamedTuple):
-    """Fixed-width issue tag and write reservations, one row per physical lane."""
-    lane: torch.Tensor
-    episode: torch.Tensor
-    tick: torch.Tensor
-    sensory: torch.Tensor
-    cognition: torch.Tensor
-    action: torch.Tensor
-
-    @classmethod
-    def issue(cls, scheduled, episode):
-        rounds, _, _, look, rule, push, tree, _, reverse, _, stroke = scheduled
-        lane = torch.arange(len(look), device=look.device)
-        return cls(lane, episode, (rounds.turn - 1).expand_as(lane), look,
-                   push | (rule >= 0) | (tree >= 0) | (reverse >= 0), stroke)
-
-    def current(self, episode, turn):
-        lane = torch.arange(len(episode), device=episode.device)
-        return (self.lane == lane) & (self.episode == episode) & (self.tick == turn - 1)
-
-    def retire(self, scheduled, episode, unit):
-        """Validate once at execution. Empty producers retire as failed enqueue."""
-        rounds, left, kind, look, rule, push, tree, penalty, reverse, _, stroke = scheduled[:11]
-        valid = self.current(episode, rounds.turn)
-        missing = valid & push & (unit < 0)
-        index = (rounds.turn - 1).reshape(1)
-        failed = rounds.stages.failed
-        off = torch.zeros_like(missing)
-        update = failed.index_select(0, index) | torch.stack((off, missing, off), -1)[None]
-        stages = rounds.stages._replace(failed=failed.index_copy(0, index, update))
-        return (rounds._replace(stages=stages), left & valid, kind, look & valid,
-                torch.where(valid, rule, -1), valid & push & ~missing, torch.where(valid, tree, -1),
-                torch.where(valid, penalty.long() + missing.long(), 0), torch.where(valid, reverse, -1),
-                stroke & valid)
-
-    def conflicts(self, motor, col, pushes):
-        # A tree op can change the pending unit, and a look can fill it.
-        busy = self.cognition[:, None] | (self.sensory[:, None] & col.ne(pushes))
-        return torch.where(motor, self.action[:, None] & col.ne(1), busy)
 
 
 def stage_choices(scores, legal, idle, pending, available, opened, push_open,
@@ -247,6 +207,8 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         one, zero = torch.ones_like(prob), torch.zeros_like(prob)
         stages = StageHistory(actions, heads, torch.stack((one, prob, one), 1),
                               torch.stack((zero, proposal, zero), 1), torch.zeros_like(actions, dtype=torch.bool))
+        if DebugTrace.on():
+            DebugTrace.write('choice', action=action, look=read, push=push, legal=legal)
         return dict(stages=stages, action=action, look=read, looks=read, replay=replay_action,
                     fragment=torch.full_like(action, -1), push=push, stroke=gain > 0,
                     motor_gain=gain, tree=torch.where((action >= trees) & (action < reverses), action-trees, -1),
@@ -275,6 +237,8 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
     primary = torch.where(m[0] != width, 2, torch.where(c[0] != width, 1, 0))
     def pick(column):
         return column.gather(1, primary[:, None])[:, 0]
+    if DebugTrace.on():
+        DebugTrace.write('choice', action=pick(actions), look=p[0].eq(0), push=push)
     return dict(stages=stages, action=pick(actions), look=p[0].eq(0), looks=p[0].ne(width),
                 fragment=torch.where((p[0] >= 2) & (p[0] < looks), p[0]-2, -1),
                 push=push, stroke=m[0].eq(act),

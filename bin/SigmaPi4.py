@@ -731,7 +731,7 @@ def smooth_lanes(x: torch.Tensor) -> torch.Tensor:
 class SigmaPi4Stack(nn.Module):
     """Multi-stage :class:`SigmaPi4Layer` stack carrying unsigned pairs throughout.
 
-    Drop-in replacement for :class:`SigmaPiStack.SigmaPiStack`: intermediate stages
+    Intermediate stages
     carry ``[..., 2, width]`` unsigned evidence pairs without premature subtraction
     (no early ``Measure()`` between stages). Only the final stage applies
     ``reduce_output`` when ``reduce_output=True``.

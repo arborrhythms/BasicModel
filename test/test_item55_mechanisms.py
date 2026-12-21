@@ -145,7 +145,7 @@ def _stream_code_banks(tmp_path,monkeypatch):
         model.symbolSpace.soft_reset()
 
 
-@pytest.mark.usefixtures('eager_reading', 'serial_loop')
+@pytest.mark.usefixtures('eager_reading')
 def test_clock_independence(tmp_path, eager_reading):
     baseline = None
     measurements = []
@@ -217,7 +217,7 @@ def test_clock_independence(tmp_path, eager_reading):
         differing_binding_row=None, clock_dependent_binding=False),indent=2))
 
 
-@pytest.mark.usefixtures('eager_reading', 'serial_loop')
+@pytest.mark.usefixtures('eager_reading')
 def test_offset_independence(tmp_path):
     first, second = (_serial_read(tmp_path,offset=offset) for offset in (0,7))
     same = (len(first['programs']) == len(second['programs'])
@@ -264,7 +264,6 @@ def test_preposition_idempotence(monkeypatch):
 
 
 # The supplied route pushes each unit the round after its look.
-@pytest.mark.usefixtures('serial_loop')
 @pytest.mark.usefixtures('eager_reading')
 @pytest.mark.usefixtures('taught_models')
 def test_surface_inverses(tmp_path, monkeypatch):

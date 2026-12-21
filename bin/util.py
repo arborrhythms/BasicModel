@@ -2375,6 +2375,21 @@ class XMLConfig:
                         raise ValueError(f'Bad legacy switch {item.tag}')
                     arch.remove(item)
                     migrated = True
+                elif item.tag in ('pipelinedRounds', 'laggedRounds', 'synchronousRounds'):
+                    # The single pump is the only loop. A file may still decline the others.
+                    text = (item.text or '').strip()
+                    if list(item) or item.attrib or text not in ('true', 'false', '1', '0'):
+                        raise ValueError(f'Bad legacy switch {item.tag}')
+                    if item.tag != 'synchronousRounds' and text in ('true', '1'):
+                        raise ValueError(f'{item.tag} was removed with the pipelined schedule')
+                    arch.remove(item)
+                    migrated = True
+                elif item.tag == 'sigmaPiVersion':
+                    # Only the fourth Sigma and Pi remain; an older file may still name them.
+                    if list(item) or item.attrib or (item.text or '').strip() != '4':
+                        raise ValueError('sigmaPiVersion below 4 was removed')
+                    arch.remove(item)
+                    migrated = True
         XMLConfig._validate_against_schema(path, tree if migrated else None)
         cfg = {}
         for section in root:

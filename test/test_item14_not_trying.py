@@ -131,7 +131,6 @@ def _finished(monkeypatch):
     return seen
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
         tmp_path, monkeypatch, eager_reading):
     """With ``look`` and ``done`` running, a sentence read with no look

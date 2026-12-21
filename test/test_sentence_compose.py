@@ -6,7 +6,6 @@ import pytest
 # The supplied rounds are those of separate looks. In the pump an untaught
 # answer can reseat the joined node at another order, and ``remember``
 # refuses that tree.
-@pytest.mark.usefixtures('serial_loop')
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('compiled', [False, pytest.param(True, marks=pytest.mark.slow)])
 def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, compiled):

@@ -99,7 +99,6 @@ def test_1_a_row_of_the_first_pi_has_one_modality(tmp_path, monkeypatch, eager_r
         model.End()
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, eager_reading):
     """A request of one word's symbol alone, on a sentence of four known
     words: the look returns that word's row and the rows of its runs and
@@ -342,7 +341,6 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
         model.End()
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatch, eager_reading):
     """On a training step whose looks, the last word first, are pushed and
     whose oldest tree entry is then acted on (spoken output

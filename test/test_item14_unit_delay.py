@@ -550,7 +550,6 @@ def _same(a, b):
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.usefixtures('serial_loop')
 def test_at_each_look_one_step_back_is_the_look_before_and_the_look_networks_the_trace(tmp_path, monkeypatch):
     """(a) Over the looks of a sentence of four words: what the unit delay
     has one step back as look k reads is the field observed at look k-1,

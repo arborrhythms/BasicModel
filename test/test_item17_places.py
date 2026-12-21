@@ -261,7 +261,6 @@ def test_a_place_concept_asked_lights_its_own_readings_band(tmp_path, monkeypatc
         model.End()
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
     """Measure the request and its gradient over place concepts after one training presentation."""
     import SentenceAttends

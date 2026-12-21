@@ -58,7 +58,6 @@ def test_program_reads_the_journal_by_its_column_and_keeps_value_gradients():
     assert clock_reads == [7]
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_word_and_closing_leave_inactive_rows_unchanged(tmp_path, monkeypatch):
     from test_meronomy_ladder import _build_ladder_variant
     import util
@@ -187,7 +186,6 @@ def test_program_keeps_the_identity_leaf_stamp_before_reference_resolution():
 
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_identity_admission_uses_the_deposited_word_order(tmp_path, monkeypatch, eager_reading):
     from Memory import ShortTermMemory
     import ChunkJournal

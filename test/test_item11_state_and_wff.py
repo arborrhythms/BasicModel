@@ -947,7 +947,6 @@ def test_open_state_attention_open_pass_and_delayed_parity(tmp_path, monkeypatch
         model.End()
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, monkeypatch):
     """Equal LookNetwork starts, gradient into ask_against.weight through s * x, and openStateAttention=false."""
     from BasicPercepts import attended_presence

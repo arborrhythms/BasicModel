@@ -12836,3 +12836,121 @@ Sequential `ArborStudio.local` receipts (`/tmp/int-arbor-c69/`, `BASICMODEL_DEVI
 | `3_ind_dyn_wff_pack` (`MODEL_COMPILE=inductor`, `B=48 S=4`, `bricks=4`, `--dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm`) | `EXIT=1` | **`float64` MPS Inductor error CLEARED!** Brick 0 (`24.83 w/s`, `graphs: 43`, `wff: 80/80`, `alloc: 3,029 MiB`) and Brick 1 (`53.90 w/s`, `graphs: 6`, `wff: 47/47`, **`alloc: 4,174 MiB`, `+1.15 GiB` growth!**) both completed. Brick 2 OOMed at `FieldReverse.py:522` (`_where_tiles`, `264.00 MiB` at `8.10 + 1.54 > 9.83 GiB`). |
 | `4_mlx_native_drain` (`check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --sigma-order 0 --audit-sigma-steps 256`) | `EXIT=1` | **Smoking gun isolated on `percept 22` (`row 2070`):** `flip_samples: [7, 8, 9, 10, 11, 12]`, `prior_current_pairs: [[0.0, 0.000215331616345793]] × 6`! Current `percept 22` stayed at `0.0002153316` instead of dropping to `0.0` at sample 5 on `mlx-native` (inspect `Temporal.illuminate` / `BasicPercepts.consume`). |
 
+## Debug hooks, removals and blockers from ed485ef0a2 (`claude/hooks-removals-blockers`, 2026-12-21)
+
+CPU only, no fixed seed, nothing skipped, no tolerance loosened. Every command below ran as `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test .venv/bin/python …`. MPS was not run.
+
+### Debug hooks: one file of what the model did
+
+`<architecture><debugTrace>path</debugTrace>` names the one file ([Params](Params.md#architecture)); [bin/DebugTrace.py](../bin/DebugTrace.py) writes it, one JSON line an event. A hook only reports. Each is written `if DebugTrace.on(): DebugTrace.write(event, …)`, and `on()` asks the tracer first: it is false under `torch.compile`, `torch.export`, a `torch.while_loop` body (`torch.compiler.is_compiling()`) and under the `make_fx` capture of an MLX page or scan (a proxy mode is active), so the branch is a constant in the graph.
+
+| Event | Written by | Holds |
+| --- | --- | --- |
+| `choose` | `LanguageSpace.choose_look` | the round's menu and which rows can look |
+| `choice` | `Attention.stage_choices` | each row's action, look and push |
+| `reading` | `Attends.run` | a finished reading's actions, accepted, looks and descended |
+| `quantize`, `quantized` | `bin/Spaces.py` (were the `=XQZ=` and `=XQZ-fb=` prints under `XVQ_PROBE`) | the space, and distinct against all indices |
+| `chunk` | `bin/Spaces.py` (was the `=XCHUNK2=` print under `XCHUNK_PROBE`) | percepts in each row and the first row's tokens |
+
+The two environment switches are gone. The dynamo and inductor setup-failure `print` in `bin/Models.py` is now a `warnings.warn`; the `[writeSyntax] error` handler still writes to stderr.
+
+`-m pytest test/test_debug_trace.py test/test_loop_of_looks.py -k "debug or model_file or hook or test_5_a_read or compiled or export"`: **6 passed** in 373.82 s. [test_debug_trace.py](../test/test_debug_trace.py) checks, with the hooks on and a hook that would break a graph if traced:
+
+- `torch._dynamo.explain`: 1 graph, 0 graph breaks, 2 operations (the add and the multiply), no guard naming the hooks' file state; `torch.compile(fullgraph=True)` runs, writes nothing, and does not recompile when the hooks are then turned off.
+- `make_fx`: 2 calls in the graph. `torch.export.export`: 2 calls. A `torch.while_loop` body: the right value, nothing written.
+- A model built from a file that names `debugTrace` leaves `choose`, `choice` and `reading` events after one sentence.
+
+Tests that read the file in place of a patch: `test_loop_of_looks.py::test_5_a_read_with_no_sentence_admits_no_word` (it counted calls through a wrapped `choose_look`; passes) and `test_item17_looks.py::test_38a_every_word_is_read_once` (it kept readings through a wrapped `Attends.run`; the file gives it the reading, and it fails on what the pump read, as listed below).
+
+### Removed: the older fused Sigma/Pi, `sigmaPiVersion`, the pipelined schedule
+
+- **Sigma/Pi.** `bin/SigmaPiStack.py` and `Legacy.SigmaPiLayer` are deleted; every `sigmaPiVersion` branch is gone (production always builds `SigmaPi4Stack`, `SparseSigma4`, `SparsePi4`); `bin/` no longer constructs `SparsePiLDU` or `SelectedSigma` directly. A file that sets `sigmaPiVersion` to 4 loads; below 4 is refused. **Held back, still flagged `DEPRECATED(remove)`:** `Legacy.PiLayer2`, `SigmaLayer2`, `PiLayer3`, `SigmaLayer3`, because the unmarked `ExtendPrototype` and `Layers.MeronymicFoldAdapter` build them and Alec has yet to rule on those. Their tests went with the removed classes (`test_item17_stacks.py`, `test_item18_stack.py`, `test_item17_spread.py`).
+- **Pipelined schedule.** `pipelinedRounds`, `laggedRounds` and `synchronousRounds` are gone from the schema, the shipped model files and the code, with `RegisteredRound`, `RoundCheckpoint`, the lagged branches of `SentenceAttends` and the `serial_loop` fixture. A file that sets `pipelinedRounds` or `laggedRounds` true is refused; false loads. `single_pump` and `synchronous_rounds` are now constants flagged `DEPRECATED(remove)`: the branches that test them false are dead and still in the tree (about 25 in `SentenceAttends.py`, 20 in `Models.py`, fewer in `Attention.py`, `Spaces.py`, `Extension.py`, `ModelAttention.py` and the `ThoughtStream` adapter). `projectOnDemand` stays, flagged `QUESTION`.
+
+Sigma/Pi run, `-m pytest` over the 11 files that built the removed classes: **76 passed, 11 failed, 1 xfailed**. Ten of the eleven fail the same way on untouched `ed485ef0a2` (`test_item11_ergodic.py` ×5, `test_motor_cortex.py` ×5: `MotorNetwork.stages` is empty); the eleventh is the XOR test below.
+
+Pump run, the 45 files that used `serial_loop` and the files edited, `-n 6 -rf`: **135 failed, 378 passed, 6 skipped, 1 xfailed** in 2787.73 s, 120 distinct test functions:
+
+| Functions | Class |
+| --- | --- |
+| 41 | used `serial_loop`, passed under it on 2026-12-20, fail under the pump |
+| 33 | used `serial_loop`, failed under it too |
+| 22 | never used it, and already failed in the 2026-12-20 run of these files |
+| 23 | in `test_item14_tree_operators.py` (12), `test_attention_look_act.py` (8), `test_motor_cortex.py` (3): fail the same on untouched `ed485ef0a2` (those three files there: 26 failed, 40 passed) |
+| 1 | the XOR test |
+
+No function fails on the branch that passes on `ed485ef0a2`, other than the 74 that the removed fixture used to move to the other loop; one passes that failed (`test_item14_tree_operators.py::test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing`). Three of the 77 that used the fixture pass under the pump. **The 74 are still in the tree and fail**: the brief says to remove the fixture's callers, and deleting them was not done in this round.
+
+Passed under the removed loop, fail under the pump (41):
+
+- `test_cognitive_state_and_attention_network.py`: `test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_state`
+- `test_field_learning.py`: `test_supplied_reading_interprets_each_word_of_the_sentence`
+- `test_form_subspaces.py`: `test_native_lesson_certificate`
+- `test_grammar_object_leaves.py`: `test_grammar_deposits_each_word_with_its_own_code`
+- `test_grammar_separator.py`: `test_mixing_delimiter_is_perceived_pushed_and_said_again`
+- `test_graph_idea_homomorphism.py`: `test_graph_intersection_union_and_overlap_with_visualize`
+- `test_item10_conceptual_selection.py`: `test_fixed_schedule_looks_once_and_preserves_reconstruction`
+- `test_item10_operator_loop.py`: `test_packed_close_dispatches_multiple_roots_concurrently`
+- `test_item10_sentence_bricks.py`: `test_snapshot_consumes_previous_unit_and_keeps_replacement`, `test_stream_brick_lane_recycling_first_done_stop_and_rewind`, `test_stream_brick_window_parity_and_host_reads`
+- `test_item11_state_and_wff.py`: `test_open_state_attention_gradient_request_start_and_param_off`
+- `test_item135_sentence_loop.py`: `test_native_loop_keeps_the_last_forecast_of_each_reading`
+- `test_item13_pending_utterance.py`: `test_complete_grammar_plain_mlp_expectation_runs_end_to_end`
+- `test_item14_attend_reads_the_stack.py`: `test_a_the_round_reads_the_stack_the_last_round_left`, `test_c_at_its_start_the_request_is_the_same_whatever_the_stack_holds`
+- `test_item14_loop_takes_rules.py`: `test_a_row_out_of_turns_ends_by_done`, `test_a_sentence_ends_by_done_though_done_does_not_run`
+- `test_item14_one_step.py`: `test_c_with_the_reading_operators_three_words_are_read_to_the_end_and_closed_by_done`, `test_d_with_done_running_the_round_is_chosen_and_recorded`
+- `test_item14_unit_delay.py`: `test_at_each_look_one_step_back_is_the_look_before_and_the_look_networks_the_trace`
+- `test_item14_unmuxed_read.py`: `test_2_a_words_symbol_returns_its_rows_and_no_others`
+- `test_item17_echo.py`: `test_the_state_is_enough_for_two_words`
+- `test_item17_fragments.py`: `test_50e_no_form_row_or_symbol_is_made_for_a_fragment`
+- `test_item17_look_network.py`: `test_sentence_training_reaches_the_request_in_the_model`
+- `test_item17_looks.py`: `test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word`, `test_38a_every_word_is_read_once`
+- `test_item17_places.py`: `test_the_request_for_a_place_at_an_untaught_start`
+- `test_item17_root_trace.py`: `test_the_word_from_its_look_to_the_walks_leaf`
+- `test_item17_tree_attend_trial.py`: `test_each_look_records_its_request_and_the_where_and_code_of_its_word`
+- `test_item18_tree_first.py`: `test_1_word_deposit_keeps_its_value_row_and_order`, `test_negated_sigma_reads_keep_unsigned_word_deposits_and_ideas`
+- `test_item4_review.py`: `test_native_s_gain_uses_raw_arrival_and_p_preserves_the_full_payload`
+- `test_item55_mechanisms.py`: `test_clock_independence`, `test_offset_independence`
+- `test_math_chain.py`: `test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged`
+- `test_native_attention_field.py`: `test_native_reads_one_supported_word_and_charges_only_kept_trial`
+- `test_postmerge_observers.py`: `test_stepped_trace_and_provenance_preserve_read_and_state`
+- `test_sentence_gradients.py`: `test_first_and_later_words_keep_the_same_grad_carry_contract`
+- `test_sentence_journal.py`: `test_identity_admission_uses_the_deposited_word_order`, `test_word_and_closing_leave_inactive_rows_unchanged`
+
+Failed under both (33):
+
+- `test_abstraction_order_canonical.py`: `test_forward_keeps_the_property_basis_without_a_word_analysis_dictionary`
+- `test_item10_conceptual_selection.py`: `test_live_menu_enqueue_and_thought_do_not_project`
+- `test_item10_sensory_surface.py`: `test_look_imagine_blink_and_real_enqueue`, `test_model_retains_both_sources_after_on_demand_look_and_imagination`
+- `test_item10_sentence_bricks.py`: `test_eager_compose_skips_inactive_field_operators_with_fixed_parity`
+- `test_item115_stm_cognition_bind.py`: `test_live_loop_novel_apply_lights_pass_through_symbol_without_base_quantization`
+- `test_item11_ergodic.py`: `test_disabled_zero_sigma_and_eval_are_bit_exact_including_gradients`, `test_motor_query_fullgraph_keeps_parameter_gradients`, `test_parameter_draw_escapes_zero_symmetry_and_learns_clean_target`, `test_sigma_cache_follows_installation_and_replacement`, `test_xml_and_cached_model_step_reach_motor_and_stack_once`
+- `test_item14_interpret_uncompiled.py`: `test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done`
+- `test_item14_loop_takes_rules.py`: `test_a_model_without_native_support_reads_through_the_one_loop`, `test_the_grammar_runs_one_round_for_each_rule_the_loop_took`
+- `test_item14_not_trying.py`: `test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing`
+- `test_item14_one_step.py`: `test_a_run_makes_its_looks_through_the_loop`
+- `test_item14_single_output.py`: `test_c_the_answer_cost_gives_the_request_a_gradient`, `test_c_the_one_output_reverses_every_slot_held`, `test_j_a_look_and_then_enqueue_leave_one_leaf_at_the_end_of_the_vine`, `test_k_a_look_with_no_enqueue_leaves_the_vine_as_it_was`
+- `test_item14_unmuxed_read.py`: `test_7_the_answers_charge_reaches_the_request_of_a_look`
+- `test_item17_echo.py`: `test_echo_a_word_and_its_mark_with_its_own_looks`, `test_echo_a_word_read_whole_by_a_model_that_reads`, `test_one_look_says_only_the_word_it_read`
+- `test_item17_fragments.py`: `test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun`, `test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed`
+- `test_item17_look_network.py`: `test_two_observed_fixations_train_the_shared_request`
+- `test_item17_looks.py`: `test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_unknown_word`
+- `test_item55_mechanisms.py`: `test_surface_inverses`
+- `test_loop_of_looks.py`: `test_1_2_3_words_join_before_the_walk_finishes`
+- `test_percept_expectation_final.py`: `test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_word_bricks`
+- `test_sentence_compose.py`: `test_real_sentence_bricks_train_and_carry_context`
+- `test_sentence_path.py`: `test_numeric_grammar_replays_reverse_word_arrivals`
+
+### Blockers
+
+Final check, `-m pytest test/test_where_two_place.py test/test_teacher_gate.py test/test_sigma_pi_everywhere.py test/test_single_pump.py test/test_parallel_wff.py test/test_debug_trace.py test/test_local_compile.py -n 6`: **82 passed** in 29.89 s. `test_doc_links.py` and `test_document_covers.py`: **162 passed**.
+
+- **`test_where_two_place.py`, `test_teacher_gate.py`: 14 passed.** The first imported the removed `Proprioception.where_code`; it now checks the stroke rows' layout and that `record` places the stroke code after `WHERE_WIRES`. The second asserted the retired `architecture/singlePump`; it now asserts the recipe has none.
+- **`word surface exceeds wordSurfaceCapacity 64`.** `bin/Assessment.py --model data/MM_early.xml --stages --mnist --mirror --examples 2 --sentences 0 --split test` on CPU raised `ValueError` from `WordSurfaces.bytes_at` at stage `sat_problem_solving_and_data`, text `left has 3 bright, 2 dim. right has 1 bright, 2 dim. P(bright|left) ?`: an untaught model has no cut, so the sentence is one unit of 69 bytes. The device assert is asynchronous on MPS, which is why it surfaced at `Interpret.py:499`. The host packer now refuses such a sentence with `SentenceTooLong` before it reaches the device, as it does for other over-long input; the same command exits 0 and reports the case once. Not rerun on MPS.
+- **Stand-alone XOR** (`test_inverse_sigma_pi.py::test_sigmapi4_stack_inverse_trains_xor_without_autograd`) now supplies the constant `(1, 0)` and **still fails**: loss 0.967 after 300 steps against a bar of a quarter of the start.
+
+| Stack | 300 steps (three runs) | 3000 steps |
+| --- | --- | --- |
+| `pairs=1` | 0.932, 0.959, 0.966 | 0.275 |
+| `pairs=2` | 0.967, 0.962, 0.963 | 0.875 |
+
+The signs are right in 3 or 4 of the 4 cases and the loss falls, slowly. Cause: a normalized `Pi4` shares a total of 1 over its `2 × hidden` lanes, so each product is near 0.04; the Sigma step is the error times that input, scaled by `lr/sqrt(nInput)` and divided by the square root of the readout gain, and the gain reaches its cap of 20 by step 100, after which the weights move about 0.02 in 300 steps. A trial (not on the branch) that divides the Sigma step by the energy of the products it read gives 0.68, 0.75, 0.80 (`pairs=1`) and 0.63, 0.56, 0.59 (`pairs=2`) at 300 steps: better, still above the bar. No change to the learner was made; it needs a decision.

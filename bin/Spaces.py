@@ -9,6 +9,7 @@ from PrependedSymbols import word_view
 from WordSurfaces import occupied_width
 
 import math, os, warnings
+import DebugTrace
 from collections import namedtuple
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -3977,9 +3978,8 @@ class Codebook(Tensor):
 
         See class docstring for the operation contract.
         """
-        if os.environ.get("XVQ_PROBE"):
-            print(f"=XQZ= name={getattr(self, 'name', None)} "
-                  f"customVQ={self.customVQ}", flush=True)
+        if DebugTrace.on():
+            DebugTrace.write('quantize', name=getattr(self, 'name', None), custom=bool(self.customVQ))
         if self.customVQ:
             quantized, indices, commit_loss = self.vq(
                 x,
@@ -4013,10 +4013,9 @@ class Codebook(Tensor):
         quantized = weight[indices]
         quantized = quantized.reshape(*x.shape[:-1], weight.shape[-1])
         indices = indices.reshape(x.shape[:-1])
-        if os.environ.get("XVQ_PROBE"):
-            print(f"=XQZ-fb= name={getattr(self, 'name', None)} "
-                  f"unique={int(indices.unique().numel())}/"
-                  f"{int(indices.numel())}", flush=True)
+        if DebugTrace.on():
+            DebugTrace.write('quantized', name=getattr(self, 'name', None),
+                             unique=indices.unique().numel(), count=indices.numel())
         loss = self.commit_loss(x, quantized)
         self.last_commit_loss = loss
         return quantized, indices, loss
@@ -10330,6 +10329,7 @@ class InputSpace(Space):
         max_words = 0
         max_occurrences = 0
         interval_count = 0
+        longest_unit = 0
         scalars = getattr(self, "_scalar_values", None)
         # This is input structure, available from the delivered byte rows
         # before embedding. Use it for sizing the serial reading allowance.
@@ -10345,6 +10345,7 @@ class InputSpace(Space):
                     for text in host_tokens[b]:
                         raw = text.encode('ascii', 'replace')
                         units = fn(raw) if fn is not None else Meronomy.percept_spans(raw)
+                        longest_unit = max([longest_unit, *(hi - lo for lo, hi in units)])
                         words_b += len(units)
                         intervals += interval_capacity(units, len(raw))
                     interval_count = max(interval_count, intervals)
@@ -10355,6 +10356,7 @@ class InputSpace(Space):
                         for text in host_tokens[b] if text is not None)
                     from StreamBrick import interval_capacity
                     units = fn(raw) if fn is not None else Meronomy.percept_spans(raw)
+                    longest_unit = max([longest_unit, *(hi - lo for lo, hi in units)])
                     words_b = len(units)
                     interval_count = max(interval_count, interval_capacity(units, len(raw)))
                 pixels_b = (
@@ -10369,6 +10371,14 @@ class InputSpace(Space):
                     (scalars is not None and b < len(scalars) and scalars[b] is not None))
         self._delivered_presence = tuple(present) if host_tokens is not None else None
         self._interval_capacity = interval_count if host_tokens is not None else None
+        # A unit's bytes are staged in a window of ``wordSurfaceCapacity``. Before
+        # a cut is learned a whole sentence is one unit: refuse it here, on the
+        # host, where the caller can recover, and not as a device assertion.
+        word_capacity = int(TheXMLConfig.get('architecture.wordSurfaceCapacity', default=64))
+        if longest_unit > word_capacity:
+            raise SentenceTooLong(
+                "sentence has a unit of %d bytes exceeding wordSurfaceCapacity=%d; "
+                "increase <wordSurfaceCapacity> rather than clipping the unit" % (longest_unit, word_capacity))
         if max_occurrences > capacity:
             raise SentenceTooLong(
                 "sentence has %d occurrences exceeding occurrenceCapacity=%d; "
@@ -12031,10 +12041,9 @@ class PartSpace(Space):
             offset_2d.append(row_offsets[:nIdeas])
             span_2d.append(row_spans[:nIdeas])
             part_span_2d.append(row_part_spans[:nIdeas])
-        if os.environ.get("XCHUNK_PROBE"):
-            _nn = [sum(1 for p in r if p != null_pid) for r in pid_2d[:4]]
-            print(f"=XCHUNK2= non-null-pids/row={_nn} pid_2d[0]={pid_2d[0]} "
-                  f"lexer-tokens[0]={batch_tokens[0]!r}", flush=True)
+        if DebugTrace.on():
+            DebugTrace.write('chunk', percepts=[sum(1 for p in r if p != null_pid) for r in pid_2d[:4]],
+                             first=pid_2d[0], tokens=batch_tokens[0])
         pid_grid = torch.tensor(pid_2d, dtype=torch.long, device=dev)
         word_group_grid = torch.tensor(group_2d, dtype=torch.long, device=dev)
         word_offset_grid = torch.tensor(offset_2d, dtype=torch.long, device=dev)
@@ -13057,8 +13066,7 @@ def _concept_alloc_of(host):
         alloc.reference_order = getattr(host, '_concept_source_order', None)
         alloc.order_from_row = getattr(host, '_seated_concept_order', None)
         alloc.order_blocks = getattr(host, '_order_caps', None)
-        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
-        if alloc.order_blocks and int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
+        if alloc.order_blocks:
             alloc.field_width = int(host.outputShape[1])
         object.__setattr__(host, "_concept_allocator", alloc)
         object.__setattr__(host, "_concept_parts",
@@ -13433,15 +13441,9 @@ class ConceptualSpace(Space):
         self.intuition = IntuitionLayer(int(TheXMLConfig.get('architecture.intuitionCapacity', default=4096)))
         intuit_hidden = int(TheXMLConfig.space(section, 'intuitHidden'))
         intuit_pairs = int(TheXMLConfig.space(section, 'intuitLayers'))
-        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
-        _sp_ver = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4))
         _naive = bool(TheXMLConfig.get('architecture.naive', default=False))
-        if _sp_ver >= 4:
-            from SigmaPi4 import SigmaPi4Stack
-            _stack_cls = lambda inp, out, **kw: SigmaPi4Stack(inp, out, reduce_output=True, naive=_naive, **kw)
-        else:
-            from SigmaPiStack import SigmaPiStack
-            _stack_cls = SigmaPiStack
+        from SigmaPi4 import SigmaPi4Stack
+        _stack_cls = lambda inp, out, **kw: SigmaPi4Stack(inp, out, reduce_output=True, naive=_naive, **kw)
         self.intuit_map = (_stack_cls(self._order_caps()[0], self._order_caps()[0],
             hidden=intuit_hidden, pairs=intuit_pairs, few=self.INTUIT_ROW_START)
             if owns_concepts and intuit_hidden else None)
@@ -15535,17 +15537,12 @@ class ConceptualSpace(Space):
         # After them, an input for each row of proprioception
         # (:meth:`proprioceptive_input`).
         rows = capacity * (2 if self.percept_delay else 1) + self.proprioceptive_rows
-        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
-        if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
-            from SigmaPi4 import SparseSigma4
-            n_cand = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
-            sigma = SparseSigma4(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
-                                 nonlinear=self.nonlinear,
-                                 naive=bool(TheXMLConfig.get('architecture.naive', default=False)),
-                                 n_candidates=n_cand)
-        else:
-            sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
-                                  nonlinear=self.nonlinear)
+        from SigmaPi4 import SparseSigma4
+        n_cand = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+        sigma = SparseSigma4(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
+                             nonlinear=self.nonlinear,
+                             naive=bool(TheXMLConfig.get('architecture.naive', default=False)),
+                             n_candidates=n_cand)
         sigma.enable_stated()
         if not sigma.negation.scale:
             sigma.enable_four_route()

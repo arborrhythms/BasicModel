@@ -311,7 +311,6 @@ def start_request(model, B=1):
     return read.look(x)
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_path, monkeypatch):
     """A request for one word's concept returns that word alone; the
     request at its start returns both, with no reading lowered by the where
@@ -372,42 +371,39 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         model.End()
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     """With each push supplied (the supplied reading) each word of a sentence is read once: none
     twice, none left; the order is the draw's."""
-    from SentenceAttends import Attends
     from test_item18_expect import read
     from taught_cut import taught_cut
     # The untaught row repeated ask after its first look.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='look enqueue symbolize interpret')
+    import DebugTrace
+    debug = tmp_path / 'debug.jsonl'
+    # The model's own debug file records each reading: nothing of the path is patched to see it.
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='look enqueue symbolize interpret',
+                             architecture_overrides={'debugTrace': str(debug)})
     # Each word's concept reads its own row: its weight there written at one
     # by hand (the model begins it at random), so that every word is found.
     from symbol_fixtures import brought_at_one
     brought_at_one(model._concept_owner())
     from reading_fixtures import push_where_offered
     push_where_offered(model, monkeypatch)
-    run, seen = Attends.run, []
-    def observed(self, **kwargs):
-        result = run(self, **kwargs)
-        seen.append(result)
-        return result
-    monkeypatch.setattr(Attends, 'run', observed)
     try:
         for text in ('alpha gamma', 'beta delta', 'alpha delta beta', 'delta gamma beta alpha'):
-            seen.clear()
+            before = len(DebugTrace.read(debug, 'reading'))
             read(model, text)
-            reading = seen[0]
+            reading = DebugTrace.read(debug, 'reading')[before]
             # Every unit is read once, a delimiter as a word is (it is looked
             # at and taken, and not interpreted).
             units = model.perceptualSpace._forward_input['unit_spans'][0]
             count = int((units[:, 1] > units[:, 0]).sum())
-            taken = [a for a in reading.actions[0].tolist() if a >= 0]
+            taken = [a for a in reading['actions'][0] if a >= 0]
             assert sorted(taken) == list(range(count)), (text, taken)
-            assert reading.accepted[0, :count].all() and int(reading.looks[0]) == count
+            assert all(reading['accepted'][0][:count]) and int(reading['looks'][0]) == count
             print(text, taken)
     finally:
         model.End()
+        DebugTrace.close()
 
 
 def test_39_one_gain_field_gives_the_surprise_look_reads():
@@ -653,7 +649,6 @@ def test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence(monkeypat
     assert not SilenceLayer().reverse(like).any() and not SilenceLayer()(like).any()
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_unknown_word(tmp_path, monkeypatch):
     """Certificate 30 (rule 33): no ``materialize()`` on a look's path,
     counted over a sentence's looks. 33 (a) (rule 47): the where wires equal

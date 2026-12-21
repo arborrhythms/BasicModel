@@ -147,7 +147,6 @@ def test_intend_triangulates_shared_whole_and_shared_part():
     assert grad_seed.grad is not None and bool(grad_seed.grad.abs().max() > 0)
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_graph_intersection_union_and_overlap_with_visualize(tmp_path, monkeypatch):
     t = _taxonomy_fixture()
     ext_bike = IntensionProcess.extend_row(t.cs, t.bicycle)

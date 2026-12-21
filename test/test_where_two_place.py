@@ -54,17 +54,22 @@ def test_registry_box_band_round_trips_3d_bounding_box():
     assert not codes[1].ne(0).any()
 
 
-def test_proprioception_where_code_uses_single_where_wires():
-    from Proprioception import rows, where_code, width
-    reg = WhereRegistry([('text', 32)])
-    spans = torch.tensor([[2, 7], [-1, -1]])
-    code = where_code(reg, spans)
-    assert code.shape == (2, WHERE_WIRES)
-    assert torch.equal(code, reg.span_band(spans).detach())
+def test_proprioception_stroke_rows_use_single_where_wires():
+    """The record keeps one where code for the last stroke. The rows before it,
+    as wide, are silent: the place attended stands on the graph."""
+    from Proprioception import record, rows, width
     layout = rows(10)
-    assert layout['where'].stop - layout['where'].start == WHERE_WIRES
+    assert layout['stroke'].start - layout['now'].stop == WHERE_WIRES
     assert layout['stroke'].stop - layout['stroke'].start == WHERE_WIRES
     assert width(10) == layout['motor_fill'] + 1
+    reg = WhereRegistry([('text', 32)])
+    stroke = reg.span_band(torch.tensor([[2, 7], [-1, -1]])).detach()
+    from architecture import WHEN_WIRES
+    made = record(torch.zeros(2, 10), torch.zeros(2), words_left=torch.zeros(2), unit_pending=torch.zeros(2),
+                  motor_room=torch.zeros(2), now=torch.zeros(WHEN_WIRES), stroke=stroke)
+    assert made.shape == (2, width(10))
+    assert torch.equal(made[:, layout['stroke']], stroke.clamp(0, 1).to(made))
+    assert not made[:, layout['now'].stop:layout['stroke'].start].ne(0).any()
 
 
 def test_look_place_and_concept_evidence_preserve_region_extent():

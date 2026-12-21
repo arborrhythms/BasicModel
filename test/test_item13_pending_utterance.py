@@ -42,7 +42,6 @@ def grammar_lesson(chooser, pending_column, monkeypatch):
         yield opened.clear
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_complete_grammar_plain_mlp_expectation_runs_end_to_end(tmp_path, monkeypatch, eager_reading):
     """Reading complete-grammar utterances runs plain-MLP SymbolField expectation without process gating."""
     torch.manual_seed(19)

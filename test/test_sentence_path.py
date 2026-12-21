@@ -401,8 +401,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
     monkeypatch.setattr(motor_cortex, '_tiny_canonical_model', without_viterbi)
     # The dense motor stages read live cognition; singlePump's SparseMotor
     # reads a detached field.
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act",
-                         architecture={'singlePump': False, 'synchronousRounds': False, 'sparseGraph': False})
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
     assert not hasattr(model, '_inverse_session')
     model.inverse_sigma_pi = local
     model.local_boundary_cut = cut
@@ -514,7 +513,6 @@ def test_thought_preview_keeps_scored_reference_arrivals_unchanged():
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.usefixtures('serial_loop')
 def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
     """The two operands reach grammar right to left through native decisions."""
     from pathlib import Path

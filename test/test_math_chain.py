@@ -104,7 +104,7 @@ def build_model(config=None):
     return BaseModel.from_config(str(config), data=TheData)[0]
 
 
-@pytest.mark.usefixtures('taught_models', 'serial_loop')
+@pytest.mark.usefixtures('taught_models')
 def test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged(tmp_path, monkeypatch, eager_reading):
     """With the looks supplied in reading order the math-chain model loads
     and trains: the words arrive by looks and are composed, and the looks

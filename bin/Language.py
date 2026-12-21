@@ -7,6 +7,7 @@ from weakref import ref as _weakref
 import numpy as np
 from RoundTensors import index_range
 import torch
+import DebugTrace
 from HostReads import free
 from Layers import bounded_atanh as _bounded_atanh, cube_chart, cube_unchart, assert_cube
 import torch.nn as nn
@@ -4054,17 +4055,11 @@ class _MarkerKernel(UnaryOperation):
         from util import TheXMLConfig
         self.meaning_layout = layout
         self.kernel_index = index
-        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
-        if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
-            from SigmaPi4 import SigmaPi4Stack
-            self.stack = SigmaPi4Stack(
-                layout[0], layout[1] - layout[0],
-                hidden=hidden, pairs=pairs, seed=index, reduce_output=True,
-                naive=bool(TheXMLConfig.get('architecture.naive', default=False)))
-        else:
-            from SigmaPiStack import SigmaPiStack
-            self.stack = SigmaPiStack(layout[0], layout[1]-layout[0],
-                                      hidden=hidden, pairs=pairs, seed=index)
+        from SigmaPi4 import SigmaPi4Stack
+        self.stack = SigmaPi4Stack(
+            layout[0], layout[1] - layout[0],
+            hidden=hidden, pairs=pairs, seed=index, reduce_output=True,
+            naive=bool(TheXMLConfig.get('architecture.naive', default=False)))
 
     def content_operand(self, value):
         return value
@@ -7495,6 +7490,8 @@ class OperationSelectionLayer(nn.Module):
         be taken masks them); and ``rule`` (``j``, ``-1`` where none) with
         ``rule_kind`` (1 binary, 2 unary, 0 none) and ``rule_local`` (its
         place among its kind's rules)."""
+        if DebugTrace.on():
+            DebugTrace.write('choose', menu=menu, can_look=can_look)
         runs_look, runs_done = self.operator_runs('look'), self.operator_runs('done')
         row_open = can_look if not learned_legality else (
             torch.ones_like(can_look) if open_rows is None else open_rows.to(can_look.device))

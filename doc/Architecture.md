@@ -1939,15 +1939,14 @@ What each of the three steps takes and gives:
 yields signed outputs (possibly negated)"; the Sigma "does not need this
 doubling" of lanes, since it reads one value or one not-value at each place.
 
-**The fused pair** (`SigmaPiLayer`). A Pi and then a Sigma with no way back,
-fused into one expression so that a row of pairs is captured as one graph:
-
-$$y = \tanh\!\big((\exp(\log f \cdot P_{for}) - \exp(\log g \cdot P_{against}))\,U\big)$$
-
-for the input's for lanes $f$ and against lanes $g$, with the Pi free (any
-weights of zero or more, no diagonal law, no bias). `SigmaPiStack` is a row of
-such pairs: each pair gives one signed number for each of its outputs, which
-the next pair reads as its two lanes, and the last Sigma starts at zero, so
+**The fused pair** (`SigmaPi4Layer`). A `Pi4` and then a `Sigma4`, equal to
+the two applied in turn (measured difference zero, forward and back). Both
+treat the two poles alike, so a signed output of the inputs alone changes
+sign when every input does; a product that reads a constant "true" input can
+tell the poles apart, which is how the pair holds XOR
+([Testing](Testing.md#rulings-of-2026-12-21-xor-from-the-pi-layer-older-sigma-and-pi-versions-the-pipelined-schedule)).
+`SigmaPi4Stack` is a row of such pairs: each hands its two lanes on
+unreduced, and the last Sigma starts at zero, so
 an untaught stack gives zero ([expect, intuit and marker](#expect-intuit-and-marker)).
 
 #### Decided in direction: a concept is sigma over pi
@@ -2282,7 +2281,7 @@ As built for item 1.35:
   require work to make SparseSigma4 and SparsePi4 use SVD, since we need
   sparse, positive, and candidate entries. this should be 1.35 work". As it
   stands on `main`: production builds `SparseSigma4` and `SparsePi4`
-  (`bin/SigmaPi4.py`, `architecture.sigmaPiVersion` 4), which keep the `L D U`
+  (`bin/SigmaPi4.py`), which keep the `L D U`
   factors, `common` and, above order zero, the pivots, and go back by
   solve-free conjugate-gradient steps (`cgls_solve_free`); the SVD
   (`OrthogonalSVDLinear`, orthogonal factors whose pseudoinverse is one
@@ -3746,7 +3745,7 @@ from an operator, whereas expect is built in to a model parameter").
 
 Intuition's map, each kernel of `marker`, and the read from a field to a
 point (`idea_stack`) are learned maps from one space to another, not explicit
-rules. Each is a `SigmaPiStack`, a row of fused `SigmaPiLayer` pairs, each a
+rules. Each is a `SigmaPi4Stack`, a row of fused `SigmaPi4Layer` pairs, each a
 Pi and a Sigma with no Not between them: in each pair a Pi over the two lanes of what it
 reads, with entries of zero or more, each symbol's pair taken as for less
 against, and a Sigma with signed weights, giving one signed number in -1 to 1 for each output, with no clip and no

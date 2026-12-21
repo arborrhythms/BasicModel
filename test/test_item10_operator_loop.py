@@ -107,7 +107,6 @@ def test_per_row_closing_matches_split_execution_and_gradients(monkeypatch):
         torch.testing.assert_close(torch.autograd.grad(actual[0], x, dy)[0], grad, rtol=0, atol=0)
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_packed_close_dispatches_multiple_roots_concurrently(tmp_path, monkeypatch):
     from test_item14_single_output import forced_looks
     from RootExecution import RootExecutor

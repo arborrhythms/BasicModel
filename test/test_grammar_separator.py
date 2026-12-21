@@ -8,7 +8,6 @@ import torch
 
 @pytest.mark.parametrize('unadmitted', [False, True])
 @pytest.mark.parametrize('trailing', [False, True])
-@pytest.mark.usefixtures('serial_loop')
 def test_mixing_delimiter_is_perceived_pushed_and_said_again(monkeypatch, unadmitted, trailing):
     import Models
     import util

@@ -284,35 +284,23 @@ class AttentionNetwork(nn.Module):
             self.tail_proj = silent(8)
             self.proprio_proj = silent(encoding.proprio_width)
             self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
-        # DEPRECATED(remove) 2026-12-21: the pipelined schedule (``pipelinedRounds``, ``laggedRounds``, ``synchronousRounds``) and every branch it selects.
-        self.lagged_rounds = bool(TheXMLConfig.get('architecture.laggedRounds', default=False))
-        self.synchronous_rounds = (not TheXMLConfig.get('architecture.pipelinedRounds', default=False)
-                                   or TheXMLConfig.get('architecture.synchronousRounds', default=False))
-        if self.synchronous_rounds and self.lagged_rounds:
-            raise ValueError('synchronousRounds cannot use laggedRounds')
-        staged = self.synchronous_rounds or TheXMLConfig.get('architecture.pipelinedRounds', default=False)
-        if self.lagged_rounds and not staged:
-            raise ValueError('laggedRounds requires pipelinedRounds')
+        # DEPRECATED(remove) 2026-12-21: constant since the pipelined schedule was removed; the branches that test it false are dead.
+        self.synchronous_rounds = True
         if self.sigma_pi_critic:
             if not TheXMLConfig.training('noBackprop', False):
                 raise ValueError('sigmaPiCostCritic requires noBackprop')
             self.viterbi_credit = True
             self.encoder.requires_grad_(False)
         else:
-            self._policy_heads(staged, menu_size)
+            self._policy_heads(menu_size)
         self._init_outputs(encoding, operation_layer, menu_size)
 
-    def _policy_heads(self, staged, menu_size):
+    def _policy_heads(self, menu_size):
         from LookNetwork import sigma_pi_stack
         from util import TheXMLConfig
-        if staged:
-            self.idle_head = nn.Parameter(torch.zeros(3, self.width))
-            self.idle_bias = nn.Parameter(torch.zeros(3))
-            self.progress_idle = nn.Parameter(torch.zeros(4, 3))
-        else:
-            self.register_parameter('idle_head', None)
-            self.register_parameter('idle_bias', None)
-            self.register_parameter('progress_idle', None)
+        self.idle_head = nn.Parameter(torch.zeros(3, self.width))
+        self.idle_bias = nn.Parameter(torch.zeros(3))
+        self.progress_idle = nn.Parameter(torch.zeros(4, 3))
         self.viterbi_credit = bool(TheXMLConfig.get('architecture.viterbiCredit', default=True))
         if self.use_sigma_pi:
             # Scores and value read out in [-1, 1], scaled by a constant;
@@ -415,7 +403,6 @@ class AttentionNetwork(nn.Module):
         memo[id(self)] = result
         nn.Module.__init__(result)
         result.width = self.width
-        result.lagged_rounds = self.lagged_rounds
         result.synchronous_rounds = self.synchronous_rounds
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi

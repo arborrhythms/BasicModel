@@ -2,7 +2,6 @@ import pytest
 import torch
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_supplied_reading_interprets_each_word_of_the_sentence(tmp_path, eager_reading, monkeypatch):
     from test_packed_reconstruction_parity import build_model
     from reading_fixtures import read_in_source_order

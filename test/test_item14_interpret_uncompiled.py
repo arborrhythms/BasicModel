@@ -9,7 +9,6 @@ import torch
 from Memory import STMChunks as C
 
 
-@pytest.mark.usefixtures('serial_loop')
 def test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done(tmp_path, monkeypatch):
     from SentenceAttends import Attends
     from reading_fixtures import take_named_rules

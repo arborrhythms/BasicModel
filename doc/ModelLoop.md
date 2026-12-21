@@ -65,14 +65,12 @@ Comprehension descends top-down over the active STM root while bottom-up percept
 
 ### Thought within focused attention
 
-Grammar and thought share **one** masked menu over resident STM nodes and one round budget (`attentionBudget`). Thought executes through the same pump — never as a separate post-close loop over a finished field. The legacy serial episode adapter ([ThoughtStream.py](../bin/ThoughtStream.py)) handles remaining unconcluded serial requests only when `singlePump=false`.
+Grammar and thought share **one** masked menu over resident STM nodes and one round budget (`attentionBudget`). Thought executes through the same pump — never as a separate post-close loop over a finished field.
 
 ## Registered rounds
 
-Non-default multi-way execution modes (`synchronousRounds`, `pipelinedRounds`, `laggedRounds`; see [Attention](Attention.md#execution-schedules)):
+The multi-way schedules (`synchronousRounds`, `pipelinedRounds`, `laggedRounds`) were removed on 2026-12-21 with their registered commands and round checkpoint; the [single pump](Attention.md#execution-schedules) is the only loop. A file that sets `pipelinedRounds` or `laggedRounds` to true is refused; one that sets them false loads as before.
 
-- **3-way:** Cognition, Sensation, and Action read the committed snapshot immediately after Attention selects.
-- **4-way (pipelined):** Attention issues tick `t` commands while other networks execute tick `t-1` registered commands and previous Attention memory; commands carry `(lane, sentence, tick)` so stale writes are rejected.
 - **`blink`:** clears selected sensory records and focus; preserves pending word, `STM`, and `Motor` canvas.
 - **Optional sensory field (`sensoryField=true`):** `model.sensory_readout()` exposes observed vs imagined lanes separately before blending. Imagination supplies neither a sensory receipt nor memory admission.
 

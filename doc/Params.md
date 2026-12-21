@@ -97,6 +97,7 @@ sub-elements `<training>` and `<data>` (see below).
 | `normalizationUnexplainedMass` | boolean | `true` | Default enabled. Replace the fixed unit reference with the preceding layer's unexplained activation mass `max(1e-6, g_prev + sum(a_j * u_j))` where `u_j = clamp(1 - sum_i |W_ij|, 0, 1)`. Carries `DivisiveState(gain, bias)` for exact reversal. See [reversible bias normalization](plans/2026-12-20-reversible-bias-normalization.md). |
 | `NormalizeConcepts` | bool | `true` | Share unit mass across positive conceptual activations within each order using a masked softmax. Silent seats remain silent. Never change the concept codebook. |
 | `NormalizePercepts` | bool | `true` | Holds the absolute weights on each input's outgoing edges to a total of one (unknown remainder in `op.unknown`) and applies order-boundary normalization across the basic percepts and each symbol order. See [Sigma and Pi layers](Architecture.md#sigma-and-pi-layers). |
+| `debugTrace` | path | none | [Debug hooks](Testing.md#debug-hooks-one-file-of-what-the-model-did): the one file, one JSON line an event, in which the model records what it did. Absent or empty turns them off. A traced graph (`torch.compile`, `torch.export`, an MLX page or scan capture) holds nothing of them. |
 | `twoWayPump` | bool | `false` | Stagger the sensory and conceptual return by one clock. Each descent uses its issuing ascent’s inverse receipts. Incompatible with pipelinedRounds. |
 | `activationPlacement` | bool | `false` | Opt-in focused concept placement (`PumpPlacement`) and independent overlapping higher-order Sigma memberships in `[-1, 1]`. Requires `inverseSigmaPi`, `NormalizePercepts` and `noBackprop`. See [activation-gated placement](Testing.md#activation-gated-placement). |
 | `sensoryCortex` | positive int | `64` | Maximum located occurrences presented by value per lane per single-pump text round. Excess rows stay indexed and are selected by descending demand. |
@@ -442,12 +443,11 @@ Grammatical lift/lower own their chart maps.
 `markerKernels`, `markerHidden` and `markerLayers` are declared in
 `data/model.xsd`, each with the default above, so a configuration that omits
 them is unchanged. The three maps are one class, a stacked sigma-pi
-(`SigmaPiStack`), a row of fused pairs (`SigmaPiLayer`), each a Pi and a
-Sigma with no Not between them: a Pi of unsigned rows on the two lanes (`PiLayer3`, a product
-of the inputs' memberships with weights at zero or above), then a Sigma
-(`SigmaLayer3`) with signed weights, which gives one signed
-number in $[-1, 1]$ for each output. The next pair reads that number as its
-two lanes, its positive part for and its negative part against. The layer
+(`SigmaPi4Stack`), a row of fused pairs (`SigmaPi4Layer`), each a Pi and a
+Sigma with no Not between them: a Pi on the two lanes (`Pi4`, a product
+of the inputs' memberships), then a paired Sigma (`Sigma4`). Each pair hands
+its two lanes on unreduced; only the last is reduced to one signed
+number in $[-1, 1]$ for each output. The layer
 counts count pairs. The last
 sigma's weights start at zero, so a new stack gives exactly zero; and its
 first weights come from a private
@@ -868,7 +868,7 @@ run-control variables. The code also reads `BASIC_AUTOLOAD`, `BASIC_AUTOSAVE`,
 `BASIC_WEIGHTS_PATH`, `BASIC_XML`, `BASIC_MAX_SENTENCE_WORDS`,
 `BASIC_FULLGRAPH`, `BASIC_PROFILE_DIAG`, `BASIC_PROFILE_LEAK`,
 `BASIC_PROFILE_TENSORS`, `BASICMODEL_API_TOKEN`, `BASICMODEL_RATE_LIMIT`,
-`XVQ_PROBE`, `XCHUNK_PROBE`, `EXPORT_MLX_BACKEND` and the `BASICMODEL_MPS_*`
+`EXPORT_MLX_BACKEND` and the `BASICMODEL_MPS_*`
 names.
 
 ## Retired elements

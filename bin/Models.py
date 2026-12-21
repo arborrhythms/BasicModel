@@ -1825,9 +1825,6 @@ class BaseModel(Mereology, nn.Module):
     def _layer_reservations(self, grammar):
         from PartsOfSpeech import order_reservations
         fixed = order_reservations(grammar)
-        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
-        if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) < 4:
-            return fixed
         count = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
         depth = max(len(fixed), self.concept_order_limit + 1)
         allocation = str(TheXMLConfig.space('ConceptualSpace', 'orderAllocation')).strip()
@@ -12519,7 +12516,8 @@ class BasicModel(BaseModel):
             except Exception:
                 pass
         except Exception as e:
-            print(
+            import warnings
+            warnings.warn(
                 f"[BasicModel] §7 dynamo / inductor setup failed: "
                 f"{type(e).__name__}: {e}. Continuing without these "
                 f"hints; util.compile's torch.compile is unaffected.")
@@ -18207,13 +18205,14 @@ class BasicModel(BaseModel):
         self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", True)
         self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", True)
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
-        # QUESTION 2026-12-21: ``projectOnDemand`` runs only under the deprecated pipelined schedule. Should the single pump skip unused projections too?
+        import DebugTrace
+        DebugTrace.configure(TheXMLConfig.get("architecture.debugTrace", default=None))
+        # QUESTION 2026-12-21: ``projectOnDemand`` ran only under the removed pipelined schedule and now selects nothing. Should the single pump skip unused projections too?
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
-        # The explicit Stage 3 comparison owns its issue registers. All
-        # ordinary configurations retain the synchronous single pump.
-        # DEPRECATED(remove) 2026-12-21: the pipelined schedule (``pipelinedRounds``, ``laggedRounds``, ``synchronousRounds``) and every branch it selects.
-        self.single_pump = not TheXMLConfig.get("architecture.pipelinedRounds", default=False)
+        # The synchronous single pump is the only loop.
+        # DEPRECATED(remove) 2026-12-21: constant since the pipelined schedule was removed; the branches that test it false are dead.
+        self.single_pump = True
         self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:
             raise ValueError("architecture.sensoryCortex must be positive")
@@ -18225,12 +18224,8 @@ class BasicModel(BaseModel):
                                   or self.dynamic_batch_rounds > 0 or bool(
                                       TheXMLConfig.get("architecture.training.continuousRefill", default=False)))
         self.two_way_pump = TheXMLConfig.get("architecture.twoWayPump", default=False)
-        if self.two_way_pump and not self.single_pump:
-            raise ValueError("twoWayPump requires the single pump")
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))
-        if self.parallel_wff and not self.single_pump:
-            raise ValueError("parallelWff requires singlePump")
         if not 1 <= self.wff_assignments <= 16:
             raise ValueError("wffAssignments must be in [1, 16]")
         self.sparse_graph = self.single_pump
@@ -18245,8 +18240,8 @@ class BasicModel(BaseModel):
         if self.inverse_chain_weight and not TheXMLConfig.training("sigmaPiCostCritic", False):
             raise ValueError("inverseChainWeight requires sigmaPiCostCritic")
         self.candidate_shrink = float(TheXMLConfig.get("architecture.candidateShrink", default=.01))
-        # DEPRECATED(remove) 2026-12-21: the pipelined schedule (``pipelinedRounds``, ``laggedRounds``, ``synchronousRounds``) and every branch it selects.
-        self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
+        # DEPRECATED(remove) 2026-12-21: constant since the pipelined schedule was removed; the branches that test it false are dead.
+        self.synchronous_rounds = True
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
         if not 0 <= self.expectation_beta <= 1:
             raise ValueError("expectationBeta must be in [0, 1]")

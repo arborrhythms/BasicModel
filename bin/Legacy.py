@@ -834,7 +834,8 @@ class OrthogonalSVDLinear(nn.Module):
 
 
 class PiLayer2(Layer):
-    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
+    r"""DEPRECATED(remove) 2026-12-21: superseded by the fourth version; held only for
+    ``ExtendPrototype`` and ``Layers.MeronymicFoldAdapter``, which Alec has yet to rule on.
     Use :class:`SigmaPi4.Pi4`.
 
     Membership-domain analysis fold (MeronomySpec §4; MeronomyPlan
@@ -943,7 +944,8 @@ class PiLayer2(Layer):
 
 
 class SigmaLayer2(Layer):
-    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
+    r"""DEPRECATED(remove) 2026-12-21: superseded by the fourth version; held only for
+    ``ExtendPrototype`` and ``Layers.MeronymicFoldAdapter``, which Alec has yet to rule on.
     Use :class:`SigmaPi4.Sigma4`.
 
     Membership-domain synthesis fold (MeronomySpec §4; MeronomyPlan
@@ -1009,7 +1011,8 @@ class SigmaLayer2(Layer):
 
 
 class PiLayer3(Layer):
-    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
+    r"""DEPRECATED(remove) 2026-12-21: superseded by the fourth version; held only for
+    ``ExtendPrototype`` and ``Layers.MeronymicFoldAdapter``, which Alec has yet to rule on.
     Use :class:`SigmaPi4.Pi4`.
 
     A Pi of unsigned rows on two lanes.
@@ -1103,7 +1106,8 @@ class PiLayer3(Layer):
 
 
 class SigmaLayer3(Layer):
-    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
+    r"""DEPRECATED(remove) 2026-12-21: superseded by the fourth version; held only for
+    ``ExtendPrototype`` and ``Layers.MeronymicFoldAdapter``, which Alec has yet to rule on.
     Use :class:`SigmaPi4.Sigma4`.
 
     A Sigma of signed concepts: ``y = tanh(x U)``, one number in
@@ -1158,172 +1162,3 @@ class SigmaLayer3(Layer):
             steps=min(128, max(32, 2 * self.nInput)),
         )
         return signed_lanes(x, dim=-2)
-
-
-class SigmaPiLayer(Layer):
-    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
-    Use :class:`SigmaPi4.SigmaPi4Layer`.
-
-    A Pi and then a Sigma, fused, with no way back.
-
-    The input is lanes, ``[..., lane, i]``; a signed input ``x`` is read as
-    ``torch.stack((x, -x), -2)``, whose floor at zero gives its two unsigned
-    parts. The Pi is a free :class:`PiLayer3`: for each symbol a for row
-    over the input's for lanes and an against row over its against lanes,
-    weights at zero or more, no diagonal law and no bias.
-    Each symbol's pair, for less against, is read by a
-    :class:`SigmaLayer3`, whose entries are for or Not:
-
-        y = tanh((exp(log f · P_for) − exp(log g · P_against)) · U)
-
-    One expression, with no copy of the activation and no choice on a
-    tensor, so a row of these is captured as one graph. ``zero=True``
-    starts the Sigma at zero.
-
-    To be removed (Alec, 2026-12-07): members are to be admitted by a
-    trust-weighted consolidation pass over LTM after the sentence, with no
-    wiring space (``doc/Architecture.md``, "Decided in direction: members
-    are admitted by consolidation").
-    """
-
-    def __init__(self, nInput, nHidden, nOutput, *, zero=False):
-        super().__init__(nInput, nOutput)
-        self.nHidden = nHidden
-        self.pi = PiLayer3(nInput, nHidden, free=True)
-        self.sigma = SigmaLayer3(nHidden, nOutput,
-                                 scale=0.0 if zero else None)
-        self.layers.extend((self.pi, self.sigma))
-
-    def forward(self, lanes):
-        """One signed number for each concept, from the input's lanes."""
-        rows = torch.exp(torch.einsum('...ki,kio->...ko', membership_log(lanes),
-                                      self.pi.raw.abs()))
-        return torch.tanh((rows[..., 0, :] - rows[..., 1, :]) @ self.sigma.weight)
-
-    def reverse(self, y):
-        raise RuntimeError('a SigmaPiLayer has no way back')
-
-
-if __name__ == "__main__":
-    import unittest
-    import warnings
-    import matplotlib
-    matplotlib.use("Agg")
-    from Language import GRAMMAR_LAYER_CLASSES
-    util.init_device("cpu")
-
-    class TestQKVAttentionLayer(unittest.TestCase):
-        def test_asymmetric_forward_shape(self):
-            layer = QKVAttentionLayer(nInput=8, nOutput=4, type="asymmetric")
-            x = torch.randn(2, 5, 8).to(TheDevice.get())
-            y = layer(x)
-            self.assertEqual(y.shape, (2, 5, 4))
-
-        def test_symmetric_forward_shape(self):
-            layer = QKVAttentionLayer(nInput=8, nOutput=4, type="symmetric")
-            x = torch.randn(2, 5, 8).to(TheDevice.get())
-            y = layer(x)
-            self.assertEqual(y.shape, (2, 5, 4))
-
-        def test_transformer_forward_shape(self):
-            layer = QKVAttentionLayer(nInput=8, nOutput=4, nHeads=2, type="transformer")
-            x = torch.randn(2, 5, 8).to(TheDevice.get())
-            y = layer(x)
-            self.assertEqual(y.shape, (2, 5, 4))
-
-        def test_transformer_single_object(self):
-            """Single-object 3D input [B, 1, D] -> [B, 1, nOut]."""
-            layer = QKVAttentionLayer(nInput=8, nOutput=4, nHeads=2, type="transformer")
-            x = torch.randn(2, 1, 8).to(TheDevice.get())
-            y = layer(x)
-            self.assertEqual(y.shape, (2, 1, 4))
-
-        def test_inline(self):
-            QKVAttentionLayer.test()
-
-
-    class TestIntrospectionLayers(unittest.TestCase):
-        """Layer-wrapper classes plug into the chart via GRAMMAR_LAYER_CLASSES."""
-
-        def test_layer_classes_parked_in_legacy(self):
-            # These ops were parked in bin/Legacy.py (2026-07-17): documented-
-            # dormant, dispatched by no live grammar. They must NOT be in the
-            # live registry; revival re-registers them in GRAMMAR_LAYER_CLASSES.
-            for name in ('area', 'luminosity', 'isaPart'):
-                self.assertNotIn(name, GRAMMAR_LAYER_CLASSES,
-                                 f"{name!r} should be parked in Legacy, not live")
-
-        def test_arity_metadata(self):
-            self.assertEqual(AreaLayer.arity, 1)
-            self.assertEqual(LuminosityLayer.arity, 2)
-            self.assertEqual(IsaPartLayer.arity, 2)
-
-        def test_layers_lossy(self):
-            # Introspective ops produce scalars from vectors; reverse is
-            # by definition lossy.
-            for cls in (AreaLayer, LuminosityLayer, IsaPartLayer):
-                self.assertTrue(cls.lossy, f"{cls.__name__} should be lossy")
-                self.assertFalse(cls.invertible,
-                                 f"{cls.__name__} should be non-invertible")
-
-        def test_forward_shapes(self):
-            x = torch.randn(2, 3, 4)
-            y = torch.randn(2, 3, 4)
-            self.assertEqual(AreaLayer().forward(x).dim(), 0)
-            self.assertEqual(LuminosityLayer().forward(x, y).dim(), 0)
-            self.assertEqual(IsaPartLayer().forward(x, y).dim(), 0)
-
-
-    class TestCopyLayer(unittest.TestCase):
-        def test_copy_layer_forward_returns_left(self):
-            layer = CopyLayer()
-            a = torch.tensor([[1.0, 2.0]])
-            b = torch.tensor([[3.0, 4.0]])
-            self.assertTrue(torch.equal(layer.forward(a, b), a))
-
-        def test_copy_layer_reverse_pseudo_inverse(self):
-            layer = CopyLayer()
-            parent = torch.tensor([[1.0, 2.0]])
-            left, right = layer.reverse(parent)
-            self.assertTrue(torch.equal(left, parent))
-            self.assertTrue(torch.equal(right, parent))
-
-        def test_copy_layer_parked_in_legacy(self):
-            # 'copy' was parked in bin/Legacy.py (2026-07-17): a retained
-            # utility, but dispatched by no live grammar, so it is no longer
-            # in the live registry.
-            self.assertNotIn('copy', GRAMMAR_LAYER_CLASSES)
-
-        def test_swap_and_copy_dual(self):
-            a = torch.tensor([[1.0, 2.0]])
-            b = torch.tensor([[3.0, 4.0]])
-            self.assertTrue(torch.equal(SwapLayer().forward(a, b), b))
-            self.assertTrue(torch.equal(CopyLayer().forward(a, b), a))
-
-        def test_introspection_layers_parked_in_legacy(self):
-            # ``area`` / ``luminosity`` / ``isaPart`` were parked in
-            # bin/Legacy.py (2026-07-17): documented-dormant, no live grammar
-            # dispatches them. The measures still live on the Mereology mixin;
-            # the wrapper layers are revivable from
-            for name in ('area', 'luminosity', 'isaPart'):
-                self.assertNotIn(name, GRAMMAR_LAYER_CLASSES)
-
-
-    class TestParkedSurfaceSchema(unittest.TestCase):
-        def test_copy_swap_use_elision_template(self):
-            """copy / swap are the T5 BINARY_ELISION surface policies. They were
-            parked in bin/Legacy.py (2026-07-17) — retired from the live symbolic
-            grammar, kept as the absorb/emit elision primitives — so the schema is
-            now asserted on the Legacy classes, not the live registry."""
-            assert CopyLayer.surface_schema.template_id == "T5"
-            assert SwapLayer.surface_schema.template_id == "T5"
-
-
-    class TestParkedLayerSelfTests(unittest.TestCase):
-        def test_qkv(self):
-            QKVAttentionLayer.test()
-
-        def test_decision_boundary(self):
-            DecisionBoundaryLayer.test()
-
-    unittest.main()

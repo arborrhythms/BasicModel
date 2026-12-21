@@ -19,7 +19,6 @@ def _model(tmp_path, monkeypatch, rules=None):
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.usefixtures('serial_loop')
 def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, monkeypatch):
     # Repeated bind used the remaining rounds after one word. Let the
     # supplied pair form a surface after both words arrive.
