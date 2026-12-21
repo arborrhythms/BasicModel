@@ -13330,3 +13330,44 @@ A second fresh run of the final XML yielded exact zero for both errors
 on every row. The two CLI tests and three cross-place certificates passed
 in 34.33 s. Documentation links, covers and symbol access passed 166 tests
 in 18.28 s. The CLI regression now checks each row before display rounding.
+
+## ArborStudio partial graduation (96df00d439) and fast Metal check (bd09012195)
+
+### Partial `item10_graduation.py` on `96df00d439` (`/tmp/int-arbor-grad/results/`)
+
+Stopped during Run 16 (`baseline/inherited-bind`) after 15 completed gates,
+all 12 `factorial` cells, and both `baseline` fresh MPS `bf16` age gates
+(long hour-scale sweeps belong in Claude's runs rather than this session):
+
+| Gate | Exit | Passed | Key result |
+|---|---:|---|---|
+| `mlx-native` | 1 | False | `Brick 1 precommit.sigma.0.consume` at `sample=5, lane=1`: `sequential=[0, 1, 1, 3, 2]` vs `replay=[1, 1, 1, 3, 2]` (selection `0` vs `1`, masking identical). |
+| `mlx-brick` | 1 | False | `place_diffs=0` on Brick 0 & 1; small fp32 rounding diffs remain. |
+| `speed` (`fuse=8`) | 0 | False | `181.64 words/s` steady (`0` graphs, `0` warm rebuilds; below `200 w/s` bar). |
+| `profile` (`fuse=8`) | 0 | True | `173.67 words/s`; warm B8 `stem=579.0 ms`, `reverse=409.9 ms`, `rung=313.8 ms`; top `Tensor.to`: `WhereRegistry.py:155:point_band` (`147.1 ms`, 24), `BasicPercepts.py:2087:_codes_for` (`50.6 ms`, 414), `BasicPercepts.py:2036:subspace_bounds` (`12.5 ms`); top `new_tensor`: `WordSurfaces.py:107:spelling_sources` (`115.7 ms`, 1), `ConceptPlacement.py:338:opening_moves` (`31.1 ms`), `BasicPercepts.py:2744:_spelling_geometry` (`13.0 ms`), `QueryWork.py:88:__init__` (`11.6 ms`). |
+| `cache-128` / `cache-1024` / `cache-0` | 1 | False | All three raised `measurement rejected: compilation after warmup` (warm Bricks 0–1 rebuilt at `30.8`/`18.1 w/s`; Bricks 2–3 stayed warm at `83.9`/`83.1 w/s`). |
+| `serial` / `parallel` | 0 | True | `71.23` / `65.60 words/s`. |
+| `packed` | 1 | False | Brick 2 OOM at `FieldReverse.py:711` (`amounts = value.new_zeros(B, width, 256)`, `196 MiB` at `8.10 + 1.55 > 9.83 GiB`). |
+| `retention` (`--audit-retention`) | 0 | True | Passed all 4 bricks (`graphs: 42, 5, 0, 0`; `54.79 w/s`), showing cyclic/retained Python tensor refs break on `gc.collect()`. |
+| `placement` / `two-way` | 0 | True | **`186.31 w/s`** / **`185.16 w/s`**. |
+| `hubs` | 1 | False | `43 passed, 1 failed`: `test_item10_admission.py:181` (`torch.empty(8)` inherited `mps:0` with CPU `_recycle_generator`). |
+| `factorial` | 0 | True | All 12 cells completed (`trial 1652468543`). |
+| `baseline` age gates | — | passed | `unit-age`: `1.00` in `52.63 s` (`8/8, 8/8, 19/19, 10/11`). `inherited-age`: `1.00` in `55.26 s` (`8/8, 8/8, 19/19, 10/11`). |
+
+### Fast 4-step Metal verification on `bd09012195` (`/tmp/int-arbor-bd09/`)
+
+Sequential `ArborStudio.local` run (`MPS bf16`, `0.35` watermark, `mlx-native`
+with `SUPERSTEP=4, EVAL_EVERY=16, LAYOUT_CAPACITY=64`):
+
+| Run | Exit | Result |
+|---|---:|---|
+| `1_speed_base` | 0 | **`152.09 w/s` steady** (`B0=172.23`, `pre=198.8 s`, warm B1–B9 `exec=3.346 s`, `caller=1.636 s`, `out=1.944 s`, `mlx_pk=3,735 MiB`, `drv=8,151 MiB`) — **regressed `-32.35 w/s` (`exec +0.914 s/brick`) vs `96df00d439` `184.44 w/s`!** |
+| `2_speed_fuse8` | 0 | **`151.77 w/s` steady** (`B0=172.83`, `pre=126.6 s`, warm B1–B9 `exec=3.315 s`, `caller=1.613 s`, `out=1.986 s`, `mlx_pk=3,725 MiB`, `drv=8,159 MiB`) — **regressed `-33.50 w/s` (`exec +0.887 s/brick`) vs `96df00d439` `185.27 w/s`!** |
+| `3_indep_metal` | 0 | **`8 passed, 0 failed` in `6.67 s`** (`test_independent_lanes.py`, `test_sigma4_pi4_mps_inductor_fullgraph`, `test_sigma4_and_pi4_preserve_four_corners_and_disputed_both`). |
+| `4_xor_mps` | 0 | **`data/XOR_exact.xml` on MPS Metal:** exact `0` output MSE and exact `0` reconstruction MSE on all 4 rows (`00 -> 0`, `01 -> 1`, `10 -> 1`, `11 -> 0`). |
+
+**Regression cause to bisect immediately:** `outside_execute_s` stayed flat
+(`1.930 → 1.944 s`) while `execute_s` jumped `+0.914 s/brick` and `pre` jumped
+`75.6 → 198.8 s`. Prime suspect: `SigmaPiOperator.paired`'s `torch.cat` copies
+(`a841235ad0`) inside MLX's unrolled `step_k` (and/or `literal_logs` `bmm` from
+`e81babb6e4`). Revert any change that regresses measured Metal throughput.
