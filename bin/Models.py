@@ -1837,6 +1837,12 @@ class BaseModel(Mereology, nn.Module):
             if len(widths) != depth:
                 raise ValueError('orderAllocation requires one width per order')
             active = [widths[i] > 0 or (i < len(fixed) and bool(fixed[i])) for i in range(depth)]
+        if self.sparse_graph:
+            # The rows a full receptive field is promoted to are seats too,
+            # and take none of the configured vocabulary.
+            from Spaces import ConceptualSpace
+            pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
+            count += min(ConceptualSpace.PROMOTED_ROWS, count) * pages
         return tuple((fixed[i] if i < len(fixed) else 0) + (count if active[i] else 0)
                      for i in range(depth))
 
@@ -4794,16 +4800,16 @@ class BaseModel(Mereology, nn.Module):
                 state.setdefault('omission.' + key, value.clone())
         look, motor = look_and_act_networks(self)
         if getattr(self, 'attention_network', None) is not None:
-            # Proprioception holds the place of the last look and of the
-            # last stroke, which ``look`` and ``act`` read on its rows.
+            # Proprioception holds the place of the last stroke, which
+            # ``act`` reads on its rows.
+            from AttentionNetwork import saved_percepts
             from Proprioception import adopt_checkpoint, adopt_inputs
-            for key in adopt_checkpoint(state, int(self._stm_reducer()._menu_rows.shape[0]),
-                                        self.attention_network.own):
+            for key in adopt_checkpoint(state, int(self._stm_reducer()._menu_rows.shape[0])):
                 TheMessage(f"[{self.name}] Moved checkpoint key {key} onto proprioception's rows")
             for name, module in self.named_modules(remove_duplicate=False):
                 sigma = module.__dict__.get('_modules', {}).get('order_zero')
                 if sigma is not None and getattr(module, 'proprioceptive_rows', 0):
-                    if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), self.attention_network.own):
+                    if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), saved_percepts(state)):
                         TheMessage(f"[{self.name}] Widened {name}.order_zero to proprioception's seats")
             if motor is not None:
                 for name, module in self.named_modules(remove_duplicate=False):
@@ -8690,7 +8696,7 @@ class BasicModel(BaseModel):
                     network._compiled_units = _compile_region(type(network).units, static=True)
                     if network.downward is not None:
                         network._compiled_downward = _compile_region(type(network).downward_read, static=True)
-                        network._compiled_highlight = _compile_region(GraphPump.raise_field, static=False)
+                        network._compiled_highlight = _compile_region(GraphPump.focus_field, static=False)
                     encoding = network.encoding
                     encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
                     encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
@@ -9525,10 +9531,6 @@ class BasicModel(BaseModel):
                                 if _stm is not None:
                                     if getattr(_stm, '_scope_columns', 2) != 2:
                                         _stm._scope_columns = 2
-                                    _ms = getattr(_stm, 'proprioception', None)
-                                    if _ms is not None and getattr(_ms, 'last_where', None) is None:
-                                        _ms.last_where = torch.full(
-                                            (len(input_data), 2), -1, dtype=torch.long, device=input_data.device)
                                 _carrier = getattr(_space, 'subspace', None)
                                 if _carrier is not None:
                                     for _name in ('_concept_activations', '_concept_codes',
@@ -13484,9 +13486,9 @@ class BasicModel(BaseModel):
         da = min(int(atoms.shape[-1]), D)
         content = atoms[:, :k, :da].to(device=like.device, dtype=like.dtype)
         if torch.is_tensor(activations) and int(activations.numel()) >= B * k:
-            act = activations.reshape(B, -1)[:, :k].to(
+            from ModelAttention import form_presence, reference_evidence
+            act = form_presence(activations).reshape(B, -1)[:, :k].to(
                 device=like.device, dtype=like.dtype).unsqueeze(-1)
-            from ModelAttention import reference_evidence
             evidence = reference_evidence(self, activations, '_pushed_word_slab:poles')[:, :k].to(content)
             content = self._concept_owner().interpret.activate(content, act.squeeze(-1), evidence=evidence)
         present = (rows[:, :k] >= 0).to(device=like.device, dtype=like.dtype).unsqueeze(-1)
@@ -15251,7 +15253,6 @@ class BasicModel(BaseModel):
             raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         key = prefix + 'when_time'
         if getattr(self, 'when_time', None) is not None:
-            self.conceptualSpace.stm.proprioception.last_where = None
             tick = state_dict.pop(key, None)
             if tick is None:
                 self.set_present(0)
@@ -15280,11 +15281,14 @@ class BasicModel(BaseModel):
             return self.set_present(self.when_time + 1)
         return self.set_present(self.present() + 1)
 
-    def set_present(self, tick):
-        """Set the one clock and make the code of the present beside it."""
+    def set_present(self, tick, *, host=True):
+        """Set the one clock and make the code of the present beside it.
+        ``host=False``: a tensor tick is not read on the host (a pump
+        inside a brick moves the clock without leaving the device)."""
         if torch.is_tensor(tick):
             self.when_time.copy_(tick.to(self.when_time))
-            if tick.device.type == 'cpu' and not torch.compiler.is_compiling() and not self.when_time.is_inference():
+            if (host and tick.device.type == 'cpu' and not torch.compiler.is_compiling()
+                    and not self.when_time.is_inference()):
                 tick_int = int(tick)
                 code_tuple = self._encode_present(tick_int)
                 _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(self.when_time), tick_int, code_tuple))
@@ -21720,8 +21724,8 @@ class BasicModel(BaseModel):
         if torch.is_tensor(object_rows) and torch.is_tensor(concept_rows):
             rows = torch.where(concept_rows >= 0, concept_rows, object_rows)
             orders = torch.where(concept_rows >= 0, word_view(isp, 'concept_orders'), word_view(isp, 'object_orders'))
-            from ModelAttention import reference_evidence
-            self.symbolSpace.commit_word_reference_slab(rows, lang[0],
+            from ModelAttention import form_presence, reference_evidence
+            self.symbolSpace.commit_word_reference_slab(rows, form_presence(lang[0]),
                 isp._word_active_mask, orders=orders,
                 evidence=reference_evidence(self, lang[0], 'commit_word_reference_slab:per_word'))
 
@@ -24178,7 +24182,8 @@ class BasicModel(BaseModel):
         # [B,W,D_c] concept history here is both semantically wrong and, under
         # while_loop autograd, quadratic in W because every loop step tapes
         # the entire changing slab.
-        zero_symbol_activations = words.new_zeros(B, width, 1)
+        # It keeps the two lanes, for and against, of each word.
+        zero_symbol_activations = words.new_zeros(B, width, 2)
         zero_percept_words = words.new_zeros(B, width, percept_dim)
         root_slots = 1
         zero_sentence_roots = words.new_zeros(
@@ -24467,7 +24472,7 @@ class BasicModel(BaseModel):
         leaf_where = word_view(isp, 'symbol_where')
         leaf_when = word_view(isp, 'symbol_when')
 
-        def leaf_coordinates(peak, current_stm):
+        def leaf_coordinates(peak, current_stm, now=None):
             """Place the winning physical concept without a lexical re-interpretation."""
             from Memory import STMChunks
             index = peak.place.clamp_min(0)
@@ -24476,7 +24481,8 @@ class BasicModel(BaseModel):
                     return torch.zeros_like(current_stm[field][:, 0])
                 return _gather_word(source, index).reshape(B, -1)
             where = band(leaf_where, STMChunks.WHERE) if peak.where is None else peak.where
-            when = band(leaf_when, STMChunks.WHEN)
+            # A concept is dated by the pump that attended it.
+            when = band(leaf_when, STMChunks.WHEN) if now is None else now
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
             from GraphPump import located_value
             value = located_value(codes, where, when, self.symbolSpace.ltm_store.when_start,
@@ -24499,7 +24505,7 @@ class BasicModel(BaseModel):
             tree, lang, clause = register_leaf(
                 tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None)
             columns = list(lang)
-            columns[0] = STMChunks.write(lang[0], index, peak.evidence.sum(-1, keepdim=True).to(lang[0]), committed)
+            columns[0] = STMChunks.write(lang[0], index, peak.evidence.to(lang[0]), committed)
             columns[7] = ShortTermMemory.functional_wholes_push(
                 lang[7], committed, _gather_unit_column(unit_parent, index), index,
                 _gather_unit_column(unit_clause, index))
@@ -24727,7 +24733,9 @@ class BasicModel(BaseModel):
             # second word-wide copy of the continuous concept dictionary.
             next_symbol_activations = current_cs_lang[0]
             if deposit and not at_close:
-                symbol_activation = torch.where(row_gate, activation.reshape(B, 1), 0.)
+                # A word identified on this path is evidence for, and none against.
+                from Interpret import positive_evidence
+                symbol_activation = torch.where(row_gate.reshape(B, 1), positive_evidence(activation.reshape(B)), 0.)
                 updated = self._tensor_write_word_column(next_symbol_activations, index, symbol_activation)
                 next_symbol_activations = torch.where(
                     row_gate.reshape(B, 1, 1), updated, next_symbol_activations)
@@ -25311,9 +25319,9 @@ class BasicModel(BaseModel):
             concept_rows >= 0, concept_rows, object_rows)
         symbol_orders = torch.where(
             concept_rows >= 0, concept_orders, object_orders)
-        from ModelAttention import reference_evidence
+        from ModelAttention import form_presence, reference_evidence
         ss.commit_word_reference_slab(
-            symbol_rows, final[8], active, orders=symbol_orders,
+            symbol_rows, form_presence(final[8]), active, orders=symbol_orders,
             evidence=reference_evidence(self, final[8], 'commit_word_reference_slab:whole_slab'))
         if canonical:
             self._per_word_contributions = ()

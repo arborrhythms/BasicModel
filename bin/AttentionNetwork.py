@@ -3,20 +3,20 @@
 Attention reads two structures and nothing else: the cognitive state
 (:class:`CognitiveState.CognitiveState`: the current field ``symbols`` and
 the delayed trace ``primed``, with the binding seats and proprioception's
-rows that are part of it) and STM. It produces two things: one score for
-each operator on the menu, and the values of its own percepts, which it
-writes each round as rows of proprioception and reads the next.
+rows that are part of it) and STM. It produces one score for each operator
+on the menu, and what it emphasizes of the concepts (:meth:`emphasis`).
+Attention keeps no state of its own from round to round: what it lit stands
+as activation on the graph's nodes, with the place of each node beside it.
 
 ```
 h        = relu(first(cognition summaries, proprioceptive rows) + stm_proj(tree readout))
 scores   = op_head · h + op_bias + read_scores(pending structure)
-percepts = sigmoid(write · h + write_bias)
 ```
 
 The summaries and the tree readout are the round's shared encoding
 (:class:`LookNetwork.SharedEncoding`), which ``look`` and ``act`` read as
 well, each through a first layer of its own. No hidden vector passes from
-Attention to either: they read what it wrote on its percepts.
+Attention to either: they read the graph it lit.
 """
 
 from __future__ import annotations
@@ -60,13 +60,19 @@ class AttentionRound(NamedTuple):
     """What Attention gives at one round."""
     #: One score for each operator on the menu ``[B, R]``.
     scores: torch.Tensor
-    #: The values of its own percepts ``[B, AttentionNetwork.own]``.
-    percepts: torch.Tensor
     #: The round's shared encoding (:class:`LookNetwork.Encoded`), as
     #: Attention read it: ``look`` and ``act`` read the same.
     encoded: tuple
     idle: torch.Tensor | None = None
     value: torch.Tensor | tuple[torch.Tensor, torch.Tensor] | None = None
+
+
+def saved_percepts(state, prefix='attention_network.'):
+    """How many percepts of its own Attention wrote in a saved model: the
+    rows of its last write layer, none in a present one."""
+    heads = [key for key in state if key.startswith(prefix + 'write.') and key.endswith('weight')
+             and torch.is_tensor(state[key]) and state[key].ndim == 2 and '.pi.' not in key]
+    return int(state[max(heads)].shape[0]) if heads else 0
 
 
 class OperatorCritic(nn.Module):
@@ -234,22 +240,20 @@ class AttentionNetwork(nn.Module):
     """The chooser of each round's operator, with layers of its own.
 
     ``first``, ``tail_proj``, ``proprio_proj`` and ``stm_proj`` are its first
-    layer, ``op_head`` and ``op_bias`` score the menu, and ``write`` gives
-    its own percepts, ``own`` of them: the width of that head, read from
-    ``architecture.attentionPercepts`` when the network is built (or given
-    as ``own``). The binding and STM projections start at zero.
+    layer, and ``op_head`` and ``op_bias`` score the menu. The binding and
+    STM projections start at zero.
     The shared hidden layer starts sensitive to the last stroke through
     proprioception. All operators start tied at the zero ``op_head``.
-    ``write`` starts with its weights at zero and its
-    bias at ``architecture.requestReadStart``, so the percepts are silent
-    until trained.
 
     Holds non-owning ``weakref`` handles to the shared encoding and to the
     operation layer, whose menu it scores and whose read of the pending
     structure (:func:`TreeRead.read_scores`) it adds.
     """
 
-    def __init__(self, encoding, operation_layer, width=None, own=None, sigma_pi=None):
+    #: ``training.localBoundaryCut``: credit ends at what this network observes.
+    _cut_observation = False
+
+    def __init__(self, encoding, operation_layer, width=None, sigma_pi=None):
         super().__init__()
         from util import TheXMLConfig
         self.__dict__['_encoding_ref'] = weakref.ref(encoding)
@@ -260,8 +264,6 @@ class AttentionNetwork(nn.Module):
         self.sigma_pi_critic = bool(TheXMLConfig.training('sigmaPiCostCritic', False))
         self.use_sigma_pi = self.sigma_pi_critic or bool(
             TheXMLConfig.get('architecture.sigmaPiPredictors', default=True) if sigma_pi is None else sigma_pi)
-        # Evidence for forward and backward adjacency in the perceptual cut.
-        self.register_buffer('scan_counts', torch.zeros(2))
         self.width = int(TheXMLConfig.get('architecture.attentionWidth') if width is None else width)
         menu_rows = getattr(operation_layer, '_menu_rows', None)
         menu_size = int(menu_rows.shape[0]) if torch.is_tensor(menu_rows) and menu_rows.numel() else 1
@@ -297,7 +299,7 @@ class AttentionNetwork(nn.Module):
             self.encoder.requires_grad_(False)
         else:
             self._policy_heads(staged, menu_size)
-        self._init_outputs(encoding, operation_layer, menu_size, own)
+        self._init_outputs(encoding, operation_layer, menu_size)
 
     def _policy_heads(self, staged, menu_size):
         from LookNetwork import sigma_pi_stack
@@ -338,14 +340,9 @@ class AttentionNetwork(nn.Module):
             self.register_buffer('local_cost', torch.zeros(menu_size + 1, self.width + 1))
             self.register_buffer('action_coverage', torch.zeros(menu_size + 1))
 
-    def _init_outputs(self, encoding, operation_layer, menu_size, own):
+    def _init_outputs(self, encoding, operation_layer, menu_size):
         from LookNetwork import sigma_pi_stack
         from util import TheXMLConfig
-        if self.synchronous_rounds and own is None:
-            own = TheXMLConfig.get('architecture.synchronousAttentionPercepts', default=64)
-        own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
-        if not 0 < own <= encoding.proprio_width:
-            raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
         self.field_delay = 2 if TheXMLConfig.get('architecture.twoWayPump', default=False) else 1
         self.downward = None
         self.field_width = 0
@@ -362,24 +359,15 @@ class AttentionNetwork(nn.Module):
             names = operation_layer._rule_owner.rule_names
             if len(names) != menu_size:
                 raise ValueError('Attention menu and cost critic disagree')
-            from architecture import WHERE_WIRES
-            self.region_width = WHERE_WIRES
-            self.critic = OperatorCritic(names, self.width + own + self.region_width + self.field_width + 3,
+            # The critic reads the encoding (the focus idea of the last
+            # pump among proprioception's rows), the field and the phase.
+            self.critic = OperatorCritic(names, self.width + self.field_width + 3,
                 int(TheXMLConfig.training('sigmaPiCostHidden', 8)))
-        # Either the proprioceptive writer or downward head needs the
-        # neutral logit, including the legacy non-Sigma/Pi writer.
+        # The neutral logit of the downward head (:meth:`emphasis`).
         self.register_buffer('write_start', torch.tensor(
             float(TheXMLConfig.get('architecture.requestReadStart'))), persistent=False)
-        if self.use_sigma_pi:
-            self._own = own
-            self.write = (sigma_pi_stack(self.width, own, min(self.width, max(32, min(own, 64))))
-                          if own > 0 else None)
-            return
-        self.write = nn.Linear(self.width, own)
-        nn.init.zeros_(self.write.weight)
-        nn.init.constant_(self.write.bias, float(TheXMLConfig.get('architecture.requestReadStart')))
 
-    #: The range of a Sigma/Pi head's menu scores and percept logits, whose
+    #: The range of a Sigma/Pi head's menu scores and emphasis logits, whose
     #: stacks read out in ``[-1, 1]``.
     SIGMA_PI_LOGIT_SCALE = 4.0
     #: The range of a Sigma/Pi value estimate: Bellman returns sum the
@@ -411,14 +399,6 @@ class AttentionNetwork(nn.Module):
         return idle + progress.to(idle) @ bias.to(idle)
 
     @property
-    def own(self):
-        """How many percepts Attention writes: the last rows of
-        proprioception's seats."""
-        if self.use_sigma_pi:
-            return self._own
-        return self.write.out_features
-
-    @property
     def encoding(self):
         ref = self.__dict__.get('_encoding_ref')
         return None if ref is None else ref()
@@ -438,7 +418,7 @@ class AttentionNetwork(nn.Module):
         result.synchronous_rounds = self.synchronous_rounds
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi
-        for name in ('_own', 'has_stm', 'sigma_pi_critic', 'field_width', 'field_rank', 'region_width'):
+        for name in ('has_stm', 'sigma_pi_critic', 'field_width', 'field_rank'):
             if name in self.__dict__:
                 result.__dict__[name] = self.__dict__[name]
         result.__dict__['_prefix_cache'] = None
@@ -466,7 +446,7 @@ class AttentionNetwork(nn.Module):
         unexpected_keys,
         error_msgs,
     ):
-        state_dict.setdefault(prefix + 'scan_counts', torch.zeros_like(self.scan_counts))
+        self._drop_percepts(state_dict, prefix)
         if self.sigma_pi_critic:
             # The child aligns its own named rows before copying parameters.
             return super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
@@ -520,6 +500,17 @@ class AttentionNetwork(nn.Module):
             error_msgs,
         )
 
+    def _drop_percepts(self, state, prefix):
+        """A model saved while Attention wrote percepts of its own: their
+        head is not read, and the critic's columns on them go."""
+        own = saved_percepts(state, prefix)
+        for key in [key for key in state if key.startswith(prefix + 'write.')]:
+            state.pop(key)
+        pi = state.get(prefix + 'critic.cost_pi')
+        if own and torch.is_tensor(pi):
+            state[prefix + 'critic.cost_pi'] = torch.cat(
+                (pi[..., :self.width], pi[..., self.width + own:]), -1)
+
     def units(self, encoded):
         """Attention's hidden state ``h`` ``[B, width]`` from the round's
         shared encoding."""
@@ -529,6 +520,8 @@ class AttentionNetwork(nn.Module):
             parts = [encoded.fields, encoded.tail.detach(), encoded.proprio]
             if self.has_stm:
                 parts.append(encoded.stm)
+            if self._cut_observation:
+                parts = [part.detach() for part in parts]
             cat = torch.cat([part.to(device=w.device, dtype=w.dtype) for part in parts], -1)
             return F.relu(sigma_pi_read(self.encoder, cat))
         like = dict(device=self.first.weight.device, dtype=self.first.weight.dtype)
@@ -538,26 +531,6 @@ class AttentionNetwork(nn.Module):
         if self.stm_proj is not None:
             hidden = hidden + self.stm_proj(encoded.stm.to(**like))
         return F.relu(hidden)
-
-    @torch.no_grad()
-    def observe_adjacency(self, spans, live):
-        """Learn the direction of contiguous sensory transitions, without action labels."""
-        start, end = spans.unbind(-1)
-        pairs = live[:, 1:] & live[:, :-1]
-        counts = torch.stack(((pairs & (end[:, :-1] == start[:, 1:])).sum(),
-                              (pairs & (start[:, :-1] == end[:, 1:])).sum()))
-        from BreakPacket import current
-        packet = current()
-        def publish():
-            self.scan_counts.add_(counts.to(self.scan_counts))
-        if packet is not None and packet.device is not None:
-            packet.on_success(publish)
-        else:
-            publish()
-
-    def scan_drive(self):
-        forward, backward = self.scan_counts.float().log1p().unbind()
-        return forward - backward
 
     def _project(self, x):
         """Fixed disjoint unit-norm directions shared by sensing and issuing."""
@@ -582,7 +555,8 @@ class AttentionNetwork(nn.Module):
         if cached is not None and cached[0] is weights and cached[1] is geo:
             return cached[2]
         unit = weights.detach().float() * inv.detach()[:, None] * geo.live[:, None]
-        directions = self._project(unit).split(geo.order_widths)
+        # Separate storage for each order: a captured loop takes no aliases.
+        directions = tuple(d.clone() for d in self._project(unit).split(geo.order_widths))
         enc._field_cache['downward'] = weights, geo, directions
         return directions
 
@@ -621,17 +595,6 @@ class AttentionNetwork(nn.Module):
             strength = (torch.sigmoid(start + logits * self.SIGMA_PI_LOGIT_SCALE)
                         - torch.sigmoid(start)).relu()
             return strength / strength.sum((1, 2), keepdim=True).clamp_min(1.)
-
-    def percepts(self, h):
-        """Attention's own percepts ``[B, own]`` for this round. The write
-        is not detached."""
-        if self.use_sigma_pi:
-            if self.write is None:
-                return h.new_zeros(h.shape[0], 0)
-            from LookNetwork import sigma_pi_read
-            logits = sigma_pi_read(self.write, h).to(h.dtype) * self.SIGMA_PI_LOGIT_SCALE
-            return torch.sigmoid(logits + self.write_start.to(h))
-        return torch.sigmoid(self.write(h))
 
     def _pending(self, stm):
         """Each operator's own read of the pending structure: the tree's
@@ -729,26 +692,22 @@ class AttentionNetwork(nn.Module):
             return (sigma_pi_read(self.value_head, h).to(h.dtype) * self.SIGMA_PI_VALUE_SCALE).squeeze(-1)
         return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
 
-    def decide(self, encoded, stm, phase=None, region=None, hidden=None, contact=None):
+    def decide(self, encoded, stm, phase=None, hidden=None, contact=None):
         """Score a shared committed encoding without running the encoder twice."""
         units = None if torch.compiler.is_compiling() else getattr(self, '_compiled_units', None)
         h = hidden if hidden is not None else (self.units(encoded) if units is None else units(self, encoded))
         if self.sigma_pi_critic:
             if phase is None:
                 phase = h.new_zeros(len(h), 3)
-            # Retain a direct read of the previous write for local credit.
-            prior = encoded.proprio[:, -self.own:]
-            if region is None:
-                region = h.new_zeros(len(h), self.region_width)
             if self.downward is not None and contact is None:
                 contact = self.field_read(encoded.fields)
             contact = () if contact is None else (contact,)
-            state = torch.cat((h, prior, region.to(h), *contact, phase.to(h)), 1).detach().float()
+            state = torch.cat((h, *contact, phase.to(h)), 1).detach().float()
             cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
             q = self.critic(state) if cost is None else cost(self.critic, state)
             logits = -self.SIGMA_PI_LOGIT_SCALE * q
             scores = self._read_pending(logits[:, :-1], stm)
-            return AttentionRound(scores, self.percepts(h), encoded,
+            return AttentionRound(scores, encoded,
                                   logits[:, -1:].expand(-1, 3), (state, q))
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
         scores = self.scores(h, stm)
@@ -761,8 +720,8 @@ class AttentionNetwork(nn.Module):
             raw = [encoded.fields, encoded.tail, encoded.proprio]
             if self.has_stm:
                 raw.append(encoded.stm)
-            return AttentionRound(scores, self.percepts(h), encoded, idle, torch.cat([features, *raw], 1))
-        return AttentionRound(scores, self.percepts(h), encoded, idle, self.predict_value(h))
+            return AttentionRound(scores, encoded, idle, torch.cat([features, *raw], 1))
+        return AttentionRound(scores, encoded, idle, self.predict_value(h))
 
 
 def install(model):

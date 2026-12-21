@@ -104,7 +104,7 @@ class PartClosing:
             # Its containing pair therefore remains a chain as well.
             resolved = False
         if children and not selected_bind:
-            child = children[-1 if value.applied or value.operation == 'verb' else 0]
+            child = children[-1 if value.operation == 'verb' else 0]
             identity = child.get('identity') or child['reference']
         record = dict(value=value, reference=reference, identity=identity,
                       children=children, resolved=resolved)
@@ -262,7 +262,7 @@ class PartClosing:
             reference = self._mentions.get(id(term.binding),
                 self._entries.get(id(term.binding), reference))
         if (term.applied or term.operation in ('change', 'verb')) and children:
-            child = children[0 if term.operation == 'change' else -1]
+            child = children[-1 if term.operation == 'verb' else 0]
             reference = child['reference']
             if reference is None or reference[0] != OCCURRENCE:
                 reference = self._entries.get(id(child['value'])) or reference
@@ -321,7 +321,7 @@ class PartClosing:
                 target = self._planned[id(term.binding)]
             elif (not dict(metadata.bindings).get('_identity')
                     and (term.applied or term.operation in ('change', 'verb')) and record['children']):
-                child = record['children'][0 if term.operation == 'change' else -1]
+                child = record['children'][-1 if term.operation == 'verb' else 0]
                 if child['reference'] is None or child['reference'][0] != OCCURRENCE:
                     target = child
             if target is not None and id(target['value']) in located:

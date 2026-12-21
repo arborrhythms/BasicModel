@@ -1880,7 +1880,7 @@ them onto four stores of
 | Mental objects | *dhamma* | the ideas held in medium-term memory (MTM) |
 
 Proprioception is body because it is one modality of percepts: a record
-of where attention last rested and what the last looks found
+of what attention last did and the marks it has made
 ([Attention](Attention.md#proprioceptions-rows)). Medium-term memory suits
 mental objects in part: its temporary concepts and bindings arise, are
 referred to and are swept away, while the lasting categories through which

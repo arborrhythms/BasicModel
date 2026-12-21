@@ -189,6 +189,28 @@ def test_probe_restores_memory_clocks_parameters_and_random_streams(tmp_path, mo
         model.symbolSpace.soft_reset()
 
 
+def test_a_reading_that_folds_earlier_roots_shows_them_as_context():
+    """A sentence read after others may take a rule over a root they left.
+    The journal of that sentence holds the rule and not the push."""
+    from types import SimpleNamespace as NS
+    import torch
+    from Assessment import named_tree, reading_forest, tree_text
+    language = NS(_compose_binary_rules=[NS(method_name='part', surface_name=None)],
+                  _compose_unary_rules=[NS(method_name='not', surface_name=None)])
+    words = [dict(position=0, form='alpha'), dict(position=2, form='novel')]
+
+    def forest(*steps):
+        return reading_forest(language, NS(actions=torch.tensor(steps), operation_refs=None), [0, 2])
+
+    own = forest((0, -1, 0), (0, -1, 1), (1, 0, -1))
+    assert own == [['part', 0, 2]]
+    folded = forest((0, -1, 0), (0, -1, 1), (1, 0, -1), (1, 0, -1), (1, 0, -1))
+    assert folded == [['part', ['context'], ['part', ['context'], ['part', 0, 2]]]]
+    assert tree_text(named_tree(folded[0], words)) == 'part(context(), part(context(), part(alpha, novel)))'
+    assert forest((2, 0, 0), (0, -1, 0)) == [['not', ['context']], 0]
+    assert forest((3, 0, 0)) == [['context'], ['context']]
+
+
 def test_failed_probe_restores_the_same_state(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)

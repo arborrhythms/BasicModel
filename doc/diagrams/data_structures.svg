@@ -81,7 +81,7 @@
 <text x='39' y='848' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>STM0.parts → STM1</text>
 <line x1='26' y1='859' x2='360' y2='859' stroke='#2980b9' stroke-width='1'/>
 <text x='39' y='879' text-anchor='start' font-size='14' fill='#2980b9' font-weight='bold'>Attention state · ModelState</text>
-<text x='39' y='900' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>last_where: last native span</text>
+<text x='39' y='900' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>stm.proprioception: CarriedState</text>
 <text x='39' y='918' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>when_time, when_code</text>
 <text x='39' y='936' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>root_at(stream, tick) → kept head</text>
 <line x1='26' y1='947' x2='360' y2='947' stroke='#2980b9' stroke-width='1'/>

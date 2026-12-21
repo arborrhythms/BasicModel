@@ -31,13 +31,9 @@ def test_union_holds_one_present_part_across_orders():
     only_stated(Spaces._concept_alloc_of(cs).layer(), *rows)
     a = cs.cs_forward_content(a0)
     # The one present part carries its value up each order, through each
-    # order's Sigma (tanh of the weight times the value); the absent parts
-    # add nothing.
-    expected, value = [], 1.
-    for _ in rows:
-        value = math.tanh(value)
-        expected.append([value])
-    torch.testing.assert_close(a[rows, :, 0, 0], torch.tensor(expected), atol=2e-6, rtol=0)
+    # order's Sigma (the weight times the value, with no squash to wear it
+    # down); the absent parts add nothing.
+    torch.testing.assert_close(a[rows, :, 0, 0], torch.ones(len(rows), 1), atol=2e-6, rtol=0)
 
 
 

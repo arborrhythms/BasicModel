@@ -33,7 +33,7 @@ def test_local_regions_no_retained_backward(monkeypatch):
     regions = {}
     def capture(fn, *, backend, dynamic, fullgraph, **kw):
         assert fullgraph
-        if fn in (bind_round, deposit):
+        if fn is bind_round:
             assert dynamic is False
         regions[fn] = backend
         return fn

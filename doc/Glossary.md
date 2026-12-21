@@ -506,8 +506,7 @@ A look carries the request down the matrices of the way up as the
 
 **`look`.** The operator of the menu that makes a look, and the network
 that forms its request. The network has its own first layer over the
-round's shared encoding and the place of its own last look, and the
-request's layers. It runs only for the rows that chose `look` or a
+round's shared encoding, and the request's layers. It runs only for the rows that chose `look` or a
 fragment operator. In the source: `LookNetwork`; see
 [Attention](Attention.md).
 
@@ -520,8 +519,7 @@ current observation alone; otherwise the delayed state takes part.
 
 **Attention network.** The network that chooses the round's operator. It
 reads the cognitive state and the STM state and nothing else, and gives one
-score per operator of the menu and its own percepts, which it reads at the
-next round. `look` and `act` are networks of their own; the three share one
+score per operator of the menu. It keeps nothing beside the graph. `look` and `act` are networks of their own; the three share one
 encoding of the round and no hidden vector. In the source:
 `AttentionNetwork`; see [Attention](Attention.md).
 
@@ -534,7 +532,11 @@ and how much as negative. The two are kept in separate lanes, each from 0 to
 first alone is sought; the second alone is avoided; both is conflict. In
 single-pump text selection, positive demand illuminates matching positive
 percepts. Opposing demand stays on its own lane. Both lanes travel with
-the selected percept. The look stamps the two lanes in the source
+the selected percept. What the input presents stays for the whole sentence:
+a lane loses only what the other lane claims alone
+(`SensoryField.combine_top_down` in its `'multiplicative'` mode, with everything passing unmentioned), so selecting `is` does not mask a `this`
+already presented, and only an explicit negation of `this` takes it away. The
+look stamps the two lanes in the source
 (`BasicPercepts.stamp_bank_state`), and state attention is on by default
 (`architecture.openStateAttention`); the
 [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) lists what remains

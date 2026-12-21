@@ -255,11 +255,11 @@ def test_serial_checkpoint_loads_with_zero_idle_heads(monkeypatch):
         return enabled if name == 'architecture.pipelinedRounds' else original(name, *args, **kwargs)
 
     monkeypatch.setattr(TheXMLConfig, 'get', setting)
-    serial = AttentionNetwork(encoding, menu, width=8, own=2)
+    serial = AttentionNetwork(encoding, menu, width=8)
     for name in ('idle_head', 'idle_bias', 'progress_idle'):
         assert name not in serial.state_dict()
     enabled = True
-    staged = AttentionNetwork(encoding, menu, width=8, own=2)
+    staged = AttentionNetwork(encoding, menu, width=8)
     staged.load_state_dict(serial.state_dict(), strict=True)
     assert not staged.idle_head.count_nonzero()
     assert not staged.idle_bias.count_nonzero()
@@ -355,7 +355,7 @@ def test_pipelined_stage_selection_and_progress_idle_aot_fullgraph():
     net = AttentionNetwork(
         type('E', (), dict(fields_width=4, proprio_width=4, stm_width=4, concept_dim=0))(),
         type('M', (), dict(_menu_rows=torch.arange(6)))(),
-        width=4, own=2,
+        width=4,
     )
     net.idle_head = torch.nn.Parameter(torch.zeros(3, 4))
     net.idle_bias = torch.nn.Parameter(torch.zeros(3))

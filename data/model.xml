@@ -184,10 +184,6 @@
          no occurrence's share is held at its own activity and the request
          is taught from the first look. -->
     <requestReadStart>-6</requestReadStart>
-    <!-- Attention's own percepts: rows of proprioception it writes each
-         round and reads the next. They start silent (requestReadStart). -->
-    <attentionPercepts>16</attentionPercepts>
-    <synchronousAttentionPercepts>64</synchronousAttentionPercepts>
     <!-- The width of Attention's own hidden layer. requestReadWidth
          sizes look's and act's. -->
     <attentionWidth>64</attentionWidth>

@@ -285,32 +285,22 @@ def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkey
     try:
         from nomination_fixtures import nominated_forms
         nominated_forms(model, ('Felix', 'Felix Felix.'))
-        from Proprioception import rows as record_rows
-        state = model.conceptualSpace.stm.proprioception
-        place = record_rows(int(model._stm_reducer()._menu_rows.shape[0]))['where']
-        observed, requested = [], []
-        observe, units = state.observe, model.inputSpace.look_network.units
+        # The path's own place, and no row of proprioception, tells two
+        # occurrences of one word apart.
+        import Proprioception
+        observed, after = [], Proprioception.where_after
 
-        def selected(spans, index):
-            observe(spans, index)
+        def attended(spans, index, previous):
+            where = after(spans, index, previous)
             if index[0] >= 0:
-                observed.append(tuple(state.last_where[0].tolist()))
+                observed.append(tuple(where[0].tolist()))
+            return where
 
-        def requested_at(x, rows=None):
-            # The place of the last look reaches ``look`` on proprioception's rows.
-            if observed:
-                wanted = model.where_registry.span_band(state.last_where[0])
-                torch.testing.assert_close(x.proprio[0, place], wanted.to(x.proprio))
-                requested.append(tuple(state.last_where[0].tolist()))
-            return units(x, rows)
-
-        monkeypatch.setattr(state, 'observe', selected)
-        monkeypatch.setattr(model.inputSpace.look_network, 'units', requested_at)
+        monkeypatch.setattr(Proprioception, 'where_after', attended)
         read(model, 'Felix Felix.')
         start, _ = model.where_registry.slices['text']
         words = {(start, start + 5), (start + 6, start + 11)}
         assert words.issubset(observed)
-        assert words.intersection(requested)
     finally:
         model.End()
 
@@ -327,7 +317,14 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
         draw = Attention.select_occurrence
         commit = ReadingMemory.commit
         selected, wanted = [], []
-        state = model.conceptualSpace.stm.proprioception
+        import Proprioception
+        attended, after = [], Proprioception.where_after
+
+        def observed(spans, index, previous):
+            attended.append(after(spans, index, previous))
+            return attended[-1]
+
+        monkeypatch.setattr(Proprioception, 'where_after', observed)
 
         def request_at_letter(model, bank, request, own, eligible, field=None, *, intension=None):
             if len(selected) < 2:
@@ -368,7 +365,7 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
                 point[store.when_start - len(where):store.when_start] = where
                 torch.testing.assert_close(store.slots[row, :end], point[:end])
                 torch.testing.assert_close(store.slots[row, end:end+4], where[-4:])
-            assert state.last_where.tolist() == [[1, 2]]
+            assert attended[-1].tolist() == [[1, 2]]
             return commit(stores, heads, target)
 
         monkeypatch.setattr(SentenceAttends, 'request_occurrences', request_at_letter)

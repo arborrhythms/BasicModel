@@ -28,35 +28,62 @@ def delta(x, error, eps=1.e-6):
         return (error * scale[:, None]).T @ x / active.sum().clamp_min(1)
 
 
+def shared_change(change, value):
+    """The part of ``change`` that can be made to ``value`` ``[..., 2, out]``
+    whose total is held to one (``SigmaPiOperator.partition``). Where the
+    unit is full, what one takes the others give up, each in proportion to
+    its share: a change asked of all alike moves nothing."""
+    full = value.sum((-1, -2), keepdim=True) > 1. - 1e-3
+    return change - torch.where(full, (value * change).sum((-1, -2), keepdim=True), 0.)
+
+
 @torch.no_grad()
 def stage_target(stage, x, error, submit):
     """One local stage. Recompute from the frozen version, without a tape."""
     from Layers import membership_log
     from InverseLearning import _paired_change
+    from SigmaPi4 import magnitude_step
     with torch.autocast(x.device.type, enabled=False):
         pi, sigma = stage.pi, stage.sigma
         h = pi(x)
         y = sigma(h)
         if stage.reduce_output:
             error = torch.stack((error, -error), -2) * .5
+        # An input that says nothing teaches no edge. It does teach the offset,
+        # which is the answer to it.
+        stated = error.float()
+        if sigma.normalized:
+            stated = shared_change(stated, y.float())
         live = x.ne(0).any((-1, -2), keepdim=True)
-        error = torch.where(live, error, 0.).float()
+        error = torch.where(live, stated, 0.)
         gain = h.float().square().sum((-1, -2), keepdim=True).clamp_min(1.e-6)
         w = sigma.operator().weight
         change = _paired_change(w, h.float(), error / gain)
         if sigma.nonneg:
             change *= torch.where(sigma.weight >= 0, 1., -1.)
         submit(sigma.weight, change)
-        if sigma.bias is not None and not getattr(sigma, 'normalized', False):
-            submit(sigma.bias, error.transpose(-1, -2).reshape(-1, sigma.bias.numel()).mean(0))
+        if sigma.bias is not None:
+            change = stated.transpose(-1, -2).reshape(-1, sigma.bias.numel()).mean(0)
+            submit(sigma.bias, magnitude_step(sigma.bias, change) if sigma.normalized else change)
         moved = sigma.reverse(y + error) - sigma.reverse(y)
-        target = (h + moved).clamp(0., 1.)
+        if pi.normalized:
+            moved = shared_change(moved, h)
+        # In logs, a product's change counts by its own size. The log of a
+        # target would not: one that takes a small product below zero has the
+        # floor for its log, and outweighs every product asked to rise.
         logs = membership_log(x.float())
-        diff = membership_log(target) - membership_log(h.float())
-        denom = logs.square().sum((-1, -2), keepdim=True).clamp_min(1.e-6)
+        diff = h * moved / gain
+        # The log offset is one more input, of value one on both lanes.
+        held = 0. if pi.biasWeight is None else 2.
+        denom = (logs.square().sum((-1, -2), keepdim=True) + held).clamp_min(1.e-6)
         proposal = _paired_change(pi.operator().weight, logs, diff / denom)
+        if pi.biasWeight is not None:
+            raised = (diff / denom).sum(-2).reshape(-1, pi.nOutput).mean(0)
+            submit(pi.biasWeight, magnitude_step(pi.biasWeight, -raised))
         submit(pi.raw, proposal.T[None])
-        return pi.reverse(target) - pi.reverse(h)
+        # The same change in the logs of what the Pi read.
+        back = pi.operator().reverse(diff.movedim(-1, 0)).movedim(0, -1)
+        return x * back.clamp(-1., 1.)
 
 
 @torch.no_grad()
@@ -335,8 +362,8 @@ class LocalTrainingStep:
         destinations = tuple(self.accumulator(p, 'Q') for p in params)
         coverage, dx = cost_proposals(critic, tape, targets, destinations)
         self.stats.setdefault(critic.coverage, torch.zeros_like(coverage)).add_(coverage)
-        # The current proprioceptive correction belongs to the previous
-        # write. Never send credit to the encoder or through a rollover.
+        # The current field correction belongs to the previous emphasis.
+        # Never send credit to the encoder or through a rollover.
         if getattr(network, 'downward', None) is not None:
             # The critic's paired field coordinates immediately precede phase.
             lag = getattr(network, 'field_delay', 1)
@@ -348,20 +375,6 @@ class LocalTrainingStep:
             correction = torch.where(linked[..., None], change, 0.).clamp(-1., 1.)
             real_target(network.downward, tape.state[:-lag, :, :network.width].flatten(0, 1),
                         correction.flatten(0, 1), self.q)
-        if network.write is not None:
-            hidden, own = network.width, network.own
-            previous = tape.state[:-1, :, :hidden]
-            linked = tape.active[1:] & tape.active[:-1] & (tape.episode[1:] == tape.episode[:-1])
-            change = dx[1:, :, hidden:hidden+own]
-            # Invert the sigmoid used by Attention.percepts. Its constant
-            # start offset cancels between the old and desired logits.
-            old = tape.state[1:, :, hidden:hidden+own]
-            def logit(x):
-                p = x.clamp(1.e-6, 1. - 1.e-6)
-                return p.log() - (1. - p).log()
-            correction = (logit(old + change) - logit(old)) / network.SIGMA_PI_LOGIT_SCALE
-            correction = torch.where(linked[..., None], correction, 0.).clamp(-1., 1.)
-            real_target(network.write, previous.reshape(-1, hidden), correction.reshape(-1, own), self.q)
 
     @torch.no_grad()
     def composition(self, layer, ports, code, pair, target, live):

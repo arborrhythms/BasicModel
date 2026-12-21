@@ -48,6 +48,9 @@ class OrderPrime:
         return cls(keys, weights, orders)
 
     def bias(self, candidates, orders):
+        if not self.keys.shape[1]:
+            # No symbol is expected, and the compiler has no product over none.
+            return candidates.new_zeros(candidates.shape[:-1])
         same = (orders[..., None] == self.orders[:, None]) & (orders[..., None] >= 0)
         weights = self.weights[:, None].to(candidates) * same
         # Both numerator and normalization belong to the candidate's order.
@@ -240,6 +243,14 @@ class ActivationPredictor(nn.Module):
     A key's two sigmoid outputs are independent activations, not a simplex.
     Context is the observed symbolic field and STM; inputs are always cut.
     """
+    #: A Sigma/Pi readout is a difference within one. Unscaled, as a logit,
+    #: it could not say more than .73 or less than .27. What the readout
+    #: reads (activations and cosines, within one too) has the same scale:
+    #: the memberships of 0 and 1 are otherwise .5 and .73.
+    SIGMA_PI_LOGIT_SCALE = 4.0
+    #: The readout's two outputs share one unit of evidence.
+    READOUT_SCALE = 2 * SIGMA_PI_LOGIT_SCALE
+
     def __init__(self, width, hidden=64, use_sigma_pi=None):
         super().__init__()
         self.width = int(width)
@@ -261,7 +272,7 @@ class ActivationPredictor(nn.Module):
             # products zero inputs, so no error ever comes back to it. Live.
             self.context = sigma_pi_stack(4 * self.width, 2 * self.width, hidden, live=True)
             self.local = SigmaPi4Stack(
-                4, 2, hidden=max(8, hidden // 4), pairs=1,
+                4, 2, hidden=max(16, hidden // 4), pairs=1,
                 mode='householder', n_reflections=4, reduce_output=True)
             # A balanced pair has exactly zero net polarity for every W.
             # Learn the two base rates even when context is entirely absent.
@@ -286,22 +297,30 @@ class ActivationPredictor(nn.Module):
         from SigmaPi4 import smooth_lanes
         return smooth_lanes(tensor)
 
-    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        if self.use_sigma_pi:
-            state_dict.setdefault(prefix + 'base_rate', torch.zeros_like(self.base_rate))
-        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
-
     def _run_context(self, ctx_in):
         if not self.use_sigma_pi:
             return self.context(ctx_in)
         w = self.context.stages[0].pi.raw
         return self.context(self._to_lanes(ctx_in).to(device=w.device, dtype=w.dtype)).to(ctx_in)
 
+    def _directions(self, query):
+        """``(query, length)``, a Sigma/Pi query as a direction. The columns
+        of a normalized Sigma share one unit of evidence among every
+        coordinate, so the length of its output says how many there are, and
+        an inner product with it would be near zero for every key. A query
+        of zero stays zero."""
+        if not self.use_sigma_pi:
+            return query, None
+        length = query.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        return query / length, length.detach()
+
     def _run_local(self, loc_in):
         if not self.use_sigma_pi:
             return self.local(loc_in)
         w = self.local.stages[0].pi.raw
-        return self.local(self._to_lanes(loc_in).to(device=w.device, dtype=w.dtype)).to(loc_in) + self.base_rate.to(loc_in)
+        lanes = self._to_lanes(self.SIGMA_PI_LOGIT_SCALE * loc_in)
+        read = self.local(lanes.to(device=w.device, dtype=w.dtype)).to(loc_in)
+        return read * self.READOUT_SCALE + self.base_rate.to(loc_in)
 
     @torch.no_grad()
     def local_inverse_step(self, ctx_in, target_query, *, lr=0.01):
@@ -334,6 +353,7 @@ class ActivationPredictor(nn.Module):
             # stacks, which start as built.
             from LookNetwork import drop_retired_keys
             drop_retired_keys(self, state_dict, prefix)
+            state_dict.setdefault(prefix + 'base_rate', torch.zeros_like(self.base_rate))
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
@@ -377,7 +397,7 @@ class ActivationPredictor(nn.Module):
         field = field / torch.where(mass > 0, mass, 1.)[..., None]
         features = torch.cat((context, field.flatten(-2)), -1)
         query = self._run_context(features)
-        query = query.reshape(keys.shape[0], count, 2, self.width)
+        query, length = self._directions(query.reshape(keys.shape[0], count, 2, self.width))
         if keys.shape[1] <= 1024:
             if keys.shape[1] == 0:
                 return keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
@@ -388,7 +408,7 @@ class ActivationPredictor(nn.Module):
             inputs = torch.cat((activation, similarity), -1)
             logits = self._run_local(inputs)
             if credit is not None:
-                self._credit(credit, features, inputs, logits, bank, key_orders)
+                self._credit(credit, features, inputs, logits, bank, key_orders, length)
             return logits
         scores = []
         for start in range(0, keys.shape[1], 1024):
@@ -405,11 +425,11 @@ class ActivationPredictor(nn.Module):
             scores.append(self._run_local(inputs))
             if credit is not None:
                 target, *rest = credit
-                self._credit((target[:, start:start+1024], *rest), features, inputs, scores[-1], key, orders)
+                self._credit((target[:, start:start+1024], *rest), features, inputs, scores[-1], key, orders, length)
         return torch.cat(scores, 1) if scores else keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
 
     @torch.no_grad()
-    def _credit(self, credit, features, inputs, logits, bank, orders):
+    def _credit(self, credit, features, inputs, logits, bank, orders, length):
         from LocalLearning import real_target
         target, submit, *mask = credit
         valid = (orders >= 0) & (orders < features.size(1))
@@ -418,12 +438,14 @@ class ActivationPredictor(nn.Module):
         if mask:
             error = error * mask[0][:, None, None]
         submit(self.base_rate, error.flatten(0, -2).mean(0))
-        change = real_target(self.local, inputs, error, submit)[..., 2:]
+        change = real_target(self.local, self.SIGMA_PI_LOGIT_SCALE * inputs, error / self.READOUT_SCALE,
+                             submit)[..., 2:]
         directions = F.normalize(bank.float(), dim=-1)
         query = features.new_zeros(*features.shape[:-1], 2, self.width)
         query.index_add_(1, orders.clamp(0, features.size(1)-1),
                          (directions[:, :, None] * change[..., None]).to(query))
-        real_target(self.context, features, query.flatten(-2), submit)
+        # The change asked of a direction, in the length the stack gave it.
+        real_target(self.context, features, (query * length.to(query)).flatten(-2), submit)
 
     @staticmethod
     def context_by_order(values, occupied, orders, count):

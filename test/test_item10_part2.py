@@ -97,8 +97,10 @@ def test_sleep_trains_seated_layers(relation):
         ltm = model.symbolSpace.ltm_store
         from test_reference_close import known_concept
         points = torch.rand(2, ltm.slots.shape[-1])
+        # The order's Pi reads concept activations, so a recalled idea
+        # teaches through a concept it resembles.
+        a = known_concept(owner, points[0], order=0)
         if relation:
-            a = known_concept(owner, points[0], order=0)
             b = known_concept(owner, points[1], order=1)
             ltm.append_relation(a, b, truth_plus=.75, truth_minus=.25)
         else:
@@ -112,8 +114,13 @@ def test_sleep_trains_seated_layers(relation):
         assert all((pi.candidate_weight >= 0).all()
                    and (pi.candidate_weight.sum(-1) <= 1 + 1e-4).all()
                    for pi in store.field_pi if pi.n_candidates)
-        assert all(((s.candidate_weight + s.candidate_against).sum(-1) <= 1 + 1e-4).all()
-                   for s in store.orders if s.n_candidates)
+        for sigma in store.orders:
+            if sigma.n_candidates:
+                # The budget covers the columns a row can read, not the
+                # storage reserved for the other orders.
+                lo, hi = sigma.source_range
+                mass = sigma.candidate_weight + sigma.candidate_against
+                assert (mass[:, lo:hi].sum(-1) + mass[:, sigma._bias_column:].sum(-1) <= 1 + 1e-4).all()
     finally:
         model.End()
 

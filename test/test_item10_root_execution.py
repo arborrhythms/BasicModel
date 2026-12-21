@@ -162,7 +162,7 @@ def test_pending_is_closed_only_for_the_consuming_application():
     tree = roots()
     # Node 7 is pending. Node 5 consumes it. Node 6 is an unrelated
     # operator over the same pending child and must remain open.
-    tree[C.CHILDREN][0, 5:7] = torch.tensor([[7, 1], [7, 1]])
+    tree[C.CHILDREN][0, 5:7] = torch.tensor([[1, 7], [1, 7]])
     tree[C.RULE][0, 5] = rule_id('modifier')
     tree[C.OPERATOR][0, 5] = 103
     positions = tree[C.ROOTS].clone()

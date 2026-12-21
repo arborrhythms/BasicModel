@@ -48,7 +48,7 @@ def participant_terms(roots, rules=()):
         elif name in ('equal', 'part', 'whole'):
             positions = {i: True for i in range(len(children))}
         elif term.applied:
-            positions = {1: True}
+            positions = {0: True}
         elif name == 'change' and len(children) == 2:
             positions = {i: i+1 != head for i in range(len(children))}
         elif noun and head and not clause:

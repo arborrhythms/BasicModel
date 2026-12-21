@@ -30,6 +30,9 @@ def xor_model(tmp_path, full, layers=None):
     if layers is not None:
         assert '<conceptLayers>1</conceptLayers>' in text
         text = text.replace('<conceptLayers>1</conceptLayers>', f'<conceptLayers>{int(layers)}</conceptLayers>')
+        # Room for each order's promoted receptive fields beside its concepts.
+        assert text.count('<nVectors>8</nVectors>') == 1
+        text = text.replace('<nVectors>8</nVectors>', '<nVectors>32</nVectors>')
     path = tmp_path / f'xor_{int(full)}_{layers}.xml'
     path.write_text(text)
     model, *_ = _build_model(str(path))

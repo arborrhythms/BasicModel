@@ -66,14 +66,14 @@ def _check_alternatives(*, reduced):
     sigma = cs.order_zero
     assert sorted(e for e in sigma.entries(concepts[0]) if e[0] in rows) == entries((1, 1, -1, -1))
     assert sorted(e for e in sigma.entries(concepts[1]) if e[0] in rows) == entries((-1, -1, 1, 1))
-    # The chart decides whether the two piles cancel before the tanh.
+    # The chart decides whether the two piles cancel before the cut at one.
     presence = published_presence(cs)
     seats = cs._field_inventory_rows().tolist()
     for i, concept in enumerate(concepts):
         if reduced:
             _, lanes = order_zero_expected(cs, concept, presence)
         else:
-            lanes = members.reshape(2, 2).sum(1).tanh()
+            lanes = members.reshape(2, 2).sum(1).clamp(max=1.)
             if i:
                 lanes = lanes.flip(0)
         torch.testing.assert_close(result[seats.index(concept), 0, 0], lanes.to(result), atol=1e-5, rtol=1e-5)
@@ -159,10 +159,11 @@ def test_word_group_becomes_a_recurrent_row_without_changing_its_read(tmp_path):
     centre_only(cs, row)
     result = cs.cs_read_memberships((torch.tensor([letters]), parts,
         ws.subspace.what.primitive_properties, raw, extent), extent)
-    # The word's concept reads its own row, at tanh(1) and as its column gives it.
+    # The word's concept reads its own row, at one and as its column gives it.
     y, lanes = order_zero_expected(cs, row, published_presence(cs))
     assert y > .76
-    torch.testing.assert_close(result[row, 0, 0], lanes.to(result), atol=1e-5, rtol=1e-5)
+    seat = cs._cs_field_concept_ids.reshape(-1).tolist().index(word)
+    torch.testing.assert_close(result[seat, 0, 0], lanes.to(result), atol=1e-5, rtol=1e-5)
     after = cs.cs_read_memberships((torch.tensor([[fused]]), extent,
         ws.subspace.what.primitive_properties, raw, extent), extent)
     torch.testing.assert_close(after, result)

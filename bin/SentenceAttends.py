@@ -271,7 +271,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
                                        sal.row_lanes, model.expectation_beta,
                                        None if getattr(model, 'parallel_wff', False) else projected[2:4] or None,
                                        prediction=projected[1] if getattr(model, 'two_way_pump', False) else None,
-                                       location=sal.where_when, region=projected[4] if len(projected) > 4 else None))
+                                       location=sal.where_when, region=projected[4] if len(projected) > 4 else None,
+                                       sensed=projected[5] if len(projected) > 5 else None))
     else:
         reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
                             row_filter=row_filter, proprio=proprio, expectation=sal.row_lanes if pump else None,
@@ -357,8 +358,10 @@ def reset_document_links(pool, hard):
 
 def pump_symbols(rows, evidence, active, current):
     from LookNetwork import row_evidence
+    # A pump only adds evidence. The field fades at its delay copy
+    # (``GraphPump.descend``) and is cleared by ``nothing`` and ``everything``.
     fresh = row_evidence(rows, evidence, current.size(1), len(active))
-    return torch.where(active[:, None, None], fresh, current)
+    return torch.where(active[:, None, None], torch.maximum(fresh, current), current)
 
 
 def round_masks(present, closed, within_budget, words_left, tree, unit, concept_ready,
@@ -585,8 +588,8 @@ def _pool_tail_of(pool_carry):
 class LookInputs(NamedTuple):
     """What a path carries to its next round: the :class:`CognitiveState`
     (the symbols, the trace, the observed fields, and each occurrence's own
-    activity and what the last look lit of it), the place of the last
-    look, the observations and the look history. The state is the one
+    activity and what the last look lit of it), the place of the look in
+    hand, the observations and the look history. The state is the one
     holder of the activations: ``own``, ``current``, ``memory``,
     ``observed`` and ``previous`` are read from it."""
     state: object
@@ -1255,9 +1258,9 @@ class Attends:
         accumulates it onto the ``MotorCortex`` canvas ``painted``. Never
         pops or requires STM entries, so details understood in live
         cognition are spoken even when omitted from STM / saved WFFs. The
-        place of its own last stroke and the place of the last look reach
-        it on proprioception's rows of ``encoded``, and the places of what
-        was read through the STM nodes."""
+        place of its own last stroke reaches it on proprioception's rows of
+        ``encoded``, and the places of what was read through the STM
+        nodes."""
         from CognitiveState import CognitiveState
 
         s = self._walk_state
@@ -1744,8 +1747,9 @@ class Attends:
                 self.model, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BUFFER].size(-1))
         if pump:
             if programs:
-                expected, focus, feedback, node, seed, region = empty_pump
-                opening = GraphPump.Pump(expected, focus, feedback, node=node, seed=seed, region=region)
+                expected, focus, feedback, node, seed, region, sensed = empty_pump
+                opening = GraphPump.Pump(expected, focus, feedback, node=node, seed=seed, region=region,
+                                         sensed=sensed)
             else:
                 opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
             if parallel:
@@ -1956,7 +1960,7 @@ class Attends:
                     match = (s.bank.span == inputs.where[:, None]).all(-1)
                     match = match & (s.bank.token == place[:, None]) & (place >= 0)[:, None]
                     place = torch.where(match.any(1), match.long().argmax(1), -1)
-                inputs, ascent = self._pump_up(state, incoming, inputs, carry, cur_live,
+                inputs, ascent = self._pump_up(state, incoming, inputs, carry, grammar[2][0], cur_live,
                     None if stream_carry is None else stream_carry[0], active,
                     (carry.seed, place))
                 if not parallel:
@@ -1969,11 +1973,11 @@ class Attends:
                 if self.supplied is not None:
                     eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
                 peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
-                                              located=s.bank.native_width is not None,
-                                              fixation=None if self._scan_drive is None else
-                                              (self._scan_drive, state.spans, inputs.where))
+                                              located=s.bank.native_width is not None)
                 snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
-                leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0])
+                step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
+                leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0],
+                                         GraphPump.pump_time(self.model, step))
                 scheduled = self._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
                     buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
                     concept_ready=peak.row >= 0, leaf=leaf)
@@ -2089,9 +2093,10 @@ class Attends:
                 grammar, pushing = GraphPump.enqueue(self, leaf, peak, pushing, grammar, arrive[1])
                 word = torch.where(pushing, peak.place, -1)
                 if peak.occurrence is None:
+                    from Proprioception import where_after
                     state.record(word.clamp_min(0), pushing)
                     inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
-                    inputs = inputs._replace(where=s.observation.where_after(s.bank.where, word, inputs.where))
+                    inputs = inputs._replace(where=where_after(s.bank.where, word, inputs.where))
                 else:
                     from BasicPercepts import consume
                     occurrence = peak.occurrence
@@ -2490,7 +2495,8 @@ class Attends:
                 slots = (word_at, closed, failed_ops)
             if pump:
                 command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
-                                            issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else ())
+                                            issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
+                                            sensed=carry.sensed)
                 if parallel:
                     swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                     grammar = WffRound.refresh(grammar)
@@ -2525,7 +2531,7 @@ class Attends:
                     # and pre-edit motor operands. Only D(t) feeds A(t+1).
                     painted, motor_feedback = GraphPump.act(*motor_args)
                     command = command._replace(buffer=buffer._replace(painted=painted.painted))
-                inputs, buffer, expected, focus = self.model.reverse(command, field=None)
+                inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
                 if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                     # Explicit replay inspects the committed entry with its
                     # original sensory support, including out-of-window rows.
@@ -2542,7 +2548,10 @@ class Attends:
                     span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
                     region = torch.where((intent & (root >= 0))[:, None], span, region)
                 outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
-                                         compilation=effects.state if parallel else None)
+                                         compilation=effects.state if parallel else None,
+                                         sensed=torch.where(active[None, :, None],
+                                                            ascent[5].values.detach().amax(2).to(carry.sensed),
+                                                            carry.sensed))
                 if stagger:
                     outgoing = carry.stagger(outgoing)
             elif sync:
@@ -2594,7 +2603,8 @@ class Attends:
                     outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, next_live))
                 rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
                                   cur_live if next_live is None else next_live,
-                                  None if stream_carry is None else stream_carry[-1])
+                                  None if stream_carry is None else stream_carry[-1],
+                                  idea=command.idea, latch=latch)
                 scheduled = (rounds, outgoing)
             elif lagged:
                 scheduled = (*issued, tag)
@@ -2610,8 +2620,7 @@ class Attends:
                     proposal, focus = issued
                     def clear(x):
                         return torch.where(reset[:, None], 0., x)
-                    next_attention = (proposal._replace(scores=clear(proposal.scores),
-                                      percepts=clear(proposal.percepts), idle=clear(proposal.idle)),
+                    next_attention = (proposal._replace(scores=clear(proposal.scores), idle=clear(proposal.idle)),
                                       torch.where(reset[None, :, None], 1., focus))
                 scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer,
                                                pool_carry=pool_carry, rem_carry=rem_carry, cur_live=next_cur_live,
@@ -2696,6 +2705,9 @@ class Attends:
             if checkpoint is not None:
                 checkpoint.finish()
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
+        if pump:
+            # Each pump took one tick of the clock.
+            self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)
         if local_costs:
             self._local_decisions = final_viterbi_carry
             final_viterbi_carry = None
@@ -3294,7 +3306,7 @@ class Attends:
         own = bank.activity.clone() if bank is not None else None
         clock = model.conceptualSpace.stm.model_state
         observation = model.conceptualSpace.stm.proprioception
-        observation.begin_looks(state.spans, self.present, state.history, like=clock.when_code)
+        observation.begin_looks(self.present, state.history, like=clock.when_code)
         clock.look_costs = None
         clock.opening_concept_cost = (
             forecasts.opening_omission_cost(live) if (model.training and forecasts is not None) else None)
@@ -3401,15 +3413,6 @@ class Attends:
                 and bank.image_offset is None):
             from Articulation import temporal
             self.articulation = temporal(model, live, self.articulation)
-        self._scan_drive = None
-        if (getattr(model, 'single_pump', False) and self.supplied is None
-                and raw_stream_plan is None and self.articulation is None
-                and bank.native_width is not None
-                and bank.image_offset is None and hasattr(net, 'scan_counts')):
-            self._scan_drive = net.scan_drive()
-            if (model._sentence_training and not getattr(owner, '_online_learning_frozen', False)
-                    and not model.inputSpace.data.has_supervised_outputs):
-                net.observe_adjacency(state.spans, live)
         if raw_stream_plan is not None:
             from StreamBrick import (
                 stream_active_live, stream_active_own, build_stream_window,
@@ -3500,7 +3503,7 @@ class Attends:
         if not reuse_open:
             owner._open_read()
             publish_look(owner, open_reading)
-        percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)
+        percepts, kept, where = self._seen(bank, lit, looked, bank.span.new_full((len(bank.span), 2), -1))
         self.open_look = (percepts, kept, where, open_reading)
         if getattr(model, 'sensory_field_enabled', False):
             surface = Surface.open(bank.where, bank.when, model.occurrence_capacity,
@@ -3508,7 +3511,6 @@ class Attends:
             examined = extent_of(bank, looked, bank.where.shape[1]) & self.present[:, None]
             self.surface = surface.observe(bank.row_ids, open_reading[1].values.detach(),
                                            examined, torch.full_like(self.present, -1, dtype=torch.long))
-        observation.last_where = where
         opened_contrast = primed[0] if primed is not None else held
         self._look_inputs = LookInputs.of(cur_own, memory, None if primed is None else primed[0], held, where,
                                           None if forecasts is None else forecasts.observations, self.opening_before,
@@ -3633,16 +3635,14 @@ class Attends:
         record = None
         if getattr(chooser, 'use_proprioception', False):
             # Proprioception's record of the last round, as this round finds
-            # it: rows of the field Attention reads. It holds the carried
-            # state too: the place of the last look, the place of the last
-            # stroke and the look history.
-            from Proprioception import SEATS, last_round, last_stroke, looks, seated, where_code
+            # it: rows of the field Attention reads, with the place of the
+            # last stroke.
+            from Proprioception import last_round, last_stroke, seated
             if getattr(self.model, 'single_pump', False):
                 # register() has already written the last accepted motor
                 # junctions. A quiet pump leaves no stale stroke to replay.
-                record = rounds.seats[:, :SEATS - s.attention_network.own]
+                record = rounds.seats
             else:
-                occurrences = inputs.history.occurrences
                 motor_fill = (buffer.painted[3][:, None] / buffer.painted[0].shape[1]
                               if buffer.painted is not None and s.has_act else None)
                 record = last_round(
@@ -3650,14 +3650,13 @@ class Attends:
                     motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
                     else torch.ones_like(words_left),
                     now=self.model.conceptualSpace.stm.model_state.when_code,
-                    where=where_code(self.model.where_registry, inputs.where),
                     stroke=None if buffer.painted is None else last_stroke(buffer.painted),
-                    looked=None if occurrences is None else looks(occurrences), motor_fill=motor_fill)
+                    motor_fill=motor_fill)
                 # Keep all old proprioceptive positions, including reverse rules.
                 blink = getattr(self, '_blink_column', None)
                 if blink is not None:
                     record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
-            cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - s.attention_network.own:]))
+            cog = cog.with_proprioception(seated(record))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
         return (cog if direct else cog.for_attention()), held_stack, record
@@ -3771,14 +3770,12 @@ class Attends:
                     read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
                     contact, emphasis = (read or type(net).downward_read)(
                         net, hidden, encoded.fields, self._downward_basis)
-                    prepared = (hidden, contact) if critic else (None, None, hidden, contact)
+                    prepared = (hidden, contact) if critic else (None, hidden, contact)
                     highlight = (emphasis,)
                 if critic:
                     from Proprioception import control_phase
                     phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
-                    from Proprioception import attended_where
-                    region = attended_where(encoded.proprio, rounds.history.logits.size(-1), self._blink_column)
-                    attention = s.attention_network.decide(encoded, None, phase, region, *prepared)
+                    attention = s.attention_network.decide(encoded, None, phase, *prepared)
                 else:
                     attention = s.attention_network.decide(encoded, None, *prepared)
             elif committed is None:
@@ -3791,9 +3788,7 @@ class Attends:
         encoded = attention.encoded
         if record is not None:
             from Proprioception import seated
-            rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
-            if reserved is None:
-                encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
+            rounds = rounds._replace(seats=seated(record)[..., 0].to(rounds.seats))
         scores = attention.scores
         if not critic and s.has_act and chooser._push_menu_column.numel():
             available = buffer.unit >= 0 if concept_ready is None else concept_ready
@@ -3806,12 +3801,6 @@ class Attends:
             # On a neutral menu prefer a live sensory acquisition to a
             # no-op. Learned evidence can override this tie preference.
             bonus = (push_open & words_left).to(scores) * torch.finfo(scores.dtype).eps
-            if self._scan_drive is not None:
-                # A learned adjacency prior competes with the other commands.
-                # A failed write leaves the fixation and its evidence intact.
-                import math
-                gain = self._scan_drive.abs() * (2 * math.log(scores.size(1)))
-                bonus = bonus + (push_open & words_left).to(scores) * gain.to(scores)
             scores = scores.index_add(1, chooser._push_menu_column, bonus[:, None])
         if self.articulation is not None and buffer.painted is not None:
             from Articulation import Temporal
@@ -4048,6 +4037,8 @@ class Attends:
             # Leaving it static specializes the product to the first brick.
             if projected is not None and projected[0].size(0) >= 2:
                 torch._dynamo.maybe_mark_dynamic(projected[0], 0)
+                if len(projected) > 5:
+                    torch._dynamo.maybe_mark_dynamic(projected[5], 0)
                 # The packed state also holds the variable-length occurrence
                 # mask. Isolate the fixed delay view from its changing stride.
                 if previous is not None and getattr(model, "no_backprop", False):
@@ -4092,7 +4083,7 @@ class Attends:
         result = look_field, extent, words, looked, lit, perceived, inventory_rows, look_state
         return (*result, held) if held else result
 
-    def _pump_up(self, state, rounds, inputs, carry, live, sent_idx, active, attachment=()):
+    def _pump_up(self, state, rounds, inputs, carry, tree, live, sent_idx, active, attachment=()):
         """Sensory and proprioceptive ascent precedes the current decision."""
         s = self._walk_state
         seats = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
@@ -4109,17 +4100,13 @@ class Attends:
             from Articulation import Temporal
             own = inputs.own
             if isinstance(self.articulation, Temporal) and s.bank.native_width is not None:
-                from Proprioception import attended_where
-                last = None
-                if seats is not None:
-                    region = attended_where(seats, rounds.history.logits.size(-1), self._blink_column)
-                    last = self.model.where_registry.decode_span(region)
-                own = self.articulation.illuminate(s.bank.span, own, last)
+                import GraphPump
+                own = self.articulation.illuminate(s.bank.span, own, GraphPump.last_place(tree))
             ascent = self._ascend(state, modality, own, s.concepts,
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),
                                   None if inputs.observed is None else inputs.observed.transpose(0, 1),
-                                  seats, None, (carry.expected.detach(), modality, *attachment, carry.region), sent_idx, modality)
+                                  seats, None, (carry.expected.detach(), modality, *attachment, carry.region, carry.sensed), sent_idx, modality)
         evidence = ascent[0].evidence[:, :len(active)]
         if s.attention_network.viterbi_credit:
             evidence = evidence.detach()
@@ -4148,8 +4135,7 @@ class Attends:
         names (``left``, the fragment ``kind``, ``rows``): the round's choice
         is the loop's own (:meth:`_choose_round`). ``look``'s own network
         forms the request from the round's shared ``encoded``
-        (:class:`LookNetwork.Encoded`), on whose proprioceptive rows the
-        place of its own last look lies, for the rows that make a look and
+        (:class:`LookNetwork.Encoded`), for the rows that make a look and
         for no other. ``pushed`` is what
         the round's ``enqueue`` wrote of the round's record
         (:meth:`_enqueue`)."""
@@ -4280,8 +4266,9 @@ class Attends:
             batch = torch.arange(len(rows), device=index.device)
             present = perceived.values[:, batch, index.clamp_min(0), 0] > 0
             lit = torch.where(present | (index < 0)[None], lit, 0.)
-        percepts, kept, where = self._seen(observation, bank, lit, looked, where, rows)
-        where = observation.observe_look(bank.where, index, where)
+        percepts, kept, where = self._seen(bank, lit, looked, where, rows)
+        from Proprioception import where_after
+        where = where_after(bank.where, index, where)
         alternatives = (others > 0) & rows & (index >= 0) & (self.supplied is None)
         occurrences = history.occurrences.append(index, alternatives, probability)
         history = history._replace(occurrences=occurrences)
@@ -4394,13 +4381,13 @@ class Attends:
                                      entry, choice, costs, unit, fragment_leaf, percepts, kept, rows, index, look_state)
 
     @staticmethod
-    def _seen(observation, bank, lit, activity, previous, rows=None):
+    def _seen(bank, lit, activity, previous, rows=None):
         """What a look has seen, shared by the open
         look and every look after its ``look``: the rows of the first Pi
         its map lit most (:func:`returned`),
         and the place observed, the extent of the occurrences it passed (a
         look that then takes an occurrence observes that occurrence's place
-        in its stead, ``observation.observe``), in ``rows`` (every row where
+        in its stead, ``Proprioception.where_after``), in ``rows`` (every row where
         not given)."""
         percepts, kept = returned(bank, lit)
         passed = (activity > 0) & (bank.span[..., 1] > bank.span[..., 0])
@@ -4416,7 +4403,8 @@ class Attends:
             start = span.new_full((len(span),), high)
             end = span.new_full((len(span),), -1)
         extent = torch.stack((start, end), -1)[:, None]
-        where = observation.observe_look(extent, torch.where(passed.any(-1), 0, -1), previous)
+        from Proprioception import where_after
+        where = where_after(extent, torch.where(passed.any(-1), 0, -1), previous)
         return percepts, kept, where
 
     @staticmethod
@@ -4510,7 +4498,6 @@ class Attends:
         if s is None:
             self.model.conceptualSpace.stm.proprioception.look_history = None
         else:
-            s.observation.last_where = self._look_inputs.where
             # The field's activation as the looks left it: what every chooser
             # read after the looks reads of the activations over symbols
             # (stored via the unified symbolic CognitiveState).

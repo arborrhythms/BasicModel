@@ -119,8 +119,8 @@ def test_convergence_state_roundtrips_with_definition_inventory():
     observe(other, other_field, 2)
     assert other._refinement_raise_ready[other_row].any()
     # A new attended slot does not own this history.
-    # Its best is the both of the order-zero member through the Sigma, tanh(1).
-    assert float(store.refinement_best[row]) == pytest.approx(math.tanh(1.))
+    # Its best is the both of the order-zero member through the Sigma, at one.
+    assert float(store.refinement_best[row]) == pytest.approx(1.)
 
 
 def test_pure_or_unknown_scattered_reading_never_requests_a_raise():

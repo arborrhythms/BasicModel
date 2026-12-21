@@ -83,6 +83,19 @@ def at_mental_age(request):
     return run
 
 
+@pytest.fixture
+def age_outcome(request):
+    """Record a ``qualification`` that is not met as the test's own outcome,
+    and say whether it was met."""
+    def record(result):
+        if result['status'] == 'not qualified at that age':
+            request.node.user_properties.append(('mental_age_qualification', result['status']))
+            request.node.add_report_section('call', 'mental age',
+                f"{result['status']} (has {result['age']:.2f}, requires {result['required']:.2f})")
+        return result['status'] == 'qualified'
+    return record
+
+
 def pytest_report_teststatus(report):
     if report.when == 'call' and report.passed:
         for name, status in report.user_properties:

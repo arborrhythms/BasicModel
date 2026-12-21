@@ -19,7 +19,6 @@ def test_forced_look_owns_request_and_gradient():
     changed = net.attention(state, tree)
     assert not torch.equal(baseline.scores, changed.scores)
     torch.testing.assert_close(changed.encoded, fixed, atol=0, rtol=0)
-    assert torch.equal(changed.percepts, baseline.percepts)
     assert torch.equal(net.look.look(changed.encoded, rows), first)
     with torch.no_grad():
         net.look.ask_bias.zero_()

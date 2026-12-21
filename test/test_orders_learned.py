@@ -296,7 +296,8 @@ def test_determiner_opens_a_chunk_identity_only_at_member_order_one(order):
 
 # No composition lowers an order explicitly (Alec, 2026-12-07: "We should
 # not need to explicitly change the order of anything because that is the
-# role of the sigma and pi networks"): the application keeps its subject's.
+# role of the sigma and pi networks"). The subject is the application's head,
+# so the application has its order.
 @pytest.mark.parametrize('subject_order,closed_order', [(0,0),(1,1),(2,2)])
 def test_kept_clause_and_durable_row_read_the_predication_order(monkeypatch, subject_order, closed_order):
     from dataclasses import replace
@@ -306,10 +307,10 @@ def test_kept_clause_and_durable_row_read_the_predication_order(monkeypatch, sub
     from reading_fixtures import application
     entry = f.program(application('predicate', 'subject'))
     concept_ids = entry.concept_ids.clone()
-    concept_ids[1] = f.cs.new_concept(order=subject_order)
-    entry = replace(entry, concept_ids=concept_ids, leaf_orders=torch.tensor([0,subject_order]))
+    concept_ids[0] = f.cs.new_concept(order=subject_order)
+    entry = replace(entry, concept_ids=concept_ids, leaf_orders=torch.tensor([subject_order,0]))
     clause = finish_reading(f.language, entry, registry=f.registry)
     assert clause.order == closed_order
     row = f.store.write_clause(clause)
-    assert dict(f.store.raw_meaning_of(row).bindings)['_identity'] == ('sym', int(entry.concept_ids[1]))
+    assert dict(f.store.raw_meaning_of(row).bindings)['_identity'] == ('sym', int(entry.concept_ids[0]))
     assert f.store.order_of_row(row) == subject_order

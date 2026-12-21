@@ -260,7 +260,7 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         self._columns_stale = False
 
 
-def read_word(evidence, mask, value):
+def read_word(evidence, mask, value, *, nonlinear=True):
     """The order-zero concept of a word at each of its locations: the Pi of
     its row, then the Sigma.
 
@@ -272,7 +272,8 @@ def read_word(evidence, mask, value):
     percept has nothing against, and there is no Not at order zero. The
     Sigma: ``value`` ``[B, 1, 1]`` is the signed weight of one concept's
     entry on the row, the concept the row brought (the word's own concept),
-    times the row's presence, -1 to 1. Other concepts that read the row are read by
+    times the row's presence, -1 to 1, charted as the order-zero Sigma's own
+    read is (``nonlinear``: through ``tanh``). Other concepts that read the row are read by
     the order-zero field, not here.
     """
     lanes = evidence.clamp(0, 1)
@@ -280,4 +281,5 @@ def read_word(evidence, mask, value):
     logs = torch.where(held, membership_log(lanes), 0.).sum(-1)
     absent = (held & (lanes <= EPS_LOG)).any(-1) | ~held.any(-1)
     presence = torch.where(absent, 0., torch.exp(logs))
-    return torch.tanh(value[..., 0].to(presence) * presence)
+    read = value[..., 0].to(presence) * presence
+    return torch.tanh(read) if nonlinear else read.clamp(-1., 1.)

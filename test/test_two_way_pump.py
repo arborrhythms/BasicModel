@@ -171,9 +171,9 @@ def test_two_way_real_ascent_uses_the_matching_held_orders(monkeypatch, tmp_path
         from SentenceAttends import Attends
         clocks = []
         pump_up = Attends._pump_up
-        def observe(reader, state, rounds, inputs, carry, live, sent_idx, active, *args):
+        def observe(reader, state, rounds, inputs, carry, tree, live, sent_idx, active, *args):
             clocks.append(active.clone())
-            return pump_up(reader, state, rounds, inputs, carry, live, sent_idx, active, *args)
+            return pump_up(reader, state, rounds, inputs, carry, tree, live, sent_idx, active, *args)
         monkeypatch.setattr(Attends, '_pump_up', observe)
         reset = GraphPump.Pump.reset
         def rollover(pump, mask, opening):

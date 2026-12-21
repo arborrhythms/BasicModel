@@ -47,7 +47,7 @@ def test_dense_and_seated_fields_read_the_same_mixed_symbol():
     torch.testing.assert_close(thing_lanes(view, field[seats])[at], expected)
     from FieldProjection import close
     closed = close(owner, seats, field[seats, :, None])
-    torch.testing.assert_close(closed[2, :, 0], expected.tanh())
+    torch.testing.assert_close(closed[2, :, 0], expected)
 
 
 def _square(blocks=(16, 16, 8, 4)):

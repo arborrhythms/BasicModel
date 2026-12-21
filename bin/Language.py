@@ -6390,6 +6390,9 @@ class MLPTransformChooser(nn.Module):
     # latest relevant LTM slot (8).
     WHAT_CONTEXT_DIM = 41
 
+    #: ``training.localBoundaryCut``: credit ends at what this network observes.
+    _cut_observation = False
+
     def __init__(self, *, d_model, n_copy, n_op, embed_dim=8, pos_dim=8,
                  hidden=None, depth=1, ordered_binary=False, binding_choices=False, n_late=0,
                  sigma_pi=None):
@@ -6593,7 +6596,7 @@ class MLPTransformChooser(nn.Module):
             return read.new_zeros(B, 0)
         if self.use_sigma_pi:
             from LookNetwork import sigma_pi_read
-            if getattr(self, '_cut_observation', False):
+            if self._cut_observation:
                 read = read.detach()
             zero_tool = read.new_zeros(B, self.embed_dim)
             pos = self._pos_emb(1, read.device, read.dtype).expand(B, -1)
@@ -6728,7 +6731,7 @@ class MLPTransformChooser(nn.Module):
             return slot.new_zeros(B, Npos, R)
         if self.use_sigma_pi:
             from LookNetwork import sigma_pi_read
-            if getattr(self, '_cut_observation', False):
+            if self._cut_observation:
                 slot, cand = slot.detach(), cand.detach()
             slots = slot.unsqueeze(2).expand(B, Npos, R, -1)
             values = cand if cand.dim() == 4 else cand.unsqueeze(2).expand_as(slots)

@@ -11109,6 +11109,74 @@ The held-out branch occupies columns the seen branch never lights, so the raw cr
 
 Row-peak scaling repairs equal weights only (`[0.862, 0.345]` still loses its second part). These are hand-weighted fixtures.
 
+## Attention Stage A (`claude/attention-stage-a`, 2026-12-20)
+
+Branched from `e63d0bcda6`. That commit did not hold the persistence, pump-clock and modifier-order work, so `0a0ed5424f` was merged first (`8444a7c934`); Stage A is the commit after it. No full sweep was run. Every run used
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short -n <workers> --dist load -rfEs --max-worker-restart=4 <files>
+```
+
+The comparison group is 23 files with `-n 6`: `test_attention_stage_a.py` (new, Stage A only) and `test_priming_energy.py`, `test_pump_state.py`, `test_one_attention.py`, `test_direct_pump.py`, `test_item14_unit_delay.py`, `test_item14_tree_operators.py`, `test_sensory_cortex.py`, `test_parallel_wff.py`, `test_attention_downward.py`, `test_item55_mechanisms.py`, `test_attention_lesson.py`, `test_reading_pretraining.py`, `test_assessment.py`, `test_reversible_bias_normalization.py`, `test_doc_links.py`, `test_document_covers.py`, `test_brick_host_boundary.py`, `test_sparse_graph.py`, `test_resident_mlx.py`, `test_mental_age.py`, `test_sensory_field.py`, `test_item10_sensory_surface.py`. The two clones ran outside `~/github/claude`, where four document links do not resolve.
+
+| Code | Passed | Failed | Not qualified at that age |
+| --- | ---: | ---: | ---: |
+| `e63d0bcda6` (clone; without the two sensory files) | 422 | 25 | 1 |
+| `8444a7c934`, the merge alone (clone) | 433 | 39 | 1 |
+| Stage A | 454 | 28 | 2 |
+
+No test fails on Stage A that passes on the merge. The 28: `test_item14_tree_operators.py` 13 (10 on `e63d0bcda6`, 3 from the merge), `test_item14_unit_delay.py` 4, `test_item55_mechanisms.py` 3, `test_reading_pretraining.py` 3 (fixation credit with `singlePump=false`), `test_item10_sensory_surface.py` 3, `test_sensory_field.py` 2 (`[inductor]`, a stale precompiled header on this machine). All are listed in [Future work](FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
+
+| Other runs on Stage A | Passed | Failed |
+| --- | ---: | --- |
+| `test_attention_stage_a.py` | 13 | 0 |
+| `test_attention_stage_a.py`, `test_single_pump.py`, `test_attention_downward.py`, `test_direct_pump.py`, `test_item10_sensory_surface.py`, `test_brick_host_boundary.py`, `test_one_attention.py` | 122 | 4: the three sensory-surface cases and one gradient check of the new test, corrected after |
+| `test_single_pump.py`, `test_reading_pretraining.py`, `test_doc_links.py`, `test_document_covers.py`, `test_assessment.py` | 213, and 1 not qualified at that age | 3 fixation cases |
+| `test_attention_look_act.py`, `test_cognitive_state_and_attention_network.py`, `test_single_pump.py` on `e63d0bcda6` | 50 | 11 |
+| the same three files on `8444a7c934` | 46 | 10 |
+
+What changed in the results:
+
+- **`reading_forest`.** `test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams` failed with `IndexError: pop from empty list`. A sentence read after another may take rules over roots the earlier sentence left in the tree; its journal holds those rules and not the pushes (here two pushes and seven `part` rules), and the display kept a stack of this sentence's words alone. `Assessment.reading_forest` now shows such an operand as `['context']`. `test_a_reading_that_folds_earlier_roots_shows_them_as_context` covers it.
+- **Host read in a brick.** After the merge, the five single-pump and packed-training cases of `test_brick_host_boundary.py` failed with `1 brick Models.py:15281:set_present __int__`: the pump-counted clock read its tick on the host on CPU. `set_present(tick, host=False)` keeps it on the device; the file passes 38 of 38.
+- **Reading certificate.** `test_checkpoint_certifies_sampled_and_evaluation_reading` fails on `e63d0bcda6` and on the merge. The reader it trains is younger than five, so the check now reports "not qualified at that age"; its 122 cases are still measured and written to `results.json`.
+- **Sensory gate.** Evidence on one lane was dropped where the last descent expected the other lane alone (`test_encounter_keeps_raw_sources_and_delayed_modality` was 0.5 of the evidence there). The rational blend of the [next round](#attention-stage-a-on-204433af55-rational-blend-and-the-echo-regression-2026-12-20) treats each lane by itself, so this no longer holds.
+
+Not measured: MLX and Inductor speed, MPS, host-boundary counts on an accelerator, and any trained reading score with the focus idea.
+
+## Graph state, Sigma/Pi offsets and inverse credit (`claude/graph-state-and-biases`, 2026-12-20)
+
+Branched from `76e48e9480`. No full sweep was run: the checks are the files each change touches, then one rerun of the older failures. Every run used
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short -n <workers> --dist load -rfEs --max-worker-restart=4 <files>
+```
+
+| Files | Passed | Failed |
+| --- | ---: | --- |
+| Expectation, look, motor, salience, attention-downward, offsets, boundary cut, Sleep and document checks (19 files) | 332 | 4: both `test_item13_opening_transitions.py` cases, one sequence, one motor assertion (fixed after) |
+| `test_motor_cortex.py`, after the fix | 11 | 0 |
+| `test_stage2a_expectation.py`, `test_one_attention.py`, `test_item13_sequence_learning.py`, document checks, on the committed predictor | 199 | 4 sequences |
+| `test_item10_stage3.py`, `test_item135_sentence_loop.py`, `test_learned_legality.py`, `test_grammar_word_learning.py` | 31 | 3 |
+| 62 tests that fail at `76e48e9480` | 16 | 45, and 1 error |
+
+**Reading order without the scan prior.** `test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading` read 122/122 with the adjacency prior (`scan_counts`, `fixation_gain`), which this branch removes. It now reads 6/122 sampled. The ten-epoch cap is not the reason: over 13 epochs the mean input loss went from 0.0736 to 0.0941 by epoch 5 and to 0.0930 by epoch 13, and 0 of 4 validation sentences were read after every epoch.
+
+**Sequence learning.** The Sigma/Pi predictor misses about one case in eight, whatever the width of its local stage. Failures of the six recalled sequences over four draws:
+
+| Local width | 8 | 16 | 32 | 64 |
+| --- | ---: | ---: | ---: | ---: |
+| Failed of 24 | 6 | 3 | 3 | 4 |
+
+Width 32 with a plateau window of 1,500 steps repaired three earlier misses, then missed 3 of 24 on fresh draws (errors 0.21, 0.30 and 0.99 against 0.15), so neither was kept. Training losses at those misses were 8e-5 to 3e-4: a forecast is read as the context of the next, and the small error left grows along the sequence.
+
+*Trap:* `SigmaPi4Stack` seeds its own draw (`seed=0`). Changing the test's seed changes nothing, so four runs are one sample. The table above replaces that seed in a scratch copy.
+
+**XOR under the local learners.** With normalized columns neither `InverseSigmaPiStackTrainer` nor `LocalLearning.teach` leaves the start: after 1,200 and 1,800 steps the loss is still about 1 (Adam reaches 0.001 on the same stack in 1,500). With `columnNormalizedSigmaPi=false` the test passes. Against the gradient, the update of the last stage's Pi pointed the wrong way (cosine about -0.8) once the stack was partly trained. With the credit counted by each product's own size (`LocalLearning.stage_target`) it agrees (0.88 to 1.0). The first stage's updates still do not agree, and XOR is still not learned.
+
+**Sleep.** The order's Pi reads concept activations (`sparseGraph`), so an idea that no concept resembles teaches nothing. The Sleep tests gave none; with one concept every candidate bank moves.
+
+**Older failures that remain** (all fail at `76e48e9480`): `test_assessment.py`: `test_probe_restores_memory_clocks_parameters_and_random_streams`; `test_compiled_word_chunk.py`: `test_cuda_selects_region_compile_for_a_sentence_composing_model`; `test_explicit_dimensions.py`: `test_output_mse_is_crisp`; `test_forgetting.py`: `test_unforced_grammar_turnover_reports_its_retained_occurrences`; `test_grammar_schema.py`: `test_each_data_grammar_compiles_to_its_pinned_rule_tables[complete.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[default.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[ladder.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[shamatha.grammar]`, `test_each_data_grammar_compiles_to_its_pinned_rule_tables[tied_reconstruction_output_benchmark.grammar]`; `test_graph_idea_homomorphism.py`: `test_taxonomic_codes_replicate_graph_mereology_after_placement_trials`; `test_identity_corpus.py`: `test_native_observer_uses_owned_individual_not_enclosing_sentence`; `test_item11_joint_candidates.py`: `test_paired_lesson_updates_shared_placement_and_survives_reload`; `test_item14_tree_read.py`: `test_clause_reads_modified_verb_then_object_then_subject`, `test_the_loops_round_gives_the_chooser_the_tree`; `test_item16_scene.py`: `test_s1_the_key`; `test_item17_code.py`: `test_48_the_lessons_concepts_told_apart`; `test_item17_echo.py`: `test_one_look_says_only_the_word_it_read`; `test_item17_look_network.py`: `test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read[sigma_pi]`; `test_item17_places.py`: `test_place_cones_expose_sensory_rows_without_allocating_concepts`; `test_item17_word_from_concept.py`: `test_the_leaf_filled_by_its_concepts_inverse`; `test_item17_word_said_back.py`: `test_the_answer_depends_on_the_spoken_request`; `test_item18_operators_a.py`: `test_73_lowered_word_keeps_its_selected_concept_through_an_event_close`; `test_item18_tree_first.py`: `test_2_first_document_matches_recorded_object_readings`; `test_joint_objectives.py`: `test_real_sentence_roots_and_final_ends_have_same_canonical_roles`; `test_layer_implicit_candidates.py`: `test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates[optimizer]`; `test_math_chain_section14.py`: `test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage`; `test_objective_ownership.py`: `test_trial_consumers_share_one_record_and_answer_cannot_write_it[optimizer]`; `test_operation_signatures.py`: `test_compose_classes_fix_their_positional_operands`; `test_operators_final.py`: `test_unary_lowering_reads_existing_order_without_minting_a_composing_argument`; `test_operators_round4a0.py`: `test_when_reader_inventory_covers_current_attribute_and_dynamic_readers`; `test_orders_learned.py`: `test_kept_clause_and_durable_row_read_the_predication_order[1-1]`, `test_kept_clause_and_durable_row_read_the_predication_order[2-2]`; `test_percept_expectation_final.py`: `test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_word_bricks`; `test_property_configuration.py`: `test_configuration_without_property_element_binds_at_first_sentence`; `test_reading_curriculum.py`: `test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scoring`; `test_reasoning_cde_model.py`: `test_reason_about_returns_honest_posture`; `test_recorded_compose_dispatch.py`: `test_recorded_dispatch_preserves_values_and_gradients_for_mixed_rows[True]`; `test_reduction_pressure.py`: `test_native_packed_unary_preference_still_records_every_sentence`; `test_reference_description.py`: `test_ordinary_description_keeps_its_phrase_and_scores_by_containment[headless]`, `test_ordinary_description_keeps_its_phrase_and_scores_by_containment[noun-head]`; `test_sigmapi_tail.py`: `test_basic_model_dev4096_pi_sigma_coverage_above_93_percent`; `test_stage_caches_retired.py`: `test_terminal_stm_snapshot_available_after_forward`; `test_stm_parse.py`: `test_live_sentence_uses_heads_and_device_costs_without_index_replay`; `test_stm_recon_from_cleared_cache.py`: `test_reverse_from_cleared_cache_is_drivable_and_decodable`; `test_taxonomy_boundary.py`: `test_model_taxonomy_entries_skip_global_vector_proposal_setup`; `test_understanding_reconstruct.py`: `test_runbatch_reverse_cost_equals_reconstruct_of_its_understanding`.
 
 ### Native MLX and single-pump reconstruction
 
@@ -12074,3 +12142,45 @@ MODEL_COMPILE=mlx-native BASICMODEL_MLX_LAYOUTS="$receipts/layouts" bench --bric
 MODEL_COMPILE=inductor bench --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
 MODEL_COMPILE=none python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$receipts/places"
 ```
+
+## Attention Stage A on 204433af55: rational blend and the echo regression (2026-12-20)
+
+`origin/main` (`204433af55`) merged into `claude/attention-stage-a`. All runs on CPU; nothing was run on MPS or MLX. The gate command, from the repository root:
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+.venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic --output <dir>
+```
+
+The gate gives the same scores each time it is run on the same code, so each row is one run.
+
+| Code | Age | Echo | Felix | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| `204433af55` (`main`) | 1.00 | 19/19 | 10/11 | 67 |
+| `8444a7c934` (the persistence, pump-clock and modifier-order merge alone) | 1.00 | 19/19 | 10/11 | |
+| `1e08358000` (Stage A as held) | 0.75 | 17/19 | | 151 |
+| the merge with `main`, rational blend, nothing else changed | 0.75 | 17/19 | | 151 |
+| that, with the focus added to the field in place of gating it | 0.75 | 17/19 | | |
+| that, with nothing written to proprioception's idea and own rows | 0.75 | 17/19 | | |
+| that, with `Temporal.illuminate` restored in the ascent | 1.00 | 19/19 | 10/11 | |
+| this branch | 1.00 | 19/19 | 10/11 | 53 |
+| this branch with `expectationBeta` 0.5, the world's weight $b = 1$ | 1.00 | 19/19 | 10/11 | 71 |
+
+**The echo regression.** Stage A had removed `Temporal.illuminate`, which lights only the extents at the next unread start of the present source. Without it the first echo measure, before any echo practice, was 8/19 with the letters out of order (`This` as `ihTs`), and after practice 17/19 (`This` as `isTh`, `There` as `hereT`: a word inside the word said first). The rule, `GraphPump.last_place` and their two tests in `test_direct_pump.py` are restored. The sensory gate, the focus idea, the removed percepts of Attention and the persistence work are not the cause.
+
+**The stale read.** `SentenceAttends.py` cleared `proposal.percepts` at a rollover under `synchronousRounds`; `AttentionRound` has no such field. The clear is removed. `verify_opt_in_stages` was not rerun.
+
+**The blend.** `SensoryField.combine_top_down(bottom_up, top_down, b=1.0, alpha=0.0, mode='rational')`, with `'multiplicative'`, `'quadratic'` and `'linear'` registered, and `top_down_errors` for the two errors. The sensory gate was already $I((1-\beta)+\beta O)$ on `main`, which is the rational blend at $b = (1-\beta)/\beta$ and no attachment, so `encounter` and the focus now call it that way and `expectationBeta` remains the dial ($b = 9$ at the default 0.1). The two-way pump's calls keep the gate they had, named `'multiplicative'`. See [Attention](Attention.md#where-attention-meets-evidence).
+
+Tests, each with `BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short -n 6 --dist load -rfEs --max-worker-restart=4 <files>`:
+
+| Files | Passed | Failed |
+| --- | ---: | --- |
+| `test_attention_stage_a.py`, `test_two_way_pump.py`, `test_single_pump.py`, `test_attention_downward.py`, `test_item10_stage3.py`, `test_assessment.py`, `test_model_defaults.py` | 93 | 1: `test_item10_stage3.py::test_committed_schedule_gradients_and_registered_restart`, which fails on `204433af55` too |
+| `test_two_way_pump.py`, `test_resident_mlx.py`, `test_attention_downward.py`, `test_no_backprop_everywhere.py`, `test_parallel_wff.py`, `test_single_pump.py`, `test_model_defaults.py`, `test_doc_links.py`, `test_document_covers.py`, `test_attention_stage_a.py`, `test_assessment.py`, `test_direct_pump.py`, `test_brick_host_boundary.py`, `test_reading_pretraining.py`, `test_item10_admission.py` | 392, and 1 not qualified at that age | 4: the three fixation cases and the intermittent test below |
+| The comparison group of the section above without the two document files, with `test_two_way_pump.py` and `test_single_pump.py` | 342, 4 skipped, 2 not qualified at that age | 29: the 28 of the section above and the intermittent test below |
+
+**An intermittent test.** `test_parallel_wff.py::test_live_lexical_close_runs_inside_one_pump` draws its start values afresh and fails on some draws. Run alone 40 times: 7 failures on `204433af55`, 13 on `8444a7c934`, 12 on this branch, 12 with the focus added in place of gating, 11 with nothing written to proprioception. The higher rate is on the persistence merge already, before Stage A. Not diagnosed.
+
+**Not fixed in this round.** The 28 listed failures stand. `test_item55_mechanisms.py::test_surface_inverses` passed a hand-made route without the `logits` the lesson recorder reads; with them it reaches the failure of the other two cases of that file (no native reading is kept). XOR under normalized columns in `LocalLearning.stage_target` was not touched.
+

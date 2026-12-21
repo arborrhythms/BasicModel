@@ -185,7 +185,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         def fn(symbols, primed, chose, *tree):
             live, _ = CognitiveState.from_open(symbols, primed=primed).with_tree(tree)
             out = att_net(live)
-            return out.scores, out.percepts, rr.look(out.encoded, chose)
+            return out.scores, rr.look(out.encoded, chose)
 
         compiled = torch.compile(fn, fullgraph=True, backend="eager")
         eager = fn(cog.symbols, cog.primed, rows, *s)
@@ -202,7 +202,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         rr.clear_caches()
         shared.clear_caches()
         model.zero_grad(set_to_none=True)
-        scores, percepts, request = fn(cog.symbols, cog.primed, rows, *s)
+        scores, request = fn(cog.symbols, cog.primed, rows, *s)
         assert scores.shape == (B, int(op_layer._menu_rows.shape[0]))
         assert request.shape[1] == B
         (scores.sum() + request.sum()).backward()
@@ -288,14 +288,13 @@ def test_proprioception_takes_rows_of_the_field_and_look_reads_them():
     record does not exist to be lit."""
     from LookNetwork import LookNetwork
     from Proprioception import SEATS, seated
-    B, V, OWN = 2, 6, 16
-    silent = torch.zeros(B, OWN)
+    B, V = 2, 6
     opened = torch.rand(B, V, 2)
     for bind in (0, 3):
         cog = CognitiveState.from_open(opened, primed=torch.rand(B, V, 2), bind_slots=bind)
         record = torch.zeros(B, 9)
         record[0, 2] = record[1, 5] = 1.
-        with_record = cog.with_proprioception(seated(record, silent))
+        with_record = cog.with_proprioception(seated(record))
         assert with_record.effective_base == V and with_record.bind_slots == bind
         assert with_record.symbols.shape[1] == V + bind + SEATS
         assert torch.equal(with_record.symbols[:, :V + bind], cog.symbols)
@@ -306,7 +305,7 @@ def test_proprioception_takes_rows_of_the_field_and_look_reads_them():
         assert torch.equal(with_record.bind_slice, cog.bind_slice)
         assert torch.equal(with_record.detached().proprio_slice, with_record.proprio_slice)
         with pytest.raises(ValueError):
-            with_record.with_proprioception(seated(record, silent))
+            with_record.with_proprioception(seated(record))
         rr = LookNetwork(rows=V, width=8, concept_dim=0, stack=(0, 0), codebook=None, sigma_pi=False)
         units = lambda state: rr.units(rr.encoding(state))
         plain = units(cog)
@@ -319,13 +318,11 @@ def test_proprioception_takes_rows_of_the_field_and_look_reads_them():
         assert bool((lit - base).abs().gt(0).any(-1).all())
         other = torch.zeros(B, 9)
         other[0, 3] = other[1, 5] = 1.
-        moved = units(cog.with_proprioception(seated(other, silent)))
+        moved = units(cog.with_proprioception(seated(other)))
         assert not torch.equal(moved[0], lit[0]) and torch.equal(moved[1], lit[1])
     with pytest.raises(ValueError):
-        seated(torch.zeros(B, SEATS - OWN + 1), silent)
-    # The record has the rows that Attention's own percepts leave it.
-    assert seated(torch.zeros(B, SEATS - OWN), silent).shape == (B, SEATS, 2)
-    assert seated(torch.zeros(B, SEATS - OWN + 1), silent[:, 1:]).shape == (B, SEATS, 2)
+        seated(torch.zeros(B, SEATS + 1))
+    assert seated(torch.zeros(B, SEATS)).shape == (B, SEATS, 2)
 
 
 def test_percepts_are_rows_of_the_state_and_everything_and_nothing_light_them():

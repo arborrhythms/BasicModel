@@ -24,9 +24,19 @@ def test_equal_fields_and_bounded_overlap():
     assert torch.equal(restored.field_exponents, pi.field_exponents)
 
 
+def _coordinate_chart(monkeypatch):
+    """The Pi over a concept's coordinates is the dense graph's: the sparse
+    graph's Pi (``sparseGraph``, the default) reads concept activations."""
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        False if key == 'architecture.sparseGraph' else get(key, *args, **kwargs)))
+
+
 def test_promoted_field_reads_drive_the_next_order_and_survive_reload(monkeypatch):
     from test_item17_symbols import _small_space
     from symbol_fixtures import weigh
+    _coordinate_chart(monkeypatch)
     cs, store, _, (word, a, b, green, _) = _small_space()
     weigh(cs, cs.add_concept_edge(green, a), 1.)
     pi = store.field_pi[1]
@@ -51,13 +61,13 @@ def test_promoted_field_reads_drive_the_next_order_and_survive_reload(monkeypatc
     def read():
         return cs._concept_rung_presence(field, 3, 4, inventory_rows=addresses, target_order=2)[0, :, 0, 0]
 
-    torch.testing.assert_close(read(), torch.tensor([.5, .5, .75]).tanh())
+    torch.testing.assert_close(read(), torch.tensor([.5, .5, .75]))
     with torch.no_grad():
         pi.coordinates.fill_(-1)
         pi.candidate_weight.zero_()
         pi.candidate_weight[0, 1:3] = 1.
     assert pi.promote_candidates([local])
-    expected = torch.tensor([0., 0., .25]).tanh()
+    expected = torch.tensor([0., 0., .25])
     torch.testing.assert_close(read(), expected)
     read().sum().backward()
     assert pi.exponents.grad[local].abs().sum() > 0
@@ -101,6 +111,7 @@ def test_field_candidates_take_upper_loss_and_restore_without_address_conversion
 def test_upper_sigma_loss_reaches_field_candidate_on_a_packed_read(monkeypatch):
     from test_item17_symbols import _small_space
     from symbol_fixtures import weigh
+    _coordinate_chart(monkeypatch)
     cs, store, _, (_, a, b, green, _) = _small_space()
     weigh(cs, cs.add_concept_edge(green, a), 1.)
     from Layers import OrderFieldPi
@@ -122,7 +133,7 @@ def test_upper_sigma_loss_reaches_field_candidate_on_a_packed_read(monkeypatch):
     field[0, :, 0, 0] = .5
     field[2] = 1.
     output = cs._concept_rung_presence(field, 3, 4, inventory_rows=addresses, target_order=2)
-    torch.testing.assert_close(output[0, :, 0, 0], torch.tensor([.625, .125]).tanh())
+    torch.testing.assert_close(output[0, :, 0, 0], torch.tensor([.625, .125]))
     output.sum().backward()
     assert pi.candidate_weight.grad[0, 0].abs() > 0
     sigma = store.sigma_of(green)[1]

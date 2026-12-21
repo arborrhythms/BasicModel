@@ -9,7 +9,7 @@ from ConceptGeometry import Geometry
 from HostReads import HostReads, accelerator_rules
 
 
-def test_highlight_steers_next_encounter_and_keeps_the_observation():
+def test_a_focus_steers_the_next_encounter_among_what_the_field_holds():
     from SensoryCortex import select
     from Salience import visualize
     from test_cs_sparse_weights import _cs, _mint_row
@@ -22,7 +22,10 @@ def test_highlight_steers_next_encounter_and_keeps_the_observation():
     _order_zero(owner, (seats[0], 0, 1.), (seats[1], 1, 1.))
     geometry = Geometry(torch.tensor(seats), torch.ones(2, dtype=torch.bool), None, (2,))
     reader = NS(_walk_state=NS(owner=owner), model=NS(languageSpace=NS(TREE_OPERATORS=[])))
+    # Both concepts stand in the field. A focus chooses among what is there.
     current = torch.zeros(2, owner.nVectors, 2)
+    current[:, seats, 0] = .5
+    held = current.clone()
     inputs = NS(current=current)
     live = torch.tensor([True, False])
     tick = pump.Descent(reader, inputs, inputs, None, None, live, None, (), None)
@@ -38,7 +41,10 @@ def test_highlight_steers_next_encounter_and_keeps_the_observation():
     emphasis = AttentionNetwork.emphasis(net, torch.ones(2, 4))
     assert (emphasis.sum((1, 2)) <= 1.).all()
     command = pump.intent(pump.highlight(tick, emphasis, geometry, live))
-    assert not current.any() and not command.source[:, 1].any()
+    assert torch.equal(current, held) and not command.source[:, 1].any()
+    # The named concept passes whole and the other at the baseline.
+    assert command.source[seats[1], 0, 0, 0] == .5
+    torch.testing.assert_close(command.source[seats[0], 0, 0, 0], torch.tensor(.45))
     expected = visualize(owner, command.source, [0, 1]).squeeze(2)
     drive = torch.zeros(2, 2, 65)
     drive[0, :, :-1] = 1
@@ -55,8 +61,11 @@ def test_highlight_steers_next_encounter_and_keeps_the_observation():
 
     raw = Percepts(torch.stack((drive, torch.zeros_like(drive)), -1))
     contact = pump.gate(raw, expected, 1.)
-    assert contact.values[1, 0, -1, 0] > 0
-    assert not contact.values[0].any()
+    assert contact.values[1, 0, -1, 0] > contact.values[0, 0, 0, 0] > 0
+    # Nothing the field does not hold is lit, whatever the focus names.
+    empty = NS(current=torch.zeros_like(current))
+    absent = pump.intent(pump.highlight(tick._replace(inputs=empty, before=empty), emphasis, geometry, live))
+    assert not absent.source.any()
 
     # A clean peer still contributes an order-zero sample. The transient
     # request supplies expectation but never becomes its own observation.
@@ -68,13 +77,13 @@ def test_highlight_steers_next_encounter_and_keeps_the_observation():
     tick = tick._replace(inputs=inputs, before=inputs, active=torch.ones_like(live),
                          observed=raw, learning=receipts)
     edited = pump.intent(pump.highlight(tick, emphasis, geometry, live))
-    _, _, expected, _ = pump.manifest(edited._replace(down=edited.source))
+    _, _, expected, _, _ = pump.manifest(edited._replace(down=edited.source))
     assert expected[1, 0, 0] > 0
     assert len(receipts) == 1
     _, observations, _, decoded, down = receipts[0][2]
     assert observations[:, 1].any()
     assert not any(x[:, 0].any() for x in (observations, decoded, down))
-    assert not tick.before.current.any()
+    assert torch.equal(tick.before.current, held)
 
 
 def test_single_descent_silent_start_and_live_seat_limit(tmp_path, monkeypatch):
@@ -184,49 +193,6 @@ def test_downward_field_projection_has_paired_orthogonal_ports():
     torch.testing.assert_close(basis.T @ basis, torch.eye(8))
     fields = torch.randn(2, 4, 2, 156)
     torch.testing.assert_close(AttentionNetwork._project(net, fields), fields @ basis)
-
-
-def test_scan_follows_learned_cut_without_inventing_motor_evidence():
-    from SensoryCortex import fixation_gain
-
-    # Two letter addresses, an intact bracket without a motor row and a
-    # second intact bracket. Backward adjacency reverses the preference.
-    span = torch.tensor([[[0, 1], [1, 2], [0, 2], [2, 4]]])
-    parent = torch.tensor([[0, 0, 0, 1]])
-    brackets = span[:, 2:]
-    native = torch.tensor([[True, True, False, False]])
-    support = torch.ones_like(parent, dtype=torch.float)
-    live = torch.ones(1, 2, dtype=torch.bool)
-    cursor = torch.zeros(1, 2, dtype=torch.long)
-    for drive, target in ((0., 0), (2., 2), (-2., 3)):
-        mask, gain = fixation_gain(native, support, parent, live, span, torch.tensor(drive),
-                                   brackets, cursor)
-        assert (mask * gain).argmax() == target
-    live[:, 0] = False
-    mask, gain = fixation_gain(native & live[:, :1], support, parent, live, span,
-                               torch.tensor(2.), brackets, brackets[:, 0])
-    assert (mask * gain).argmax() == 3
-    assert not native[:, 2:].any()
-
-
-def test_scan_evidence_is_private_until_successful_delivery():
-    from AttentionNetwork import AttentionNetwork
-    from BreakPacket import BreakPacket
-    import pytest
-
-    net = NS(scan_counts=torch.zeros(2))
-    spans = torch.tensor([[[0, 3], [3, 4], [4, 6]]])
-    live = torch.ones(1, 3, dtype=torch.bool)
-    packet = BreakPacket()
-    with pytest.raises(ValueError, match='invalid scan'):
-        with packet.training_brick(1, 'cpu', queued=True):
-            AttentionNetwork.observe_adjacency(net, spans, live)
-            packet.require(torch.tensor(False), 'invalid scan')
-    assert not net.scan_counts.any()
-    with packet.training_brick(1, 'cpu', queued=True):
-        AttentionNetwork.observe_adjacency(net, spans, live)
-        assert not net.scan_counts.any()
-    assert torch.equal(net.scan_counts, torch.tensor([2., 0.]))
 
 
 def test_chunked_critic_power_gather_has_bounded_workspace():

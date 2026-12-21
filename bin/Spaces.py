@@ -13096,9 +13096,6 @@ class ConceptualSpace(Space):
         if name == "word_ties":
             ConceptualSpace.word_ties.fset(self, value)
             return
-        if name == "_mtm_placement_contexts":
-            self._lexicon().placement_contexts = value
-            return
         if name == "CSsub":
             sub_ps = self._modules.get("_subspaceForPS")
             if value is sub_ps:
@@ -13212,15 +13209,6 @@ class ConceptualSpace(Space):
     def word_ties(self, value):
         self._lexicon().word_ties = value
 
-    def placement_contexts(self):
-        return self._lexicon().placement_contexts
-
-    def record_placement_context(self, batch, context, key):
-        self._lexicon().record_placement_context(batch, context, key)
-
-    def set_placement_contexts(self, value):
-        self._lexicon().placement_contexts = value
-
     def word_lexicon_state(self):
         return self._lexicon().state()
 
@@ -13229,14 +13217,6 @@ class ConceptualSpace(Space):
         identity = self.form_identity
         if identity is not None:
             identity._definitions_stamp = None
-
-    @property
-    def _mtm_placement_contexts(self):
-        return self._lexicon().placement_contexts
-
-    @_mtm_placement_contexts.setter
-    def _mtm_placement_contexts(self, value):
-        self._lexicon().placement_contexts = value
 
     @property
     def stm(self):
@@ -15470,6 +15450,9 @@ class ConceptualSpace(Space):
     #: factor at the floor.
     INTUIT_ROW_START = 2
 
+    #: At each order, the most rows kept for promoted receptive fields.
+    PROMOTED_ROWS = 8
+
     def seat_full_rows(self, *, sparse=False):
         """Give dense receptive fields ordinary concept rows and principal symbols.
 
@@ -15506,7 +15489,7 @@ class ConceptualSpace(Space):
                 # Reserve the address interval once, then open pages
                 # in the device admission mask at successful breaks.
                 pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
-                room = min(min(8, count) * pages, hi - start)
+                room = min(min(self.PROMOTED_ROWS, count) * pages, hi - start)
                 for i, cid in enumerate(self._new_concepts(room, context='promoted receptive fields')):
                     self._declare_concept_row(order, cid, seat=start+i)
                 reserve(sigma, start-lo, room)
@@ -15919,7 +15902,8 @@ class ConceptualSpace(Space):
             raise ValueError('concepts one step back are read only with architecture.perceptDelay')
         return self.add_thing_edge(int(row), ('delayed', int(source)))
 
-    def delayed_percepts(self, values, inputs, *, publish=True, keep=True, present_only=False, pair_values=None):
+    def delayed_percepts(self, values, inputs, *, publish=True, keep=True, present_only=False, pair_values=None,
+                         sensed=None):
         """The unit delay on basic percepts (Alec, 2026-11-27): ``values``
         ``[P, B, E, 2]`` of the rows ``inputs`` with, after them, each row's
         activation one step back as an input of its own
@@ -15945,7 +15929,8 @@ class ConceptualSpace(Space):
         A look's read (``keep`` false) is given what is one step back and
         neither ends the step nor is kept in it: the basic percepts step
         from opening to opening, a whole scene against a whole scene
-        (plan §9.5)."""
+        (plan §9.5). A pump gives ``sensed`` ``[P, B, 2]``, what the pump
+        before it found of the same rows: its one step back is one pump."""
         capacity = int(self.basic_percepts.capacity)
         P, B, E = values.shape[:3]
         model = getattr(self, '_model', None)
@@ -15984,8 +15969,8 @@ class ConceptualSpace(Space):
             pair_src_prev = pair_prev if pair_prev is not None else previous[..., 0:1].expand_as(previous)
             before = pair_src_prev.index_select(0, rows).to(pair_values)[:, :, None].expand(P, B, E, 2)
             return torch.cat((pair_values, before)), out_inputs
-        before = previous.index_select(0, rows).to(values)[:, :, None].expand(P, B, E, 2)
-        return torch.cat((values, before)), out_inputs
+        before = previous.index_select(0, rows) if sensed is None else sensed
+        return torch.cat((values, before.to(values)[:, :, None].expand(P, B, E, 2))), out_inputs
 
     def _zero_frozen_entries(self, grad):
         frozen = [row for row in self._frozen_rows() if row < self.order_zero.nOutput]
@@ -16941,12 +16926,13 @@ class ConceptualSpace(Space):
         return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True)
 
     def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False, row_filter=None,
-                           proprio=None, return_pooled=False):
+                           proprio=None, return_pooled=False, sensed=None):
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
         return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep,
                                         present_only=present_only, row_filter=row_filter, proprio=proprio,
-                                        return_pooled=return_pooled, partitioned=getattr(perception, "gain", None) is not None)
+                                        return_pooled=return_pooled, partitioned=getattr(perception, "gain", None) is not None,
+                                        sensed=sensed)
 
     def _with_proprioception(self, values, inputs, proprio, *, filtered=False):
         """``values`` ``[P, B, E, 2]`` of the rows ``inputs`` with, after
@@ -16966,7 +16952,7 @@ class ConceptualSpace(Space):
         return torch.cat((values, own)), inputs
 
     def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False, row_filter=None,
-                            proprio=None, return_pooled=False, partitioned=False):
+                            proprio=None, return_pooled=False, partitioned=False, sensed=None):
         """One Sigma step over the given percept rows and their evidence
         lanes, and over proprioception's rows where ``proprio`` gives them."""
         # The opt-in synchronous path gathers each stream's own row
@@ -16984,8 +16970,11 @@ class ConceptualSpace(Space):
             values, _ = divider(values, bias=getattr(self, 'normalization_bias', False))
         own = proprio is not None and bool(self.proprioceptive_rows)
         if row_filter is not None and self.open_state_attention:
-            from BasicPercepts import attended_presence
-            filtered = attended_presence(row_filter[:, :, None, :].to(values), values[..., 0:1])
+            # What the input presents stays for the whole sentence: with
+            # everything passing unmentioned, only an explicit negation
+            # takes a presented percept's lane away.
+            from SensoryField import combine_top_down
+            filtered = combine_top_down(values[..., 0:1], row_filter[:, :, None, :].to(values), alpha=0., mode='multiplicative')
             if self.percept_delay:
                 values, inputs = self.delayed_percepts(
                     values, inputs, publish=publish, keep=keep, present_only=present_only,
@@ -17002,7 +16991,8 @@ class ConceptualSpace(Space):
                 out = self._order_zero_filtered(values, inputs, rows)
             return (out, None) if return_pooled else out
         if self.percept_delay:
-            values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep, present_only=present_only)
+            values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep,
+                                                   present_only=present_only, sensed=sensed)
         if own:
             values, inputs = self._with_proprioception(values, inputs, proprio)
         pooled_extra = bool(return_pooled and values.shape[2] > 1)
@@ -17768,7 +17758,7 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_wave_qe', None)
 
     @staticmethod
-    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None, salience=None):
+    def strongest_concept(evidence, rows, ids, live, capacity, *, support=None):
         """One actual concept/reading pair per stream, across all orders.
 
         Rank by total For + Against activity. Keep both lanes of the same
@@ -17784,8 +17774,6 @@ class ConceptualSpace(Space):
         valid = (rows >= 0) & (rows < capacity)
         score = evidence.detach().clamp_min(0).sum(-1)
         strength, seat = score.masked_fill(~valid[..., None], 0.).max(0)
-        if salience is not None:
-            strength = strength * salience
         eligible = strength.masked_fill(~live, 0.)
         power, place = eligible.max(1)
         if support is not None:
@@ -17802,7 +17790,7 @@ class ConceptualSpace(Space):
                     torch.where(ok[:, None], evidence[at, stream, place], 0.))
 
 
-    def select_concept(self, field, inventory, sensory, live, *, located, previous=None, fixation=None):
+    def select_concept(self, field, inventory, sensory, live, *, located, previous=None):
         """Select on concept × occurrence. Map to a grammar slot only after selection."""
         if not located:
             mask = torch.nn.functional.pad(live, (0, field.evidence.size(2) - live.size(1)))
@@ -17811,14 +17799,10 @@ class ConceptualSpace(Space):
         observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
         support = sensory.values.sum((0, 3))
-        salience = None
-        if fixation is not None:
-            from SensoryCortex import fixation_gain
-            mask, salience = fixation_gain(mask, support, parent, live, field.where, *fixation)
         # Spatial attention already illuminated the occurrence during ascent.
         # Support can break exact ties but cannot overturn a stronger concept.
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
-                                      support=support, salience=salience)
+                                      support=support)
         batch = torch.arange(len(parent), device=parent.device)
         position = peak.place.clamp_min(0)
         return peak._replace(occurrence=peak.place, span=field.where[batch, position],
@@ -17848,7 +17832,7 @@ class ConceptualSpace(Space):
 
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
-                      proprio=None, attachment=None, held=None, prediction=None, alpha=0.):
+                      proprio=None, attachment=None, held=None, sensed=None, prediction=None, alpha=0.):
         """Read the conceptual field from the percepts at this look's inventory rows.
         ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
         Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
@@ -17860,7 +17844,8 @@ class ConceptualSpace(Space):
         binding = self._bind_attended_concepts(active, rows, opening=opening, previous=previous, live_caps=field_caps)
         caps, inventory, _ = binding
         zero = self._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False,
-                                        present_only=opening, row_filter=row_filter, proprio=proprio)
+                                        present_only=opening, row_filter=row_filter, proprio=proprio,
+                                        sensed=sensed)
         if opening and self.percept_delay:
             previous = zero.new_zeros(self.nVectors, zero.shape[1], 2)
         knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts, held=held,
@@ -20230,7 +20215,9 @@ class ConceptualSpace(Space):
         band = torch.where(has_part, part_band, whole_band)
         band = torch.where(active.reshape(B, 1, 1), band, torch.zeros_like(band))
         from OrderZero import read_word
-        location_activations = read_word(percept_evidence, admitted, order_zero_reading.unsqueeze(1))
+        location_activations = read_word(
+            percept_evidence, admitted, order_zero_reading.unsqueeze(1),
+            nonlinear=getattr(getattr(self, 'order_zero', None), 'nonlinear', True))
         decoded = self.decode_sparse_concept_rows(
             rows, location_activations.unsqueeze(1), band.unsqueeze(1),
             staged_rows=staged_rows, staged_atoms=staged_atoms)
@@ -20986,7 +20973,7 @@ class ConceptualSpace(Space):
                 enabled=getattr(self, 'normalize_percepts', False), bias=getattr(self, 'normalization_bias', False)))
             result = self.bound_content(subspace.percepts, subspace.previous, subspace.caps,
                                         proprio=subspace.proprio, attachment=subspace.attachment, held=held,
-                                        prediction=subspace.prediction)
+                                        sensed=subspace.sensed, prediction=subspace.prediction)
             # A partial window cannot be indexed as a complete order bank.
             cache = tuple(held) if held and len(held) == len(result[1][0]) - 1 else ()
             return subspace._replace(composition=result, held=cache)
