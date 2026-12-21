@@ -726,3 +726,14 @@ def test_native_ten_distinct_geometry_specializations_stay_warm(monkeypatch):
             assert rebuilt is (not warm)
             assert method is engine.methods[geometry]
     assert len(engine.methods) == 10
+
+
+def test_place_trace_names_first_diverging_input():
+    from check_ring_parity import parameter_errors
+    name = 'place_trace.00005.gathered_wires'
+    source = torch.zeros(2, 3, 4)
+    observed = source.clone()
+    observed[1, 0, 2:] = 1
+    delta = parameter_errors({name: source}, {name: observed}, [name])[name]
+    assert delta['index'] == (1, 0, 2)
+    assert delta['sequential'] == 0 and delta['replay'] == 1

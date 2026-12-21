@@ -7,7 +7,7 @@ row reads only where and when. It has no associated concept by default.
 import torch
 
 
-def readings(bank):
+def readings(bank, *, audit=None):
     """The where wires of each reading's bracket ``[B, readings, width]``,
     whether the reading has one, and its code on the what columns ``[B,
     readings, what]``."""
@@ -24,6 +24,9 @@ def readings(bank):
     wires = columns.gather(1, at[..., None].expand(-1, -1, columns.shape[-1]))
     what = torch.nn.functional.pad(what_of(bank.table, bank.width), (0, 0, 0, 1))
     what = what.gather(1, at[..., None].expand(-1, -1, what.shape[-1]))
+    if audit is not None:
+        audit(span=span, bracket=bank.where, has=has, first_match=at,
+              where_columns=columns, gathered_wires=wires)
     return wires, has, what
 
 
@@ -86,7 +89,7 @@ def _publish_places(owner, plus, minus, promoted):
     return made
 
 
-def _meet_tensor(owner, basic, c, has, what, *, visits=False):
+def _meet_tensor(owner, basic, c, has, what, *, visits=False, audit=None):
     """Compiled fullgraph tensor update of pre-allocated place-cone buffers."""
     B, K, width = c.shape
     iw = int(basic.identity_width)
@@ -142,12 +145,20 @@ def _meet_tensor(owner, basic, c, has, what, *, visits=False):
     new_wholes = init_wholes.scatter_reduce(
         0, safe_seat[:, None].expand(-1, obs.shape[1] - split), obs_wholes, reduce='amax', include_self=True)
     updated = torch.cat((new_parts, new_wholes), -1)
+    if audit is not None:
+        audit(input_wires=c, rounded_keys=qkeys, prior_count=used, prior_keys=keys_buf,
+              prior_wires=storage, existing=has_existing, duplicate=has_prev, novel=novel,
+              assigned=seat, accepted=valid_seat, observed_parts=obs_parts,
+              scatter_min=new_parts, scatter_max=new_wholes)
     storage.copy_(updated)
     # Deterministic new-seat key write without scatter_ races on duplicate or inactive rows.
     slot_match = (safe_seat[:, None] == torch.arange(M, device=c.device)[None, :]) & is_new_seat[:, None]
     has_write = slot_match.any(0)
     write_src = slot_match.long().argmax(0)
-    keys_buf.copy_(torch.where(has_write[:, None], qkeys.index_select(0, write_src), keys_buf))
+    next_keys = torch.where(has_write[:, None], qkeys.index_select(0, write_src), keys_buf)
+    if audit is not None:
+        audit(write_mask=has_write, write_source=write_src, selected_keys=next_keys)
+    keys_buf.copy_(next_keys)
     basic._place_cone_used.add_(novel.long().sum().clamp_max((M - used).clamp_min(0)))
     if visits:
         return prefixes, qkeys, torch.where(valid_seat, seat, -1)
